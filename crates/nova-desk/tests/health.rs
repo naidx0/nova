@@ -788,6 +788,28 @@ fn the_foot_has_the_plan_of_this_computer_where_no_session_is_in_front() {
     }
 }
 
+/// A web page is drawn by this window, also where the other computer keeps it. The foot had the plan of that one then.
+#[test]
+fn the_foot_has_the_plan_of_this_computer_over_a_web_page() {
+    let mut w = at_two(Some(true), Some(true));
+    let (shop, now, day) = (w.all[1].space("Shop"), w.app.desk.now(), 86_400_000);
+    let (far, page) = (w.all[1].thread(shop, "Cart"), ThingId(w.all[1].id()));
+    let site = Kind::Page { url: "https://example.org".into(), profile: nova_model::Profile::Mine };
+    let made = w.all[1].now;
+    w.all[1].put(Thing::new(page, shop, site, "Example".into(), made));
+    w.rest();
+    for (at, percent) in [(0, 17), (1, 92)] {
+        let road = w.app.road(at);
+        w.app.desk.hear(&road, Down::Plans(vec![used("claude", now, &[(10_080, percent, now + 3 * day)])]));
+    }
+    for (view, percent) in [(far, "92%"), (page, "17%"), (far, "92%")] {
+        w.app.desk.go(View::Thing(view));
+        assert_eq!(plans_at_the_foot(&w), [("claude".to_owned(), percent.to_owned())]);
+        let card = w.app.desk.plan_card("claude").unwrap();
+        assert_eq!(card.0.limits[0].percent.to_string() + "%", percent, "its card says the same");
+    }
+}
+
 /// A window that comes to a computer for the first time knows nothing of its agents until that has answered.
 #[test]
 fn the_foot_waits_for_who_is_signed_in_here_before_it_has_the_plan_of_another_computer() {

@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use iroh::address_lookup::memory::MemoryLookup;
 use nova_desk::{Fact, Out, View, load_words};
 use nova_model::health::{By, Load, Span, Takes, Used};
-use nova_model::{Down, Get, Got, Up};
+use nova_model::{
+    Down, Get, Got, Host, HostId, Kind, PROTOCOL, Profile, Row, StartId, Thing, ThingId, Up, Workspace, WorkspaceId,
+};
 use stencil_effects::glyph::DocumentGlyphEffects;
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 use stencil_window::Doc;
@@ -66,6 +68,68 @@ fn another_computer_says_how_busy_it_is_at_most_every_two_seconds_and_nothing_to
     stops(&mut b, 10, "others lie over the window");
     b.window.rate.covered = Some(|_| false);
     assert!(came(&mut b, 5) >= 2, "it is seen again");
+}
+
+/// A desktop where one sits, and a MacBook with this session and this web page. That one is nearly full and busy.
+fn with_a_macbook() -> (Screen, ThingId, ThingId) {
+    let mut s = screen("Desktop", &MemoryLookup::new());
+    let (space, cart, page) = (WorkspaceId::new(), ThingId::new(), ThingId::new());
+    s.window.nova.act(|d| {
+        d.link("mac");
+        let (name, system) = ("MacBook".into(), "macos".into());
+        let host = Host { id: HostId::new(), name, system, laptop: true, made: None, version: "1".into() };
+        d.hear("mac", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        let now = d.now();
+        let site = Kind::Page { url: "https://example.org".into(), profile: Profile::Mine };
+        let rows = vec![
+            Row::Workspace(Workspace::new(space, "Shop".into(), Some("/shop".into()), now)),
+            Row::Thing(Thing::new(cart, space, Kind::Thread { pick: None }, "Cart".into(), now)),
+            Row::Thing(Thing::new(page, space, site, "Example".into(), now)),
+        ];
+        d.hear("mac", Down::Rows { rev: 1, rows, anew: true });
+        d.go(View::Thing(cart));
+    });
+    s.until("it asks the MacBook", |s| s.window.nova.see::<Busy>().from.as_deref() == Some("mac"));
+    let load = Load { busy: 0.9, cores: 10, used: 22.0, all: 24.0, net: [0.0; 2], disk: Some([38.0, 494.0]) };
+    s.window.nova.hear("mac", vec![Down::Busy(load)]);
+    s.run(300.0);
+    (s, cart, page)
+}
+
+/// Told by a person at their desktop: with a web page in front the line had the disk of the MacBook, and a new tab was there.
+#[test]
+fn the_line_is_about_the_computer_where_one_sits_but_over_a_session_of_another_one() {
+    let (mut s, cart, page) = with_a_macbook();
+    let disk = |s: &Screen| s.says("#says-disk").trim().to_owned();
+    assert_eq!((disk(&s), s.says("#says-processor").trim()), ("38 GB free".into(), "90%"));
+    s.window.nova.act(|d| d.go(View::Thing(page)));
+    s.run(300.0);
+    assert_eq!((disk(&s), s.says("#says-processor").trim()), ("212 GB free".into(), "20%"), "over a web page");
+    assert_eq!(s.window.nova.see::<Busy>().from, None, "nobody asks the other one meanwhile");
+    s.window.nova.act(|d| d.go(View::Thing(cart)));
+    s.run(300.0);
+    assert_eq!(disk(&s), "38 GB free", "over its session again");
+    s.press("#new-tab");
+    s.run(300.0);
+    let new = s.window.nova.here().unwrap();
+    assert_eq!(s.says(&format!("#computer-{new}")).trim(), "Desktop");
+    assert_eq!(disk(&s), "212 GB free", "over a new tab");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_line_where_one_sits() {
+    for look in ["black", "night", "dusk"] {
+        let (mut s, _, page) = with_a_macbook();
+        s.window.nova.act(|d| d.set("frame", look));
+        let sizes = [(1440.0, 900.0), (480.0, 800.0)];
+        s.shots(&format!("sits-1-session-{look}"), &sizes, 400.0);
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.press("#new-tab");
+        s.shots(&format!("sits-2-new-tab-{look}"), &sizes, 400.0);
+        s.window.nova.act(|d| d.go(View::Thing(page)));
+        s.shots(&format!("sits-3-page-{look}"), &sizes, 400.0);
+    }
 }
 
 /// It waits as long as Windows wants, so the one who draws only takes what came of it.

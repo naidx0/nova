@@ -6008,6 +6008,57 @@ fn a_new_tab_stands_where_somebody_can_answer_when_nobody_can_here() {
     assert_eq!(w.app.desk.host_for(t), 0);
 }
 
+/// Told by a person at their desktop: a new tab stood on the MacBook, because a session of that was in front.
+#[test]
+fn a_new_tab_is_on_the_computer_where_one_sits_whatever_is_in_front() {
+    let mut w = World { app: App::here(2, 1), ..World::new(2) };
+    w.all.iter_mut().for_each(|it| it.agents = agents());
+    w.rest();
+    let far = w.thread(1, "On the MacBook");
+    let page = ThingId(w.all[1].id());
+    let (space, now) = (w.all[1].spaces()[0], w.all[1].now);
+    let site = Kind::Page { url: "https://example.org".into(), profile: Profile::Mine };
+    w.all[1].put(Thing::new(page, space, site, "Example".into(), now));
+    w.rest();
+    for front in [far, page] {
+        for strip in [Strip::Agent, Strip::Browser] {
+            let d = &mut w.app.desk;
+            d.go(View::Thing(front));
+            assert_eq!(d.host_of(front.0), Some(1));
+            let new = d.new_tab(strip);
+            assert_eq!(d.host_for(new), 0, "{strip:?}");
+            assert_eq!(d.project_of(new).and_then(|it| d.host_of(it.0)).unwrap_or(0), 0, "{strip:?}: its project too");
+        }
+    }
+    // Whoever wants the other one says so, for this one and not for the next.
+    let d = &mut w.app.desk;
+    let there = d.new_tab(Strip::Agent);
+    d.choose_computer(there, 1);
+    assert_eq!(d.host_for(there), 1);
+    let here = d.new_tab(Strip::Agent);
+    assert_eq!(d.host_for(here), 0);
+    d.typed(here, "Make it faster");
+    d.send(here, None);
+    w.rest();
+    assert!(w.all[0].file.items.contains_key(&here) && !w.all[1].file.items.contains_key(&here));
+}
+
+/// What one gives to a new session has to be read there, so that one begins where it lies.
+#[test]
+fn a_new_session_with_something_begins_where_that_lies() {
+    let mut w = World { app: App::here(2, 1), ..World::new(2) };
+    w.rest();
+    let (here, far) = (w.thread(0, "Here"), w.thread(1, "On the MacBook"));
+    for front in [here, far] {
+        w.app.desk.go(View::Thing(front));
+        for it in [here, far] {
+            assert!(w.app.desk.begins_beside(it, None), "{it} with {front} in front");
+        }
+    }
+    let (near, there) = (w.all[0].spaces()[0], w.all[1].spaces()[0]);
+    assert!(!w.app.desk.begins_beside(far, Some(near)) && !w.app.desk.begins_beside(here, Some(there)));
+}
+
 /// The other computer was used last and its lid closes. A new tab still stood on it, and what one wrote there waited for it.
 #[test]
 fn a_new_tab_is_on_a_computer_that_is_on_and_goes_back_when_nothing_was_written() {
