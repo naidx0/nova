@@ -29,6 +29,9 @@ use tokio::{
 pub(crate) const WELCOME: Duration = Duration::from_secs(30);
 /// A line that is back so soon was never away for the person who looks.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(2);
+/// So long a line has at least to answer when it is asked whether it is still good. It can have become slower in just that
+/// moment, or its first packets get lost in a new network.
+const ANSWERS: Duration = Duration::from_millis(500);
 /// After so long a dial gets a second one beside it.
 pub(crate) const SPARE: Duration = Duration::from_secs(3);
 pub(crate) const JOIN_LIMIT: Duration = Duration::from_secs(180);
@@ -119,7 +122,7 @@ pub(crate) fn watch(peer: &Connection, stale: impl FnOnce(&Connection) + Send + 
             // A paired host just called us. It may have restarted, or only changed networks.
             // Give the old line a chance to answer without extending an earlier deadline.
             if awake {
-                let until = now + (2 * rtt).max(Duration::from_millis(150));
+                let until = now + (2 * rtt).max(ANSWERS);
                 let until = pending.map_or(until, |(end, _, _, _)| until.min(end));
                 pending = Some((until, now, confirmed.or(selected), acks));
             }
@@ -178,7 +181,7 @@ pub(crate) async fn answers_on(peer: &Connection) -> bool {
         rx.acks + rx.path_acks
     };
     let rtt = peer.paths().iter().find(|p| p.is_selected()).map_or(Duration::from_secs(1), |p| p.rtt());
-    let (before, until) = (acks(), Instant::now() + (2 * rtt).max(Duration::from_millis(150)));
+    let (before, until) = (acks(), Instant::now() + (2 * rtt).max(ANSWERS));
     while peer.close_reason().is_none() && Instant::now() < until {
         // One of them can be lost on a way that is good.
         if peer.send_datagram(Default::default()).is_err() {

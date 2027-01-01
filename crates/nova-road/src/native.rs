@@ -77,9 +77,13 @@ impl Identity {
     }
 }
 
-/// Where this computer can be found, without the ports.
+/// In which networks it is. Without the ports: some routers give another one each time somebody looks.
 fn places(addr: &EndpointAddr) -> BTreeSet<TransportAddr> {
-    addr.addrs.iter().cloned().collect()
+    let place = |it: &TransportAddr| match it {
+        TransportAddr::Ip(at) => TransportAddr::Ip(SocketAddr::new(at.ip(), 0)),
+        other => other.clone(),
+    };
+    addr.addrs.iter().map(place).collect()
 }
 
 impl Device {
