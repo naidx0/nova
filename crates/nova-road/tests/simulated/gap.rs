@@ -52,6 +52,24 @@ async fn slower(address: std::net::SocketAddr) -> (std::net::SocketAddr, tokio::
     (edge, job)
 }
 
+/// A line of this computer to itself. What was written into any socket here before has arrived when a letter is through.
+struct Through(std::net::TcpStream, std::net::TcpStream);
+
+impl Through {
+    fn new() -> Self {
+        let listen = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket");
+        let goes = std::net::TcpStream::connect(listen.local_addr().expect("port")).expect("a line");
+        goes.set_nodelay(true).expect("at once");
+        Self(goes, listen.accept().expect("its other end").0)
+    }
+
+    fn wait(&mut self) {
+        use std::io::{Read, Write};
+        self.0.write_all(b"?").expect("a letter goes");
+        self.1.read_exact(&mut [0]).expect("and comes");
+    }
+}
+
 async fn bridge(blocked: u8) {
     let mut config = ServerConfig::default();
     config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
@@ -83,6 +101,7 @@ async fn bridge(blocked: u8) {
     pause();
     let start = Instant::now();
     let real = std::time::Instant::now();
+    let mut through = Through::new();
     let mut moved = None;
     let mut first = None;
     let mut away = None;
@@ -92,10 +111,10 @@ async fn bridge(blocked: u8) {
     reader.say(thread, script).expect("act while blocked");
     for _ in 0..6000 {
         advance(Duration::from_millis(100)).await;
-        // The relay is reached by real sockets, and they need real time. Without it a quick computer is through with the ten
-        // minutes in two seconds, before the relay has said a word.
-        std::thread::sleep(Duration::from_millis(1));
+        // The relay is reached by real sockets, and they take real time: as much as this computer has for them just now. A
+        // millisecond for each step was mostly enough, and in a slow moment the line was silent for ten of these seconds.
         for _ in 0..5 {
+            through.wait();
             tokio::task::yield_now().await;
         }
         loop {
