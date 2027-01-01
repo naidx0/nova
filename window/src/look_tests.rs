@@ -3238,4 +3238,19 @@ fn who_worked_for_nova() {
         it.s.until("Nova rests", |s| !s.window.nova.desk.paper(nova).works);
         it.shot("3-both-are-done");
     });
+    // The same in an ordinary session.
+    each("754-session", makes, |it| {
+        let of = it.s.window.nova.here().unwrap();
+        let does = "help a asks Explore | Hotels in Oslo | Find three with a pool.\nhelp a behind\n\
+                    help b asks Explore | Letters of the tax office | Find what is owed.\nhelp b behind\n\
+                    help a read hotels.md\nsay Two are on it. I tell you what they find.\nhold\n\
+                    help a done Fjord has a pool.\nhelp b done 4,200 kroner.\n\
+                    say Fjord has a pool and is free. You owe 4,200 kroner, due on 15 April.";
+        it.s.say(does);
+        it.s.until("its words", |s| s.says(".talk").contains("I tell you what they find."));
+        it.shot("1-sent");
+        std::fs::write(it.s.folder().join("go"), "").unwrap();
+        it.s.until("what came of them", |s| s.says(".row-answer").contains("You owe") && !s.window.nova.desk.paper(of).works);
+        it.shot("2-both-are-done");
+    });
 }
