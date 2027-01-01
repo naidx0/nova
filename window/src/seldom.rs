@@ -168,8 +168,10 @@ fn a_second_session_at_the_same_limit_goes_on_too_and_is_told_not_to_alone() {
         s.window.nova.here().unwrap()
     });
     std::fs::write(s.folder().join("go"), "").unwrap();
-    for it in both {
+    for (it, says) in both.into_iter().zip(["One", "Two"]) {
         s.window.nova.act(|d| d.go(View::Thing(it)));
+        // Until the next picture the one before stands there, with the same words and the same button.
+        s.until("its own talk", |s| s.says(".pane.on .answer").contains(says));
         s.until("the limit", |s| s.says(".pane.on .row-ended").contains("limit is reached. It opens again"));
         s.until("it goes on", |s| s.says(".pane.on .goes-on").contains("It goes on by itself at "));
     }
