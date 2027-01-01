@@ -403,7 +403,11 @@ Content-Disposition: attachment; filename=\"../a plan.pdf\"\nContent-Transfer-En
 impl Post {
     /// The letters of this talk.
     async fn letters(&mut self, title: &str) -> Vec<brain::Entry> {
-        let all = self.stream(Which::Open).await.talks;
+        // Of sixty that came one after the other the first is on no page of fifty.
+        let look = Look { count: 100, ..Look::default() };
+        let GotBrain::Stream(Stream { talks: all, .. }) = self.asked(AskBrain::Look(look)).await else {
+            panic!("no stream")
+        };
         let id = all.iter().find(|it| it.title == title).unwrap_or_else(|| panic!("{all:?}")).id;
         let GotBrain::Talk { entries, .. } = self.asked(AskBrain::Talk(id)).await else { panic!("no talk") };
         entries
