@@ -5,7 +5,7 @@
 It builds the tests of the window for that commit and for this one, always with the measure that lies here
 (`calm_tests::two_thousand_sessions`), and runs them by turns. Two computers are never compared, and neither are two runs.
 """
-import argparse, os, pathlib, re, shutil, statistics, subprocess, tempfile
+import argparse, json, os, pathlib, re, shutil, statistics, subprocess, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MEASURE = "window/src/calm_tests.rs"
@@ -25,12 +25,13 @@ def built(commit, room):
             run("git", "fetch", "-q", "--unshallow", "origin", cwd=ROOT)
         run("git", "worktree", "add", "-q", "--detach", at, commit, cwd=ROOT)
         shutil.copy(ROOT / MEASURE, at / MEASURE)
-    env = {**os.environ, "CARGO_TARGET_DIR": str(ROOT / "window/target/list")}
-    says = run("cargo", "test", "--no-run", "--locked", cwd=at / "window", env=env, stderr=subprocess.PIPE, text=True).stderr
-    exe = re.search(r"Executable .*?\((.*nova_window-.*?)\)", says)
-    if not exe: raise SystemExit(f"no program with the tests:\n{says[-3000:]}")
-    to = room / f"{commit or 'this'}{pathlib.Path(exe[1]).suffix}"
-    shutil.copy(at / "window" / exe[1], to)
+    # A folder for each: in one for both, cargo takes what the other built last for its own, for that is newer than the files here.
+    env = {**os.environ, "CARGO_TARGET_DIR": str(room / f"target-{commit or 'this'}")}
+    out = run("cargo", "test", "--no-run", "--locked", "--message-format=json-render-diagnostics", cwd=at / "window", env=env, stdout=subprocess.PIPE, text=True).stdout
+    said = [json.loads(it) for it in out.splitlines() if it.startswith("{")]
+    exe = [it["executable"] for it in said if it.get("executable") and it["target"]["name"] == "nova-window" and it["profile"]["test"]][-1]
+    to = room / f"{commit or 'this'}{pathlib.Path(exe).suffix}"
+    shutil.copy(exe, to)
     return to
 
 
