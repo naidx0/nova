@@ -740,8 +740,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .only-signs .over-signs { border-radius: var(--r-pill); box-shadow: none; }
 .over-view.open + .only-signs .over-signs { background: none; backdrop-filter: none; }
 .dock-in { position: relative; max-width: var(--measure); margin: 0 auto; pointer-events: auto; }
-/* In the first minute the heading stands where it will stand over the box, and what is under it hangs from there. In a low window it goes up. */
-.fresh .dock { --measure: 592px; --over: max(12px, min(50% - 98px, 100% - 460px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
+.fresh .dock { --measure: 592px; --over: max(12px, 50% - var(--new-over, 230px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
 .fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; backdrop-filter: none; mask-image: none; }
 /* The box stands in the middle. A narrow pane keeps the room for a second line of who can answer. In a low window it goes up by what three to go on with need under it. In the half of a split the open tabs stand over it and grow upwards. */
 .fresh .dock:not(:has(> .no-agent)) { --over: max(var(--over-least, 12px), min(50% - var(--to-middle, 98px), 100% - var(--needs, 398px))); }
@@ -1483,6 +1482,7 @@ a.named:hover { background: var(--pressed); }
    that is open or just closes stays on top while one is among its models. */
 .lines.waiting .models-all { flex-basis: 400px; }
 .lines .models-all { max-height: 400px; padding-bottom: 0; scroll-padding: 36px 0 20px; mask-image: none; }
+.lines .models-all.to-top { scroll-padding-top: 0; }
 .lines .models-all.models-longer { mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
 .lines .models-its { padding-bottom: 8px; }
 .lines .models-provider { position: sticky; top: 0; z-index: 1; }
@@ -1491,8 +1491,15 @@ a.named:hover { background: var(--pressed); }
 /* Beside the chart it is narrow. Its own line has the star. */
 .both .model-row:has(.models-new) .model-star { display: none; }
 /* Under the list, and in sight as soon as that opens. What it opens has a place of its own that scrolls. */
-.models-adds { flex: none; margin-top: 2px; }
+.models-adds { flex: 0 1 auto; min-height: 26px; display: flex; flex-direction: column; margin-top: 2px; }
+/* Where there is little room those that one can add give way, and the list keeps three lines. */
+.models-names:has(> .models-adds > .opens) .models-all { flex-shrink: 1000; min-height: 92px; }
+.models-adds > .row { flex: none; }
+.models-adds > .rolls { flex: 0 1 auto; min-height: 0; align-items: stretch; }
+.models-adds > .rolls > .rolled { display: flex; flex-direction: column; }
 .models-adds + .hard { margin-top: 4px; }
+/* In a low window an opened provider has room for its four and the line to the others. */
+@media (max-height: 760px) { .models { padding: 6px 10px; } .models-adds + .hard { margin-top: 0; } }
 .models-others { max-height: 144px; }
 .models-others.alone { max-height: min(260px, calc(100vh - 360px)); }
 .models-adds .row { height: 26px; }

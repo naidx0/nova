@@ -376,11 +376,10 @@ fn grows(s: &mut Screen, down: bool) {
     assert!(far > 0.2 && far > near * 4.0, "it comes from the button: {began:?} to {whole:?}");
 }
 
-/// In a new tab there is as much room above the box as under it. Wherever the models open, the row of tabs stays in sight and
-/// nothing of the sheet is cut. The box stays in sight too, as long as they have room under it: since it stands in the middle
-/// (decided 116) a long list or a low window has not, and then the list lies over the box and is not cut to a few lines.
+/// In a new tab there is about as much room above the box as under it. Wherever the models open, the row of tabs and the
+/// box stay in sight, and nothing of the sheet is cut.
 #[test]
-fn the_models_never_lie_over_the_tabs_and_over_the_box_only_without_room_under_it() {
+fn the_models_lie_neither_over_the_tabs_nor_over_the_box() {
     let models = |names: &[&str]| {
         names.iter().map(|it| serde_json::json!({"name": it, "efforts": ["low", "medium", "high"]})).collect::<Vec<_>>()
     };
@@ -408,7 +407,7 @@ fn the_models_never_lie_over_the_tabs_and_over_the_box_only_without_room_under_i
             (s.rect(sheet), s.rect(s.one(".pane.on")), s.rect(s.one(".pane.on .box")));
         assert!(y >= top && y + high <= h - 8.0, "from {y} to {} and the pane from {top}, at {w} by {h}", y + high);
         assert!(
-            y >= by + bh || y + high <= by || by + bh + 8.0 + high > h - 8.0,
+            y >= by + bh || y + high <= by,
             "from {y} to {} and the box from {by} to {}, at {w} by {h}",
             y + high,
             by + bh

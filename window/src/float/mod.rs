@@ -399,38 +399,8 @@ fn grows(doc: &mut Document, nova: &Nova, it: NodeId, (x, y): (f32, f32)) {
     doc.style(it).var("--from", &format!("{}px {}px", (x - at.x) / part, (y - at.y) / part));
 }
 
-/// So high a sheet can get that has not enough room under the box of a new tab.
-const TALL: f32 = 504.0;
-
-/// How far up from the end of the box a sheet begins, and for which height of the window that was found. Once it lies over
-/// the box it stays there, whatever opens or closes in it.
-struct Lies(f32, f32);
-
-/// The box of a new tab stands in the middle, and half a window is little for a long list. One that has not enough under the
-/// box begins higher and lies over it.
-fn lies_over(doc: &mut Document, sheet: NodeId, node: NodeId, larger: f32) -> f32 {
-    let (high, at) = (doc.viewport.h, doc.rect(node).raw());
-    // It ends with the panes, over the foot of the window.
-    let ends = doc.closest(node, ".panes").map(|it| doc.rect(it).raw()).map_or(high, |it| (it.y + it.h).min(high));
-    let low = at.y + at.h;
-    if let Some(it) = doc.state::<Lies>(sheet).filter(|it| it.1 == high && it.0 > 0.0) {
-        return it.0;
-    }
-    let free = ends - low - 16.0 * larger;
-    // Before it has anything in it nobody knows. After that it is as high as it wants, or as what is free.
-    let is = doc.box_size(sheet).h;
-    if is < 1.0 {
-        return 0.0;
-    }
-    let up = if is < free - 1.0 { 0.0 } else { (TALL * larger - free).max(0.0) };
-    // The row of tabs stays in sight.
-    let up = up.min((low - 64.0 * larger).max(0.0));
-    doc.set_state(sheet, Lies(up, high));
-    up
-}
-
 /// Where a sheet stands that belongs to something, as that lies now.
-fn place(doc: &mut Document, nova: &Nova, sheet: NodeId, under: &Under) -> Option<(AnchorPlacement, AnchorSizing)> {
+fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacement, AnchorSizing)> {
     let (larger, pressed) = (nova.larger(), under.pressed().and_then(|id| doc.get_element_by_id(id)));
     let anchor = match under {
         Under::Face(_) | Under::Window | Under::Box(..) => return None,
@@ -441,10 +411,9 @@ fn place(doc: &mut Document, nova: &Nova, sheet: NodeId, under: &Under) -> Optio
             // It keeps to its pane where that has the room.
             let pane = doc.closest(node, ".pane").map(|it| doc.rect(it).raw()).filter(|it| it.w >= wide + 2.0 * air);
             let left = (at.x + at.w - wide).max(pane.map_or(0.0, |it| it.x) + air);
-            let up = if doc.closest(node, ".fresh").is_some() { lies_over(doc, sheet, node, larger) } else { 0.0 };
             Anchor::Rect(PxRect::<WindowPx>::new(Rect::new(
                 left,
-                at.y - up,
+                at.y,
                 (at.x + at.w - left).max(pane.map_or(0.0, |_| wide)),
                 at.h,
             )))
@@ -476,26 +445,35 @@ fn place(doc: &mut Document, nova: &Nova, sheet: NodeId, under: &Under) -> Optio
         }
         _ => Anchor::Node(pressed?),
     };
-    let (prefer, gap) = match under {
-        Under::Below(_) | Under::Row { .. } => (Side::Below, 4.0),
-        // It gets higher and lower while it is open and never changes its side for that: it takes the one with more room.
-        Under::Above { place, .. }
-            if doc.get_element_by_id(place).is_some_and(|it| {
-                let at = doc.rect(it).raw();
-                // The box of a new tab has as much on either side, and all that belongs to it is under it.
-                doc.closest(it, ".fresh").is_some() || doc.viewport.h - at.y - at.h > at.y
-            }) =>
-        {
-            (Side::Below, 8.0)
-        }
-        _ => (Side::Above, 8.0),
-    };
     // What stands above a box leaves the row of tabs in sight, where the panes are as wide as it.
     let within = match under {
         Under::Above { wide, .. } => pressed
             .and_then(|it| doc.closest(it, ".panes"))
             .filter(|it| doc.rect(*it).raw().w >= (wide + 16.0) * larger),
         _ => None,
+    };
+    let (prefer, gap) = match under {
+        Under::Below(_) | Under::Row { .. } => (Side::Below, 4.0),
+        // It gets higher and lower while it is open and never changes its side for that: it takes the one with more
+        // room. Above that begins under the row of tabs.
+        Under::Above { place, .. }
+            if doc.get_element_by_id(place).map(|it| doc.rect(it).raw()).is_some_and(|at| {
+                let top = within.map_or(0.0, |it| doc.rect(it).raw().y);
+                doc.viewport.h - at.y - at.h > at.y - top
+            }) =>
+        {
+            (Side::Below, 8.0)
+        }
+        _ => (Side::Above, 8.0),
+    };
+    // Under a box there are no tabs, and it may go to the edge of the window. What it hangs from reaches up to the other
+    // edge then, so that it does not turn round and lie over the tabs.
+    let (anchor, within) = match anchor {
+        Anchor::Rect(at) if matches!((under, prefer), (Under::Above { .. }, Side::Below)) => {
+            let at = at.raw();
+            (Anchor::Rect(PxRect::<WindowPx>::new(Rect::new(at.x, 0.0, at.w, at.y + at.h))), None)
+        }
+        anchor => (anchor, within),
     };
     Some((
         AnchorPlacement { anchor, prefer, gap: gap * larger, margin: 8.0 * larger },
@@ -508,7 +486,7 @@ impl Float {
     /// closes, as every menu of a system does.
     fn goes_along(&mut self, doc: &mut Document, nova: &Nova) {
         if let Some((open, node, _)) = &self.sheet {
-            match place(doc, nova, *node, &open.under) {
+            match place(doc, nova, &open.under) {
                 Some((place, sizing)) => doc.set_layer_anchor_sizing(*node, Some(place), sizing),
                 None if self.hung
                     && !(matches!(open.under, Under::Box(..))
@@ -526,7 +504,7 @@ impl Float {
             }
         }
         if let Some((open, node, _)) = &self.top {
-            match place(doc, nova, *node, &open.under) {
+            match place(doc, nova, &open.under) {
                 Some((place, sizing)) => doc.set_layer_anchor_sizing(*node, Some(place), sizing),
                 None if open.under == Under::Window => {}
                 None => hand(doc, Nova::shut_over),
@@ -638,7 +616,7 @@ impl Float {
         doc.append(view.unwrap_or(self.window), node);
         doc.toggle_class(node, "over-sheet", view.is_some());
         doc.show_top_layer(node, LayerTier::Popover, InputTrap::None);
-        let place = place(doc, nova, node, &open.under);
+        let place = place(doc, nova, &open.under);
         if !top {
             self.hung = place.is_some() || view.is_some();
         }
