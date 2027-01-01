@@ -1008,12 +1008,17 @@ async fn clear_away(host: Arc<Host>) {
         }
         let began = Instant::now();
         // The step is over before the pause begins: the lock is not held.
-        let more = host.core().store.clear();
+        let (more, read) = {
+            let store = &mut host.core().store;
+            (store.clear(), store.is_read())
+        };
         if step == 0 {
             let moves = host.core().store.moves();
             let _ = tokio::task::spawn_blocking(moves).await;
         }
         match more {
+            // Whoever reads there is through with it soon.
+            Ok(true) if read => sleep(Duration::from_secs(1)).await,
             Ok(true) => sleep(began.elapsed().max(Duration::from_millis(2))).await,
             Ok(false) => host.deleted.notified().await,
             // A full disk, say. It is only about space, so it can wait.

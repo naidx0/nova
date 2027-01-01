@@ -54,6 +54,8 @@ const PLACES: i64 = 1 << 32;
 /// A change to a row has its `rev` there, so `host` need not have it too: each page more is one more for the disk. An older
 /// version knows only `host`. So that stays less than `SKIP` behind.
 const LAGS: Rev = 1 << 10;
+/// So long a write waits for another one. Nobody but this engine writes, so there is none.
+const WAITS: Duration = Duration::from_secs(5);
 /// In `clearing`, of a place that is being written: how far it is cleared away. An older version begins with it at once.
 const COMES: i64 = -1;
 /// How big the log may stay, in bytes.
@@ -237,7 +239,7 @@ impl Store {
 
     fn try_open(file: &Path) -> Result<Self> {
         let mut db = Connection::open(file)?;
-        db.busy_timeout(Duration::from_secs(5))?;
+        db.busy_timeout(WAITS)?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > VERSION {
             return Err(Error::Newer);
@@ -552,6 +554,7 @@ impl Store {
     /// One small step of clearing away what was deleted. True when there is more to do; then it wants to be called again,
     /// also after a restart. Nobody can see what is left of it: this is only about the disk.
     pub fn clear(&mut self) -> Result<bool> {
+        self.read = false;
         // The index first: it is there after each part.
         let next = "SELECT key, until FROM clearing WHERE until >= 0 ORDER BY key LIMIT 1";
         let next = self.db.prepare_cached(next)?.query_row([], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -566,8 +569,12 @@ impl Store {
         if last {
             // Words of it that streamed until just now, too.
             self.save_words()?;
-            // The log is the last place that has it. It cannot be emptied while someone searches.
-            self.read = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+            // The log is the last place that has it. It cannot be emptied while someone reads, and nobody waits for that here:
+            // all others wait for who runs this.
+            self.db.busy_timeout(Duration::ZERO)?;
+            let read = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
+            self.db.busy_timeout(WAITS)?;
+            self.read = read?;
             if !self.read {
                 self.db.execute("DELETE FROM clearing WHERE key = 0", [])?;
             }
