@@ -111,9 +111,16 @@ pub struct Puppet {
     /// What it was asked beside every talk, and what it says to that. Nothing: it cannot be asked.
     pub thinks: Mutex<Vec<String>>,
     pub says: Mutex<Option<String>>,
-    /// What is used of its plan, which it says only when it is asked.
+    /// What is used of its plan, which it says only when it is asked. So often it was, and while the test holds `plan_waits` its
+    /// answer, which is made up by then, is on its way.
     pub plan: Mutex<Option<health::Used>>,
+    pub plan_asked: AtomicU64,
+    pub plan_waits: tokio::sync::Mutex<()>,
     pub who: Mutex<Option<health::Who>>,
+    /// While the test holds this, who that is comes no further.
+    pub who_waits: tokio::sync::Mutex<()>,
+    /// Nobody is signed in to it, as its program says when it is looked at.
+    pub out: AtomicBool,
     started: mpsc::UnboundedSender<Program>,
 }
 
@@ -143,7 +150,7 @@ impl Puppet {
     pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
         let (started, programs) = mpsc::unbounded_channel();
         let (broken, slow, starts, most, leaves_a_trace) = Default::default();
-        let (thinks, says, plan, who) = Default::default();
+        let (thinks, says, plan, plan_asked, plan_waits, who, who_waits, out) = Default::default();
         let new = Self {
             name,
             broken,
@@ -159,7 +166,11 @@ impl Puppet {
             thinks,
             says,
             plan,
+            plan_asked,
+            plan_waits,
             who,
+            who_waits,
+            out,
             started,
         };
         (Arc::new(new), Programs(programs))
@@ -233,7 +244,7 @@ impl Agent for Puppet {
                 name,
                 label,
                 version: None,
-                signed_in: Some(true),
+                signed_in: Some(!self.out.load(SeqCst)),
                 models: vec![],
                 can,
                 says_who: false,
@@ -244,11 +255,19 @@ impl Agent for Puppet {
     }
 
     fn plan(&self) -> Later<'_, Option<health::Used>> {
-        Box::pin(async { self.plan.lock().unwrap().clone() })
+        Box::pin(async {
+            let said = self.plan.lock().unwrap().clone();
+            self.plan_asked.fetch_add(1, SeqCst);
+            drop(self.plan_waits.lock().await);
+            said
+        })
     }
 
     fn who(&self, _: nova_agents::Key) -> Later<'_, Option<health::Who>> {
-        Box::pin(async { *self.who.lock().unwrap() })
+        Box::pin(async {
+            drop(self.who_waits.lock().await);
+            *self.who.lock().unwrap()
+        })
     }
 
     fn plan_after(&self) -> bool {

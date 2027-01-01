@@ -280,3 +280,33 @@ fn a_router_that_gives_a_new_port_each_time_makes_nobody_busy() {
     }
     assert!(seen[1] <= seen[0] * 3 / 2, "{seen:?}");
 }
+
+/// A lid is shut: this computer says goodbye, and then its networks go one after the other, each a new address. The word
+/// "I am there" that a new address sends may not take the goodbye back.
+#[test]
+fn a_goodbye_stays_one_when_the_network_goes_piece_by_piece() {
+    let mut wrong = vec![];
+    for changes in [false, true] {
+        let known = runs(async {
+            let mut it = Pair::new(17, clear(), 1, false).await;
+            let device = it.hosts[0].host.device.clone();
+            device.leaves();
+            it.goes(50).await;
+            if changes {
+                let device = device.clone();
+                tokio::spawn(async move { device.comes_back().await });
+            }
+            it.goes(150).await;
+            it.net.cut();
+            let control = nova_road::Control::of(it.hosts[1].host.dir.path()).expect("local control");
+            let road = control.road(device.id());
+            let asked = Instant::now();
+            timeout(Duration::from_secs(300), nova_link::Road::gone(&road)).await.is_ok().then(|| asked.elapsed())
+        });
+        println!("an address changes after the goodbye {changes}: known to be away after {known:?}");
+        if known.is_none_or(|it| it > Duration::from_secs(2)) {
+            wrong.push((changes, known));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

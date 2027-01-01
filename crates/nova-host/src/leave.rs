@@ -7,7 +7,7 @@ use nova_link::{Ear, Line, Out};
 use nova_model::{Down, MakeRoom, Stays, files};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, atomic::Ordering},
     time::{Duration, SystemTime},
 };
 use tokio::{sync::watch, time::sleep};
@@ -15,8 +15,10 @@ use tokio::{sync::watch, time::sleep};
 /// Only as long as somebody asks: how often it looks whether it can go.
 const LOOK: Duration = Duration::from_millis(100);
 
-/// What every window hears then, also those on other computers.
+/// What the windows on this computer hear then. Elsewhere it is a line that broke, as the next engine is there in a moment, and
+/// nobody calls this computer away for that.
 const CHANGES: &str = "Nova finishes its update.";
+/// What every window hears, also those on other computers.
 const STOPPED: &str = "Nova was stopped on this computer. It goes on when somebody starts it there.";
 
 /// Which program lies there. One that was put in the place of another is another one.
@@ -58,6 +60,7 @@ impl Host {
         let mut said = None;
         loop {
             let now = if room.stops {
+                self.stops.store(true, Ordering::Relaxed);
                 self.leaves(true, None, STOPPED)
             } else if !is_other(&room.program) {
                 Stays::Same
@@ -115,7 +118,8 @@ impl Host {
         core.leaves = true;
         self.newest.leaves();
         for window in core.windows.values() {
-            window.line.end(Out::words(&Down::Bye { words: words.into() }).ok());
+            let hears = words != CHANGES || window.guest.is_none() && window.device.is_none();
+            window.line.end(hears.then(|| Out::words(&Down::Bye { words: words.into() }).ok()).flatten());
         }
         self.left.notify_one();
         Stays::Leaves

@@ -43,6 +43,21 @@ struct Claude {
     no: u32,
 }
 
+/// With this word it asks nobody by itself, not even what is used of the plan, and says what it heard last. What `--settings`
+/// says counts more than the person's own file, and that more than what is around it. "0" is a yes too, and nothing is a no.
+/// So did 2.1.358. What whoever manages the computer says goes before all of them. Here a file of their own stands for that.
+fn quiet() -> bool {
+    const WORD: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+    let says = |it: String| Some(serde_json::from_str::<Value>(&it).ok()?["env"][WORD].as_str()?.to_owned());
+    let told = env::args().skip_while(|it| it != "--settings").nth(1).and_then(says);
+    let own = |name: &str| {
+        let home = std::path::PathBuf::from(env::var_os("CLAUDE_CONFIG_DIR")?);
+        std::fs::read_to_string(home.join(name)).ok().and_then(says)
+    };
+    let managed = own("managed.json");
+    managed.or(told).or_else(|| own("settings.json")).or_else(|| env::var(WORD).ok()).is_some_and(|it| !it.is_empty())
+}
+
 /// What it was told about time, for a test that asks.
 fn limits() {
     if std::path::Path::new("limits").exists() {
@@ -247,7 +262,8 @@ impl Fake for Claude {
                 {"value": "small", "displayName": "Small", "resolvedModel": "small-1"},
                 {"value": "big", "displayName": "Big", "supportedEffortLevels": ["low", "high"], "resolvedModel": "big-1"}],
                 "commands": [{"name": "review", "description": "Look at a pull request\nand say what is wrong"}],
-                "account": {"email": "someone@example.com"}}),
+                // The name of the plan as its maker has it, which `get_usage` has an older word for.
+                "account": {"email": "someone@example.com", "subscriptionType": "Claude Ultra"}}),
                 );
             }
             ("control_request", "get_usage") if self.old => {
@@ -257,14 +273,24 @@ impl Fake for Claude {
             }
             ("control_request", "get_usage") => {
                 assert_eq!(request["skip_behaviors"], true, "it would read every talk of a week");
+                let mut limits = json!({
+                    "five_hour": {"utilization": 34, "resets_at": "2027-01-15T08:00:00+00:00"},
+                    "seven_day": {"utilization": 61.4, "resets_at": null}, "seven_day_opus": null,
+                    "extra_usage": {"is_enabled": true, "monthly_limit": 5000, "used_credits": 1234, "currency": "USD"},
+                    "model_scoped": [{"display_name": "Fable", "utilization": 80, "resets_at": null}]});
+                if quiet() {
+                    // Of yesterday, and of who was signed in then.
+                    limits = json!({"seven_day": {"utilization": 92, "resets_at": "2027-01-15T08:00:00+00:00"}});
+                }
+                if env::var_os("CLAUDE_CONFIG_DIR")
+                    .is_some_and(|it| std::path::PathBuf::from(it).join("no-answer").exists())
+                {
+                    limits = Value::Null;
+                }
                 Self::reply(
                     id,
                     json!({"session": {"total_cost_usd": self.dollars},
-                        "rate_limits_available": true, "subscription_type": "max", "rate_limits": {
-                        "five_hour": {"utilization": 34, "resets_at": "2027-01-15T08:00:00+00:00"},
-                        "seven_day": {"utilization": 61.4, "resets_at": null}, "seven_day_opus": null,
-                        "extra_usage": {"is_enabled": true, "monthly_limit": 5000, "used_credits": 1234, "currency": "USD"},
-                        "model_scoped": [{"display_name": "Fable", "utilization": 80, "resets_at": null}]}}),
+                        "rate_limits_available": true, "subscription_type": "max", "rate_limits": limits}),
                 );
             }
             ("control_request", "generate_session_title") if !self.old => {

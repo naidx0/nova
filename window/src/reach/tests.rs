@@ -125,7 +125,7 @@ fn nova_opens_a_list_of_the_settings_for_me_and_its_key_leads_back() {
     s.key(Key::Char('j'), ctrl());
     s.run(300.0);
     for (n, (what, name)) in
-        [("connections", "Connections"), ("keys", "Keys"), ("settings", "General")].into_iter().enumerate()
+        [("connections", "Connections"), ("keys", "Keys"), ("settings", "Appearance")].into_iter().enumerate()
     {
         s.say(&format!(r#"tool app {{"do":"show","what":"{what}"}}"#));
         s.until(name, |s| s.says(".set-head h2") == name && s.all(".from-nova").is_empty());
