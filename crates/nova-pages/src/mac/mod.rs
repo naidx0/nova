@@ -257,7 +257,7 @@ pub fn safely<R>(does: impl FnOnce() -> R) -> Option<R> {
 
 impl Drop for Pages {
     fn drop(&mut self) {
-        self.close_all();
+        self.0.close_all();
         safely(|| self.0.makes_last_now());
         self.0.own.close();
         if let Some(watch) = &self.0.no_echo {

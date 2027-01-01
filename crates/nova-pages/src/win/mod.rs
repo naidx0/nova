@@ -397,10 +397,7 @@ impl Pages {
 
 impl Drop for Pages {
     fn drop(&mut self) {
-        self.0.small_ends(None);
-        self.0.no_lines();
-        self.close_all();
-        let quit = self.0.makes_last_now();
+        let quit = self.0.all_end();
         self.0.up.take();
         // SAFETY: after this nobody holds the pointer to `Inner` any more.
         unsafe {
@@ -412,6 +409,16 @@ impl Drop for Pages {
                 PostQuitMessage(code);
             }
         }
+    }
+}
+
+impl Inner {
+    /// Says with which word the program was told to end meanwhile.
+    fn all_end(self: &Rc<Self>) -> Option<i32> {
+        self.small_ends(None);
+        self.no_lines();
+        self.close_all();
+        self.makes_last_now()
     }
 }
 
@@ -788,6 +795,8 @@ unsafe extern "system" fn on_window(
         // The window first: only it knows what lies over the page.
         let result = DefSubclassProc(window, message, w, l);
         match message {
+            // The computer ends, and nobody closes this window any more. Zero: somebody kept it from ending.
+            WM_ENDSESSION if w.0 != 0 => _ = inner.all_end(),
             WM_MOVE => {
                 let pages = inner.pages.borrow().clone();
                 pages.iter().for_each(|page| page.moved());

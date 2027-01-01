@@ -725,13 +725,6 @@ impl Pages {
         self.with(id, |page| self.0.finish(page, End::Cut));
     }
 
-    /// Before the window goes.
-    pub(super) fn close_all(&self) {
-        let pages = self.0.pages.borrow().clone();
-        pages.iter().for_each(|page| page.closed.set(true));
-        pages.iter().for_each(|page| self.close(page.id));
-    }
-
     /// What a page that lies on another computer wanted: `News::Wants`. One that is not waiting for it any more says nothing.
     pub fn brings(&self, id: PageId, no: u64, got: Result<Part, Lacks>) {
         self.with(id, |page| page.far_gives(no, got));
@@ -745,6 +738,13 @@ impl Pages {
 }
 
 impl Inner {
+    /// Before the window goes.
+    pub(super) fn close_all(self: &Rc<Self>) {
+        let pages = self.pages.borrow().clone();
+        pages.iter().for_each(|page| page.closed.set(true));
+        pages.iter().for_each(|page| _ = safely(|| self.close(page.id)));
+    }
+
     /// The person hears that a page did not go where they sent it.
     fn stuck(&self, id: PageId, went: Option<()>) {
         if let Some(page) = self.page(id).filter(|_| went.is_none()) {
