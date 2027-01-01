@@ -460,7 +460,7 @@ impl Page {
                 control.cut.set(true);
                 match self.up.upgrade().filter(|_| self.has_my_store() && !any_renews()) {
                     Some(inner) => inner.closes_last(&control.view, &control.controller),
-                    None => drop(control.controller.Close()),
+                    None => _ = control.controller.Close(),
                 }
             }
         }

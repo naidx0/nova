@@ -170,16 +170,16 @@ pub fn any_renews() -> bool {
     all_pages().iter().any(|page| page.renews())
 }
 
-thread_local!(static WENT: Cell<u64> = const { Cell::new(0) });
+thread_local!(static VIEWS: Cell<u64> = const { Cell::new(0) });
 
 /// So many views that could renew one have gone by now. A page can open and close again while the engine is asked, and then
 /// what the engine said is older than what its site gave since.
-pub fn went() -> u64 {
-    WENT.get()
+pub fn views_gone() -> u64 {
+    VIEWS.get()
 }
 
 pub fn a_view_goes() {
-    WENT.set(WENT.get() + 1);
+    VIEWS.set(VIEWS.get() + 1);
 }
 
 /// All pages of all windows.

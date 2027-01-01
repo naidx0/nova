@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Interface;
 
 use super::Inner;
-use super::both::{NOBODY, Timer, any_renews, went};
+use super::both::{NOBODY, Timer, any_renews, views_gone};
 use super::page::{ask_view, read};
 use crate::signs::lasting;
 
@@ -63,7 +63,7 @@ impl Inner {
             return self.timer(NOBODY, Timer::Kept, ON_ITS_WAY);
         }
         let its: Vec<_> = self.closing.borrow().iter().map(|it| it.controller.clone()).collect();
-        let (up, to, before) = (Rc::downgrade(self), view.clone(), went());
+        let (up, to, before) = (Rc::downgrade(self), view.clone(), views_gone());
         let goes = move || {
             let Some(inner) = up.upgrade() else { return };
             let mut all = inner.closing.borrow_mut();
@@ -74,7 +74,7 @@ impl Inner {
         let there = move |all: Result<Value, String>| {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |it| it.as_secs_f64());
             // One can have opened since it was asked.
-            let all = if !quiet || any_renews() || went() != before {
+            let all = if !quiet || any_renews() || views_gone() != before {
                 vec![]
             } else {
                 lasting(&all.unwrap_or_default(), now)
@@ -102,7 +102,7 @@ impl Inner {
     pub fn closes_those(&self, all: bool) {
         let goes: Vec<_> = self.closing.borrow_mut().extract_if(.., |it| all || it.done).collect();
         // SAFETY: live controllers on their own thread, or ones that say no.
-        goes.iter().for_each(|it| drop(unsafe { it.controller.Close() }));
+        goes.iter().for_each(|it| _ = unsafe { it.controller.Close() });
     }
 
     /// Nova closes, and its pages are closed. The engine answers in milliseconds, or never. Says with which word the program

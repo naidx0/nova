@@ -50,8 +50,7 @@ use windows::core::{HSTRING, Interface, PCWSTR, w};
 use crate::line::Jobs;
 use crate::signs::Sites;
 use crate::{
-    Button, Chord, Does, Download, End, Free, Hear, Holder, Logins, May, Memory, Mouse, News, Ours, PageId, Profile,
-    Watch,
+    Button, Chord, Does, Download, End, Free, Hear, Holder, Logins, May, Memory, Mouse, News, Ours, PageId, Watch,
 };
 use both::{Page, Timer};
 pub use extends::extends;

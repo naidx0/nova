@@ -14,7 +14,7 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataRecord, WKWebsiteDataStore};
 use serde_json::{Value, json};
 
-use super::both::{NOBODY, Page, Timer, any_renews, went};
+use super::both::{NOBODY, Page, Timer, any_renews, views_gone};
 use super::{Inner, Pages};
 use crate::signins::{Came, Cookie, Named, SameSite, Took, site_at};
 use crate::signs::{LASTS, Secret, signed_in};
@@ -36,12 +36,12 @@ impl Inner {
 
     fn makes_all_last(&self, done: impl FnOnce() + 'static) {
         let Some(cookies) = self.cookies.get().filter(|_| !any_renews()).cloned() else { return done() };
-        let (to, before) = (cookies.clone(), went());
+        let (to, before) = (cookies.clone(), views_gone());
         has(&cookies, move |all| {
             // One can have opened since it was asked.
             let all: Vec<_> = all
                 .iter()
-                .filter(|it| it.isSessionOnly() && !any_renews() && went() == before)
+                .filter(|it| it.isSessionOnly() && !any_renews() && views_gone() == before)
                 .filter_map(|it| with_days(it))
                 .collect();
             let one = after(all.len() + 1, done);
