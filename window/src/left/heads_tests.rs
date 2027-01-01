@@ -5,6 +5,7 @@ use nova_model::ThingId;
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, PointerType};
 
 use super::tests::with;
+use crate::control::came::tests::pulled::Film;
 use crate::table::tests::{row_of, sessions};
 use crate::tests::Screen;
 
@@ -543,4 +544,161 @@ fn new_group_is_in_sight_in_a_long_list_and_over_the_page() {
     lets_go(&mut s, to);
     assert_eq!(s.window.nova.desk.thing(all[0]).unwrap().group.as_deref(), Some("New group"));
     assert_eq!(s.all(".left.over #naming").len(), 1);
+}
+
+const SAID: [&str; 12] = [
+    "Plan for the week",
+    "Receipt one cent off",
+    "Letter to the tax office",
+    "New photos for the start",
+    "Notes of Monday",
+    "Till on one page",
+    "Receipts of last year",
+    "Opening hours",
+    "Ideas for the summer",
+    "Labels for the shelf",
+    "What can be deducted",
+    "A page about bread",
+];
+
+fn to_look_at() -> Screen {
+    let of = [None, Some("Shop"), Some("Taxes"), Some("Website")];
+    open(with(12, |n, it| (it.group, it.name) = (of[n as usize % 4].map(Into::into), SAID[n as usize].into())), 4)
+}
+
+/// `NOVA_PICTURES=<folder>`: before, with a head in the hand, after, and with a session in the hand.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_heads_by_hand() {
+    for look in ["dusk", "night", "black"] {
+        for how in ["1440", "480", "slim"] {
+            let mut s = to_look_at();
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            let size = if how == "480" { (480.0, 800.0) } else { (1440.0, 900.0) };
+            s.window.ui.set_viewport(size.0, size.1, 2.0);
+            s.run(600.0);
+            match how {
+                "480" => s.press("#fold"),
+                "slim" => s.key(Key::Char('b'), Modifiers { primary: true, ..Modifiers::default() }),
+                _ => {}
+            }
+            s.run(600.0);
+            if how == "slim" {
+                for name in ["Shop", "Taxes", "Website"] {
+                    s.window.nova.act(|d| d.fold_group(name));
+                }
+                s.run(600.0);
+            }
+            let name = |step: &str| format!("heads-{look}-{how}-{step}");
+            s.still(&name("1-before"));
+            let (from, top) = (at(&mut s, "Website"), at(&mut s, "default"));
+            s.carries(from, (from.0, top.1 + 50.0));
+            s.run(300.0);
+            s.still(&name("2-in-the-hand"));
+            moves(&mut s, (from.0, top.1 - 4.0));
+            lets_go(&mut s, (from.0, top.1 - 4.0));
+            s.still(&name("3-after"));
+            let row = s.all(SESSIONS)[0];
+            let from = s.middle(row);
+            s.carries(from, (from.0 + 12.0, from.1 + 30.0));
+            let to = s.middle(s.one(NEW));
+            s.still(&name("4-a-session-in-the-hand"));
+            moves(&mut s, to);
+            moves(&mut s, to);
+            s.still(&name("5-over-new-group"));
+            s.key(Key::Escape, Modifiers::default());
+        }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, 60 pictures a second: a head from the bottom to the top, and a session into a new group.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_heads_by_hand() {
+    let Some(mut film) = Film::new("heads-film-", (1120.0, 700.0), 2) else { return };
+    let mut s = to_look_at();
+    s.window.nova.act(|d| _ = d.set("frame", "night"));
+    film.begins(&mut s, "1  A group from the bottom to the top");
+    film.runs(&mut s, 60);
+    let it = head(&s, "Website");
+    film.takes(&mut s, it);
+    let from = film.hand;
+    film.moves(&mut s, (from.0, from.1 - 40.0), 50);
+    film.runs(&mut s, 30);
+    let top = at(&mut s, "default");
+    film.moves(&mut s, (from.0, top.1 - 4.0), 130);
+    film.runs(&mut s, 50);
+    film.lets_go(&mut s, 150);
+    assert_eq!(heads(&mut s)[0], "Website");
+
+    let (mut s, all) = sessions(&["Receipt one cent off", "Letter to the tax office", "Opening hours"]);
+    s.window.nova.act(|d| _ = d.set("frame", "night"));
+    s.window.nova.act(|d| d.put_in_group(all[0], Some("Shop")));
+    s.run(600.0);
+    film.begins(&mut s, "2  A session into a new group");
+    film.runs(&mut s, 60);
+    let row = row_of(&s, all[1]);
+    film.takes(&mut s, row);
+    let from = film.hand;
+    film.moves(&mut s, (from.0 + 10.0, from.1 + 30.0), 50);
+    film.runs(&mut s, 30);
+    let to = s.middle(s.one(NEW));
+    film.moves(&mut s, to, 100);
+    film.runs(&mut s, 50);
+    film.lets_go(&mut s, 80);
+    for c in "Taxes".chars() {
+        s.key(Key::Char(c), Modifiers::default());
+        film.runs(&mut s, 14);
+    }
+    film.runs(&mut s, 20);
+    s.key(Key::Enter, Modifiers::default());
+    film.runs(&mut s, 120);
+    assert_eq!(s.window.nova.desk.thing(all[1]).unwrap().group.as_deref(), Some("Taxes"));
+}
+
+/// `NOVA_PICTURES=<folder>`: what an order costs, and the list when nobody puts anything elsewhere, in milliseconds.
+#[test]
+#[ignore = "numbers to look at"]
+fn what_an_order_costs() {
+    let mut says = String::new();
+    let middle = |mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        all[all.len() / 2]
+    };
+    for many in [10, 2_000] {
+        let mut s = open(with(many, |n, it| it.group = Some(format!("Group{}", n % 9))), 10);
+        let thing = s.window.nova.desk.left().iter().find_map(|it| match it {
+            nova_desk::Left::In(id) => Some(*id),
+            _ => None,
+        });
+        let thing = thing.unwrap();
+        s.moment();
+        let of = |s: &mut Screen, says: &mut String, what: &str, does: &mut dyn FnMut(&mut Screen, usize)| {
+            let mut all = vec![];
+            for n in 0..41 {
+                all.push(s.moment_of(|s| does(s, n)).works);
+                s.run(400.0);
+            }
+            *says += &format!("{many} sessions, {what}: {:.2}\n", middle(all));
+        };
+        of(&mut s, &mut says, "a new name, nobody drags", &mut |s, n| {
+            s.window.nova.act(|d| d.rename(thing, &format!("Name {n}")));
+        });
+        of(&mut s, &mut says, "one order by key", &mut |s, n| {
+            let before = Some("Group0").filter(|_| n % 2 == 0);
+            super::puts(&mut s.window.nova, "Group4", before, true);
+        });
+        let list = s.one(".left .list");
+        s.window.ui.set_scroll(list, 0.0, 0.0);
+        s.run(200.0);
+        let from = at(&mut s, "Group0");
+        let first = s.moment_of(|s| s.carries(from, (from.0, from.1 + 30.0)));
+        says += &format!("{many} sessions, taken, folded and nine pictures: {:.2}\n", first.works);
+        s.run(300.0);
+        of(&mut s, &mut says, "one move of the hand", &mut |s, n| {
+            let (x, y) = (from.0, from.1 + 30.0 + (n % 20) as f32 * 9.0);
+            s.does(InputEvent::PointerMove { x, y, pointer: Pointer::default(), mods: Modifiers::default() });
+        });
+    }
+    crate::tests::notes("what-an-order-costs", &says);
 }
