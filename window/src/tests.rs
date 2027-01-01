@@ -646,10 +646,28 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
-    /// The gear, and there "General": for who has begun nothing yet the settings open at what is not set up.
+    /// The gear, and there its first page: for who has begun nothing yet the settings open at what is not set up.
     pub fn general(&mut self) {
         self.press("#settings");
-        self.press("#list-general");
+        if self.all("#list-appearance").is_empty() && !self.all("#list-general").is_empty() {
+            return self.press("#list-general");
+        }
+        self.press("#list-appearance");
+    }
+
+    /// The gear, and one page there with all that it has.
+    pub fn sheet(&mut self, name: &str) {
+        self.general();
+        // In a narrow window the row of them goes on sideways.
+        let list = self.one(&format!("#list-{name}"));
+        self.window.ui.scroll_into_view(list, stencil_ui::ScrollBlock::Nearest);
+        self.run(100.0);
+        self.press_with(list, PointerButton::Primary);
+        self.run(300.0);
+        if !self.all("#settings-more").is_empty() {
+            self.press("#settings-more");
+            self.run(500.0);
+        }
     }
 
     /// What is there under this node, by its place in the interface.
@@ -989,6 +1007,13 @@ impl Screen {
         self.shot(name);
     }
 
+    /// So narrow that nothing has room beside a talk. A plan opens out of the box then.
+    pub fn no_side(&mut self) {
+        let high = self.window.ui.viewport.h;
+        self.window.ui.set_viewport(crate::panes::OVER - 20.0, high, 1.0);
+        self.run(400.0);
+    }
+
     pub fn still_at(&mut self, name: &str, wide: f32, high: f32) {
         if std::env::var_os("NOVA_PICTURES").is_some() {
             self.window.ui.set_viewport(wide, high, 2.0);
@@ -1138,6 +1163,8 @@ fn an_agent_that_is_gone_goes_from_the_first_picture_without_a_jump() {
         s.shot(&format!("names-{wide}"));
         let stands = |s: &mut Screen| [".now-ready", ".box"].map(|it| s.rect(s.one(it)));
         let first = stands(&mut s);
+        // The look with which it began can still be at work, and who asks meanwhile hears what that one heard before.
+        s.until("the first look is over", |s| !s.window.nova.desk.asks_agents(0));
         tells(s.folder(), &[]);
         s.window.nova.act(|d| d.look_again());
         s.until("the others are gone", |s| s.says(".now-ready") == "Pretend is ready");
@@ -2271,6 +2298,8 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
 fn the_same_words_have_the_same_dots_whatever_was_drawn_between() {
     let words = |s: &mut Screen| {
         s.window.ui.set_viewport(1200.0, 800.0, 2.0);
+        // The words under the pointer have another light, and it lies where it pressed last.
+        s.over_nothing();
         s.run(600.0);
         let (image, at) = (s.image(), s.one(".answer"));
         dots(&image, s.rect(at))
@@ -3998,6 +4027,8 @@ fn everything_larger_is_the_same_window_only_larger() {
         places(s, 100, None);
     }
     let mut s = Screen::new();
+    // The ribbon of the set up comes when all was looked at.
+    s.run(2_500.0);
     let mut wrong = vec![];
     same(&mut s, "a new tab", None, &mut wrong);
     s.types("what is the differ");
@@ -4200,7 +4231,7 @@ fn pictures_of_the_rest() {
     shot(&mut s, "projects", &|_| ());
     shot(&mut s, "usage", &|s| s.press("#usage"));
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
-    for list in ["general", "connected", "keys"] {
+    for list in ["appearance", "agents", "browser", "notifications", "connected", "keys", "computers"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.general();
             s.press(&format!("#list-{list}"));

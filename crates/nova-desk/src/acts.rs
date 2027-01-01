@@ -346,7 +346,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Settle { settled, at: pressed, .. }, Row::Thing(thing)) => {
             thing.pressed(*settled, Thing::pressed_at(*pressed, at))
         }
-        (Act::Seen { .. }, Row::Thing(thing)) if thing.mark == Mark::Fresh => thing.mark = Mark::Seen,
+        (Act::Seen { .. }, Row::Thing(thing)) => thing.read(true),
         (Act::With { to, .. }, Row::Thing(thing)) => thing.with = *to,
         // Something of it may still run: then the computer says no.
         (Act::Copy { take: true, .. }, Row::Thing(Thing { background: Some(_), .. })) => {}
@@ -636,6 +636,9 @@ impl Desk {
         self.letters_go(thing, &mut files);
         // Also when nothing runs as far as this window knows: the engine may be at the message before this one.
         let how = how.unwrap_or(How::Now);
+        if how == How::Now {
+            self.goes_in(thing, item);
+        }
         // What waits elsewhere for somebody who answers goes to this one, too.
         if pick.as_ref().is_some_and(|it| self.first_pick(h, it)) {
             self.agents_in(h);
@@ -1209,6 +1212,7 @@ impl Desk {
         let act = Act::SendNow { item };
         if self.stops_here(thing) && !self.waits_already(thing.0, &act) {
             self.sent_as_it_was(thing, item);
+            self.goes_in(thing, item);
             self.act(thing.0, act);
         }
     }

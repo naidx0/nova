@@ -3,6 +3,9 @@
 //! `program` is all of it, as `nova host <folder>` runs it; `run` starts it inside another program. `acts` is what each
 //! act changes, `turn` is one thread at work, `words` is what they write for the list. Terminals, pages, routines and MCP will each be another file with its own `Order`s and tasks beside `turn`.
 
+// What keeps everything going is one future in another, deeper than the compiler looks by itself.
+#![recursion_limit = "256"]
+
 mod accounts;
 mod acts;
 mod app;
@@ -89,7 +92,7 @@ use nova_model::{
 use nova_model::{
     LIBRARY,
     files::Files,
-    health::{Device, First, Used},
+    health::{Device, First, Span, Used},
     servers::{AskServer, Patience},
 };
 use nova_store::{Finder, Keep, News, Store, Write, no};
@@ -370,6 +373,8 @@ struct Host {
     core: Mutex<Core>,
     /// The models that each agent named when it was last asked. Read while the core is held, so never the other way round.
     models: Mutex<HashMap<String, Vec<nova_model::ModelInfo>>>,
+    /// Since when that holds, and whose list it is: a talk that is older than a look knows less. Asked while `models` is held.
+    dated: Mutex<HashMap<String, (Instant, Listed)>>,
     /// The version that each had then.
     versions: Mutex<HashMap<String, String>>,
     /// What each said last, with the sign-in that is in use: what Nova does by itself starts no program to hear it again.
@@ -491,6 +496,8 @@ struct Core {
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
+    /// What a talk said of its plan while it is found out whose sign-in its program works with, by `Heard::run`.
+    early: HashMap<Uuid, Option<(Vec<Span>, String)>>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
     freely: Vec<(ThingId, String)>,
     /// Who is at the door for other programs.
@@ -657,6 +664,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         swarm,
         finder: Mutex::new(store.finder().map_err(|e| e.to_string())?),
         models: Mutex::default(),
+        dated: Mutex::default(),
         versions: Mutex::default(),
         lately: Mutex::default(),
         mute: Mutex::default(),
@@ -686,6 +694,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans: vec![],
             plans_move: moves,
             plans_asked: HashMap::new(),
+            early: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
             sight: HashMap::new(),
@@ -761,6 +770,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
     running.spawn(brain::sorts_old(host.clone()));
+    running.spawn(health::whose_plans(host.clone()));
     running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {
@@ -2187,6 +2197,10 @@ impl Host {
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().programs == programs {
+            if info.signed_in == Some(false) {
+                let key = self.key_in_use(name);
+                self.core().plan_of_nobody(&key);
+            }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
             if silent || !info.says_who && info.signed_in == Some(false) {
                 lock(&self.mute).insert(name.into());
@@ -2200,12 +2214,32 @@ impl Host {
     async fn asks_itself(self: &Arc<Self>, agent: &dyn Agent, by: By) -> AgentInfo {
         let programs = self.core().programs;
         let sign_in = agent.help().sign_in.unwrap_or_default();
+        let began = Instant::now();
         match timeout(LOOK, agent.look()).await {
             Ok(info) => {
-                let listed = if info.models.is_empty() { Listed::Unknown } else { Listed::Program };
+                // One that is asked in a talk without a project may name others in one.
+                let own = !info.models.is_empty() && !agent.efforts_one_at_a_time();
+                let listed = if own { Listed::Program } else { Listed::Unknown };
                 let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by, programs).await;
                 info.can = nova_agents::can(agent, info.can);
-                lock(&self.models).insert(agent.name().into(), info.models.clone());
+                let same = agent.efforts_one_at_a_time()
+                    && info.version.as_ref().is_some_and(|v| lock(&self.versions).get(agent.name()) == Some(v));
+                {
+                    let (mut known, mut dated) = (lock(&self.models), lock(&self.dated));
+                    let (old, date) = (known.get(agent.name()), dated.get(agent.name()));
+                    let newer = date.filter(|it| agent.efforts_one_at_a_time() && it.0 > began);
+                    if let Some(((_, listed), old)) = newer.zip(old) {
+                        // A talk opened after this look began and has already named its models.
+                        (info.models, info.listed) = (old.clone(), *listed);
+                    } else {
+                        if same && let Some(old) = old {
+                            let selected = info.models.first().map(|it| it.id.clone());
+                            said::learned(&mut info.models, old, selected.as_deref());
+                        }
+                        known.insert(agent.name().into(), info.models.clone());
+                        dated.insert(agent.name().into(), (began, info.listed));
+                    }
+                }
                 lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());
                 {
                     let (mut core, name) = (self.core(), agent.name());

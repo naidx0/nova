@@ -265,13 +265,16 @@ impl Access {
         all.map(|line| line.stats().udp_rx.bytes).sum()
     }
 
-    /// Says goodbye on every line. Until this computer is `back`, or for a while when it stays after all, nobody gets a new
-    /// one: whoever dials at once would take it for awake again.
+    /// Says goodbye on every line of the person's own. Until this computer is `back`, or for a while when it stays after all,
+    /// none of them gets a new one: whoever dials at once would take it for awake again. A guest hears nothing of it, their
+    /// line is lost as any other.
     pub fn leave(&self) {
         *self.left.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), SystemTime::now()));
         let Ok(book) = locked(&self.book) else { return };
         for line in book.lines.iter().filter_map(WeakConnectionHandle::upgrade) {
-            line.close(crate::wire::BYE.into(), b"");
+            if book.record.guest(line.remote_id()).is_none() {
+                line.close(crate::wire::BYE.into(), b"");
+            }
         }
     }
 
@@ -401,7 +404,7 @@ impl Access {
         } else {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
-        if self.leaves() {
+        if thread.is_none() && self.leaves() {
             peer.close(crate::wire::BYE.into(), b"");
             return Err(io::ErrorKind::NotConnected.into());
         }

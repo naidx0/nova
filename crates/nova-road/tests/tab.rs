@@ -1607,9 +1607,10 @@ async fn at_its_limit(win: &mut Window) -> (Value, Value) {
     let thread = win.screen()["current"].clone();
     win.press(json!({"action":"edit","thread":thread,"text":"limit 95"}));
     win.press(json!({"action":"send","thread":thread}));
-    // The desk of these tests lives on a day long ago, and the limit is an hour and a half from now.
+    // The desk of these tests lives on a day long ago, and the limit is an hour and a half from now: late in the day, tomorrow.
     win.desk.time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
-    let waits = |v: &Value| v["now"][1].as_str().is_some_and(|it| it.starts_with("Plan opens at "));
+    let opens = |says: &str| says.starts_with("Plan opens ") && says.contains(" at ");
+    let waits = |v: &Value| v["now"][1].as_str().is_some_and(opens);
     (thread, win.until("that it waits", waits).await)
 }
 

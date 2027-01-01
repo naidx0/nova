@@ -10,7 +10,6 @@ use super::{beside, open, start, view};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{focus, press};
-use crate::start::Icon;
 
 /// So many names are read at once.
 const MOST: usize = 6;
@@ -107,7 +106,7 @@ pub fn way(doc: &mut Document, at: NodeId, it: &Plan, id: String) -> NodeId {
     let title = if it.title.is_empty() { "A plan".into() } else { plain(&it.title) };
     ui!(retain doc, at =>
         <button id={id} class="step-now plan-off" title={title.clone()} aria-label={format!("Open the plan: {title}")} on:click={press(move |n| open(n, thing))}>
-            <i class="plan-is" aria-hidden="true"><i:{Icon::Goal}/></i><span class="fades">"Plan"</span>
+            {|doc: &mut Document, at| super::strokes::draw(doc, at, &it.real().map(nova_desk::far).collect::<Vec<_>>())}<span class="fades">"Plan"</span>
         </button>
     )
 }
@@ -125,7 +124,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
     ui!(retain doc, at =>
         <div class="question plan-comes" role="group" aria-label={format!("Plan: {title}")} exit={ExitTransition::class("question-goes")}><div class="question-in">
             <div class="question-words scrolls">
-                <p class="asked"><i class="plan-is" aria-hidden="true"><i:{Icon::Goal}/></i><span class="fades" title={title.clone()}>{&title}</span></p>
+                <p class="asked"><span class="plan-is">{|doc: &mut Document, at| super::strokes::draw(doc, at, &it.real().map(nova_desk::far).collect::<Vec<_>>())}</span><span class="fades" title={title.clone()}>{&title}</span></p>
                 <ol class="plan-names">
                     for (nth, step) in it.real().take(all - more).enumerate(), key = step.id {
                         <li><span class="pl-sign">{|doc: &mut Document, at| view::sign(doc, at, nova, thing, step, nth + 1)}</span><span class="fades">{called(&step.words)}</span></li>

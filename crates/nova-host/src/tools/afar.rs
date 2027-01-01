@@ -506,6 +506,8 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             ToDo::Act(act) => match *act {
                 Act::Say { .. } => goes |= !left.contains(&id),
                 Act::Settle { settled, at, .. } => row.pressed(settled, Thing::pressed_at(at, w.now)),
+                Act::Seen { .. } => row.read(true),
+                Act::Unseen { .. } => row.read(false),
                 _ => {}
             },
             _ => {}
@@ -1836,7 +1838,7 @@ impl Host {
         };
         let works = async {
             let (mut said, mut marked) = (HashSet::new(), HashSet::new());
-            let mut first = Some(anew);
+            let (mut first, mut done) = (Some(anew), None);
             loop {
                 let news = self.answers.notified();
                 if !active() {
@@ -1854,6 +1856,10 @@ impl Host {
                     line.room().await;
                     line.send(Out::words(&FromWorker::News(Box::new(part))).ok()?);
                 }
+                // Not before what it changed is on its way: until then the row of before would stand there again.
+                if let Some(it) = done.take() {
+                    line.send(Out::words(&it).ok()?);
+                }
                 if clears {
                     tokio::spawn(self.clone().clears_brought());
                 }
@@ -1864,7 +1870,7 @@ impl Host {
                             let id = it.id;
                             // What could not be kept is not answered either, so it comes again.
                             let outcome = self.does_for(&host, it).await.ok()?;
-                            line.send(Out::words(&FromWorker::Done { id, outcome }).ok()?);
+                            done = Some(FromWorker::Done { id, outcome });
                         }
                     },
                     () = news => sleep(SOON).await,
@@ -2822,6 +2828,9 @@ impl Host {
             if me.room {
                 return refuse(NoCode::Forbidden, "A session in a shared room starts helpers only on this computer.");
             }
+            if me.alone {
+                return refuse(NoCode::Forbidden, ONLY_HERE);
+            }
             if *alone {
                 return refuse(NoCode::Invalid, "On another computer you start only helpers. Leave alone out.");
             }
@@ -3286,8 +3295,14 @@ pub struct Begin {
     pub copy: bool,
 }
 
+/// Nobody sits at a run of a routine, and only the engine that runs it knows that.
+pub const ONLY_HERE: &str = "Helpers of a routine work only on the computer where it runs.";
+
 /// It stands here from now on, and that computer hears of it.
 pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
+    if routines::alone(w, home.me.id)? {
+        return refuse(NoCode::Forbidden, ONLY_HERE);
+    }
     stands_there(w, home, &it)?;
     wants_start(w, home, it)
 }

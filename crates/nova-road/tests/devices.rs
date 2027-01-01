@@ -605,6 +605,29 @@ async fn a_goodbye_from_before_it_woke_says_nothing_any_more() {
     tokio::join!(host.close(), window.close());
 }
 
+/// Whoever was let into one session learns that the line is lost, as ever, and not that the person shut their computer.
+#[tokio::test]
+async fn a_guest_hears_no_goodbye() {
+    let book = MemoryLookup::new();
+    let host = local(&book, Memory::new()).await;
+    let (window, guest) = (local(&book, Memory::new()).await, local(&book, Memory::new()).await);
+    let (_door, _hears) = (host.door(), window.door());
+    let invite = host.invite().await.unwrap();
+    let own = window.pair(invite.link(), invite.digits()).await.unwrap();
+    let invite = host.invite_thread(nova_model::ThingId::new()).await.unwrap();
+    let lent = guest.pair(invite.link(), invite.digits()).await.unwrap();
+    let (mut mine, mut theirs) = (own.dial().await.unwrap(), lent.dial().await.unwrap());
+    mine.write_u8(1).await.unwrap();
+    theirs.write_u8(1).await.unwrap();
+    host.leaves();
+    timeout(HANGS, own.gone()).await.expect("the person's own window hears it");
+    assert!(timeout(Duration::from_millis(500), lent.gone()).await.is_err(), "the guest was told");
+    assert!(!nova_link::is_gone(&lent).await);
+    let again = timeout(Duration::from_millis(500), lent.dial()).await;
+    assert!(!nova_link::is_gone(&lent).await && !again.is_ok_and(|it| it.is_err()), "nor does one who calls again");
+    tokio::join!(host.close(), window.close(), guest.close());
+}
+
 #[tokio::test]
 async fn relays_are_asked_all_at_once() {
     let mut all = vec![];

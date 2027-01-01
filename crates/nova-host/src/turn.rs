@@ -187,6 +187,8 @@ impl Worked {
 /// An agent's program that is there.
 struct Live {
     session: Session,
+    /// A later look at the program may have removed a provider.
+    opened: Instant,
     agent: String,
     /// Who has its turn, or had it last.
     pick: Pick,
@@ -1708,7 +1710,7 @@ impl Worker {
                 false
             }
             Some(Event::Used(spans, plan)) => {
-                self.host.core().used(&live.agent, spans, plan);
+                self.host.says_used(self.thing, &live.agent, spans, plan);
                 false
             }
             Some(Event::Gone(_)) | None => true,
@@ -2205,8 +2207,11 @@ impl Worker {
                         host.rests(thing, true);
                     }
                     Some(Event::Serves(serves)) => drop(self.serves(serves)),
-                    Some(Event::Who { signed_in, models }) => host.hears_who(self.thing, &live.agent, signed_in, models),
-                    Some(Event::Used(spans, plan)) => host.core().used(&live.agent, spans, plan),
+                    Some(Event::Who { signed_in, models, selected }) => {
+                        host.hears_who(self.thing, &live.agent, signed_in, models, selected.as_deref(), live.opened)
+                    }
+                    Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
+                    Some(Event::Used(spans, plan)) => host.says_used(self.thing, &live.agent, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
                     Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
                     Some(Event::Summed(name)) => shortened(&host, self.thing, &summed(&name)).unwrap_or_default(),
@@ -2609,6 +2614,7 @@ impl Worker {
                         _ = held.set(now);
                         return Err(Why::Failed(why.into()));
                     }
+                    let opened = Instant::now();
                     let mut session = agent.start(start).await;
                     #[cfg(feature = "pretend")]
                     let straight = crate::STRAIGHT.load(std::sync::atomic::Ordering::SeqCst);
@@ -2619,11 +2625,12 @@ impl Worker {
                     }
                     loop {
                         match session.events.recv().await {
-                            Some(Event::Ready { resume, model }) => return Ok((session, resume, model)),
+                            Some(Event::Ready { resume, model }) => return Ok((session, resume, model, opened)),
                             Some(Event::Gone(why)) => return Err(why),
-                            Some(Event::Who { signed_in, models }) => {
-                                host.hears_who(thing, &pick.agent, signed_in, models)
+                            Some(Event::Who { signed_in, models, selected }) => {
+                                host.hears_who(thing, &pick.agent, signed_in, models, selected.as_deref(), opened)
                             }
+                            Some(Event::Efforts { model, efforts }) => host.hears_efforts(&pick.agent, &model, efforts),
                             None => return Err(Why::CutOff),
                             Some(_) => {}
                         }
@@ -2679,7 +2686,10 @@ impl Worker {
             };
             let Some(came) = came else { return no(format!("{name} did not start in time.")) };
             match came {
-                Ok((session, found, model)) => {
+                Ok((session, found, model, opened)) => {
+                    if agent.opens_without_sign_in() {
+                        host.lifts_refusal(&pick.agent);
+                    }
                     if resume.is_none() {
                         // A new talk, or another agent: what is known is about the one before.
                         let _ = host.write(Keep::Soon, |w| w.change_thing(self.thing, |it| it.fill = None));
@@ -2702,6 +2712,7 @@ impl Worker {
                     let taken_back = host.write(Keep::Soon, |w| self::taken_back(w, self.thing)).unwrap_or(taken_back);
                     self.live = Some(Live {
                         session,
+                        opened,
                         agent,
                         pick: pick.clone(),
                         folder,
@@ -3414,7 +3425,13 @@ impl Worker {
             });
         }
         let mut tries = None;
+        let theirs = matches!(ended.why, Why::Limit { .. }) && host.works_as_another(self.thing, &t.agent);
         match ended.why {
+            // That is the plan of the account before, and the next program begins with the one of now.
+            Why::Limit { .. } if theirs => {
+                self.signed_out(&t.agent);
+                tries = Some((now(), 0));
+            }
             Why::Limit { until: Some(until) } => {
                 let plans = host.core().plans.clone();
                 tries = Some(host.swarm.limit(&t.agent, chosen.clone(), until, t.at, &plans));
@@ -3459,7 +3476,11 @@ impl Worker {
             }
             let (at_plan, next) = match (prompt, &ended.why) {
                 (Some((id, run, _)), Why::Limit { until }) if run == t.run && back.is_none() && t.stopped.is_none() => {
-                    (waits_again(w, id, run, &t.agent, *until, tries)?, Some(id))
+                    let at_plan = waits_again(w, id, run, &t.agent, *until, tries)?;
+                    if theirs && at_plan == AtPlan::Waits {
+                        ended.goes_on = Some(id);
+                    }
+                    (at_plan, Some(id))
                 }
                 (Some((id, ..)), _) if w.kept::<Refused>(REFUSED, id.0)?.is_some() => {
                     refused_no_more(w, id)?;
@@ -3557,7 +3578,10 @@ impl Worker {
             t.grown = None;
         }
         match &event {
-            Event::Words { .. } | Event::Thought { .. } | Event::Thinks => t.silent = None,
+            Event::Words { .. } | Event::Thought { .. } | Event::Thinks => {
+                t.silent = None;
+                t.waits = None;
+            }
             Event::Call { part, .. } if !t.parts.contains_key(&('c', part.clone())) => t.begins(),
             Event::Plan(_) | Event::Told { .. } => t.begins(),
             _ => {}
@@ -3612,8 +3636,12 @@ impl Worker {
             }
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
-            Event::Used(spans, plan) => host.core().used(&t.agent, spans, plan),
-            Event::Who { signed_in, models } => host.hears_who(thing, &t.agent, signed_in, models),
+            Event::Used(spans, plan) => host.says_used(thing, &t.agent, spans, plan),
+            Event::Who { signed_in, models, selected } => {
+                let opened = self.live.as_ref().map_or_else(Instant::now, |it| it.opened);
+                host.hears_who(thing, &t.agent, signed_in, models, selected.as_deref(), opened)
+            }
+            Event::Efforts { model, efforts } => host.hears_efforts(&t.agent, &model, efforts),
             Event::Fill(fill) => host.write(Keep::Soon, |w| fills(w, thing, fill))?,
             Event::Forbidden(is) => {
                 let agent = is.then(|| of_account(&t.agent).0.to_owned());

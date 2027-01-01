@@ -3,7 +3,7 @@ import {unlock} from "./vault.mjs"
 import {database, read} from "./storage.mjs"
 import {devices, paired} from "./computers.mjs"
 import {inherited, remember} from "./home.mjs"
-import {Input, Sentence, invitation, replies} from "./input.mjs"
+import {Input, Sentence, invitation, replies, ways} from "./input.mjs"
 import {draw} from "./draw.mjs"
 import {button, lower, node, sheet} from "./kit.mjs"
 import {computers} from "./list.mjs"
@@ -100,6 +100,7 @@ function answers() {
     asked = ask
     return own ? ask : undefined
 }
+let way = ways()
 function controls() {
     const answer = answers()
     const busy = failed || changing || adding || !!leaving || input.locked || !!current?.leaving
@@ -119,8 +120,9 @@ function controls() {
     send.ariaLabel = stop ? "Stop" : "Send"
     send.hidden = read
     send.disabled = busy || read || !input.thread || !(stop || words) || (stop && reach() !== "Here")
-    el("steer").hidden = !(ask && (current?.running || input.answering) && words && !answer)
-    el("steer").disabled = busy
+    way = ways(ask && (current?.running || input.answering) && words, answer)
+    el("later").hidden = !way.later
+    el("later").disabled = busy
     el("new").disabled = busy
     sentence.readOnly = busy
     sentence.dataset.saved = routine.saved ? "yes" : "no"
@@ -337,8 +339,8 @@ el("box").onmousedown = event => { if (event.target !== draft) event.preventDefa
 el("back").onclick = () => history.back()
 el("centre").onclick = () => go("control")
 el("new").onclick = () => press("new")
-el("steer").onclick = () => press("steer")
-send.onclick = () => press(...send.ariaLabel === "Stop" ? ["stop"] : ["send", {ask:answers()}])
+el("later").onclick = () => press(way.later)
+send.onclick = () => press(...send.ariaLabel === "Stop" ? ["stop"] : way.send === "send" ? ["send", {ask:answers()}] : [way.send])
 
 // On a phone the keyboard can take away only from what is seen, and the system can push that up as well.
 function keyboard() {
