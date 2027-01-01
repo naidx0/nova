@@ -70,7 +70,7 @@ impl Desk {
             None => {
                 let here = self.host_of(id.0);
                 let one = |(h, it): (usize, crate::Computer<'_>)| {
-                    let says = if it.reach == Reach::Here { "One moment" } else { "Away" };
+                    let says = if it.reach == Reach::Away { "Away" } else { "One moment" };
                     let (host, name) = (self.host_on(it.road?)?, it.name.to_owned());
                     (Some(h) != here).then(|| Way { host, name, says: says.into(), stays: String::new(), goes: false })
                 };

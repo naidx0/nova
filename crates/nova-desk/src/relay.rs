@@ -111,7 +111,7 @@ impl Desk {
     /// Another one of the same session can take over its work on another computer, as far as this window knows.
     fn has_others(&self, it: &Thing, home: usize, relay: &Relay) -> bool {
         let sent = it.from.is_some_and(|it| self.thing(it).is_some_and(Thing::is_thread));
-        let reached = self.hosts[home].reach == Reach::Here && !self.hosts[home].room();
+        let reached = !self.away(home) && !self.hosts[home].room();
         // One computer alone has no other.
         let other = self.sent_far.contains_key(&it.id) || self.own_computers().iter().any(|it| it.0 != home);
         sent && reached && other && relay.to.is_none()
@@ -136,7 +136,7 @@ impl Desk {
     pub fn starts_now(&self, id: ThingId) -> Option<&'static str> {
         let (it, lacks) = self.waits_for_room(id)?;
         let (home, ..) = self.sent(it)?;
-        let reached = self.hosts[home].reach == Reach::Here && !self.hosts[home].room();
+        let reached = !self.away(home) && !self.hosts[home].room();
         reached.then_some(if lacks == Lacks::Memory { MAY_SLOW } else { "" })
     }
 
@@ -269,7 +269,7 @@ impl Desk {
     pub fn places_for(&self, id: ThingId) -> Vec<Place> {
         let on = self.is_where(id);
         let known = |(_, it): (usize, crate::Computer<'_>)| {
-            let why = (it.reach != Reach::Here).then(|| "away".into());
+            let why = (it.reach == Reach::Away).then(|| "away".into());
             Some(Place::new(self.host_on(it.road?)?, it.name, why))
         };
         let mut all = if self.can_start_elsewhere(id) {

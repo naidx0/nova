@@ -112,7 +112,7 @@ pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
 pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
-pub use does::{BROKE, CanDo, Doable, Where};
+pub use does::{BROKE, CanDo, Doable, Where, telling};
 pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
@@ -1114,8 +1114,8 @@ impl Desk {
         // This link was told nothing yet.
         let mut told = vec![];
         for (about, slip) in self.slips.iter_mut().filter(|(_, s)| s.h == h) {
-            // A Stop that has not left yet goes out with the next one, as long as it may wait at all.
-            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && acts::stops(&s.act));
+            // A Stop or a start that has not left yet goes out with the next one, as long as it may wait at all.
+            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && (s.act.stops() || s.act.starts()));
             slip.acts.iter_mut().for_each(|s| s.said = s.done);
             told.push(*about);
         }
@@ -1313,8 +1313,22 @@ impl Desk {
         }
     }
 
+    /// The line broke, and nobody knows yet whether it is away. What is asked meanwhile waits, and nothing is refused.
+    fn comes_again(&mut self, h: usize) {
+        let host = &mut self.hosts[h];
+        if host.reach == Reach::Here {
+            (host.reach, host.seen) = (Reach::Coming, self.now);
+            self.keep_host(h);
+            self.came_lost(h);
+            self.reached(h);
+        }
+    }
+
     /// Its link ended, or never came about.
     fn bye(&mut self, h: usize, words: String) {
+        if words == nova_model::COMING {
+            return self.comes_again(h);
+        }
         let host = &mut self.hosts[h];
         match std::mem::replace(&mut host.reach, Reach::Away) {
             // Not let in, and it says why already.
@@ -1324,6 +1338,8 @@ impl Desk {
             Reach::Here => host.seen = self.now,
         }
         host.trouble = words;
+        // Nobody knows what runs there until it says so again.
+        host.jobs.clear();
         self.keep_host(h);
         self.came_lost(h);
         self.reached(h);
@@ -2404,12 +2420,14 @@ impl Desk {
         self.has_no_side(thing) && self.plan(thing).is_none() && self.list_of(thing).is_some_and(|it| !it.over())
     }
 
-    /// After a start only the newest of a talk is here. The list of its agent can still come with what was before that. A page or
-    /// a terminal has no talk, so none comes there.
+    /// After a start only the newest of a talk is here. The list of its agent can still come with what was before that.
     pub fn list_comes(&self, thing: ThingId) -> bool {
         let more = |it: &Chat| !it.loaded() || it.older() && it.newest().count() < LIST_BACK;
-        let talks = self.thing(thing).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
-        talks && self.list_of(thing).is_none() && self.chat(thing).is_none_or(more)
+        // A page of the web has no talk, and one that nobody has open does not come.
+        self.thing(thing).is_some_and(Thing::is_thread)
+            && self.places.tab_of(View::Thing(thing)).is_some()
+            && self.list_of(thing).is_none()
+            && self.chat(thing).is_none_or(more)
     }
 
     /// Whether the page before what is here was not asked for yet.
@@ -3867,7 +3885,8 @@ impl Desk {
     /// Its computer is away, so what of it is not here comes later: "come when Mini is back".
     pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
-        (host.reach != Reach::Here).then(|| format!("come when {} is back", host.called()))
+        // While only its line is made anew nobody knows that it is away.
+        (host.reach == Reach::Away).then(|| format!("come when {} is back", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.

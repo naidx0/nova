@@ -575,7 +575,7 @@ impl Host {
         for (host, name, it) in self.called_here(asked)? {
             let there = it.there.as_ref();
             let why = match (there, there.ok().and_then(|it| it.takes)) {
-                (Err(why), _) if *why == afar::AWAY => Err("away".into()),
+                (Err(&why), _) if [afar::AWAY, afar::UNKNOWN].contains(&why) => Err(why.into()),
                 (Err(_), _) | (_, None) => Err("needs a newer Nova".into()),
                 (_, Some(Takes { agent: HasAgent::NotThere, .. })) => {
                     Err(format!("{} is not there", self.label_of(&agent)))

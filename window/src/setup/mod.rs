@@ -262,8 +262,18 @@ pub fn asked(nova: &mut Nova) {
     if ready(nova).is_none() && place::looks() == Some(true) {
         checks(nova);
     }
-    // Never to the button that stops the sessions.
-    crate::control::to_row(nova, ".settings-page .update-does:not(#update-now), .settings-page #newer".into());
+    to_line(nova);
+}
+
+/// To the line of this Nova, and never to the button there that stops the sessions.
+pub fn to_line(nova: &mut Nova) {
+    let list = crate::control::List::Computers;
+    crate::control::to_row(
+        nova,
+        list,
+        false,
+        ".settings-page .update-does:not(#update-now), .settings-page #newer".into(),
+    );
 }
 
 /// What is new in the version that waits, or in this one.
@@ -298,11 +308,17 @@ struct Goes {
 }
 
 /// In the settings, for every system. The first press says what goes, the second does it.
+pub const OFF: &str = "Take Nova off this computer";
+
+pub fn can_go() -> bool {
+    here().is_some()
+}
+
 pub fn away(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let (can, goes) = (here().is_some(), nova.see::<Said>().goes.as_ref());
     ui!(retain doc, at =>
         <div>
-            if can { <div class="settings-line"><span>"Take Nova off this computer"</span>
+            if can { <div class="settings-line"><span>{OFF}</span>
                 <button id="take-off" class="act" aria-expanded={goes.is_some()} on:click={press(offers)}>{if goes.is_some() { "Cancel" } else { "Take off" }}</button></div> }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, goes.is_some(), |doc, at| {
                 let Some(it) = goes else { return at };
