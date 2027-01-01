@@ -372,7 +372,8 @@ fn after_other_dots_and_another_card_each_sign_is_on_the_screen_once() {
 }
 
 /// They go to the system and come back again and again, and somebody watches the screen all the time. No picture lacks one, and
-/// none has one twice: then the sign would be much brighter.
+/// none has one twice: then the sign would be brighter. Its dots are half clear, and twice over each other they have 1.48 to 1.56
+/// of the usual light. 1.5 was allowed here before, so what this looks for was found only now and then.
 #[test]
 fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() {
     let Some(mut it) = Real::new(1.0) else { return };
@@ -412,14 +413,14 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
         "{} looks at the screen, {turns} times there and back: from {least:.2} to {most:.2} of the usual light\n",
         all.len()
     );
-    for (at, light) in all.iter().filter(|it| !(0.6..1.4).contains(&(it.1 / middle))) {
+    for (at, light) in all.iter().filter(|it| !(0.85..1.15).contains(&(it.1 / middle))) {
         let last = when.iter().rfind(|it| it.1 <= *at).map(|(to, then)| (*to, ((at - then) * 1000.0).round()));
         told += &format!("  {:.2}, {last:?} ms ago\n", light / middle);
     }
     println!("{told}");
     notes("there-and-back", &told);
     assert!(turns >= 10, "{told}");
-    assert!(least > 0.5 && most < 1.5, "{told}");
+    assert!(least > 0.8 && most < 1.2, "{told}");
 }
 
 /// Seconds that all processors together were busy so far, and those of this program.
