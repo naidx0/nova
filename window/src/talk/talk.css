@@ -624,14 +624,23 @@
 .read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
 .row-lists .told { --told: auto; opacity: 1; }
 /* It lies in the room under its answer, and has the same under itself: opened it moves nothing over it. */
-.read-all { max-height: 360px; margin: 1px -12px calc(21px - var(--lifts, 0px)); padding: 0 12px; }
+.read-all { max-height: 360px; margin: 8px -12px calc(14px - var(--lifts, 0px)); padding: 0 12px; }
 .row-stays + .row-read, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest) + .row-read { --lifts: 22px; }
 :is(.row-stays, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest)) + .row-read > * { position: relative; top: -22px; }
 .act.bare.read-line { display: flex; align-items: center; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: 24px; padding: 0; font: var(--work); color: var(--words2); text-align: left; }
 .act.bare.read-line:is(:hover, [aria-expanded="true"]) { color: var(--words); background: none; }
-.read-one .read-sign { margin-right: 9px; color: var(--words3); }
-.act.bare > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
+/* As in a book: its number, and under its title what the answer has from it. */
+.act.bare.read-one { align-items: flex-start; height: auto; min-height: 24px; white-space: normal; }
+.read-one .read-sign { margin: 5px 9px 0 0; color: var(--words3); }
+.read-n { flex: none; width: 22px; color: var(--words3); font: var(--second); line-height: 24px; }
+.read-long .read-n { width: 26px; }
+.read-about { flex: 1; min-width: 0; }
+.read-top { display: flex; align-items: center; height: 24px; }
+.read-when { flex: none; margin-left: auto; padding-left: 12px; color: var(--words3); font: var(--second); }
+.read-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0 0 6px; color: var(--words3); font: var(--second); overflow-wrap: anywhere; }
+.read-top > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
 .read-site { flex: none; max-width: 38%; padding-left: 10px; color: var(--words3); font: var(--second); }
+.act.bare.read-no > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
 .act.bare.read-rest, .act.bare.read-no, .read-own { color: var(--words3); }
 .read-own { height: 24px; margin: 0; font: var(--work); line-height: 24px; }
 /* A file belongs to the answer directly above it. Keep one gap between them. */

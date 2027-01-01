@@ -165,7 +165,7 @@ Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `
 
 In the line that every answer ends with (copy, how long ago, how long it took) stands one small thing more: the signs of up to three sites, one a little over the other, and `4 pages`. Where only searches are known: `2 searches`. As quiet as the rest of that line.
 
-**One press lists them under the line**: sign, title, site, a line each. A long list scrolls by itself. What could not be read, and what was searched for, is one quiet line at the end, and one press says which. On the phone it is the same, with a tap.
+**One press lists them under the line**: its number, sign, title, site and when it was read, and under that the sentence of the answer that rests on it, where the agent said which. The number is the one in the text. Who puts no numbers there gets a list that counts from one and says no sentence: Nova guesses none. A page that the answer names and nobody saw read says `Only named`. One press opens the page at its place. A long list scrolls by itself. What could not be read, and what was searched for, is one quiet line at the end, and one press says which. On the phone it is the same, with a tap.
 
 **No agent hears a word about this.** Who names its pages by itself, `[1](https://...)`, or whose program does, keeps its numbers in the text: small, raised, quiet, in a line as high as any other, and a press opens that page. An answer is copied as it was written.
 

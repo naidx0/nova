@@ -21,6 +21,7 @@ mod card;
 pub mod carry;
 mod chart;
 mod chat;
+pub mod cites;
 mod command;
 pub mod connected;
 mod control;
