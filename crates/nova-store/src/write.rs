@@ -1,4 +1,4 @@
-use crate::{Growing, News, PLACES, Result, column, json, no, streams};
+use crate::{Growing, News, PAGE, PLACES, Result, SHORT, column, json, no, streams};
 use nova_model::{
     AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Kind, Ms, NoCode, Rev, RoomId, Row, RunId, Sent,
     Thing, ThingId, Workspace, WorkspaceId, of_account,
@@ -16,6 +16,8 @@ pub struct Write<'a> {
     pub(crate) db: Transaction<'a>,
     pub(crate) growing: &'a HashMap<ItemId, Growing>,
     pub(crate) news: News,
+    /// So many letters more wait for the index.
+    pub(crate) left: usize,
     pub now: Ms,
 }
 
@@ -171,6 +173,7 @@ impl Write<'_> {
     pub fn delete_thing(&mut self, thing: ThingId) -> Result<()> {
         let Some(key) = key(&self.db, thing.0)? else { return Ok(()) };
         self.db.execute("DELETE FROM words WHERE rowid = ?", [key * PLACES])?;
+        self.db.execute("DELETE FROM words_left WHERE key BETWEEN ? AND ?", [key * PLACES, (key + 1) * PLACES - 1])?;
         for of in ["turns", "talks", "leftovers", "renamed", "waits", "chains", "sources"] {
             self.db.execute(&format!("DELETE FROM {of} WHERE thing = ?"), [thing.0])?;
         }
@@ -256,6 +259,7 @@ impl Write<'_> {
     /// These items with all that is kept beside them.
     fn drop_items(&mut self, range: [i64; 2], ids: Vec<Uuid>) -> Result<()> {
         self.db.prepare_cached("DELETE FROM words WHERE rowid BETWEEN ? AND ?")?.execute(range)?;
+        self.db.prepare_cached("DELETE FROM words_left WHERE key BETWEEN ? AND ?")?.execute(range)?;
         self.db.prepare_cached("DELETE FROM message_revs WHERE item BETWEEN ? AND ?")?.execute(range)?;
         self.db.prepare_cached("DELETE FROM ends WHERE item BETWEEN ? AND ?")?.execute(range)?;
         {
@@ -367,19 +371,22 @@ impl Write<'_> {
         Ok(self.db.execute(sql, [from.0, crate::COMES])? > 0)
     }
 
-    fn keep_item(&self, item: &Item) -> Result<()> {
-        let Some(thing) = key(&self.db, item.thing.0)? else { return missing() };
-        self.save(thing * PLACES + item.n as i64, item)
+    fn keep_item(&mut self, item: &Item) -> Result<()> {
+        let key = save(&self.db, item)?;
+        match looked_for(&item.body) {
+            Some(text) if text.len() >= PAGE => index(&self.db, key, text)?,
+            Some(text) => {
+                let more = self.db.prepare_cached("INSERT OR IGNORE INTO words_left VALUES (?)")?.execute([key])?;
+                self.left += more * text.len().max(SHORT);
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     fn save(&self, key: i64, item: &Item) -> Result<()> {
         save_at(&self.db, key, item)?;
-        match &item.body {
-            Body::Said(said) => index(&self.db, key, nova_model::own_words(&said.text))?,
-            Body::Words { text, done: true } => index(&self.db, key, text)?,
-            _ => {}
-        }
-        Ok(())
+        looked_for(&item.body).map_or(Ok(()), |text| index(&self.db, key, text))
     }
 
     /// Some of what `Finder::ends_left` found.
@@ -592,7 +599,16 @@ fn save_at(db: &Connection, key: i64, item: &Item) -> Result<i64> {
     Ok(key)
 }
 
-fn index(db: &Connection, key: i64, text: &str) -> Result<()> {
+/// The words of a message and of an answer that is whole.
+pub(crate) fn looked_for(body: &Body) -> Option<&str> {
+    match body {
+        Body::Said(said) => Some(nova_model::own_words(&said.text)),
+        Body::Words { text, done: true } => Some(text),
+        _ => None,
+    }
+}
+
+pub(crate) fn index(db: &Connection, key: i64, text: &str) -> Result<()> {
     db.prepare_cached("INSERT OR REPLACE INTO words (rowid, text) VALUES (?, ?)")?.execute(params![key, text])?;
     Ok(())
 }

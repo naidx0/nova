@@ -4244,6 +4244,7 @@ async fn scoped_search(queries: &[&str], extra: usize, samples: usize) {
                 })
                 .unwrap();
         }
+        store.indexes(1).unwrap();
         let global = store.finder().unwrap().find("quartz", 1_002).unwrap();
         assert_eq!(global.len(), 1_002);
         assert_eq!(global[1_001].thing, local);

@@ -1420,6 +1420,7 @@ fn what_is_found_is_shown_without_markdowns_marks() {
         chosen: vec![],
     });
     store.write(Keep::Soon, |w| w.add(pays, ItemId::new(), None, by_me)).unwrap();
+    store.indexes(1).unwrap();
     let find = store.finder().unwrap();
     let around = |words: &str| find.find(words, 9).unwrap().remove(0).around;
     assert_eq!(around("marzipan"), "leave out the marzipan");
@@ -1445,12 +1446,14 @@ fn search_finds_names_then_messages_and_answers_what_was_used_last_first_and_eac
         w.thing(trains)?.map_or(Ok(()), |it| w.put_thing(Thing { line: "Bern".into(), ..it }))
     };
     store.write(Keep::Soon, used).unwrap();
+    store.indexes(1).unwrap();
     let find = store.finder().unwrap();
     let found = find.find("zurich", 9).unwrap();
     assert_eq!(found.iter().map(|f| f.thing).collect::<Vec<_>>(), [plan, trains, boats]);
     assert!(found[0].item.is_none() && found[1].item.is_some());
     // The newest place in each. One letter is in everything, so it has to be a whole word.
     let newest = words(&mut store, trains, "Is Z the platform in Zürich?", true);
+    store.indexes(1).unwrap();
     let trains_have = |text: &str| find.find(text, 9).unwrap().into_iter().find(|f| f.thing == trains).map(|f| f.item);
     assert_eq!((trains_have("zurich"), trains_have("z")), (Some(Some(newest)), Some(Some(newest))));
     assert_eq!(find.find("z", 9).unwrap().len(), 1);
@@ -1668,6 +1671,7 @@ fn nothing_can_be_written_into_what_is_gone() {
     // It is not in the way of what comes after.
     let new = thread(&mut store, "two");
     words(&mut store, new, "new", true);
+    store.indexes(1).unwrap();
     while store.clear().unwrap() {}
     assert_eq!(left(&file), (1, 2, 0));
     assert_eq!(text(&store.open_thread(new, 0, None, 9).unwrap()[0]), "new");
@@ -1848,6 +1852,43 @@ fn generated_message_markers_go_with_each_batch_of_deleted_items() {
     assert_eq!(check(&mut store), 0);
 }
 
+/// What was said waits for the index until many go in together, or somebody searches. It waits through the end of an engine too, and
+/// what is changed, deleted or damaged meanwhile costs the others nothing.
+#[test]
+fn what_waits_for_the_index_is_found_whatever_came_between() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let (stays, goes, hurt) = (thread(&mut store, "stays"), thread(&mut store, "goes"), thread(&mut store, "hurt"));
+    words(&mut store, stays, "the first quartz", true);
+    let other = words(&mut store, stays, "a second onyx", true);
+    words(&mut store, goes, "marzipan and quartz", true);
+    words(&mut store, hurt, "quartz that breaks", true);
+    words(&mut store, hurt, "quartz that is whole", true);
+    store
+        .write(Keep::Soon, |w| {
+            let mut item = w.item(other)?.unwrap();
+            item.body = Body::Words { text: "a second opal".into(), done: true };
+            w.put_item(item)?;
+            w.delete_thing(goes)
+        })
+        .unwrap();
+    // Killed before any of it went in.
+    drop(store);
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let waits = || db.query_row("SELECT count(*) FROM words_left", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(waits(), 4, "what is deleted does not wait");
+    assert_eq!(db.execute("UPDATE items SET json = '{' WHERE json LIKE '%that breaks%'", []).unwrap(), 1);
+    let mut store = Store::open(&file).unwrap();
+    store.indexes(nova_store::PAGE).unwrap();
+    assert_eq!(waits(), 4, "they are not many");
+    store.indexes(1).unwrap();
+    assert_eq!(waits(), 0);
+    let find = store.finder().unwrap();
+    let found = |text: &str| find.find(text, 9).unwrap().into_iter().map(|it| it.around).collect::<Vec<_>>();
+    assert_eq!(found("quartz"), ["quartz that is whole", "the first quartz"]);
+    assert_eq!((found("onyx").len(), found("opal").len(), found("marzipan").len()), (0, 1, 0));
+}
+
 /// Cleared in steps, and each start goes on where the last one was killed.
 #[test]
 fn what_is_deleted_is_cleared_away_in_steps_also_over_restarts() {
@@ -1863,6 +1904,7 @@ fn what_is_deleted_is_cleared_away_in_steps_also_over_restarts() {
         })
         .unwrap();
     words(&mut store, other, "number of others", true);
+    store.indexes(1).unwrap();
     store.write(Keep::Soon, |w| w.delete_thing(long)).unwrap();
     // At once for everybody, however much is still in the file.
     assert_eq!(store.rows(0).unwrap().len(), 1);
@@ -1893,7 +1935,9 @@ fn what_is_deleted_cannot_be_read_in_the_file_any_more() {
     for n in 0..300 {
         words(&mut store, secret, &format!("my password is hunter{n} xylophone{n} {}", "and more ".repeat(400)), true);
         words(&mut store, stays, &format!("quicksilver {n}"), true);
+        store.indexes(nova_store::PAGE).unwrap();
     }
+    store.indexes(1).unwrap();
     let streams = words(&mut store, secret, "marzipan", false);
     store.grow(streams, " and more marzipan").unwrap();
     store.save_words().unwrap();
