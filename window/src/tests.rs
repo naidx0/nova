@@ -458,11 +458,22 @@ impl Screen {
 
     /// Goes on until it is so. The engine works in real time.
     pub fn until(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.goes_until(1, what, so);
+    }
+
+    /// The same where many long answers are read, each of which is written for up to two seconds: of three pictures one is
+    /// drawn.
+    pub fn until_written(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.goes_until(3, what, so);
+    }
+
+    fn goes_until(&mut self, pictures: u8, what: &str, so: impl Fn(&Self) -> bool) {
         self.draws_what_was_done();
         let end = Instant::now() + Duration::from_secs(20);
         while !so(self) {
             assert!(Instant::now() < end, "never: {what}\n{}\n{:?}", self.text(), self.window.nova.note());
-            self.frame();
+            self.pictures.invalidate();
+            self.frame_at(self.now + f64::from(pictures) * FRAME);
             std::thread::sleep(Duration::from_millis(5));
         }
     }
