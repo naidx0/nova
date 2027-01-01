@@ -814,6 +814,11 @@ impl Desk {
         }
     }
 
+    /// Said before the turn ends at a limit, when that is not surely the everyday one: nothing may go on by itself and pay.
+    pub fn pays(&mut self, pays: bool) {
+        self.events.extend(pays.then_some(Event::Pays));
+    }
+
     /// The prompt has its end, and so has a turn of its own that it got into.
     pub fn ended(&mut self, spent: Option<Spent>, why: Why) {
         if self.prompt.is_none() {

@@ -1882,6 +1882,30 @@ mod late_look {
         });
     }
 
+    /// Nobody pays for what they did not press. With an hour beside it "Go on then" stands there, and waits for the press.
+    #[test]
+    fn a_limit_about_money_asks_also_when_it_says_an_hour() {
+        with_clock(async |folder| {
+            let mut it = Trial::sent(folder, None, false, None).await;
+            let (mut program, _) = it.begin("P").await;
+            let a = it.thing;
+            program.words("w", "I began").await;
+            program.tell(Event::Pays).await;
+            program.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
+            program.gone().await;
+            it.w.until("it asks", |w| open(w).iter().any(|d| d.is_about(a))).await;
+            let card = open(&it.w)[0].clone();
+            assert!(
+                goes_on(&it.w, a).is_none() && card.choices.iter().any(|way| way.label == "Go on then"),
+                "{card:?}"
+            );
+            nova_store::AHEAD.store(600_000, Relaxed);
+            it.w.thread_with(pick_of("made")).await;
+            it.w.wait(300).await;
+            assert!(it.starts.is_empty() && it.w.thing(a).mark == Mark::Stopped);
+        });
+    }
+
     async fn scheduled(folder: &Path, leave: bool) {
         let mut it = Trial::sent_with(folder, None, false, None, model("first")).await;
         let (a, p) = (it.thing, it.p);

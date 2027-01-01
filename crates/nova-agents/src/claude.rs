@@ -661,6 +661,8 @@ struct Speaks {
     /// The talk is older than this process, and how much was used in it before is not known yet.
     unknown_before: bool,
     limit: Option<i64>,
+    /// What is used up is not the plan but credits.
+    credits: bool,
     /// Tool and input of every call that has not ended, and the call that started the helper whose it is.
     calls: HashMap<String, (String, Value, String)>,
     /// What it calls the job of each call that can run on behind.
@@ -957,6 +959,7 @@ impl Speak for Speaks {
             }
             "rate_limit_event" if line["rate_limit_info"]["status"] == "rejected" => {
                 self.limit = line["rate_limit_info"]["resetsAt"].as_i64().map(|at| at * 1000);
+                self.credits = line["rate_limit_info"]["errorCode"] == "credits_required";
             }
             "stream_event" if !helper => self.streamed(&line["event"], desk),
             "assistant" if !helper => self.wrote(&line, desk),
@@ -1458,6 +1461,7 @@ impl Speaks {
         } else if line["is_error"] != true {
             Why::Done
         } else if line["api_error_status"] == 429 && self.limit.is_some() {
+            desk.pays(self.credits || !crate::limits::is_everyday(&said));
             Why::Limit { until: self.limit.take() }
         } else {
             Why::Failed(said)

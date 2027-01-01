@@ -770,10 +770,7 @@ impl Fake for Codex {
                     limits["rateLimitReachedType"] = kind.into();
                 }
                 send(json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}));
-                self.over(
-                    "failed",
-                    json!({"message": says, "codexErrorInfo": "usageLimitExceeded"}),
-                );
+                self.over("failed", json!({"message": says, "codexErrorInfo": "usageLimitExceeded"}));
             }
         }
     }

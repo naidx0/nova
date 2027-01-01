@@ -699,8 +699,12 @@ impl Fake for Claude {
     fn end(&mut self, how: End) {
         self.over(match how {
             End::Done => json!({}),
-            End::Stopped => json!({"subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools"}),
-            End::Failed(words) => json!({"is_error": true, "result": words, "api_error_status": 500, "terminal_reason": "api_error"}),
+            End::Stopped => {
+                json!({"subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools"})
+            }
+            End::Failed(words) => {
+                json!({"is_error": true, "result": words, "api_error_status": 500, "terminal_reason": "api_error"})
+            }
             End::Limit => {
                 let (kind, says) = reached();
                 let mut info = json!({"status": "rejected", "resetsAt": 1_800_000_000});

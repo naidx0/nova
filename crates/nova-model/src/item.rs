@@ -652,6 +652,9 @@ pub struct Ended {
     /// and says that the person stopped it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steered: Option<ItemId>,
+    /// The limit that ended it is one of credits or money, or its program did not say which. Nothing goes on by itself then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pays: bool,
     /// What the person could say next, when its program had an idea. It comes a moment later than the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offers: Option<String>,

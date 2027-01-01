@@ -605,6 +605,7 @@ mod tests {
             sites: vec![],
             goes_on: None,
             steered: None,
+            pays: false,
             offers: None,
             read: Some(nova_model::sources::Read::default().into()),
         };

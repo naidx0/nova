@@ -667,7 +667,7 @@ fn with_agent(
     put_card(w, card, Behind { deeds, waits, targets, ..Behind::default() })
 }
 
-/// Only what the limit cut off in its work, and not when it is long or about money: of that one no maker says an hour.
+/// Only what the limit cut off in its work, and not when it is long or about money: nobody is to pay for what they did not press.
 fn by_itself(w: &Write, nova: ThingId, it: &Stopped, until: i64, used: &[Used]) -> Result<Then> {
     if until - w.now > DAY || long(it, until, used) || w.thing(nova)?.is_some_and(|it| it.stays) {
         return Ok(Then::Asks);
@@ -675,6 +675,9 @@ fn by_itself(w: &Write, nova: ThingId, it: &Stopped, until: i64, used: &[Used]) 
     let newest = w.newest(it.thing, 0, 200)?;
     let came =
         |body: &Body| !matches!(body, Body::Said(_) | Body::Note(_) | Body::Speaks(_) | Body::Ended(_) | Body::Did(_));
+    if newest.iter().any(|item| item.run == it.run && matches!(&item.body, Body::Ended(it) if it.pays)) {
+        return Ok(Then::Asks);
+    }
     if it.run.is_none() || !newest.iter().any(|item| item.run == it.run && came(&item.body)) {
         return Ok(Then::Asks);
     }
