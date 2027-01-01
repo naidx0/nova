@@ -606,7 +606,10 @@ fn what_was_left_out_is_known_in_every_window() {
     let (mut one, mut other, keys) = windows();
     saves(&mut one, &ALL);
     hear_each_other(&mut one, &mut other);
-    let (mut one, mut other) = (alone(one), alone(other));
+    for s in [&mut one, &mut other] {
+        s.window.nova.by_its_windows();
+    }
+    crate::over::larges::there_are(&[&one.window.nova, &other.window.nova]);
     for (s, name) in [(&mut one, "Office PC"), (&mut other, "Studio")] {
         asked(s, &wants(name).1);
         s.press("#yes-pick-0-0");
