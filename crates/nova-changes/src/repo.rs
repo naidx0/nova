@@ -192,13 +192,6 @@ impl Repo {
             .with("GIT_OBJECT_DIRECTORY", &store)
             .with("GIT_INDEX_FILE", own.join(INDEX.as_path()))
             .with("GIT_OPTIONAL_LOCKS", "1");
-        // Git for Windows starts another process in cmd. Only our plumbing can skip that wrapper.
-        #[cfg(windows)]
-        if let Some(cmd) = git.path.parent().filter(|path| path.ends_with("cmd"))
-            && let Some(bin) = cmd.parent().map(|p| p.join("mingw64/bin/git.exe")).filter(|p| p.is_file())
-        {
-            mine.path = bin;
-        }
         for setting in
             ["core.longpaths=true", "core.ignorecase=false", "core.looseCompression=1", "core.quotePath=true"]
         {

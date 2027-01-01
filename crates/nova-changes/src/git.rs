@@ -65,6 +65,9 @@ pub struct Program {
     /// What comes before the arguments of each call.
     pub first: Vec<String>,
     runs: Runs,
+    /// Git itself, see [`own`].
+    #[cfg(windows)]
+    own: Option<PathBuf>,
     /// A line for `cmd`, which reads it as it stands: the usual quotes around an argument are none for it.
     #[cfg(windows)]
     line: Option<String>,
@@ -76,9 +79,36 @@ pub struct Said {
     pub err: String,
 }
 
+/// A console that nobody sees, which is one more program. Whoever starts others needs it: without one Windows opens a window for
+/// each of those.
+#[cfg(windows)]
+const HIDDEN_CONSOLE: u32 = 0x0800_0000;
+/// None at all. Git then gives none to what it starts, and the shell that it starts makes one for itself when it has to.
+#[cfg(windows)]
+const NO_CONSOLE: u32 = 0x0000_0008;
+
+/// Where Git for Windows has git itself: for years in the second of these, and in the first since it is built another way.
+#[cfg(windows)]
+const ITSELF: [&str; 2] = ["ucrt64", "mingw64"];
+
+/// What one finds of Git for Windows, in `cmd` or `bin`, is a small program that only starts git itself. Nothing: it is another
+/// program, or a git that somebody else put together, and nobody knows what that one starts.
+#[cfg(windows)]
+fn own(path: &Path) -> Option<PathBuf> {
+    let is = |folder: &Path, name: &str| folder.file_name().is_some_and(|it| it.eq_ignore_ascii_case(name));
+    let (folder, name) = (path.parent()?, path.file_name()?);
+    let top = folder.parent().filter(|_| name == "git.exe" && (is(folder, "cmd") || is(folder, "bin")))?;
+    if is(folder, "bin") && ITSELF.iter().any(|it| is(top, it)) {
+        return Some(path.to_owned());
+    }
+    ITSELF.iter().map(|it| top.join(it).join("bin").join(name)).find(|it| it.is_file())
+}
+
 impl Program {
     pub fn new(path: PathBuf, folder: &Path) -> Self {
         Self {
+            #[cfg(windows)]
+            own: own(&path),
             path,
             folder: folder.into(),
             env: vec![],
@@ -139,11 +169,19 @@ impl Program {
                 "Git keeps what it knows of this folder on another computer, and Nova does not go there.",
             );
         }
+        #[cfg(unix)]
         let mut command = Command::new(&self.path);
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        #[cfg(windows)]
+        let mut command = {
+            // What the person pressed for goes the way that a terminal goes, for its hooks and its questions.
+            let own = self.own.as_ref().filter(|_| !matches!(self.runs, Runs::Pressed(_)));
+            let mut it = Command::new(own.unwrap_or(&self.path));
+            let flags = if own.is_some() { NO_CONSOLE } else { HIDDEN_CONSOLE };
+            std::os::windows::process::CommandExt::creation_flags(&mut it, flags);
+            it
+        };
         command.args(&self.first).args(args).current_dir(&self.folder);
         #[cfg(windows)]
         self.line.iter().for_each(|line| _ = std::os::windows::process::CommandExt::raw_arg(&mut command, line));
