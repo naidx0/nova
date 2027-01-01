@@ -139,6 +139,12 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 button.plan-of-list:hover { background: var(--under); }
 .plan-done .arrow { align-self: center; display: grid; color: var(--words3); transition: transform var(--unrolls) var(--lands); }
 .plan-done[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+/* Under the pointer, over the line that it belongs to, at the edge where that stands. */
+.plan-near { position: absolute; z-index: 2; left: 12px; bottom: 41px; width: min(376px, 100% - 24px); max-height: 60vh; overflow: hidden; padding: 6px; border-radius: var(--r-sheet); cursor: default; animation: appears var(--comes) var(--lands); transition: opacity var(--goes) var(--lands); }
+.plan-near.bye { opacity: 0; pointer-events: none; }
+.plan-near.at-end { left: auto; right: 12px; }
+.plan-by { flex: none; display: grid; place-items: center; width: 16px; height: 20px; color: var(--words3); }
+.plan-by .ico { width: 14px; height: 14px; }
 /* On the page of a plan it stands on the edges of its steps. */
 .pl-in:not(.pl-list) > .plan-done { gap: 11px; padding: 7px 0; }
 .pl-in:not(.pl-list) > .plan-done .plan-tick { width: 16px; }

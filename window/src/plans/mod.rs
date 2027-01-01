@@ -5,6 +5,7 @@
 mod calm_tests;
 mod comes;
 mod glass;
+pub mod near;
 mod pull;
 #[cfg(test)]
 mod same_tests;
