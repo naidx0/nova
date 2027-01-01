@@ -34,7 +34,7 @@ pub struct Makers {
 
 impl Makers {
     /// In the data folder of its engine, whose list of agents these commands write.
-    fn new(data: &Path, all: &[(&str, &str, Is)]) -> Self {
+    pub fn new(data: &Path, all: &[(&str, &str, Is)]) -> Self {
         SHELL.set(SH);
         let at = data.join("makers");
         std::fs::create_dir(&at).unwrap();
@@ -81,7 +81,7 @@ impl Makers {
         std::fs::write(self.at.join(format!("{agent}.no")), "").unwrap();
     }
 
-    fn has(&self, what: &str) -> bool {
+    pub fn has(&self, what: &str) -> bool {
         self.at.join(what).exists()
     }
 }

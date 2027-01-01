@@ -1187,6 +1187,7 @@ impl Desk {
     /// Observe live changes of mark kind before each row takes effect, including several in one write.
     pub fn hear_with(&mut self, road: &str, down: Down, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
         let Some(h) = self.hosts.iter().position(|h| h.road.as_deref() == Some(road)) else { return };
+        let down = if road == HERE { down } else { self.of_another(h, down) };
         if let Down::Welcome { host, start, nova, .. } = down {
             return self.welcome(h, host, start, nova);
         }
@@ -1379,6 +1380,43 @@ impl Desk {
             self.came_lost(h);
             self.reached(h);
         }
+    }
+
+    /// An engine says "this computer" and means its own. What it says itself is read here with its name. What a person or an
+    /// agent wrote stays as it is.
+    fn of_another(&self, h: usize, mut down: Down) -> Down {
+        let named = |all: &mut [&mut String]| {
+            let of_it = |it: &&mut &mut String| it.contains("this computer") || it.contains("This computer");
+            for it in all.iter_mut().filter(of_it) {
+                **it = words::of_another(it, &self.nick(h));
+            }
+        };
+        match &mut down {
+            // Its name stands beside that already.
+            Down::Bye { words } => *words = words.replace("on this computer", "there"),
+            Down::Done { outcome: nova_model::Outcome::No(no), .. } | Down::NotOpen { no, .. } | Down::Got { got: Err(no), .. } => {
+                named(&mut [&mut no.words]);
+            }
+            Down::Got { got: Ok(Got::Checked(it)), .. } => named(&mut [&mut it.words]),
+            Down::Rows { rows, .. } => {
+                for row in rows {
+                    if let Said::Decision(it) = row
+                        && it.source == "trouble"
+                    {
+                        named(&mut [&mut it.title, &mut it.why]);
+                    }
+                }
+            }
+            Down::Items { items, .. } => {
+                for item in items {
+                    if let Body::Ended(nova_model::Ended { why: nova_model::Why::Failed(words), .. }) = &mut item.body {
+                        named(&mut [words]);
+                    }
+                }
+            }
+            _ => {}
+        }
+        down
     }
 
     /// Its link ended, or never came about.
