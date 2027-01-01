@@ -1088,33 +1088,73 @@ async fn whoever_is_found_by_a_talk_right_after_the_sign_in_is_another_one_all_t
 }
 
 /// The plan of one agent is asked while somebody signs in to another one. Its answer was not heard then, and nobody asked again. And
-/// its program that waits in a new tab is not for the other one to take.
+/// its program that waits in a new tab is not for the other one to take: it has the message, or goes when the tab does.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_to_one_agent_takes_nothing_from_another() {
     use crate::desk::puppet::*;
-    let folder = tempfile::tempdir().unwrap();
-    let at = folder.path();
-    let ((a, mut programs), (b, _others)) = (Puppet::new("a", Duration::ZERO), Puppet::new("b", Duration::ZERO));
-    *a.plan.lock().unwrap() = week(40);
-    *b.sign_in.lock().unwrap() = Some("echo Welcome".into());
-    let _host = Here::start(at, &[&a, &b]);
-    let mut w = Window::open(at);
-    let soon = Soon { thing: ThingId::new(), workspace: w.workspace().await, pick: pick_of("a") };
-    w.send(Up::Soon(Some(soon.clone())));
-    let mut waits = programs.next().await;
-    let answer = a.plan_waits.lock().await;
-    w.send(Up::Get { id: 1, get: Get::Plans });
-    w.until("its plan is asked", |_| a.plan_asked.load(SeqCst) == 1).await;
-    signs_in(at, &mut w).await;
-    drop(answer);
-    w.until("its numbers", |w| w.used.iter().any(|it| it.agent == "a" && it.spans[0].percent == 40)).await;
-    let Soon { thing, workspace, pick } = soon;
-    w.ok(Act::Make { id: thing, workspace, kind: Kind::Thread { pick: Some(pick) }, name: None }).await;
-    w.look_at(thing).await;
-    w.say(thing, "go").await;
-    waits.answer("Done").await;
-    w.ended(thing, 1).await;
-    assert!(programs.none(), "the one that waited had it");
+    for sends in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        let ((a, mut programs), (b, _others)) = (Puppet::new("a", Duration::ZERO), Puppet::new("b", Duration::ZERO));
+        *a.plan.lock().unwrap() = week(40);
+        *b.sign_in.lock().unwrap() = Some("echo Welcome".into());
+        let _host = Here::start(at, &[&a, &b]);
+        let mut w = Window::open(at);
+        let soon = Soon { thing: ThingId::new(), workspace: w.workspace().await, pick: pick_of("a") };
+        w.send(Up::Soon(Some(soon.clone())));
+        let mut waits = programs.next().await;
+        let answer = a.plan_waits.lock().await;
+        w.send(Up::Get { id: 1, get: Get::Plans });
+        w.until("its plan is asked", |_| a.plan_asked.load(SeqCst) == 1).await;
+        signs_in(at, &mut w).await;
+        drop(answer);
+        w.until("its numbers", |w| w.used.iter().any(|it| it.agent == "a" && it.spans[0].percent == 40)).await;
+        if !sends {
+            w.send(Up::Soon(None));
+            waits.gone().await;
+            continue;
+        }
+        let Soon { thing, workspace, pick } = soon;
+        w.ok(Act::Make { id: thing, workspace, kind: Kind::Thread { pick: Some(pick) }, name: None }).await;
+        w.look_at(thing).await;
+        w.say(thing, "go").await;
+        waits.answer("Done").await;
+        w.ended(thing, 1).await;
+        assert!(programs.none(), "the one that waited had it");
+    }
+}
+
+/// Somebody writes in a session of the account before, and signs in as somebody else before they send it. The message goes to a
+/// program that begins with the sign-in of now, also when nobody can name who that is.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_written_in_an_old_session_goes_to_a_program_of_who_is_in_now() {
+    use crate::desk::puppet::*;
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    for new in [who(72), None] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+        *a.sign_in.lock().unwrap() = Some("echo Welcome".into());
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+        let _host = Here::start(at, &[&a]);
+        let mut w = Window::open(at);
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go").await;
+        let mut before = programs.next().await;
+        before.answer("Done").await;
+        w.ended(thing, 1).await;
+        let workspace = w.thing(thing).workspace;
+        w.send(Up::Soon(Some(Soon { thing, workspace, pick: pick_of("a") })));
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (new, week(3));
+        signs_in(at, &mut w).await;
+        w.until("the numbers of now", |w| percent(w) == Some(3)).await;
+        w.say(thing, "go on").await;
+        let mut now = programs.next().await;
+        now.answer("Done").await;
+        w.ended(thing, 2).await;
+        before.gone().await;
+    }
 }
 
 /// A session of the account before goes on in its program, and says after each turn what is used of its plan.

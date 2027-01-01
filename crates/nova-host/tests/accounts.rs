@@ -1354,6 +1354,27 @@ async fn the_program_that_waits_in_a_new_tab_goes_with_the_old_account() {
     }
 }
 
+/// Somebody writes in a session that has answered already, and signs out before they send it. Its program rests there and is of the
+/// account before, so it goes as in every other session. Two who read that, 1 January: it was taken for one in a new tab, which has
+/// said nothing yet and goes another way.
+#[tokio::test]
+async fn what_is_written_in_an_old_session_goes_to_nobody_who_has_signed_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    says(&mut w, thing, "say One").await;
+    says(&mut w, thing, "say Two").await;
+    assert_eq!(starts(at).len(), 1, "its program stays for the next message");
+    let workspace = w.thing(thing).workspace;
+    w.send(Up::Soon(Some(Soon { thing, workspace, pick: other() })));
+    w.ok(out()).await;
+    says(&mut w, thing, "say Three").await;
+    assert_eq!(starts(at).len(), 2, "the old program had it");
+}
+
 /// Nova types the command that signs out in a new terminal, as the window has it do. What came of it.
 async fn types(at: &Path, w: &mut Window) -> Vec<String> {
     let mut asks = begins(at, w, "echo Goodbye").await;
