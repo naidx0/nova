@@ -78,3 +78,23 @@ fn a_file_that_was_wanted_before_its_computer_went_does_not_open_by_itself_when_
     let asked = w.all[0].came_did.iter().filter(|it| matches!(it, AskBrain::Attached { .. })).count();
     assert!(w.app.desk.takes_attached().is_none(), "it opens eight hours later, asked for {asked} times");
 }
+
+/// A wish lasts a minute, and only while its letter is open. Who is elsewhere by then hears it, and nothing opens over what
+/// they do.
+#[test]
+fn a_file_that_comes_too_late_or_when_its_letter_was_left_opens_nothing() {
+    for (waits, leaves, opens) in [(1_000, false, true), (61_000, false, false), (1_000, true, false)] {
+        let mut w = World::new();
+        let file = w.opens(1).remove(0);
+        let letter = Id { on: w.all[0].me.id, n: 7 };
+        w.app.desk.wants_attached(letter, file);
+        if leaves {
+            w.app.desk.shut_talk();
+        }
+        w.app.now += waits;
+        w.rest();
+        assert!(!w.app.desk.is_wanted(letter.on, 7, "2"), "it is here");
+        assert_eq!(w.app.desk.takes_attached().is_some(), opens, "after {waits} ms, left: {leaves}");
+        assert_eq!(w.app.notes.iter().any(|it| it == "plan.pdf is here"), !opens, "{:?}", w.app.notes);
+    }
+}
