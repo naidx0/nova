@@ -1268,6 +1268,8 @@ fn with_never_no_page_of_an_agent_leaves_and_with_every_other_choice_it_does() {
         is(&mut w, till, Mark::Fresh);
         a_moment(&mut w);
         assert_eq!(w.app.desk.has_tab(View::Thing(prices)), stays, "{hours}");
+        let says = if stays { "" } else { "Pages your agents are done with close at once" };
+        assert_eq!(w.app.desk.setting("tidy-tabs").unwrap().about, says);
     }
 }
 
