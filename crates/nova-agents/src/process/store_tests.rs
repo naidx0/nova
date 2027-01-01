@@ -320,11 +320,40 @@ async fn what_a_shell_of_the_person_left_is_theirs_when_a_command_gets_its_numbe
     assert_eq!((named, lives(mine)), (false, true), "it was taken for the agent's, and ended with it");
 }
 
+/// A command of the agent has ended. Later a shell of the person in a terminal that the agent had opened gets its number, starts
+/// something and ends too: that began after the command was gone, so the command cannot have started it.
+#[tokio::test]
+async fn what_began_after_a_command_was_gone_is_not_by_that_command() {
+    let (mut ends, (session, mut it, _keep)) = (Ends(vec![]), rests().await);
+    let command = starts(&mut it, "usual", &mut ends).await;
+    assert!(it.tree.sees(&runs::procs()).unwrap().contains(&command), "the command is not in the job");
+    assert!(
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &command.to_string()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    until("the command lives on", || !lives(command)).await;
+    _ = it.tree.sees(&runs::procs()).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mine = ends.with(said("1", Some(session), 1)[0]);
+    // Nobody can ask Windows for a number. So only this is changed: who started it, and that one is gone as well.
+    let mut list = runs::procs();
+    assert!(list.iter().all(|it| it.id != command), "somebody has the number now, this says nothing");
+    list.iter_mut().filter(|it| it.id == mine).for_each(|it| it.parent = command);
+    let named = it.tree.sees(&list).unwrap().contains(&mine);
+    it.tree.end();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((named, lives(mine)), (false, true), "it was taken for the agent's, and ended with it");
+}
+
 /// Commands of the agent have ended. Later a shell of the person in a terminal that the agent had opened gets the number of one,
 /// starts something and ends too: that began after the command was gone, so the command cannot have started it. Windows says who
 /// started it, so here it really gives such a number again.
 #[tokio::test]
-async fn what_began_after_a_command_was_gone_is_not_by_that_command() {
+async fn a_number_that_windows_gives_again_is_not_that_of_the_command_before() {
     let (mut ends, (session, mut it, _keep)) = (Ends(vec![]), rests().await);
     let mut commands = vec![];
     for _ in 0..40 {
