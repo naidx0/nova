@@ -430,6 +430,24 @@ fn latest(w: &Transaction<'_>, talk: i64) -> Result<()> {
     waits_for(w, talk)
 }
 
+/// What was done with this talk at that time is taken back, and somebody waited in it then. A line of theirs that came in
+/// since let that go. They wait again, unless the person has answered or the last word says that it is over.
+fn asks_again(w: &Connection, talk: i64, since: Ms) -> Result<()> {
+    let last: Option<String> = w
+        .prepare_cached(
+            "SELECT e.text FROM talks t JOIN entries e ON e.talk = t.id
+             WHERE t.id = ?1 AND t.waits = 0 AND t.mine = 0 AND (t.said < 3 OR t.worth)
+             AND NOT EXISTS (SELECT 1 FROM entries WHERE talk = ?1 AND mine = 1 AND at >= ?2)
+             ORDER BY e.at DESC, e.id DESC LIMIT 1",
+        )?
+        .query_row([talk, since], |r| r.get(0))
+        .optional()?;
+    if last.is_some_and(|it| !rules::is_over(&it)) {
+        w.prepare_cached("UPDATE talks SET waits = 1 WHERE id = ?")?.execute([talk])?;
+    }
+    Ok(())
+}
+
 /// Says anew since when somebody owes the person an answer there.
 fn waits_for(w: &Connection, talk: i64) -> Result<()> {
     let due = rules::answer_due(w, talk)?;
@@ -509,6 +527,8 @@ impl Brain {
             ("talks", "long INTEGER"),
             ("talks", "broke INTEGER NOT NULL DEFAULT 0"),
             ("talks", "twin TEXT"),
+            // Whether somebody waited in it, for what was done with it. Older ones do not say it.
+            ("was", "waits INTEGER NOT NULL DEFAULT 0"),
         ] {
             let name = column.split(' ').next();
             let there = db.query_row(
@@ -970,7 +990,7 @@ impl Brain {
                     r.get(0)
                 })
                 .optional()?;
-            let asked = asked.filter(|_| !last.is_some_and(|it| rules::ends(&it)));
+            let asked = asked.filter(|_| !last.is_some_and(|it| rules::is_over(&it)));
             w.execute(
                 "UPDATE talks SET waits = NOT mine AND (?2 OR ?3 IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM entries WHERE talk = ?1 AND mine = 1 AND at >= ?3)) WHERE id = ?1",
@@ -1564,8 +1584,8 @@ impl Brain {
         };
         let (mut keeps, mut sets) = (
             w.prepare_cached(&format!(
-                "INSERT OR IGNORE INTO was (batch, talk, stand, until, topic, by, at, set_stand, set_topic, says)
-                 SELECT ?1, id, stand, until, topic, ?3, ?4, iif(?5 = 0, mine, ?5), ?6, ?7 FROM talks WHERE id = ?2{only}"
+                "INSERT OR IGNORE INTO was (batch, talk, stand, until, topic, by, at, set_stand, set_topic, says, waits)
+                 SELECT ?1, id, stand, until, topic, ?3, ?4, iif(?5 = 0, mine, ?5), ?6, ?7, waits AND stand < 3 FROM talks WHERE id = ?2{only}"
             ))?,
             w.prepare_cached(&format!(
                 "UPDATE talks SET stand = coalesce(iif(?2 = 0, mine, ?2), stand), until = iif(?2 IS NULL, until, ?3), topic = coalesce(?4, topic)
@@ -1766,23 +1786,27 @@ impl Brain {
         let w = self.db.transaction()?;
         let all = w
             .prepare_cached(
-                "SELECT talk, stand, until, topic, set_stand, set_topic FROM was WHERE batch = ?1 AND (?2 IS NULL OR by = ?2)",
+                "SELECT talk, stand, until, topic, set_stand, set_topic, waits, at FROM was WHERE batch = ?1 AND (?2 IS NULL OR by = ?2)",
             )?
             .query_map(params![batch, by], |r| {
                 let was: (i64, i64, Option<Ms>, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
                 let set: (Option<i64>, Option<String>) = (r.get(4)?, r.get(5)?);
-                Ok((was, set))
+                Ok((was, set, (r.get(6)?, r.get(7)?)))
             })?
             .collect::<Result<Vec<_>>>()?;
-        for ((talk, stand, until, topic), set) in &all {
+        for ((talk, stand, until, topic), set, (waited, at)) in &all {
             let old = *set == (None, None);
             if old || set.0.is_some() {
                 let later = w
                     .prepare_cached(
-                        "UPDATE was SET stand = ?3, until = ?4 WHERE talk = ?2 AND batch =
+                        "UPDATE was SET stand = ?3, until = ?4, waits = max(waits, ?5 AND NOT EXISTS
+                         (SELECT 1 FROM entries WHERE talk = ?2 AND mine = 1 AND at >= ?6)) WHERE talk = ?2 AND batch =
                          (SELECT min(batch) FROM was WHERE talk = ?2 AND batch > ?1 AND (set_stand IS NOT NULL OR set_topic IS NULL))",
                     )?
-                    .execute(params![batch, talk, stand, until])?;
+                    .execute(params![batch, talk, stand, until, waited, at])?;
+                if later == 0 && *waited {
+                    asks_again(&w, *talk, *at)?;
+                }
                 if later == 0 {
                     w.prepare_cached(
                         "UPDATE talks SET stand = max(?2, mine), until = ?3 WHERE id = ?1 AND stand = coalesce(?4, stand)",

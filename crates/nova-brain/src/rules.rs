@@ -140,8 +140,8 @@ enum Wants {
     Ends,
 }
 
-/// Whoever writes one of these waits for nothing.
-const CLOSES: &[&str] = &[
+/// With one of these somebody takes back what they asked.
+const TAKES_BACK: &[&str] = &[
     "no reply needed",
     "no need to reply",
     "no response needed",
@@ -151,10 +151,11 @@ const CLOSES: &[&str] = &[
     "never mind",
     "nevermind",
     "found it",
-    "any questions",
-    "if you have",
-    "for your information",
-    "for your records",
+];
+
+/// Whoever writes one of these, or of the others here, waits for nothing.
+const CLOSES: &[&str] = &["any questions", "if you have", "for your information", "for your records"];
+const WISHES: &[&str] = &[
     "see you",
     "talk soon",
     "take care",
@@ -192,6 +193,9 @@ const OVER: &[&str] = &[
     "fyi",
 ];
 const THANKS: &[&str] = &["thanks", "thank you", "many thanks"];
+/// What can stand after them, and it is still only thanks. With one of the others there is more to it.
+const SO: &[&str] = &["for", "a lot", "so much", "very much", "again"];
+const MORE: &[&str] = &["advance", "ahead", "beforehand", "and", "but", "by", "before", "until", "need", "still", "if"];
 
 const BILL: &[&str] = &["invoice", "receipt", "bill", "payment"];
 
@@ -227,16 +231,47 @@ pub(crate) fn ends(text: &str) -> bool {
     let plain = format!(" {} ", words_of(&own).join(" "));
     let mut parts = own.split([',', '!', '.', '\n']).map(str::trim).filter(|it| !it.is_empty());
     THANKS.iter().any(|it| plain[1..].starts_with(&format!("{it} ")))
-        || CLOSES.iter().any(|it| plain.contains(&format!(" {it} ")))
+        || CLOSES.iter().chain(WISHES).chain(TAKES_BACK).any(|it| plain.contains(&format!(" {it} ")))
         // One without words, as with only a picture, says nothing of it.
         || !own.trim().is_empty() && parts.all(|it| OVER.contains(&it) || THANKS.contains(&it))
+}
+
+/// It asks for something without a question. `plain`: its words, with a space around each.
+fn requests(plain: &str) -> bool {
+    let asked = POLITE.iter().fold(plain.to_owned(), |all, it| all.replace(it, ""));
+    REQUESTS.iter().any(|it| asked.contains(&format!(" {it} ")))
+}
+
+/// Only thanks: "thanks a lot", "thank you, Bo", "thanks for your help". Not "thanks in advance".
+fn only_thanks(part: &str) -> bool {
+    let Some(rest) = THANKS.iter().find_map(|it| part.strip_prefix(it)) else { return false };
+    let plain = format!("{} ", words_of(rest).join(" "));
+    let so = plain.split(' ').count() <= 2 || SO.iter().any(|it| plain.starts_with(&format!("{it} ")));
+    (rest.is_empty() || rest.starts_with(' ')) && so && !plain.split(' ').any(|it| MORE.contains(&it))
+}
+
+/// Whether this line of theirs ends the question that they asked before: they take it back, or it is thanks, a yes or a
+/// wish and nothing else. One question too many is seen, and one that is gone is not.
+pub(crate) fn is_over(text: &str) -> bool {
+    let own = small(text);
+    let plain = format!(" {} ", words_of(&own).join(" "));
+    if asks(text).any || requests(&plain) {
+        return false;
+    }
+    let parts: Vec<_> = own.split([',', '!', '.', '\n']).map(str::trim).filter(|it| !it.is_empty()).collect();
+    let over = |it: &&str| OVER.contains(it) || only_thanks(it) || WISHES.iter().any(|wish| it.starts_with(wish));
+    // Below it can stand who wrote it.
+    let named =
+        parts.len() > 1 && !own.trim_end().ends_with(['.', '!']) && parts.last().is_some_and(|it| !it.contains(' '));
+    TAKES_BACK.iter().any(|it| plain.contains(&format!(" {it} ")))
+        || !parts.is_empty() && parts[..parts.len() - usize::from(named)].iter().all(over)
 }
 
 /// A question that waits stays open when whoever asked it adds a line, unless that says that it is over.
 pub(crate) fn still_waits(w: &Connection, talk: i64, text: &str) -> Result<bool> {
     let open: bool =
         w.prepare_cached("SELECT waits AND stand < 3 FROM talks WHERE id = ?")?.query_row([talk], |r| r.get(0))?;
-    Ok(open && !ends(text))
+    Ok(open && !is_over(text))
 }
 
 /// `whom`: to how many it went, if that is known. `answers`: somebody else wrote before in this conversation.
@@ -261,8 +296,7 @@ fn wants(title: &str, text: &str, whom: Option<i64>, answers: bool) -> Wants {
     if whom != Some(1) || has(BILL) > 0 || BILL.iter().any(|it| title.split_whitespace().any(|word| word == *it)) {
         return Wants::Nothing;
     }
-    let asked = POLITE.iter().fold(plain.clone(), |all, it| all.replace(it, ""));
-    if REQUESTS.iter().any(|it| asked.contains(&format!(" {it} "))) {
+    if requests(&plain) {
         Wants::Soon
     } else if answers {
         Wants::Nothing
