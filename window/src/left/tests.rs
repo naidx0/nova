@@ -536,6 +536,9 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
     all_work(&mut s);
     let mut wrong = vec![];
     for (lines, count) in [(Lines::One, 1), (Lines::Two, 2), (Lines::Three, 3)] {
+        // While the pointer is in the list no row changes its height, and it lay there since a new tab was pressed: rows that
+        // were at rest then, with one line, kept that one. Whoever chooses how many lines there are is in the settings.
+        s.over_nothing();
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(400.0);
         for row in s.all(".session") {
@@ -545,7 +548,7 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
             let can = within(&s, ".can")[0];
             let begins = s.rect(can)[0];
             let all = within(&s, ".first, .works-in");
-            assert_eq!(all.len(), count, "each has as many lines as were chosen");
+            assert_eq!(all.len(), count, "each has as many lines as were chosen: {}", s.window.ui.text_content(row));
             // They stand on the line of the name, and the signs in them reach no other one.
             let [_, top, _, high] = s.rect(s.part(can, ".ico"));
             for line in all {
