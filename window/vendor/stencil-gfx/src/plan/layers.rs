@@ -406,6 +406,10 @@ impl Canvas {
 			};
 			if inline {
 				parent.segs.push(Seg::Ops(ops));
+				if !parent.through {
+					let drawn = self.surfaces.items.get(parent.depth).map(Vec::len);
+					parent.stop = drawn.map(|drawn| (parent.segs.len() - 1, drawn));
+				}
 			} else {
 				self.bufs.ops.extend(ops);
 			}

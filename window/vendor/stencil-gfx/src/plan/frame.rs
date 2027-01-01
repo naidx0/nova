@@ -637,6 +637,7 @@ impl Canvas {
 			blended: false,
 			opaque_pixels: clear.0[3] >= 1.0,
 			batch: None,
+			stop: None,
 			missing: false,
 			alpha: 1.0,
 		}

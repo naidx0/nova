@@ -286,17 +286,18 @@ impl Canvas {
 				.any(|f| matches!(f, Filter::Glass(_)))
 				.then(|| self.glass_shape(layer, shape, radii));
 			if parent.batch.is_none() {
-				parent.segs.push(Seg::Ops(Vec::new()));
-				parent.batch = Some(BackdropBatch {
-					seg:    parent.segs.len() - 1,
-					mark:   self
-						.surfaces
-						.items
-						.get(parent.depth)
-						.map_or_default(Vec::len),
-					late:   Vec::new(),
-					groups: Vec::new(),
+				// Nova: where the surface stopped before and nothing drawn since
+				// shows through this region, it stops once for both. What was drawn
+				// since keeps its target for this frame, so no pass writes over it.
+				let stop = parent
+					.stop
+					.filter(|&(_, mark)| !self.drawn_since(parent, mark, &read));
+				let (seg, mark) = stop.unwrap_or_else(|| {
+					parent.segs.push(Seg::Ops(Vec::new()));
+					let drawn = self.surfaces.items.get(parent.depth);
+					(parent.segs.len() - 1, drawn.map_or_default(Vec::len))
 				});
+				parent.batch = Some(BackdropBatch { seg, mark, late: Vec::new(), groups: Vec::new() });
 			}
 			let batch = parent.batch.as_mut()?;
 			let at = if let Some(at) = batch
@@ -596,10 +597,10 @@ impl Canvas {
 	/// join `batch`: something drawn since the batch began, whose pixels its
 	/// source would miss, overlaps the region.
 	pub(super) fn batch_conflicts(&self, batch: &BackdropBatch, parent: &Surf, read: &Rect) -> bool {
-		let read = read.outset(1.0 / parent.scale);
 		if parent.through {
 			// A replay only lacks textures produced after the batch's passes.
 			// A surface with a blend also needs the exact preceding pixels.
+			let read = read.outset(1.0 / parent.scale);
 			if batch.late.iter().any(|b| b.intersects(&read)) {
 				return true;
 			}
@@ -607,11 +608,18 @@ impl Canvas {
 				return false;
 			}
 		}
+		self.drawn_since(parent, batch.mark, read)
+	}
+
+	/// Whether something drawn into `surf` after its first `mark` items
+	/// overlaps `read` (its logical px).
+	fn drawn_since(&self, surf: &Surf, mark: usize, read: &Rect) -> bool {
+		let read = read.outset(1.0 / surf.scale);
 		self
 			.surfaces
 			.items
-			.get(parent.depth)
-			.and_then(|items| items.get(batch.mark..))
+			.get(surf.depth)
+			.and_then(|items| items.get(mark..))
 			.is_some_and(|items| items.iter().any(|(b, _)| b.intersects(&read)))
 	}
 
@@ -619,7 +627,7 @@ impl Canvas {
 	/// region packed into one atlas (composed in one pass for a see-through
 	/// surface), one extraction pass with mirrored margins, the filter chain
 	/// once over the atlas, the result kept as the group's backdrop atlas.
-	/// The passes land in the batch's placeholder segment.
+	/// The passes land in the batch's segment.
 	pub(super) fn flush_backdrops(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf) {
 		let device = cx.device;
 		let Some(batch) = surf.batch.take() else {
@@ -894,8 +902,8 @@ impl Canvas {
 				}
 			}
 		}
-		if let Some(Seg::Ops(placeholder)) = surf.segs.get_mut(batch.seg) {
-			*placeholder = ops;
+		if let Some(Seg::Ops(work)) = surf.segs.get_mut(batch.seg) {
+			work.extend(ops);
 		}
 	}
 

@@ -564,7 +564,8 @@ pub(super) struct BackdropGroup {
 /// passes. Its work runs at segment `seg` (where the first job was met): a
 /// job may join while nothing drawn since then can show through its region.
 pub(super) struct BackdropBatch {
-	/// Placeholder `Seg::Ops` receiving the batch's passes.
+	/// `Seg::Ops` receiving the batch's passes: a placeholder, or (Nova) the
+	/// work of the see-through layer before it ([`Surf::stop`]).
 	pub(super) seg:    usize,
 	/// Surface items recorded before the batch (a parent that reads its own
 	/// target conflicts with anything drawn after).
@@ -742,6 +743,10 @@ pub(super) struct Surf {
 	pub(super) opaque_pixels: bool,
 	/// Backdrop recomputation waiting to be flushed.
 	pub(super) batch:         Option<BackdropBatch>,
+	/// Nova: where its drawing last stopped for a see-through layer that reads
+	/// it: that segment, and the items recorded before it. A batch that reads
+	/// nothing drawn since runs there too.
+	pub(super) stop:          Option<(usize, usize)>,
 	/// The current command left glyphs out for want of atlas room.
 	pub(super) missing:       bool,
 	/// Opacity of the layers folded into this surface around the current
