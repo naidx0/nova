@@ -1054,3 +1054,83 @@ fn a_ribbon_that_grows_is_drawn_once_for_each_step() {
         assert_eq!(it.keeps().0, 1, "step {step}");
     }
 }
+
+/// Its program is made, and it has faded in. In the first set up there are only threads, too few to be counted.
+fn there(s: &mut crate::tests::Screen) {
+    super::knows();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !super::ready() {
+        assert!(std::time::Instant::now() < end, "it never came");
+        s.frame();
+        s.image();
+    }
+    // Each window of a test has a card of its own, and that makes it once more.
+    for _ in 0..40 {
+        s.frame();
+        s.image();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    s.run(900.0);
+}
+
+/// Each place that has one, with the page around it: the set up and the looks in the settings, a new tab, the first question, and an
+/// empty Library.
+fn each_place(mut does: impl FnMut(&mut crate::tests::Screen, &str, &str)) {
+    use crate::tests::Screen;
+    let mut s = Screen::new();
+    s.until("the set up is known", |s| !s.all(".start-card").is_empty());
+    does(&mut s, "1-a-new-tab", ".start-card > .ribbon");
+    s.press("#settings");
+    s.run(600.0);
+    does(&mut s, "2-set-up", ".set-head > .ribbon");
+    s.press("#list-general");
+    s.run(600.0);
+    does(&mut s, "3-appearance", ".set-head > .ribbon");
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), "[]").unwrap();
+    });
+    s.until("the first question", |s| !s.all(".minute-ribbon > .ribbon > .pull").is_empty());
+    does(&mut s, "4-first-question", ".minute-ribbon > .ribbon");
+    let mut s = Screen::new();
+    crate::control::to(&mut s.window.nova, nova_desk::Where::Library);
+    s.until("it is known that there is nothing", |s| !s.all(".invites").is_empty());
+    does(&mut s, "5-library", ".invites > .ribbon");
+}
+
+/// "Make sure it matches the color they're on": in each look the dark end of a ribbon is what it lies on. No dot is darker than it is
+/// without the ribbon, and along the edge of its place nothing changes, so nowhere a rectangle stands out.
+#[test]
+fn the_dark_end_of_a_ribbon_is_what_it_lies_on_in_every_look() {
+    let mut wrong = vec![];
+    each_place(|s, name, place| {
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| d.set("frame", look.key()));
+            for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+                s.window.ui.set_viewport(wide, high, 1.0);
+                s.over_nothing();
+                s.run(900.0);
+                there(s);
+                let [x, y, across, tall] = s.rect(s.one(place)).map(|it| it.round() as u32);
+                let with = s.image();
+                s.window.ui.set_style(s.one(place), "visibility: hidden");
+                s.run(200.0);
+                let without = s.image();
+                s.window.ui.set_style(s.one(place), "");
+                let change = |x: u32, y: u32| {
+                    let (a, b) = (with.pixel(x, y).rgb().0, without.pixel(x, y).rgb().0);
+                    std::array::from_fn::<_, 3, _>(|c| i16::from(a[c]) - i16::from(b[c]))
+                };
+                let all = || (y..y + tall).flat_map(|y| (x..x + across).map(move |x| (x, y)));
+                let darker = all().filter(|(x, y)| change(*x, *y).iter().any(|it| *it < -3)).count();
+                let edge = all().filter(|(a, b)| *a == x || *a == x + across - 1 || *b == y || *b == y + tall - 1);
+                let edge = edge.flat_map(|(x, y)| change(x, y)).map(i16::abs).max().unwrap();
+                println!("{name}, {} at {wide}: {darker} dots are darker, its edge by {edge}", look.name());
+                if darker > 0 || edge > 6 {
+                    wrong.push(format!("{name}, {} at {wide}: {darker} darker, {edge} at its edge", look.name()));
+                }
+            }
+        }
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
