@@ -225,7 +225,7 @@ fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     let says = s.each("[id^=\"program-\"]").join("\n");
     assert!(!says.contains("Signed in"), "the tick says it: {says}");
     // Only who needs it says so, on top and with its button. Whoever hears the page has it in the label.
-    assert_eq!((says.matches("Not signed in").count(), s.all(".shop-need[id^=\"program-\"]").len()), (1, 1), "{says}");
+    assert_eq!((says.matches("Not signed in").count(), s.all("[id^=\"need-program-\"]").len()), (1, 1), "{says}");
     let labels = s.all("[id^=\"program-\"]").into_iter().filter_map(|it| s.window.ui.attr(it, "aria-label"));
     let labels: Vec<_> = labels.map(|it| it.text().unwrap().into_owned()).collect();
     assert_eq!(labels.iter().filter(|it| it.contains(", not signed in, needs you")).count(), 1, "{labels:?}");
@@ -237,13 +237,13 @@ fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     assert!(heard.contains(", signed in"), "who does not see the tick hears it: {heard}");
     for at in SIZES {
         size(&mut s, at);
-        one_edge(&mut s, ".shop-line[id^=\"program-\"] b", 9);
-        one_edge(&mut s, ".shop-line[id^=\"program-\"] .shop-sign", 9);
+        one_edge(&mut s, ".shop-line[id^=\"program-\"] b", 10);
+        one_edge(&mut s, ".shop-line[id^=\"program-\"] .shop-sign", 10);
         whole(&mut s, "[id^=\"program-\"] b");
     }
     size(&mut s, SIZES[0]);
     whole(&mut s, "[id^=\"program-\"] span");
-    reached_by_key(&mut s, ".shop-line[id^=\"program-\"], .shop-need[id^=\"program-\"] button");
+    reached_by_key(&mut s, ".shop-line[id^=\"program-\"], [id^=\"need-program-\"] button");
 }
 
 #[test]
@@ -357,8 +357,10 @@ fn twelve_services_and_four_computers_say_only_what_is_unusual() {
         one_edge(&mut s, computers, 4);
         whole(&mut s, "[id^=\"server-\"] b");
         let [left, _, room, _] = s.rect(s.one(".shop-yours"));
+        let [other, _, side, _] = s.rect(s.one(".shop-side"));
         for it in s.all(".shop-line, .shop-need, .shop-need .act") {
             let [x, _, w, _] = s.rect(it);
+            let (left, room) = if s.window.ui.matches(it, ".shop-side *") { (other, side) } else { (left, room) };
             assert!(x >= left && x + w <= left + room, "at {at:?}: {}", s.window.ui.text_content(it));
         }
     }

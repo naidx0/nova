@@ -77,7 +77,7 @@ fn two_of(has: impl FnOnce(&mut Screen)) -> (Screen, Screen) {
     b.until("whether the Desk may, too", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(500.0);
-    b.press("#setup-here");
+    b.adds("#setup-here");
     b.run(300.0);
     (a, b)
 }
@@ -837,7 +837,7 @@ fn pictures_of_passwords_from_another_computer() {
     b.run(300.0);
     b.press("#connections");
     b.run(400.0);
-    b.press("#setup-here");
+    b.adds("#setup-here");
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("184 passwords"));
     b.shots("bring-2-sheet", &SIZES, 400.0);
     b.press(LINE);

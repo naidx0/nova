@@ -40,10 +40,11 @@ pub fn under(s: &Screen, what: &str) -> Vec<String> {
         let all = s.all(".shop-needs .shop-need").into_iter();
         return all.filter(|it| ui.query_all_in(*it, ".good").unwrap().is_empty()).map(name).collect();
     }
+    let needs = under(s, SIGN_IN);
     let all = s.all(".shop [aria-label=\"Services\"] .shop-line, .shop [aria-label=\"Agents\"] .shop-line");
     let heard = |it: stencil_ui::NodeId| ui.attr(it, "aria-label").unwrap().text().unwrap().into_owned();
     let there = |it| ["Through", "through", "while ", " is away"].iter().any(|words| heard(it).contains(words));
-    all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).collect()
+    all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).filter(|it| !needs.contains(it)).collect()
 }
 
 pub fn no(s: &mut Screen) {

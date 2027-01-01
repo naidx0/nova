@@ -36,8 +36,8 @@ fn arrives(out: usize) -> Screen {
 /// The person was at this site on each of these days, counted back from now.
 fn was_at(s: &mut Screen, address: &str, days: &[i64]) {
     let now = s.window.nova.desk.now();
-    for ago in days {
-        crate::pages::was_at(&mut s.window.nova, address, now - ago * DAY);
+    for ago in days.iter().rev() {
+        crate::pages::was_then(&mut s.window.nova, address, now - ago * DAY);
     }
 }
 
@@ -60,7 +60,7 @@ fn what_needs_the_person_stands_at_the_top_and_its_line_at_the_left_stays_where_
     assert!(left.starts_with("Overview"), "{left}");
     assert!(s.each(".shop-yours .shop-line").iter().any(|it| it == "DevinNot signed in"), "{left}");
     // A press at the left opens it, and "Overview" leads back.
-    s.press("#agent-devin");
+    s.press("#program-1");
     s.run(300.0);
     assert_eq!(s.says(".shop-side h2"), "Devin");
     assert!(s.all(".shop-needs").is_empty());
@@ -80,7 +80,7 @@ fn what_works_is_one_row_of_signs_that_open() {
         .filter_map(|it| s.window.ui.attr(it, "aria-label").and_then(|it| Some(it.text()?.into_owned())))
         .collect();
     assert!(names.contains(&"Codex".to_owned()) && names.contains(&"Devin".to_owned()), "{names:?}");
-    s.press("#works-agent-codex");
+    s.press("#works-program-3");
     s.run(300.0);
     assert_eq!(s.says(".shop-side h2"), "Codex");
 }
@@ -115,6 +115,8 @@ fn what_would_help_is_connected_with_its_one_press_and_then_it_is_gone_from_ther
     was_at(&mut s, "https://linear.app/shop", &[0, 1, 2]);
     comes_back(&mut s);
     s.press("#next-linear");
+    s.until("it asks once", |s| !s.all("#yes").is_empty());
+    s.press("#yes");
     super::tests::allows(&mut s, 1);
     s.until("it is among what one has", |s| s.each(".shop-yours .shop-line b").contains(&"Linear".to_owned()));
     s.press("#overview");
@@ -143,6 +145,8 @@ fn the_first_page_is_one_screen() {
         let side = s.one(".shop-side");
         let ([_, top, _, room], [_, y, _, h]) = (s.rect(side), s.rect(s.one(".shop-side .shop-in")));
         assert!(y + h <= top + room + 1.0, "at {wide} it goes on below: {h} in {room}");
+        let (edge, box_) = (s.rect(side)[0], s.rect(s.one(".shop-needs"))[0]);
+        assert!(box_ >= edge, "its corners are whole at {wide}: {box_} in {edge}");
         assert!(!s.all(".shop-grid .shop-one").is_empty(), "the directory is there at {wide}");
         assert!(!s.all("#shop-every").is_empty());
     }

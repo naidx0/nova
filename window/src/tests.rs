@@ -646,15 +646,47 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
+    /// All that the first page of Connections has, and not only what fits under the rest.
+    pub fn every(&mut self) {
+        if !self.all("#shop-every").is_empty() {
+            self.press("#shop-every");
+            self.run(300.0);
+        }
+    }
+
+    /// One of those that stand there then.
+    pub fn adds(&mut self, what: &str) {
+        self.every();
+        let it = self.one(what);
+        self.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Nearest);
+        self.run(300.0);
+        self.press(what);
+    }
+
     /// A line of the page Connections, wherever it stands: with what one has, or with the agents that are not here.
     pub fn finds(&mut self, row: &str) -> NodeId {
-        for to in ["#shop-add", "#add-agent"] {
-            if self.all(row).is_empty() && !self.all(to).is_empty() {
-                self.press(to);
+        if self.all(row).is_empty() && !self.all("#overview").is_empty() {
+            self.press("#overview");
+            self.run(300.0);
+        }
+        if self.all(row).is_empty() {
+            self.every();
+            if !self.all("#add-agent").is_empty() {
+                self.adds("#add-agent");
                 self.run(300.0);
             }
         }
+        self.run(64.0);
+        // In half a window what one has and the rest stand there by turns.
         let line = self.one(row);
+        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+        if !self.all(&format!("#open-{id}")).is_empty() {
+            return line;
+        }
+        if self.rect(line)[2] == 0.0 {
+            self.press("#half-yours");
+            self.run(300.0);
+        }
         self.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Nearest);
         self.run(64.0);
         // What came meanwhile may have drawn it anew.
@@ -676,9 +708,14 @@ impl Screen {
 
     /// The one press of a line there: in the line itself while it needs the person, else where it is open.
     pub fn act_of(&mut self, row: &str) -> String {
-        self.finds(row);
-        let here = format!("{row} [data-does=\"does\"]");
+        let line = self.finds(row);
+        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
+        let here = format!("#need-{id} [data-does=\"does\"]");
         if !self.all(&here).is_empty() {
+            if self.rect(self.one(&here))[2] == 0.0 {
+                self.press("#half-overview");
+                self.run(300.0);
+            }
             return here;
         }
         format!("{} [data-does=\"does\"]", self.opens(row))
@@ -726,7 +763,8 @@ impl Screen {
     pub fn sheet(&mut self, name: &str) {
         self.general();
         // In a narrow window the row of them goes on sideways.
-        let list = self.one(&format!("#list-{name}"));
+        let list = if name == "connected" { "#to-connections".into() } else { format!("#list-{name}") };
+        let list = self.one(&list);
         self.window.ui.scroll_into_view(list, stencil_ui::ScrollBlock::Nearest);
         self.run(100.0);
         self.press_with(list, PointerButton::Primary);
@@ -774,7 +812,7 @@ impl Screen {
             }
             let it = ui.rect(node).raw();
             // The way out in the corner of a ribbon stands over its words, and begins no line.
-            if ui.matches(node, ".icon > .ico") && !ui.matches(node, ".on-ribbon *") {
+            if ui.matches(node, ".icon > .ico, .shop-side .shop-sign") && !ui.matches(node, ".on-ribbon *") {
                 words.push((it.x, it.y, it.y + it.h, "a sign to press".into()));
             }
             if ui.matches(node, "input, textarea") {

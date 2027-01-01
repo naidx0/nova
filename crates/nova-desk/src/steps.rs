@@ -88,6 +88,9 @@ impl Kept {
     }
 }
 
+/// Before the key of a service.
+const HELPS: &str = "helps-";
+
 impl Desk {
     pub fn later_steps(&self) -> &Kept {
         &self.taste.put_off
@@ -97,6 +100,16 @@ impl Desk {
     pub fn puts_off(&mut self, step: Step) {
         self.taste.put_off.later(step);
         self.stale = true;
+    }
+
+    /// "Not now" beside a service that would help: it is not offered again.
+    pub fn needs_not(&mut self, service: &str) {
+        self.taste.put_off.0.insert(format!("{HELPS}{service}"));
+        self.stale = true;
+    }
+
+    pub fn needs_it_not(&self, service: &str) -> bool {
+        self.taste.put_off.0.contains(&format!("{HELPS}{service}"))
     }
 
     /// The person left the first questions, or does not want an agent now.

@@ -184,7 +184,7 @@ fn the_card_of_a_new_tab_does_what_it_says() {
     let mut s = knows(Screen::new());
     s.until("it was looked", |s| !s.all(".start-card").is_empty());
     s.press(".start-card .act.main");
-    s.until("where the other computer comes in", |s| s.says(".set-head h2") == "Connections");
+    s.until("where the other computer comes in", |s| !s.all(".shop").is_empty());
     s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
     s.run(600.0);
     // Who can be chosen among stands in the settings.
@@ -218,7 +218,7 @@ fn when_all_is_done_the_set_up_stands_below_the_keys_with_a_way_to_change_each()
     assert_eq!(s.says("#card-services-do"), "Connect");
     s.press("#card-agent .card-change");
     s.run(400.0);
-    assert_eq!(s.says(".set-head h2"), "Connections");
+    assert_eq!(s.all(".shop").len(), 1, "the page of the connections");
 }
 
 #[test]

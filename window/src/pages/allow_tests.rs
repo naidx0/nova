@@ -118,9 +118,8 @@ fn closing_its_tab_ends_the_sign_in_at_once_and_the_row_says_so() {
     s.press("#connections");
     s.run(300.0);
     assert!(s.says(&row(id)).contains("You closed its page"), "{}", s.says(&row(id)));
-    let does = format!("{} [data-does=\"does\"]", row(id));
-    assert_eq!(s.says(&does), "Sign in");
-    s.press(&does);
+    assert_eq!(s.act_says(&row(id)), "Sign in");
+    s.acts(&row(id));
     s.until("its page again", |s| front(s) == Some(id));
     let visit = visit(&s, id);
     waits(&mut s, id);
@@ -156,7 +155,7 @@ fn cancel_in_its_row_closes_its_page() {
     s.press("#settings");
     s.press("#connections");
     s.until("what is next", |s| s.says(&row(id)).contains("Press Allow in its tab"));
-    s.press(&format!("{} [data-does=\"does\"]", row(id)));
+    s.acts(&row(id));
     s.until("its tab goes", |s| !s.window.nova.desk.has_tab(View::Allow(id)));
     s.run(100.0);
     assert!(s.says(&row(id)).contains("Not signed in"), "nobody closed a page: {}", s.says(&row(id)));

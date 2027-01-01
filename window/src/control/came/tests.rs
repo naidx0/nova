@@ -1823,11 +1823,12 @@ fn a_folder_of_meetings_is_added_at_the_plug() {
     s.until("the list", |s| s.all(".mail-one").len() == 1);
     s.press("#connections");
     s.run(300.0);
+    s.every();
     assert_eq!(s.says("#add-meetings"), "A folder of meetings");
     assert_eq!(s.all("#add-messages").len(), usize::from(cfg!(target_os = "macos")));
     #[cfg(target_os = "macos")]
     {
-        s.press("#add-messages");
+        s.adds("#add-messages");
         s.until("they are a source", |s| s.window.nova.desk.came().feed("messages").is_some());
     }
 }

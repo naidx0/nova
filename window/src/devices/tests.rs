@@ -125,11 +125,11 @@ fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Mem
 
 /// Where another computer is added, from the page Connections.
 pub fn another(s: &mut Screen) {
-    for to in ["#shop-add", "#add-computer"] {
-        if s.all("#join").is_empty() && !s.all(to).is_empty() {
-            s.press(to);
-            s.run(300.0);
-        }
+    if s.all("#join").is_empty() {
+        s.press("#overview");
+        s.run(300.0);
+        s.adds("#add-computer");
+        s.run(300.0);
     }
 }
 
@@ -762,7 +762,7 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     connected(&mut b);
     b.run(400.);
     b.press("#shop-shut");
-    b.press("#setup-here");
+    b.adds("#setup-here");
     b.run(300.);
     assert!(b.says("#set-session-0").contains("New session on Desk"));
     b.press("#set-session-0");

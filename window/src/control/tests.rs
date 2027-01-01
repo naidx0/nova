@@ -1475,7 +1475,7 @@ fn agrees(s: &mut Screen) {
 
 pub fn connects(s: &mut Screen, words: &str) {
     if s.all("#connect").is_empty() {
-        s.press("#shop-add");
+        s.press("#overview");
         s.run(300.0);
     }
     s.press("#connect");
@@ -1497,7 +1497,9 @@ pub fn allows(s: &mut Screen, times: usize) {
 /// The same of each row, from top to bottom.
 fn of_rows(s: &Screen, what: &str) -> Vec<String> {
     let of = |it| Some(s.window.ui.attr(it, what)?.text()?.into_owned());
-    s.all(".row-of, .shop-line, .shop-need").into_iter().filter_map(of).collect()
+    // What needs the person stands in its group at the left, too.
+    let again = |it: &NodeId| s.window.ui.matches(*it, ".shop-needs *");
+    s.all(".row-of, .shop-line, .shop-need").into_iter().filter(|it| !again(it)).filter_map(of).collect()
 }
 
 /// Each as it is heard.
@@ -1570,7 +1572,7 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
         "MacBook Pro, This one",
     ];
     assert_eq!(rows(&s), all, "what needs the person stands on top");
-    assert_eq!(s.each(".shop-needs h3, .shop-head"), ["Needs you", "Agents", "Computers"]);
+    assert_eq!(s.each(".shop-needs h2, .shop-head"), ["Services", "Agents", "Computers", "2 need you"]);
     s.acts("#program-2");
     assert_eq!(s.all(".term").len(), 1, "the command is in a terminal of its own");
     assert_eq!(crate::terminal::tests::first(&s), ["echo Welcome"]);
@@ -1581,6 +1583,8 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
     stencil_window::Doc::window_focus(&mut s.window, true);
     s.until("both are good", |s| hears(s, "Claude Code, signed in") && hears(s, "Codex, signed in"));
     let before = of_rows(&s, "id");
+    s.press("#half-yours");
+    s.run(300.0);
     s.wheel(".shop-yours", 600.0);
     s.press("#shop-dots");
     s.choose("Check everything");
@@ -1829,11 +1833,11 @@ fn with_open(what: &str) -> Screen {
     s.until("GitHub", |s| hears(s, "GitHub, not signed in, needs you"));
     match what {
         "agent" => _ = s.opens("#program-2"),
-        "agents" => s.press("#add-agent"),
+        "agents" => s.adds("#add-agent"),
         "unknown" => connects(&mut s, "Acme Tracker"),
         "looked" => connects(&mut s, "npx -y no-such-server-anywhere"),
         _ => {
-            s.press("#add-computer");
+            s.adds("#add-computer");
             s.press("#join");
         }
     }
@@ -1902,7 +1906,7 @@ fn an_agent_that_waits_to_be_added_says_so_and_one_press_adds_it() {
     });
     connected(&mut s);
     assert!(!rows(&s).iter().any(|it| it.starts_with("GitHub Copilot")), "{:?}", rows(&s));
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.until("it can be added", |s| hears(s, "GitHub Copilot, on this computer, not added to Nova"));
     s.run(400.0);
     s.shot("agents-not-added");
@@ -1977,7 +1981,7 @@ fn what_is_to_do_is_a_tile_and_all_of_the_connections_ends_on_one_edge() {
     });
     connected(&mut s);
     s.until("who is signed out", |s| hears(s, "Grok Build, not signed in, needs you"));
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.until("the one that is not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
     // The first that is not here opens beside what one has, and with it the way to it.
     for (wide, high) in [(1440.0, 1100.0), (860.0, 1100.0), (480.0, 1100.0)] {
@@ -2030,7 +2034,7 @@ fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_i
             s.run(300.0);
             let tops: Vec<_> = s.all(".set-list").into_iter().map(|it| s.rect(it)[1]).collect();
             assert!(
-                tops.len() == super::SETTINGS.len() + 1 && tops.iter().all(|it| *it == tops[0]),
+                tops.len() == super::SETTINGS.len() + 2 && tops.iter().all(|it| *it == tops[0]),
                 "{size}: {tops:?}"
             );
             let ([x, _, w, _], [left, _, room, _]) = (s.rect(s.one(".set-list.on")), s.rect(s.one(".set-lists")));
@@ -2057,7 +2061,7 @@ fn pictures_of_the_six_in_the_connections() {
     });
     connected(&mut s);
     s.until("GitHub", |s| hears(s, "GitHub, not signed in, needs you"));
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.until("who is not here", |s| hears(s, "Grok Build, not on this computer, goes with a SuperGrok plan"));
     for dark in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", dark));
@@ -2069,7 +2073,7 @@ fn pictures_of_the_six_in_the_connections() {
         list(&mut s, "connected");
         s.run(300.0);
         if s.all("#program-5").is_empty() {
-            s.press("#add-agent");
+            s.adds("#add-agent");
         }
     }
     // A window that changes its size shuts what hangs in it.
@@ -2243,12 +2247,12 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
             .collect::<Vec<_>>()
     };
     assert_eq!(agents(&s), ["Pretend, signed in, Default agent", "Claude Code, signed in"]);
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.until("the one that is not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
     assert_eq!(s.act_says("#program-2"), "Install");
-    s.press("#shop-shut");
+    s.press("#overview");
     s.run(400.0);
-    assert_eq!(agents(&s).len(), 2);
+    assert_eq!(agents(&s).len(), 2, "{:?}", agents(&s));
 
     // The usual one says so, and new sessions begin with it.
     assert!(s.told("#program-0").contains("Default agent") && !s.told("#program-1").contains("Default agent"));
@@ -2308,10 +2312,11 @@ fn what_one_has_stands_before_what_one_could_have_and_the_field_is_on_top() {
     let (field, grid) = (ends(&mut s, ".plug-field"), ends(&mut s, ".shop-grid"));
     // The ground of what one can press hangs over at the left, so that all words begin on one edge.
     assert_eq!(field, (grid.0 + 10.0, grid.1), "the field begins and ends with what is under it");
+    s.every();
     let add = s.one("#add-agent");
     s.window.ui.scroll_into_view(add, stencil_ui::ScrollBlock::Center);
     s.run(300.0);
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.until("those that are not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
     assert!(!s.says(".shop").contains("Default agent"), "one alone is always the usual one");
     s.press("#shop-shut");
@@ -2791,9 +2796,9 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
     assert!(s.all(".plug-glass").is_empty() && !s.all(".shop").is_empty(), "one nobody knows goes on on the page");
     let id = s.window.nova.desk.servers()[0].id;
     let row = format!("#server-{id}");
-    let does = format!("{row} [data-does=\"does\"]");
+    let does = format!("#need-server-{id} [data-does=\"does\"]");
     s.until("it waits", |s| s.told(&row).contains("Press Allow in your browser") && s.says(&does) == "Cancel");
-    assert_eq!(of_rows(&s, "id")[0], row[1..], "what one just connected stands on top");
+    assert_eq!(s.all(".shop-needs .shop-need").len(), 1, "what one just connected stands on top");
     assert_eq!(s.typed("#connect"), "", "the field is free for the next");
     allow(&s.window.nova.went[0]);
     s.until("it is connected", |s| s.says(&row).contains("Connected"));
@@ -2866,7 +2871,7 @@ fn the_field_finds_a_service_by_a_few_letters_and_by_its_link() {
     let mut s = Screen::new();
     connected(&mut s);
     let quiet = s.each("[aria-label=\"Services\"] .shop-one b");
-    assert_eq!((quiet.len(), &quiet[..3]), (9, &["Linear".to_owned(), "Notion".into(), "Gmail".into()][..]));
+    assert_eq!((quiet.len(), &quiet[..3]), (12, &["Linear".to_owned(), "Notion".into(), "Gmail".into()][..]));
     let names = |s: &Screen| s.each(".plug-one");
     s.press("#connect");
     s.types("lin");
@@ -2977,7 +2982,7 @@ fn a_skill_stands_in_the_list_and_is_switched_off_in_one_project() {
 #[test]
 fn a_link_shows_its_skills_or_says_that_it_has_none_and_one_chooses_which_to_add() {
     let (mut s, work) = shop(0);
-    s.press("#shop-add");
+    s.press("#overview");
     connects(&mut s, "https://github.com/example/recipes?x=1");
     s.until("why not", |s| s.says(".plug-says").contains("GitHub"));
     key(&mut s, Key::Escape);
@@ -3092,7 +3097,7 @@ fn with_plugin_skill(s: &mut Screen) {
     std::fs::write(at.join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
     std::fs::create_dir_all(at.join("skills/cup")).unwrap();
     std::fs::write(at.join("skills/cup/SKILL.md"), cookbook::skill("cup", "Make tea.")).unwrap();
-    s.press("#shop-add");
+    s.press("#overview");
     connects(s, at.to_str().unwrap());
     s.until("the preview", |s| s.all("#plugin-add").len() == 1);
     s.press("#plugin-add");
@@ -4692,14 +4697,14 @@ fn pictures_of_connections() {
     s.opens("#program-1");
     shot(&mut s, "3-agent");
     s.opens("#program-1");
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.run(800.0);
     shot(&mut s, "4-agents");
     s.wheel(".centre-scroll", 4000.0);
     shot(&mut s, "5-foot");
     s.wheel(".centre-scroll", -4000.0);
     s.run(500.0);
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.until("only the installed agents", |s| s.all("#program-3").is_empty());
     s.wheel(".centre-scroll", 4000.0);
     shot(&mut s, "6-foot-closed");
@@ -5239,7 +5244,7 @@ fn a_stranger_goes_through() {
         s.run(100.0);
     }
     shot(&mut s, "28-taken-away");
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.run(400.0);
     shot(&mut s, "29-add-agent");
     if s.all("#open-program-1 [data-does=\"more\"]").is_empty() {
@@ -5547,7 +5552,7 @@ fn a_plugin_with_a_server_is_one_row_that_says_how_the_server_stands() {
         s.run(300.0);
         assert!(s.all("[id^=server-]").is_empty(), "{}", s.says(".shop"));
         assert_eq!(s.works(PLUGIN), works, "{}", s.says(".shop-yours"));
-        assert_eq!(s.all(".shop-yours [data-does=\"does\"]").len(), usize::from(!works), "{}", s.says(".shop-yours"));
+        assert_eq!(s.all(".shop-needs [data-does=\"does\"]").len(), usize::from(!works), "{}", s.says(".shop-needs"));
         let open = s.opens(PLUGIN);
         assert_eq!(
             (!s.all(&format!("{open} [role=switch]")).is_empty(), s.says(&open).matches("Remove").count()),
@@ -5622,19 +5627,24 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
     assert!(s.each(".pop:not(.closing) [role=\"menuitem\"]").contains(&"Check everything".to_owned()));
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
+    s.every();
     for (id, name) in [("add-computer", "A computer"), ("add-mailbox", "A mailbox")] {
         assert_eq!(s.says(&format!("#{id}")), name);
     }
     assert!(s.all("#add-agent").is_empty(), "the only one that there is, is here");
-    assert_eq!(s.says(".shop h2"), "What do you work with?");
+    assert_eq!(
+        (s.says(".shop h2"), s.says(".shop-ask")),
+        ("All of this works".into(), "What do you work with?".into())
+    );
     assert_eq!(
         s.window.ui.attr(s.one("#connect"), "placeholder").unwrap().text().unwrap(),
         "A name, a link or a command"
     );
+    s.every();
     let add = s.one("#add-computer");
     s.window.ui.scroll_into_view(add, stencil_ui::ScrollBlock::Center);
     s.run(300.0);
-    s.press("#add-computer");
+    s.adds("#add-computer");
     s.run(300.0);
     assert_eq!(s.says("#add-device"), "Add a device");
     // Who was given a link finds it beside that: its form opens right under them.
@@ -6094,7 +6104,7 @@ fn setup_here_previews_a_plugin_folder_before_installing_anything() {
         s.run(400.);
         s.shot(&format!("setup-connections-{look}"));
     }
-    s.press("#setup-here");
+    s.adds("#setup-here");
     s.run(300.);
     s.press("#set-plugin");
     let (dialog, then) = s.window.nova.take_dialogs().pop().expect("a folder picker");

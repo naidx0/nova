@@ -2454,7 +2454,7 @@ fn brings_over(s: &mut Screen) {
         return s.press("#bring-over");
     }
     if s.all("#setup-here").is_empty() {
-        s.press("#shop-add");
+        s.press("#overview");
     }
     reach(s, "#setup-here");
 }
@@ -2821,7 +2821,7 @@ fn bookmarks_out_of_a_file_stand_on_a_new_tab() {
     .unwrap();
     s.press("#connections");
     s.run(400.0);
-    s.press("#setup-here");
+    s.adds("#setup-here");
     s.run(300.0);
     s.press("#set-file");
     let (_, then) = s.window.nova.take_dialogs().pop().expect("a window for files");
@@ -2855,7 +2855,7 @@ fn pictures_of_what_comes_from_another_browser() {
         s.run(300.0);
         s.press("#connections");
         s.run(400.0);
-        s.press("#setup-here");
+        s.adds("#setup-here");
         s.run(400.0);
         s.shot(&format!("bring-first-menu-{frame}"));
         s.key(Key::Escape, PLAIN);
@@ -2970,6 +2970,7 @@ fn bring_over_stands_at_the_websites_or_else_with_what_one_can_add() {
     page(&mut s);
     s.press("#connections");
     assert!(s.all("#websites").is_empty());
+    s.every();
     assert_eq!(s.all(".shop-in #setup-here").len(), 1);
     signed(&mut s);
     websites(&mut s);
@@ -4304,6 +4305,9 @@ fn extends(s: &mut Screen) {
 
 /// Scrolls there and presses it.
 fn reach(s: &mut Screen, what: &str) {
+    if s.all(what).is_empty() {
+        s.every();
+    }
     let node = s.one(what);
     s.window.ui.scroll_into_view(node, stencil_ui::ScrollBlock::Center);
     s.run(32.0);
@@ -4313,7 +4317,7 @@ fn reach(s: &mut Screen, what: &str) {
 /// "From a file", and what the system's own window says then.
 fn from_file(s: &mut Screen, file: &std::path::Path) {
     if s.all("#extension-file").is_empty() {
-        s.press("#shop-add");
+        s.press("#overview");
         s.run(300.0);
     }
     reach(s, "#extension-file");
@@ -4688,6 +4692,7 @@ fn pictures_of_addresses_and_sign_ins() {
     s.shots("visits", &WIDE, 600.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.press("#connections");
+    s.every();
     let it = s.one("#setup-here");
     s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
     s.shots("no-website", &WIDE, 600.0);
@@ -5504,7 +5509,7 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
         s.press("#connections");
         s.run(400.);
         if width < 600. {
-            s.press("#half-add");
+            s.press("#half-overview");
             s.run(300.);
         }
         reach(&mut s, "#setup-here");
@@ -5546,7 +5551,7 @@ fn setup_here_reads_no_profile_before_i_press_and_says_what_stays_in_chrome() {
     std::fs::write(home.join("programs/Chrome"), "").unwrap();
     web(&mut s.window.nova).brings.home = Some(home);
     s.press("#connections");
-    s.press("#setup-here");
+    s.adds("#setup-here");
     s.run(400.);
     for look in ["dusk", "night"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
@@ -5590,7 +5595,7 @@ fn photos_of_setting_up_this_computer() {
             s.shot(&format!("set-up-{frame}-{wide}"));
             s.press("#connections");
             s.run(400.0);
-            s.press("#setup-here");
+            s.adds("#setup-here");
             s.run(400.0);
             s.shot(&format!("set-up-{frame}-{wide}-menu"));
             s.key(Key::Escape, PLAIN);

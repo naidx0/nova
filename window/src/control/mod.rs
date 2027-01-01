@@ -34,9 +34,9 @@ pub mod now;
 #[cfg(test)]
 mod opened_tests;
 #[cfg(test)]
-mod overview_tests;
-#[cfg(test)]
 pub mod orchard;
+#[cfg(test)]
+mod overview_tests;
 mod own;
 mod panels;
 pub mod places;
@@ -132,6 +132,9 @@ const SETTINGS: &[(List, &str, &str)] = &[
     (List::Keys, "keys", "Keys"),
     (List::Computers, "computers", "Computers"),
 ];
+
+/// It stands between them, and leads to its own page.
+const CONNECTIONS: (List, &str, &str) = (List::Connected, "connections", "Connections");
 
 /// They stand under "General", which folds out.
 const GENERAL: [List; 5] = [List::Appearance, List::Agents, List::Browser, List::Notifications, List::Computers];
@@ -270,6 +273,11 @@ pub struct Page {
     counts: bool,
     /// What lies only where one agent keeps its skills is to be looked for: each time one comes to the page, and never else.
     looks: bool,
+    /// The same for what would help them next, and what was found.
+    helps: bool,
+    next: Vec<&'static nova_desk::services::Service>,
+    /// So many services of the directory have room under all that stands before them. None: nobody measured it yet.
+    room: usize,
     needs: Vec<At>,
     /// What stands beside what one has.
     side: shop::Side,
@@ -459,6 +467,7 @@ impl Page {
         // How often a service was used is asked for each time one comes to look.
         self.counts |= seen && !self.seen;
         self.looks |= seen && !self.seen;
+        self.helps |= seen && !self.seen;
         self.seen = seen;
         self.lets_past(d);
         if self.connected.adds.turn(d)
@@ -486,7 +495,7 @@ impl Page {
             self.open = self.open.filter(|at| shop::is_there(d, self, *at));
             // Nobody looks at a list with nothing in it, while the line that says what went wrong is behind it.
             if self.side == shop::Side::Agents && connected::knows_agents(d) && !shop::adds_agents(d, self) {
-                (self.side, self.plugs.adds) = (Default::default(), false);
+                (self.side, self.plugs.lists) = (Default::default(), false);
             }
         }
         let ends = self.gone.iter().map(|it| it.until).min();
@@ -1615,6 +1624,10 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     if flush || seen != front {
         links(nova, |_, _| ());
     }
+    if nova.see::<Links>().0.borrow().helps {
+        let next = shop::helps(nova);
+        links(nova, |page, _| (page.helps, page.next) = (false, next));
+    }
     let rights = crate::over::rights::turn(
         nova,
         cfg!(target_os = "macos") && nova.desk.over() == Over::Settings && list == List::Computers,
@@ -1969,6 +1982,7 @@ impl Area for Control {
         }
         if self.is == Is::Connections {
             skill_table::fit(doc, self.at, nova);
+            shop::fit(doc, nova);
         }
         if matches!(self.is, Is::Inbox) {
             panels::fits(doc, self.at, &nova.see::<Mine>().0.borrow());
@@ -2033,23 +2047,29 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let of = |list: List| SETTINGS.iter().copied().filter(move |it| it.0 == list).map(Some);
     let set_up = |is: bool| of(List::SetUp).filter(move |_| is);
     let inside = GENERAL.into_iter().flat_map(of).filter(|_| parts);
-    let lists: Vec<_> =
-        set_up(left > 0).chain([None]).chain(inside).chain(of(List::Keys)).chain(set_up(left == 0)).collect();
+    let lists: Vec<_> = set_up(left > 0)
+        .chain([None])
+        .chain(inside)
+        .chain([Some(CONNECTIONS)])
+        .chain(of(List::Keys))
+        .chain(set_up(left == 0))
+        .collect();
     let node = ui!(retain doc, at =>
         <div class="centre set" tabindex="-1">
             <div class="set-side">
             {|doc: &mut Document, at| settings::finds(doc, at, page)}
-            <div class="set-lists">
-                <div class="set-tabs" role="tablist" aria-label="Settings" aria-orientation="vertical">
+            <div class="set-lists" role="tablist" aria-label="Settings" aria-orientation="vertical">
                 for it in lists, key = it.map_or("general", |it| it.1) { <div class="set-place">if let Some((list, key, name)) = it {
+                    if list == List::Connected {
+                        <button id="to-connections" class="row set-list" on:click={press(move |n| open(n, list))}><span class="set-list-name">{name}</span><i:arrow-right/></button>
+                    } else {
                     <button id={format!("list-{key}")} class="row set-list" class:set-inside={GENERAL.contains(&list)} class:on={shows(list)} role="tab"
                         aria-selected={shows(list).to_string()} on:click={press(move |n| open(n, list))}><span class="set-list-name">{name}</span>
                         if list == List::SetUp && left > 0 { <span class="set-count digits">{left.to_string()}</span> }</button>
+                    }
                 } else {
                     <button id="list-general" class="row set-list set-general" class:on={!parts && !seeks && GENERAL.contains(&now)} aria-expanded={parts.to_string()} on:click={press(general)}><span class="set-list-name">"General"</span><i:{Icon::ChevronDown12} class="caret"/></button>
                 }</div> }
-                </div>
-                <button id="to-connections" class="row set-list" on:click={press(|n| open(n, List::Connected))}>"Connections"<i:arrow-right/></button>
             </div>
             </div>
             <div class="set-page">

@@ -302,7 +302,7 @@ fn computers_says_which_one_this_is_and_leads_to_the_others() {
     }
     s.press("#other-computers");
     s.run(400.0);
-    assert_eq!(s.says(".set-head h2"), "Connections");
+    assert_eq!(s.all(".shop").len(), 1, "the page of the connections");
 }
 
 /// Not only ours.
