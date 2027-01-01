@@ -170,6 +170,18 @@ pub fn any_renews() -> bool {
     all_pages().iter().any(|page| page.renews())
 }
 
+thread_local!(static WENT: Cell<u64> = const { Cell::new(0) });
+
+/// So many views that could renew one have gone by now. A page can open and close again while the engine is asked, and then
+/// what the engine said is older than what its site gave since.
+pub fn went() -> u64 {
+    WENT.get()
+}
+
+pub fn a_view_goes() {
+    WENT.set(WENT.get() + 1);
+}
+
 /// All pages of all windows.
 pub fn all_pages() -> Vec<Rc<Page>> {
     ALL.with_borrow_mut(|all| {
@@ -1227,6 +1239,8 @@ pub struct Page {
     /// How often all of that was let go of. An answer that was asked for before that is none any more.
     pub let_go: Cell<u32>,
     profile_epoch: Cell<u64>,
+    /// Its view has a store of its own, and nothing of the person: see `shut`.
+    pub apart: Cell<bool>,
     own: Own,
 }
 
@@ -1300,6 +1314,7 @@ impl Page {
             giving: Default::default(),
             let_go: Default::default(),
             profile_epoch: Cell::new(0),
+            apart: Default::default(),
             own: Own::default(),
         }
     }

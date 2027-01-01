@@ -12,14 +12,18 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Interface;
 
 use super::Inner;
-use super::both::{NOBODY, Timer, any_renews};
-use super::page::ask_view;
+use super::both::{NOBODY, Timer, any_renews, went};
+use super::page::{ask_view, read};
 use crate::signs::lasting;
 
 /// To our own window: a view that was the last one may go now. Nothing closes one from inside its own answer.
 pub const CLOSES: u32 = WM_APP + 4;
+const EMPTY: &str = "about:blank";
 /// So long what a page that closed just now had asked for may still come.
 const ON_ITS_WAY: Duration = Duration::from_millis(100);
+
+/// So often it is looked whether the last view is empty by now. Nova waits no longer than that for it when it closes.
+pub const LOOKS: u8 = 6;
 
 /// The last view with the person's sign-ins stays until the engine was asked through it, and the engine can end with it.
 pub struct Last {
@@ -29,20 +33,37 @@ pub struct Last {
 }
 
 impl Inner {
-    /// It is offline until it goes, so nothing in it renews anything.
+    /// Nothing in it may renew one any more: its scripts stop, nothing comes from outside, and its document goes with all its
+    /// frames. Without scripts nobody asks whether one may leave.
     pub fn closes_last(self: &Rc<Self>, view: &ICoreWebView2_11, controller: &ICoreWebView2Controller3) {
         // SAFETY: a live view on its own thread. One that sleeps answers nobody.
         let _ = unsafe { view.cast::<ICoreWebView2_3>().and_then(|view| view.Resume()) };
         let off = json!({ "offline": true, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 });
+        ask_view(view, "", "Emulation.setScriptExecutionDisabled", &json!({ "value": true }), Box::new(|_| {}));
         ask_view(view, "", "Network.emulateNetworkConditions", &off, Box::new(|_| {}));
-        self.closing.borrow_mut().push(Last { view: view.clone(), controller: controller.clone(), done: false });
+        ask_view(view, "", "Page.navigate", &json!({ "url": EMPTY }), Box::new(|_| {}));
+        let it = Last { view: view.clone(), controller: controller.clone(), done: false };
+        self.closing.borrow_mut().push(it);
         self.timer(NOBODY, Timer::Kept, ON_ITS_WAY);
     }
 
     pub fn makes_last(self: &Rc<Self>) {
         let Some(view) = self.closing.borrow().last().map(|it| it.view.clone()) else { return };
+        // A view that never went anywhere says so too.
+        let is_empty = |it: &Last| {
+            // SAFETY: a live view on its own thread, or one that says no.
+            let at = read(|to| unsafe { it.view.Source(to) });
+            at.is_empty() || at == EMPTY
+        };
+        // One that does not let go of its document could still renew one. Then nothing is written.
+        let quiet = self.closing.borrow().iter().all(is_empty);
+        let left = self.looks.get();
+        self.looks.set(if quiet || left == 0 { LOOKS } else { left - 1 });
+        if !quiet && left > 0 {
+            return self.timer(NOBODY, Timer::Kept, ON_ITS_WAY);
+        }
         let its: Vec<_> = self.closing.borrow().iter().map(|it| it.controller.clone()).collect();
-        let (up, to) = (Rc::downgrade(self), view.clone());
+        let (up, to, before) = (Rc::downgrade(self), view.clone(), went());
         let goes = move || {
             let Some(inner) = up.upgrade() else { return };
             let mut all = inner.closing.borrow_mut();
@@ -53,7 +74,11 @@ impl Inner {
         let there = move |all: Result<Value, String>| {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |it| it.as_secs_f64());
             // One can have opened since it was asked.
-            let all = if any_renews() { vec![] } else { lasting(&all.unwrap_or_default(), now) };
+            let all = if !quiet || any_renews() || went() != before {
+                vec![]
+            } else {
+                lasting(&all.unwrap_or_default(), now)
+            };
             let (open, goes) = (Cell::new(all.len() + 1), Cell::new(Some(goes)));
             let one = Rc::new(move || {
                 open.set(open.get() - 1);

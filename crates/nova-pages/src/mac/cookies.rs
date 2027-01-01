@@ -14,7 +14,7 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataRecord, WKWebsiteDataStore};
 use serde_json::{Value, json};
 
-use super::both::{NOBODY, Page, Timer, any_renews};
+use super::both::{NOBODY, Page, Timer, any_renews, went};
 use super::{Inner, Pages};
 use crate::signins::{Came, Cookie, Named, SameSite, Took, site_at};
 use crate::signs::{LASTS, Secret, signed_in};
@@ -36,11 +36,14 @@ impl Inner {
 
     fn makes_all_last(&self, done: impl FnOnce() + 'static) {
         let Some(cookies) = self.cookies.get().filter(|_| !any_renews()).cloned() else { return done() };
-        let to = cookies.clone();
+        let (to, before) = (cookies.clone(), went());
         has(&cookies, move |all| {
             // One can have opened since it was asked.
-            let all: Vec<_> =
-                all.iter().filter(|it| it.isSessionOnly() && !any_renews()).filter_map(|it| with_days(it)).collect();
+            let all: Vec<_> = all
+                .iter()
+                .filter(|it| it.isSessionOnly() && !any_renews() && went() == before)
+                .filter_map(|it| with_days(it))
+                .collect();
             let one = after(all.len() + 1, done);
             for cookie in all {
                 #[cfg(debug_assertions)]
@@ -360,6 +363,7 @@ impl Page {
         if let Some((inner, store)) = self.up.upgrade().zip(self.store()).filter(|_| self.renews()) {
             // SAFETY: a live store, on the main thread.
             inner.cookies.get_or_init(|| unsafe { store.httpCookieStore() });
+            self.renews_no_more();
             inner.timer(NOBODY, Timer::Kept, SOON);
         }
     }

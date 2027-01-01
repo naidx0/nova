@@ -438,7 +438,9 @@ fn nova_never_puts_an_old_key_in_the_place_of_a_new_one() {
         ));
     }
     println!("{}", all.join("\n"));
-    assert!(all.iter().all(|it| it.contains("signed out: []")), "{}", all.join("\n"));
+    // While its page is open nobody but the site writes one, also where it would be the same by chance.
+    let fine = |it: &String| it.contains(" keys, 0 written back") && it.contains("signed out: []");
+    assert!(all.iter().all(fine), "{}", all.join("\n"));
 }
 
 /// Two windows have one engine. Who closes the one leaves what the sites in the other are renewing as it is.

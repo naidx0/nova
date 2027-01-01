@@ -815,7 +815,7 @@ pub fn lasting(all: &Value, now: f64) -> Vec<Value> {
     let last = |c: &Value| {
         let mut new = c.clone();
         let it = new.as_object_mut()?;
-        for gone in ["size", "session", "sameParty", "partitionKeyOpaque"] {
+        for gone in ["size", "session", "sameParty"] {
             it.remove(gone);
         }
         // Without a dot it belongs to this one host, and the engine takes that only from an address.
@@ -828,7 +828,8 @@ pub fn lasting(all: &Value, now: f64) -> Vec<Value> {
         it.insert("expires".into(), json!((now + LASTS).round()));
         Some(new)
     };
-    list_of(all).filter(|c| c["session"] == true).filter_map(last).collect()
+    // One of a place that has no name can only be written somewhere else.
+    list_of(all).filter(|c| c["session"] == true && c["partitionKeyOpaque"] != true).filter_map(last).collect()
 }
 
 /// Where Google makes a password for a program. It opens the whole mailbox, so agents see and do nothing there, and what was

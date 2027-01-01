@@ -177,6 +177,7 @@ struct Inner {
     /// What rings for which page, and when. The system does not say how long a timer has left.
     rings: RefCell<Vec<(PageId, Timer, Instant)>>,
     closing: RefCell<Vec<cookies::Last>>,
+    looks: Cell<u8>,
 }
 
 /// Windows 11 brings it. On a Windows 10 that never got it the system only says that it cannot find a file.
@@ -344,6 +345,7 @@ impl Pages {
             ahead: ahead::Ahead::default(),
             rings: RefCell::default(),
             closing: RefCell::default(),
+            looks: Cell::new(cookies::LOOKS),
         });
         // SAFETY: both hold a pointer to `inner`, which `drop` takes away from them before `inner` goes.
         unsafe {

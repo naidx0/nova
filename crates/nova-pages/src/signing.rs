@@ -571,7 +571,19 @@ impl Page {
     /// A site can renew what it keeps for the person here at any moment. In the one that is kept ready there is none yet.
     pub fn renews(&self) -> bool {
         let ready = self.up.upgrade().and_then(|inner| inner.spare.get());
-        self.uses() == Profile::Mine && self.view().is_some() && ready != Some(self.id)
+        self.has_my_store() && self.view().is_some() && ready != Some(self.id)
+    }
+
+    /// Whether its view has the store in which the person's sign-ins are.
+    pub fn has_my_store(&self) -> bool {
+        self.uses() == Profile::Mine && !self.apart.get()
+    }
+
+    /// Its view goes now.
+    pub fn renews_no_more(&self) {
+        if self.renews() {
+            super::both::a_view_goes();
+        }
     }
 
     /// It stands at a site where nobody knows of a sign-in, and may have come there by a door elsewhere: then what the site

@@ -131,6 +131,8 @@ struct Control {
     controller: ICoreWebView2Controller3,
     view: ICoreWebView2_11,
     engine: ICoreWebView2Environment10,
+    /// The page has let go of it, and hears nothing of it any more, also where it stays for a moment.
+    cut: Rc<Cell<bool>>,
     seat: RefCell<Option<Seat>>,
     find: RefCell<Option<ICoreWebView2Find>>,
 }
@@ -200,6 +202,7 @@ impl Page {
         if shut && !shuts(&inner.data, &inner.shut_began) {
             return self.tell(News::Failed(NOT_SHUT.into()));
         }
+        self.apart.set(shut);
         let profile = if shut { SHUT.into() } else { profile_name(self.uses()) };
         self.starting.set(true);
         let (page, made_by) = (self.same_profile(), engine.clone());
@@ -259,8 +262,15 @@ impl Page {
                 settings.SetIsPasswordAutosaveEnabled(false)?;
                 settings.SetIsGeneralAutofillEnabled(false)?;
             }
-            let control =
-                Rc::new(Control { by, controller, view, engine, seat: RefCell::new(None), find: RefCell::new(None) });
+            let control = Rc::new(Control {
+                by,
+                controller,
+                view,
+                engine,
+                cut: Rc::default(),
+                seat: RefCell::new(None),
+                find: RefCell::new(None),
+            });
             *self.control.borrow_mut() = Some(control.clone());
             self.less.set(false);
             self.listen(&control)?;
@@ -444,9 +454,11 @@ impl Page {
             if self.watched.get() {
                 self.fire("", "Page.stopLoading", &json!({}));
             }
+            self.renews_no_more();
             if let Some(control) = self.control.take() {
                 control.stand_up();
-                match self.up.upgrade().filter(|_| self.uses() == Profile::Mine && !any_renews()) {
+                control.cut.set(true);
+                match self.up.upgrade().filter(|_| self.has_my_store() && !any_renews()) {
                     Some(inner) => inner.closes_last(&control.view, &control.controller),
                     None => drop(control.controller.Close()),
                 }
@@ -1412,7 +1424,9 @@ impl Page {
         if method == "Input.dispatchKeyEvent" {
             self.in_tab.set(None);
         }
-        ask_view(&control.view, session, method, params, reply);
+        let cut = control.cut.clone();
+        let reply = move |said| reply(if cut.get() { Err("The page is not open.".into()) } else { said });
+        ask_view(&control.view, session, method, params, Box::new(reply));
     }
 
     /// Only the one that waits for its first address has drawn nothing yet.
@@ -1437,9 +1451,9 @@ impl Page {
         // Every handler finds the page again by itself, and does nothing once it is closed.
         macro_rules! on {
             ($by:expr, $add:ident, $handler:ident, |$page:ident, $from:pat_param, $args:pat_param| $body:expr) => {{
-                let weak = Rc::downgrade(self);
+                let (weak, cut) = (Rc::downgrade(self), control.cut.clone());
                 let handler = $handler::create(Box::new(move |$from, $args| {
-                    let Some($page) = weak.upgrade() else { return Ok(()) };
+                    let Some($page) = weak.upgrade().filter(|_| !cut.get()) else { return Ok(()) };
                     $body
                 }));
                 $by.$add(&handler, &mut token)?;

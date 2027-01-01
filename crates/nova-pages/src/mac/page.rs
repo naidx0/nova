@@ -31,7 +31,7 @@ use super::log::hears_loads;
 use super::still::Still;
 use super::tools::Tools;
 use super::view::{Away, Ear, HEARD, Sheet, watched};
-use super::{Inner, cookies, icon, keys};
+use super::{Inner, icon, keys};
 use crate::line::{Board, Job};
 use crate::{Given, Holder, News, OUT_OF_SIGHT, Place, Profile, origin_of};
 

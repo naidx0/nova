@@ -285,6 +285,7 @@ impl Inner {
 
     fn start(self: &Rc<Self>, page: &Rc<Page>) {
         let shut = page.address.borrow().as_deref().is_some_and(crate::shut::is_shut);
+        page.apart.set(shut);
         match self.how_of(page).and_then(|how| if shut { shuts(&how).map(|()| how) } else { Ok(how) }) {
             Ok(how) => {
                 page.start(&how, self);
