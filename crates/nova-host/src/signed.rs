@@ -4,9 +4,9 @@
 //! And what they signed out of, here or on another computer. Each keeps all of it for whom it is for, and what Nova itself has
 //! the key to ends here at once.
 
-use crate::{Core, Host, failed, memory::secret, servers};
+use crate::{Core, Host, failed, servers};
 use nova_model::{
-    Down, HostId, Ms, No, OutOf, SignOut, Signed, SignedSite, origin_of,
+    Down, HostId, Ms, No, OutOf, SignOut, Signed, SignedSite,
     signed::{FORGETS, MOST},
 };
 use nova_store::{Keep, Write};
@@ -14,25 +14,15 @@ use std::{cmp::Reverse, collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
 const SIGNED: &str = "signed";
-/// No way to a form is so long.
-const LONG: usize = 500;
 
 pub fn kept(w: &Write) -> nova_store::Result<Signed> {
     Ok(w.kept(SIGNED, Uuid::nil())?.unwrap_or_default())
 }
 
-/// As another computer may hear it. A key can be a part of the way to a form, too.
-fn clean(it: SignedSite) -> Option<SignedSite> {
-    let it = it.plain()?;
-    let shows = it.address.len() > LONG || it.address.split('/').any(secret);
-    let address = if shows { origin_of(&it.address)? } else { it.address };
-    (address.len() <= LONG).then_some(SignedSite { address, ..it })
-}
-
 /// What a window says, put to what is known. Of two that say something else of one site the one counts that is so since later.
 fn joined(had: &[SignedSite], new: Vec<SignedSite>, now: Ms) -> Vec<SignedSite> {
     let mut all: BTreeMap<_, _> = had.iter().map(|it| (it.site.clone(), it.clone())).collect();
-    for it in new.into_iter().filter_map(clean) {
+    for it in new.into_iter().filter_map(SignedSite::plain) {
         let it = SignedSite { at: it.at.min(now), ..it };
         // A time that is still to come was written down while the clock was wrong.
         if all.get(&it.site).is_none_or(|had| had.at <= it.at || had.at > now) {

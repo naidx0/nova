@@ -1,8 +1,8 @@
 //! At which websites the person is signed in on each of their computers, and since when. And what they signed out of: one word
 //! for one thing on one computer. All computers of the person keep it, so it also comes to one that is off now.
 //!
-//! Nothing in here signs in to anything, and nobody reads from it who somebody is there: a site by its name, where its form
-//! stands and since when. No name, no password and no cookie. Only the person's own computers hear it, and never a guest.
+//! Nothing in here signs in to anything, and nobody reads from it who somebody is there: a site by its name, the house of its
+//! address and since when. No name, no password and no cookie. Only the person's own computers hear it, and never a guest.
 
 use crate::{HostId, Ms, ServerId, files, origin_of, site_of};
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ pub const FORGETS: Ms = 90 * 24 * 60 * 60 * 1_000;
 pub struct SignedSite {
     /// What belongs to one owner, see `site_of`.
     pub site: String,
-    /// Where one signs in.
+    /// Where one signs in, without the way there.
     pub address: String,
     /// Not any more, when it is not so.
     pub on: bool,
@@ -30,13 +30,12 @@ pub struct SignedSite {
 }
 
 impl SignedSite {
-    /// Without what may say who somebody is or let them in: what was asked for, and a name or a word before the house. Nothing
-    /// for what is no website, and for one that runs on that very computer: on another one it is not the same.
+    /// Only the house: all else in an address may say who somebody is or let them in. Nothing for what is no website, and for
+    /// one that runs on that very computer: on another one it is not the same.
     pub fn plain(self) -> Option<Self> {
         let Self { address, on, at, .. } = self;
         let site = site_of(&address).filter(|_| files::local(&address).is_none())?;
-        let way = files::parts(&address).2.split(['?', '#']).next().unwrap_or_default();
-        Some(Self { site, address: format!("{}{way}", origin_of(&address)?), on, at })
+        Some(Self { site, address: origin_of(&address)?, on, at })
     }
 }
 
