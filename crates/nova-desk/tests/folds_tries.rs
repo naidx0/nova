@@ -294,9 +294,58 @@ fn a_line_of_a_turn_before_counts_the_same_while_a_hand_is_under_it() {
     assert!(at == 1 && open[0].starts_with("Read 4 files, ran 3 commands"), "{open:#?}");
     let hand = w.0.app.desk.row(w.1, at).unwrap().id;
     w.0.app.desk.hand_at(w.1, Hand::At(hand));
-    w.press("npm run two");
-    w.press("npm run two");
+    // Something in that turn is drawn anew: the line itself is opened and shut.
+    w.press("Read 4 files");
+    w.press("Read 4 files");
     assert_eq!(w.sees(), open);
+}
+
+/// "Never under a hand" and "who presses a line keeps that line under the pointer" (LEAD, 31 December, #743). One shuts a step and is
+/// still there: it went into the line over it with that press, and something else stood under the pointer. It goes when the hand does.
+#[test]
+fn a_step_that_one_shuts_goes_into_its_line_when_the_hand_is_gone() {
+    for over in [false, true] {
+        let mut w = Works::new();
+        w.reads();
+        w.does(read("src/one.rs"));
+        w.does(ran("npm run one"));
+        w.does(ran("npm run two"));
+        w.press("npm run two");
+        w.does(read("src/three.rs"));
+        w.does(ran("npm run three"));
+        w.press("npm run three");
+        w.does(read("src/four.rs"));
+        if over {
+            w.says("It works.");
+            w.over(Why::Done);
+            w.add(said("And now the next thing."));
+            w.does(ran("npm run five"));
+        }
+        let open = w.sees();
+        let at = open.iter().position(|it| it.contains("npm run two")).unwrap();
+        let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+        // The window says where the hand is a moment before the press or after it.
+        for before in [true, false] {
+            let hands = |w: &mut Works, hand| {
+                w.0.app.desk.hand_at(w.1, hand);
+                w.0.act();
+            };
+            if before {
+                hands(&mut w, Hand::At(hand));
+            }
+            w.press("npm run two");
+            hands(&mut w, Hand::At(hand));
+            assert_eq!(w.sees(), open, "{over} {before}");
+            hands(&mut w, Hand::Away);
+            let gone = w.sees();
+            assert!(gone.len() < open.len() && !gone.iter().any(|it| it.contains("npm run two")), "{over}: {gone:#?}");
+            // Opened again it stands where it stood.
+            w.press(&gone[0].clone());
+            w.press("npm run two");
+            w.press(&w.sees()[0].clone());
+            assert_eq!(w.sees(), open, "{over} {before}");
+        }
+    }
 }
 
 fn said(text: &str) -> Body {
