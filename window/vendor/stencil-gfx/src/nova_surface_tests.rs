@@ -16,7 +16,7 @@ use windows::{
 };
 
 use crate::{
-	Gpu, Presented, Renderer, Scene, Surface,
+	BlendMode, Gpu, Layer, Paint, Presented, Radii, Rect, Renderer, Scene, Surface,
 	nova_scenes::{NoGlyphs, SIZE, crowded, list, next, squares},
 };
 
@@ -39,6 +39,8 @@ struct Window {
 	_place:  Place,
 	size:    [u32; 2],
 	clear:   Rgba,
+	/// Nothing behind it comes through, whatever it draws.
+	closed:  bool,
 }
 
 impl Window {
@@ -82,10 +84,15 @@ impl Window {
 		if alone {
 			surface.inner_mut().alone();
 		}
-		surface.set_opaque(gpu, clear.0[3] == 1.0);
-		let mut window = Self { surface, _place: place, size: SIZE, clear };
+		let mut window = Self { surface, _place: place, size: SIZE, clear, closed: false };
+		window.closes(gpu, clear.0[3] == 1.0);
 		window.becomes(gpu, SIZE);
 		Some(window)
+	}
+
+	fn closes(&mut self, gpu: &Gpu, closed: bool) {
+		self.surface.set_opaque(gpu, closed);
+		self.closed = closed;
 	}
 
 	fn becomes(&mut self, gpu: &Gpu, size: [u32; 2]) {
@@ -120,9 +127,12 @@ impl Window {
 		let front = self.front();
 		assert_eq!(front.len(), expected.len(), "{when}");
 		for (n, (&[b, g, r, a], is)) in front.iter().zip(expected).enumerate() {
-			let (wide, has) = (self.size[0] as usize, [r, g, b, a]);
-			let same = (0..4).all(|i| has[i].abs_diff(is.0[i]) <= 1);
-			assert!(same, "{when}, at {},{}: {has:?} for {:?}", n % wide, n / wide, is.0);
+			let (wide, has, mut is) = (self.size[0] as usize, [r, g, b, a], is.0);
+			if self.closed {
+				is[3] = 255;
+			}
+			let same = (0..4).all(|i| has[i].abs_diff(is[i]) <= 1);
+			assert!(same, "{when}, at {},{}: {has:?} for {is:?}", n % wide, n / wide);
 		}
 	}
 }
@@ -168,6 +178,34 @@ fn nova_a_frame_touches_nothing_but_what_changed() {
 	window.clear = Rgba::BLACK;
 	assert_eq!(window.draws(&gpu, &mut renderer, &squares(&colors)), Presented::Shown);
 	assert_eq!(window.front().last(), Some(&[0, 0, 0, 255]), "another ground");
+}
+
+/// Nothing comes through a window until a page of the web is open, and its
+/// pictures are made opaque before they are shown. The hole through which one
+/// sees the page can be in one of these already: a picture is drawn first, and
+/// then the window is switched. The next one shows the hole, though nothing of
+/// it changed.
+#[test]
+fn nova_a_hole_is_open_as_soon_as_something_comes_through_the_window() {
+	let gpu = Gpu::new().unwrap();
+	let Some(mut window) = Window::new(&gpu, Rgba::WHITE) else { return };
+	let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
+	let mut scene = squares(&(0..84).collect::<Vec<_>>());
+	let page = Rect::new(300.0, 200.0, 240.0, 160.0);
+	scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(page) });
+	scene.fill(page, Radii::default(), &Paint::Solid(Rgba::BLACK));
+	scene.pop_layer();
+	for closed in [true, false, true, false] {
+		window.closes(&gpu, closed);
+		// Each of the buffers, and the first once more.
+		for n in 0..4 {
+			// As the shell does it where the same is shown again.
+			renderer.forget_screen();
+			assert_eq!(window.draws(&gpu, &mut renderer, &scene), Presented::Shown);
+			window.is_whole(&gpu, &mut whole, &scene, &format!("closed: {closed}, picture {n}"));
+		}
+	}
+	assert_eq!(gpu.failures(), 0);
 }
 
 /// Every buffer that shows holds the same as one that was drawn whole, however
@@ -231,7 +269,7 @@ fn nova_a_buffer_brought_up_to_date_shows_the_same_as_a_whole_one() {
 					7 => {
 						// Seen through for a moment, in the same buffers.
 						for opaque in [false, clear.0[3] == 1.0] {
-							window.surface.set_opaque(&gpu, opaque);
+							window.closes(&gpu, opaque);
 						}
 					},
 					_ => {},
@@ -250,11 +288,12 @@ fn nova_a_buffer_brought_up_to_date_shows_the_same_as_a_whole_one() {
 /// A frame is drawn and waits to be shown, and in that moment the window gets
 /// larger. The frame holds buffers of the chain, so nobody can resize that one,
 /// and a window with a chain of its own gets no second one while the first
-/// lives. The next frame is there all the same, and nothing failed.
+/// lives. The next frame is there all the same, and Windows refused nothing.
 #[test]
 fn nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one() {
 	let gpu = Gpu::new().unwrap();
 	for alone in [false, true] {
+		let refused = gpu.error_scope();
 		let Some(mut window) = Window::of(&gpu, Rgba::WHITE, alone) else { return };
 		let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
 		let mut colors: Vec<u64> = (0..84).collect();
@@ -276,6 +315,31 @@ fn nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one() {
 			assert_eq!(window.draws(&gpu, &mut renderer, &scene), Presented::Shown, "{when}");
 			window.is_whole(&gpu, &mut whole, &scene, &when);
 		}
+		assert_eq!(refused.end(), Ok(()), "alone: {alone}");
 		assert_eq!(gpu.failures(), 0, "alone: {alone}");
 	}
+}
+
+/// Trial: the window goes on from what was made opaque, as before.
+pub static NO_REOPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Trial: a window with a chain of its own asks for a second one while the first lives, as before.
+pub static NO_MEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn without(mend: &std::sync::atomic::AtomicBool, does: fn()) {
+	mend.store(true, std::sync::atomic::Ordering::Relaxed);
+	let said = std::panic::catch_unwind(does);
+	let said = said.map_err(|it| it.downcast::<String>().map_or_else(|_| "something else".into(), |it| *it));
+	panic!("without the mend: {said:?}");
+}
+
+/// Trial, red on purpose so that one can read it.
+#[test]
+fn zz_trial_the_hole_without_its_mend() {
+	without(&NO_REOPEN, nova_a_hole_is_open_as_soon_as_something_comes_through_the_window);
+}
+
+/// Trial, red on purpose so that one can read it.
+#[test]
+fn zz_trial_the_window_that_grows_without_its_mend() {
+	without(&NO_MEND, nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one);
 }

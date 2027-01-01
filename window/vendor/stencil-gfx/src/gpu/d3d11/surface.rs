@@ -423,6 +423,15 @@ impl Surface {
 					flush_back_buffer(immediate);
 					return Err(error);
 				}
+				// Nova: what was made opaque before it was shown is nothing to go
+				// on from once something comes through the window.
+				#[cfg(test)]
+				let goes_on = crate::nova_surface_tests::NO_REOPEN.load(Ordering::Relaxed);
+				#[cfg(not(test))]
+				let goes_on = false;
+				if !goes_on && swap.config.opaque && !config.opaque {
+					swap.chain.holds.lock().make_contiguous().fill(0);
+				}
 				swap.config = config;
 				return Ok(swap);
 			},
@@ -550,20 +559,22 @@ impl backend::Surface<Direct3D11> for Surface {
 			})?;
 			self.seal = Some(Arc::new(seal));
 		}
-		crate::trial("before the pictures of the window");
 		// Swapchain calls are serialized with the immediate context's calls.
 		let mut immediate = shared.immediate.lock();
 		// Nova: a frame that is drawn and still waits holds the chain. A window
 		// gets no second one of its own while the first lives, so the next frame
 		// asks for it ([`Acquired::Outdated`]).
 		let waits = |swap: &Swap| !swap.keeps_buffers(&config, alpha) && !swap.is_free();
-		if self.composition.is_none() && self.swap.as_ref().is_some_and(waits) {
+		#[cfg(test)]
+		let asks = crate::nova_surface_tests::NO_MEND.load(Ordering::Relaxed);
+		#[cfg(not(test))]
+		let asks = false;
+		if !asks && self.composition.is_none() && self.swap.as_ref().is_some_and(waits) {
 			self.swap = None;
 			return Ok(());
 		}
 		let swap = self.swap(config, alpha, &mut immediate);
 		drop(immediate);
-		crate::trial("the pictures of the window");
 		self.swap = Some(swap.map_err(|error| shared.error("surface configuration", &error))?);
 		Ok(())
 	}
@@ -718,10 +729,8 @@ pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error>
 	let flags = DXGI_PRESENT(chain.flags.load(Ordering::Relaxed));
 	// SAFETY: the swapchain's back buffer was rendered into by the work just
 	// replayed.
-	crate::trial_picture("before");
 	let code = unsafe { chain.raw.Present(interval, flags) };
 	chain.waited.store(false, Ordering::Release);
-	crate::trial_picture("shown");
 	// Nova: each buffer moved up by one then. With any other answer nobody
 	// says whether they did.
 	let mut holds = chain.holds.lock();
