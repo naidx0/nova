@@ -289,9 +289,9 @@ fn a_light_that_is_drawn_just_before_a_beat_runs_with_the_others() {
 /// The arithmetic is that of the drawing the owner chose from, and after a week it is still at the same place.
 #[test]
 fn the_light_and_the_line_are_those_of_the_drawing() {
-    use super::cells::{arc, line, next, points};
+    use super::cells::{arc, hexagon, next, points};
     let near = |t: f64, i: usize, is: [f64; 4]| {
-        let ([x, y], half, light) = arc(t)[i];
+        let ([x, y], half, light) = hexagon(t)[i];
         let far = [x, y, half, light].iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
         assert!(far < 1e-3, "cell {i} at {t}: {x} {y} {half} {light}, not {is:?}");
     };
@@ -308,7 +308,7 @@ fn the_light_and_the_line_are_those_of_the_drawing() {
     near(2.1, 3, [0.3275, 0.7988, 0.148, 0.6934]);
     near(2.1, 6, [0.5, 0.5, 0.148, 0.5]);
     let near = |t: f64, is: [f64; 2]| {
-        let [from, long, _] = line(t).1[1];
+        let [from, long, _] = arc(t).1[1];
         assert!((from - is[0]).abs() + (long - is[1]).abs() < 1e-3, "the line at {t}: {from} {long}, not {is:?}");
     };
     near(0.0, [-0.4, 0.4]);
@@ -327,17 +327,17 @@ fn the_light_and_the_line_are_those_of_the_drawing() {
     }
     const WEEK: f64 = 604_800.0;
     for t in [0.0, 0.2, 0.7, 2.4] {
-        for (a, b) in arc(t).into_iter().zip(arc(t + WEEK)) {
+        for (a, b) in hexagon(t).into_iter().zip(hexagon(t + WEEK)) {
             assert!(a.0 == b.0 && (a.2 - b.2).abs() < 1e-6, "{a:?} {b:?}");
         }
-        let [a, b] = [t, t + WEEK].map(|t| points(line(t).1[1]));
+        let [a, b] = [t, t + WEEK].map(|t| points(arc(t).1[1]));
         assert!(a.iter().zip(b).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6), "after a week");
     }
     // On a screen of 60 and on one of 144 no picture is made twice.
     for (apart, every) in [(1.0 / 30.0, 1.0), (1.0 / 30.0, 3.0), (1.0 / 36.0, 1.0), (1.0 / 36.0, 3.0)] {
         let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next(*at, apart, every))).take(200).collect();
         for two in all.windows(2) {
-            let same = arc(two[0]) == arc(two[1]) || line(two[0]) == line(two[1]);
+            let same = hexagon(two[0]) == hexagon(two[1]) || arc(two[0]) == arc(two[1]);
             assert!(!same, "{} and {} are the same picture", two[0], two[1]);
         }
     }
@@ -402,8 +402,8 @@ fn a_line_runs_wherever_a_session_is_one_of_many_and_seven_cells_stand_over_its_
 /// two cells, so the six ran into one ring. At 14 points and one dot for each, as on a screen of 1920 x 1080, a whole one stays.
 #[test]
 fn the_parts_of_a_sign_never_run_together() {
-    use super::cells::{WIDE, arc, line, points};
-    let cells = arc(0.0);
+    use super::cells::{WIDE, arc, hexagon, points};
+    let cells = hexagon(0.0);
     for (i, ([ax, ay], a, _)) in cells.iter().enumerate() {
         for ([bx, by], b, _) in &cells[i + 1..] {
             // All of them stand upright, so the widest of their three sides says how far they are from each other.
@@ -415,7 +415,7 @@ fn the_parts_of_a_sign_never_run_together() {
         assert!([ax, ay].iter().all(|it| (*it - 0.5).abs() + a <= 0.5), "cell {i} is cut off");
     }
     for n in 0..=75 {
-        let ((middle, half, _), [_, run]) = line(f64::from(n) / 30.0);
+        let ((middle, half, _), [_, run]) = arc(f64::from(n) / 30.0);
         for [x, y] in points(run) {
             let between = ((x - middle[0]).hypot(y - middle[1]) - half - WIDE / 2.0) * 14.0;
             assert!(between >= 1.0, "{between:.2} of a dot between the line and the cell, picture {n}");
@@ -429,11 +429,11 @@ fn the_parts_of_a_sign_never_run_together() {
 #[test]
 fn the_light_goes_round_and_the_cells_stand() {
     const WIDE: usize = 56;
-    let ring = super::still::Plays::Ring;
-    let (times, mut known) = (ring.times(), super::still::Covers::new());
+    let light = super::still::Plays::Hexagon;
+    let (times, mut known) = (light.times(), super::still::Covers::new());
     let all: Vec<Vec<u8>> = times[..times.len() - 1]
         .iter()
-        .map(|t| ring.still(*t, WIDE as f64, [0.0; 2], [WIDE; 2], Rgba::WHITE, &mut known))
+        .map(|t| light.still(*t, WIDE as f64, [0.0; 2], [WIDE; 2], Rgba::WHITE, &mut known))
         .map(|dots| dots.chunks(4).map(|it| it[3]).collect())
         .collect();
     // The edge of a cell has little of its light, and so more or less by what the light is. But what lies in one is never empty.
@@ -461,13 +461,13 @@ fn the_light_goes_round_and_the_cells_stand() {
 /// What the card of a Mac holds while it plays the sign by itself: one round. There were 115 pictures for six steps of the Comb.
 #[test]
 fn the_system_gets_one_round_of_the_light() {
-    let times = super::still::Plays::Ring.times();
+    let times = super::still::Plays::Hexagon.times();
     let (from, held) = (std::time::Instant::now(), 32 * 32 * 4 * (times.len() - 1));
     let mut known = super::still::Covers::new();
     for t in &times[..times.len() - 1] {
-        std::hint::black_box(super::still::Plays::Ring.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE, &mut known));
+        std::hint::black_box(super::still::Plays::Hexagon.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE, &mut known));
     }
-    println!("ARC {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
+    println!("HEXAGON {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
     assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 1.25, "{times:?}");
     assert!(times.len() - 1 <= 115, "{} pictures", times.len() - 1);
     assert_eq!(known.len(), 7, "the cells stand, so each edge is looked at once");
@@ -518,7 +518,7 @@ fn asked_for(doc: &mut Document, seconds: f64) -> (Vec<f64>, Vec<f64>, f64) {
 #[test]
 fn a_session_at_work_never_rests_and_asks_for_no_more_pictures_than_the_comb() {
     let all = [1, 10, 40].map(|many| {
-        let mut doc = sessions_at_work(many, |doc, at| _ = ring(doc, at, false));
+        let mut doc = sessions_at_work(many, |doc, at| _ = one_of_many(doc, at, false));
         let (woke, drawn, took) = asked_for(&mut doc, 10.0);
         println!("ARC {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
         (woke, drawn)
@@ -545,9 +545,9 @@ fn the_light_comes_in_the_pictures_of_the_line() {
                 it
             };
             let places = [place(), place()];
-            super::line(doc, places[0]);
+            super::over_box(doc, places[0]);
             if both {
-                ring(doc, places[1], false);
+                one_of_many(doc, places[1], false);
             }
         });
         let (woke, drawn, _) = asked_for(&mut doc, 10.0);
@@ -563,7 +563,7 @@ fn the_light_comes_in_the_pictures_of_the_line() {
 #[test]
 fn with_less_motion_a_session_at_work_only_gets_brighter_and_darker() {
     for (calm, waits) in [(true, false), (false, true), (true, true)] {
-        let mut doc = sessions_at_work(30, |doc, at| _ = ring(doc, at, waits));
+        let mut doc = sessions_at_work(30, |doc, at| _ = one_of_many(doc, at, waits));
         doc.reduced_motion = calm;
         let (woke, drawn, _) = asked_for(&mut doc, 2.0);
         let few = if waits { 0..=0 } else { 15..=17 };
@@ -650,8 +650,8 @@ fn what_the_system_plays_looks_as_what_we_paint() {
         (Plays::Cells(Shape::Read), 15.0),
         (Plays::Cells(Shape::Write), 16.0),
         (Plays::Cells(Shape::Run), 15.0),
-        (Plays::Ring, 14.0),
-        (Plays::Line, 16.0),
+        (Plays::Arc, 14.0),
+        (Plays::Hexagon, 16.0),
         (Plays::Dots, 15.0),
     ];
     let gpu = crate::tests::gpu();
@@ -670,15 +670,15 @@ fn what_the_system_plays_looks_as_what_we_paint() {
             doc.set_style(place, "position: absolute; left: 10.25px; top: 9.5px; --words: rgb(90% 80% 70%)");
             let node = match plays {
                 Plays::Cells(does) => super::cells(&mut doc, place, does, size as u32),
-                Plays::Ring => super::ring(&mut doc, place, false),
-                Plays::Line => super::line(&mut doc, place),
+                Plays::Arc => super::one_of_many(&mut doc, place, false),
+                Plays::Hexagon => super::over_box(&mut doc, place),
                 Plays::Dots => super::writes(&mut doc, place),
             };
             doc.set_style(node, format!("display: block; width: {size}px; height: {size}px; color: rgb(90% 80% 70%)"));
             let times = plays.times();
             let (many, round) = (times.len() - 1, times[times.len() - 1]);
             // Both are painted for a moment a little later than their picture.
-            let early = if matches!(plays, Plays::Ring | Plays::Line) { super::cells::EARLY } else { 0.0 };
+            let early = if matches!(plays, Plays::Arc | Plays::Hexagon) { super::cells::EARLY } else { 0.0 };
             for &t in times[..many].iter().step_by((many / 7).max(1)) {
                 // The second round, after they have come into it.
                 doc.update((t + round) * 1000.0 + 0.01 - early);
@@ -812,7 +812,11 @@ fn the_system_has_the_signs_of_a_long_list_too() {
             let [left, top] = [20 + n % 2 * 100, 20 + n / 2 * 52];
             // As in the app, where a sign lies in a row: by itself it would have no size.
             doc.set_style(place, format!("position: absolute; display: flex; left: {left}px; top: {top}px"));
-            if n % 2 == 0 { super::ring(&mut doc, place, false) } else { super::cells(&mut doc, place, Shape::Run, 16) }
+            if n % 2 == 0 {
+                super::one_of_many(&mut doc, place, false)
+            } else {
+                super::cells(&mut doc, place, Shape::Run, 16)
+            }
         })
         .collect();
     let gpu = crate::tests::gpu();
@@ -907,7 +911,7 @@ fn every_sign_holds_still_where_nobody_sees_it_and_goes_on_after_it() {
     let signs: [(&str, Sign); 5] = [
         ("a helper", |doc, at| super::works(doc, at, 0)),
         ("what happens now", |doc, at| now(doc, at, Shape::Run)),
-        ("a session in the list", |doc, at| ring(doc, at, false)),
+        ("a session in the list", |doc, at| one_of_many(doc, at, false)),
         ("words on their way", writes),
         ("the face of Nova", |doc, at| face(doc, at, Mood::Works, ("white", super::face::Form::Soft), 20)),
     ];
@@ -1640,7 +1644,7 @@ fn with_less_motion_what_works_gets_brighter_and_darker_in_its_place() {
     let face = |mood| move |doc: &mut Document, at| super::face(doc, at, mood, ("", Form::Soft), 24);
     let signs: [(&str, bool, Box<dyn Fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId>); 7] = [
         ("dots", true, Box::new(super::writes as Sign)),
-        ("line", true, Box::new(super::line as Sign)),
+        ("over the box", true, Box::new(super::over_box as Sign)),
         ("cells", true, Box::new(|doc, at| super::cells(doc, at, Shape::Run, 16))),
         ("works", true, Box::new(face(Mood::Works))),
         ("thinks", true, Box::new(face(Mood::Thinks))),
@@ -1686,14 +1690,14 @@ fn film_of_what_works_with_less_motion() {
         doc.reduced_motion = less;
         doc.set_style(all, "position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: space-around; background: var(--page); color: var(--words)");
         doc.append(body, all);
-        super::ring(doc, all, false);
-        super::line(doc, all);
+        super::one_of_many(doc, all, false);
+        super::over_box(doc, all);
         super::now(doc, all, Shape::Run);
         super::now(doc, all, Shape::Think);
         super::writes(doc, all);
         (0..3).for_each(|place| _ = super::works(doc, all, place));
         super::face(doc, all, Mood::Works, ("", Form::Soft), 28);
-        super::ring(doc, all, true);
+        super::one_of_many(doc, all, true);
         let from = s.now;
         for n in 0..144 {
             s.frame_at(from + f64::from(n) * 1000.0 / 30.0);
@@ -1734,12 +1738,12 @@ fn pictures_of_the_light_and_the_line() {
                     it
                 };
                 let places: [_; 7] = std::array::from_fn(|_| place());
-                super::ring(doc, places[0], false);
-                super::ring(doc, places[1], true);
+                super::one_of_many(doc, places[0], false);
+                super::one_of_many(doc, places[1], true);
                 for (at, does) in [Shape::Think, Shape::Read, Shape::Write, Shape::Run].into_iter().enumerate() {
                     super::now(doc, places[at + 2], does);
                 }
-                super::line(doc, places[6]);
+                super::over_box(doc, places[6]);
                 large = Some(all);
             }
             s.run(400.0);

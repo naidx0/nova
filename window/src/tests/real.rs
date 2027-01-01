@@ -448,7 +448,7 @@ fn one_in_a_list(s: &mut Screen) {
     let place = "position: fixed; left: 300px; top: 100px; width: 200px; height: 400px; overflow-y: auto";
     doc.set_style(list, format!("{place}; background: #202020; z-index: 99999"));
     doc.set_style(row, "display: flex; box-sizing: border-box; height: 1200px; padding: 300px 0 0 60px");
-    crate::signs::ring(doc, row, false);
+    crate::signs::one_of_many(doc, row, false);
 }
 
 /// The system plays a sign, and the list in which that stands goes on: by itself, and under a hand that turns the wheel. In every

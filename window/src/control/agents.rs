@@ -229,7 +229,7 @@ fn agent(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: ThingId, 
     // Until its plan opens nobody works on it: nothing turns, and the hour stands there in place of a clock.
     let limit = it.sign == Sign::Limit;
     let sign = move |doc: &mut Document, at: NodeId| {
-        if limit { marks::draw(doc, at, Sign::Limit, Icon::Limit) } else { signs::ring(doc, at, false) }
+        if limit { marks::draw(doc, at, Sign::Limit, Icon::Limit) } else { signs::one_of_many(doc, at, false) }
     };
     let until = it.until.clone().filter(|_| limit);
     let time = move |doc: &mut Document, at: NodeId| match until.clone() {

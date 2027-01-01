@@ -15,8 +15,8 @@ use nova_desk::Shape;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Plays {
     Cells(Shape),
-    Ring,
-    Line,
+    Arc,
+    Hexagon,
     Dots,
 }
 
@@ -26,7 +26,7 @@ pub type Covers = HashMap<[i64; 4], Vec<f64>>;
 
 /// In a second, as when we paint them.
 const RATE: f64 = 30.0;
-/// Of the light in the list, which only gets brighter and darker. So there is a whole number of them in a round, and on a screen
+/// Of the light in the hexagon, which only gets brighter and darker. So there is a whole number of them in a round, and on a screen
 /// of 60 they come evenly.
 const LIGHTS: f64 = 20.0;
 
@@ -34,9 +34,9 @@ impl Plays {
     /// When each of its pictures comes, in seconds, and last when it is where it began.
     pub fn times(self) -> Vec<f64> {
         let (seconds, rate) = match self {
-            Plays::Ring => (LAP, LIGHTS),
+            Plays::Hexagon => (LAP, LIGHTS),
             // Two rounds, for a whole number of pictures.
-            Plays::Line => (2.0 * LAP, RATE),
+            Plays::Arc => (2.0 * LAP, RATE),
             Plays::Cells(Shape::Run | Shape::Helpers) => (1.5, RATE),
             Plays::Cells(Shape::Think) => (0.9, RATE),
             Plays::Cells(Shape::Read) | Plays::Dots => (4.0 / 3.0, RATE),
@@ -57,8 +57,8 @@ impl Plays {
     ) -> Vec<u8> {
         let bits: Vec<Bit> = match self {
             Plays::Cells(does) => cells::cells(does, t).into(),
-            Plays::Ring => cells::arc(t).into(),
-            Plays::Line => vec![cells::line(t).0],
+            Plays::Hexagon => cells::hexagon(t).into(),
+            Plays::Arc => vec![cells::arc(t).0],
             Plays::Dots => dots(t, 1.0).collect(),
         };
         let mut all = vec![0.0; room[0] * room[1]];
@@ -75,7 +75,7 @@ impl Plays {
             });
             lies(covers, light);
         }
-        let runs = if self == Plays::Line { cells::line(t).1.to_vec() } else { vec![] };
+        let runs = if self == Plays::Arc { cells::arc(t).1.to_vec() } else { vec![] };
         for run in runs {
             let covers = known.entry([is(run[0]), is(run[1]), 0, 1]).or_insert_with(|| {
                 let there = |[x, y]: [f64; 2]| [inside[0] + x * size, inside[1] + y * size];
