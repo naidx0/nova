@@ -818,3 +818,71 @@ fn what_was_left_when_nova_ended_in_the_middle_goes_a_month_later() {
     it.here.sweeps(&|| true).unwrap();
     assert!(!old.exists() && new.exists());
 }
+
+// From here on: of somebody who read it.
+
+/// Point 1. Sign-ins of programs and keys whose names say so, in a folder with git and in one without.
+#[test]
+fn read_sign_ins_of_programs_and_other_keys_stay_too() {
+    let keys = [
+        ".codex/auth.json",
+        ".config/gcloud/application_default_credentials.json",
+        ".config/gh/hosts.yml",
+        ".dev.vars",
+        ".docker/config.json",
+        ".gemini/oauth_creds.json",
+        ".local/share/opencode/auth.json",
+        ".vault-token",
+        ".yarnrc.yml",
+        "credentials.csv",
+        "secrets.prod.yaml",
+        "signing.asc",
+        "token.json",
+    ];
+    for with_git in [true, false] {
+        let it = Two::with(World::new());
+        for name in keys {
+            let pgp = "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\npretend\n";
+            it.w.write(name, if name == "signing.asc" { pgp } else { "pretend: secret\n" });
+        }
+        if !with_git {
+            fs::remove_dir_all(it.w.root.join(".git")).unwrap();
+        }
+        let packed = it.sends();
+        let went: Vec<_> = keys.iter().filter(|name| it.at().join(name).exists()).collect();
+        let unnamed: Vec<_> = keys.iter().filter(|name| !packed.stays.iter().any(|it| it == *name)).collect();
+        assert_eq!((went, unnamed), (vec![], vec![]), "with git: {with_git}");
+    }
+}
+
+/// Point 3. Git was told there not to look at a file, and it is another one than in the commit.
+#[test]
+fn read_a_file_that_git_was_told_not_to_look_at_there_does_not_give_way() {
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let it = Two::with(World::new());
+        let has = it.w.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let theirs = it.w.room.path().join("theirs");
+        run(it.w.room.path(), &["clone", "-q", "--no-local", "work with space", "theirs"]);
+        let name = run(&theirs, &["ls-files"]).lines().next().unwrap().to_owned();
+        fs::write(theirs.join(&name), "only there\n").unwrap();
+        run(&theirs, &["update-index", flag, &name]);
+        it.w.write(&name, "from here\n");
+        let packed = it.here.packs(&it.w.root, Some(&has), MOST, &it.file()).unwrap();
+        let laid = it.there.lays_in(&it.file(), &packed, &theirs, MOST);
+        let now = fs::read_to_string(theirs.join(&name)).unwrap();
+        assert_eq!((now.lines().next(), laid.ok()), (Some("only there"), Some(false)), "{flag}");
+    }
+}
+
+/// Point 5. What was made ready beside the folder is gone also when the file could not be written.
+#[test]
+fn read_a_file_that_cannot_be_written_leaves_the_folder_and_novas_own_as_they_were() {
+    let it = Two::with(World::new());
+    it.w.write("new.txt", "new\n");
+    let before = (lies(&it.w.root), status(&it.w.root));
+    let nowhere = it.w.room.path().join("is/not/there");
+    assert!(it.here.packs(&it.w.root, None, MOST, &nowhere).is_err());
+    assert_eq!((lies(&it.w.root), status(&it.w.root)), before);
+    let left = fs::read_dir(it.w.room.path().join("one/nova")).unwrap().flatten();
+    assert!(left.map(|it| it.file_name().into_string().unwrap()).all(|it| !it.starts_with("parcel-")));
+}
