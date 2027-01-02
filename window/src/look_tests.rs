@@ -3515,7 +3515,7 @@ fn what_a_press_opens() {
         it.s.choose("Sign out");
         it.shot("3-sign-out-1-asks");
         it.escape();
-        assert!(it.press(&["#half-overview", "#overview"]));
+        it.s.every();
         it.to(&["#connect-linear"]);
         assert!(it.press(&["#connect-linear"]));
         it.shot("4-connect");

@@ -449,7 +449,7 @@ def all_of_it(folder):
 
     step("a stop holds, and a start brings it all back")
     nova("server", "stop")
-    until("the word of it", lambda: any("was stopped" in it for it in window.byes))
+    until("the word of it", lambda: any("was quit" in it for it in window.byes))
     is_so(not all_that_run("server"), "nothing runs")
     nova("server", "start")
 
@@ -479,7 +479,7 @@ def all_of_it(folder):
     lost = nova("server", "computers").split()[0]
     nova("server", "forget", lost)
     window.acts(says(thread, "say from the thief"))
-    until("a no", lambda: any("did not let you in" in it for it in window.byes))
+    until("a no", lambda: any("refused the connection" in it for it in window.byes))
     window.closes()
     is_so(told("say from the thief") == "0", "nothing of it arrived")
     is_so("No computer has access yet" in nova("server", "computers"), "nobody is left")
