@@ -102,6 +102,7 @@ never! {
     takes_made(id: PageId, done: impl FnOnce(Option<Secret>) + 'static);
     still_signed(address: &str, marks: Vec<String>, done: impl FnOnce(Option<bool>) + 'static);
     sign_out(address: &str, gone: impl FnOnce() + 'static);
+    sign_out_all(all: Vec<(String, Box<dyn FnOnce() + 'static>)>);
     lets(origin: &str, what: May, yes: bool);
     extensions(all: &[(String, PathBuf)], failed: impl Fn(&str) + 'static);
     extensions_off(all: HashMap<String, Vec<String>>);

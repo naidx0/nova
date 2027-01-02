@@ -1289,6 +1289,7 @@ pub(super) fn clears(nova: &mut Nova) -> Option<f64> {
         return None;
     }
     let asks = clock + AGAIN;
+    let mut batch: Vec<(String, Box<dyn FnOnce() + 'static>)> = Vec::new();
     for (_, site, address) in due {
         web(nova).signed.all.iter_mut().filter(|it| it.site == site).for_each(|it| it.asks = asks);
         #[cfg(test)]
@@ -1297,10 +1298,12 @@ pub(super) fn clears(nova: &mut Nova) -> Option<f64> {
             cleared(nova, &site, asks);
         }
         let post = nova.post();
-        seen(nova).pages.iter().for_each(|pages| {
-            let (site, post) = (site.clone(), post.clone());
-            pages.sign_out(&address, move || post.send(move |n: &mut Nova| cleared(n, &site, asks)));
-        });
+        batch.push((address, Box::new(move || post.send(move |n: &mut Nova| cleared(n, &site, asks)))));
+    }
+    if !batch.is_empty()
+        && let Some(pages) = seen(nova).pages.as_ref()
+    {
+        pages.sign_out_all(batch);
     }
     waits(nova).into_iter().map(|it| it.0).reduce(f64::min)
 }

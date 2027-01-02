@@ -147,13 +147,26 @@ impl Pages {
     /// Signs out by taking away everything the site keeps in the engine for the person, also when no page is open. `gone` is
     /// called once all of it is, and never when the engine could not.
     pub fn sign_out(&self, address: &str, gone: impl FnOnce() + 'static) {
-        let site = site_of(address);
-        let its = |page: &&Rc<Page>| page.uses() == Profile::Mine && site.is_some() && site_of(&page.at()) == site;
+        self.sign_out_all(vec![(address.into(), Box::new(gone))]);
+    }
+
+    /// Signs out of several sites together, reading cookies once on Windows. Each callback runs once its own site is cleared,
+    /// and never when the engine could not.
+    pub fn sign_out_all(&self, all: Vec<(String, Box<dyn FnOnce() + 'static>)>) {
+        if all.is_empty() {
+            return;
+        }
+        let sites: Vec<_> = all.iter().filter_map(|(address, _)| site_of(address)).collect();
+        let its = |page: &&Rc<Page>| {
+            page.uses() == Profile::Mine && site_of(&page.at()).is_some_and(|site| sites.contains(&site))
+        };
         all_pages().iter().filter(its).for_each(|page| page.signed_out());
         #[cfg(target_os = "macos")]
-        self.0.forgets(address, gone);
+        for (address, gone) in all {
+            self.0.forgets(&address, gone);
+        }
         #[cfg(windows)]
-        if !self.0.forgets(address, Box::new(gone)) {
+        if !self.0.forgets_all(all) {
             self.warm();
         }
     }

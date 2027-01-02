@@ -479,17 +479,19 @@ thread_local! {
 }
 
 impl Inner {
-    /// Takes away everything that the site of this address keeps for the person. The engine does it only through a page:
+    /// Takes away everything that the sites of these addresses keep for the person. The engine does it only through a page:
     /// false when there is none, and then the next one does it first.
-    pub fn forgets(&self, address: &str, gone: page::Gone) -> bool {
+    pub fn forgets_all(&self, all: Vec<(String, page::Gone)>) -> bool {
         let page = self.mine();
         match &page {
-            Some(page) => page.forgets(address, gone),
+            Some(page) => page.forgets_all(all),
             None => {
-                let mut all = self.leaves.borrow_mut();
-                // Asked once more, it is still done once.
-                all.retain(|it| it.0 != address);
-                all.push((address.into(), gone));
+                let mut leaves = self.leaves.borrow_mut();
+                for (address, gone) in all {
+                    // Asked once more, it is still done once.
+                    leaves.retain(|it| it.0 != address);
+                    leaves.push((address, gone));
+                }
             }
         }
         page.is_some()

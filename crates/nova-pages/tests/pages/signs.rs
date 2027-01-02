@@ -102,6 +102,39 @@ fn signed_out_clears_domain_cookies_on_subpaths() {
     first.until("the unrelated site kept its cookie", || first.heard(keep, |n| *n == News::Title("in".into())));
 }
 
+#[cfg(windows)]
+#[test]
+fn signed_out_all_clears_multiple_sites_together() {
+    let data = Data::new();
+    let first = World::new(data.path());
+    let shop = |path: &str| format!("http://shop.localhost:{}{path}", first.site.port);
+    let other = |path: &str| format!("http://other.localhost:{}{path}", first.site.port);
+    let s1 = first.opens(Profile::Mine, &shop("/app/signed-domain-cookie"));
+    first.until("shop cookie set", || first.heard(s1, |n| *n == News::Title("set".into())));
+    let s2 = first.open_as(Profile::Mine, "/app/signed-cookie");
+    first.until("127.0.0.1 cookie set", || first.heard(s2, |n| *n == News::Title("set".into())));
+    let keep = first.opens(Profile::Mine, &other("/app/signed-cookie"));
+    first.until("other site cookie set", || first.heard(keep, |n| *n == News::Title("set".into())));
+    let done = Rc::new(Cell::new(0usize));
+    let (a, b) = (done.clone(), done.clone());
+    first.pages.sign_out_all(vec![
+        (shop("/"), Box::new(move || a.set(a.get() + 1))),
+        (first.site.at("/"), Box::new(move || b.set(b.get() + 1))),
+    ]);
+    first.until("both sites cleared", || done.get() == 2);
+    first.clear();
+    first.pages.go(s1, &shop("/app/signed-domain-check"));
+    first.until("shop reloaded", || first.heard(s1, |n| matches!(n, News::Loaded { .. })));
+    assert!(first.heard(s1, |n| *n == News::Title("out".into())), "shop Domain cookie survived batch sign-out");
+    first.clear();
+    first.pages.go(s2, &first.site.at("/app/signed-check"));
+    first.until("127.0.0.1 reloaded", || first.heard(s2, |n| matches!(n, News::Loaded { .. })));
+    assert!(first.heard(s2, |n| *n == News::Title("out".into())), "127.0.0.1 path cookie survived batch sign-out");
+    first.clear();
+    first.pages.go(keep, &other("/app/signed-check"));
+    first.until("other site kept its cookie", || first.heard(keep, |n| *n == News::Title("in".into())));
+}
+
 /// A key store in memory. The real one is only for the tests below that say so.
 #[derive(Default)]
 struct Pretend(RefCell<BTreeMap<String, Vec<u8>>>);
