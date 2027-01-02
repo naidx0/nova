@@ -387,6 +387,30 @@ fn a_card_that_has_no_room_below_stands_higher() {
     assert!(card.y >= 8.0 && card.y + card.h <= foot.y, "{card:?} over {foot:?}");
 }
 
+/// What an agent does changes all the time, and its words take one line or two. The card beside a row low in the list goes up
+/// once to have room, and then it stands.
+#[test]
+fn a_card_low_in_the_list_does_not_go_up_and_down_with_each_step() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    let name = "Letter to all customers";
+    let works = || nova_model::Mark::Working { work: nova_model::Work::Write };
+    let low = s.window.ui.rect(row(&s, name)).raw();
+    s.window.ui.set_viewport(1000.0, low.y + low.h + 110.0, 1.0);
+    turns_to(&mut s, name, works(), "Reads till.ts");
+    s.over(row(&s, name));
+    s.run(1000.0);
+    let mut stood = vec![];
+    for n in 0..8 {
+        turns_to(&mut s, name, works(), if n % 2 == 0 { LONG } else { "Reads till.ts" });
+        let [card, foot] = ["#about", "#foot"].map(|it| s.window.ui.rect(s.one(it)).raw());
+        assert!(card.y >= 8.0 && card.y + card.h <= foot.y, "{card:?} over {foot:?}");
+        stood.push((card.y, card.h));
+    }
+    assert!(stood[0].1 != stood[1].1, "its words take one line or two: {stood:?}");
+    assert!(stood.iter().all(|it| it.0 == stood[0].0), "{stood:?}");
+}
+
 /// Those of the lists that fade at their end, because they go on there.
 fn fade(s: &Screen, what: &str) -> usize {
     // Further down it fades above too, so its last colour is what counts.
