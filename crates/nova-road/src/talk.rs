@@ -60,7 +60,8 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
     let row = desk.row(thread, at)?;
     #[cfg(test)]
     super::MADE.set((super::MADE.get().0, super::MADE.get().1 + 1));
-    let stays = stays(&row);
+    // Who waits under the words of Nova changes without them.
+    let stays = stays(&row) && !(desk.nova() == Some(thread) && matches!(row.is, Is::Words { .. }));
     // The last of what agents said leads to all of it.
     let quiet = matches!(row.is, Is::Work(_)) && !row.over && !row.wrong;
     let follows = (desk.follows_at(thread) == Some(row.id.item)).then(|| desk.follows(thread));
@@ -79,7 +80,13 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
                 "files":m.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
         }
         Is::Words { text, live } => {
-            json!({"text":desk.by_name(thread, &words::citations(text, live)), "md":true, "live":live})
+            let waits = |it: &nova_desk::Asking| json!({"thread":it.thing, "name":it.name, "asks":it.asks});
+            let waits = desk.asking(thread, at).iter().map(waits).collect::<Vec<_>>();
+            let mut said = json!({"text":desk.by_name(thread, &words::citations(text, live)), "md":true, "live":live});
+            if !waits.is_empty() {
+                said["waits"] = waits.into();
+            }
+            said
         }
         Is::Ask(q) if q.open && (allowed != May::Ask || q.wants.is_some() && desk.nova().is_none()) => {
             json!({"note":"Waiting for the owner"})
@@ -135,7 +142,7 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         }
         Is::Made(ended) => json!({"made":desk.made(thread, row.id.item, ended).iter().map(|it| {
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
-            json!({"name":it.name, "kind":it.is, "fact":fact, "old":it.old, "url":Some(it.url).filter(|it| on_the_net(it)), "file":files::file_path(it.url)})
+            json!({"name":it.name, "kind":it.is, "fact":fact, "old":it.old, "main":it.main, "url":Some(it.url).filter(|it| on_the_net(it)), "file":files::file_path(it.url)})
         }).collect::<Vec<_>>()}),
         Is::Saw(all) => {
             json!({"made":all.iter().rev().take(3).rev().map(|it| json!({"name":it.name, "kind":"Picture", "file":it.kept})).collect::<Vec<_>>()})
