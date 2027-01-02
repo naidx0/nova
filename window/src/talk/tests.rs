@@ -3405,7 +3405,7 @@ fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     assert!(wide.iter().all(|it| (it - wide[0]).abs() < 0.6), "cut: {wide:?}");
 }
 
-/// What another agent sends is one line, with whose it is and its beginning, and a press on how much it is shows all of it.
+/// What another agent sends is one line, with whose it is and its beginning, and a press on it shows all of it.
 #[test]
 fn a_message_of_another_agent_is_one_line_and_opens() {
     let mut s = talk("say The first one");
@@ -3447,9 +3447,7 @@ fn a_message_of_another_agent_is_one_line_and_opens() {
     assert!(s.all(".row-hops .gave").is_empty());
     let line = s.one(".row-hops .work-line");
     let was = s.rect(line)[1];
-    let many = s.one(".row-hops .hop-many");
-    assert_eq!(s.window.ui.text_content(many), "1 message");
-    s.press_with(many, PointerButton::Primary);
+    s.press_with(line, PointerButton::Primary);
     s.run(300.0);
     assert!(s.says(".row-hops .gave").contains("Line 9 of what it found out"), "{}", s.says(".row-hops"));
     assert_eq!(s.rect(s.one(".row-hops .work-line"))[1], was, "it opens under the pointer");
@@ -3493,9 +3491,8 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
         "{says}"
     );
     let buttons: Vec<_> = s.all(".row-hops button.act").into_iter().map(|it| s.window.ui.text_content(it)).collect();
-    assert_eq!(buttons, ["Cancel", "1 message"], "neither Take back nor Send now");
-    let many = s.one(".row-hops .hop-many");
-    s.press_with(many, PointerButton::Primary);
+    assert_eq!(buttons, ["Cancel"], "neither Take back nor Send now");
+    s.press_with(line, PointerButton::Primary);
     s.run(300.0);
     assert!(
         s.says(".row-hops .gave .pl-reads").contains("Please leave the other shops"),
@@ -3522,7 +3519,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
 fn pictures_of_a_message_that_waits() {
     let (mut s, _, _) = waits_for_it();
     s.shots("hop-waits", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
-    let line = s.one(".row-hops .hop-many");
+    let line = s.one(".row-hops .work-line");
     s.press_with(line, PointerButton::Primary);
     s.shots("hop-open", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
     let cancel = s.one(".row-hops .hop-all");
@@ -6815,9 +6812,9 @@ fn who_was_stopped_is_not_counted_as_done() {
         // Those that help lay over them until now. The messages of one session are open on a press, and the way to all of them
         // stands under those.
         s.run(400.0);
-        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+        s.press_with(s.all(".row-hops .work-line")[0], PointerButton::Primary);
         s.until("a way to all", |s| s.says(".hop-every").ends_with(" messages"));
-        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+        s.press_with(s.all(".row-hops .work-line")[0], PointerButton::Primary);
     }
 }
 
@@ -6840,7 +6837,7 @@ fn both_answers_that_come_in_the_turn_that_began_them_can_be_read_from_its_block
     s.until("both answered", |s| s.each(".job .hop-all") == ["4 messages"]);
     std::fs::write(s.folder().join("over"), "").unwrap();
     s.until("all are done", |s| s.window.nova.desk.running().is_empty());
-    assert_eq!((s.each(".job .hop-all"), s.all(".hop-many").len()), (vec!["4 messages".to_owned()], 0));
+    assert_eq!((s.each(".job .hop-all"), s.all(".row-hops").len()), (vec!["4 messages".to_owned()], 0));
     s.run(400.0);
     s.press(".job .hop-all");
     s.until("all four", |s| s.all(".trace-row").len() == 4);
@@ -6860,10 +6857,10 @@ fn the_messages_of_a_block_are_its_own_and_all_of_the_session_are_one_press_away
     s.until("only they work", |s| s.window.nova.desk.thing(here).is_some_and(|it| it.mark == rests));
     std::fs::write(s.folder().join("go"), "").unwrap();
     // Under the messages of one of them, once they are open, the way leads to all.
-    s.until("both answered", |s| s.all(".hop-many").len() == 2 && s.window.nova.desk.running().is_empty());
+    s.until("both answered", |s| s.all(".row-hops .work-head").len() == 2 && s.window.nova.desk.running().is_empty());
     let lines = s.each(".hop-line");
     assert!(ANSWERS.iter().all(|it| lines.iter().any(|line| line.contains(it))), "{lines:?}");
-    s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+    s.press_with(s.all(".row-hops .work-line")[0], PointerButton::Primary);
     s.until("a way to all", |s| s.says(".hop-every") == "All 4 messages");
     let waits = serde_json::json!({"words": "wait", "name": "Letter"});
     s.window.nova.focus_box();

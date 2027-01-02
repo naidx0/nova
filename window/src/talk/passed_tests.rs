@@ -1,7 +1,7 @@
 //! What sessions write to each other does not break up a talk: one row for each other one, and the work goes on as one.
 
 use nova_model::tools::{Did, What};
-use nova_model::{Body, Call, CallState, Ended, ItemId, Said, Sending, Sent, ThingId, Tool, Who, Why};
+use nova_model::{Body, Call, CallState, Down, Ended, Item, ItemId, Said, Sending, Sent, ThingId, Tool, Who, Why};
 use stencil_ui::PointerButton;
 
 use super::opened_tests::{a_turn, failed, puts, whole};
@@ -114,7 +114,7 @@ fn rows(s: &Screen) -> usize {
 }
 
 #[test]
-fn many_messages_of_others_are_one_row_each_and_the_work_goes_on_as_one() {
+fn messages_right_behind_each_other_are_one_line_and_the_work_goes_on_as_one() {
     let (mut s, helper, other) = three();
     let here = thing(&s);
     let all = busy_turn(helper, other);
@@ -128,7 +128,7 @@ fn many_messages_of_others_are_one_row_each_and_the_work_goes_on_as_one() {
     assert!(!says.contains("shortened its memory") && !says.contains("Memory compacted"), "{says}");
     assert!(!says.contains("resolveAuth") && !says.contains(r"\b"), "a raw pattern: {says}");
     let row = s.says(".row-hops");
-    assert!(row.contains("Old receipts") && row.contains("7 messages"), "{row}");
+    assert!(row.contains("Old receipts") && row.contains("7 messages"), "nothing but steps between them: {row}");
     assert!(!says.contains("From "), "{says}");
     // The next one takes the place of the last, and nothing else moves.
     let place = s.one(".row-hops .hop");
@@ -147,13 +147,11 @@ fn a_press_shows_all_messages_and_another_goes_to_that_talk() {
     let here = thing(&s);
     s.window.ui.set_viewport(1440.0, 4_000.0, 1.0);
     hears_in(&mut s, here, busy_turn(helper, other));
-    let many = s.one(".row-hops .hop-many");
-    s.press_with(many, PointerButton::Primary);
+    s.press(".row-hops .work-line");
     s.run(400.0);
     assert_eq!(s.all(".row-hops .hop-one").len(), 7);
     assert!(s.says(".row-hops .gave").contains("Both are in the way of the first test."), "{}", s.says(".row-hops"));
-    let line = s.one(".row-hops .work-line");
-    s.press_with(line, PointerButton::Primary);
+    s.press(".hop-there");
     s.run(300.0);
     assert_eq!(thing(&s), other);
 }
@@ -175,7 +173,7 @@ fn all_of_theirs_are_one_press_away_and_each_that_waits_can_be_cancelled() {
     s.window.ui.set_viewport(1440.0, 4_000.0, 1.0);
     hears_in(&mut s, here, all);
     assert!(s.all(".row-hops .hop-all").is_empty(), "which of them it would cancel nobody could tell");
-    s.press(".row-hops .hop-many");
+    s.press(".row-hops .work-line");
     s.run(400.0);
     let whose: Vec<_> = s
         .all(".row-hops .hop-one .hop-all")
@@ -453,4 +451,133 @@ fn pictures_of_messages_in_the_work_of_a_turn() {
             }
         }
     }
+}
+
+/// So long is a turn in which one waits for the word of another session.
+fn long_turn(other: ThingId) -> Vec<Body> {
+    let mut all = vec![words("I start."), from(other, SAYS[0])];
+    for n in 0..120 {
+        all.push(call(Tool::Read, &format!("src/part{n}.rs"), "30 lines"));
+        if n % 10 == 5 {
+            all.push(words(&format!("Part {n} is read, and I go on with the next one.")));
+        }
+    }
+    all
+}
+
+/// One more of these comes into the talk, as the engine tells it.
+fn comes(s: &mut Screen, n: u64, body: Body) {
+    let (thing, rev) = (thing(s), 9_000 + n);
+    let item = Item { id: ItemId::new(), thing, n, rev, at: crate::nova::now(), run: None, stands: None, body };
+    let down = Down::Items { thing, rev, items: vec![item], older: None, anew: false };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+}
+
+/// Who waits at the end of a talk sees what comes from another session, as they see their own words. It changed a line far up,
+/// and nobody saw it.
+#[test]
+fn what_comes_from_another_session_is_in_sight_at_once() {
+    for of_agent in [true, false] {
+        let (mut s, _, other) = three();
+        let all = long_turn(other);
+        let n = all.len() as u64 + 1;
+        puts(&mut s, all, 60);
+        s.run(1_500.0);
+        s.wheel(".talk-scroll", 1_000_000.0);
+        s.run(600.0);
+        comes(&mut s, n, if of_agent { from(other, "The newest word of it") } else { from_me("The newest word of it") });
+        s.run(500.0);
+        let page = s.one(".talk-scroll");
+        let page = s.rect(page);
+        let all = s.all(if of_agent { ".hop-says" } else { ".row-mine" });
+        let last = all.into_iter().rfind(|it| s.window.ui.text_content(*it).contains("The newest word of it")).unwrap();
+        let [_, y, _, h] = s.rect(last);
+        assert!(y > page[1] && y + h < page[1] + page[3], "of an agent {of_agent}: {y} in {page:?}");
+    }
+}
+
+const REPORT: &str = "The till is right, and the receipt is not.\n\n## What I found\n\n- It rounds twice\n- The export has the same fault\n\n```ts\nround(total)\n```\n\nI changed nothing.";
+
+/// A press on its line shows all of a message where it stands, drawn like an answer, and another one shuts it. The way to the
+/// other session stands under it.
+#[test]
+fn a_message_opens_in_its_place_and_shuts_again() {
+    let (mut s, _, other) = three();
+    let here = thing(&s);
+    hears_in(&mut s, here, [words("I wait for it."), from(other, REPORT), words("Then I go on.")]);
+    let row = s.says(".row-hops");
+    assert!(row.contains("Old receipts") && row.contains("The till is right, and the receipt is not."), "{row}");
+    assert!(!row.contains("What I found") && !row.contains("1 message"), "{row}");
+    let line = s.one(".row-hops .work-line");
+    let was = s.rect(line);
+    assert_eq!(was[3], 28.0);
+    s.press_with(line, PointerButton::Primary);
+    s.run(400.0);
+    assert_eq!((thing(&s), s.rect(s.one(".row-hops .work-line"))), (here, was), "one stays, and so does its line");
+    let parts = [".md h2, .md .titled", ".md li", "pre"].map(|it| s.all(&format!(".row-hops .gave .answer {it}")).len());
+    assert!(parts[0] == 1 && parts[1] == 2 && parts[2] >= 1, "{parts:?}: {}", s.says(".row-hops"));
+    s.press(".row-hops .work-line");
+    s.run(600.0);
+    assert!(s.all(".row-hops .gave").is_empty(), "{}", s.says(".row-hops"));
+    s.press(".row-hops .work-line");
+    s.run(400.0);
+    s.press(".hop-there");
+    s.run(300.0);
+    assert_eq!(thing(&s), other);
+}
+
+/// What was sent says to whom and how it stands, and what comes back stands under it, in one line until one opens it.
+#[test]
+fn what_was_sent_has_its_answer_under_it() {
+    let (mut s, _, other) = three();
+    let (here, id) = (thing(&s), ItemId::new());
+    let asks = |waits| {
+        let mut it = step(What::Asked, other, "Old receipts", "Which receipts are a cent short?");
+        if let Body::Did(did) = &mut it {
+            did.said = Some(Sending { id, line: "Which receipts are a cent short?".into(), waits });
+        }
+        it
+    };
+    hears_in(&mut s, here, [words("I ask."), asks(true), words("Meanwhile I read.")]);
+    let row = s.says(".row-hops");
+    assert!(row.contains("To Old receipts") && row.contains("Which receipts are a cent short?"), "{row}");
+    assert!(row.contains("No answer yet"), "{row}");
+    assert!(s.all(".hop-back").is_empty());
+    let mut back = from(here, "ab12 \"Old receipts\" is done. It says:\n\nThose of June.\n\nAll twelve of them.");
+    if let Body::Said(said) = &mut back {
+        let (last, why, line) = (None, Some(Why::Done), "Those of June.".into());
+        said.answers = vec![nova_model::Answered { to: id, from: other, last, why, line }];
+    }
+    hears_in(&mut s, here, [words("I ask."), asks(false), words("Meanwhile I read."), back]);
+    assert_eq!(s.all(".row-hops").len(), 1, "no second row: {}", s.text());
+    let (sent, came) = (s.one(".row-hops .work-head"), s.one(".row-hops .hop-back"));
+    let (sent, place) = (s.rect(sent), s.rect(came));
+    assert!(place[1] >= sent[1] + sent[3] - 0.6, "{place:?} under {sent:?}");
+    let says = s.window.ui.text_content(came);
+    assert!(says.contains("Those of June.") && !says.contains("All twelve"), "{says}");
+    assert!(!s.says(".row-hops").contains("No answer yet"));
+    s.press_with(came, PointerButton::Primary);
+    s.run(400.0);
+    assert!(s.says(".row-hops .gave").contains("All twelve of them."), "{}", s.says(".row-hops"));
+    assert!(s.all(".hop-back").is_empty(), "it is not said twice");
+}
+
+/// Over the box stands what this session does, and never what another one is called (204).
+#[test]
+fn over_the_box_stands_no_name_of_another_session() {
+    let (mut s, helper, other) = three();
+    let mut all = vec![words("I begin.")];
+    for n in 0..4 {
+        all.push(from([helper, other][n % 2], SAYS[n]));
+        all.push(step(What::Asked, [helper, other][n % 2], ["Soundings voice", "Old receipts"][n % 2], SAYS[n + 1]));
+        puts(&mut s, all.clone(), 60 + n as u64);
+        s.run(1_200.0);
+        let over = s.says(".talk-does");
+        assert!(!["Soundings", "receipts"].iter().any(|it| over.contains(it)), "{over}");
+    }
+}
+
+fn from_me(text: &str) -> Body {
+    let Body::Said(said) = from(ThingId::new(), text) else { unreachable!() };
+    Body::Said(Said { by: Who::Me, ..said })
 }
