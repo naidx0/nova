@@ -3713,7 +3713,7 @@ fn a_finished_helper_ticks_once_and_leaves_the_stack() {
     assert!(s.all(".helper-stack .sign-done").is_empty() && s.all(".stack-more").is_empty());
 }
 
-/// Whether the session works on or only waits for them, their signs lie one over the other in the same way, and there are never
+/// Whether the session works on or only waits for them, their signs stand side by side in the same way, and there are never
 /// more than three: of more than three there are two and how many more (#755).
 #[test]
 fn who_helps_stands_in_one_pile_wherever_it_is_said() {
@@ -3723,7 +3723,7 @@ fn who_helps_stands_in_one_pile_wherever_it_is_said() {
         s.run(500.0);
         assert_eq!((s.all(".talk-now .waits-one").len(), s.each(".stack-more")), (2, vec!["+10".to_owned()]), "{then}");
         let at: Vec<_> = s.all(".talk-now .waits-one").into_iter().map(|it| s.rect(it)).collect();
-        assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 12.0 && it[0][2] == 14.0), "{at:?}");
+        assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 14.0 && it[0][2] == 14.0), "{at:?}");
     }
 }
 
@@ -3792,7 +3792,10 @@ fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
             );
             if count > 1 {
                 let (first, second) = (s.rect(faces[0]), s.rect(faces[1]));
-                assert!(first[0] + first[2] > second[0] && second[0] > first[0] + 6.0, "{first:?} {second:?}");
+                assert_eq!(first[0] + first[2], second[0], "{first:?} {second:?}");
+                // Only the small sign of the first lies over the second.
+                let mark = s.rect(s.window.ui.query_all_in(faces[0], ".who-mark").unwrap()[0]);
+                assert_eq!(mark[0] + mark[2], second[0] + 2.0, "{mark:?} {second:?}");
             }
             let [x, _, w, h] = s.rect(s.one(".crew-switch"));
             let [left, _, width, _] = s.rect(s.one(".box"));

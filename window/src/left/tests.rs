@@ -2919,10 +2919,10 @@ fn who_helps_a_session_stands_in_its_row_as_small_signs() {
                 assert_eq!((signed.len(), &*count), (signs, more), "{name}, {lines:?}, {wide}");
                 let icons = within(&s, ".crew-one > .who[data-agent] > .who-is");
                 assert_eq!(icons.len(), signs, "each the icon of its provider");
-                // Three can have the same one, so an edge along its shape parts them, and with the sign at its foot each covers a third of the next.
+                // They stand side by side, and only the small sign at the foot of each lies over the next.
                 let mut at: Vec<_> = icons.iter().map(|it| s.window.ui.rect_now(*it).raw().x).collect();
                 at.sort_by(f32::total_cmp);
-                assert!(at.windows(2).all(|it| it[1] - it[0] == 12.0), "{at:?}");
+                assert!(at.windows(2).all(|it| it[1] - it[0] == 14.0), "{at:?}");
                 let label = attr(&s, s.part(row, ".what"), "aria-label");
                 assert!(label.contains(says), "{label}");
                 if lines == Lines::Two {
