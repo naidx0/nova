@@ -36,14 +36,15 @@ impl Post {
         it.clone()
     }
 
-    /// One right after the other, and only then the answers.
+    /// One right after the other, and only then the answers. None is a no.
     async fn at_once(&mut self, all: impl Iterator<Item = AskBrain>) {
-        let mut due = self.w.got.len();
+        let (mut due, no) = (self.w.got.len(), self.w.no.len());
         for ask in all {
             (self.asks, due) = (self.asks + 1, due + 1);
             self.w.send(Up::Get { id: self.asks, get: Get::Inbox(ask) });
         }
-        self.w.until("all answers of the inbox", |w| w.got.len() >= due).await;
+        self.w.until("all answers of the inbox", |w| w.got.len() + w.no[no..].len() >= due).await;
+        assert!(self.w.no[no..].is_empty(), "{:?}", &self.w.no[no..]);
     }
 
     async fn stream(&mut self, which: Which) -> Stream {
@@ -342,12 +343,20 @@ async fn what_the_person_does_last_counts_also_right_after_the_opposite() {
     assert_eq!(talks.len(), 20);
     for turn in 0..10 {
         let worth = |worth| talks.iter().map(move |talk| AskBrain::Worth { talk: *talk, worth, always: false });
-        let agents = |may| AskBrain::Feed { key: "old".into(), does: DoFeed::Agents(may) };
-        s.at_once(worth(false).chain(worth(true)).chain([agents(true), agents(false)])).await;
+        let feed = |key: &str, does| AskBrain::Feed { key: key.into(), does };
+        let switches = [
+            feed("old", DoFeed::Agents(true)),
+            feed("old", DoFeed::Agents(false)),
+            feed("messages", DoFeed::On(false)),
+            feed("messages", DoFeed::Messages),
+        ];
+        s.at_once(worth(false).chain(worth(true)).chain(switches)).await;
         let seen = s.stream(Which::Open).await;
+        assert_eq!(seen.talks.iter().map(|it| it.id).collect::<Vec<_>>(), talks, "all are there in turn {turn}");
         let gone: Vec<_> = seen.talks.iter().filter(|it| !it.worth).map(|it| &it.title).collect();
         assert!(gone.is_empty(), "taken back in turn {turn}, and still away: {gone:?}");
-        assert!(seen.feeds.iter().all(|it| it.key != "old" || !it.agents), "closed to agents in turn {turn}");
+        let there: Vec<_> = seen.feeds.iter().map(|it| (&*it.key, it.agents)).filter(|it| it.0 != "agents").collect();
+        assert_eq!(there, [("messages", false), ("old", false)], "the sources in turn {turn}");
     }
 }
 
