@@ -5,14 +5,14 @@ use nova_desk::{Arrived, Passed, RowId, Talk, words};
 use nova_model::ThingId;
 use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
 
-use super::crew::Crew;
+use super::crew::{self, Crew};
 use super::rows::unfold;
 use super::trace;
-use crate::clock;
 use crate::nova::{Nova, now};
 use crate::press::{self, press, soon};
 use crate::signs::{self, Stands};
 use crate::start::Icon;
+use crate::{clock, marks};
 
 /// What stands in its line, between the edges of whatever holds it.
 pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Passed, me: Option<ThingId>) -> NodeId {
@@ -23,7 +23,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Passed, me: Option
         <span class="hop">
             // One that comes in has the sign of who sent it.
             match helper {
-                Some(id) => <span class="hop-who">{|doc: &mut Document, at| signs::helps(doc, at, nova.desk.provider(id), Stands::Named)}</span>,
+                Some(id) => <span class="hop-who">{|doc: &mut Document, at| signs::named(doc, at, nova.desk.provider(id), Stands::Named, &crew::named_of(nova, id))}</span>,
                 None => <span class="hop-who"><i:{if it.answer || comes { Icon::ArrowLeft } else { Icon::ArrowRight }}/></span>,
             }
             <span class="hop-names fades">{between}</span>
@@ -90,7 +90,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk) -> NodeId {
     let agent = nova.desk.provider(it.other);
     ui!(retain doc, at =>
         <span class="hop">
-            <span class="hop-who">{|doc: &mut Document, at| signs::helps(doc, at, agent, Stands::Named)}</span>
+            <span class="hop-who">{|doc: &mut Document, at| signs::named(doc, at, agent, Stands::Named, &crew::named_of(nova, it.other))}</span>
             <span class="hop-names fades">{nova.desk.name_then(it.other, newest.name)}</span>
             <span class="hop-line">
                 for (id, says) in [((newest.id, newest.answer), &*newest.line)], key = id { <span class="hop-says fades" exit={ExitTransition::class("bye")}>{says}</span> }
@@ -128,26 +128,10 @@ pub fn job(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId,
     let (works, ends, says) = (it.works(), it.ends, it.says());
     let alone = ends.all == 1 && !it.crew.is_empty();
     let asks = it.needs_you();
-    let mut models: Vec<&str> = Vec::new();
-    for helper in it.crew.iter().filter(|it| works && it.took.is_none() && !it.by.is_empty()) {
-        if !models.contains(&helper.by.as_str()) {
-            models.push(helper.by.as_str());
-        }
-    }
-    let model = match models.as_slice() {
-        [] => String::new(),
-        [name] => name.to_string(),
-        _ => format!("{} models", models.len()),
-    };
-    let detail = (!model.is_empty()).then(|| {
-        it.crew
-            .iter()
-            .filter(|it| it.took.is_none() && !it.by.is_empty())
-            .take(8)
-            .map(|it| format!("{}   {}", it.does, it.by))
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
+    // With which model each runs is under the pointer, and not in words.
+    let at_it = it.crew.iter().filter(|it| works && it.took.is_none() && !it.model.is_empty()).take(8);
+    let detail: Vec<_> = at_it.map(|it| marks::listed(&[&it.does, &it.model])).collect();
+    let detail = (!detail.is_empty()).then(|| detail.join("\n"));
     let crew = ((open || alone) && !it.crew.is_empty()).then(|| Crew::of_job(it.crew, it.lines));
     let (messages, among, signs) = (it.messages, it.among, it.signs);
     let letters = |doc: &mut Document, at| {
@@ -188,7 +172,6 @@ pub fn job(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId,
                     <span class="job-name digits fades">{&it.name}</span>
                     if let Some(asks) = &asks { <span class="job-asks digits">{asks}</span> }
                     if !says.is_empty() { <span class="job-done digits">for (n, part) in says.split_inclusive(", ").enumerate(), key = n { <span class:job-failed={part.contains("failed")}>{|doc: &mut Document, at| crate::count::bare(doc, at, part)}</span> }</span> }
-                    if !model.is_empty() { <span class="job-model fades">{&model}</span> }
                     <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
                 </button>
                 if messages.is_some() { {|doc: &mut Document, at| letters(doc, at)} }

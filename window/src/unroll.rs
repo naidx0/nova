@@ -104,6 +104,7 @@ mod tests {
         ("foot/mod.rs", 1, "a sheet"),
         ("foot/sheet.rs", 1, "rolls"),
         ("fresh/going.rs", 1, "rolls"),
+        ("helpers/mod.rs", 1, "rolls"),
         ("left/mod.rs", 4, "rolls, and the list: glide::slide"),
         ("pages/does.rs", 1, "rolls"),
         ("pages/signed.rs", 2, "rolls"),

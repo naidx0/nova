@@ -411,7 +411,7 @@ fn the_pages_have_that_sign_too() {
     let mut lacks = Lacks::default();
     s.window.nova.act_then_type(|d| d.view_beside(works, View::Helpers(works)));
     s.run(500.0);
-    lacks.signs(&s, ".helpers-word", 2, true);
+    lacks.signs(&s, ".helpers-on", 2, true);
 
     // What is open in a tab is not offered there.
     s.window.nova.act(|d| d.close_all());
