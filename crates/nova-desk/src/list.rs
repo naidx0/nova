@@ -30,15 +30,11 @@ pub(crate) struct List {
     settled: Arc<Vec<ThingId>>,
     /// What those were made of.
     calm: Calm,
-    /// `held::Turns` at which the places were made.
-    kin: u64,
     pub hold: bool,
     /// Something is in the hand, wherever that is.
     pub hand: bool,
     /// How many threads each one started that work now.
     helpers: HashMap<ThingId, u32>,
-    /// Of each that helps its place among those that ever helped the same session.
-    pub places: Arc<HashMap<ThingId, usize>>,
     /// How many of those that help one need the person, and how many failed and nobody has said yet what now.
     trouble: HashMap<ThingId, [u32; 2]>,
     needs: Vec<Need>,
@@ -796,7 +792,7 @@ impl Desk {
             laptop: h.laptop,
             made,
             version: (!h.version.is_empty()).then_some(&*h.version),
-            strange: h.reach == Reach::Away && h.trouble == nova_model::STRANGE,
+            strange: h.reach == Reach::Away && h.trouble == words::STRANGE,
             road: h.road.as_deref(),
             reach,
             words,
@@ -989,25 +985,7 @@ impl Desk {
             self.show(Show::Control);
         }
         (self.list.helpers, self.list.trouble) = (old.helpers, old.trouble);
-        self.list.places = old.places;
-        // Else nobody came, went or helps another one.
-        if std::mem::replace(&mut self.list.kin, self.rows.turns().kin) != self.rows.turns().kin {
-            self.places_anew();
-        }
         debug_assert!(self.rows.fits() && self.lists_fit(), "what is kept beside the rows is not what they say");
-    }
-
-    fn places_anew(&mut self) {
-        let mut all: Vec<_> =
-            self.things().filter(|t| t.is_thread()).filter_map(|t| Some((t.from?, t.made, t.id))).collect();
-        all.sort_unstable();
-        let places = all
-            .chunk_by(|a, b| a.0 == b.0)
-            .flat_map(|of| of.iter().enumerate().map(|(place, it)| (it.2, place)))
-            .collect();
-        if *self.list.places != places {
-            self.list.places = Arc::new(places);
-        }
     }
 
     /// Who needs the person is 0, who failed is 1. One that failed counts until the person decided about it or began something
@@ -1041,13 +1019,7 @@ impl Desk {
     }
 
     fn listed(&self) -> List {
-        let mut list = List {
-            hold: self.list.hold,
-            hand: self.list.hand,
-            still: self.list.still,
-            kin: self.list.kin,
-            ..List::default()
-        };
+        let mut list = List { hold: self.list.hold, hand: self.list.hand, still: self.list.still, ..List::default() };
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
         let mut things: Vec<(&Thing, bool)> = vec![];
         // What holds up work comes first, and of that what holds up most of it. Then what has waited longest.
@@ -1155,14 +1127,6 @@ impl Desk {
         settled.retain(|it| !self.still_stands(it));
         settled.retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.settled_on_its_own(it));
         settled.sort_unstable_by_key(|it| put_away(it));
-        let mut helps: Vec<_> =
-            self.things().filter(|t| t.is_thread()).filter_map(|t| Some((t.from?, t.made, t.id))).collect();
-        helps.sort_unstable();
-        let place = |(at, it): (usize, &(ThingId, Ms, ThingId))| {
-            let first = helps[..at].iter().rposition(|other| other.0 != it.0).map_or(0, |last| last + 1);
-            (it.2, at - first)
-        };
-        let places: HashMap<_, _> = helps.iter().enumerate().map(place).collect();
-        settled.iter().map(|it| it.id).eq(self.list.settled.iter().copied()) && places == *self.list.places
+        settled.iter().map(|it| it.id).eq(self.list.settled.iter().copied())
     }
 }

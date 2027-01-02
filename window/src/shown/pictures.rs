@@ -151,7 +151,7 @@ fn opens(doc: &mut Document, button: NodeId) {
     let path = named(doc, button);
     open(doc, move |n| {
         if !files::open(n, thing, &path, false) {
-            n.tell("This picture is not there any more.");
+            n.tell("This picture is no longer available.");
         }
     });
 }
@@ -280,7 +280,7 @@ pub fn is_there(nova: &mut Nova, wants: Wants, bytes: Vec<u8>) {
         let seen = kind(&bytes).and_then(|end| Seen::of(&bytes, end, u32::MAX).ok());
         let is = match seen {
             Some(it) => Is::There(Box::new(it.fitting(wants.dots.map(|it| it as f32)))),
-            None => Is::Not("This picture cannot be read"),
+            None => Is::Not("Can't read this picture"),
         };
         post.send(move |n| came(n, wants, is));
     });
@@ -428,7 +428,7 @@ fn stands_at(doc: &mut Document, both: NodeId, at: f32) {
     doc.style(both).var("--at", at);
     let part = (at * 100.0).round();
     doc.set_attr(both, "aria-valuenow", part.to_string());
-    doc.set_attr(both, "aria-valuetext", format!("{part}% as it was"));
+    doc.set_attr(both, "aria-valuetext", format!("{part}% before"));
 }
 
 fn follows(doc: &mut Document, both: NodeId, x: f32) {

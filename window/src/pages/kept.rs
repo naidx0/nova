@@ -45,14 +45,14 @@ pub(super) fn sound(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId)
 /// In the line of a page of the web. A press marks it, and on one that is marked it asks what to do with the bookmark.
 pub(super) fn star(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let is = marked(nova, thing);
-    let says = if is == Some(true) { "Bookmarked" } else { "Bookmark it" };
+    let says = if is == Some(true) { "Bookmarked" } else { "Bookmark" };
     ui!(retain doc, at =>
         <span class="page-star">
             if let Some(is) = is {
                 <button id={star_id(thing)} class="icon" class:starred={is} title={says} aria-label={says} aria-pressed={is.to_string()}
                     on:click={press(move |n| if is { asks(n, thing) } else {
                         marks(n, thing, true);
-                        n.tell("It stands on a new tab.");
+                        n.tell("Shown on new tabs");
                     })}><i:{if is { Icon::Starred } else { Icon::Star }}/></button>
             }
         </span>
@@ -74,7 +74,7 @@ fn change(nova: &mut Nova, address: String, at: Under) {
         choice(name.to_owned(), on, move |n| puts(n, &address, &folder))
     };
     let folders: Vec<String> = known.marked().take(MENU).map(|it| it.0.to_owned()).collect();
-    let mut all = vec![into(String::new(), "In no folder")];
+    let mut all = vec![into(String::new(), "No folder")];
     all.extend(folders.iter().map(|it| into(it.clone(), it)));
     let (new, gone, under) = (address.clone(), address.clone(), at.clone());
     all.push(item(Icon::Plus, "New folder", move |n| {
@@ -85,8 +85,8 @@ fn change(nova: &mut Nova, address: String, at: Under) {
         n.focus_on(NAMES, Some(0));
     }));
     all.push(MenuItem::separator());
-    all.push(item(Icon::Starred, "Remove the bookmark", move |n| removes(n, &gone)));
-    nova.menu(at, "What to do with the bookmark", all);
+    all.push(item(Icon::Starred, "Remove bookmark", move |n| removes(n, &gone)));
+    nova.menu(at, "Bookmark options", all);
 }
 
 pub(super) fn removes(nova: &mut Nova, address: &str) {
@@ -111,7 +111,7 @@ impl Area for Names {
     fn draw(&mut self, doc: &mut Document, _: &Nova, _: &News) {
         let address = self.address.clone();
         ui!(retain doc, self.at =>
-            <div class="renames"><input id={NAMES} class="naming" aria-label="Name of the folder" placeholder="Name of the folder"
+            <div class="renames"><input id={NAMES} class="naming" aria-label="Folder name" placeholder="Folder name"
                 on:keydown={move |doc: &mut Document, ev: &mut Event| {
                     let address = address.clone();
                     ends(doc, ev, move |n, name| {

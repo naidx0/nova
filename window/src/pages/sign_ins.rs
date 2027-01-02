@@ -162,12 +162,12 @@ fn ends(nova: &mut Nova, it: Is) {
 
 fn says(name: &str, why: Why) -> String {
     match why {
-        Why::Key(No::Denied) => "You said no, so nothing came.".into(),
-        Why::Key(No::Shut) => "The keychain is locked, so nothing came.".into(),
-        Why::Key(No::Missing) => format!("{name} has no key on this Mac, so nothing came."),
-        Why::Key(No::Other(why)) => format!("macOS says {why}, so nothing came."),
-        Why::WrongKey => format!("The key of {name} does not fit, so nothing came."),
-        Why::Strange => format!("Nova cannot read this {name}, so nothing came."),
+        Why::Key(No::Denied) => "You declined, so nothing was imported.".into(),
+        Why::Key(No::Shut) => "The keychain is locked, so nothing was imported.".into(),
+        Why::Key(No::Missing) => format!("{name} has no key on this Mac, so nothing was imported."),
+        Why::Key(No::Other(why)) => format!("macOS said {why}, so nothing was imported."),
+        Why::WrongKey => format!("The key for {name} didn't work, so nothing was imported."),
+        Why::Strange => format!("Nova can't read this version of {name}, so nothing was imported."),
     }
 }
 
@@ -207,7 +207,7 @@ fn goes_in(nova: &mut Nova, from: &'static str, it: SignIns) {
     start(nova);
     match &seen(nova).pages {
         Some(pages) => pages.takes_in(it.cookies, then),
-        None => then(Err("Web pages cannot be shown here, so nothing came.".into())),
+        None => then(Err("Web pages can't be shown here, so nothing was imported.".into())),
     }
 }
 
@@ -247,17 +247,17 @@ fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, lef
     let all = [(sites.len(), "sites"), (passwords, "passwords")];
     let all: Vec<_> = all.into_iter().filter(|it| it.0 > 0).map(|(many, what)| count(many, what)).collect();
     let (says, tells) = match all.join(", ") {
-        all if !sites.is_empty() => (all.clone(), format!("Signed in at {all}")),
-        all if !all.is_empty() => (all.clone(), format!("{all} came")),
+        all if !sites.is_empty() => (all.clone(), format!("Signed in to {all}")),
+        all if !all.is_empty() => (all.clone(), format!("Imported {all}")),
         _ if any && !others.is_empty() => {
             let all = count(others.len(), "sites");
-            (format!("{all}. See if you are signed in there"), format!("{all} came"))
+            (format!("{all}. Check that you're signed in there"), format!("Imported {all}"))
         }
         _ => {
             let why = match (lost, took.kept.is_empty()) {
                 (Some(why), _) => why,
-                (None, true) => format!("There are no sign-ins in {from}."),
-                (None, false) => "You are signed in here already.".into(),
+                (None, true) => format!("No sign-ins found in {from}."),
+                (None, false) => "You're already signed in here.".into(),
             };
             return ends(nova, Is::Wrong(why));
         }
@@ -266,9 +266,9 @@ fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, lef
     nova.tell_undo(tells, undoes);
     // Google ties a sign-in to the browser in which it was made.
     let more = match lost {
-        Some(why) => format!(". The passwords stayed there: {why}"),
-        None if left + took.missing > 0 => ". Some sites may ask you again".into(),
-        None if sites.iter().any(|it| it == "google.com") => ". Google may ask you again".into(),
+        Some(why) => format!(". Passwords weren't imported: {why}"),
+        None if left + took.missing > 0 => ". Some sites may ask you to sign in again".into(),
+        None if sites.iter().any(|it| it == "google.com") => ". Google may ask you to sign in again".into(),
         None => String::new(),
     };
     ends(nova, Is::Came(says + &more));
@@ -303,7 +303,7 @@ fn takes_out(nova: &mut Nova, cookies: Vec<Named>, before: Vec<Cookie>) {
         if !left.is_empty() {
             post.send(move |n: &mut Nova| {
                 CAME.with_borrow_mut(|it| it.cookies.extend(left));
-                n.tell_undo("Some sign-ins are still there", undoes);
+                n.tell_undo("Some sign-ins couldn't be removed", undoes);
             });
         }
     };
@@ -327,11 +327,11 @@ fn takes_out(nova: &mut Nova, cookies: Vec<Named>, before: Vec<Cookie>) {
 /// What a yes means, in the question of Nova.
 fn means(nova: &Nova, from: &str) -> String {
     let agents = match nova.desk.sign_ins() {
-        SignInsFor::Everywhere => "Your agents can use them too.",
+        SignInsFor::Everywhere => "Agents can use them too.",
         SignInsFor::Ask => "An agent asks you before it uses one.",
-        SignInsFor::Never => "No agent uses them.",
+        SignInsFor::Never => "Agents can't use them.",
     };
-    format!("macOS asks you once. Passkeys stay in {from}, and where you are signed in here nothing changes. {agents}")
+    format!("macOS asks you once. Passkeys stay in {from}, and your current sign-ins here don't change. {agents}")
 }
 
 /// The line of the passwords, as long as it is about this. None: they come over a file.
@@ -342,8 +342,8 @@ pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> Option<NodeId
         Keys::Rests if set_up::straight(nova) => End::Says(format!("From {from}")),
         Keys::Straight(it) => match it {
             Is::Asks(..) => End::Says(format!("From {from}")),
-            Is::Opens => End::Works("macOS asks you"),
-            Is::Comes => End::Works("Comes in"),
+            Is::Opens => End::Works("Waiting for macOS"),
+            Is::Comes => End::Works("Importing"),
             Is::Came(says) => End::Tick(String::new(), Some(says.clone())),
             Is::Wrong(why) => End::More(vec![why.clone()], "Try again"),
         },
@@ -358,12 +358,12 @@ pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> Option<NodeId
                     if all.several() { {|doc: &mut Document, at| set_up::which(doc, at, all, asks_of)} }
                     if people.len() > 1 { {|doc: &mut Document, at| {
                         let each = people.iter().enumerate().map(|(n, it)| (format!("set-who-{n}"), it.name.clone(), n));
-                        rove::several(doc, at, "Whose", "several set-from set-who", each, *which, asks_whose)
+                        rove::several(doc, at, "Which profile", "several set-from set-who", each, *which, asks_whose)
                     }} }
                     <p class="set-under">{means(nova, from)}</p>
                     <div class="set-ways">
                         <button id="set-by-file" class="act bare" on:click={press(by_file)}>"From a file"</button>
-                        <button id="set-signs" class="act main" disabled={people.is_empty()} on:click={press(opens)}>"Bring in"</button>
+                        <button id="set-signs" class="act main" disabled={people.is_empty()} on:click={press(opens)}>"Import"</button>
                     </div>
                 </div>
             }
@@ -376,7 +376,7 @@ pub(super) fn undo(doc: &mut Document, at: NodeId) -> NodeId {
     let from = CAME.with_borrow(|it| it.is_left().then(|| it.from.join(" and ")));
     ui!(retain doc, at =>
         <div>if let Some(from) = from {
-            <div class="settings-line"><span>{format!("What came from {from} can be undone until you close Nova")}</span>
+            <div class="settings-line"><span>{format!("You can undo the import from {from} until you quit Nova")}</span>
                 <button id="undo-sign-ins" class="act" aria-label="Undo, Sign-ins from another browser" on:click={press(undoes)}>{nova_desk::words::UNDO}</button>
             </div>
         }</div>

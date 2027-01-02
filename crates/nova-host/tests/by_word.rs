@@ -235,7 +235,7 @@ async fn the_same_words_from_anybody_but_the_person_are_no_yes() {
         }
         let before = p.w.asks(one).len();
         let said = p.does_until_rest(one, &tells(&short(far.0))).await;
-        assert!(said.contains("has not answered yet"), "{what}: {said}");
+        assert!(said.contains("not answered yet"), "{what}: {said}");
         let asks = p.w.asks(one);
         assert_eq!(asks.len(), before + 1, "{what}");
         assert_eq!(asks[before].text, format!("May this session write to \"{NAME}\"?"));
@@ -408,7 +408,7 @@ async fn without_a_yes_no_agent_reads_the_name_in_the_question() {
     }
     let new = p.thread(shop, "Shelf").await;
     let read = p.does(new, &reads[0]).await;
-    assert!(read.contains("May this session write to that one?") && read.contains("answer: No"), "{read}");
+    assert!(read.contains("Allow this session to message that one?") && read.contains("answer: No"), "{read}");
     // With a yes it is no secret any more.
     let two = p.thread(shop, "Counter").await;
     let ask = p.is_asked(two, &tells(&short(far.0))).await;
@@ -462,7 +462,7 @@ async fn a_yes_that_comes_late_counts_also_over_a_kill() {
     let one = p.thread(shop, "Till").await;
     for _ in 0..2 {
         let said = p.does_until_rest(one, &tells(&short(far.0))).await;
-        assert!(said.contains("has not answered yet") && !said.contains(NAME), "{said}");
+        assert!(said.contains("not answered yet") && !said.contains(NAME), "{said}");
     }
     assert_eq!((p.w.asks(one).len(), p.heard(far)), (1, 0));
     let starts = p.w.starts.len();
@@ -489,7 +489,7 @@ async fn a_yes_that_comes_late_counts_also_over_a_kill() {
     assert!(!back.contains(NAME), "{back}");
     let heard = p.heard(far);
     let said = p.does_until_rest(one, &tells(&short(far.0))).await;
-    assert!(said.contains("has not answered yet") && p.heard(far) == heard, "{said}");
+    assert!(said.contains("not answered yet") && p.heard(far) == heard, "{said}");
     let again = p.w.asks(one)[1].id;
     let ends = p.w.ends(one).len();
     p.w.ok(Act::Answer { ask: again, answer: Answer::Picked(vec![0]) }).await;

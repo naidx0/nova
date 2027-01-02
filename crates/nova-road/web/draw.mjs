@@ -64,7 +64,7 @@ export function models(view, press) {
         choice(row.title, "", row.on, () => press("model", {n:row.n, name:row.name, last:!!row.last})))
     const efforts = node("div", "efforts")
     efforts.setAttribute("role", "group")
-    efforts.ariaLabel = "How hard it thinks"
+    efforts.ariaLabel = "Effort"
     efforts.append(...it.efforts.map((name, step) => {
         const item = button(name, () => press("effort", {step}))
         item.ariaPressed = String(step === it.effort)
@@ -74,7 +74,7 @@ export function models(view, press) {
     // It comes and goes with a tap. Its place is kept, so that the rows stay under the finger.
     const mine = button(it.for_new || "\u00a0", () => press("for_new"), "older")
     mine.style.visibility = it.for_new ? "" : "hidden"
-    sheet(it.asks || "Who answers", efforts, ...all, mine, node("small", "memory", room ? used.toLocaleString() + " of " + room.toLocaleString() + " tokens of its memory are used" : ""))
+    sheet(it.asks || "Model", efforts, ...all, mine, node("small", "memory", room ? used.toLocaleString() + " of " + room.toLocaleString() + " tokens of memory used" : ""))
     lowered(() => { picks = false; listed = undefined })
 }
 
@@ -88,7 +88,7 @@ function settled(it, thread, press) {
     el("away").replaceChildren(...it ? [it.back ? icon("check") : "", node("b", "", it.is), node("span", "clip", it.says),
         ...it.again ? [button(it.again, () => press("goes_on", {thread, helper:thread, without:false}))] : [],
         ...it.without ? [button(it.without, () => press("goes_on", {thread, helper:thread, without:true}))] : [],
-        ...it.back ? [button("Bring back", () => press("settle", {thread:it.back, settled:false}))] : []] : [])
+        ...it.back ? [button("Reopen", () => press("settle", {thread:it.back, settled:false}))] : []] : [])
 }
 
 // The one that would answer cannot, and no other one is taken in silence.
@@ -144,12 +144,12 @@ function header(view, screen, thread, own) {
     if (gone) el("notice").replaceChildren(asleep(gone, ""), WAITS + ".")
     else el("notice").textContent = view.saved
         ? "Saved messages. " + (view.trouble || "Waiting for your computer.")
-        : !view.owner && cut ? view.status || view.trouble || "Waiting to reconnect to this room."
+        : !view.owner && cut ? view.status || view.trouble || "Reconnecting to this session."
         : cut ? view.trouble ? view.trouble + " " + WAITS + "." : WAITS + "." : ""
     el("draft").placeholder = view.room === "read" && view.reach !== "Here" ? "" :
-        view.room === "read" ? "You can read here" :
-        view.room === "write" ? "Write to everybody here" :
-        own ? own : view.room === "ask" ? "Write to everybody, or @agent" : thread?.new ? "Do anything" : "Say something"
+        view.room === "read" ? "View only" :
+        view.room === "write" ? "Message everyone" :
+        own ? own : view.room === "ask" ? "Message everyone, or @agent" : thread?.new ? "What do you want to do?" : "Ask a follow-up"
     for (const id of ["list", "control", "rows"]) el(id).hidden = screen !== id
 }
 

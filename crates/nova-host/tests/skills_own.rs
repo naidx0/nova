@@ -88,7 +88,7 @@ async fn one_with_a_key_or_a_way_out_stays_and_says_why() {
     let left = own(&mut w, &["pays", "plain", "../pays", "nobody"]).await;
     assert_eq!(names(&left), ["pays"]);
     let [(name, why)] = &left.stays[..] else { panic!("{:?}", left.stays) };
-    assert!(name == "pays" && why.starts_with("A key is in it") && !why.contains("ghp_"), "{why}");
+    assert!(name == "pays" && why.starts_with("It contains a key") && !why.contains("ghp_"), "{why}");
     assert!(!data.path().join(".agents/skills/pays").exists());
     assert!(data.path().join(".agents/skills/plain/SKILL.md").is_file());
 }

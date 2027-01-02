@@ -424,7 +424,7 @@ fn two_thousand() -> (Screen, Vec<Thing>, NodeId) {
             Thing {
                 rev: 1,
                 mark,
-                group: Some("All of them".into()),
+                group: Some("All helpers".into()),
                 line: if n % 40 == 0 { ASKS.into() } else { format!("Step {n} of the receipt") },
                 ..Thing::new(ThingId::new(), space, pick, format!("Receipt {n}"), now - n * 5_000)
             }
@@ -720,7 +720,7 @@ fn two_thousand_sessions_that_are_away() {
             Thing {
                 rev: 1,
                 mark,
-                group: Some("All of them".into()),
+                group: Some("All helpers".into()),
                 line: format!("Step {n} of the receipt"),
                 ..Thing::new(ThingId::new(), space, pick, format!("Receipt {n}"), now - n * 5_000)
             }

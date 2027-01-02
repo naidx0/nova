@@ -505,15 +505,14 @@
 .job-done, .job-asks { flex: none; white-space: pre; }
 /* When all are done their signs come together before the name. Nothing here moves but by its place, and only where one saw the
    lines: `job-folds` and `job-opens` are of that moment. */
-.job-pile { flex: none; display: flex; width: calc(var(--of) * 14px + 4px); height: 18px; margin-right: 2px; }
-.job-pile > span { flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-right: -4px; border-radius: 9px; }
-.job-pile .who { width: 16px; height: 16px; }
+.job-who { flex: none; }
+.job-pile { width: calc(var(--of) * var(--apart)); height: 18px; }
 .job-folds > .job .job-pile > span { animation: job-gathers var(--slides) var(--lands); }
-.job-folds > .job .job-head > :not(.job-pile) { animation: job-makes-room var(--slides) var(--lands); }
-.job-opens > .job .job-head > :not(.job-pile) { animation: job-takes-room var(--slides) var(--lands); }
-@keyframes job-gathers { from { opacity: 0; transform: translateX(calc(var(--n) * -14px)); } }
-@keyframes job-makes-room { from { transform: translateX(calc(var(--of) * -14px - 13px)); } }
-@keyframes job-takes-room { from { transform: translateX(calc(var(--of) * 14px + 13px)); } }
+.job-folds > .job .job-head > :not(.job-who) { animation: job-makes-room var(--slides) var(--lands); }
+.job-opens > .job .job-head > :not(.job-who) { animation: job-takes-room var(--slides) var(--lands); }
+@keyframes job-gathers { from { opacity: 0; transform: translateX(calc(var(--n) * -1 * var(--apart))); } }
+@keyframes job-makes-room { from { transform: translateX(calc(var(--of) * -1 * var(--apart) - 7px)); } }
+@keyframes job-takes-room { from { transform: translateX(calc(var(--of) * var(--apart) + 7px)); } }
 :root.by-key :not(.job-itself) > .job :is(.job-pile > span, .job-head > *) { animation: none; }
 /* Nobody pressed a key for it. */
 .job-itself { --unrolls: var(--slides); }
@@ -802,6 +801,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .folders-high { top: 92px; left: calc(50% - min(238px, 50vw - 16px)); width: min(476px, 100vw - 32px); }
 .folders-high .folders { width: 100%; }
 .folders-all { max-height: min(272px, calc(50vh - 120px)); margin-top: 4px; }
+.at-press .folders-all { max-height: min(272px, 50vh - 120px, var(--room) - 120px); }
 .folder-row { display: flex; align-items: center; padding: 0; }
 .folder-one { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 10px; padding: 0 10px; text-align: left; }
 .folder-one > svg, .folder-now { flex: none; color: var(--words3); }
@@ -954,7 +954,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* The hour at which a plan opens stands at the end of its words, so with the way to another account beside it none is cut. */
 .past-limit { flex: none; display: flex; align-items: center; gap: 2px; }
 @container pane (max-width: 560px) { .talk-does > .past-limit { margin-right: -10px; } .talk-does:has(> .past-limit) + .with-grows { display: none; } }
-/* "Plan opens tomorrow at 10:28 PM" beside "Go on with another agent" needs all of it. */
+/* "Plan resets tomorrow at 10:28 PM" beside "Switch account" needs all of it. */
 @container pane (max-width: 500px) {
   .talk-does:has(> .past-limit) { gap: 0; }
   .talk-does:has(> .past-limit) .talk-runs > :first-child { display: none; }
@@ -1147,24 +1147,23 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 }
 /* How all of a swarm stand: a comb, in which each keeps its place. */
 .comb { position: relative; width: calc((var(--columns) + 0.5) * var(--wide)); height: calc(var(--wide) * 2.85); --wide: 16px; margin: 4px 10px 8px; }
-.comb-one { position: absolute; left: calc(var(--column) * var(--wide)); top: calc(var(--row) * var(--wide) * 0.87); width: var(--wide); height: calc(var(--wide) * 1.1); display: grid; place-items: center; border-radius: var(--r-chip); color: var(--who); }
-.comb-one .ico { width: var(--wide); height: var(--wide); }
-.comb-one.rests { opacity: 0.3; }
+.comb-one { position: absolute; left: calc(var(--column) * var(--wide)); top: calc(var(--row) * var(--wide) * 0.87); width: var(--wide); height: calc(var(--wide) * 1.1); display: grid; place-items: center; border-radius: var(--r-chip); color: var(--words); }
+.comb-one .who { width: calc(var(--wide) * .8); height: calc(var(--wide) * .8); }
 .comb-one:hover { opacity: 0.75; }
 @container pane (max-width: 640px) { .comb { --wide: 12px; } }
-/* Who helps, one over the other. Where the next one lies over it a sign is cut, so its rim is whatever lies behind. They stand
-   still: the one light is that of the words beside them. */
+/* Who helps. They stand still: the one light is that of the words beside them. */
 .helper-stack { display: flex; align-items: center; flex: none; }
-.stack-signs { position: relative; z-index: 0; flex: none; width: calc(var(--of) * 11px + 5px); height: 16px; }
+.stack-signs { position: relative; z-index: 0; width: calc(var(--of) * var(--apart)); height: 18px; }
 /* Each has its place by number, from the end at which the line is held, so that the others close up when one goes. */
-.stack-signs .waits-one { --at: calc(var(--n) * 11px); position: absolute; z-index: 1; top: 0; left: 0; width: 16px; height: 16px; transform: translateX(var(--at)); transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
-.over-sign .stack-signs .waits-one { --at: calc((var(--n) + 1 - var(--of)) * 11px); left: auto; right: 0; }
-.stack-signs .waits-one:has(+ .waits-one:not(.bye)) { clip-path: polygon(0 0, 100% 0, 100% 3%, 63% 24%, 63% 76%, 100% 97%, 100% 100%, 0 100%); }
-.stack-signs :is(.who .ico, .sign-shape) { width: 100%; height: 100%; }
+.stack-signs .waits-one { --at: calc(var(--n) * var(--apart)); position: absolute; top: 2px; left: 0; margin: 0; transform: translateX(var(--at)); transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
+.over-sign .stack-signs .waits-one { --at: calc((var(--n) + 1 - var(--of)) * var(--apart)); left: auto; right: 0; }
 @starting-style { .stack-signs .waits-one, .stack-by { opacity: 0; } }
+/* Over the open glass their edge is as bright as that, and on a lit button as that one. */
+.over-view.open + .talk-now { --ground: color-mix(in srgb, var(--page) 95%, #fff); }
+.over-sign:is(.on, :hover) { --ground: color-mix(in srgb, var(--page) 91%, #fff); }
 /* Who goes is drawn last, and goes under the others. */
-.stack-signs .waits-one.bye { z-index: 0; opacity: 0; }
-.stack-more { margin-left: 5px; }
+.stack-signs .waits-one.bye { z-index: 0 !important; opacity: 0; }
+.stack-more { margin-left: 7px; }
 .stack-by { max-width: 160px; margin-left: 8px; color: var(--words3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity var(--changes) var(--lands); }
 .stack-by.bye { opacity: 0; }
 .talk-does.calls-you .talk-says { color: var(--ask-words); }
@@ -1779,7 +1778,7 @@ a.named:hover { background: var(--pressed); }
 .canvas-tools .icon { width: 30px; font: var(--title); }
 .canvas-tools .ico { pointer-events: none; width: 14px; height: 14px; }
 .canvas-fit { width: 60px; }
-.canvas-pen[aria-pressed="true"] { background: var(--chosen); color: var(--helper-4); }
+.canvas-pen[aria-pressed="true"] { background: var(--chosen); color: var(--pen); }
 .canvas-undo:disabled { opacity: 0.35; }
 .canvas-tools .canvas-copy { margin-right: 10px; }
 .seen-large:has(.canvas-pen[aria-pressed="true"]) { cursor: crosshair; }

@@ -112,7 +112,7 @@ fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
         let all = names(s);
         if many == 3 {
             assert_eq!(all, ["Tea page", "Shop", "Garden"]);
-            assert_eq!(s.each(".now-on .goes-second")[1..], ["Tea page", "Outside of Nova"]);
+            assert_eq!(s.each(".now-on .goes-second")[1..], ["Tea page", "Outside Nova"]);
             assert_eq!(s.each(".now-on .goes-when")[1..], ["5173", "4321"]);
             assert_eq!((s.all(".now-on-column").len(), s.all(".now-on h3").len()), (1, 0));
             // Nova started the one and not the other.
@@ -131,7 +131,7 @@ fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
             assert_eq!((all.len(), s.says(".now-on-more")), (10, "3 more".to_owned()));
             s.press(".now-on-more");
             s.run(500.0);
-            assert_eq!((names(s).len(), s.says(".now-on-more")), (13, "Fewer".to_owned()));
+            assert_eq!((names(s).len(), s.says(".now-on-more")), (13, "Show less".to_owned()));
             s.press(".now-on-more");
             s.run(500.0);
             assert_eq!(names(s).len(), 10);
@@ -377,7 +377,7 @@ fn the_button_for_more_is_as_wide_as_its_words() {
         if many < 13 {
             return;
         }
-        for says in ["3 more", "Fewer"] {
+        for says in ["3 more", "Show less"] {
             let (more, all) = (s.one(".now-on-more"), s.one(".now-on"));
             assert_eq!(s.says(".now-on-more"), says);
             let (more, all) = (s.rect(more), s.rect(all));
@@ -527,7 +527,7 @@ fn a_server_is_stopped_and_its_session_is_reached_from_its_row() {
     let model = job(1, tea, "vllm serve small", Some((8000, "Model server")));
     hears(&mut s, vec![model.clone()], vec![runs("garden", Some((4321, "Garden")), None)]);
     let says = |s: &Screen, name| does(s, name).into_iter().map(|it| it.1).collect::<Vec<_>>();
-    assert_eq!(says(&s, "Model server"), ["Go there, Tea page", "Stop Model server"]);
+    assert_eq!(says(&s, "Model server"), ["Open session, Tea page", "Stop Model server"]);
     assert_eq!(says(&s, "Garden"), [""; 0], "it was started outside of Nova");
     let row = s.all(".now-on .goes")[1];
     s.window.ui.focus(row);
@@ -547,9 +547,9 @@ fn a_server_is_stopped_and_its_session_is_reached_from_its_row() {
     s.run(100.0);
     s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(state(JobState::Stopped))));
     s.run(300.0);
-    assert_eq!(says(&s, "Model server"), ["Start again Model server"]);
+    assert_eq!(says(&s, "Model server"), ["Restart Model server"]);
     let again = does(&s, "Model server")[0].0;
-    assert_eq!(s.window.ui.text_content(again), "Start again");
+    assert_eq!(s.window.ui.text_content(again), "Restart");
     s.over_nothing();
     crate::nova::WALL.set(Some(began + 9_000));
     s.run(300.0);

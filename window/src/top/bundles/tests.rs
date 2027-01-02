@@ -60,7 +60,7 @@ fn pages_go_into_a_group_with_a_name_that_folds_them_with_a_press() {
     let hotel = format!("#tab-{}", tab(&s, "Hotel"));
     let node = s.one(&hotel);
     s.press_with(node, PointerButton::Secondary);
-    s.choose("Put in a group");
+    s.choose("Add to group");
     s.choose("New group");
     s.run(64.0);
     // Its name is asked for right there.
@@ -70,7 +70,7 @@ fn pages_go_into_a_group_with_a_name_that_folds_them_with_a_press() {
     assert_eq!(row(&mut s)[1..], ["[Lisbon]", "Hotel", "Flight", "Mail"]);
     let node = s.one(&format!("#tab-{}", tab(&s, "Flight")));
     s.press_with(node, PointerButton::Secondary);
-    s.choose("Put in a group");
+    s.choose("Add to group");
     s.choose("Lisbon");
     s.run(400.0);
     assert_eq!(row(&mut s)[1..], ["[Lisbon]", "Hotel", "Flight", "Mail"]);
@@ -179,10 +179,10 @@ fn a_group_that_is_closed_waits_on_a_new_page_also_after_a_new_start() {
     group(&mut s, "Lisbon", 3, &["Hotel", "Flight"]);
     let head = s.one(".bundle");
     s.press_with(head, PointerButton::Secondary);
-    s.choose("Close its tabs, keep the group");
+    s.choose("Close tabs, keep group");
     s.run(400.0);
     assert_eq!(row(&mut s)[1..], ["Mail"]);
-    assert!(s.text().contains("Lisbon is kept under Saved groups"), "it says where it is now");
+    assert!(s.text().contains("Lisbon is in Saved groups"), "it says where it is now");
     let mut s = s.again();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("the page", |s| s.window.nova.desk.tabs().iter().any(|it| it.look.name == "Mail"));
@@ -226,11 +226,11 @@ fn a_group_gets_another_colour_or_goes_and_leaves_its_pages() {
         s.press_with(head, PointerButton::Secondary);
         s.choose(line);
     };
-    asks(&mut s, "Another colour");
+    asks(&mut s, "Change color");
     s.choose("Moss");
     s.run(200.0);
     assert_eq!(s.window.nova.desk.bundles(), [Bundle { name: "Lisbon".into(), colour: 6 }]);
-    asks(&mut s, "Remove the group, keep its tabs");
+    asks(&mut s, "Ungroup tabs");
     s.run(400.0);
     assert_eq!(row(&mut s)[1..], ["Hotel", "Flight"]);
 }
@@ -240,14 +240,14 @@ fn a_group_gets_another_colour_or_goes_and_leaves_its_pages() {
 fn where_there_is_little_room_a_group_is_its_first_letter_and_the_tab_in_front_has_its_name() {
     let mut s = pages(&["Hotel", "Invoices", "News"]);
     group(&mut s, "Lisbon", 3, &["Hotel"]);
-    group(&mut s, "Money", 6, &["Invoices"]);
+    group(&mut s, "Balance", 6, &["Invoices"]);
     s.window.ui.set_viewport(480.0, 700.0, 1.0);
     s.run(400.0);
-    assert_eq!(s.each(".bundle"), ["L", "M"]);
+    assert_eq!(s.each(".bundle"), ["L", "B"]);
     assert_eq!(s.says(".tab.on .fades"), "News");
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(400.0);
-    assert_eq!(s.each(".bundle"), ["Lisbon", "Money"]);
+    assert_eq!(s.each(".bundle"), ["Lisbon", "Balance"]);
 }
 
 /// Somebody without a mouse goes along the tabs and the names of the groups with the arrows.
@@ -273,7 +273,7 @@ fn pictures_of_groups_of_tabs() {
         let mut s = pages(&["Hotel Avenida", "Flights to Lisbon", "Alfama walks", "Mail", "Invoices", "Bank", "News"]);
         s.window.nova.act(|d| _ = d.set("frame", frame));
         group(&mut s, "Lisbon", 3, &["Hotel Avenida", "Flights to Lisbon", "Alfama walks"]);
-        let money = group(&mut s, "Money", 6, &["Invoices", "Bank"]);
+        let money = group(&mut s, "Balance", 6, &["Invoices", "Bank"]);
         let sizes = [(1440.0, 900.0), (900.0, 700.0), (480.0, 700.0)];
         s.shots(&format!("groups-{frame}"), &sizes, 500.0);
         s.window.nova.act(|d| d.fold_bundle(&money));
@@ -284,7 +284,7 @@ fn pictures_of_groups_of_tabs() {
         s.press_with(head, PointerButton::Secondary);
         s.run(400.0);
         s.shot(&format!("groups-menu-{frame}"));
-        s.choose("Another colour");
+        s.choose("Change color");
         s.run(400.0);
         s.shot(&format!("groups-colours-{frame}"));
         s.choose("Violet");

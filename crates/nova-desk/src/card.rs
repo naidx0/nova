@@ -152,10 +152,10 @@ impl Card {
     /// In place of the answers, the first time that something would go to its service.
     pub(crate) fn asks_first(&mut self, it: &Decision, choice: Option<u32>) {
         let service = crate::inbox::service(it);
-        self.came = format!("Let Nova do what you press in {service} while agents can still only read?");
+        self.came = format!("Let Nova make the changes you click in {service}? Agents can still only read.");
         let does = choice.and_then(|n| Some(there(&it.choices.get(n as usize)?.label)?.0.to_owned()));
-        let yes = does.unwrap_or_else(|| sends(it).replacen("Answer", "answer", 1).replacen("Say", "say", 1));
-        self.answers = vec![Button::main(format!("Yes, and {yes}"), Press::Allow(it.id, choice))];
+        let yes = does.unwrap_or_else(|| sends(it).replacen("Reply", "reply", 1).replacen("Comment", "comment", 1));
+        self.answers = vec![Button::main(format!("Allow and {yes}"), Press::Allow(it.id, choice))];
         self.answers.push(Button::new("Not now", if choice.is_some() { Press::Shut } else { Press::Write(it.id) }));
         self.quiets.clear();
         self.allows = true;
@@ -163,7 +163,7 @@ impl Card {
 
     /// In place of the answers: its name does not say in which project an agent has to look.
     pub(crate) fn asks_where(&mut self, id: DecisionId, all: Vec<(WorkspaceId, String)>) {
-        self.came = "In which project is that? Nova asks once and remembers it.".into();
+        self.came = "Which project is this for? Nova asks once and remembers it.".into();
         self.answers = all.into_iter().map(|(to, name)| Button::new(name, Press::LookIn(id, to))).collect();
         self.quiets = self.answers.split_off(self.answers.len().min(1));
         self.answers.push(Button::new("Not now", Press::Shut));
@@ -183,10 +183,10 @@ impl Card {
 /// What an agent said of it, a line each.
 fn checked_says(it: &Checked) -> Vec<(Option<bool>, String)> {
     match it {
-        Checked::Reads => vec![(None, "An agent reads it".into())],
+        Checked::Reads => vec![(None, "An agent is reviewing it".into())],
         Checked::Not(why) => vec![(None, why.clone())],
         Checked::Read { good, bad, merge } => {
-            let would = if *merge { "The agent would merge it" } else { "The agent would not merge it yet" };
+            let would = if *merge { "The agent recommends merging" } else { "The agent recommends not merging yet" };
             let lines =
                 bad.iter().map(|it| (Some(false), it.clone())).chain(good.iter().map(|it| (Some(true), it.clone())));
             std::iter::once((None, would.into())).chain(lines).collect()
@@ -232,7 +232,9 @@ pub fn letter(it: &Decision, own: Option<&str>) -> Letter {
 
 fn would<'a>(it: Option<&Would>, mut labels: impl Iterator<Item = &'a String>) -> String {
     let label = it.and_then(|it| Some((labels.nth(it.choice as usize)?, &it.why)));
-    label.map(|(label, why)| format!("Nova would take \u{201c}{label}\u{201d}: {why}.")).unwrap_or_default()
+    label
+        .map(|(label, why)| format!("Nova suggests \u{201c}{}\u{201d}: {why}.", words::of_choice(label)))
+        .unwrap_or_default()
 }
 
 /// A pull request in few words: what it wants, the head it stands under among many, and its name.
@@ -336,15 +338,15 @@ impl Desk {
             Need::Waits(id) => {
                 let held = self.thing(id)?.waiting.held.as_ref()?;
                 card.shows = Shows::Words(held.draft.text.clone().into());
-                card.reason = "It waits, and so does what you said after it.".into();
+                card.reason = "This message and the ones after it are on hold.".into();
                 card.answers = vec![
-                    Button::main("Send with my change", Press::Changed(id, true)),
-                    Button::new("Send as it was", Press::Changed(id, false)),
+                    Button::main("Send edited", Press::Changed(id, true)),
+                    Button::new("Send original", Press::Changed(id, false)),
                 ];
                 card.opens = Some(Button::new("Open", Press::Open(id)));
             }
             Need::Typed(id) => {
-                card.title = "You typed this for a session that is gone".into();
+                card.title = "You wrote this for a session that no longer exists".into();
                 card.shows = Shows::Words(self.paper(id).text.into());
                 card.answers = vec![
                     Button::main("Open draft", Press::Rescue(id)),
@@ -386,7 +388,7 @@ impl Desk {
         let questions = self.questions(id);
         let Some(q) = questions.first() else {
             if let Some((at, _)) = self.yes_at(id) {
-                card.reason = format!("Waits for a yes at {at}.");
+                card.reason = format!("Waiting for your approval on {at}.");
                 card.quiets.push(self.reminds(Need::Asks(id)));
             }
             return Some(());
@@ -437,7 +439,7 @@ impl Desk {
     fn calls_way(&self, it: &Decision, label: &str) -> String {
         match it.until.filter(|_| label == words::GO_ON_THEN) {
             Some(until) => words::goes_on_when(until, self.now, self.ahead),
-            None => label.into(),
+            None => words::of_choice(label).into(),
         }
     }
 
@@ -494,7 +496,7 @@ impl Desk {
         card.lines = it.lines;
         if it.would.is_none() {
             let speaks = it.choices.iter().filter(|way| !way.speaks.is_empty());
-            card.speaks = speaks.map(|way| format!("{}: {}", way.label, way.speaks)).collect();
+            card.speaks = speaks.map(|way| format!("{}: {}", words::of_choice(&way.label), way.speaks)).collect();
         }
         card.came.clone_from(&it.came);
         card.busy = it.busy;
@@ -532,7 +534,7 @@ impl Desk {
                 }
                 None | Some(Checked::Not(_)) => card.answers.push(check(words::CHECK)),
                 Some(Checked::Reads) => {}
-                Some(Checked::Read { .. }) => dots.push(check("Check it once more")),
+                Some(Checked::Read { .. }) => dots.push(check("Check again")),
             }
             // It is read before it is approved, or run again.
             let reads = card.answers.last().is_some_and(|it| matches!(it.does, Press::Check(_) | Press::Give(_)));
@@ -577,18 +579,18 @@ impl Desk {
             _ => words::and(names),
         };
         let made = all.iter().map(|it| it.made).max()?;
-        let title = format!("{n} need nothing");
+        let title = format!("{n} need no action");
         Some(Card {
-            from: "Mail".into(),
-            who: "Mail".into(),
+            from: "Email".into(),
+            who: "Email".into(),
             what: title.clone(),
             title,
             about,
             made: Some(made),
             shows: Shows::Many(all.iter().map(|it| it.id).collect()),
             answers: vec![
-                Button::main(format!("Done with all {n}"), Press::All(id)),
-                Button::new("One by one", Press::Apart(id)),
+                Button::main(format!("Mark all {n} as done"), Press::All(id)),
+                Button::new("Review one by one", Press::Apart(id)),
             ],
             ..Card::default()
         })
@@ -604,7 +606,7 @@ impl Desk {
             who: was.who,
             what: was.what,
             about,
-            answers: vec![Button::main("Bring it back", Press::Back(need))],
+            answers: vec![Button::main("Restore", Press::Back(need))],
             ..Card::default()
         };
         if let Need::Asks(thing) = need {
@@ -619,20 +621,20 @@ impl Desk {
         let running = self.busy_now();
         let mut all = match running.len() {
             0 => vec![],
-            1 => vec![Goes::plain("1 agent goes on without you.")],
-            n => vec![Goes::plain(format!("{n} agents go on without you."))],
+            1 => vec![Goes::plain("1 agent continues without you.")],
+            n => vec![Goes::plain(format!("{n} agents continue without you."))],
         };
         // One that may be stuck does not go on.
         let still = running.iter().filter_map(|id| Some((self.still(*id)?, *id))).max();
         if let Some((ms, it)) = still.and_then(|(ms, id)| Some((ms, self.entry(id)?))) {
-            let before = format!("{} has said nothing for ", it.name);
+            let before = format!("No message from {} for ", it.name);
             all.push(Goes { before, time: Some(self.now() - ms), behind: ".".into() });
         }
         let now = self.now();
         let next = self.routines().into_iter().filter_map(|it| Some((it.next.filter(|at| *at > now)?, it)));
         if let Some((at, it)) = next.min_by_key(|(at, _)| *at) {
             let what = it.called();
-            all.push(Goes { before: "Next by itself, in ".into(), time: Some(at), behind: format!(": {what}.") });
+            all.push(Goes { before: "Starts automatically in ".into(), time: Some(at), behind: format!(": {what}.") });
         }
         // One whose line is being made may be here in a moment.
         let gone = self.own_computers().into_iter().map(|it| it.1).filter(|it| it.reach == crate::Reach::Away);
@@ -665,14 +667,14 @@ impl Goes {
 
 /// To what somebody said. Nothing: it was not said to the person.
 fn answers(it: &Decision) -> Option<String> {
-    let name = if it.from == crate::inbox::service(it) { String::new() } else { format!(" {}", it.from) };
-    it.same.starts_with("said ").then(|| format!("Answer{name}"))
+    let name = if it.from == crate::inbox::service(it) { String::new() } else { format!(" to {}", it.from) };
+    it.same.starts_with("said ").then(|| format!("Reply{name}"))
 }
 
 /// The button with which the person's words leave. It says who gets them.
 pub fn sends(it: &Decision) -> String {
     let Some((_, on)) = &it.there else { return "Send".into() };
-    let who = answers(it).unwrap_or("Say it".into());
+    let who = answers(it).unwrap_or("Comment".into());
     let whole = format!("{who} on {on}");
     if on.is_empty() || whole.chars().count() > SHORT { who } else { whole }
 }
@@ -681,10 +683,10 @@ pub fn sends(it: &Decision) -> String {
 fn there(label: &str) -> Option<(&'static str, &'static str)> {
     Some(match label {
         START => ("start it", "is in progress"),
-        DONE_THERE => ("set it to done", "is done"),
-        SOLVED => ("mark it as solved", "is solved"),
-        QUIET => ("keep it quiet until it grows", "is quiet until it grows"),
-        SETTLED => ("settle it", ""),
+        DONE_THERE => ("mark it as done", "is done"),
+        SOLVED => ("mark it as resolved", "is resolved"),
+        QUIET => ("mute it until it grows", "is muted until it grows"),
+        SETTLED => ("resolve it", ""),
         _ => return None,
     })
 }
@@ -693,8 +695,11 @@ fn there(label: &str) -> Option<(&'static str, &'static str)> {
 fn says_chosen(it: &Decision, label: &str) -> String {
     match (there(label), &it.there) {
         (Some((_, is)), Some((_, name))) if !is.is_empty() => format!("{name} {is}"),
-        _ if [words::LEAVE_IT, words::OFF_THE_LIST].contains(&label) => words::TAKEN_OFF.into(),
-        _ => label.into(),
+        _ if label == SETTLED => "Resolved".into(),
+        _ if [words::LEAVE_IT, words::of_choice(words::LEAVE_IT), words::OFF_THE_LIST].contains(&label) => {
+            words::TAKEN_OFF.into()
+        }
+        _ => words::of_choice(label).into(),
     }
 }
 
@@ -708,7 +713,7 @@ fn came(card: &mut Card, it: &Decision, own: Option<&str>) {
     (card.about, card.reason) = (it.why.clone(), it.why.clone());
     (card.came, card.busy) = (it.came.clone(), it.busy);
     let (id, state) = (it.id, letter(it, own));
-    let answer = (state == Letter::Ready).then(|| ("Your answer", own.unwrap_or(&it.draft).to_owned()));
+    let answer = (state == Letter::Ready).then(|| ("Your reply", own.unwrap_or(&it.draft).to_owned()));
     let long = it.whole.contains('\n') || it.whole.chars().count() > HEAD;
     if long {
         card.title = it.why.strip_prefix("On ").unwrap_or(&it.why).into();
@@ -724,20 +729,21 @@ fn came(card: &mut Card, it: &Decision, own: Option<&str>) {
     card.opens = it.url.is_some().then(|| Button::new("Open", Press::Look(id)));
     let write = |words: String| Button::new(words, Press::Write(id));
     let mine = match (state, answers(it)) {
-        (Letter::Ready, _) => vec![Button::new(sends(it), Press::Send(id)), write("Change".into())],
+        (Letter::Ready, _) => vec![Button::new(sends(it), Press::Send(id)), write("Edit".into())],
         (Letter::Blank, Some(answer)) => vec![write(if it.choices.len() > 1 { sends(it) } else { answer })],
         _ => vec![],
     };
     let say =
         (state == Letter::Blank && mine.is_empty()).then(|| write(format!("Comment on {}", crate::inbox::service(it))));
     // What one can press there. The first of all is that it is seen.
-    let acts = (0..).zip(&it.choices).skip(1).map(|(n, way)| Button::new(&way.label, Press::Decide(id, n)));
+    let acts =
+        (0..).zip(&it.choices).skip(1).map(|(n, way)| Button::new(words::of_choice(&way.label), Press::Decide(id, n)));
     let large = if mine.is_empty() { 2 } else { mine.len() };
     let mut all: Vec<_> = mine.into_iter().chain(acts).collect();
     if all.is_empty() {
         all.push(done("Done"));
     }
-    if all.iter().all(|it| it.words != LOOKS) {
+    if all.iter().all(|it| it.words != words::of_choice(LOOKS)) {
         all.push(give);
     }
     if all.iter().all(|it| it.words != "Done") {
@@ -751,10 +757,10 @@ fn came(card: &mut Card, it: &Decision, own: Option<&str>) {
 /// A letter to read, with the answer to it.
 fn mail(card: &mut Card, it: &Decision, own: Option<&str>) {
     let id = it.id;
-    (card.from, card.who, card.place) = (format!("{}, Mail", it.from), it.from.clone(), "Mail".into());
+    (card.from, card.who, card.place) = (format!("{}, Email", it.from), it.from.clone(), "Email".into());
     (card.came, card.busy) = (it.came.clone(), it.busy);
     let state = letter(it, own);
-    let by = if own.is_some() { "Your answer" } else { "The answer Nova wrote" };
+    let by = if own.is_some() { "Your reply" } else { "Draft by Nova" };
     let answer = matches!(state, Letter::Ready | Letter::Gap).then(|| (by, own.unwrap_or(&it.draft).to_owned()));
     let whole = if it.whole.is_empty() { &it.why } else { &it.whole };
     card.shows = Shows::Letter { whole: whole.clone(), answer };
@@ -763,8 +769,8 @@ fn mail(card: &mut Card, it: &Decision, own: Option<&str>) {
     }
     let (write, done) = (Press::Write(id), Press::Decide(id, 0));
     card.answers = match state {
-        Letter::Ready => vec![Button::main("Send", Press::Send(id)), Button::new("Change", write)],
-        Letter::Gap => vec![Button::main("Fill in the rest", write)],
+        Letter::Ready => vec![Button::main("Send", Press::Send(id)), Button::new("Edit", write)],
+        Letter::Gap => vec![Button::main("Complete draft", write)],
         Letter::Blank => vec![Button::main("Reply", write)],
         Letter::Final => vec![Button::main("Done", done.clone())],
     };

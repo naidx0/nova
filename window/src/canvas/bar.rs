@@ -24,10 +24,10 @@ use crate::press::{Press, hand, item, press};
 use crate::start::Icon;
 
 const TOOLS: [(&str, Icon, Command); 6] = [
-    ("Choose", Icon::Pointer, Command::Tool(Tool::Select)),
-    ("Box", Icon::Box, Command::Tool(Tool::Geo(Form::Rect))),
+    ("Select", Icon::Pointer, Command::Tool(Tool::Select)),
+    ("Rectangle", Icon::Box, Command::Tool(Tool::Geo(Form::Rect))),
     ("Arrow", Icon::DrawArrow, Command::Tool(Tool::Arrow)),
-    ("Words", Icon::Words, Command::Tool(Tool::Text)),
+    ("Text", Icon::Words, Command::Tool(Tool::Text)),
     ("Pen", Icon::Free, Command::Tool(Tool::Draw)),
     ("Frame", Icon::DrawFrame, Command::Tool(Tool::Geo(Form::Rect))),
 ];
@@ -43,7 +43,7 @@ const MORE: [(&str, Icon, Command); 9] = [
     ("Line", Icon::DrawLine, Command::Tool(Tool::Line)),
     ("Marker", Icon::DrawMarker, Command::Tool(Tool::Highlight)),
     ("Eraser", Icon::DrawEraser, Command::Tool(Tool::Eraser)),
-    ("Picture", Icon::Image, Command::InsertImage),
+    ("Image", Icon::Image, Command::InsertImage),
 ];
 /// People plan with notes, so that one stands there first.
 const NOTE: usize = 4;
@@ -80,11 +80,11 @@ const SLIM: f64 = 500.0;
 const TIGHT: f64 = 410.0;
 /// What one looks for first with a drawing in sight.
 const SIGHTS: [(&str, Command); 5] = [
-    ("All of it", Command::ZoomToFit),
-    ("What is chosen", Command::ZoomToSelection),
+    ("Fit to screen", Command::ZoomToFit),
+    ("Zoom to selection", Command::ZoomToSelection),
     ("100%", Command::ZoomReset),
-    ("Larger", Command::ZoomIn),
-    ("Smaller", Command::ZoomOut),
+    ("Zoom in", Command::ZoomIn),
+    ("Zoom out", Command::ZoomOut),
 ];
 /// The bar and the air under it.
 pub const FOOT: f64 = 68.0;
@@ -226,61 +226,60 @@ impl Bar {
         let (name, icon, command) = MORE[seen.last];
         let last_on = command == Command::Tool(tool);
         let says = seen.says.clone();
-        let asks =
-            if seen.chosen > 0 { "Ask an agent about what is chosen" } else { "Ask an agent about this drawing" };
+        let asks = if seen.chosen > 0 { "Ask an agent about the selection" } else { "Ask an agent about this drawing" };
         ui!(retain doc, self.at =>
             <div class="canvas-around" class:canvas-begun={self.begun}>
                 if let Some(top) = seen.empty {
-                    <p class="canvas-hint" style={format!("top: {}px", top as f32 / larger)}>"Draw, or "<button class="canvas-asks" on:click={Press::clone(&asks_for(thing))}>"say what to draw"</button></p>
+                    <p class="canvas-hint" style={format!("top: {}px", top as f32 / larger)}>"Draw, or "<button class="canvas-asks" on:click={Press::clone(&asks_for(thing))}>"describe what to draw"</button></p>
                 }
                 if let Some([x, y]) = seen.hand {
                     <div class="canvas-agent" style={format!("transform: translate({}px, {}px)", x as f32 / larger, y as f32 / larger)} aria-hidden="true"><i:hand/><span>"Nova"</span></div>
                 }
                 if let Some(it) = &seen.beside {
-                    <div class="glass canvas-beside" class:canvas-low={it.at.is_none()} role="toolbar" aria-label="How it looks" exit={ExitTransition::class("bye")}
+                    <div class="glass canvas-beside" class:canvas-low={it.at.is_none()} role="toolbar" aria-label="Style" exit={ExitTransition::class("bye")}
                         style={it.at.map(|[x, y]| format!("left: {}px; top: {}px", x as f32 / larger, y as f32 / larger)).unwrap_or_default()}
                         on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
                         {|doc: &mut Document, at| beside(doc, at, thing, &it.is, it.at.is_some())}
                     </div>
                 }
                 if seen.lost {
-                    <button class="glass clear act canvas-back" class:canvas-under={!seen.low} on:click={Press::clone(&on(thing, |doc, view| _ = sight::shows_all(doc, view)))}>"Back to the drawing"</button>
+                    <button class="glass clear act canvas-back" class:canvas-under={!seen.low} on:click={Press::clone(&on(thing, |doc, view| _ = sight::shows_all(doc, view)))}>"Back to drawing"</button>
                 }
                 if let Some([back, again]) = seen.steps {
-                    <div class="glass canvas-steps" class:canvas-high={!seen.low} role="toolbar" aria-label="Steps" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
+                    <div class="glass canvas-steps" class:canvas-high={!seen.low} role="toolbar" aria-label="History" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
                         <button class="icon canvas-tool" disabled={!back} aria-label="Undo" title={title("Undo", Command::Undo)} on:click={Press::clone(&on(thing, |doc, view| _ = view.run(doc, Command::Undo)))}><i:undo/></button>
                         <button class="icon canvas-tool" disabled={!again} aria-label="Redo" title={title("Redo", Command::Redo)} on:click={Press::clone(&on(thing, |doc, view| _ = view.run(doc, Command::Redo)))}><i:redo/></button>
                     </div>
                 }
                 if let Some((zoom, low)) = seen.zoom {
-                    <div class="glass canvas-sight" class:canvas-high={!low} role="toolbar" aria-label="How one sees it" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
+                    <div class="glass canvas-sight" class:canvas-high={!low} role="toolbar" aria-label="View" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
                         if seen.frames {
                             <button id={format!("canvas-frames-{thing}")} class="act bare canvas-word" aria-haspopup="menu" title="Go to a frame" on:click={Press::clone(&on(thing, move |doc, view| goes_to(doc, view, thing)))}>"Frames"</button>
                         }
-                        <button id={format!("canvas-zoom-{thing}")} class="act bare canvas-word canvas-zoom" aria-haspopup="menu" title="How large one sees it" on:click={Press::clone(&on(thing, move |doc, view| sights(doc, view, thing)))}>{format!("{zoom}%")}</button>
-                        <button id={format!("canvas-out-{thing}")} class="act bare canvas-word" aria-haspopup="menu" title="As a picture or a file" on:click={Press::clone(&press(move |n| n.menu(Under::Node(format!("canvas-out-{thing}")), "Export", out::ways(thing).collect())))}>"Export"</button>
+                        <button id={format!("canvas-zoom-{thing}")} class="act bare canvas-word canvas-zoom" aria-haspopup="menu" title="Zoom" on:click={Press::clone(&on(thing, move |doc, view| sights(doc, view, thing)))}>{format!("{zoom}%")}</button>
+                        <button id={format!("canvas-out-{thing}")} class="act bare canvas-word" aria-haspopup="menu" title="Export" on:click={Press::clone(&press(move |n| n.menu(Under::Node(format!("canvas-out-{thing}")), "Export", out::ways(thing).collect())))}>"Export"</button>
                     </div>
                 }
                 if let Some([x, y]) = seen.decides {
-                    <div class="glass canvas-decides" role="group" aria-label="A change that is proposed" style={format!("left: {}px; top: {}px", x as f32 / larger, y as f32 / larger)}
+                    <div class="glass canvas-decides" role="group" aria-label="Suggested change" style={format!("left: {}px; top: {}px", x as f32 / larger, y as f32 / larger)}
                         on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
-                        <span>"Take this change?"</span>
-                        <button class="act bare" on:click={Press::clone(&press(move |n| sketch::leaves(n, thing)))}>"Leave"</button>
-                        <button class="act main" on:click={Press::clone(&press(move |n| sketch::takes(n, thing)))}>"Take"</button>
+                        <span>"Apply this change?"</span>
+                        <button class="act bare" on:click={Press::clone(&press(move |n| sketch::leaves(n, thing)))}>"Discard"</button>
+                        <button class="act main" on:click={Press::clone(&press(move |n| sketch::takes(n, thing)))}>"Apply"</button>
                     </div>
                 }
                 if seen.keys {
-                    <div class="glass canvas-keys" role="dialog" aria-label="All keys" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>{|doc: &mut Document, at| list::draw(doc, at, thing)}</div>
+                    <div class="glass canvas-keys" class:canvas-under={seen.zoom.is_some_and(|it| !it.1)} role="dialog" aria-label="Keyboard shortcuts" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>{|doc: &mut Document, at| list::draw(doc, at, thing)}</div>
                 }
                 if here && seen.decides.is_none() {
-                    <div class="glass canvas-bar" role="toolbar" aria-label="What one draws with" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
+                    <div class="glass canvas-bar" role="toolbar" aria-label="Drawing tools" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
                         for (at, (name, icon, command)) in TOOLS.into_iter().enumerate(), key = at {
                             <button class="icon canvas-tool" class:on={is_on(at, tool, framed)} aria-pressed={is_on(at, tool, framed).to_string()} aria-label={name} title={title(name, command)}
                                 on:click={Press::clone(&on(thing, move |doc, view| takes(doc, view, at == FRAME, command)))}><i:{icon}/></button>
                         }
                         <button class="icon canvas-tool canvas-last" class:on={last_on} aria-pressed={last_on.to_string()} aria-label={name} title={title(name, command)}
                             on:click={Press::clone(&on(thing, move |doc, view| takes(doc, view, false, command)))}><i:{icon}/></button>
-                        <button id={format!("canvas-more-{thing}")} class="icon canvas-tool canvas-more" aria-haspopup="menu" aria-label="More to draw with" title="More to draw with"
+                        <button id={format!("canvas-more-{thing}")} class="icon canvas-tool canvas-more" aria-haspopup="menu" aria-label="More tools" title="More tools"
                             on:click={Press::clone(&on(thing, move |doc, _| others(doc, thing)))}><i:{Icon::ChevronDown12}/></button>
                         <button class="act bare canvas-ask" aria-label={asks} title={asks} on:click={Press::clone(&asks_for(thing))}><i:message-square/>if let Some(says) = &says { <span>{says}</span> }</button>
                     </div>
@@ -499,7 +498,7 @@ fn others(doc: &mut Document, thing: ThingId) {
         sets::looks(n, thing, move |n, sets| {
             let all = (0..MARKER).map(line).chain([MenuItem::separator()]).chain((MARKER..MORE.len()).map(line));
             let all = all.chain([MenuItem::separator()]).chain(sets).collect();
-            n.menu(Under::Node(format!("canvas-more-{thing}")), "More to draw with", all);
+            n.menu(Under::Node(format!("canvas-more-{thing}")), "More tools", all);
         });
     });
 }
@@ -514,7 +513,7 @@ fn sights(doc: &mut Document, view: &CanvasView, thing: ThingId) {
     };
     let all = SIGHTS.into_iter().filter(|it| chosen || it.1 != Command::ZoomToSelection).map(line);
     let by_hand = view.editor().doc().meta().look == Look::Sketch;
-    let (name, to) = if by_hand { ("Plain letters", Look::Clean) } else { ("Handwriting", Look::Sketch) };
+    let (name, to) = if by_hand { ("Normal font", Look::Clean) } else { ("Handwritten font", Look::Sketch) };
     let writes = on(thing, move |doc, view| {
         // A change may have been proposed since this was opened.
         if may(doc, view) {
@@ -525,7 +524,7 @@ fn sights(doc: &mut Document, view: &CanvasView, thing: ThingId) {
     let writes = MenuItem::new(name).on_click(move |doc| writes.now(doc));
     let writes = may(doc, view).then(|| [MenuItem::separator(), writes]);
     let all = all.chain(writes.into_iter().flatten()).chain([MenuItem::separator(), out::keys(thing)]).collect();
-    hand(doc, move |n| n.menu(Under::Node(format!("canvas-zoom-{thing}")), "How one sees it", all));
+    hand(doc, move |n| n.menu(Under::Node(format!("canvas-zoom-{thing}")), "View", all));
 }
 
 /// Each by its name, as one reads them.
@@ -581,7 +580,7 @@ fn beside(doc: &mut Document, at: NodeId, thing: ThingId, is: &Inspect, chosen: 
     ui!(retain doc, at =>
         <div class="canvas-parts">
             if colored {
-                <span class="canvas-part" role="group" aria-label="Colour">
+                <span class="canvas-part" role="group" aria-label="Color">
                     for swatch in colors::ALL, key = swatch.index() {
                         <button class="canvas-color" class:on={now == Some(Color::Swatch(swatch))} aria-pressed={(now == Some(Color::Swatch(swatch))).to_string()} aria-label={swatch.label().into_owned()} title={swatch.label().into_owned()}
                             style={format!("--color: {}", theme.ink(Color::Swatch(swatch)).to_rgba8())}
@@ -590,9 +589,9 @@ fn beside(doc: &mut Document, at: NodeId, thing: ThingId, is: &Inspect, chosen: 
                 </span>
             }
             if chosen && is.has.fill {
-                <span class="canvas-part" role="group" aria-label="Ground">
-                    <button class="icon canvas-small" class:on={ground == Ground::Thin} aria-pressed={(ground == Ground::Thin).to_string()} aria-label="Filled" title="Filled" on:click={Press::clone(&grounds(Ground::Thin))}><i:filled/></button>
-                    <button class="icon canvas-small" class:on={ground == Ground::Solid} aria-pressed={(ground == Ground::Solid).to_string()} aria-label="Solid" title="Solid" on:click={Press::clone(&grounds(Ground::Solid))}><i:full/></button>
+                <span class="canvas-part" role="group" aria-label="Fill">
+                    <button class="icon canvas-small" class:on={ground == Ground::Thin} aria-pressed={(ground == Ground::Thin).to_string()} aria-label="Light fill" title="Light fill" on:click={Press::clone(&grounds(Ground::Thin))}><i:filled/></button>
+                    <button class="icon canvas-small" class:on={ground == Ground::Solid} aria-pressed={(ground == Ground::Solid).to_string()} aria-label="Solid fill" title="Solid fill" on:click={Press::clone(&grounds(Ground::Solid))}><i:full/></button>
                 </span>
             }
             if has_line {
@@ -610,7 +609,7 @@ fn beside(doc: &mut Document, at: NodeId, thing: ThingId, is: &Inspect, chosen: 
                 </span>
             }
             if chosen {
-                <button class="icon canvas-small" aria-haspopup="menu" aria-label="What else" id={format!("canvas-else-{thing}")} title="What else" on:click={Press::clone(&on(thing, move |doc, view| {
+                <button class="icon canvas-small" aria-haspopup="menu" aria-label="More" id={format!("canvas-else-{thing}")} title="More" on:click={Press::clone(&on(thing, move |doc, view| {
                     let facts = view.editor().menu();
                     out::menu(doc, thing, Under::Node(format!("canvas-else-{thing}")), &facts);
                 }))}><i:more-horizontal/></button>

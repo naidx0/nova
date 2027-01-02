@@ -65,7 +65,10 @@ pub fn fits(bytes: &[u8]) -> io::Result<()> {
 }
 
 fn too_large() -> io::Error {
-    io::Error::new(io::ErrorKind::FileTooLarge, format!("it is larger than {} MB, too much for a set", LARGEST >> 20))
+    io::Error::new(
+        io::ErrorKind::FileTooLarge,
+        format!("it's larger than {} MB, too large for a plugin", LARGEST >> 20),
+    )
 }
 
 fn of(folder: &Path, theirs: bool) -> Vec<Set> {

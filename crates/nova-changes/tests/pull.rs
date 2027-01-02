@@ -309,7 +309,7 @@ fn a_file_outside_and_more_than_github_gives_do_no_harm() {
     fs::write(w.room.path().join("secret.txt"), "two\n").unwrap();
     let it = w.book.pull(true).unwrap().unwrap();
     assert_eq!((it.is, it.more, it.checks.len(), it.talks.len()), (PullIs::Merged, true, 0, 3));
-    assert_eq!((it.talks[2].line, it.talks[0].said[0].who.as_str()), (None, "Somebody who left"));
+    assert_eq!((it.talks[2].line, it.talks[0].said[0].who.as_str()), (None, "Deleted user"));
     assert_eq!(it.talks[0].said[0].words.chars().count(), 4001);
     knows(&w, &Value::Null);
     assert_eq!(w.book.pull(true).unwrap(), None);

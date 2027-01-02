@@ -48,6 +48,7 @@ fn fill(store: &mut Store, space: WorkspaceId, threads: usize, messages: usize) 
         });
         some.unwrap();
     }
+    store.indexes(1).unwrap();
 }
 
 async fn hears(p: &mut Program) -> String {

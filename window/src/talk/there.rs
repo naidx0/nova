@@ -78,7 +78,7 @@ pub fn of(nova: &Nova, thing: ThingId, it: &Line) -> Option<Leads> {
 pub fn file(doc: &mut Document, at: NodeId, thing: ThingId, path: String) -> NodeId {
     let says = path.clone();
     ui!(retain doc, at =>
-        <button class="file along gave-file" title="Open the file" on:click={opens(move |n| links::open_file(n, thing, &path, false))}>{says}</button>
+        <button class="file along gave-file" title="Open file" on:click={opens(move |n| links::open_file(n, thing, &path, false))}>{says}</button>
     )
 }
 
@@ -115,7 +115,7 @@ fn goes(nova: &mut Nova, thing: ThingId, to: View, signs: bool) {
 
 /// Its session, which waits there for a yes, comes in front there.
 pub fn waits(nova: &mut Nova, thing: ThingId) {
-    shows(nova, thing, InFront::Page(thing), ". Say yes there");
+    shows(nova, thing, InFront::Page(thing), ". Approve it there");
 }
 
 /// How this window calls the computer on which that session works.
@@ -132,11 +132,11 @@ fn shows(nova: &mut Nova, thing: ThingId, what: InFront, then: &'static str) {
     }
     let name = called(nova, thing);
     let Some(road) = nova.desk.road_to(thing).map(str::to_owned) else {
-        return nova.tell(format!("It is on {name}. Open it there"));
+        return nova.tell(format!("It's on {name}. Open it there"));
     };
     // While its line is made anew the question waits for that.
     let gone =
-        nova.desk.computer_at(&road).map_or(Some("is away"), |it| (it.reach == Reach::Away).then(|| it.is_gone()));
+        nova.desk.computer_at(&road).map_or(Some("is offline"), |it| (it.reach == Reach::Away).then(|| it.is_gone()));
     if let Some(is) = gone {
         return nova.tell(format!("{name} {is}"));
     }
@@ -163,7 +163,7 @@ pub fn back(nova: &mut Nova, road: &str) {
 /// That computer is away after all. The press is over, also once it is back.
 pub fn away(nova: &mut Nova, road: &str) {
     if let Some(it) = nova.my::<There>().waits.take_if(|it| it.road == road) {
-        nova.tell(format!("{} is away", called(nova, it.thing)));
+        nova.tell(format!("{} is offline", called(nova, it.thing)));
     }
 }
 
@@ -174,7 +174,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         return Some(nova.clock + (press.at + STOP_WAITS - now()) as f64 / 1_000.0);
     }
     let thing = nova.my::<There>().waits.take()?.thing;
-    nova.tell(format!("{} is not answering", called(nova, thing)));
+    nova.tell(format!("{} isn't responding", called(nova, thing)));
     None
 }
 
@@ -185,8 +185,8 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
     let Some(Press { thing, what, then, .. }) = nova.my::<There>().waits.take() else { return };
     let name = called(nova, thing);
     nova.tell(match (got, what) {
-        (Ok(Got::Shown(_)), InFront::Page(_)) => format!("Open on {name} now{then}"),
-        (Ok(Got::Shown(on)), InFront::Lent(_)) => format!("In front on {} now", on.unwrap_or(name)),
+        (Ok(Got::Shown(_)), InFront::Page(_)) => format!("Opened on {name}{then}"),
+        (Ok(Got::Shown(on)), InFront::Lent(_)) => format!("Opened on {}", on.unwrap_or(name)),
         // An engine from before this question.
         (Err(no), _) if no.code == NoCode::Invalid => format!("Update Nova on {name} first"),
         (Err(no), _) => no.words.trim_end_matches('.').to_owned(),

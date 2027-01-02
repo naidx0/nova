@@ -166,8 +166,10 @@ pub struct Helper {
     pub no_env: bool,
     /// The part of the work that it does, when whoever started it named one.
     pub part: String,
-    /// Which of the signs is its own: its place among all that ever helped this session.
-    pub who: usize,
+    /// The agent that it runs in, whose icon is its sign. Empty while nobody knows it.
+    pub agent: String,
+    /// It is done, and the person has not seen that yet.
+    pub fresh: bool,
     /// It works on another computer than whoever sent it: what that is, for its sign, and its name.
     pub on: Option<(nova_model::computer::Kind, String)>,
     /// Its computer is away.
@@ -195,10 +197,8 @@ pub struct Command<'a> {
     pub stays: bool,
 }
 
-/// So many colours the signs of helpers have.
 /// So many steps are looked at for the one that ended last.
 const SIDE_BY_SIDE: usize = 12;
-const INKS: usize = 10;
 /// A page with fewer letters than this is light.
 const FEW: usize = 40_000;
 /// So many steps lie together.
@@ -207,11 +207,6 @@ const TOGETHER: u64 = 8;
 const LONG_AGO: usize = 400;
 /// So many items of the newest turn are asked for by themselves. A line says that there are more.
 const AHEAD: usize = 1_500;
-
-/// The colour of the helper with this place. The one that has a drawing for the second time has it in another colour.
-pub fn ink(place: usize) -> usize {
-    if place < INKS { place } else { (place * 3 + place / INKS) % INKS }
-}
 
 impl Helper {
     /// What it is known by in a list, whatever that is made from.
@@ -275,16 +270,16 @@ impl Helper {
     }
 }
 
-pub const AGAIN: &str = "Start it again";
-const WITHOUT: &str = "Carry on without it";
-const LET_GO_ON: &str = "Let it go on";
+pub const AGAIN: &str = "Restart";
+const WITHOUT: &str = "Skip";
+const LET_GO_ON: &str = "Resume";
 
 /// What happens when one of `Helper::next` is pressed, for who points at it.
 pub fn then(press: &str) -> &'static str {
     match press {
-        AGAIN => "It gets the same task once more.",
-        WITHOUT => "The others go on. What it was to do is left out.",
-        _ => "It goes on where it was stopped.",
+        AGAIN => "Starts the same task from the beginning.",
+        WITHOUT => "The others continue. This task is skipped.",
+        _ => "Continues where it stopped.",
     }
 }
 
@@ -607,7 +602,7 @@ pub(crate) fn given_to(item: &Item) -> Option<ThingId> {
 
 /// Whether these words have a link to it.
 fn names(text: &str, thing: ThingId) -> bool {
-    let is = |id: &str| nova_model::tools::is(thing.0, id).then(|| (String::new(), 0));
+    let is = |id: &str| nova_model::tools::is(thing.0, id).then(|| (String::new(), ""));
     matches!(words::helpers_by_name(text, is), std::borrow::Cow::Owned(_))
 }
 
@@ -4064,7 +4059,7 @@ mod tests {
                 let body = match to(8) {
                     0 | 1 => said([Sent::Taken, Sent::Waiting, Sent::Starting][to(3) as usize].clone()),
                     2 => Body::Ended(Ended::default()),
-                    _ => Body::Words { text: "Good".into(), done: true },
+                    _ => Body::Words { text: "OK".into(), done: true },
                 };
                 let stands = matches!(body, Body::Said(_)).then(|| to(6)).filter(|it| *it < 4).map(|more| n + more);
                 Item { stands, ..item(n, rev, run, body) }
@@ -4716,7 +4711,7 @@ mod tests {
                     let helper = Some(ThingId(id(to(3) + 900)));
                     add(match to(40) {
                         0..8 => Body::Thought { text: "It could be the till".into(), took: Some(900) },
-                        8..18 => Body::Words { text: "Good".into(), done: true },
+                        8..18 => Body::Words { text: "OK".into(), done: true },
                         18..24 => Body::Call(call(Tool::Read, CallState::Done)),
                         24..32 => Body::Call(written),
                         32..35 => Body::Plan(Plan::default()),
@@ -4774,7 +4769,7 @@ mod tests {
             let body = match n % 10 {
                 0 => said(Sent::Taken),
                 9 => Body::Ended(Ended::default()),
-                _ => Body::Words { text: "Good".into(), done: true },
+                _ => Body::Words { text: "OK".into(), done: true },
             };
             item(n, 1, Some(n / 10), body)
         };
@@ -4809,7 +4804,7 @@ mod tests {
                     ..Call::default()
                 }),
                 9 => call(Tool::Agent, CallState::Done),
-                28 => words("Good".into()),
+                28 => words("OK".into()),
                 29 => Body::Ended(Ended::default()),
                 _ => call(Tool::Read, CallState::Done),
             };

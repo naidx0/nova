@@ -191,7 +191,7 @@ async fn a_sign_in_that_expired_says_so_and_offers_to_sign_in() {
 async fn whatever_else_it_says_stands_there_without_addresses_keys_and_accounts() {
     let (_folder, _host, mut w, thing) = desk(Engine::start).await;
     w.say(thing, "fail It broke for somebody@example.com at https://api.example.com/v1 with sk-abcdef123456").await;
-    let it = asks(&mut w, "The agent could not go on").await;
+    let it = asks(&mut w, "The agent couldn't continue").await;
     assert_eq!((it.why.as_str(), it.choices[0].label.as_str()), ("It broke for *** at *** with ***", "Retry"));
 }
 

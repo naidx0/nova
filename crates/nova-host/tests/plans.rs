@@ -137,7 +137,7 @@ async fn a_plan_is_written_changed_started_and_done() {
     assert!(told.contains("The hours are ten to five") && told.contains("The page is built"), "{told}");
     let home = shop.home;
     shop.w.until("the session says so", |w| w.thing(home).mark == Mark::Fresh).await;
-    assert_eq!(shop.w.thing(home).line, "The plan is done");
+    assert_eq!(shop.w.thing(home).line, "Plan done");
     assert_eq!([0, 1, 2].map(|at| shop.began(at)), [1, 1, 1]);
 }
 
@@ -903,7 +903,7 @@ async fn a_step_that_is_cut_off_again_and_again_stops_and_says_so() {
         std::fs::remove_file(at.join("pretend.log")).unwrap();
         shop.host.start_again();
     }
-    let stopped = State::Stopped("It was cut off again and again in the middle.".into());
+    let stopped = State::Stopped("It was interrupted several times.".into());
     shop.until("it stops", |it| it.steps[0].state == stopped).await;
     assert_eq!(shop.step(1).state, State::Todo);
     // From its card it goes on after all.

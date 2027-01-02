@@ -85,10 +85,10 @@ fn a_deployment_that_failed_is_over_when_a_later_one_went_well() {
     ];
     let all = failed(&all.iter().collect::<Vec<_>>(), "shop");
     assert_eq!(all.len(), 1, "{all:?}");
-    assert_eq!((&*all[0].key, &*all[0].who, &*all[0].line), ("deployment c", "shop", "A preview: Pay once"));
+    assert_eq!((&*all[0].key, &*all[0].who, &*all[0].line), ("deployment c", "shop", "Preview: Pay once"));
     // One that was sent from a folder has no commit.
     let all = failed(&[&json!({"uid": "e", "state": "ERROR", "created": day})], "shop");
-    assert_eq!(all[0].line, "A preview");
+    assert_eq!(all[0].line, "Preview");
 }
 
 /// A tool that takes a word as before and something else behind it is asked nothing wrong.

@@ -5,8 +5,6 @@ use std::collections::HashMap;
 use stencil_ui::color::Rgba;
 
 use super::cells::{self, LAP, blunt};
-use super::gleam::HALF;
-use super::letters::Letters;
 use super::small::{Bit, dots};
 use crate::clock::{self, TITLE_LIGHT};
 use nova_desk::Shape;
@@ -172,27 +170,6 @@ pub fn over_title(dots: f64, [works, shade, light]: [Rgba; 3]) -> Vec<u8> {
 /// The dot in which something begins that lies at `at`, also where its numbers are a hair off.
 pub fn whole(at: f64) -> f64 {
     (at + 0.01).floor()
-}
-
-/// Where a light shows that goes over the sign of a helper: on its cell, but for what the drawing covers that lies over the
-/// light. `size`, `inside` and the rest are those of `Plays::still`.
-pub fn lit(size: f64, inside: [f64; 2], [wide, high]: [usize; 2], drawing: &Letters) -> Vec<u8> {
-    let (middle, half) = (inside.map(|it| it + size / 2.0), HALF * size);
-    let edge = blunt(middle, half, 0.0);
-    let of = &drawing.still;
-    let covered = |column: usize, row: usize| {
-        let [x, y] = [column as f64 - whole(inside[0]) - drawing.at[0], row as f64 - whole(inside[1]) - drawing.at[1]];
-        let there = (0.0..of.wide as f64).contains(&x) && (0.0..of.high as f64).contains(&y);
-        if there { f64::from(of.dots[4 * (y as usize * of.wide + x as usize) + 3]) / 255.0 } else { 0.0 }
-    };
-    let all = (0..high).flat_map(|row| (0..wide).map(move |column| (column, row)));
-    all.flat_map(|(column, row)| {
-        // What the drawing covers half is dark already, and a light over both adds more to it than one under the drawing. To
-        // this power it is as near as it gets in the colours of all helpers together.
-        let part = in_cell(&edge, middle, half, [column, row]) * (1.0 - covered(column, row)).powf(1.75);
-        [(part * 255.0).round() as u8; 4]
-    })
-    .collect()
 }
 
 /// As we paint them the light is all of its alpha.

@@ -19,8 +19,8 @@
   /* What Nova knows: a panel from top to bottom, and one that is open. The field over them. */
   --known-high: #1d1d1d; --known-low: #171717; --known: #1b1b1b; --faint: rgb(255 255 255 / 4.6%);
   --picked: #363636; --hover: #1a1a1a; --now: #cfcfcf; --on-glass: #dcdcdc; --menu: #dedede; --line: #181818; --answer: #ededed; --send: #fafafa;
-  /* Helpers, told apart. None is a pure green, blue or red: these say how something stands. */
-  --helper-0: #f7b733; --helper-1: #a78bfa; --helper-2: #f58fc4; --helper-3: #38c9bd; --helper-4: #fb9551; --helper-5: #c6dc45; --helper-6: #e07be6; --helper-7: #ffe36b; --helper-8: #ffb3a0; --helper-9: #86e6e2;
+  /* The pen in the hand on a canvas. */
+  --pen: #fb9551;
   /* Groups of tabs, told apart: quiet, and none of the colours that say how something stands. */
   --bundle-0: #d6b36a; --bundle-1: #dd8a72; --bundle-2: #d88bab; --bundle-3: #a594dc; --bundle-4: #82a4d2; --bundle-5: #6fb8b0; --bundle-6: #93b56c; --bundle-7: #a9adb3;
   /* Comes with the pointer where something can be pulled. */

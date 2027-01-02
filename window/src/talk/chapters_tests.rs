@@ -34,7 +34,7 @@ fn what_it_says_first_is_the_head_of_its_steps() {
     let head = t.s.one(".told-chapter");
     assert_eq!(t.part(head, ".told-name"), "I look.");
     assert_eq!((t.s.all(".told-sign .glyph").len(), t.s.all(".told-over").len()), (1, 0), "it is at work");
-    let step = t.step("Running the tests");
+    let step = t.step("Running tests");
     let icon = |t: &Told, it| t.s.window.ui.query_all_in(it, ".ico").unwrap()[0];
     let (sign, icon) = (t.s.one(".told-chapter .told-sign"), icon(&t, step));
     let (sign, icon) = (t.s.rect(sign)[0], t.s.rect(icon)[0]);
@@ -75,7 +75,7 @@ fn forty_files_read_are_one_line_that_opens_into_each_of_them() {
     );
     t.does(runs("npm test"));
     t.opens();
-    assert_eq!(t.lines(), ["Read part-0.ts, part-1.ts and 38 more", "Running the tests"]);
+    assert_eq!(t.lines(), ["Read part-0.ts, part-1.ts and 38 more", "Running tests"]);
     assert_eq!(t.part(t.s.one(".told-chapter"), ".told-figure"), "40 files read");
     let line = t.s.all(".told-does")[0];
     let y = t.high(line);
@@ -122,7 +122,7 @@ fn of_forty_mixed_steps_the_one_that_failed_is_always_said() {
             });
             let (line, stands) = (line.collect::<Vec<_>>(), red.iter().map(|it| &*it.0).collect::<Vec<_>>());
             assert!(
-                stands == ["Ran the tests"] && line.is_empty() || stands.is_empty() && line == ["2 failed"],
+                stands == ["Ran tests"] && line.is_empty() || stands.is_empty() && line == ["2 failed"],
                 "after step {n}: {red:?} {line:?}"
             );
         }
@@ -141,21 +141,21 @@ fn a_step_that_is_over_goes_into_the_line_above_in_one_movement() {
         t.puts(Body::Call(Call { out: "ok 1\n".into(), ..ran("npm test", "1 passed") }), 9_000);
         let (id, n) = t.puts(Body::Call(Call { out: "ok 2\nok 3\n".into(), ..runs("npm test") }), 3_000);
         t.puts(Body::Call(runs("npm run build")), 2_000);
-        let (above, goes, under) = (t.s.one(".told-quiet"), t.step("Running the tests"), t.step("Building it"));
+        let (above, goes, under) = (t.s.one(".told-quiet"), t.step("Running tests"), t.step("Building"));
         assert_eq!(t.s.each(".told-says pre"), ["ok 2", "ok 3"], "{}", t.s.text());
         let was = [above, goes, under].map(|it| t.high(it));
         t.hears(id, n, Body::Call(Call { out: "ok 2\nok 3\n".into(), ..ran("npm test", "3 passed") }), 3_000);
         let mut way = vec![];
         for picture in 0..48 {
             t.s.moment();
-            let now = [t.s.one(".told-quiet"), t.step("Building it")].map(|it| t.high(it));
+            let now = [t.s.one(".told-quiet"), t.step("Building")].map(|it| t.high(it));
             assert!((now[0] - was[0]).abs() < 0.6, "{picture}: {was:?} {now:?}");
             assert!(now[1] >= was[1] - 0.6, "{picture}: it lies over the line that counts");
             way.push(now[1]);
         }
         assert_eq!(
             (t.lines(), t.s.each(".told-quiet")),
-            (vec!["Building it".to_owned()], vec!["Read 1 file, ran 2 commands".into()])
+            (vec!["Building the project".to_owned()], vec!["Read 1 file, ran 2 commands".into()])
         );
         let last = way[way.len() - 1];
         assert!((last - was[1]).abs() < 0.6, "{was:?} {way:?}");
@@ -293,10 +293,10 @@ fn the_time_over_the_box_is_that_of_the_turn_whatever_it_says() {
         t.says(id, n, Body::Call(ran(of, "")), 0);
     }
     let (id, n) = t.does(call(Tool::Agent, "Who else rounds", CallState::Running, ""));
-    stands(&mut t, "Waits for Who else rounds");
+    stands(&mut t, "Waiting for Who else rounds");
     t.says(id, n, Body::Call(call(Tool::Agent, "Who else rounds", CallState::Done, "")), 0);
     t.puts(Body::Words { text: "It is".into(), done: false }, 0);
-    stands(&mut t, "Writing the answer");
+    stands(&mut t, "Writing");
 }
 
 /// Beside each other: one that runs, a long one, one with a key in it, one that ran twice and a bunch. `NOVA_PICTURES=<folder>`.

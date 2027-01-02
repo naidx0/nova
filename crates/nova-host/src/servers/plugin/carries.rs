@@ -3,7 +3,7 @@ use super::*;
 use nova_model::carry::{Beside, Carried, CarriedFile, Carries};
 use std::path::PathBuf;
 
-const CHANGED: &str = "Its files were changed after it was added";
+const CHANGED: &str = "Its files changed after it was added";
 
 /// What lies there, without what programs leave behind and without links. Only for one that an older Nova added.
 fn paths(root: &Path) -> Vec<String> {
@@ -133,31 +133,31 @@ impl Host {
             home.iter().any(|s| s.skill.name == name) || own.iter().any(|p| p.skills.iter().any(|(_, n, _)| n == name))
         };
         if let Some(name) = it.does.iter().filter_map(|part| called(part)).find(|name| taken(name)) {
-            return Ok(Beside::Stays(format!("{name} is here already")));
+            return Ok(Beside::Stays(format!("{name} is already here")));
         }
         let servers = self.write(super::super::Keep::Soon, |w| w.servers()).map_err(crate::failed)?;
         let name = |part: &String| Some(part.strip_prefix("Server ")?.split_once(':')?.0.to_owned());
         let mut names = it.does.iter().filter_map(name);
         let found = names.find(|name| name == nova_mcp::NOVA || servers.iter().any(|s| s.name == *name));
         let found = found.or(servers.iter().find(|s| it.starts.contains(&s.reach)).map(|s| s.name.clone()));
-        Ok(found.map_or(Beside::Missing, |name| Beside::Stays(format!("{name} is here already"))))
+        Ok(found.map_or(Beside::Missing, |name| Beside::Stays(format!("{name} is already here"))))
     }
 
     /// Looked at once more, as if the person had chosen its folder here, and then all of it at once.
     pub(crate) fn lands_plugin(self: &Arc<Self>, it: &Carried, all: Vec<(String, Vec<u8>, bool)>) -> Came<Uuid> {
         let mut files = Files::new();
         for (path, body, runs) in all {
-            let text = String::from_utf8(body).map_err(|_| failed("It has a file that Nova cannot read"))?;
+            let text = String::from_utf8(body).map_err(|_| failed("It has a file Nova can't read"))?;
             let inside = path.split('/').enumerate().all(|(n, part)| {
                 skills::component(part)
                     || n == 0 && matches!(part, ".claude-plugin" | ".codex-plugin") && path.contains('/')
                     || path == ".mcp.json"
             });
             if !inside || path.len() > 512 {
-                return Err(failed("It has a file name that Nova cannot use"));
+                return Err(failed("It has a file name Nova can't use"));
             }
             if crate::memory::secret(&text) || text.contains('\0') {
-                return Err(failed("A key is in it"));
+                return Err(failed("It contains a key"));
             }
             // Windows does not know which one can be started.
             let runs = cfg!(unix) && (runs || text.starts_with("#!"));

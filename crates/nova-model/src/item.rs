@@ -211,7 +211,7 @@ pub fn by_the_clock(after: Option<Ms>, program: &str) -> String {
 }
 
 /// The driver lost sight of a background command. This says nothing about its exit.
-pub const COMMAND_UNSEEN: &str = "Nova cannot see whether your command still runs.";
+pub const COMMAND_UNSEEN: &str = "Nova can't tell if your command is still running.";
 /// The `result` of a call of Codex for another program: what macOS wants, and for whom.
 pub const NOT_LET: &str = "macOS has not allowed it yet. In System Settings, Privacy & Security, turn on ChatGPT Computer Use \
 under Accessibility and under Screen Recording.";
@@ -559,7 +559,7 @@ impl Ask {
     }
 }
 
-pub const WITHOUT_NAME: &str = "May this session write to that one?";
+pub const WITHOUT_NAME: &str = "Allow this session to message that one?";
 
 /// Who may answer it. Whoever makes a question has to say so: a rule of the person, or what Nova knows of them, answers
 /// only what an agent wants to know, and never presses a yes that gives a right or starts something.

@@ -46,10 +46,10 @@ pub struct Plugs {
     /// What stood there when it was sent off. Who types on meanwhile keeps that.
     sent: String,
     toggled: Vec<usize>,
-    /// All that one could add stands there.
-    pub every: bool,
-    /// In a narrow window what one has shows, and not the first page.
-    pub lists: bool,
+    /// What somebody just added stands in the list and says there how far it is, so the page shows that.
+    pub came: bool,
+    /// Somebody came back to add the next one while it was still on its way, and stays there.
+    pub stays: bool,
     wants: Vec<(ServerId, Far)>,
     just: Vec<(ServerId, f64)>,
     /// The same of an agent, by its name.
@@ -139,10 +139,10 @@ impl Offer {
             Self::Service(it) => format!("Connect {}", it.name),
             Self::Place(place) => format!("Connect {place}"),
             Self::Plugin => "Preview plugin".into(),
-            Self::Skills => "Look for skills".into(),
+            Self::Skills => "Search for skills".into(),
             Self::Mail => "Connect this mailbox".into(),
             Self::Site(name) => format!("Open {name}"),
-            Self::Setup => "Look at it".into(),
+            Self::Setup => "Show".into(),
         })
     }
 }
@@ -199,6 +199,11 @@ pub fn mark_of(key: &str) -> Icon {
     Icon::ALL.iter().copied().find(|icon| icon.name() == name).unwrap_or(Icon::Plug)
 }
 
+/// Something that is no service was just added: its line stands in the list, so the page shows that.
+pub fn came(nova: &mut Nova) {
+    links(nova, |page, _| page.plugs.came = true);
+}
+
 impl Plugs {
     /// The page is gone, and with it what was typed. What is on its way goes on.
     pub fn leave(&mut self) -> Self {
@@ -212,6 +217,7 @@ impl Plugs {
             self.words.clear();
         }
         self.wants.extend(ids.iter().map(|id| (*id, Far::New)));
+        self.came |= !ids.is_empty() && !std::mem::take(&mut self.stays);
     }
 
     /// Somebody connected it here, and it is not said yet whether it works.
@@ -416,7 +422,7 @@ pub fn shut(nova: &mut Nova, id: ServerId) {
 pub fn outside(nova: &mut Nova, id: ServerId, url: String) {
     let failed = move |n: &mut Nova| {
         n.act(|d| d.do_server(DoServer::SignOut { id }));
-        n.tell("No browser opened. Try again");
+        n.tell("Couldn't open a browser. Try again");
     };
     if url.starts_with("https://") || url.starts_with("http://127.0.0.1:") {
         links(nova, |page, _| page.plugs.outside.push(id));
@@ -539,12 +545,19 @@ pub fn how(nova: &Nova, thing: ThingId) -> Option<(&'static Service, How, String
                 1 => "1 tool.".into(),
                 many => format!("{many} tools."),
             };
-            (How::There, if typed || it.usable() == 0 { says } else { format!("{says} It goes on where it was.") })
+            (
+                How::There,
+                if typed || it.usable() == 0 {
+                    says
+                } else {
+                    format!("{says} The session continues where it stopped.")
+                },
+            )
         }
         Some(it) if it.login == Some(Login::Waiting) => {
             (How::Waits, nova_desk::connected::allows(&nova.desk, it).into())
         }
-        _ => (How::Waits, "Asking it".into()),
+        _ => (How::Waits, "Connecting".into()),
     };
     Some((service, how, says))
 }
@@ -559,7 +572,7 @@ pub fn trouble(nova: &Nova, id: ServerId) -> Option<String> {
 /// The page with the keyboard in its field, from wherever one is.
 pub fn begin(nova: &mut Nova) {
     open(nova, List::Connected);
-    shop::to(nova, shop::Side::Shop);
+    shop::to(nova, shop::Side::Add);
     nova.focus_on(FIELD, None);
 }
 
@@ -578,9 +591,11 @@ pub fn plugin_folder(nova: &mut Nova) {
     let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
     nova.choose(dialog, |n, all| {
         let Some(folder) = all.first() else { return };
-        let Some(path) = folder.to_str() else { return n.tell("Choose a folder with a readable name.") };
+        let Some(path) = folder.to_str() else {
+            return n.tell("Nova can't read this folder's name. Choose another folder.");
+        };
         if connected::asks_now(n) {
-            return n.tell("Another one is being added. Try again");
+            return n.tell("Another connection is being added. Try again in a moment");
         }
         begin(n);
         typed(n, &format!("\"{path}\""));
@@ -598,7 +613,7 @@ pub fn here(nova: &mut Nova, id: ServerId) {
             nova.yes_or_no(Ask {
                 sign: mark(service),
                 title: format!("Connect {}?", service.name),
-                line: "Use the same service address as the other computer. Sign in separately here.".into(),
+                line: "Uses the same address as on your other computer. You sign in separately here.".into(),
                 yes: "Connect",
                 does: Box::new(move |n, yes| waits(n, For::Pasted, yes, |n| plug(n, &text))),
                 ..Ask::default()
@@ -670,7 +685,7 @@ pub fn starts_here(all: Vec<Looked>, does: impl FnOnce(&mut Nova, Yes) + 'static
         } else {
             format!("Connect {} services?", all.len())
         },
-        line: "Starts a program on this computer".into(),
+        line: "Runs a program on this computer".into(),
         code: Some(all.iter().map(runs).collect::<Vec<_>>().join("\n")),
         yes: "Connect",
         does: Box::new(does),
@@ -682,7 +697,7 @@ pub fn starts_here(all: Vec<Looked>, does: impl FnOnce(&mut Nova, Yes) + 'static
 pub fn waits(nova: &mut Nova, what: For, yes: Yes, sends: impl FnOnce(&mut Nova)) {
     if connected::asks_now(nova) {
         // That answer is for another one.
-        return yes.ends(nova, Err("Another one is being added. Try again".into()));
+        return yes.ends(nova, Err("Another connection is being added. Try again in a moment".into()));
     }
     links(nova, |page, d| (page.plugs.yes, d.added) = (Some((what, yes)), None));
     sends(nova);
@@ -722,7 +737,7 @@ pub fn connect(nova: &mut Nova, it: &'static Service) {
         nova.yes_or_no(Ask {
             sign: mark(it),
             title: format!("Connect {}?", it.name),
-            line: "Through an app of your own. Nova fills it in".into(),
+            line: "Uses an app you create. Nova fills in the details".into(),
             yes: "Connect",
             does: Box::new(move |n, yes| {
                 yes.leaves(n);
@@ -758,6 +773,7 @@ fn starts(nova: &mut Nova, it: &'static Service) {
         Way::GitHub => {
             let does = links(nova, |page, d| {
                 page.connected.github = true;
+                page.plugs.came = true;
                 page.plugs.words.clear();
                 page.connected.stands(d, Row::GitHub).does
             });
@@ -791,10 +807,10 @@ fn says(d: &Desk, page: &Page, offer: Option<&Offer>) -> Option<(String, bool)> 
         Some(Offer::Service(it)) if let Some(why) = it.no() => Some((why, false)),
         None => Some(match services::find(words).first() {
             Some(Service { way: Way::GitHub, .. }) if !connected::looked_for_github(d) => {
-                ("Looking for GitHub".into(), false)
+                ("Checking GitHub".into(), false)
             }
             Some(it) => (format!("{} is connected already.", it.name), false),
-            None => ("Unknown. Paste its link or command".into(), false),
+            None => ("Not found. Paste its link or command".into(), false),
         }),
         _ => None,
     }
@@ -819,12 +835,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
     let line = says(d, page, offer.as_ref());
     let selected = |defaults: usize, i| (i < defaults) ^ plugs.toggled.contains(&i);
     let mut field = NodeId::default();
-    let hint = if over.is_none() { "A name, a link or a command" } else { "Search, or paste a link" };
+    let hint = if over.is_none() { "Search, or paste a link or command" } else { "Search, or paste a link" };
     let node = ui!(retain doc, at =>
         <div class="plug-top">
             <div class="plug-field">
                 <i:search/>
-                <input ref={&mut field} id={id} autocomplete="off" placeholder={hint} title="Or a skill link, or plugin and its name" aria-label="What to connect"
+                <input ref={&mut field} id={id} autocomplete="off" placeholder={hint} title="Or paste a skill link, or a plugin with its name" aria-label="Service to connect"
                     on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| typed(n, &text))}
                     on:keydown={move |doc: &mut Document, ev: &mut Event| {
                         match ev.key {
@@ -858,6 +874,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                                 move |n| links(n, |p, d| {
                                     p.plugs.words.clear();
                                     p.plugs.toggled.clear();
+                                    p.plugs.came = true;
                                     d.added = None;
                                     d.ask_server(AskServer::Install { folder: folder.clone(), id, selected: chosen.clone() });
                                 })

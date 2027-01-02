@@ -7,6 +7,9 @@
 //!
 //! `NOVA_PICTURES=<folder>` and `look_tests:: --ignored`. The names are entry, thing, moment, look and width.
 
+#[path = "look_icons_tests.rs"]
+mod icons;
+
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -738,7 +741,7 @@ fn a_program_that_opens_after_the_question() {
         it.s.run(300.0);
         it.shot("2-opens");
         lies_open(&mut it.s, vec![of(22, "Book of 2026", "Excel", 30)]);
-        it.s.until("it has it", |s| s.text().contains("Nova may use this window") || s.text().contains("rent is paid"));
+        it.s.until("it has it", |s| s.text().contains("Nova can use this window") || s.text().contains("rent is paid"));
         it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
         it.shot("3-lent");
     });
@@ -834,6 +837,7 @@ fn skills() -> Screen {
     s.window.nova.act(|d| d.make_project(0, "Shop", Some(shop)));
     control::open(&mut s.window.nova, List::Connected);
     s.until("the four", |s| s.all(".skill").len() == 4);
+    s.every();
     s.press("#connect");
     s.types(&bundle);
     s.until("what it is", |s| s.says("#connect-go").contains("plugin"));
@@ -1431,15 +1435,15 @@ fn a_helper_that_goes_on_elsewhere() {
         it.shot("4-after");
 
         // One wants a window of that computer.
-        let asks = helper("Bills of last week", Mark::Asks, "May I use the window \"Invoices\"?", on(None));
+        let asks = helper("Bills of last week", Mark::Asks, "Let this agent use the window \"Invoices\"?", on(None));
         let asks = Thing { rev: rev + 3, ..asks };
         let ask = json!({"ask": {
             "id": uuid::Uuid::from_u128(77),
             "kind": {"choice": {"options": [
-                {"label": "Lend this window", "note": ""},
+                {"label": "Share window", "note": ""},
                 {"label": "Not now", "note": ""},
             ], "many": false, "free": false}},
-            "text": "May I use the window \"Invoices\"?",
+            "text": "Let this agent use the window \"Invoices\"?",
             "why": "The numbers of last week are only in there.",
             "window": "Invoices",
             "state": "open",
@@ -1694,8 +1698,8 @@ fn a_helper_that_waits_for_room() {
             // What the engine of each version says.
             one.line = match (serde_json::to_value(&*one).unwrap()["lacks"].is_null(), n) {
                 (true, _) => "Waits, its computer is busy",
-                (_, 3) => "Waits for memory",
-                _ => "Waits for memory, 1 before it",
+                (_, 3) => "Waiting for free memory",
+                _ => "Waiting for free memory, 1 ahead",
             }
             .into();
             one.mark = Mark::Working { work: Work::Think };
@@ -2725,7 +2729,7 @@ fn memory_as_it_was() {
         it.s.over_nothing();
         it.shot("5-one-of-many");
         it.s.run(6_000.0);
-        it.to(&["section[aria-label=\"What agents may do\"]"]);
+        it.to(&["section[aria-label=\"Agent permissions\"]"]);
         it.shot("6-ways");
         it.to(&["#remember"]);
         it.press(&["#remember"]);
@@ -2954,7 +2958,7 @@ fn the_plan_at_the_right_side_of_its_talk() {
         // It comes to the right side by itself where there is room, else its step stands over the box.
         let line = format!("#doing-{of}");
         let stands = move |s: &Screen| [&line, ".plan-of-list"].iter().any(|it| !s.all(it).is_empty());
-        s.until("its list", |s| stands(s) && s.text().contains("Building it"));
+        s.until("its list", |s| stands(s) && s.text().contains("Building"));
         let (space, now) = (s.window.nova.desk.thing(of).unwrap().workspace, crate::nova::now());
         let more = [
             ("Opening hours for the spring", "The page has the new hours", 25),
@@ -3315,5 +3319,48 @@ fn who_worked_for_nova() {
             s.says(".row-answer").contains("You owe") && !s.window.nova.desk.paper(of).works
         });
         it.shot("2-both-are-done");
+    });
+}
+
+/// 755: what a press opens. Before, all of these stood in the middle of the window.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_a_press_opens() {
+    let makes = || {
+        let mut s = starts(|data| {
+            letters(data);
+            let mut all = six();
+            let it = all.as_array_mut().unwrap().iter_mut().find(|it| it["name"] == "antigravity").unwrap();
+            (it["sign_in"], it["says_who"]) = ("echo login".into(), false.into());
+            agents(data, &all);
+        });
+        talks(&mut s);
+        s
+    };
+    each_of(&["black", "night"], "755", makes, |it| {
+        for (name, says) in [("1-folder", "Open folder"), ("2-import", crate::left::bring::NAME)] {
+            it.list(true);
+            assert!(it.press(&["#list-more"]));
+            it.s.choose(says);
+            it.shot(name);
+            it.escape();
+            it.escape();
+        }
+        it.opens(List::Connected);
+        let row =
+            it.s.all(".shop-line").into_iter().find(|row| it.s.window.ui.text_content(*row).contains("Antigravity"));
+        let row = it.s.window.ui.attr(row.expect("its row"), "id").and_then(|it| it.text()).unwrap().into_owned();
+        it.s.opens(&format!("#{row}"));
+        it.s.run(500.0);
+        assert!(it.press(&[&format!("#open-{row} [data-does=\"more\"]")]), "{}", it.s.says(".set, .pane.on"));
+        it.shot("3-sign-out-0-menu");
+        it.s.choose("Sign out");
+        it.shot("3-sign-out-1-asks");
+        it.escape();
+        assert!(it.press(&["#half-overview", "#overview"]));
+        it.to(&["#connect-linear"]);
+        assert!(it.press(&["#connect-linear"]));
+        it.shot("4-connect");
+        it.escape();
     });
 }

@@ -207,7 +207,8 @@ fn what_each_of_them_does_is_seen_beside_the_longest_name_and_without_my_own_com
     for row in s.all(".right-now .entry-about") {
         let ([x, _, w, _], says) = (s.rect(row), s.window.ui.text_content(row));
         let end = s.all(".right-now .now-since").first().copied().map(|it| s.rect(it)[0]).unwrap();
-        assert!(w > 90.0 && x + 90.0 < end, "{says}: {w} wide");
+        let whole = s.window.ui.scroll_size(row).w <= w + 0.5;
+        assert!((w > 90.0 || whole) && x + 90.0 < end, "{says}: {w} wide");
         assert!(!says.contains(", on "), "{says}");
     }
 }

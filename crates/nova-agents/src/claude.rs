@@ -209,7 +209,7 @@ impl Agent for Claude {
             let amounts: Vec<_> = extra(&it["rate_limits"]).into_iter().collect();
             if spans.is_empty() && amounts.is_empty() {
                 // It has a plan, and its maker did not answer.
-                let no = format!("{LABEL} did not say how much is used.");
+                let no = format!("{LABEL} didn't report its usage.");
                 return (it["rate_limits_available"] == true).then(|| Used { no, ..Used::default() });
             }
             Some(Used { spans, plan, amounts, ..Used::default() })
@@ -330,7 +330,7 @@ impl Agent for Claude {
                         add("--plugin-dir", folder.path().join("nova").to_string_lossy().into());
                         Some(folder)
                     }
-                    _ => return talk::refuse("Nova could not prepare the skills for Claude Code.".into()),
+                    _ => return talk::refuse("Couldn't prepare the skills for Claude Code.".into()),
                 }
             } else {
                 None
@@ -1086,7 +1086,7 @@ impl Speaks {
                 // The one before is still there, and the next message says anew which one it wants.
                 self.model = Some(String::new());
                 desk.refused(Why::Failed(format!(
-                    "{LABEL} cannot use this model: {}",
+                    "{LABEL} can't use this model: {}",
                     words::one_line(text(&response["error"]), 300)
                 )));
             }
@@ -1462,7 +1462,7 @@ impl Speaks {
     fn ended(&mut self, line: &Value, desk: &mut Desk) {
         let errors: Vec<&str> = list(&line["errors"]).iter().map(text).collect();
         if line["startup_failure_reason"] == "resume_target_not_found" {
-            let words = format!("{LABEL} does not have this talk any more. Go on in a new session.");
+            let words = format!("{LABEL} no longer has this session. Start a new one.");
             return desk.gone(Why::Failed(words));
         }
         // What was sent too late would start a turn of its own.
@@ -1479,7 +1479,7 @@ impl Speaks {
             Why::Stopped
         } else if self.shortens == Some(false) && line["is_error"] != true {
             // Say because there is too little in it.
-            Why::Failed(if said.is_empty() { format!("{LABEL} did not do it.") } else { said })
+            Why::Failed(if said.is_empty() { format!("{LABEL} couldn't do this.") } else { said })
         } else if line["is_error"] != true {
             Why::Done
         } else if line["api_error_status"] == 429 && self.limit.is_some() {

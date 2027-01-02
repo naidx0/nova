@@ -131,10 +131,10 @@ const SILENT: [&str; 13] = [
     "responsestreamdisconnected",
 ];
 
-const NO_MODEL: &str = "Your plan does not open this model, or it is gone.";
+const NO_MODEL: &str = "Your plan doesn't include this model, or it's no longer available.";
 const OFFLINE: &str = "No connection to the model. Is this computer online?";
-const OUT: &str = "You are signed out.";
-const OUT_OF: &str = "You are signed out of ";
+const OUT: &str = "You're signed out.";
+const OUT_OF: &str = "You're signed out of ";
 
 /// The number of a server where it only stands in words: "503 service unavailable", "API error (status 429 ..".
 fn answered(said: &str) -> Option<u64> {

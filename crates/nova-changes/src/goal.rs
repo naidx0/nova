@@ -61,7 +61,7 @@ impl Shelf {
             let lay = copy.repo.object(id)?;
             let words = |text: &[u8]| text.iter().copied().filter(|it| *it != b'\r').collect::<Vec<_>>();
             if lay != there && words(&lay) == words(&there) {
-                fs::write(&place, lay).or_else(|e| no(NoCode::Failed, format!("{path} could not be written: {e}")))?;
+                fs::write(&place, lay).or_else(|e| no(NoCode::Failed, format!("Couldn't write {path}: {e}")))?;
             }
         }
         Ok(())

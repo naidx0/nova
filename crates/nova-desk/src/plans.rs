@@ -2,7 +2,8 @@
 
 use crate::{Desk, words};
 use nova_model::{
-    Act, Body, ItemId, Kind, Ms, Pick, PlanId, Rev, Row, StepId, StepState, Thing, ThingId, Who, called, plain,
+    Act, Body, ItemId, Kind, Ms, Pick, PlanId, Rev, Row, StepId, StepState, Thing, ThingId, Who, called, of_account,
+    plain,
     plans::{By, DoPlan, Holds, Plan, Set, State, Step, Then, What, Wish},
 };
 use std::collections::HashSet;
@@ -126,11 +127,11 @@ impl Far {
     pub fn words(self) -> &'static str {
         match self {
             Self::ToCome => "",
-            Self::Works => "at work",
+            Self::Works => "running",
             Self::Waits => "needs you",
             Self::Done => "done",
             Self::Stopped => "stopped",
-            Self::Limit => "waits for its plan",
+            Self::Limit => "waiting for the plan to reset",
         }
     }
 }
@@ -162,16 +163,16 @@ fn old_says(step: &Step) -> Option<(String, &'static str)> {
     let old = step.old.as_ref().filter(|_| step.then != Some(Then::Again))?;
     let (how, again) = match step.state {
         State::Todo => return None,
-        State::Works | State::Waits => ("Works", "Do it again"),
-        State::Done => ("Done", "Do it again"),
-        State::Stopped(_) => ("Tried", "Again"),
+        State::Works | State::Waits => ("Working", "Redo"),
+        State::Done => ("Done", "Redo"),
+        State::Stopped(_) => ("Tried", "Retry"),
     };
-    Some((format!("{how} by the old words: {}", called(old)), again))
+    Some((format!("{how} with the earlier text: {}", called(old)), again))
 }
 
 /// What is proposed for a step that is there already.
 fn wish_says(step: &Step, wish: &Wish) -> Option<String> {
-    let from = if wish.from.is_some() { "Proposed" } else { "Written on another device too" };
+    let from = if wish.from.is_some() { "Proposed" } else { "Also edited on another device" };
     Some(match &wish.what {
         What::New => return None,
         What::Gone => format!("{from}: remove this step"),
@@ -187,12 +188,20 @@ fn wish_says(step: &Step, wish: &Wish) -> Option<String> {
 fn past_says(step: &Step) -> Option<String> {
     let last = step.before.first()?;
     Some(match step.before.len() {
-        1 => format!("Once before: {}", last.came),
-        n => format!("{n} times before, the last time: {}", last.came),
+        1 => format!("Tried once before: {}", last.came),
+        n => format!("Tried {n} times before, last result: {}", last.came),
     })
 }
 
 impl Desk {
+    /// The agent of the helper who does this step of the plan of `thing`, or will. Nothing where the thread does it itself.
+    pub fn helps_with<'a>(&'a self, thing: ThingId, step: &'a Step) -> Option<&'a str> {
+        let By::Helper(pick) = &step.by else { return None };
+        let own = step.thing.map(|it| self.provider(it)).filter(|it| !it.is_empty());
+        let picked = || pick.as_ref().map(|it| of_account(&it.agent).0);
+        Some(own.or_else(picked).unwrap_or_else(|| self.provider(thing)))
+    }
+
     /// What goes on by a plan or a list. Nothing when nothing of it is left to do.
     pub fn doing(&self, thing: ThingId) -> Option<Doing<'_>> {
         if let Some(it) = self.plan(thing).filter(|it| !it.over()).and_then(Doing::of) {
@@ -214,12 +223,14 @@ impl Desk {
         let later = || self.goes_on_later(step.thing?).map(|it| it.1);
         let said = match &step.state {
             State::Works | State::Waits => match step.then {
-                Some(Then::Stop) => "Stops now".into(),
-                Some(Then::Again) => "Stops, then it begins anew".into(),
+                Some(Then::Stop) => "Stopping".into(),
+                Some(Then::Again) => "Stopping, then restarting".into(),
                 None => line().unwrap_or_default(),
             },
             State::Done => step.came.clone(),
-            State::Stopped(why) if step.state.at_limit() => later().or_else(opens).unwrap_or_else(|| why.clone()),
+            State::Stopped(why) if step.state.at_limit() => {
+                later().or_else(opens).unwrap_or_else(|| words::of_note(why).into())
+            }
             State::Stopped(why) => why.clone(),
             State::Todo => {
                 let named = |all: &[StepId]| {
@@ -227,13 +238,13 @@ impl Desk {
                     words::and(all.iter().filter_map(name).collect())
                 };
                 match it.holds(at).filter(|_| step.due) {
-                    Some(Holds::Folder(id)) => format!("After {}, which works in the same folder", named(&[id])),
+                    Some(Holds::Folder(id)) => format!("After {}, which uses the same folder", named(&[id])),
                     Some(Holds::Here(id)) => format!("After {}", named(&[id])),
-                    Some(Holds::Full(_)) => "Next, as soon as there is room for it".into(),
+                    Some(Holds::Full(_)) => "Next, when a slot is free".into(),
                     Some(Holds::Needs(needs)) if step.needs.is_some() => format!("After {}", named(&needs)),
                     _ if at > 0 && it.needs(at) == it.needs(at - 1) => "At the same time".into(),
                     _ => match &step.needs {
-                        Some(needs) if needs.is_empty() && at > 0 => "Begins at once".into(),
+                        Some(needs) if needs.is_empty() && at > 0 => "Starts right away".into(),
                         Some(needs) if !needs.is_empty() => format!("After {}", named(needs)),
                         _ => String::new(),
                     },
@@ -265,7 +276,7 @@ impl Desk {
         let line = |of, says, acts| Under { of, says, since: None, to: None, acts };
         let wish = |what: &What| {
             let one = |(name, take)| (name, DoPlan::Wish { thing, step: id, what: what.clone(), take });
-            [(words::TAKE_IT, true), (words::LEAVE_IT, false)].map(one).into()
+            [(words::TAKE_IT, true), (words::DISCARD, false)].map(one).into()
         };
         if step.proposed() {
             return vec![line("wish", "Proposed".into(), wish(&What::New))];
@@ -278,10 +289,10 @@ impl Desk {
         // Before its plan is open it would only meet the limit again.
         let open = || self.step_opens(step).is_none() && step.thing.is_none_or(|it| self.goes_on_later(it).is_none());
         let stopped = (far == Far::Stopped || far == Far::Limit && open()) && step.old.is_none();
-        let now = line("now", says.unwrap_or_default(), stopped.then(|| again("Again")).into_iter().collect());
+        let now = line("now", says.unwrap_or_default(), stopped.then(|| again("Retry")).into_iter().collect());
         all.push(Under { since, to, ..now });
         if let Some((says, name)) = old_says(step) {
-            let tell = step.thing.map(|_| ("Tell it", DoPlan::Tell { thing, step: id }));
+            let tell = step.thing.map(|_| ("Send a message", DoPlan::Tell { thing, step: id }));
             all.push(line("old", says, tell.into_iter().chain([again(name)]).collect()));
         }
         if let Some((says, last)) = past_says(step).zip(step.before.first()) {
@@ -378,7 +389,7 @@ impl Desk {
             1 | 2 => {}
             n => names.push(format!("{} more", n - 2)),
         }
-        Some(format!("Then {} {}", words::and(names), if all.len() == 1 { "goes on" } else { "go on" }))
+        Some(format!("Then {} {}", words::and(names), if all.len() == 1 { "continues" } else { "continue" }))
     }
 
     /// Models that a helper of this thread could have beside its own: those of its other steps, then those that were

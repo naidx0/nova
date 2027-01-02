@@ -38,9 +38,9 @@ fn sort(kind: &str) -> Sort {
 
 fn trouble(why: &str) -> &str {
     match why.trim_start_matches("net::") {
-        "ERR_NAME_NOT_RESOLVED" => "there is no site by that name",
-        "ERR_CONNECTION_REFUSED" | "ERR_CONNECTION_TIMED_OUT" | "ERR_TIMED_OUT" => "the site does not answer",
-        "ERR_INTERNET_DISCONNECTED" => "this computer is not on the internet",
+        "ERR_NAME_NOT_RESOLVED" => "the site doesn't exist",
+        "ERR_CONNECTION_REFUSED" | "ERR_CONNECTION_TIMED_OUT" | "ERR_TIMED_OUT" => "the site isn't responding",
+        "ERR_INTERNET_DISCONNECTED" => "this computer is offline",
         why => why,
     }
 }

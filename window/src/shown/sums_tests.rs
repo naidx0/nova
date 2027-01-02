@@ -205,7 +205,7 @@ fn one_gets_back_what_was_there() {
     let foot = s.one(".sum-foot");
     let stood = s.rect(foot);
     assert!(s.all(SEND).is_empty() && s.all(BACK).is_empty());
-    assert_eq!(s.says(".sum-foot"), "Drag a number, the rest follows");
+    assert_eq!(s.says(".sum-foot"), "Drag a number to see the rest change");
     field(&mut s, 0);
     s.key(Key::Up, PLAIN);
     s.key(Key::Enter, PLAIN);
@@ -246,7 +246,7 @@ fn what_was_changed_is_sent_with_one_press_and_stays() {
     s.until("it was heard", |s| s.window.nova.desk.running().is_empty());
     s.run(600.0);
     let bubble = s.each(".row-mine .bubble").pop().unwrap();
-    assert_eq!(bubble, "Guests30Together€2,460The rest as it was");
+    assert_eq!(bubble, "Guests30Together€2,460The rest unchanged");
     let mut b = s.beside();
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
     for s in [&mut s, &mut b] {

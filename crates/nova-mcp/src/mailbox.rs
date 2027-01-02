@@ -99,7 +99,7 @@ enum Fault {
 impl From<io::Error> for Fault {
     fn from(why: io::Error) -> Self {
         Self::Lost(match why.kind() {
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "It said nothing for 20 seconds.".into(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "No response for 20 seconds.".into(),
             _ => "The connection was lost.".into(),
         })
     }
@@ -114,11 +114,11 @@ impl Fault {
 
 type Came<T> = Result<T, Fault>;
 
-const NOT_TAKEN: &str = "The address or the password is wrong.";
+const NOT_TAKEN: &str = "Wrong email address or password.";
 const NOT_AT_GOOGLE: &str =
-    "Google did not take this password. Make a new one while you are signed in with this same address.";
+    "Google didn't accept this password. Create a new one while signed in with this same address.";
 
-const FULL: &str = "The mail server lets nobody in at the moment.";
+const FULL: &str = "The mail server isn't accepting sign-ins right now.";
 
 /// Whether a server that says no to a sign-in means something else than the name or the password: too many lines, or that it
 /// cannot do it now. In doubt it is the password, for that is not said again and again.
@@ -181,7 +181,7 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
     mut connect: impl FnMut(&SocketAddr, Duration) -> io::Result<T>,
 ) -> Came<T> {
     use io::ErrorKind as Kind;
-    let missing = || Fault::No(format!("Could not find {to}. Check your network and try again."));
+    let missing = || Fault::No(format!("Couldn't find {to}. Check your network and try again."));
     let lookup = Instant::now();
     let found = resolve().or_else(|why| {
         let transient = matches!(why.kind(), Kind::Interrupted | Kind::TimedOut | Kind::WouldBlock);
@@ -253,7 +253,7 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
         Kind::NetworkUnreachable | Kind::HostUnreachable => {
             format!("No route to {to}. Check your network and try again.")
         }
-        _ => format!("Nothing answers at {to}. Check your network and try again."),
+        _ => format!("{to} isn't responding. Check your network and try again."),
     };
     no(words)
 }
@@ -266,16 +266,19 @@ fn dial(to: &str) -> Came<TcpStream> {
 }
 
 fn sealed(wire: TcpStream, host: &str) -> Came<Box<dyn Both>> {
-    let wrong = |_| Fault::No(format!("{host} cannot be reached in a safe way."));
+    let wrong = |_| Fault::No(format!("Couldn't connect to {host} securely."));
     #[allow(deprecated, reason = "the same one as for addresses")]
     let ring = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(ring).with_safe_default_protocol_versions().map_err(wrong)?;
     let config = config.with_platform_verifier().map_err(wrong)?.with_no_client_auth();
-    let name = ServerName::try_from(host.to_owned()).map_err(|_| Fault::No(format!("{host} is no computer.")))?;
+    let name =
+        ServerName::try_from(host.to_owned()).map_err(|_| Fault::No(format!("{host} isn't a valid server name.")))?;
     let mut wire = StreamOwned::new(ClientConnection::new(Arc::new(config), name).map_err(wrong)?, wire);
     // Now, and not with the first word: who is not the one we want is told nothing.
     while wire.conn.is_handshaking() {
-        wire.conn.complete_io(&mut wire.sock).map_err(|_| Fault::No(format!("{host} does not prove who it is.")))?;
+        wire.conn
+            .complete_io(&mut wire.sock)
+            .map_err(|_| Fault::No(format!("Couldn't verify the identity of {host}.")))?;
     }
     Ok(Box::new(wire))
 }
@@ -360,7 +363,7 @@ impl Imap {
             let said = self.said()?;
             match said.words.strip_prefix(tag) {
                 Some(rest) if rest.trim_start().to_uppercase().starts_with("OK") => return Ok(all),
-                Some(_) => return no("The mail server says no."),
+                Some(_) => return no("The mail server refused the request."),
                 None => all.push(said),
             }
         }
@@ -427,7 +430,7 @@ impl Imap {
     fn idles(&mut self, goes_on: &dyn Fn() -> bool) -> Came<bool> {
         let tag = self.begin("IDLE")?;
         if !self.said()?.words.starts_with('+') {
-            return no("It does not listen.");
+            return no("The mail server isn't responding.");
         }
         let (mut line, mut said) = (vec![], false);
         for _ in 0..LOOKS {
@@ -579,7 +582,7 @@ impl Imap {
         let Some(name) = self.sent()? else { return Ok(()) };
         let tag = self.begin(&format!("APPEND \"{name}\" (\\Seen) {{{}}}", letter.len()))?;
         if !self.said()?.words.starts_with('+') {
-            return no("It does not take it.");
+            return no("The mail server didn't accept it.");
         }
         write!(self.wire.get_mut(), "{letter}\r\n")?;
         self.wire.get_mut().flush()?;
@@ -765,7 +768,7 @@ impl Smtp {
             }
             return match line.first() {
                 Some(b'2' | b'3') => Ok(()),
-                _ => no(format!("It was not sent. The mail server says: {}", flat(&String::from_utf8_lossy(&line)))),
+                _ => no(format!("Not sent. The mail server says: {}", flat(&String::from_utf8_lossy(&line)))),
             };
         }
     }
@@ -791,7 +794,7 @@ impl Smtp {
             plain.say("STARTTLS")?;
             // What somebody slipped in before the seal is not listened to.
             if !plain.0.buffer().is_empty() {
-                return no(format!("{name} cannot be reached in a safe way."));
+                return no(format!("Couldn't connect to {name} securely."));
             }
             wire.flush()?;
             let mut me = Self(BufReader::new(sealed(wire, name)?), socket);
@@ -806,7 +809,7 @@ impl Smtp {
     fn known(mut self, of: &Mailbox) -> Came<Self> {
         let who = STANDARD.encode(format!("\0{}\0{}", of.address, of.password));
         match self.say(&format!("AUTH PLAIN {who}")) {
-            Err(Fault::No(_)) => no("It was not sent. The mail server does not take this password for sending."),
+            Err(Fault::No(_)) => no("Not sent. The mail server didn't accept this password for sending."),
             other => other.map(|()| self),
         }
     }
@@ -833,7 +836,7 @@ impl Mailbox {
             _ = me_too.listens(me, &begun);
             _ = me_too.listens.compare_exchange(me, me + 1, Relaxed, Relaxed);
         });
-        begins.recv().unwrap_or_else(|_| no("It does not listen.")).map(|()| json!({}))
+        begins.recv().unwrap_or_else(|_| no("The mail server isn't responding.")).map(|()| json!({}))
     }
 
     /// Ends when nobody wants it any more, or when the password is not taken. A line that ended it draws anew, after a pause.
@@ -1198,7 +1201,7 @@ impl Mailbox {
     }
 
     fn letter(&mut self, id: &str) -> Came<Vec<u8>> {
-        let gone = || Fault::No("This mail is not there any more.".into());
+        let gone = || Fault::No("This email no longer exists.".into());
         // One that was found somewhere else than in the inbox says so.
         let places = [("all-", "\\all"), ("archive-", "\\archive")];
         let place = places.into_iter().find_map(|(place, what)| Some((id.strip_prefix(place)?, what)));
@@ -1222,7 +1225,7 @@ impl Mailbox {
 
     fn whole(&mut self, id: &str) -> Came<Value> {
         let letter = self.letter(id)?;
-        let Some(letter) = read(&letter) else { return no("This mail cannot be read.") };
+        let Some(letter) = read(&letter) else { return no("Couldn't read this email.") };
         let (name, at) = from(&letter);
         let text = letter.body_text(0).unwrap_or_default();
         Ok(json!({
@@ -1233,10 +1236,10 @@ impl Mailbox {
     /// `Lost` only when it may have left.
     fn reply(&mut self, id: &str, words: &str) -> Came<Value> {
         let letter = self.letter(id).map_err(|fault| Fault::No(fault.words()))?;
-        let Some(letter) = read(&letter) else { return no("This mail cannot be read.") };
+        let Some(letter) = read(&letter) else { return no("Couldn't read this email.") };
         let (_, to) = from(&letter);
         if !is_address(&to) {
-            return no("Nobody can be answered there.");
+            return no("You can't reply to this email.");
         }
         let all = answer(&self.address, &to, &letter, words);
         self.delivers(&[to], &all)?;
@@ -1381,10 +1384,10 @@ pub fn program(args: &[String]) -> ExitCode {
 
 fn check(mailbox: &mut Mailbox) -> Came<()> {
     if !is_address(&mailbox.address) {
-        return no("This is no mail address.");
+        return no("Enter a valid email address.");
     }
     if mailbox.password.is_empty() || !mailbox.password.chars().all(|c| c.is_ascii_graphic()) {
-        return no("This is no password for apps.");
+        return no("This isn't an app password.");
     }
     mailbox.with(|imap| imap.inbox().map(|_| ()))
 }

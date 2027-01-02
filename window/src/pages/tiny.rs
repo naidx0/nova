@@ -263,7 +263,7 @@ impl Tiny {
 
 pub fn weighs(nova: &Nova) -> Weight {
     let (many, bytes) = nova.see::<Tiny>().dots.weighs();
-    Weight { what: "pictures of small pages", many, bytes }
+    Weight { what: "small page previews", many, bytes }
 }
 
 pub fn begins() {
@@ -338,8 +338,8 @@ fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Op
                     on:focus={|doc: &mut Document, ev: &mut Event| if doc.matches(ev.current, ":focus-visible") { reaches(doc, ev.current, By::Near) }}
                     on:click={|doc: &mut Document, ev: &mut Event| uses(doc, ev)}></button>
                 <div class="inlay-ways">
-                    <button class="icon" title="Open beside" aria-label="Open this page beside" on:click={|doc: &mut Document, ev: &mut Event| goes_large(doc, ev.current, false)}><i:{Icon::Sides}/></button>
-                    <button class="icon" title="Open large" aria-label="Open this page large" on:click={|doc: &mut Document, ev: &mut Event| goes_large(doc, ev.current, true)}><i:{Icon::Larger}/></button>
+                    <button class="icon" title="Open to the side" aria-label="Open this page to the side" on:click={|doc: &mut Document, ev: &mut Event| goes_large(doc, ev.current, false)}><i:{Icon::Sides}/></button>
+                    <button class="icon" title="Expand" aria-label="Expand this page" on:click={|doc: &mut Document, ev: &mut Event| goes_large(doc, ev.current, true)}><i:{Icon::Larger}/></button>
                 </div>
             </div>
             if !data.is_empty() { <p class="inlay-lacks" hidden={true}></p> }
@@ -1670,7 +1670,7 @@ mod tests {
     /// Code of more than 64 lines comes in parts. A page is one thing.
     #[test]
     fn a_long_page_on_its_way_is_never_code() {
-        let mut s = answer("Good");
+        let mut s = answer("OK");
         for lines in [3, 10, 70, 71, 140] {
             let page: String = (0..lines).map(|n| format!("<p>Line {n}</p>\n")).collect();
             comes_so_far(&mut s, &format!("So it goes:\n\n```page\ntitle Lines\n{page}"));
@@ -1683,7 +1683,7 @@ mod tests {
     /// With each word that comes it stays the very same place, and all that is there of it goes to one page out of sight.
     #[test]
     fn a_page_on_its_way_is_one_place_and_one_page_that_grows() {
-        let mut s = answer("Good");
+        let mut s = answer("OK");
         web(&mut s.window.nova).tiny.pretends = Some(10);
         let far = |lines: usize| -> String { (0..lines).map(|n| format!("<p>Line {n}</p>\n")).collect() };
         let comes = |s: &mut Screen, lines| {
@@ -1724,7 +1724,7 @@ mod tests {
     /// Its file is read when its head line is there, so no word of the page stands there without its numbers.
     #[test]
     fn a_page_on_its_way_has_what_its_file_says() {
-        let mut s = answer("Good");
+        let mut s = answer("OK");
         web(&mut s.window.nova).tiny.pretends = Some(10);
         let thing = crate::talk::tests::thing(&s);
         let folder = crate::files::works_in(&s.window.nova, thing).unwrap();

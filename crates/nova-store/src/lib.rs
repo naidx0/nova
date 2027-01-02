@@ -62,7 +62,14 @@ const COMES: i64 = -1;
 const LOG: i64 = 4 << 20;
 /// SQLite's own number: with so many pages in the log, whoever writes moves them into the file.
 const USUAL: i32 = 1_000;
-const FULL: &str = "The disk is full, so Nova could not save. Make some room and try again.";
+/// Once texts of so many letters wait for the index of the search they go in together. With less at once it writes as many pages
+/// again and again. With more they would need a second page of the file while they wait, and that is written with each of them.
+pub const PAGE: usize = 2_800;
+/// A text of so many letters goes in by itself and at once: beside the others it would not fit into that page.
+const LONG: usize = 1_000;
+/// A shorter text counts as one of so many letters, because it is read by itself.
+const SHORT: usize = 250;
+const FULL: &str = "The disk is full, so Nova couldn't save. Free up space and try again.";
 
 #[derive(Debug)]
 pub enum Error {
@@ -81,7 +88,7 @@ impl Error {
         match self {
             Self::No(_) | Self::Newer => None,
             Self::Sql(e @ rusqlite::Error::SqliteFailure(..)) => Some(e.to_string()),
-            Self::Sql(_) => Some("a row could not be read".into()),
+            Self::Sql(_) => Some("a row couldn't be read".into()),
             Self::Io(e) => Some(e.to_string()),
         }
     }
@@ -91,19 +98,19 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::No(no) => f.write_str(&no.words),
-            Self::Newer => {
-                f.write_str("This work was saved by a newer Nova. Update Nova to open it. Nothing was changed.")
-            }
+            Self::Newer => f.write_str(
+                "This data was saved by a newer version of Nova. Update Nova to open it. Nothing was changed.",
+            ),
             Self::Sql(e) if e.sqlite_error_code() == Some(ErrorCode::DiskFull) => f.write_str(FULL),
             Self::Sql(e) if is_unknown(e) => {
-                f.write_str("This was saved by another version of Nova, and this one cannot read it. Update Nova.")
+                f.write_str("This was saved by another version of Nova that this one can't read. Update Nova.")
             }
-            Self::Sql(e) if is_damage(e) => f.write_str(
-                "A part of Nova's file on this disk is damaged, and this was in it. Your other sessions are fine.",
-            ),
-            Self::Sql(e) => write!(f, "Nova could not save or read its file: {e}"),
+            Self::Sql(e) if is_damage(e) => {
+                f.write_str("Part of Nova's data file is damaged, and this was in it. Your other sessions are fine.")
+            }
+            Self::Sql(e) => write!(f, "Nova couldn't save or read its data: {e}"),
             Self::Io(e) if e.kind() == io::ErrorKind::StorageFull => f.write_str(FULL),
-            Self::Io(e) => write!(f, "Nova could not reach its file: {e}"),
+            Self::Io(e) => write!(f, "Nova couldn't open its data: {e}"),
         }
     }
 }
@@ -200,6 +207,8 @@ pub struct Store {
     keep: Keep,
     growing: HashMap<ItemId, Growing>,
     pieces: Pieces,
+    /// About so many letters wait for the index. 0: none.
+    left: usize,
     aside: Option<PathBuf>,
 }
 
@@ -321,7 +330,9 @@ impl Store {
         let start = StartId::new();
         tx.execute("UPDATE host SET rev = max(rev, (SELECT coalesce(max(rev), 0) FROM rows))", [])?;
         tx.execute("UPDATE starts SET last = (SELECT rev FROM host) WHERE last IS NULL", [])?;
-        tx.execute("INSERT INTO starts VALUES (?, NULL)", [start.0])?;
+        // In two steps, so that `words_wait_over` takes it for no earlier version: damage to the index must not cost a start.
+        tx.execute("INSERT INTO starts VALUES (?, 0)", [start.0])?;
+        tx.execute("UPDATE starts SET last = NULL WHERE id = ?", [start.0])?;
         tx.execute("UPDATE host SET rev = rev + ?", [SKIP])?;
         let (host, rev) = tx.query_row("SELECT id, rev FROM host", [], |r| Ok((HostId(r.get(0)?), r.get(1)?)))?;
         tx.execute("DELETE FROM acts WHERE at < ?", [now() - 90 * 24 * 3600 * 1000])?;
@@ -329,6 +340,7 @@ impl Store {
         moments::tidies(&tx, now())?;
         // Touches what a start needs, so that damage there shows now and not in the middle of the work.
         tx.query_row("SELECT count(*), (SELECT count(*) FROM items WHERE open = 1) FROM rows", [], |_| Ok(()))?;
+        let waits: usize = tx.query_row("SELECT count(*) FROM words_wait", [], |r| r.get(0))?;
         tx.commit()?;
         let (pieces, left) = Pieces::open(&PathBuf::from(format!("{}-words", file.display())))?;
         let growing = HashMap::new();
@@ -345,6 +357,7 @@ impl Store {
             keep: Keep::Disk,
             growing,
             pieces,
+            left: waits * SHORT,
             aside: None,
         };
         // Damage to one item must not cost the others. It says so itself when it is opened.
@@ -429,7 +442,8 @@ impl Store {
         _ = self.db.release_memory();
     }
 
-    /// For searching beside the writer, without holding it up. Words that still stream are not there yet: see `save_words`.
+    /// For searching beside the writer, without holding it up. Words that still stream are not there yet: see `save_words`. Those
+    /// that were said a moment ago are not found yet: see `indexes`.
     pub fn finder(&self) -> Result<Finder> {
         Finder::open(&self.file)
     }
@@ -447,9 +461,9 @@ impl Store {
         self.keeps(keep)?;
         let (value, news) = {
             let news = News { rev: self.rev + 1, ..News::default() };
-            let mut write = Write { db: self.db.transaction()?, growing: &self.growing, now: now(), news };
+            let mut write = Write { db: self.db.transaction()?, growing: &self.growing, now: now(), news, left: 0 };
             let value = change(&mut write)?;
-            let Write { db, mut news, .. } = write;
+            let Write { db, mut news, left, .. } = write;
             let some = !news.rows.is_empty() || !news.items.is_empty();
             let notes = some && (news.rows.is_empty() || news.rev - self.noted >= LAGS);
             if !some {
@@ -463,6 +477,7 @@ impl Store {
             if notes {
                 self.noted = news.rev;
             }
+            self.left += left;
             (value, news)
         };
         self.rev = news.rev;
@@ -499,7 +514,7 @@ impl Store {
             .prepare_cached("SELECT hash, outcome FROM acts WHERE id = ?")?
             .query_row([it.id.0], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let clash = || Outcome::No(no(NoCode::Clash, "This was already used for something else, so it was not done."));
+        let clash = || Outcome::No(no(NoCode::Clash, "This was already used for something else, so nothing was done."));
         if let Some((first, outcome)) = before {
             return Ok((if first == hash { parse(&outcome)? } else { clash() }, None));
         }
@@ -697,6 +712,24 @@ impl Store {
             self.pieces.waits();
         }
         Ok(Some(at))
+    }
+
+    /// Puts what was said into the index, where a search finds it, once so many letters wait for that: a `PAGE`, or 1 for who
+    /// searches now.
+    pub fn indexes(&mut self, least: usize) -> Result<()> {
+        if self.left < least {
+            return Ok(());
+        }
+        // When this fails it comes again with the next search, or with as much more.
+        self.left = 1;
+        // They stay marked as long as they are not in the index, so this never waits for the disk.
+        self.keeps(Keep::Soon)?;
+        let tx = self.db.transaction()?;
+        tx.execute("INSERT OR REPLACE INTO words (rowid, text) SELECT key, text FROM words_wait", [])?;
+        tx.execute("DELETE FROM words_wait", [])?;
+        tx.commit()?;
+        self.left = 0;
+        Ok(())
     }
 
     /// Whether something is still being said. Nothing: all words are in their rows.

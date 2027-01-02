@@ -585,7 +585,7 @@ async fn a_busy_site_says_when_to_come_back_without_asking_for_a_different_link(
     let _engine = Engine::start(home);
     let mut w = Window::open(home);
     let project = w.workspace().await;
-    for why in ["1 Jan 2030 at 00:00 UTC", "37 seconds", "wait"] {
+    for why in ["1 Jan 2030 at 00:00 UTC", "37 seconds", "later"] {
         let answer = preview(&mut w, project, "https://github.com/example/recipes").await.unwrap_err();
         assert_eq!(answer.code, NoCode::Failed);
         assert!(answer.words.contains("GitHub") && answer.words.contains(why), "{}", answer.words);

@@ -63,7 +63,7 @@ fn plays(data: &Path) {
         (REFUND, "read src/till.ts\nsay Both were charged twice at 17:14. I can give the second one back.\nask till refund 24.00 --card 4411\nsay Done. 24.00 euros are on their way to the card that ends in 4411.".to_owned()),
         (PHOTOS, "say I make them smaller, and the page asks for the small ones.\nread src/photos.ts\nrun npm run shrink\nsleep 200\nran npm run shrink => 48 photos, 31 MB to 4 MB\nedit src/photos.ts 'large' => 'small'\nrun npm test\nsleep 200\nran npm test => 48 passed\nsay All 48 photos are small now: 4 MB in place of 31. The page asks for the small ones, and the large ones stay where they were.".into()),
         (WORDS, "say I begin with the breads.\nread texts/bread.md\nedit texts/fr/bread.md Pain de campagne\nlimit 300".into()),
-        (PAY, format!("read src/pay.ts, src/cart.ts\ncall plan {plan}\nsay I wrote a plan with six steps. Nothing is changed before you start it.")),
+        (PAY, format!("read src/pay.ts, src/cart.ts\ncall plan {plan}\nsay I wrote a plan with six steps. Agents can't change anything before you start it.")),
         (STEPS[0], "read src/pay.ts, src/cart.ts, src/bank.ts\nsleep 300\nsay The button calls pay() at each press, and nobody asks whether it runs.".into()),
         (STEPS[1], "edit test/twice.test.ts test('pays once', function () { press(pay, 2) })\nrun npm test -- twice ## See it fail\nhold plan-1\nran npm test -- twice => 1 failed\nsay The test presses twice and is red.".into()),
         (STEPS[2], "edit src/payment.ts export function id(cart) { return cart.payment ??= crypto.randomUUID() }\nedit src/pay.ts charge(cart.total) => charge(cart.total, { id: id(cart) })\nsay Each cart has one id now.".into()),
@@ -447,7 +447,7 @@ fn hour(wide: f32, high: f32) {
     h.opens(pay);
     h.step("42-what-came-of-the-plan");
     h.presses(".pane.on");
-    h.press_says(".pane.on button", "Ran the tests");
+    h.press_says(".pane.on button", "Ran tests");
     h.step("43-what-it-did");
     h.press_says(".pane.on button", "+1in 1 file");
     h.step("44-the-lines");

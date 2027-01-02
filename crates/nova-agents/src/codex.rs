@@ -999,7 +999,7 @@ impl Speaks {
             (Sent::Thread, None)
                 if self.keeps.as_ref().is_some_and(|it| result["activePermissionProfile"]["id"] != *it.name) =>
             {
-                desk.gone(Why::Failed(format!("{LABEL} cannot be kept to its folder. A newer version of it can.")));
+                desk.gone(Why::Failed(format!("{LABEL} can't be limited to its folder. A newer version can.")));
             }
             (Sent::Thread, None) if self.hears_own(&result["instructionSources"]) => {
                 desk.gone(Why::Failed(rooms::tells_own(LABEL)));
@@ -1047,7 +1047,7 @@ impl Speaks {
                 desk.ready(copies.or_else(|| self.resumed.then(|| self.thread.clone())), self.model.clone());
             }
             (Sent::Thread, Some(error)) if self.resumed && error.contains("no rollout") => {
-                desk.gone(Why::Failed(format!("{LABEL} does not have this talk any more. Go on in a new session.")));
+                desk.gone(Why::Failed(format!("{LABEL} no longer has this session. Start a new one.")));
             }
             (Sent::Thread, Some(error))
                 if (error.contains(ASKS_FIRST) || error.contains("pproval"))
@@ -1879,7 +1879,7 @@ mod failed_lists {
     use super::*;
     use tokio::time::{Duration, Instant, sleep_until};
 
-    const NOTICE: &str = "Nova cannot see whether your command still runs.";
+    const NOTICE: &str = "Nova can't tell if your command is still running.";
 
     fn notices(desk: &Desk) -> usize {
         desk.told()

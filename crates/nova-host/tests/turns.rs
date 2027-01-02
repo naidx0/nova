@@ -440,7 +440,7 @@ async fn an_agent_that_stalls_is_ended_and_the_thread_says_so() {
     let unsure = w.say(thing, "hush").await;
     w.ended(thing, 1).await;
     assert_eq!(w.sent(unsure), Some(Sent::Unsure));
-    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("did not take")));
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("didn't accept")));
     // It says something and then nothing more. It has changed nothing, so it is asked once more, and no third time.
     w.say(thing, "say hello\nwait").await;
     w.ended(thing, 3).await;
@@ -570,7 +570,7 @@ async fn an_agent_that_cannot_start_says_why_and_the_message_can_go_again() {
     w.ok(act).await;
     w.ended(thing, 2).await;
     assert_eq!(w.sent(slow), Some(Sent::NotSent));
-    assert!(w.thing(thing).line.contains("did not start"));
+    assert!(w.thing(thing).line.contains("didn't start"));
 
     // Nobody there at all.
     let mut nobody = pick("fine");
@@ -675,6 +675,36 @@ async fn what_is_deleted_is_gone_also_while_it_runs() {
     later.until("an answer", |w| w.got.len() == 1 && w.items.contains_key(&thing)).await;
     assert_eq!(later.got, [Got::Find(vec![])]);
     assert!(later.items[&thing].is_empty() && !later.things.contains_key(&thing));
+}
+
+/// What is said goes into the index together, once there is a page of it. Whoever searches finds the last of it all the same, also
+/// when the engine was killed before it was in there.
+#[tokio::test]
+async fn what_was_said_a_moment_ago_is_found_though_it_waits_for_the_index() {
+    let (folder, mut host, mut w, thing) = desk().await;
+    let mut waited = vec![];
+    for n in 1..=12 {
+        w.say(thing, &format!("say number {n}")).await;
+        w.ended(thing, n).await;
+        waited.push(wait_for_the_index(folder.path()));
+    }
+    assert!(waited.iter().all(|it| *it < 16) && waited.iter().any(|it| *it > 3), "{waited:?}");
+    let found = async |w: &mut Window, text: &str| {
+        let had = w.got.len();
+        w.send(Up::Get { id: 1, get: Get::Find { text: text.into(), count: 9 } });
+        w.until("an answer", |w| w.got.len() > had).await;
+        let Some(Got::Find(all)) = w.got.last() else { panic!("{:?}", w.got.last()) };
+        all.iter().map(|it| (it.thing, it.around.clone())).collect::<Vec<_>>()
+    };
+    w.say(thing, "say quicksilver").await;
+    w.ended(thing, 13).await;
+    assert_eq!(found(&mut w, "quicksilver").await, [(thing, "quicksilver".to_owned())]);
+    assert_eq!(wait_for_the_index(folder.path()), 0);
+    w.say(thing, "say marzipan").await;
+    w.ended(thing, 14).await;
+    host.kill_and_start();
+    let mut later = Window::open(folder.path());
+    assert_eq!(found(&mut later, "marzipan").await, [(thing, "marzipan".to_owned())]);
 }
 
 #[tokio::test]
@@ -1290,7 +1320,7 @@ async fn who_has_no_check_of_its_own_asks_first_under_auto() {
     w.say_to(thing, "say Three", "other").await;
     w.ended(thing, 3).await;
     let notes = w.all(thing).filter_map(|it| if let Body::Note(it) = &it.body { Some(&**it) } else { None });
-    assert_eq!(notes.collect::<Vec<_>>(), ["Other has no Auto, so it asks first."]);
+    assert_eq!(notes.collect::<Vec<_>>(), ["Other doesn't support Auto, so it asks first."]);
 }
 
 /// One that can neither check nor ask does not run at all, and nothing says that it asks first. With several that only
@@ -1312,13 +1342,9 @@ async fn it_is_said_once_of_each_agent_that_asks_first_and_of_none_that_cannot()
         w.say_to(thing, "say Hello", name).await;
         w.ended(thing, n + 1).await;
     }
-    assert!(
-        matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("cannot be told to ask")),
-        "{:?}",
-        w.ends(thing)
-    );
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("can't be set to ask")), "{:?}", w.ends(thing));
     let notes: Vec<_> = w.notes(thing).into_iter().filter(|it| !it.contains("got a summary")).collect();
-    assert_eq!(notes, ["one has no Auto, so it asks first.", "two has no Auto, so it asks first."]);
+    assert_eq!(notes, ["one doesn't support Auto, so it asks first.", "two doesn't support Auto, so it asks first."]);
 }
 
 /// A device that was away for a week does not widen what was narrowed at the computer meanwhile.
@@ -1411,10 +1437,10 @@ async fn what_goes_wrong_is_said_with_the_name_that_a_person_knows() {
         w.ok(Act::Rights(Rights::Asks)).await;
         w.say_to(thing, "say Hello again", &name).await;
         w.ended(thing, 2).await;
-        let instead = "Choose another agent, or let agents do everything in Settings.";
+        let instead = "Choose another agent, or allow everything in Settings.";
         let expect = [
-            Why::Failed(format!("{label} ended before it was ready.")),
-            Why::Failed(format!("{label} cannot be told to ask before commands. {instead}")),
+            Why::Failed(format!("{label} closed before it was ready.")),
+            Why::Failed(format!("{label} can't be set to ask before commands. {instead}")),
         ];
         assert_eq!(w.ends(thing), expect, "{name}");
     }
@@ -1428,7 +1454,7 @@ async fn an_agent_that_cannot_be_told_does_not_work_with_more_than_is_allowed() 
     w.say(thing, "say Hello").await;
     w.ended(thing, 1).await;
     let why = format!("{:?}", w.ends(thing));
-    assert!(why.contains("Pretend cannot be told to ask before commands"), "{why}");
+    assert!(why.contains("Pretend can't be set to ask before commands"), "{why}");
     assert!(!told(folder.path()).iter().any(|line| line.starts_with("start ")));
     w.ok(Act::Rights(Rights::All)).await;
     w.say(thing, "say Hello again").await;

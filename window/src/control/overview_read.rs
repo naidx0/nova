@@ -26,7 +26,7 @@ fn service(key: &str) -> Server {
 
 /// Its sign-in is over, from one moment to the next.
 fn breaks(it: &Server) -> Server {
-    let works = Works::No("Sign in again to use this service.".into());
+    let works = Works::No("Sign in to use this service. again".into());
     Server { rev: it.rev + 1, login: Some(Login::Expired), works, ..it.clone() }
 }
 
@@ -72,7 +72,7 @@ fn at(s: &mut Screen, what: &str) -> [f32; 4] {
 #[test]
 fn what_the_pointer_is_at_stays_while_something_comes_that_needs_the_person() {
     let mut moved = vec![];
-    for what in ["#next-figma", "#works-program-2", ".shop-grid .shop-one", "#connect", "#shop-every"] {
+    for what in ["#program-6", "#this-computer", "#add-computer", "#shop-add"] {
         for out in [0, 1] {
             let (mut s, has) = page(out);
             let node: NodeId = s.all(what)[0];
@@ -86,10 +86,9 @@ fn what_the_pointer_is_at_stays_while_something_comes_that_needs_the_person() {
             if was != is {
                 moved.push(format!("{what}, with {out} signed out: from {was:?} to {is:?}"));
             }
-            // The words say at once how it is.
-            let says = s.says(".shop-side h2");
-            let right = if out == 0 { "Stripe needs you" } else { "2 need you" };
-            if says != right {
+            // Its own line says at once how it is.
+            let says = s.told(&format!("#server-{}", has[1].id));
+            if !says.contains("Sign-in expired") {
                 moved.push(format!("{what}, with {out} signed out, it says: {says}"));
             }
             s.over_nothing();
@@ -178,7 +177,6 @@ fn not_now_holds_in_a_new_window_and_after_more_visits() {
 #[test]
 fn with_six_that_need_somebody_each_has_its_press_and_none_moves_by_it() {
     let (mut s, _) = page(6);
-    assert_eq!(s.says(".shop-side h2"), "6 need you");
     let names = s.each(".shop-needs .shop-need b");
     assert_eq!(names.len(), 6, "{names:?}");
     for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)] {
@@ -193,7 +191,6 @@ fn with_six_that_need_somebody_each_has_its_press_and_none_moves_by_it() {
     }
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(600.0);
-    assert_eq!(s.all(".shop-grid .shop-one").len() % 3, 0, "whole rows, also after the window was narrow");
     // One signs in elsewhere while the pointer is at another one.
     let node = s.all(".shop-needs .shop-need")[3];
     let act = s.part(node, ".act");
@@ -203,10 +200,11 @@ fn with_six_that_need_somebody_each_has_its_press_and_none_moves_by_it() {
     let one = |(n, (name, label)): (usize, &(&str, &str))| json!({"name": name, "label": label, "version": "1.0.0", "signed_in": n != 2 && n != 3, "says_who": true, "sign_in": "sleep 20"});
     tells(s.folder(), "agents.json", &json!(AGENTS.iter().enumerate().map(one).collect::<Vec<_>>()));
     super::connected::checks(&mut s.window.nova);
-    s.until("one is in", |s| s.each(".shop-needs .shop-need").iter().any(|it| it.contains("Connected")));
+    // On a slow machine they come in one after the other.
+    let left = |s: &Screen| s.each(".shop-needs .shop-need").iter().filter(|it| !it.contains("Connected")).count();
+    s.until("two are left", |s| left(s) == 2);
     s.run(600.0);
-    assert_eq!(s.rect(act), was);
-    assert_eq!(s.says(".shop-side h2"), "2 need you", "so many as are left");
+    assert_eq!((s.rect(act), left(&s)), (was, 2));
     s.still("first-six-some-in");
 }
 

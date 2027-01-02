@@ -166,18 +166,18 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, talk: Thi
     let node = ui!(retain doc, at =>
         <div class="in-side">
             if !all.is_empty() {
-                <div class="lasts runs" role="group" aria-label="Runs here"
+                <div class="lasts runs" role="group" aria-label="Running here"
                     on:pointerenter={move |doc: &mut Document, ev: &mut Event| {
                         stands(doc, ev, move |n, held| still(n, held.then_some((new, talk))));
                     }}
                     on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>
-                    <h3 class="head">"Runs here"</h3>
+                    <h3 class="head">"Running here"</h3>
                     for (key, it) in all.iter(), key = *key {
                         <div class="run">{|doc: &mut Document, at| row(doc, at, nova, (new, talk), it)}</div>
                     }
                 </div>
             }
-            <div class="kinds" role="group" aria-label="Open in the side">
+            <div class="kinds" role="group" aria-label="Open in side pane">
                 <button id="new-terminal" class="act bare kind" on:click={press(move |n| terminal::start(n, new, None))}><i:{Icon::Terminal}/><span>"Terminal"</span></button>
                 if here {
                     <button id="new-file" class="act bare kind" on:click={press(move |n| n.choose(OpenDialog::default(), move |n, all| {
@@ -186,8 +186,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, talk: Thi
                 }
             </div>
             if !made.is_empty() {
-            <div ref={&mut line} class="kinds made-line" class:made-whole={nova.see::<Whole>().0 == Some(new)} role="group" aria-label="Changed last">
-                <span class="kinds-last">"Changed last"</span>
+            <div ref={&mut line} class="kinds made-line" class:made-whole={nova.see::<Whole>().0 == Some(new)} role="group" aria-label="Recently changed">
+                <span class="kinds-last">"Recently changed"</span>
                 for path in made.iter(), key = path.clone() {
                     <button class="act bare kind made-last" title={path.clone()} on:click={opens({ let path = path.clone(); move |n| reads(n, new, talk, &path) })}>
                         <i:{Icon::FileText}/><span class="fades">{nova_model::files::names(path).next().unwrap_or(path).to_owned()}</span>
@@ -286,7 +286,7 @@ impl Does {
 
     /// To the session that it runs for.
     pub fn goes_there(talk: String, does: Press) -> Self {
-        Self { says: "Go there", of: Some(talk), sign: Some(Icon::MessageSquare), does }
+        Self { says: "Open session", of: Some(talk), sign: Some(Icon::MessageSquare), does }
     }
 }
 
@@ -297,7 +297,7 @@ pub(super) fn turns(it: &Job, again: bool) -> Does {
     if on { Does { says: AGAIN, of: None, sign: (!again).then_some(Icon::RefreshCw), does } } else { Does::stops(does) }
 }
 
-pub const AGAIN: &str = "Start again";
+pub const AGAIN: &str = "Restart";
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drawn(

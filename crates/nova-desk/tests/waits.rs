@@ -219,7 +219,7 @@ fn what_is_typed_in_it_is_told_and_a_window_that_is_gone_asks_what_becomes_of_it
     w.rest();
     assert!(w.app.desk.needs().contains(&Need::Waits(t)));
     let card = w.app.desk.card(Need::Waits(t), None).unwrap();
-    assert_eq!(card.title, "You were changing this");
+    assert_eq!(card.title, "You were editing this");
     assert_eq!(card.shows, Shows::Words("One, and a ha".into()));
     assert_eq!(says(&w, t), ["One.", "Two."], "nothing goes by itself");
     w.app.desk.goes_changed(t, true);
@@ -640,7 +640,7 @@ fn while_one_is_held_by_a_window_that_is_gone_the_press_on_another_says_so() {
     w.app.notes.clear();
     assert!(!w.app.desk.edit(t, two));
     w.act();
-    assert_eq!(w.app.notes, ["Another waiting message is still being changed."]);
+    assert_eq!(w.app.notes, ["Finish editing the other queued message first."]);
     assert!(w.app.desk.edits(t).is_none());
     // The one itself can be taken up again, and then the other.
     assert!(w.app.desk.edit(t, one));

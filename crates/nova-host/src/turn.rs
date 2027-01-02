@@ -54,11 +54,11 @@ const OUT: usize = 6_000;
 const READY_WHERE_SHORT: usize = 2;
 /// Before the names of what went with a program that had nothing to do. Only talks from before have it.
 pub const WITH_IT: &str = "Ended with it: ";
-pub const LEFT: &str = "The agent's program has ended, and with it what it had left running. Say something to go on.";
+pub const LEFT: &str = "The agent closed, and everything it had left running stopped. Send a message to continue.";
 /// The same before the names of what ended.
-pub const LEFT_NOW: &str = "The agent's program has ended, and with it ";
+pub const LEFT_NOW: &str = "The agent closed. This stopped with it: ";
 /// The same after `Limits::inside`, before the names of what ended.
-pub const LEFT_LONG: &str = "After 4 hours without work the agent's program has ended, and with it ";
+pub const LEFT_LONG: &str = "The agent closed after 4 hours without activity. This stopped with it: ";
 /// Kept while a thread makes the memory of its agent shorter: that is no turn, and who starts next has to know.
 const SHORTENS: &str = "shortens";
 /// Below so many tokens a talk with Nova is not worth shortening: that costs a reading of all of it.
@@ -331,7 +331,7 @@ impl Live {
         let known = |part: &String| self.left != Some(0) && self.opens.iter().all(|it| it.part != *part);
         let inside = self.inside.kinds().filter(|(part, _)| known(part)).map(|it| it.1);
         inside.chain(self.opens.iter().map(|it| it.what)).for_each(|it| *all.entry(it).or_default() += 1);
-        let nameless = all.remove("").map(|_| "something that still ran".to_owned());
+        let nameless = all.remove("").map(|_| "something that was still running".to_owned());
         let named = all.into_iter().map(|(it, n)| if n == 1 { format!("a {it}") } else { format!("{n} {it}s") });
         let mut all: Vec<_> = named.chain(nameless).collect();
         let last = all.pop()?;
@@ -1173,10 +1173,11 @@ fn not_begun(name: &str, why: &Why) -> String {
     match why {
         Why::Failed(words) => {
             // It waits and goes by itself, so nobody has to send it again.
-            let says = words.split_inclusive(". ").filter(|it| !it.contains("send it again")).collect::<String>();
-            format!("{name} could not begin. {}", words::clip(says.trim_end(), RESULT)).trim_end().into()
+            let asks = |it: &str| ["send again", "send it again"].iter().any(|say| it.contains(say));
+            let says = words.split_inclusive(". ").filter(|it| !asks(it)).collect::<String>();
+            format!("{name} couldn't start. {}", words::clip(says.trim_end(), RESULT)).trim_end().into()
         }
-        _ => format!("The limit of {name} is reached, too."),
+        _ => format!("{name} has also reached its limit."),
     }
 }
 
@@ -1206,7 +1207,9 @@ fn stands_again(w: &mut Write, thing: ThingId, it: Stood, says: String) -> Resul
 
 /// That Nova broke is nobody's fault but its own.
 fn not_its_own(why: &Why) -> bool {
-    !matches!(why, Why::Failed(_) | Why::Limit { .. }) || *why == Why::Failed(words::BROKE.into())
+    // The second is from before 0.0.15, in sessions that are kept.
+    let broke = |it: &String| it == words::BROKE || it == "Nova broke here. Send again.";
+    !matches!(why, Why::Failed(_) | Why::Limit { .. }) || matches!(why, Why::Failed(it) if broke(it))
 }
 
 /// Who works in a thread now, as far as it has said or done something.
@@ -1242,11 +1245,8 @@ fn falls_back(w: &mut Write, item: ItemId, pick: &Pick, before: Pick, why: &Why)
     said.pick = Some(before.clone());
     w.put_item(item)?;
     if goes_on {
-        let words = if let Why::Failed(words) = why {
-            words::clip(words, RESULT)
-        } else {
-            "The plan's limit is reached.".into()
-        };
+        let words =
+            if let Why::Failed(words) = why { words::clip(words, RESULT) } else { "Plan limit reached.".into() };
         w.add(thing, ItemId::new(), None, Body::Note(words))?;
     }
     w.change_thing(thing, |it| {
@@ -1278,7 +1278,7 @@ fn asks_instead(w: &mut Write, thing: ThingId, agent: &str, label: &str) -> Resu
     }
     said.push(agent.into());
     w.keep(INSTEAD, thing.0, Some(&said))?;
-    w.add(thing, ItemId::new(), None, Body::Note(format!("{label} has no Auto, so it asks first."))).map(drop)
+    w.add(thing, ItemId::new(), None, Body::Note(format!("{label} doesn't support Auto, so it asks first."))).map(drop)
 }
 
 /// This one says or does something in a thread. When it was somebody else before, the talk says so first.
@@ -1341,7 +1341,7 @@ pub fn is_handed_over(w: &Write, thing: ThingId) -> Result<bool> {
 /// message that nobody sees: kept before anything ends, so also a dead engine loses nothing, and taken once like any other.
 pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::Then> {
     let Some(it) = w.thing(thing)?.filter(|it| it.is_thread() && !it.inside) else {
-        return tools::refuse(NoCode::Invalid, "Nobody works here.");
+        return tools::refuse(NoCode::Invalid, "No agent is working here.");
     };
     let runs = w.turn(thing)?.is_some();
     let chosen = if let Kind::Thread { pick } = &it.kind { pick.clone() } else { None };
@@ -1413,7 +1413,7 @@ pub fn goes_on_alone(
     }
     hands_over(w, thing, &to)?;
     if let Some(mut stood) = w.kept::<Stood>(STOOD, thing.0)? {
-        stood.alone = format!("The plan of {} is used up. {} goes on.", name(&from), name(&to.agent));
+        stood.alone = format!("{} reached its plan limit. {} continues.", name(&from), name(&to.agent));
         w.keep(STOOD, thing.0, Some(&stood))?;
     }
     Ok(true)
@@ -1494,7 +1494,7 @@ fn runs_as(live: Option<&Live>, agent: &str) -> Pick {
 }
 
 fn summed(name: &str) -> String {
-    format!("Earlier messages are summed up now. {name} gives the new size with its next answer.")
+    format!("Memory compacted. {name} reports the new size with its next reply.")
 }
 
 /// Nova does that by itself all the time, and says nothing of it.
@@ -1531,10 +1531,10 @@ fn got_summary(w: &mut Write, thing: ThingId, label: &str) -> Result<()> {
 }
 
 /// Its program had the old talk no more, and nobody can say whether the same one is signed in.
-const TOLD_ANEW: &str = "The old talk was gone, so the agent was told it anew.";
+const TOLD_ANEW: &str = "The agent's session was missing, so Nova sent it the full history again.";
 
 fn not_shorter(w: &mut Write, thing: ThingId, why: &str) -> Result<()> {
-    let note = Body::Note(format!("The memory of the agent is as before: {why}"));
+    let note = Body::Note(format!("Couldn't compact memory: {why}"));
     w.add(thing, ItemId::new(), None, note).map(drop)
 }
 
@@ -1677,7 +1677,7 @@ impl Worker {
         };
         let (said, code) = match came {
             Ok(came) => came.unwrap_or_else(|e| (e.to_string(), None)),
-            Err(_) => ("It ran for 24 hours, so Nova ended it.".into(), None),
+            Err(_) => ("It ran for 24 hours, so Nova stopped it.".into(), None),
         };
         let host = self.host.clone();
         spawn_blocking(move || host.goal_came(thing, said, code, took)).await.map_err(io::Error::other)?
@@ -1722,7 +1722,7 @@ impl Worker {
         // What it left running has a line of its own, unless there is more to say.
         let names = gone.holds_open().filter(|_| self.over || !gone.opens.is_empty());
         let before = if self.over { LEFT_LONG } else { LEFT_NOW };
-        let over = names.map(|it| format!("{before}{it}. Say something to go on."));
+        let over = names.map(|it| format!("{before}{it}. Send a message to continue."));
         // Nobody waits for a browser.
         let alone = gone.left.is_none_or(|left| left == 0) && !gone.inside.any();
         let stops = !(alone && gone.opens.iter().all(|it| it.what == BROWSER));
@@ -1752,7 +1752,7 @@ impl Worker {
     /// The same of one program while others stay.
     fn lost(&self, gone: &Live) {
         let names = gone.holds_open().filter(|_| !gone.opens.is_empty());
-        let over = names.map(|it| format!("{LEFT_NOW}{it}. Say something to go on."));
+        let over = names.map(|it| format!("{LEFT_NOW}{it}. Send a message to continue."));
         let _ = self.host.write(Keep::Soon, |w| {
             // Whether its helper has read them, nobody hears any more.
             for it in gone.steering.values().filter(|it| it.helper) {
@@ -2538,8 +2538,8 @@ impl Worker {
         let words = match why {
             Why::Done => None,
             Why::Stopped => Some("you stopped it".into()),
-            Why::CutOff => Some("its program ended".into()),
-            Why::Limit { .. } => Some("the plan's limit is reached".into()),
+            Why::CutOff => Some("the agent closed".into()),
+            Why::Limit { .. } => Some("the plan limit was reached".into()),
             Why::Failed(words) => Some(words::clip(words, RESULT)),
         };
         let _ = self.host.write(Keep::Soon, |w| {
@@ -2670,11 +2670,11 @@ impl Worker {
         let Some(agent) = host.agent_of(&pick.agent) else {
             return no(match nova_model::gone(&pick.agent) {
                 Some(label) => nova_model::no_longer(label),
-                None => format!("{name} is not on this computer any more."),
+                None => format!("{name} is no longer installed on this computer."),
             });
         };
         if agent.program().is_some_and(nova_agents::process::is_out) {
-            return no(format!("Nova does not use {name} here. Add it in Connections, or choose another agent."));
+            return no(format!("{name} isn't set up in Nova here. Add it in Connections, or choose another agent."));
         }
         let Ok((table, (skill_revision, off), chosen, alone, taken_back)) = host.write(Keep::Soon, |w| {
             let (table, skills) = (rooms::table(w, self.thing)?, skills::settings(w, self.thing)?);
@@ -2682,7 +2682,7 @@ impl Worker {
             let rights = health::rights_with(w, self.thing, Some(&pick.agent))?;
             Ok((table, skills, rights, routines::alone(w, self.thing)?, taken_back(w, self.thing)?))
         }) else {
-            return no("Nova could not read its file.".into());
+            return no("Nova couldn't read its data.".into());
         };
         let guarded = table.is_some() || alone;
         let rights = nova_agents::told(&*agent, chosen, guarded);
@@ -2738,15 +2738,15 @@ impl Worker {
             }
         }
         if table.is_some() && !agent.keeps_to_the_folder() {
-            return no(format!("{name} cannot be kept to one folder yet, so it does not work in a room with others."));
+            return no(format!("{name} can't be limited to one folder yet, so it doesn't work in shared sessions."));
         }
         if !agent.holds(rights) {
             let what = if rights == Rights::Reads { "only read" } else { "ask before commands" };
-            let instead = "Choose another agent, or let agents do everything in Settings.";
-            return no(format!("{name} cannot be told to {what}. {instead}"));
+            let instead = "Choose another agent, or allow everything in Settings.";
+            return no(format!("{name} can't be set to {what}. {instead}"));
         }
         if alone && !agent.keeps_to_the_folder() {
-            return no(format!("{name} cannot be told to ask before it acts, so it does nothing by itself."));
+            return no(format!("{name} can't be set to ask first, so it can't run automatically."));
         }
         if self.live.as_ref().is_some_and(|live| live.agent != pick.agent) {
             self.set_aside()
@@ -2800,7 +2800,7 @@ impl Worker {
             }
             w.talk(self.thing, &pick.agent)
         }) else {
-            return no("Nova could not read its file.".into());
+            return no("Nova couldn't read its data.".into());
         };
         // Of a session that Nova did not begin. Nothing of Nova was told there yet, so nothing in it can be outdated.
         let original = resume.as_deref().and_then(nova_agents::original).map(str::to_owned);
@@ -2948,7 +2948,7 @@ impl Worker {
                     },
                 }
             };
-            let Some(came) = came else { return no(format!("{name} did not start in time.")) };
+            let Some(came) = came else { return no(format!("{name} didn't start in time.")) };
             match came {
                 Ok((session, found, model, opened)) => {
                     if agent.opens_without_sign_in() {
@@ -3018,7 +3018,7 @@ impl Worker {
                 Err(why) if original.is_some() => {
                     self.refused(&pick.agent, None);
                     return match why {
-                        Why::Done | Why::CutOff => no(format!("{name} ended before it was ready.")),
+                        Why::Done | Why::CutOff => no(format!("{name} closed before it was ready.")),
                         why => Started::No(why),
                     };
                 }
@@ -3031,14 +3031,16 @@ impl Worker {
                     if another || !told_anew && !matches!(may, May::Yes) {
                         self.refused(&pick.agent, now);
                         return match why {
-                            Why::Done | Why::CutOff => no(format!("{name} ended before it was ready.")),
+                            Why::Done | Why::CutOff => no(format!("{name} closed before it was ready.")),
                             _ if another => no(nova_model::ANOTHER_ACCOUNT.into()),
                             why => Started::No(why),
                         };
                     }
                     resume = None;
                 }
-                Err(Why::Done | Why::CutOff | Why::Stopped) => return no(format!("{name} ended before it was ready.")),
+                Err(Why::Done | Why::CutOff | Why::Stopped) => {
+                    return no(format!("{name} closed before it was ready."));
+                }
                 Err(why) => {
                     if let Some(now) = held.get().copied() {
                         self.refused(&pick.agent, now);
@@ -3638,7 +3640,7 @@ impl Worker {
                         t.reason = Some(Reason::Silent);
                         words::no_response(if t.shortening { host.limits.shortens } else { host.limits.quiet })
                     } else {
-                        format!("{} did not take the message in time.", host.label_of(&t.agent))
+                        format!("{} didn't accept the message in time.", host.label_of(&t.agent))
                     });
                 }
             }
@@ -4306,7 +4308,7 @@ impl Worker {
                             Body::Thought { text, took: None }
                         };
                         hush(w, self.thing, known.as_ref().map(|i| i.id))?;
-                        let line = if part.0 == 'w' { "Writing the answer" } else { words::THINKING };
+                        let line = if part.0 == 'w' { "Writing" } else { words::THINKING };
                         t.mark(w, self.thing, Work::Think, Some(line.into()))?;
                         let since = t.thought.take().filter(|_| known.is_none());
                         let id = put(w, self.thing, t.run, known.map(|i| i.id), body)?;
@@ -4481,7 +4483,7 @@ impl Worker {
         let too_long = words::text_size(&Body::Ask(is.clone())) > LONG;
         if too_long {
             is.kind = AskKind::Choice { options: vec![], many: false, free: false };
-            is.text = "The agent asked something too long to show, so the answer was no.".into();
+            is.text = "The agent asked something too long to show, so Nova declined it.".into();
             (is.why, is.state) = (String::new(), AskState::Answered(Answer::Deny));
         }
         let before = t.asks.iter().find(|(_, k)| **k == key).map(|(ask, _)| *ask);
@@ -5068,7 +5070,7 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
         .map(|code| format!("Your command ended with exit code {code}."))
         .or_else(|| {
             let how = call.result.strip_prefix("Stopped").filter(|_| call.unheard && call.is_by_the_clock());
-            how.map(|how| format!("Your command was stopped{how}. It did not fail."))
+            how.map(|how| format!("Your command was stopped{how}. It didn't fail."))
         })
         .or_else(|| unknown.then(|| "Your command ended. Exit status unknown.".to_owned()))
         .or_else(|| unseen.then(|| nova_model::COMMAND_UNSEEN.to_owned()))
@@ -5594,10 +5596,10 @@ fn only_the_clock_on_the_wall_goes_on_while_the_computer_sleeps() {
 fn why_another_one_could_not_begin_asks_nobody_to_send_it_again() {
     let says = |words: &str| not_begun("OMP", &Why::Failed(words.into()));
     assert_eq!(
-        says("OMP has no model yet. Sign in to a provider, then send it again."),
-        "OMP could not begin. OMP has no model yet."
+        says("OMP has no model yet. Sign in to a provider, then send again."),
+        "OMP couldn't start. OMP has no model yet."
     );
-    assert_eq!(says("Not signed in."), "OMP could not begin. Not signed in.");
-    assert_eq!(says("Then send it again."), "OMP could not begin.");
-    assert_eq!(not_begun("OMP", &Why::Limit { until: None }), "The limit of OMP is reached, too.");
+    assert_eq!(says("Not signed in."), "OMP couldn't start. Not signed in.");
+    assert_eq!(says("Then send it again."), "OMP couldn't start.");
+    assert_eq!(not_begun("OMP", &Why::Limit { until: None }), "OMP has also reached its limit.");
 }

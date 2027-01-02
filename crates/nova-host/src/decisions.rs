@@ -206,7 +206,7 @@ enum Errand {
 }
 
 fn found(w: &Write, id: DecisionId) -> Result<Decision> {
-    w.decision(id)?.map_or_else(|| refuse(NoCode::Missing, "This is not there any more."), Ok)
+    w.decision(id)?.map_or_else(|| refuse(NoCode::Missing, "This no longer exists."), Ok)
 }
 
 fn behind(w: &Write, id: DecisionId) -> Result<Behind> {
@@ -243,7 +243,7 @@ fn stop_things(w: &mut Write, things: Vec<ThingId>, away: bool) -> Result<()> {
 fn lets(w: &Write, card: &Decision) -> Result<Option<ServerId>> {
     let Some((service, _)) = card.there else { return Ok(None) };
     match w.server(service)?.filter(|it| it.on && it.may() > May::Reads) {
-        None => refuse(NoCode::Forbidden, "Nova only reads there."),
+        None => refuse(NoCode::Forbidden, "Nova has read-only access there."),
         Some(it) => Ok((!it.takes()).then_some(service)),
     }
 }
@@ -255,7 +255,7 @@ pub fn decide(w: &mut Write, id: DecisionId, choice: &str, asked: Ms) -> Result<
     let n = it.meant(choice, asked);
     match n {
         None if it.state == Decided::Open => {
-            refuse(NoCode::Late, "This has changed since you read it, so nothing was done.")
+            refuse(NoCode::Late, "This changed since you read it, so nothing was done.")
         }
         _ => chosen(w, it, n.unwrap_or_default()).map(|()| n.unwrap_or_default()),
     }
@@ -264,17 +264,17 @@ pub fn decide(w: &mut Write, id: DecisionId, choice: &str, asked: Ms) -> Result<
 fn chosen(w: &mut Write, mut it: Decision, choice: u32) -> Result<()> {
     let id = it.id;
     match it.state {
-        Decided::Open if it.busy => return refuse(NoCode::Late, "Your last answer is still on its way."),
+        Decided::Open if it.busy => return refuse(NoCode::Late, "Your last reply is still being sent."),
         Decided::Open => {}
-        Decided::Passed { .. } => return refuse(NoCode::Late, "This is over and needs nobody any more."),
-        _ => return refuse(NoCode::Late, "This was already decided."),
+        Decided::Passed { .. } => return refuse(NoCode::Late, "This is finished and no longer needs an answer."),
+        _ => return refuse(NoCode::Late, "This was already answered."),
     }
     match it.choices.get(choice as usize).map(|way| &way.does) {
-        None => return refuse(NoCode::Invalid, "This is not one of the choices."),
+        None => return refuse(NoCode::Invalid, "This isn't one of the options."),
         Some(Does::Open(_) | Does::Model | Does::Folder) => {
-            return refuse(NoCode::Invalid, "This only shows something. It decides nothing.");
+            return refuse(NoCode::Invalid, "This is for information only. There is nothing to answer.");
         }
-        Some(Does::Which) => return refuse(NoCode::Invalid, "First say in which project."),
+        Some(Does::Which) => return refuse(NoCode::Invalid, "Choose a project first."),
         Some(Does::Back | Does::There | Does::Final) => {}
     }
     let mut behind = behind(w, id)?;
@@ -325,7 +325,7 @@ fn follow(w: &mut Write, id: DecisionId, source: &str, behind: &mut Behind, choi
 pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
     let mut it = found(w, id)?;
     if !it.can_undo() {
-        return refuse(NoCode::Late, "This cannot be undone.");
+        return refuse(NoCode::Late, "This can't be undone.");
     }
     let mut behind = behind(w, id)?;
     if let Some(ask) = behind.ask {
@@ -359,7 +359,7 @@ pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
             }
             errand(w, Uuid::now_v7(), &Errand::Stop { things, away: false, marked: true })?;
         }
-        Some(Deed::Out(_) | Deed::Copy { .. }) => return refuse(NoCode::Late, "This cannot be undone."),
+        Some(Deed::Out(_) | Deed::Copy { .. }) => return refuse(NoCode::Late, "This can't be undone."),
         Some(Deed::Again(id)) => {
             let things = routines::not_again(w, *id, (it.id == id.stuck()).then_some(&it.why))?.into_iter().collect();
             stop_things(w, things, false)?;
@@ -460,10 +460,10 @@ pub fn control(w: &mut Write, it: &DoControl) -> Result<acts::Then> {
             let mut card = found(w, *decision)?;
             let to = behind(w, *decision)?.to.or(card.url.clone());
             let Some(url) = to.filter(|_| card.replies) else {
-                return refuse(NoCode::Invalid, "Nobody can be answered there.");
+                return refuse(NoCode::Invalid, "You can't reply there.");
             };
             if card.busy {
-                return refuse(NoCode::Late, "Your last answer is still on its way.");
+                return refuse(NoCode::Late, "Your last reply is still being sent.");
             }
             let text = text.trim();
             if text.is_empty() || text.len() > REPLY {
@@ -482,13 +482,13 @@ pub fn control(w: &mut Write, it: &DoControl) -> Result<acts::Then> {
         DoControl::LookIn { decision, workspace } => {
             let (mut card, mut behind) = (found(w, *decision)?, behind(w, *decision)?);
             let Some(n) = card.choices.iter().position(|way| way.does == Does::Which) else {
-                return refuse(NoCode::Late, "Nobody has to say that any more.");
+                return refuse(NoCode::Late, "This no longer needs an answer.");
             };
             let Some(Deed::Where { name, text }) = behind.deeds.get(n).cloned() else {
-                return refuse(NoCode::Invalid, "There is nothing here that an agent could look at.");
+                return refuse(NoCode::Invalid, "There is nothing here for an agent to check.");
             };
             if w.workspace(*workspace)?.is_none_or(|space| space.closed) {
-                return refuse(NoCode::Missing, "This project is not there any more.");
+                return refuse(NoCode::Missing, "This project no longer exists.");
             }
             outside::is_in(w, &name, *workspace)?;
             behind.deeds[n] = Deed::Start { workspace: *workspace, text, thing: None };
@@ -501,7 +501,7 @@ pub fn control(w: &mut Write, it: &DoControl) -> Result<acts::Then> {
         DoControl::Later { decision, until } => {
             let card = found(w, *decision)?;
             if card.state != Decided::Open {
-                return refuse(NoCode::Late, "Nothing here waits for you any more.");
+                return refuse(NoCode::Late, "This no longer needs you.");
             }
             w.put_decision(Decision { later: *until, ..card })?;
         }
@@ -515,14 +515,14 @@ fn rule(w: &mut Write, id: RuleId, text: &str) -> Result<()> {
     let made = match w.row(id.0)? {
         None => w.now,
         Some(Row::Rule(before)) => before.made,
-        Some(_) => return refuse(NoCode::Clash, "This is already there."),
+        Some(_) => return refuse(NoCode::Clash, "This already exists."),
     };
     w.put_rule(Rule { id, rev: 0, text, made })
 }
 
 /// The question stands again, as one that outlives the turn, and its agent hears that the answer does not count.
 fn ask_again(w: &mut Write, ask: AskId) -> Result<acts::Then> {
-    let late = || refuse(NoCode::Late, "This answer cannot be taken back.");
+    let late = || refuse(NoCode::Late, "This answer can't be undone.");
     let Some(item) = w.item(ItemId(ask.0))? else { return late() };
     let Body::Ask(mut again) = item.body else { return late() };
     let id = ItemId(ask.again().0);
@@ -564,9 +564,9 @@ pub fn stuck(
     (often, rests): (u32, bool),
 ) -> Result<()> {
     let (id, title) = match rests {
-        true => (routine.stuck(), "Paused after going wrong three times"),
-        false if often > 1 => (routine.went_wrong(), "This went wrong twice"),
-        false => (routine.went_wrong(), "This went wrong"),
+        true => (routine.stuck(), "Paused after failing three times"),
+        false if often > 1 => (routine.went_wrong(), "This failed twice"),
+        false => (routine.went_wrong(), "This failed"),
     };
     if rests {
         calms(w, routine)?;
@@ -585,10 +585,10 @@ pub fn copy_waits(w: &mut Write, thing: &Thing) -> Result<()> {
     let Some(copy) = thing.copy.as_ref().filter(|it| it.waits()) else { return trouble::pass(w, id) };
     let only = copy.stuck.is_none() && copy.changed == 0;
     let (title, why) = match only {
-        true => ("Throw its copy away?".into(), format!("This lies only there: {}.", copy.left.join(", "))),
+        true => ("Discard its separate copy?".into(), format!("This exists only there: {}.", copy.left.join(", "))),
         false => (
-            copy.stuck.clone().unwrap_or_else(|| "Take over what it changed?".into()),
-            "Nothing it changed in its own copy is in the project.".into(),
+            copy.stuck.clone().unwrap_or_else(|| "Apply its changes?".into()),
+            "The changes in its separate copy aren't in your project yet.".into(),
         ),
     };
     let mut card = Decision::new(id, "nova", title, why, w.now);

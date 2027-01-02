@@ -38,11 +38,12 @@ def copy(to, change):
         drawings = [ROOT / it / name for it in ["window/icons/own", "assets/icons", f"window/icons/{kit}"]]
         shutil.copy(next(it for it in drawings if it.is_file()), to / "icons" / name)
     drawn = [(ROOT / "docs/ideas" / it).read_text(encoding="utf-8") for it in ["third/mark.js", "third/icons.js"]]
-    own = ROOT / "window/icons/own"
-    who = [it.read_text(encoding="utf-8").strip() for it in [own / "cell.svg", *sorted((own / "who").iterdir())]]
-    inks = re.findall(r"--helper-\d: (#\w+)", (ROOT / "window/src/tokens.css").read_text(encoding="utf-8"))
-    drawn.append(f"const CELL = {json.dumps(who[0])}, WHO = {json.dumps(who[1:])}, INKS = {json.dumps(inks)}")
-    (to / "dots.mjs").write_text("\n".join(drawn) + "\nexport {CELL, ICONS, INKS, WHO, mark}\n", encoding="utf-8")
+    icons = ROOT / "window/icons"
+    makers = {it.stem: it for it in sorted(icons.glob("*.svg")) if it.stem != "send"}
+    makers |= {"copilot": icons / "services/github.svg", "": icons / "own/chat.svg"}
+    makers = {name: it.read_text(encoding="utf-8").strip() for name, it in makers.items()}
+    drawn.append(f"const MAKERS = {json.dumps(makers)}")
+    (to / "dots.mjs").write_text("\n".join(drawn) + "\nexport {ICONS, MAKERS, mark}\n", encoding="utf-8")
     page = (to / "index.html").read_text(encoding="utf-8").replace('src="client.mjs"', 'src="phone.mjs"')
     (to / "index.html").write_text(page, encoding="utf-8")
     (to / "frames.html").write_text(FRAMES, encoding="utf-8")

@@ -499,7 +499,7 @@ fn a_session_goes_by_one_press_into_the_project_of_the_folder_that_it_works_in()
     s.run(300.0);
     // One with a tab can also move to its own window, which has nothing to do with a project.
     assert!(
-        !says(&s).iter().any(|it| it.starts_with("Move to the project")),
+        !says(&s).iter().any(|it| it.starts_with("Move to") && it != "Move to new window"),
         "nothing is known of that one: {:?}",
         says(&s)
     );
@@ -507,16 +507,12 @@ fn a_session_goes_by_one_press_into_the_project_of_the_folder_that_it_works_in()
     s.run(300.0);
     s.press_with(one, PointerButton::Secondary);
     s.run(300.0);
-    let at =
-        says(&s).iter().position(|it| it == "Move to the project pay-app").unwrap_or_else(|| panic!("{:?}", says(&s)));
+    let at = says(&s).iter().position(|it| it == "Move to pay-app").unwrap_or_else(|| panic!("{:?}", says(&s)));
     s.press_with(s.all(".pop:not(.closing) .mi")[at], PointerButton::Primary);
     s.until("it is there", |s| its(s).as_deref() == Some("pay-app"));
     s.run(300.0);
     // The line says the same as before, so a word says that something came of it.
-    assert_eq!(
-        (s.says(".note"), s.says(".works-in").contains("pay-app")),
-        ("It is in the project pay-app now.".into(), true)
-    );
+    assert_eq!((s.says(".note"), s.says(".works-in").contains("pay-app")), ("Moved to pay-app.".into(), true));
 }
 
 /// The pin and the tick come over the end of a session, however many lines it has, with a project and without one.
@@ -1243,7 +1239,8 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
 #[test]
 fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {
     let mut s = real();
-    let states = [("asks", "Needs you"), ("ready", "Done"), ("wrong", "Failed"), ("holds", "Waits for npm run build")];
+    let states =
+        [("asks", "Needs you"), ("ready", "Done"), ("wrong", "Failed"), ("holds", "Waiting for npm run build")];
     for lines in [Lines::One, Lines::Two, Lines::Three] {
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(400.0);
@@ -1275,7 +1272,7 @@ fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {
     s.over(s.all(".list .session.holds")[0]);
     s.run(600.0);
     let says = s.says(".about-stands");
-    assert!(says.starts_with("Waits for ") || says.starts_with("Until "), "{says}");
+    assert!(says.starts_with("Waiting for ") || says.starts_with("Until "), "{says}");
 }
 
 #[test]
@@ -1387,8 +1384,8 @@ fn a_session_whose_command_runs_on_waits_and_is_not_done() {
         .and_then(|it| it.text())
         .unwrap_or_default()
         .into_owned();
-    assert!(heard.contains("Waits for npm run build") && !heard.contains("Done"), "{heard}");
-    assert!(s.says(".session .where-it-works").starts_with("Waits for npm run build"));
+    assert!(heard.contains("Waiting for npm run build") && !heard.contains("Done"), "{heard}");
+    assert!(s.says(".session .where-it-works").starts_with("Waiting for npm run build"));
 }
 
 /// Else it looks like one that is done, and somebody who comes back does not know which of them they ended.
@@ -1809,7 +1806,7 @@ fn a_session_is_named_anew_from_its_menu_and_agents_name_none_when_it_is_off() {
     s.key(Key::Enter, Modifiers::default());
     s.until("the person's name", |s| row(s, "Mine").is_some() && row(s, &name).is_none());
     s.press_with(row(&s, "Mine").unwrap(), PointerButton::Secondary);
-    s.choose("Find a better name");
+    s.choose("Suggest a new name");
     // Its agent has none, so it is the one of its first words.
     s.until("another name", |s| row(s, &name).is_some() && row(s, "Mine").is_none());
 
@@ -1844,9 +1841,9 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
     assert_eq!(
         groups,
         [
-            vec!["RenameF2", "Find a better name", "Pin on top", "Copy a link"],
+            vec!["RenameF2", "Suggest a new name", "Pin", "Copy link"],
             // Its tab is one of two, so it can go into a window of its own.
-            vec!["Give to\u{2026}", "Move to its own window", "Open beside", "Put in a group", "Lines per session"],
+            vec!["Send to…", "Move to new window", "Open beside", "Add to group", "Lines per session"],
             vec![nova_desk::words::SETTLE, "Delete"]
         ]
     );
@@ -1926,7 +1923,7 @@ fn a_folder_makes_no_group_and_what_begins_in_it_goes_into_the_one_that_was_pres
     s.run(200.0);
     let group = s.one(".group");
     s.press_with(group, PointerButton::Secondary);
-    s.choose("Open a folder here");
+    s.choose("Add a folder here");
     s.run(200.0);
     assert!(s.window.nova.take_dialogs().is_empty());
     s.press(".folders-system .folder-one");
@@ -1945,7 +1942,7 @@ fn a_folder_makes_no_group_and_what_begins_in_it_goes_into_the_one_that_was_pres
 fn opens_a_folder(s: &mut Screen) {
     super::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
     s.run(200.0);
-    s.choose("Open a folder");
+    s.choose("Open folder");
     s.run(200.0);
 }
 
@@ -2046,12 +2043,12 @@ fn enter_before_the_disk_answers_opens_the_very_path_or_nothing() {
         let node = s.one(it);
         s.rect(node)
     });
-    assert_eq!((&*s.says(".folders .models-none"), says[1] < row[1]), ("This folder is not there.", true));
+    assert_eq!((&*s.says(".folders .models-none"), says[1] < row[1]), ("This folder doesn't exist.", true));
     assert!(s.all(".folder-row.on").is_empty());
     s.key(Key::Enter, Modifiers::default());
     s.run(200.0);
     assert_eq!((s.window.nova.here(), s.window.nova.desk.tabs().len()), (here, tabs));
-    assert_eq!(s.says(".folders .models-none"), "This folder is not there.");
+    assert_eq!(s.says(".folders .models-none"), "This folder doesn't exist.");
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     opens_a_folder(&mut s);
@@ -2085,12 +2082,12 @@ fn a_path_typed_by_hand_is_said_to_be_missing_only_after_enter_while_something_b
     types(&mut s, "e", &["te-two", "tea-old"]);
     let tabs = s.window.nova.desk.tabs().len();
     s.key(Key::Enter, Modifiers::default());
-    assert_eq!(s.says(".folders .models-none"), "This folder is not there.");
+    assert_eq!(s.says(".folders .models-none"), "This folder doesn't exist.");
     assert_eq!((s.window.nova.desk.tabs().len(), s.all(".folder-row.on").len()), (tabs, 0));
     types(&mut s, "a", &["tea-old"]);
     // Where nothing begins so it is said at once.
     s.does(InputEvent::Text("x".into()));
-    s.until("the disk answers", |s| s.says(".folders-all") == "This folder is not there.");
+    s.until("the disk answers", |s| s.says(".folders-all") == "This folder doesn't exist.");
 }
 
 #[test]
@@ -2168,7 +2165,7 @@ fn a_path_that_is_not_there_offers_no_project_from_elsewhere() {
     let tabs = s.window.nova.desk.tabs().len();
     opens_a_folder(&mut s);
     pastes_and_presses(&mut s, "~/shop", &[Key::Enter]);
-    s.until("the disk answers", |s| s.says(".folders-all") == "This folder is not there.");
+    s.until("the disk answers", |s| s.says(".folders-all") == "This folder doesn't exist.");
     assert_eq!(folders(&s).len(), 1, "{:?}", folders(&s));
     assert_eq!(s.window.nova.desk.tabs().len(), tabs);
 }
@@ -2676,7 +2673,7 @@ fn what_is_unsent_stands_in_the_row_while_its_computer_is_away() {
     s.run(400.0);
     assert!(!s.window.nova.desk.away_from(id).is_empty());
     let says = |s: &Screen| s.all(".unsent").into_iter().map(|it| attr(s, it, "title")).collect::<Vec<_>>();
-    assert_eq!(says(&s), ["Words are not sent yet"]);
+    assert_eq!(says(&s), ["Unsent message"]);
     s.window.nova.act(|d| d.typed(id, ""));
     s.run(32.0);
     assert_eq!(says(&s), [""; 0]);
@@ -2894,7 +2891,7 @@ fn a_group_opens_and_folds_and_what_is_below_glides_there() {
     assert!(now - was > 100.0 && now == top(&mut s, "#group-Group1"), "{was} {now}");
 }
 
-/// Decided 88 and 118: who helps has its own sign and colour in the row, up to three of them. From four on there are two and how
+/// Decided 88 and #755: who helps has the icon of its provider in the row, up to three of them. From four on there are two and how
 /// many more. In words the row says it to a reader, and none of it is under what stands behind it.
 #[test]
 fn who_helps_a_session_stands_in_its_row_as_small_signs() {
@@ -2917,10 +2914,12 @@ fn who_helps_a_session_stands_in_its_row_as_small_signs() {
                 let signed = within(&s, ".crew-one");
                 let count = within(&s, ".crew").iter().map(|it| s.window.ui.text_content(*it)).collect::<String>();
                 assert_eq!((signed.len(), &*count), (signs, more), "{name}, {lines:?}, {wide}");
-                let ink =
-                    |it: &NodeId| s.window.ui.node(*it).style().computed.color(Property::Color).0.map(f32::to_bits);
-                let inks: std::collections::HashSet<_> = within(&s, ".crew-one > *").iter().map(ink).collect();
-                assert_eq!(inks.len(), signs, "each its own colour");
+                let icons = within(&s, ".crew-one > .who[data-agent] > .who-is");
+                assert_eq!(icons.len(), signs, "each the icon of its provider");
+                // They stand side by side, and only the small sign at the foot of each lies over the next.
+                let mut at: Vec<_> = icons.iter().map(|it| s.window.ui.rect_now(*it).raw().x).collect();
+                at.sort_by(f32::total_cmp);
+                assert!(at.windows(2).all(|it| it[1] - it[0] == 14.0), "{at:?}");
                 let label = attr(&s, s.part(row, ".what"), "aria-label");
                 assert!(label.contains(says), "{label}");
                 if lines == Lines::Two {
@@ -3272,11 +3271,11 @@ fn with_three_lines_one_that_waits_says_for_whom_and_not_its_project() {
     s.window.nova.act(|d| d.show_lines(Lines::Three));
     s.run(400.0);
     let waits = s.all(".list .session.holds").into_iter();
-    let waits: Vec<_> = waits.filter(|it| s.window.ui.text_content(*it).contains("Waits for")).collect();
+    let waits: Vec<_> = waits.filter(|it| s.window.ui.text_content(*it).contains("Waiting for")).collect();
     assert!(!waits.is_empty());
     for row in waits {
         let over = s.part(row, ".works-in");
-        assert_eq!(s.window.ui.text_content(over), "Waits for npm run build");
+        assert_eq!(s.window.ui.text_content(over), "Waiting for npm run build");
         let part = s.part(over, ".comes-for");
         let ([x, _, w, _], [at, _, long, _]) = (s.rect(over), s.rect(part));
         assert!((x - at).abs() < 0.6 && long > w - 0.6, "all of the line: {long} of {w}");

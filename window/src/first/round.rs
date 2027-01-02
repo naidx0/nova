@@ -154,10 +154,10 @@ fn ends(nova: &mut Nova) {
     let missed = std::mem::take(&mut it.missed);
     match &missed[..] {
         [] => {}
-        [(title, why)] => nova.tell(format!("{title} did not sign in. {why}")),
+        [(title, why)] => nova.tell(format!("Couldn't sign in to {title}. {why}")),
         all => {
             let names = all.iter().map(|it| it.0.clone()).collect();
-            nova.tell(format!("{} did not sign in", nova_desk::words::and(names)));
+            nova.tell(format!("Couldn't sign in to {}", nova_desk::words::and(names)));
         }
     }
 }
@@ -371,7 +371,7 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
                 gives_up(nova, &One { seen: None, ..it });
                 match why {
                     Some(why) if all => nova.my::<Round>().missed.push((title, why)),
-                    Some(why) => nova.tell(format!("{title} did not sign in. {why}")),
+                    Some(why) => nova.tell(format!("Couldn't sign in to {title}. {why}")),
                     None => {}
                 }
             }
@@ -399,11 +399,11 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
 fn says(nova: &Nova) -> String {
     let its = nova.see::<Round>();
     match &its.done {
-        Some((Some(title), _)) => return format!("{title} works here now"),
+        Some((Some(title), _)) => return format!("{title} is connected"),
         // Somebody writes, and it begins after that.
         Some((None, _)) => {
             let next = control::lacks(nova).into_iter().find(|it| its.left.front() == Some(&it.want));
-            return next.map_or(String::new(), |it| format!("{} is next", it.title));
+            return next.map_or(String::new(), |it| format!("Next: {}", it.title));
         }
         None => {}
     }
@@ -439,7 +439,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             if let Some(agent) = shows_it { <button id="round-shows" class="act bare" on:click={press(move |n| match &agent {
                 Some(name) => shows(n, name),
                 None => super::shows_github(n),
-            })}>"Show it"</button> }
+            })}>"Show"</button> }
             if !last && now.is_some() { <button id="round-skip" class="act bare" on:click={press(skip)}>"Skip"</button> }
             <button id="round-stop" class="act bare" on:click={press(stop)}>"Stop"</button>
         </div>

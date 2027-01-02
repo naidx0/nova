@@ -378,11 +378,11 @@ impl Desk {
             let long = settings::tidy_name(hours);
             match (gone.len(), tabs) {
                 (0, 0) => return None,
-                (0, _) => format!("Nova closed {closed} that you had not used for {long}. Nothing is deleted."),
-                (_, 0) => format!("Nova settled {sessions} that you had not used for {long}. Nothing is deleted."),
+                (0, _) => format!("Nova closed {closed} you hadn't used for {long}. Nothing was deleted."),
+                (_, 0) => format!("Nova settled {sessions} you hadn't used for {long}. Nothing was deleted."),
                 _ => {
                     format!(
-                        "Nova settled {sessions} that you had not used for {long} and closed {closed}. Nothing is deleted."
+                        "Nova settled {sessions} you hadn't used for {long} and closed {closed}. Nothing was deleted."
                     )
                 }
             }

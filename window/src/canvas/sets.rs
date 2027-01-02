@@ -92,14 +92,14 @@ fn reads(set: sets::Set, known: &[Arc<Read>]) -> Arc<Read> {
     if let Some(it) = known.iter().find(|it| it.set == set && it.stamp == stamp) {
         return it.clone();
     }
-    let it = sets::takes(&set).map_err(|why| format!("This set cannot be read: {why}.")).and_then(|it| opens(&it));
+    let it = sets::takes(&set).map_err(|why| format!("Couldn't read this shape set: {why}.")).and_then(|it| opens(&it));
     Arc::new(Read { set, stamp, it })
 }
 
 /// What such a file has in it.
 pub fn opens(bytes: &[u8]) -> Result<Snapshot, String> {
-    let it = *read(bytes)?.downcast::<Snapshot>().map_err(|_| "This is no drawing.")?;
-    if it.shapes.is_empty() { Err("There is nothing in this set.".into()) } else { Ok(it) }
+    let it = *read(bytes)?.downcast::<Snapshot>().map_err(|_| "This isn't a drawing.")?;
+    if it.shapes.is_empty() { Err("This shape set is empty.".into()) } else { Ok(it) }
 }
 
 fn came(nova: &mut Nova, all: Vec<Arc<Read>>) {
@@ -117,15 +117,15 @@ fn came(nova: &mut Nova, all: Vec<Arc<Read>>) {
 fn lines(nova: &mut Nova, thing: ThingId) -> Vec<MenuItem> {
     let all = nova.my::<Sets>().0.clone();
     let (theirs, own): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.read.set.theirs);
-    let mut lines = vec![MenuItem::section("Sets of shapes")];
+    let mut lines = vec![MenuItem::section("Shape sets")];
     lines.extend(own.into_iter().map(|it| line(thing, it)));
     if !theirs.is_empty() {
-        lines.push(MenuItem::section("Of this project"));
+        lines.push(MenuItem::section("This project"));
         lines.extend(theirs.into_iter().map(|it| line(thing, it)));
     }
     let folder = sets::own(&nova.data);
     lines.push(MenuItem::separator());
-    lines.push(item(Icon::Folder, "Open the folder of the sets", move |n| n.file(folder.clone(), false)));
+    lines.push(item(Icon::Folder, "Open shape sets folder", move |n| n.file(folder.clone(), false)));
     lines
 }
 
@@ -269,10 +269,10 @@ pub fn cut(m: &mut dyn Measure, all: &Snapshot, ids: &[Id]) -> Result<Vec<u8>, S
         set.shapes.iter().filter_map(|it| if let Kind::Image(it) = &it.kind { Some(it.asset) } else { None }).collect();
     set.assets.retain(|it| used.contains(&it.id));
     if set.shapes.is_empty() {
-        return Err("There is nothing to make a set of.".into());
+        return Err("Select something to make a shape set.".into());
     }
     let bytes = export::file(&Doc::new(set));
-    sets::fits(&bytes).map_err(|why| format!("This is no set: {why}."))?;
+    sets::fits(&bytes).map_err(|why| format!("This can't be a shape set: {why}."))?;
     Ok(bytes)
 }
 
@@ -286,21 +286,21 @@ pub fn place(nova: &Nova, thing: ThingId, name: &str) -> Result<PathBuf, String>
     let all = sets::all(&nova.data, project(nova, thing).as_deref());
     let to = folder.join(format!("{name}{}", super::PLUG.is().ends[0]));
     if sets::find(&all, &name).is_some() || to.symlink_metadata().is_ok() {
-        return Err(format!("There is a set {name:?} already. Give yours another name."));
+        return Err(format!("There's already a set called {name:?}. Choose another name."));
     }
     Ok(to)
 }
 
 /// An agent writes nothing outside of the project, wherever a link there leads.
 pub fn keeps(to: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    let no = |why: std::io::Error| format!("The set cannot be kept: {why}.");
+    let no = |why: std::io::Error| format!("Couldn't save the shape set: {why}.");
     let folder = to.parent().unwrap_or(to);
     if let Some(project) = folder.ends_with(sets::THEIRS).then(|| folder.ancestors().nth(2)).flatten() {
         let mut at = project.to_owned();
         for part in std::path::Path::new(sets::THEIRS) {
             at.push(part);
             if at.symlink_metadata().is_ok_and(|it| !it.is_dir()) {
-                return Err("The folder of the sets of this project leads out of it.".into());
+                return Err("The folder for this project's shape sets is a link to another place.".into());
             }
         }
     }
@@ -339,7 +339,7 @@ pub fn saves(doc: &mut Document, view: &CanvasView) {
             let name = names.into_iter().find(|it| sets::find(&there, it).is_none() && !to(it).exists());
             let name = name.unwrap_or_default();
             let says = match keeps(&to(&name), &bytes) {
-                Ok(()) => format!("\"{name}\" is a set now. It stands under the small arrow."),
+                Ok(()) => format!("\"{name}\" saved. Find it under More tools."),
                 Err(why) => why,
             };
             post.send(move |n| n.tell(says));
