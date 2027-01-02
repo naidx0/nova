@@ -48,9 +48,9 @@ impl Runs {
             all.pop().unwrap_or_default()
         };
         if all.is_empty() {
-            format!("The update waits for {last}")
+            format!("The update is waiting for {last}")
         } else {
-            format!("The update waits for {} and {last}", all.join(", "))
+            format!("The update is waiting for {} and {last}", all.join(", "))
         }
     }
 }

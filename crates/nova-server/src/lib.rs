@@ -21,19 +21,19 @@ use std::process::ExitCode;
 
 #[cfg(target_os = "linux")]
 const HELP: &str = "\
-Nova without a window, for a server or a spare computer.
+Nova without a window, for a server or spare computer.
 
-  nova start               start it, and again with each start of this computer
-        --keys-in-file     keep its keys in a file, when the key store here is shut
-  nova stop                stop it now, until it is started again
-  nova status              how it is, what works in it, and where its things lie
+  nova start               start Nova, now and whenever this computer starts
+        --keys-in-file     store its keys in a file, if the credential store is locked
+  nova stop                stop Nova until you start it again
+  nova status              show its status, running sessions and where it stores data
   nova pair                connect it to Nova on your own computer
-  nova computers           the computers that may use it
-  nova forget <computer>   one of them may not any more
-  nova log                 what it wrote down
-  nova update [--now]      look for a newer one. Now: also when sessions work
-  nova updates on|off      whether newer ones come by themselves
-  nova off [--work]        take it off. Your work stays, unless you say so";
+  nova computers           list the computers that have access
+  nova forget <computer>   remove a computer's access
+  nova log                 show the log
+  nova update [--now]      check for updates. --now: don't wait for running sessions
+  nova updates on|off      turn automatic updates on or off
+  nova off [--work]        uninstall Nova. --work: delete your data too";
 
 /// Commands that other parts of Nova bring along: the first word, their lines in the help, and what does it with all the words
 /// after the first. One line here adds one. The words above are taken.
@@ -83,16 +83,14 @@ impl Nova {
     fn here() -> Said<Self> {
         if rustix::process::geteuid().is_root() {
             return Err(
-                "Nova does not run as root, because an agent could change all of this computer then. Make a user \
-                        for it, sign in as that one and start it there."
+                "Nova can't run as root, because agents could then change anything on this computer. Create a user for it, sign in as that user and start it there."
                     .into(),
             );
         }
-        let places =
-            nova_setup::Places::here().ok_or("This user has no home folder, so there is no place for Nova.")?;
+        let places = nova_setup::Places::here().ok_or("This user has no home folder, so Nova can't be installed.")?;
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
         let version = nova_setup::Trial::of(&me).map_or_else(
-            || env!("CARGO_PKG_VERSION").parse().map_err(|()| "Nova does not know its own version."),
+            || env!("CARGO_PKG_VERSION").parse().map_err(|()| "Nova can't read its own version."),
             |it| Ok(it.version),
         )?;
         Ok(Self { home: nova_setup::Home::new(places), me, version })
@@ -153,7 +151,7 @@ pub fn program() -> ExitCode {
             ["off", how @ ..] if how.iter().all(|it| ["--work", "--quiet"].contains(it)) => {
                 off::off(&nova, how.contains(&"--work"), how.contains(&"--quiet"))
             }
-            _ => Err(format!("Nova does not know this: {}\n\n{}", words.join(" "), help())),
+            _ => Err(format!("Unknown command: {}\n\n{}", words.join(" "), help())),
         }),
     };
     done.unwrap_or_else(|why| {
@@ -164,6 +162,6 @@ pub fn program() -> ExitCode {
 
 #[cfg(not(target_os = "linux"))]
 pub fn program() -> ExitCode {
-    eprintln!("This one is for Linux. On a Mac and on Windows, Nova has its window: open that.");
+    eprintln!("This is for Linux. On Mac and Windows, open the Nova app.");
     ExitCode::FAILURE
 }

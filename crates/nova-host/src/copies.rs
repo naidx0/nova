@@ -19,10 +19,10 @@ use tokio::{
     time::{Duration, sleep},
 };
 
-const TIGHT: &str = "There is too little room on this computer for a copy.";
-const GONE: &str = "Its copy is not there any more.";
+const TIGHT: &str = "Not enough disk space for a copy.";
+const GONE: &str = "Its copy no longer exists.";
 /// How a helper hears that it has to settle a clash. The pretend agent knows it.
-pub const CLASH: &str = "Others changed the same lines, so nothing of yours is in the project yet.";
+pub const CLASH: &str = "Others changed the same lines, so your changes aren't in the project yet.";
 
 /// Whether this row wants something of the disk: its helper came to rest just now, or its copy has to go.
 pub fn is_due(thing: &Thing, copy: &Copied) -> bool {
@@ -54,12 +54,15 @@ pub fn only_waits(w: &Write, thing: ThingId) -> Result<bool> {
 pub fn wants(w: &mut Write, thing: ThingId, who: Option<Who>) -> Result<()> {
     let Some(mut it) = w.thing(thing)? else { return refuse(NoCode::Missing, GONE) };
     if it.busy() && !only_waits(w, thing)? {
-        return refuse(NoCode::Late, "It is still at work. Wait until it is done, or stop it first.");
+        return refuse(NoCode::Late, "It's still running. Wait until it's done, or stop it first.");
     }
     if who.is_some() && (it.background.is_some() || it.waits()) {
         let first = it.background.iter().flat_map(|it| &it.names).chain(&it.commands).next();
         let what = first.map_or("Something it started", |it| it);
-        return refuse(NoCode::Late, format!("{what} still runs there. Wait until it is done, or stop it first."));
+        return refuse(
+            NoCode::Late,
+            format!("{what} is still running there. Wait for it to finish, or stop it first."),
+        );
     }
     let Some(copy) = it.copy.as_mut() else { return refuse(NoCode::Late, GONE) };
     copy.is = match who {
@@ -207,7 +210,7 @@ impl Host {
                 None
             }
             Ok(false) if settles || clash.is_empty() => None,
-            Ok(false) => Some(format!("Its changes clash with the project in {}", clash.join(", "))),
+            Ok(false) => Some(format!("Its changes conflict with the project in {}", clash.join(", "))),
             Err(no) => Some(no.words),
         };
         self.change(|w| {

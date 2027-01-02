@@ -174,7 +174,7 @@ fn goto_waits_for_a_window_that_is_busy() {
         std::thread::sleep(Duration::from_millis(1200));
     }
     let answer = slot.take().expect("an answer").1;
-    assert!(answer.end == End::Failed && answer.text.contains("the site does not answer"), "{}", answer.text);
+    assert!(answer.end == End::Failed && answer.text.contains("the site isn't responding"), "{}", answer.text);
     // Another place on the same page loads nothing and is no reason to wait long.
     let page = w.open("/me");
     let from = std::time::Instant::now();
@@ -282,7 +282,7 @@ fn a_step_waits_for_a_slow_page_and_for_what_comes_late() {
     assert!(why.contains("in vain") && why.contains("Ready now") && why.contains("line 1"), "{why}");
     let shut = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port();
     let why = w.fails(page, &format!(r#"goto("http://127.0.0.1:{shut}/")"#));
-    assert!(why.contains("the site does not answer"), "{why}");
+    assert!(why.contains("the site isn't responding"), "{why}");
 }
 
 #[cfg_attr(windows, test)]
@@ -409,7 +409,7 @@ fn an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent() {
     let said = w.does(page, "return log()");
     println!("{said}");
     for one in
-        ["404 style http://127.0.0.1:", "failed script http://127.0.0.1:", ": the site does not answer", "no stock"]
+        ["404 style http://127.0.0.1:", "failed script http://127.0.0.1:", ": the site isn't responding", "no stock"]
     {
         assert!(said.contains(one), "{one} of {said}");
     }
@@ -1126,7 +1126,7 @@ fn whoever_follows_sees_what_the_agent_sees() {
     let most = began.elapsed().as_millis() / 250 + 2;
     let all = pictures();
     assert!((1..=most as usize).contains(&all.len()), "{} in {:?}", all.len(), began.elapsed());
-    assert_eq!(does()[0], "Types into Name");
+    assert_eq!(does()[0], "Typing into Name");
     assert!(!does().iter().any(|it| it.contains("tiger") || it.contains("Ada")), "{:?}", does());
     let bytes = nova_pages::bytes(&all[0].0);
     assert!(

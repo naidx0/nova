@@ -976,7 +976,7 @@ fn never_began(w: &mut Write, thing: ThingId, mut it: Far, why: &str, took: &mut
     }
     it.never = true;
     if let Some(mut row) = w.thing(thing)? {
-        row.fails(words::line(&format!("It did not begin on {name}: {why}")));
+        row.fails(words::line(&format!("Couldn't start on {name}: {why}")));
         if why == STOPPED {
             (row.mark, row.line) = (Mark::Seen, nova_model::STOPPED.into());
         }

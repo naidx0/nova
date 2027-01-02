@@ -373,7 +373,7 @@ impl Area for Left {
                 if !tiles && !lines.is_empty() && bring::is_offered(nova) {
                     <div class="bring-offers">
                         <button id="bring-old" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/><span class="fades">{bring::NAME}</span></button>
-                        <button id="bring-never" class="icon small" title="Do not show this again" aria-label={format!("Do not show {} again", bring::NAME)} on:click={press(bring::closes)}><i:x/></button>
+                        <button id="bring-never" class="icon small" title="Don't show again" aria-label={format!("Don't show {} again", bring::NAME)} on:click={press(bring::closes)}><i:x/></button>
                     </div>
                 }
                 if many > 0 {
@@ -505,7 +505,7 @@ fn rest_place(doc: &mut Document, at: NodeId, nova: &Nova, settled: &[ThingId], 
         <div class="rest-place" style:--tall={settled_row(nova)}>
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, shown > 0, |doc, at| ui!(retain doc, at =>
                 <div class="rest scrolls soft-end" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
-                    if today > 1 { <button id="settled-today" class="head" on:click={press(|n| n.act(Desk::bring_back_today))}>"Bring back all of today"</button> }
+                    if today > 1 { <button id="settled-today" class="head" on:click={press(|n| n.act(Desk::bring_back_today))}>"Reopen all from today"</button> }
                     if shown > MOST {
                         <div>{|doc: &mut Document, host| long(doc, host, nova, &settled[..shown])}</div>
                     } else {
@@ -746,7 +746,7 @@ fn lead(nova: &mut Nova, group: Option<&str>) {
 fn stuck(doc: &mut Document, at: NodeId, name: &str, [asks, failed]: [u32; 2], group: Option<String>) -> NodeId {
     let [asks, failed] = [words::need_you(asks), words::fell(failed)];
     ui!(retain doc, at =>
-        <button class="stuck digits" tabindex="-1" title="Go there" aria-label={marks::listed(&[name, &asks, &failed, "go there"])} on:click={press(move |n| lead(n, group.as_deref()))}>
+        <button class="stuck digits" tabindex="-1" title="Go to it" aria-label={marks::listed(&[name, &asks, &failed, "go to it"])} on:click={press(move |n| lead(n, group.as_deref()))}>
             if !asks.is_empty() { <span class="asks">{asks}</span> }
             if !failed.is_empty() { <span class="fails">{failed}</span> }
         </button>
@@ -801,11 +801,11 @@ fn page(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, alike: bool) ->
 
 /// What a part of the list leaves out.
 fn rest(doc: &mut Document, at: NodeId, nova: &Nova, id: &str, more: u32, does: fn(&mut Desk)) -> NodeId {
-    let heard = if more == 0 { "Show fewer".to_string() } else { format!("{more} more") };
+    let heard = if more == 0 { "Show less".to_string() } else { format!("{more} more") };
     let says = if !slim(nova) {
         heard.clone()
     } else if more == 0 {
-        "Less".into()
+        "Show less".into()
     } else {
         format!("+{more}")
     };
@@ -984,9 +984,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let stands = match left {
         Some(_) if lines == Lines::One && !tile => {
             if is_there() {
-                "Went on"
+                "Continued"
             } else {
-                "Goes"
+                "Moving"
             }
         }
         _ => stands,
@@ -1014,7 +1014,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     // Nobody pressed that, and the day stands behind it for the eye.
     let by_itself = nova.desk.settled_by_itself(id).filter(|_| settled);
-    let its = if by_itself.is_some() { "settled by itself" } else { "" };
+    let its = if by_itself.is_some() { "settled automatically" } else { "" };
     let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
     let lies = unsent::of(nova, id).filter(|_| !tile);
     let unsent = lies.as_ref().map_or("", |it| &it.says);
@@ -1035,9 +1035,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     // A terminal without a session is only closed, and opens again.
     let closed = settled && nova.desk.thing(id).is_some_and(|t| !t.settled);
     let settle = if closed {
-        "Open again"
+        "Reopen"
     } else if settled {
-        "Bring back"
+        "Reopen"
     } else {
         words::SETTLE
     };

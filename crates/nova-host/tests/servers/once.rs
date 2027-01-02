@@ -249,7 +249,7 @@ async fn one_that_never_answers_costs_only_who_waits_for_that() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     h.begins(1, &find("milk")).await;
     let words = h.heard(0).await;
-    assert!(words.contains("It said nothing for 2 seconds."), "{words}");
+    assert!(words.contains("No response for 2 seconds."), "{words}");
     assert_eq!(h.heard(1).await, "find: milk");
     h.shop.behave("modern");
     assert_eq!(h.asks(2, &buy("rice")).await, "buy: rice");
@@ -275,14 +275,14 @@ async fn one_that_does_not_start_is_waited_for_once() {
     let mut h = House::new("modern", 5, Engine::quick).await;
     h.shop.behave("modern\nhang-start");
     let words = h.asks(0, &find("tea")).await;
-    assert!(words.contains("did not answer within 2 seconds"), "{words}");
-    fails(&mut h.w, h.id, "did not answer within 2 seconds").await;
+    assert!(words.contains("didn't respond within 2 seconds"), "{words}");
+    fails(&mut h.w, h.id, "didn't respond within 2 seconds").await;
     for who in 1..5 {
         h.begins(who, &find("milk")).await;
     }
     for who in 1..5 {
         let words = h.heard(who).await;
-        assert!(words.contains("did not answer within 2 seconds"), "{words}");
+        assert!(words.contains("didn't respond within 2 seconds"), "{words}");
     }
     assert_eq!(h.starts(), 2);
 }

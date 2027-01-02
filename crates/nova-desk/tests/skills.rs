@@ -39,7 +39,7 @@ fn an_unreadable_skill_says_why_and_cannot_be_switched() {
     assert!(!locked.switchable());
     let native = Skill { notice: Some(SkillNotice::Claude), ..locked.clone() };
     assert!(native.switchable());
-    assert_eq!(d.skill_note(project, &native), Some("Claude Code always has it"));
+    assert_eq!(d.skill_note(project, &native), Some("Always available in Claude Code"));
     // Somebody who has only another program reads nothing about this one.
     let one = AgentInfo {
         name: "grok".into(),
@@ -54,7 +54,7 @@ fn an_unreadable_skill_says_why_and_cannot_be_switched() {
     });
     d.hear("one", Down::Got { id: asked.expect("who is there"), got: Ok(Got::Agents(vec![one])) });
     assert_eq!(d.skill_note(project, &native), None);
-    assert_eq!(d.skill_note(project, &locked), Some("Nova cannot read it"));
+    assert_eq!(d.skill_note(project, &locked), Some("Nova can't read it"));
     assert!(!d.skill_on(project, &locked.id));
     d.switch_skill(project, locked.id, false);
     assert!(!d.take().iter().any(|o| matches!(o, Out::Say { up: Up::Do(_), .. })));
@@ -373,10 +373,8 @@ fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
     let project = connect(&mut d, "two", 1);
     let skill = |id: SkillId| Skill { id, name: "notes".into(), description: "Take notes.".into(), notice: None };
     let (own, cup) = (skill(SkillId::Project("notes".into())), skill(SkillId::Home("plugins/x/cup".into())));
-    let goes = vec![
-        (own.id.clone(), SkillGoes::Shared),
-        (cup.id.clone(), SkillGoes::Stays("Comes with the plugin Figma".into())),
-    ];
+    let goes =
+        vec![(own.id.clone(), SkillGoes::Shared), (cup.id.clone(), SkillGoes::Stays("From the plugin Figma".into()))];
     let mut ways = SkillWays { goes, ..SkillWays::default() };
     d.take();
     d.ask_skills(project);

@@ -475,7 +475,7 @@ impl Window {
         std::mem::take(&mut self.windows).iter().for_each(|it| says(it.id, "This window is empty."));
         std::mem::take(&mut self.heres).iter().for_each(|it| says(it.id, "Done."));
         // As a window lists them.
-        let all = "may: What agents may do = Bypass (Ask before commands, Auto, Bypass)\nframe: Theme = Night (Dusk, Night, Black, Ultra black)";
+        let all = "may: Agent permissions = Bypass (Ask before commands, Auto, Bypass)\nframe: Theme = Night (Dusk, Night, Black, Ultra black)";
         for it in std::mem::take(&mut self.sets) {
             let (Some("frame"), Some(to)) = (it.key.as_deref(), &it.to) else {
                 says(it.id, all);

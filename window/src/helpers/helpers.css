@@ -28,6 +28,8 @@
 /* Of one that waits: what is missing, in the place of its model, its computer and its word. */
 .helpers-line .helpers-waits { grid-column: 3 / -2; flex-wrap: nowrap; }
 .says-words .helpers-line .helpers-waits { margin-right: -80px; }
+/* These words are longer than a model, so only its own name has to be whole beside them, and not the longest of all. */
+.helpers-line:has(.helpers-waits) { --line-name: min(var(--name-is) * .01em + 6px, var(--line-rest) - var(--line-sign)); }
 /* What one can do for it comes with the pointer, over the end of the line. */
 .helpers-starts { position: absolute; display: flex; align-items: center; top: 0; right: 0; height: 38px; padding: 0 10px 0 24px; border-radius: 10px; background: linear-gradient(var(--soft), var(--soft)), var(--page); opacity: 0; pointer-events: none; }
 .helpers-row:hover > .helpers-starts, .helpers-starts:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }

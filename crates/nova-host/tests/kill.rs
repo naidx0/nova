@@ -122,7 +122,7 @@ async fn it_goes_on_once_and_rests_when_the_next_engine_ends_in_the_same_turn() 
     w.ended(thing, 2).await;
     w.wait(500).await;
     assert_eq!((w.ends(thing), w.sent(item)), (vec![Why::CutOff; 2], Some(Sent::Taken)));
-    assert_eq!((&w.thing(thing).mark, &*w.thing(thing).line), (&Mark::Stopped, "Cut off in the middle."));
+    assert_eq!((&w.thing(thing).mark, &*w.thing(thing).line), (&Mark::Stopped, "Interrupted."));
     assert_eq!((by_itself(&w, thing).len(), times_told(folder.path(), GOES_ON)), (1, 1));
 
     // Another turn is another matter.
@@ -157,7 +157,7 @@ async fn it_rests_when_the_next_engine_comes_after_an_hour_or_the_person_wanted_
         w.wait(500).await;
         assert_eq!((w.ends(thing), w.busy(thing)), (vec![Why::CutOff], false), "quit: {quit}");
         assert_eq!((by_itself(&w, thing).len(), times_told(folder.path(), "say started")), (0, 1), "quit: {quit}");
-        assert_eq!(&*w.thing(thing).line, "Cut off in the middle.", "quit: {quit}");
+        assert_eq!(&*w.thing(thing).line, "Interrupted.", "quit: {quit}");
     }
 }
 

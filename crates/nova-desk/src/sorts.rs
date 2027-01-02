@@ -40,7 +40,7 @@ pub struct Groups {
     pub stars: usize,
 }
 
-pub const FAVOURITES: &str = "Favourites";
+pub const FAVOURITES: &str = "Favorites";
 /// On top of a list that one has to look through.
 pub const LAST: &str = "Last used";
 

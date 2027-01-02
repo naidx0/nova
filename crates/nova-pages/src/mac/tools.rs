@@ -89,7 +89,7 @@ impl Page {
     /// Asks one document, and waits for what it promises. `doc` 0 is the page itself, whichever is there.
     fn tool(self: &Rc<Self>, doc: i64, ask: &str, done: impl FnOnce(Result<Value, String>) + 'static) {
         let (Some(view), Some(inner)) = (self.roused(), self.up.upgrade()) else {
-            return done(Err("The page is not open.".into()));
+            return done(Err("This page isn't open.".into()));
         };
         let frame = self.hand.docs.borrow().get(&doc).cloned();
         if doc != 0 && frame.is_none() {
@@ -343,7 +343,7 @@ impl Page {
                 _ => moves(view, &event),
             }
         });
-        let Some(view) = self.roused() else { return done(Err("The page is not open.".into())) };
+        let Some(view) = self.roused() else { return done(Err("This page isn't open.".into())) };
         // The engine passes them on one by one; what the page is asked after that comes after them.
         let (page, done) = (Rc::downgrade(self), Cell::new(Some(done)));
         let after = RcBlock::new(move || {

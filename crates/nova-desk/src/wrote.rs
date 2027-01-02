@@ -289,11 +289,11 @@ impl Desk {
         }
         let nobody = [&it.it.says.to, &it.it.says.cc, &it.it.says.bcc].iter().all(|it| it.is_empty());
         let words = if it.begins {
-            "One moment, its mailbox still says to whom it goes."
+            "Recipient is still loading."
         } else if nobody {
-            "Say to whom it goes."
+            "Add a recipient."
         } else if self.letter_gifts(id).next().is_some() || !it.waits.is_empty() || it.it.comes {
-            "Its files are still on their way."
+            "Attachments are still loading."
         } else {
             self.asks_letter(id, Did::Sends);
             self.show(Show::Control);
@@ -352,7 +352,7 @@ impl Desk {
                 it.it.feed.clone_from(&from.key);
             }
         } else if !it.it.files.is_empty() || self.letter_gifts(id).next().is_some() {
-            return self.say_note("Take its files out first. They lie at the other computer.");
+            return self.say_note("Remove the attachments first. They're on the other computer.");
         } else {
             let (says, old) = (it.it.says.clone(), it.on);
             self.ask_came(old, Of::Letter(id, Did::Rest), AskBrain::Letter(DoLetter::Drop(id)));
@@ -382,7 +382,7 @@ impl Desk {
         let Some(it) = self.letter(id) else { return false };
         let had: u64 = it.it.files.iter().map(|it| it.size).chain(self.letter_gifts(id).map(|it| it.1)).sum();
         if had + size > HEAVY {
-            self.say_note(&format!("{name} makes it larger than 25 MB, and mail takes no more in one letter."));
+            self.say_note(&format!("{name} makes this email larger than the 25 MB limit."));
             return false;
         }
         true
@@ -687,7 +687,7 @@ impl Desk {
 
     /// Send was pressed before one could see to whom it goes, and now one has to look.
     fn has_not_gone(&mut self, id: Uuid) {
-        let words = self.letter(id).map(|it| words::of_letter(&it.it, "It has not gone. Look to whom it goes."));
+        let words = self.letter(id).map(|it| words::of_letter(&it.it, "Not sent. Check the recipient."));
         words.into_iter().for_each(|it| self.say_note(&it));
     }
 

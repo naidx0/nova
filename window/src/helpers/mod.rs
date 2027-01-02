@@ -248,7 +248,7 @@ impl Page {
                         on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".helpers-line", [&[Key::Up], &[Key::Down]])}
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| { let holds = holds.clone(); soon(doc, move |n| state(n, of).held = Some(holds)); }}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
-                        if all.is_empty() { <p class="helpers-none">"Nobody helps here yet"</p> }
+                        if all.is_empty() { <p class="helpers-none">"No helpers yet"</p> }
                         if let Some(place) = &place { <p class="helpers-where fades">{place}</p> }
                         for one in all.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={one.clone()}>{|doc: &mut Document, at| line(doc, at, of, one)}if one.it.starts.is_some() { <div class="helpers-starts">{|doc: &mut Document, at| crew::starts(doc, at, one.to, &one.it, "page")}</div> }</div> }
                         if stops.len() > 1 { <button id="helpers-stop" class="act bare" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>"Stop all"</button> }
@@ -257,7 +257,7 @@ impl Page {
                 for one in here.into_iter(), key = self.visit {
                     <div class="helpers-talk" class:slides={self.slides} exit={ExitTransition::class("bye")}>
                         <div class="helpers-head">
-                            <button class="icon mid helpers-back" title="Back to the list" aria-label="Back to the list" on:click={press(move |n| sees(n, of))}><i:arrow-left/></button>
+                            <button class="icon mid helpers-back" title="Back to all helpers" aria-label="Back to all helpers" on:click={press(move |n| sees(n, of))}><i:arrow-left/></button>
                             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, &one.it)}</span>
                             <b class="fades">{&one.it.does}</b>
                         </div>

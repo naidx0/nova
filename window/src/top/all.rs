@@ -153,7 +153,7 @@ impl Area for All {
                 if !closed.is_empty() {
                     <p class="all-head">"Closed"</p>
                     if swept > 0 {
-                        <button id="bring-back" class="row" on:click={press(|n| { n.shut(); n.act(|d| d.undo_sweep()); })}><i:undo/><span class="fades">{format!("Bring {swept} back")}</span></button>
+                        <button id="bring-back" class="row" on:click={press(|n| { n.shut(); n.act(|d| d.undo_sweep()); })}><i:undo/><span class="fades">{format!("Reopen {swept}")}</span></button>
                     }
                     for tab in &closed, key = format!("{:?}", tab.main) {
                         <button class="row all-go" title={tab.name} on:click={opens({ let (id, main) = (tab.id, tab.main); move |n| opens_again(n, id, main) })}>
@@ -162,12 +162,12 @@ impl Area for All {
                             if tab.runs { <span class="all-when">"runs"</span> }
                             if let Some(then) = tab.at.filter(|_| !tab.runs) { <span class="all-when">{|doc: &mut Document, at| {
                                 let by_itself = tab.by_itself;
-                                clock::tells(doc, at, then, move |ms| if by_itself { format!("by itself, {}", words::ago(ms)) } else { words::ago(ms) })
+                                clock::tells(doc, at, then, move |ms| if by_itself { format!("automatically, {}", words::ago(ms)) } else { words::ago(ms) })
                             }}</span> }
                         </button>
                     }
                 }
-                if open.is_empty() && closed.is_empty() { <p class="models-none">"No tab here is called that"</p> }
+                if open.is_empty() && closed.is_empty() { <p class="models-none">"No matching tabs"</p> }
                 if goes > 1 {
                     <button id="sweep-here" class="row all-sweep" on:click={press(|n| { n.shut(); sweep(n); })}><i:sweep/><span class="fades">{SWEEP}</span></button>
                 }

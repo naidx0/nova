@@ -52,7 +52,7 @@ impl Studio {
         let path = self.leads.borrow().get(name).map_or(name, |it| it).to_owned();
         let files = self.files.borrow();
         let Some((written, all)) = files.get(name) else {
-            return Err(No { code: NoCode::Missing, words: "The file is not there any more.".into() });
+            return Err(No { code: NoCode::Missing, words: "The file no longer exists.".into() });
         };
         let piece = all.get(at.min(all.len() as u64) as usize..).unwrap_or_default();
         let piece = BASE64_STANDARD.encode(&piece[..piece.len().min(PIECE)]);
@@ -326,13 +326,13 @@ fn a_page_whose_computer_goes_away_keeps_what_came_says_so_and_goes_on_when_it_i
     goes_away(&mut s);
     let one = studio.wants(&mut s, page, "one.png", None);
     s.run(700.0);
-    assert_eq!(line(&s), "Studio is away");
+    assert_eq!(line(&s), "Studio is offline");
     assert!(s.all(".file-not").is_empty(), "what came stays: {}", s.text());
     assert!(beside::gave(&mut s.window.nova).is_empty() && beside::asked(&s.window.nova, "other").is_empty());
     comes_back(&mut s, on);
     s.until("it is asked for", |s| !beside::asked(&s.window.nova, "other").is_empty());
     s.run(700.0);
-    assert_eq!(line(&s), "Coming from Studio");
+    assert_eq!(line(&s), "Loading from Studio");
     studio.serves(&mut s);
     s.run(48.0);
     assert_eq!(beside::gave(&mut s.window.nova), [(one, Ok(Part { size: 3, at: 0, bytes: b"one".to_vec() }))]);
@@ -351,20 +351,20 @@ fn the_line_over_a_page_says_at_once_that_its_computer_went_and_that_it_is_back(
     let page = studio.opens(&mut s, talk, "index.html");
     let on = s.window.nova.desk.host_on("other").unwrap();
     goes_away(&mut s);
-    assert_eq!(line(&s), "Studio is away", "nobody waits for anything");
+    assert_eq!(line(&s), "Studio is offline", "nobody waits for anything");
     comes_back(&mut s, on);
     assert_eq!(line(&s), "on Studio");
     studio.wants(&mut s, page, "one.png", None);
     s.run(700.0);
-    assert_eq!(line(&s), "Coming from Studio");
+    assert_eq!(line(&s), "Loading from Studio");
     goes_away(&mut s);
-    assert_eq!(line(&s), "Studio is away", "and it waits for a picture");
+    assert_eq!(line(&s), "Studio is offline", "and it waits for a picture");
     // Long after what lay beside it was forgotten here.
     comes_back(&mut s, on);
     studio.serves(&mut s);
     s.jump(crate::lately::STAYS + 60.0);
     goes_away(&mut s);
-    assert_eq!(line(&s), "Studio is away");
+    assert_eq!(line(&s), "Studio is offline");
 }
 
 #[test]
@@ -651,7 +651,11 @@ fn a_page_whose_name_leads_out_of_its_folder_now_is_not_shown_until_it_is_there_
     studio.leads.borrow_mut().insert("/home/ada/shop/index.html", "/home/ada/private/index.html");
     studio.writes("index.html", 8, b"<h1>Secret</h1>");
     looks_at_it(&mut s, &studio, page);
-    assert!(s.says(".file-not").contains("leads out of its folder"), "{}", s.text());
+    assert!(
+        s.says(".file-not").contains("This file moved out of its folder. Open it at its new place"),
+        "{}",
+        s.text()
+    );
     let it = Wants { no: 99, place: far_page::place(on, "/home/ada/private"), name: "index.html".into(), part: None };
     hears(&mut s, page, News::Wants(it));
     assert_eq!(beside::gave(&mut s.window.nova), [(99, Err(Lacks::Shut))]);

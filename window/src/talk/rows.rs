@@ -1475,7 +1475,7 @@ pub fn pictures<'a>(nova: &Nova, thing: ThingId, text: &'a str) -> Cow<'a, str> 
                 && !place.contains("://")
                 && crate::files::find(nova, thing, place).is_none_or(|it| !it.exists());
             let name = if name.is_empty() { short(place) } else { name };
-            out += &if gone { format!("![{name} is not there]({to})") } else { format!("[{name}]({to})") };
+            out += &if gone { format!("![Can't find {name}]({to})") } else { format!("[{name}]({to})") };
             rest = &more[1..];
         }
         out.push_str(rest);
@@ -1972,7 +1972,7 @@ fn rest(
     open: bool,
 ) -> NodeId {
     if kinds.first().is_some_and(|it| it.tool == Some(&Tool::Agent)) {
-        let live = about.starts_with("Sent");
+        let live = about.starts_with("Started");
         let (says, took) = about
             .rsplit_once(", ")
             .filter(|(_, it)| {
@@ -2148,9 +2148,9 @@ fn work(
                 if let Some((page, ask, says)) = cleared { <button class="act bare" aria-label={format!("{says} {}", it.thing)} on:click={press(move |n| { crate::canvas::replaced::swaps(n, page, ask); n.focus_box(); })}>{says}</button> }
                 if let Some(batch) = undo { <button class="act bare" aria-label={format!("{} {} {}", words::UNDO, it.verb, it.thing)} on:click={press(move |n| n.act(|d| d.undo_sorted(thing, batch)))}>{words::UNDO}</button> }
             </div>
-            if it.result == NOT_LET {
+            if it.result == words::of_note(NOT_LET) {
                 <div class="not-let">
-                    <p>{NOT_LET}</p>
+                    <p>{words::of_note(NOT_LET)}</p>
                     if nova.desk.is_here(thing) {
                         <button class="act bare" on:click={press(|n| rights::opens(n, Right::Press))}>"Open Accessibility"</button>
                         <button class="act bare" on:click={press(|n| rights::opens(n, Right::See))}>"Open Screen Recording"</button>
@@ -2173,7 +2173,7 @@ fn work(
                     } else {
                         if !came.trim().is_empty() { <pre class="gave-out scrolls">{came}</pre> }
                     }
-                    if came.trim().is_empty() && !it.thought && !it.live && it.wrong.is_none() { <p class="gave-none">"Nothing came out of it"</p> }
+                    if came.trim().is_empty() && !it.thought && !it.live && it.wrong.is_none() { <p class="gave-none">"No output"</p> }
                 </div>
             ))} }
         </div>
@@ -2249,7 +2249,7 @@ fn answers(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, it: &Lin
 /// A session that Nova put on something, as it stands in its words when they name it.
 fn session(doc: &mut Document, node: NodeId, to: ThingId, name: &str, agent: &str) -> NodeId {
     ui!(retain doc, node =>
-        <button class="act bare session-link" title="Go to its page" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>{|doc: &mut Document, at| crate::signs::helps(doc, at, agent, Stands::Named)}<span class="fades">{name}</span></button>
+        <button class="act bare session-link" title="Open" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>{|doc: &mut Document, at| crate::signs::helps(doc, at, agent, Stands::Named)}<span class="fades">{name}</span></button>
     )
 }
 
@@ -2393,7 +2393,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     let helps = helps.filter(|_| !early);
     let ways = helps.and_then(|it| nova.desk.card(it, None)).map_or_else(Vec::new, |it| it.answers);
     // The message itself has that button.
-    let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
+    let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::of_choice(words::SEND_IT_AGAIN)).collect();
     // It goes on by itself at that hour. Another agent or account could still go on at once.
     let later = if helps.is_none() && !early { nova.desk.goes_on_then(thing) } else { None };
     let past = (helps.is_some() || later.is_some()).then(|| control::accounts::Past::of(nova, thing)).flatten();
@@ -2485,8 +2485,8 @@ mod tests {
         super::say(&mut doc, node, "One more **word**", Some(""));
         assert_eq!(doc.text_content(at), "One more word");
         assert_eq!(doc.query_all_in(at, "strong").unwrap().len(), 1);
-        super::say(&mut doc, node, "Only this", None);
-        assert_eq!(doc.text_content(at), "Only this");
+        super::say(&mut doc, node, "Full size", None);
+        assert_eq!(doc.text_content(at), "Full size");
     }
 
     #[test]

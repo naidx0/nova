@@ -56,7 +56,7 @@ pub fn pages(
 /// has from it.
 fn more(read: &Read, it: &Cited) -> String {
     let how = it.page.page.map_or_else(
-        || if it.only_named { String::new() } else { "Opened by the agent itself".to_owned() },
+        || if it.only_named { String::new() } else { "Opened by the agent".to_owned() },
         |page| {
             let on = page.on.as_ref().map(|it| format!("on {it}"));
             let signed = page.signed.then(|| "with a sign-in".to_owned());
@@ -76,7 +76,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, read: &Read, (it, numbers): 
     let page = &it.page;
     // One that has only its address says that once.
     let site = if it.only_named {
-        "Only named"
+        "Mentioned only"
     } else if page.name == sources::bare(page.address) {
         ""
     } else {
@@ -161,7 +161,7 @@ pub fn draw(
     [open, rest]: [bool; 2],
 ) -> NodeId {
     ui!(retain doc, node =>
-        <div class="read-for" role="group" aria-label="What was read">
+        <div class="read-for" role="group" aria-label="Sources">
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| all(doc, at, nova, of, read, rest))}
         </div>
     )

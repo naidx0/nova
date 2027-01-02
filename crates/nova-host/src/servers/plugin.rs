@@ -206,7 +206,7 @@ impl Host {
             Ok(view)
         })
         .await
-        .map_err(|_| failed("Could not read the folder."))?
+        .map_err(|_| failed("Couldn't read the folder."))?
     }
 
     pub(crate) fn clean_plugins(self: &Arc<Self>) {
@@ -249,7 +249,7 @@ impl Host {
             host.plugins()
         })
         .await
-        .map_err(|_| failed("Could not add the plugin."))?
+        .map_err(|_| failed("Couldn't add the plugin."))?
     }
 
     /// Those parts of it that the person chose. The id of the one that is here then: this one, or the same from before.
@@ -269,7 +269,7 @@ impl Host {
             }
         }
         let root = host.folder.join(PLUGINS);
-        let disk = |_| failed("Could not save the plugin files.");
+        let disk = |_| failed("Couldn't save the plugin files.");
         fs::create_dir_all(&root).map_err(disk)?;
         let stage = tempfile::Builder::new().prefix("bundle-").tempdir_in(&root).map_err(disk)?;
         let names: Vec<String> = files.keys().cloned().collect();

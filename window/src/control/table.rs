@@ -309,7 +309,7 @@ fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'
     due.sort_by_key(|it| it.at);
     let mut parts = table::parts(lines, table.sorts, table.together, d.now(), wall(d));
     if !due.is_empty() {
-        parts.insert(0, Part { name: "No answer yet".into(), lines: due });
+        parts.insert(0, Part { name: "No reply yet".into(), lines: due });
     }
     parts
 }
@@ -644,17 +644,17 @@ fn nothing(d: &Desk, waits: bool) -> String {
     let here = |it: &Feed| it.open.saturating_sub(it.sent);
     let open = chosen.map_or_else(|| came.feeds().iter().map(here).sum(), here);
     match came.look.which {
-        _ if came.stream().is_none() => "Looking everywhere",
-        _ if !came.look.words.trim().is_empty() => "Nothing like it.",
+        _ if came.stream().is_none() => "Loading",
+        _ if !came.look.words.trim().is_empty() => "No results.",
         _ if waits => "Nothing needs you.",
-        _ if came.look.way.is_some() => return d.says_of_sent().unwrap_or_else(|| "You sent nothing yet.".into()),
-        Which::Open if came.feeds().iter().all(|it| it.kind == Kind::Agent) => "Nothing came in yet.",
+        _ if came.look.way.is_some() => return d.says_of_sent().unwrap_or_else(|| "No sent emails yet.".into()),
+        Which::Open if came.feeds().iter().all(|it| it.kind == Kind::Agent) => "Nothing here yet.",
         Which::Open if came.look.worth && open > 0 => {
-            return format!("Nothing important. {open} more under {}.", came::EVERYTHING);
+            return format!("Nothing important. {open} more in {}.", came::EVERYTHING);
         }
-        Which::Open => "Nothing is open.",
-        Which::Later => "Nothing waits for later.",
-        Which::Done => "Nothing is done yet.",
+        Which::Open => "All caught up.",
+        Which::Later => "Nothing saved for later.",
+        Which::Done => "Nothing done yet.",
     }
     .into()
 }
@@ -898,7 +898,7 @@ pub fn does_all(nova: &mut Nova, what: All) {
             _ if ids.is_empty() => {}
             All::Later => {
                 let until = d.later().0;
-                let says = format!("{says} put off until {}", d.at_the_wall(until));
+                let says = format!("{says} snoozed until {}", d.at_the_wall(until));
                 d.do_talks(ids, DoTalk::Later(until), &says);
             }
             All::Not => d.not_worth(&ids, &format!("{says} not important")),
@@ -963,7 +963,7 @@ fn edge(
 fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let sorts = nova.desk.table().sorts;
     let heads = HEADS.map(|(by, _)| (by, called(&nova.desk, by)));
-    let wide = if in_sent(&nova.desk) { "How wide To is" } else { "How wide From is" };
+    let wide = if in_sent(&nova.desk) { "Width of To" } else { "Width of From" };
     ui!(retain doc, at => <div class="table-head" role="group" aria-label="Sort by">
         <span class="table-tick">{|doc: &mut Document, at| sifts::tick(doc, at, nova, page)}</span>
         for (by, name) in heads, key = name {
@@ -1019,7 +1019,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             }}>{|doc: &mut Document, at| list(doc, at, nova, page)}</div>
         </div>
         if reads { <div class="mail-side" exit={ExitTransition::class("bye")}>
-            <div>{|doc: &mut Document, at| edge(doc, at, "How wide it is read", (".mail-side", -1.0), READS, |t, wide| t.reads = wide)}</div>
+            <div>{|doc: &mut Document, at| edge(doc, at, "Width of the reading pane", (".mail-side", -1.0), READS, |t, wide| t.reads = wide)}</div>
             <div class="mail-open scrolls" role="region" aria-label="Open">{|doc: &mut Document, at| came::opened(doc, at, nova, page)}</div>
         </div> }
     </div>)
@@ -1094,7 +1094,7 @@ fn draws(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, slot: &Slot
         },
         Slot::Part { name, clear } => ui!(retain doc, host => <div class="table-part">
             <h3>{name}</h3>
-            if *clear { <button id="clear-all" class="act bare mail-clear" title="All that needs no answer. What somebody wrote to you alone stays until you read it" on:click={press(came::clears)}>"Clear all"</button> }
+            if *clear { <button id="clear-all" class="act bare mail-clear" title="Clears everything that needs no reply. Unread messages sent only to you stay" on:click={press(came::clears)}>"Clear all"</button> }
         </div>),
         Slot::Just(id) => inbox::answered(doc, host, &page.through, *id),
         Slot::Empty(says) => ui!(retain doc, host => <div class="table-none">
@@ -1169,11 +1169,11 @@ fn one_of_mailboxes<'a>(nova: &Nova, name: &'a str) -> Option<(&'a str, &'a str)
 fn offer(doc: &mut Document, host: NodeId, it: &'static services::Service) -> NodeId {
     let mail = it.way == Way::Mailbox;
     let (id, name, kind) = if mail {
-        ("connect-mail".into(), "Mail", Kind::Mail)
+        ("connect-mail".into(), "Email", Kind::Mail)
     } else {
         (format!("connect-{}", it.key), it.name, Kind::Service)
     };
-    let what = if mail { "Gmail, iCloud, Outlook and every other mailbox" } else { it.what };
+    let what = if mail { "Gmail, iCloud, Outlook and any other mailbox" } else { it.what };
     ui!(retain doc, host => <div class="mail-row mail-offer"><button id={id} class="row mail-to" aria-label={format!("{CONNECT} {name}")} on:click={press(move |n| if mail { connected::show(n, Step::Mailbox) } else { connect::go(n, it) })}>
         <span class="mail-sign">{|doc: &mut Document, at| came::logo(doc, at, it.key, kind, "")}</span>
         <span class="mail-by-whom"><span class="mail-who fades">{name}</span></span>
@@ -1318,7 +1318,7 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
     // Who only hears the line does not see what its column is called.
     let whom = if in_sent(&nova.desk) && has.talk.is_some() { format!("To {}", it.who) } else { it.who.to_string() };
     let heard = match has.same {
-        Some((many, _)) => format!("{whom}, {many} letters, the newest: {}", it.title),
+        Some((many, _)) => format!("{whom}, {many} emails, latest: {}", it.title),
         None if let Some(why) = &refused => format!("needs you, {whom}, {}, {why}", it.title),
         None if it.needs => format!("needs you, {whom}, {}, {}", it.title, it.state.says()),
         None => format!("{whom}, {}, {}", it.title, it.state.says()),
@@ -1371,7 +1371,7 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
                 if let Some(word) = word { <span class="mail-state">{word}</span> } else if dot { <span class="mail-state mail-dot" title={it.state.says()}></span> }</span>
             <span class="mail-since digits">{|doc: &mut Document, at| when().draw(doc, at)}</span>
         </button>
-        <button class="icon mail-box" role="checkbox" aria-checked={taken.to_string()} title="Choose, X" aria-label={format!("Choose {}, {}", it.who, it.title)} on:click={press(move |n| change(n, |page, d| page.takes(d, is, None)))}><i:{Icon::Check12}/></button>
+        <button class="icon mail-box" role="checkbox" aria-checked={taken.to_string()} title="Select, X" aria-label={format!("Select {}, {}", it.who, it.title)} on:click={press(move |n| change(n, |page, d| page.takes(d, is, None)))}><i:{Icon::Check12}/></button>
         if put_away.is_none() { <div class="mail-acts">
             for (n, one, of) in given.iter().enumerate().filter_map(|(n, one)| Some((n, one, of?))), key = reply_key(one, n) {
                 <button class="act" class:main={one.main} class:long={says(nova, page, one).chars().count() > SHORT} data-does={reply_key(one, n)} aria-label={format!("{}: {}", says(nova, page, one), it.title)} on:click={{
@@ -1381,7 +1381,7 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
             }
             <div>{|doc: &mut Document, at| ways(doc, at, nova, is, place)}</div>
         </div> } else if let Some(need) = put_away {
-            <div class="mail-acts"><button class="act" data-does="back" on:click={press(move |n| inbox::pressed(n, &Press::Back(need)))}>"Bring it back"</button></div>
+            <div class="mail-acts"><button class="act" data-does="back" on:click={press(move |n| inbox::pressed(n, &Press::Back(need)))}>"Restore"</button></div>
         }
     </div>);
     let heard = if let Some(it) = &away { marks::listed(&[&heard, &it.says()]) } else { heard };
@@ -1402,7 +1402,7 @@ fn abouts(d: &Desk, page: &Page, is: Is) -> Vec<About> {
 fn is_asked(nova: &mut Nova, is: Is) -> bool {
     let asks = asked_by(&nova.desk, is).is_some();
     if asks {
-        nova.tell("An agent asks you this. Answer it here");
+        nova.tell("An agent is asking you this. Answer it here");
     }
     asks
 }
@@ -1492,8 +1492,7 @@ fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
     let d = &nova.desk;
     // What an agent asks itself goes to no other one.
     let sent = asked_by(d, is).is_none();
-    let own =
-        sent.then(|| item(Icon::Pencil, "Send with your own words", move |n: &mut Nova| hands(n, is)).keys("Shift+S"));
+    let own = sent.then(|| item(Icon::Pencil, "Send with a message", move |n: &mut Nova| hands(n, is)).keys("Shift+S"));
     let there = about(d, &nova.see::<Mine>().0.borrow(), is).and_then(|of| d.place_outside(of));
     let there = there.map(|it| {
         let there = item(Icon::ExternalLink, format!("Open in {}", it.site), move |n: &mut Nova| _ = goes(n, is));
@@ -1570,16 +1569,16 @@ pub fn ways(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, place: &str) ->
     let says = |doc: &mut Document, at: NodeId, icon: Icon, words: &'static str| ui!(retain doc, at => <span class="mail-way"><i:{icon}/><span>{words}</span></span>);
     ui!(retain doc, at => <div class="mail-ways">
         if answered && !to || here_already {} else if to {
-            <button class="act" data-does="give" title="Give to this session, G" aria-label="Give to this session" on:click={press(move |n| if !line || !too_early(n, is) { beside::gives(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Give to this session")}if here || !line { <kbd>"G"</kbd> }</button>
+            <button class="act" data-does="give" title="Send to this session, G" aria-label="Send to this session" on:click={press(move |n| if !line || !too_early(n, is) { beside::gives(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Send to this session")}if here || !line { <kbd>"G"</kbd> }</button>
         } else if let Some(thing) = asks {
-            <button class="act" data-does="agent" title="Go to its session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { super::visit(n, thing, None) })}>{|doc: &mut Document, at| says(doc, at, marks::of(nova, Some(thing)), "Open session")}</button>
+            <button class="act" data-does="agent" title="Open session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { super::visit(n, thing, None) })}>{|doc: &mut Document, at| says(doc, at, marks::of(nova, Some(thing)), "Open session")}</button>
         } else if let Some(of) = with {
-            <button class="act" data-does="agent" title="Go to its session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { n.act_then_type(|d| d.go_with(of)) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Open session")}</button>
+            <button class="act" data-does="agent" title="Open session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { n.act_then_type(|d| d.go_with(of)) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Open session")}</button>
         } else {
             <button class="act" data-does="agent" title="Send to agent, S" aria-label={SEND} on:click={press(move |n| if !line || !too_early(n, is) { sends(n, is, None) })}>{|doc: &mut Document, at| says(doc, at, gets(nova), SEND)}if here { <kbd>"S"</kbd> }</button>
         }
         if over {
-            <button class="act" data-does="again" title="Open again" aria-label="Open again" on:click={press(move |n| if !line || !too_early(n, is) { does(n, is, DoTalk::New, "Open again") })}>{|doc: &mut Document, at| says(doc, at, Icon::Undo, "Open again")}</button>
+            <button class="act" data-does="again" title="Reopen" aria-label="Reopen" on:click={press(move |n| if !line || !too_early(n, is) { does(n, is, DoTalk::New, "Reopen") })}>{|doc: &mut Document, at| says(doc, at, Icon::Undo, "Reopen")}</button>
         } else {
             <button class="act" data-does="settle" title="Clear, E" aria-label={CLEAR} on:click={press(move |n| if !line || n.again && !turned(n) || !too_early(n, is) { clears(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::Check, CLEAR)}if here { <kbd>"E"</kbd> }</button>
         }

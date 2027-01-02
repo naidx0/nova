@@ -142,9 +142,9 @@ impl<G: Gh> GitHub<G> {
         let mine = reviews["nodes"].as_array().into_iter().flatten().find(|r| r["viewerDidAuthor"] == true);
         Ok(match () {
             () if mine.is_some_and(|r| r["state"] == "APPROVED" && r["commit"]["oid"] == sha) => Ok(true),
-            () if reviews["pageInfo"]["hasNextPage"] == true => Err("GitHub did not show all the reviews.".into()),
-            () if it["state"] != "OPEN" => Err("It is not open any more.".into()),
-            () if it["headRefOid"] != sha => Err("There are new commits since you read it.".into()),
+            () if reviews["pageInfo"]["hasNextPage"] == true => Err("GitHub didn't return all reviews.".into()),
+            () if it["state"] != "OPEN" => Err("It's no longer open.".into()),
+            () if it["headRefOid"] != sha => Err("There are new commits since you opened it.".into()),
             () => Ok(false),
         })
     }
@@ -182,21 +182,21 @@ impl<G: Gh> Source for GitHub<G> {
         let said = match self.gh.say(&self.folder, &["auth", "status"], "") {
             Ok(said) => said,
             Err(no) if no.code == NoCode::Missing => {
-                return say(Is::Missing, "Its program gh is not on this computer.");
+                return say(Is::Missing, "GitHub CLI (gh) isn't installed on this computer.");
             }
-            Err(_) => return say(Is::Wrong, "Its program gh is on this computer, but could not be started."),
+            Err(_) => return say(Is::Wrong, "GitHub CLI (gh) is installed, but couldn't be started."),
         };
         if said.well() {
-            return say(Is::Good, "Its program gh says that you are signed in.");
+            return say(Is::Good, "You are signed in with GitHub CLI (gh).");
         }
         let words = format!("{}{}", said.out, said.err).to_lowercase();
         if ["timeout", "timed out", "error connecting", "dial tcp"].iter().any(|away| words.contains(away)) {
             return say(
                 Is::Wrong,
-                "Its program gh works, but does not reach GitHub. Whether you are signed in it cannot say.",
+                "GitHub CLI (gh) works, but can't reach GitHub, so it can't check if you're signed in.",
             );
         }
-        say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.")
+        say(Is::SignedOut, "GitHub CLI (gh) works, but you aren't signed in.")
     }
 
     fn watch(&self, _: &[Rule], memory: &mut Value) -> Result<Seen, Cannot> {
@@ -291,7 +291,7 @@ impl<G: Gh> Source for GitHub<G> {
             Out::Approve { id, sha } => self.approved(id, sha)?.map(usize::from),
             Out::Rerun { repo, runs } => match self.ran(repo, runs)? {
                 (times, true) => Ok(times),
-                _ => Err("It runs already.".into()),
+                _ => Err("It's already running.".into()),
             },
             Out::Set { .. } => Err(NOT_HERE.into()),
         }
@@ -420,7 +420,7 @@ const WORDS: usize = 8 << 10;
 fn pulled(it: &Value) -> Pull {
     let some = |name: &str| it[name].as_array().into_iter().flatten().take(SHOWN);
     let words = |text: &str| text[..text.floor_char_boundary(WORDS)].trim().to_owned();
-    let who = |it: &Value| clean(it["author"]["login"].as_str().unwrap_or("Somebody"), 40);
+    let who = |it: &Value| clean(it["author"]["login"].as_str().unwrap_or("Someone"), 40);
     let reviewed = |it: &Value| match text(it, "state") {
         "APPROVED" => "Approved it.",
         "CHANGES_REQUESTED" => "Asked for changes.",
@@ -492,7 +492,7 @@ fn named(it: &Value) -> String {
 }
 
 fn review(it: &Value) -> Option<Found> {
-    let who = clean(it["author"]["login"].as_str().unwrap_or("Somebody"), 40);
+    let who = clean(it["author"]["login"].as_str().unwrap_or("Someone"), 40);
     let mut card = card(it, format!("{LOOK_AT} {}?", named(it)), format!("{who}{ASKS_REVIEW}"))?;
     let (id, sha) = (it["id"].as_str()?, it["headRefOid"].as_str().filter(|sha| !sha.is_empty())?);
     let approve = Way::new(&format!("Approve for {who}"), Does::Final);
@@ -525,15 +525,15 @@ fn own(it: &Value) -> Option<Found> {
         .map_or(0, |all| all.iter().filter(|review| text(review, "state") == "APPROVED").count());
     let agree = match agree {
         0 => String::new(),
-        1 => "one reviewer agrees".into(),
-        2 => "both reviewers agree".into(),
-        n => format!("{n} reviewers agree"),
+        1 => "one reviewer approved".into(),
+        2 => "both reviewers approved".into(),
+        n => format!("{n} reviewers approved"),
     };
     let why = match (state == "SUCCESS", agree.as_str()) {
-        (true, "") => "All checks pass. Nobody has reviewed it.".into(),
-        (true, agree) => format!("All checks pass and {agree}."),
-        (false, "") => "It has no checks, and nobody has reviewed it.".into(),
-        (false, agree) => format!("It has no checks; {agree}."),
+        (true, "") => "All checks passed. No reviews yet.".into(),
+        (true, agree) => format!("All checks passed and {agree}."),
+        (false, "") => "No checks and no reviews yet.".into(),
+        (false, agree) => format!("No checks; {agree}."),
     };
     let mut card = card(it, format!("Merge {}?", named(it)), why)?;
     let merge = Out::Merge { url: text(it, "url").into(), sha: sha.into(), how: pull::merge_flag(it).into() };
@@ -559,9 +559,9 @@ fn failed(it: &Value, id: &str, sha: &str, checks: &Value) -> Option<Found> {
     let all: Vec<String> = failed.iter().map(|(_, c)| clean(&c.name, 40)).collect();
     let why = match &all[..] {
         [] => String::new(),
-        [one] => format!("This one: {one}."),
-        [one, two] => format!("These: {one} and {two}."),
-        [one, two, rest @ ..] => format!("These: {one}, {two} and {} more.", rest.len()),
+        [one] => format!("Failed: {one}."),
+        [one, two] => format!("Failed: {one} and {two}."),
+        [one, two, rest @ ..] => format!("Failed: {one}, {two} and {} more.", rest.len()),
     };
     let mut card = card(it, format!("{CHECKS_FAILED} {}", named(it)), why)?;
     let repo = text(&it["repository"], "nameWithOwner");
@@ -612,7 +612,7 @@ mod tests {
     fn only_what_can_be_merged_now_and_by_this_person_asks_to_be_merged() {
         let card = own(&it()).unwrap().card;
         assert_eq!(card.title, "Merge \"Search fix\"?");
-        assert_eq!(card.why, "All checks pass and both reviewers agree.");
+        assert_eq!(card.why, "All checks passed and both reviewers approved.");
         for (field, value) in [("isDraft", json!(true)), ("mergeStateStatus", json!("BLOCKED"))] {
             let mut not = it();
             not[field] = value;
@@ -633,7 +633,7 @@ mod tests {
         let card = own(&bad).unwrap().card;
         assert_eq!(
             (card.title.as_str(), card.why.as_str()),
-            ("Checks failed on \"Search fix\"", "These: test and lint.")
+            ("Checks failed on \"Search fix\"", "Failed: test and lint.")
         );
         assert!(card.choices.iter().all(|way| way.does != Does::Final));
     }
@@ -689,7 +689,7 @@ mod tests {
         assert_eq!(it.checks.iter().map(|it| it.1).collect::<Vec<_>>(), [Some(true), Some(false), None]);
         let said: Vec<_> = it.said.iter().map(|it| (&*it.who, &*it.text)).collect();
         assert_eq!(said, [("cy", "Approved it."), ("bo", "Nice.")]);
-        assert_eq!(pulled(&json!({})), Pull { who: "Somebody".into(), ..Pull::default() }, "nothing is made up");
+        assert_eq!(pulled(&json!({})), Pull { who: "Someone".into(), ..Pull::default() }, "nothing is made up");
     }
 
     #[test]
@@ -891,8 +891,8 @@ mod tests {
             ("OPEN", "abc", Value::Null, Ok(0)),
             ("OPEN", "abc", review("old"), Ok(0)),
             ("OPEN", "abc", review("abc"), Ok(1)),
-            ("OPEN", "def", Value::Null, Err("There are new commits since you read it.")),
-            ("MERGED", "abc", Value::Null, Err("It is not open any more.")),
+            ("OPEN", "def", Value::Null, Err("There are new commits since you opened it.")),
+            ("MERGED", "abc", Value::Null, Err("It's no longer open.")),
         ] {
             let it = json!({"state": state, "headRefOid": head, "latestOpinionatedReviews": {"nodes": [mine, {"viewerDidAuthor": false, "state": "APPROVED", "commit": {"oid": "abc"}}]}});
             let github = at(Stands(json!({"data": {"node": it}}), Mutex::default()));

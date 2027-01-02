@@ -13,10 +13,10 @@ const before = {line:"Open the shop on Sundays too", heard:"Open the shop on Sun
          step("", "Tell everybody who works here", [], "The letter is written and nobody has got it yet"),
          step("", "Look at all of it once more")],
   foot:line("2 steps begin at once", [["Start", act("start")]])}
-const goes = {line:"Show Sunday on the page", heard:"", marks:["done","at work","","needs you","stopped",""],
+const goes = {line:"Show Sunday on the page", heard:"", marks:["done","running","","needs you","stopped",""],
   title:before.title, why:before.why,
   steps:[step("done", "Change the hours in the shop's own files", [line("Open from 11 to 16 on Sundays, in three files.", [], "b")]),
-         step("at work", "The page shows Sunday, and the bakery", [line("Reading opening-hours.html", [], "c"),
+         step("running", "The page shows Sunday, and the bakery", [line("Reading opening-hours.html", [], "c"),
             line("Works by the old words: Show Sunday on the page", [["Tell it", act("tell")], ["Do it again", act("again")]])]),
          step("proposed", "Look whether the bus comes on Sundays", [line("Proposed", [["Take it", act("wish")], ["Leave it", act("wish")]])]),
          step("needs you", "Find out when we close", [line("At four or at five?", [], "d")]),
@@ -24,15 +24,15 @@ const goes = {line:"Show Sunday on the page", heard:"", marks:["done","at work",
          step("", "Tell everybody who works here", [line("Proposed: Tell everybody who has asked, by letter", [["Take it", act("wish")], ["Leave it", act("wish")]]), line("After “Find out when we close” and “Ask the tax office”")], "The letter is written")],
   foot:line("1 of 5 done", [["Stop", act("stop")]])}
 const unkind = {...goes, line:"Sonntagsöffnungszeiten für alle Filialen einschließlich der Lebensmittelabteilung", title:"Sonntagsöffnungszeiten für alle Filialen einschließlich der Lebensmittelabteilungsverwaltung",
-  marks:["done","done","done","done","done","at work","at work","needs you","","","",""],
+  marks:["done","done","done","done","done","running","running","needs you","","","",""],
   why:"See https://shop.example.com/admin/opening-hours/weekend-and-holidays/2026/sunday?view=calendar&staff=all",
   steps:[step("done","A",[line("Ok")]), ...goes.steps, ...goes.steps.map(s => ({...s, id:s.id + 2}))], foot:line("12 of 31 done", [["Stop", act("stop")], ["Start", act("start")]])}
-const own = {line:"Read the hours", heard:"", marks:["done","at work",""], title:"The agent's list", why:"", steps:[step("done","Find the files"),step("at work","Read the hours"),step("","Change them")], foot:line("1 of 3 done", [["Make it a plan", act("take")]])}
+const own = {line:"Read the hours", heard:"", marks:["done","running",""], title:"The agent's list", why:"", steps:[step("done","Find the files"),step("running","Read the hours"),step("","Change them")], foot:line("1 of 3 done", [["Make it a plan", act("take")]])}
 const talk = [{id:"1", by:"you", text:"We want to open on Sundays too. Make a plan first."}, {id:"2", html:["<p>Here is a plan of four steps. Change what you like and press Start.</p>"]}]
 const view = {computer:"Workshop", status:"", owner:true, model:["Fine","High"], routines:[], reach:q.get("reach") || "Here", current:"a", running:q.get("plan") === "goes", older:false, memory:[48000,200000],
   inbox:{count:[1, 0, 0, 0]}, threads:[{id:"a",name:"Open the shop on Sundays too",group:"Open",state:"idle",new:false,line:"",then:Date.now(),project:"Shop"}],
-  rows:talk, draft:"", also:null, away:q.has("away") ? {back:"a", is:"Settled", says:q.has("again") ? "" : q.get("away") || "A new message brings it back", again:q.has("again") && "Start it again"} :
-    q.has("again") ? {back:null, is:"Set aside", says:"", again:"Start it again"} : null, plan:{before, goes, unkind, own}[q.get("plan")]}
+  rows:talk, draft:"", also:null, away:q.has("away") ? {back:"a", is:"Settled", says:q.has("again") ? "" : q.get("away") || "A new message brings it back", again:q.has("again") && "Restart"} :
+    q.has("again") ? {back:null, is:"Set aside", says:"", again:"Restart"} : null, plan:{before, goes, unkind, own}[q.get("plan")]}
 const el = id => document.getElementById(id)
 el("pair").hidden = true
 document.querySelector("main").hidden = false
@@ -79,7 +79,7 @@ if (q.has("check")) {
     again.click()
     is("a press sends what it was offered, once", JSON.stringify(sent.filter(it => it[0] === "plan")) === JSON.stringify([["plan", act("again")]]))
     view.plan = structuredClone(view.plan)
-    view.plan.steps[4] = step("at work", "Ask the tax office")
+    view.plan.steps[4] = step("running", "Ask the tax office")
     show()
     is("the keys stay on the page when their button goes", document.activeElement === el("plan"))
     press("At four or at five?").click()
@@ -130,23 +130,23 @@ if (q.has("check")) {
     is("and nothing of it stays", !el("notice").textContent)
     view.away = {back:"boss", is:"Settled", says:"With Opening hours for all shops, also those abroad"}
     show()
-    const back = press("Bring back")
+    const back = press("Reopen")
     is("a settled one says so over its box", el("away").offsetHeight >= 44 && el("away").getBoundingClientRect().bottom <= el("box").getBoundingClientRect().top && back.offsetWidth >= 44 && back.getBoundingClientRect().right <= innerWidth)
     back.click()
     is("and a press brings back the one it went with", JSON.stringify(sent.at(-1)) === JSON.stringify(["settle", {thread:"boss", settled:false}]))
-    view.away = {back:"b", is:"Settled", says:"", again:"Start it again"}
+    view.away = {back:"b", is:"Settled", says:"", again:"Restart"}
     show()
-    const both = [press("Start it again"), press("Bring back")]
+    const both = [press("Restart"), press("Reopen")]
     is("one with a session of its own has both ways", both.every(it => it && it.offsetWidth >= 44 && it.getBoundingClientRect().right <= innerWidth))
-    view.away = {back:null, is:"Set aside", says:"", again:"Start it again"}
+    view.away = {back:null, is:"Set aside", says:"", again:"Restart"}
     show()
     is("one that was set aside starts again, and nothing brings it back", el("away").textContent === "Set asideStart it again")
-    press("Start it again").click()
+    press("Restart").click()
     is("and a press says so once, from its own page", JSON.stringify(sent.at(-1)) === JSON.stringify(["goes_on", {thread:"b", helper:"b", without:false}]))
     is("it is not done, so it has no check mark", !el("away").querySelector("i"))
-    view.away = {back:null, is:"Failed", says:"", again:"Start it again", without:"Carry on without it"}
+    view.away = {back:null, is:"Failed", says:"", again:"Restart", without:"Carry on without it"}
     show()
-    const ways = [press("Start it again"), press("Carry on without it")]
+    const ways = [press("Restart"), press("Carry on without it")]
     is("one that failed has both ways, side by side in the line", ways.every(it => it && it.offsetWidth >= 44 && it.getBoundingClientRect().left >= 0 && it.getBoundingClientRect().right <= innerWidth && it.offsetHeight <= 44) && el("away").scrollWidth <= el("away").clientWidth)
     ways[1].click()
     is("and one goes on without it", JSON.stringify(sent.at(-1)) === JSON.stringify(["goes_on", {thread:"b", helper:"b", without:true}]))

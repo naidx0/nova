@@ -68,7 +68,7 @@ fn spans(span: Span) -> &'static str {
 }
 
 fn computer(d: &Desk, on: nova_model::HostId) -> String {
-    d.came_from().into_iter().find(|it| it.0 == on).map_or_else(|| "a computer that is gone".into(), |it| it.1)
+    d.came_from().into_iter().find(|it| it.0 == on).map_or_else(|| "a removed computer".into(), |it| it.1)
 }
 
 /// All that is chosen, in the order in which the menu has it.
@@ -209,11 +209,11 @@ pub fn chips(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
     ui!(retain doc, at => <div>if many > 0 || apart.is_some() {
         <div class="sifts" role="group" aria-label="Filters">
             for (name, only, which) in apart, key = name {
-                <button class="act sift" data-does="whole" title="Back to the whole Inbox" aria-label={format!("{name}, back to the whole Inbox")} exit={ExitTransition::class("bye")}
+                <button class="act sift" data-does="whole" title="Back to Inbox" aria-label={format!("{name}, back to Inbox")} exit={ExitTransition::class("bye")}
                     on:click={press(move |n| came::part(n, only, which))}><span class="fades">{name}</span><i:{Icon::X12}/></button>
             }
             for one in all.iter(), key = one.clone() {
-                <button class="act sift" data-does="unsift" title="Take this filter away" aria-label={format!("{}, take this filter away", one.says(&nova.desk))} exit={ExitTransition::class("bye")}
+                <button class="act sift" data-does="unsift" title="Remove filter" aria-label={format!("{}, remove filter", one.says(&nova.desk))} exit={ExitTransition::class("bye")}
                     on:click={{ let one = one.clone(); press(move |n| turns(n, &one)) }}><span class="fades">{one.says(&nova.desk)}</span><i:{Icon::X12}/></button>
             }
             if many > 1 && some { <button id="reset-filters" class="act bare sift-clear" on:click={press(clears)}>{RESET}</button> }
@@ -248,7 +248,7 @@ pub fn nothing(d: &Desk) -> Option<String> {
     };
     // Only what is hidden is left.
     if says == "Nothing" {
-        says += " but what is hidden";
+        says += " except hidden items";
     }
     Some(says + ".")
 }
@@ -285,7 +285,7 @@ pub fn tick(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let (taken, all) = (page.many_taken(), table::lines(&nova.desk, page).many());
     let more = nova.desk.came().stream().is_some_and(|it| it.more);
     let whole = taken > 0 && taken >= all && !more;
-    let says = if taken > 0 { "Let go of all, Escape" } else { "Choose all" };
+    let says = if taken > 0 { "Deselect all, Escape" } else { "Select all" };
     ui!(retain doc, at => <button id="take-all" class="icon mail-box" class:some={taken > 0 && !whole} class:whole={whole} disabled={all == 0 && taken == 0} role="checkbox" aria-checked={if whole { "true" } else if taken > 0 { "mixed" } else { "false" }} aria-busy={page.wants_all.to_string()} title={says} aria-label={says} on:click={press(takes_all)}>
         if taken > 0 && !whole { <i class="half"></i> } else { <i:{Icon::Check12}/> }
     </button>)

@@ -481,7 +481,7 @@ impl Pretend {
                     Event::Gone(Why::Failed(why))
                 }
                 "lost" if start.resume.is_some() => {
-                    Event::Gone(Why::Failed("Pretend does not have this talk any more. Go on in a new session.".into()))
+                    Event::Gone(Why::Failed("Pretend no longer has this session. Start a new one.".into()))
                 }
                 _ => Event::Ready { resume: Some(talk), model: Some(model.into()) },
             };

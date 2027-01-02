@@ -38,7 +38,7 @@ fn when_all_are_done_the_lines_go_into_the_head_after_a_moment() {
     let mut s = Screen::new();
     let (_, who) = job(&mut s, 5, 0);
     away(&mut s);
-    assert_eq!((lines(&s), s.says(".job-name"), s.says(".job-done")), (5, "5 helpers".into(), "5 at work".into()));
+    assert_eq!((lines(&s), s.says(".job-name"), s.says(".job-done")), (5, "5 helpers".into(), "5 working".into()));
     all_done(&mut s, &who, 700);
     s.run(600.0);
     assert_eq!((lines(&s), s.all(".job .sign-done").len()), (5, 5), "one sees that they are done");
@@ -59,7 +59,7 @@ fn what_stands_under_the_block_comes_up_with_it_and_nothing_else_moves() {
         s.window.ui.set_viewport(900.0, high, 1.0);
         s.window.rate.screen = 120.0;
         // Enough stands above it that the end of the talk can stay where it is.
-        let before: String = (1..12).map(|n| format!("What was found before, part {n}.\n\n")).collect();
+        let before: String = (1..12).map(|n| format!("Results before, part {n}.\n\n")).collect();
         let (_, who) = job_after(&mut s, &before, 5, 0);
         away(&mut s);
         s.run(600.0);
@@ -289,7 +289,7 @@ fn of_many_those_at_work_have_the_lines() {
     assert_eq!(numbers(&last), (16..=23).collect::<Vec<_>>());
     assert!(changes.windows(2).all(|it| it[1].0 - it[0].0 >= 990.0), "{changes:?}");
     assert!(changes.len() < 12 && changes.iter().any(|it| it.1.len() > 1), "several go together: {changes:?}");
-    assert_eq!((s.says(".job-name"), s.says(".job-done")), ("36 helpers".into(), "21 at work, 15 done".into()));
+    assert_eq!((s.says(".job-name"), s.says(".job-done")), ("36 helpers".into(), "21 working, 15 done".into()));
     assert_eq!(s.says(".job-more"), "28 more");
 }
 

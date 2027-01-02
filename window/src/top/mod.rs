@@ -863,7 +863,7 @@ struct Heard(String);
 pub fn moved(nova: &mut Nova, id: TabId) {
     let tabs = nova.desk.tabs();
     let Some(at) = tabs.iter().position(|it| it.id == id) else { return };
-    let says = format!("{} is tab {} of {} now", tabs[at].look.name, at + 1, tabs.len());
+    let says = format!("{} moved to tab {} of {}", tabs[at].look.name, at + 1, tabs.len());
     nova.my::<Heard>().0 = says;
 }
 
@@ -917,7 +917,7 @@ fn sweep(nova: &mut Nova) {
 }
 
 const TABS: &str = "Tabs";
-const SWEEP: &str = "Close what nobody needs";
+const SWEEP: &str = "Close unused tabs";
 
 /// Its picture: of a page the one of its site.
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, view: View, calls: bool) -> NodeId {
@@ -1048,7 +1048,7 @@ fn draw(
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
             if out { <i class="tab-out" role="img" title="Signed out" aria-label="Signed out"><i:{Icon::Key}/></i> }
             if let Some(it) = its_sound { {|doc: &mut Document, at| sound(doc, at, &[it])} }
-            <button class="cross" tabindex="-1" aria-label={format!("Close the tab {}", tab.look.name)}
+            <button class="cross" tabindex="-1" aria-label={format!("Close tab {}", tab.look.name)}
                 on:click={press(move |n| closes(n, id))}><i:x/></button>
         </div>
     );
@@ -1071,7 +1071,7 @@ fn sound(doc: &mut Document, at: NodeId, all: &[Plays]) -> NodeId {
     let things: Vec<_> = all.iter().map(|it| it.0).collect();
     ui!(retain doc, at =>
         <button class="tab-sound" tabindex="-1" class:silent={silent} title={pages::sounds(silent)}
-            aria-label={if silent { format!("Let {names} be heard") } else { format!("Silence {names}") }}
+            aria-label={if silent { format!("Unmute {names}") } else { format!("Mute {names}") }}
             on:click={press(move |n| things.iter().for_each(|it| pages::silence(n, *it, !silent)))}>
             if silent { <i:silent/> } else { <i:sound/> }
         </button>

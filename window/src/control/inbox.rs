@@ -257,7 +257,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
                 </div>
             }
             if !card.came.is_empty() { <p class="need-came">{&card.came}</p> }
-            if card.busy { <p class="need-small">"On its way"</p> }
+            if card.busy { <p class="need-small">"Sending"</p> }
             if let Some(id) = reply {
                 <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, through, id)}</div>
             }
@@ -327,7 +327,7 @@ pub fn own_of(does: &Press) -> String {
     format!("{does:?}")
 }
 
-const ELSEWHERE: &str = "This was answered or cleared elsewhere.";
+const ELSEWHERE: &str = "This was answered or cleared on another device.";
 
 /// Escape: what is being written goes, and nothing has changed.
 pub fn leave(nova: &mut Nova) {
@@ -387,7 +387,7 @@ fn shows(
                 <div class="need-letter">
                     if !all.is_empty() { <p class="need-read">{|doc: &mut Document, at| super::came::linked(doc, at, &all)}</p> }
                     if let (Some(id), true) = (id, cut.is_some()) {
-                        <button class="act bare need-quiet" on:click={press(move |n| change(n, |page, _| page.through.whole = Some(id)))}>"All of it"</button>
+                        <button class="act bare need-quiet" on:click={press(move |n| change(n, |page, _| page.through.whole = Some(id)))}>"Show all"</button>
                     }
                     if let Some((by, words)) = answer.as_ref().filter(|_| !writes) {
                         <p class="need-by">{*by}</p>
@@ -414,10 +414,10 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, through: &Through, id: De
     let (begins, likely) = (&*through.words(&nova.desk, id), through.is_likely(id) && !late);
     let card = nova.desk.decision(id);
     let sends = card.map(sends).unwrap_or_default();
-    let name = if card.is_some_and(|it| it.source == MAIL) || sends.starts_with("Answer") {
-        "Your answer"
+    let name = if card.is_some_and(|it| it.source == MAIL) || sends.starts_with("Reply") {
+        "Your reply"
     } else {
-        "Your words there"
+        "Your comment"
     };
     let fresh = row::stands(doc, at, WORDS).is_none();
     let mut field = NodeId::default();

@@ -741,7 +741,7 @@ fn a_program_that_opens_after_the_question() {
         it.s.run(300.0);
         it.shot("2-opens");
         lies_open(&mut it.s, vec![of(22, "Book of 2026", "Excel", 30)]);
-        it.s.until("it has it", |s| s.text().contains("Nova may use this window") || s.text().contains("rent is paid"));
+        it.s.until("it has it", |s| s.text().contains("Nova can use this window") || s.text().contains("rent is paid"));
         it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
         it.shot("3-lent");
     });
@@ -1434,15 +1434,15 @@ fn a_helper_that_goes_on_elsewhere() {
         it.shot("4-after");
 
         // One wants a window of that computer.
-        let asks = helper("Bills of last week", Mark::Asks, "May I use the window \"Invoices\"?", on(None));
+        let asks = helper("Bills of last week", Mark::Asks, "Let this agent use the window \"Invoices\"?", on(None));
         let asks = Thing { rev: rev + 3, ..asks };
         let ask = json!({"ask": {
             "id": uuid::Uuid::from_u128(77),
             "kind": {"choice": {"options": [
-                {"label": "Lend this window", "note": ""},
+                {"label": "Share window", "note": ""},
                 {"label": "Not now", "note": ""},
             ], "many": false, "free": false}},
-            "text": "May I use the window \"Invoices\"?",
+            "text": "Let this agent use the window \"Invoices\"?",
             "why": "The numbers of last week are only in there.",
             "window": "Invoices",
             "state": "open",
@@ -1697,8 +1697,8 @@ fn a_helper_that_waits_for_room() {
             // What the engine of each version says.
             one.line = match (serde_json::to_value(&*one).unwrap()["lacks"].is_null(), n) {
                 (true, _) => "Waits, its computer is busy",
-                (_, 3) => "Waits for memory",
-                _ => "Waits for memory, 1 before it",
+                (_, 3) => "Waiting for free memory",
+                _ => "Waiting for free memory, 1 ahead",
             }
             .into();
             one.mark = Mark::Working { work: Work::Think };
@@ -2728,7 +2728,7 @@ fn memory_as_it_was() {
         it.s.over_nothing();
         it.shot("5-one-of-many");
         it.s.run(6_000.0);
-        it.to(&["section[aria-label=\"What agents may do\"]"]);
+        it.to(&["section[aria-label=\"Agent permissions\"]"]);
         it.shot("6-ways");
         it.to(&["#remember"]);
         it.press(&["#remember"]);
@@ -2957,7 +2957,7 @@ fn the_plan_at_the_right_side_of_its_talk() {
         // It comes to the right side by itself where there is room, else its step stands over the box.
         let line = format!("#doing-{of}");
         let stands = move |s: &Screen| [&line, ".plan-of-list"].iter().any(|it| !s.all(it).is_empty());
-        s.until("its list", |s| stands(s) && s.text().contains("Building it"));
+        s.until("its list", |s| stands(s) && s.text().contains("Building"));
         let (space, now) = (s.window.nova.desk.thing(of).unwrap().workspace, crate::nova::now());
         let more = [
             ("Opening hours for the spring", "The page has the new hours", 25),

@@ -54,14 +54,14 @@ impl Stands {
             Self::Named => ("who-named", None, ""),
             Self::Works => ("works", Some(("runs", Small::Runs)), words::AT_WORK),
             Self::Rests => ("rests", None, "Quiet"),
-            Self::Waits => ("waits", Some(("held", Small::Is(Icon::SmallWaits))), "Waits"),
-            Self::Limit => ("limit", Some(("held", Small::Is(Icon::SmallLimit))), "At its limit"),
+            Self::Waits => ("waits", Some(("held", Small::Is(Icon::SmallWaits))), "Waiting"),
+            Self::Limit => ("limit", Some(("held", Small::Is(Icon::SmallLimit))), words::AT_ITS_LIMIT),
             Self::Asks => ("asks", Some(("needs", Small::Is(Icon::SmallAsks))), "Needs you"),
-            Self::Done => ("done", Some(("sign-done", Small::Is(Icon::SmallDone))), "Done, new"),
+            Self::Done => ("done", Some(("sign-done", Small::Is(Icon::SmallDone))), "Done, unread"),
             Self::Seen => ("seen", Some(("sign-seen", Small::Is(Icon::SmallDone))), "Done"),
             Self::Failed => ("failed", Some(("sign-wrong", Small::Is(Icon::SmallWrong))), "Failed"),
             Self::Stopped => ("stopped", Some(("sign-stopped", Small::Is(Icon::SmallStopped))), "Stopped"),
-            Self::Asleep => ("asleep", Some(("sleeps", Small::Is(Icon::Away))), "Its computer is away"),
+            Self::Asleep => ("asleep", Some(("sleeps", Small::Is(Icon::Away))), words::COMPUTER_AWAY),
         }
     }
 

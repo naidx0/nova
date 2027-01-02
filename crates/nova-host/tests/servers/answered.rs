@@ -26,7 +26,7 @@ pub(super) fn one<'a>(w: &'a Window, about: &str) -> &'a Decision {
 }
 
 pub(super) fn is_answered(w: &Window, about: &str) -> bool {
-    matches!(&one(w, about).state, Decided::Handled { how, .. } if how == "You answered it.")
+    matches!(&one(w, about).state, Decided::Handled { how, .. } if how == "You replied.")
 }
 
 /// Linear with Ada's question in it, and its card.
@@ -72,8 +72,8 @@ async fn my_answer_is_there_once_and_an_agent_can_still_change_nothing() {
     assert!(came(&w, "linear")[0].whole.is_empty());
     linear.shop.behave("only-listed\nrefuses");
     w.ok(says(issue, "I begin")).await;
-    w.until("why not", |w| w.decisions.iter().any(|it| it.title == "Your words were not sent")).await;
-    let why = &one(&w, "Your words were not sent").why;
+    w.until("why not", |w| w.decisions.iter().any(|it| it.title == "Your reply wasn't sent")).await;
+    let why = &one(&w, "Your reply wasn't sent").why;
     assert_eq!(why, "I begin\nYou may only read here");
     assert!(!w.decisions.iter().any(|it| it.id == issue && it.busy));
     may(&mut w, id, May::Reads).await;
@@ -92,14 +92,14 @@ async fn an_answer_that_nobody_heard_of_is_looked_for_and_not_sent_twice() {
         may(&mut w, id, May::Presses).await;
         linear.shop.behave(&format!("only-listed\n{behaves}"));
         w.ok(says(card, "Yes")).await;
-        let lost = |w: &Window| w.decisions.iter().any(|it| it.title == "Your words were not sent");
+        let lost = |w: &Window| w.decisions.iter().any(|it| it.title == "Your reply wasn't sent");
         w.until(behaves, |w| is_answered(w, FIRST) || lost(w)).await;
         assert_eq!((is_answered(&w, FIRST), lost(&w)), (there, !there), "{behaves}");
         assert_eq!(linear.shop.times("call create_comment"), 1, "{behaves}");
         if !there {
             // Only a press sends it once more.
             linear.shop.behave("only-listed");
-            let again = one(&w, "Your words were not sent").press(0).unwrap();
+            let again = one(&w, "Your reply wasn't sent").press(0).unwrap();
             w.ok(again).await;
             w.until("the second time", |_| linear.shop.times("call create_comment") == 2).await;
             linear.looks(&mut w, "list_issues").await;
@@ -131,8 +131,8 @@ async fn an_answer_goes_to_the_words_that_i_read_or_nowhere() {
     linear.says(&json!({"list_issues": issues, "list_comments": []}));
     let card = one(&w, "And the other one?").id;
     w.ok(says(card, "Yes")).await;
-    w.until("nobody asks that any more", |w| w.decisions.iter().any(|it| it.title == "Your words were not sent")).await;
-    assert!(one(&w, "Your words were not sent").why.ends_with("What you answer was changed there, or is gone."));
+    w.until("nobody asks that any more", |w| w.decisions.iter().any(|it| it.title == "Your reply wasn't sent")).await;
+    assert!(one(&w, "Your reply wasn't sent").why.ends_with("What you're replying to was changed or removed."));
     assert_eq!(linear.shop.times("call create_comment"), 1);
 }
 
@@ -174,7 +174,7 @@ async fn an_answer_whose_service_is_gone_is_on_its_way_no_longer() {
     host.kill();
     host.start_again();
     let mut w = Window::open(at);
-    let unknown = "Nobody can say whether your words were sent";
+    let unknown = "Nova can't tell if your reply was sent";
     w.until("it says so", |w| w.decisions.iter().any(|it| it.title == unknown)).await;
     assert!(one(&w, unknown).why.starts_with("Yes, at four\n"), "{}", one(&w, unknown).why);
     assert!(w.decisions.iter().all(|it| !it.busy), "{:?}", w.decisions);
@@ -199,7 +199,7 @@ async fn an_answer_that_was_refused_before_its_service_is_gone_was_not_sent() {
     w.ok(Act::Server(DoServer::Drop { id })).await;
     let ended = |w: &Window| w.decisions.iter().find(|it| it.source == "trouble").map(|it| it.title.clone());
     w.until("it says so", |w| ended(w).is_some()).await;
-    assert_eq!(ended(&w).unwrap(), "Your words were not sent");
+    assert_eq!(ended(&w).unwrap(), "Your reply wasn't sent");
     assert_eq!(linear.shop.times("call create_comment"), 1);
 }
 
@@ -303,7 +303,7 @@ async fn what_i_pressed_waits_for_the_allow_and_goes_only_if_it_is_still_the_sam
         assert!(w.servers[&id].asks());
         w.ok(says(card, "Yes [today]")).await;
         let it = w.decisions.iter().find(|it| it.id == card).unwrap();
-        assert_eq!((it.busy, &*it.came), (false, "Press Allow, and it goes by itself."));
+        assert_eq!((it.busy, &*it.came), (false, "Click Allow to continue."));
         let back = site.visit_for(at, id, "fruit.read fruit.write").await;
         let said = |n: usize| site.said.as_ref().unwrap().lock().unwrap()[n..].to_vec();
         assert_eq!(said(1), Vec::<Value>::new(), "nothing goes before the Allow");
@@ -320,7 +320,7 @@ async fn what_i_pressed_waits_for_the_allow_and_goes_only_if_it_is_still_the_sam
         w.until("signed in", |w| w.servers[&id].login == Some(Login::Saved) && w.servers[&id].works == Works::Yes)
             .await;
         let of = |w: &Window| w.decisions.iter().find(|it| it.id == card).unwrap().clone();
-        let lost = |w: &Window| w.decisions.iter().any(|it| it.title == "Your words were not sent");
+        let lost = |w: &Window| w.decisions.iter().any(|it| it.title == "Your reply wasn't sent");
         match what {
             "allowed" => {
                 w.until("it goes by itself", |w| matches!(of(w).state, Decided::Handled { .. })).await;
@@ -328,10 +328,10 @@ async fn what_i_pressed_waits_for_the_allow_and_goes_only_if_it_is_still_the_sam
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
             // It was found out here, or a moment later there.
-            "changed" => w.until("it does not go", |w| of(w).came.starts_with("This was not sent.") || lost(w)).await,
+            "changed" => w.until("it does not go", |w| of(w).came.starts_with("This wasn't sent.") || lost(w)).await,
             "cancelled" => {
                 let it = of(&w);
-                assert!(it.came.starts_with("This was not sent. ") && it.state == Decided::Open, "{it:?}");
+                assert!(it.came.starts_with("This wasn't sent. ") && it.state == Decided::Open, "{it:?}");
                 assert_eq!((&*it.draft, w.servers[&id].may()), ("Yes [today]", May::Reads), "my words are still there");
             }
             _ => tokio::time::sleep(Duration::from_millis(500)).await,

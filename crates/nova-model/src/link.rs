@@ -16,13 +16,13 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// The local notice when there is no reply. The host can send its own reason for closing instead.
-pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
+pub const AWAY: &str = "Nova isn't responding. Your messages send when it's back.";
 /// Said only by the link in this program: the line broke, and nobody knows yet whether the computer there is away.
 pub const COMING: &str = "Connecting";
 /// The line broke after something that is said only once. See `Get::is_once`.
-pub const BROKE: &str = "The line broke. Nobody knows whether it went.";
+pub const BROKE: &str = "Lost the connection. It may not have been sent.";
 /// It answers, and this computer may not use it, or no longer.
-pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
+pub const NO_ENTRY: &str = "The other computer refused the connection. Ask for a new code.";
 /// It answers, and speaks another `PROTOCOL`. Every version says it with these words, so that a window knows what it is.
 pub const STRANGE: &str = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
                            it does not, close Nova everywhere and open it again.";
@@ -920,10 +920,10 @@ impl Rights {
     /// What one may that was started with it, in the middle of a line.
     pub fn says(self) -> &'static str {
         match self {
-            Self::All => "works without asking",
-            Self::Auto => "decides itself what to ask",
+            Self::All => "runs without asking",
+            Self::Auto => "decides when to ask",
             Self::Asks => "asks before commands",
-            Self::Reads => "only reads",
+            Self::Reads => "read only",
         }
     }
 

@@ -792,7 +792,7 @@ impl Desk {
             laptop: h.laptop,
             made,
             version: (!h.version.is_empty()).then_some(&*h.version),
-            strange: h.reach == Reach::Away && h.trouble == nova_model::STRANGE,
+            strange: h.reach == Reach::Away && h.trouble == words::STRANGE,
             road: h.road.as_deref(),
             reach,
             words,

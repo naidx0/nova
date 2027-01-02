@@ -12,16 +12,16 @@
 | Who speaks from here: second | 0.5 | 12 | 24 |  |
 | Your message: Add the new honey |  | 24 | 24.5 |  |
 | Words of the agent: I look at the | 0 | 24.5 | 11.5 |  |
-| Line of Nova's own: The plan's limit is | 0 | 11.5 | 25 |  |
+| Line of Nova's own: Plan limit reached. Resets | 0 | 11.5 | 25 |  |
 | Your message: The receipt is one |  | 25 | 24.5 |  |
 | What it set out to do: I'll find where the | 0 | 24.5 | 12 | -0 |
 | Answered question: Where shall it round? | 0 | 12 | 12.5 |  |
 | What it set out to do: Now I'll round once, | 0 | 12.5 | 12 | 0 |
-| Messages between agents: a session that is | 0 | 12 | 12 | 0 |
+| Messages between agents: a deleted session The | 0 | 12 | 12 | 0 |
 | Line of Nova's own: Its memory was full, | 0 | 12 | 12.5 |  |
 | What it set out to do: Let me look at | 0 | 12.5 | 12 |  |
 | All else in one line, inside: Looked at The receipt | 0 | 12 | 12.5 |  |
-| Step while it works, inside: Running the tests s | 0 | 12.5 | 6 | 0 |
+| Step while it works, inside: Running tests s passed | 0 | 12.5 | 6 | 0 |
 | Under it, 1 | 0 | 6 |  |  |
 | Line over the box | 0 |  |  |  |
 
@@ -39,16 +39,16 @@
 | Who speaks from here: second | 0.5 | 12 | 24 |  |
 | Your message: Add the new honey |  | 24 | 24.5 |  |
 | Words of the agent: I look at the | 0 | 24.5 | 11.5 |  |
-| Line of Nova's own: The plan's limit is | 0 | 11.5 | 25 |  |
+| Line of Nova's own: Plan limit reached. Resets | 0 | 11.5 | 25 |  |
 | Your message: The receipt is one |  | 25 | 24.5 |  |
 | What it set out to do: I'll find where the | 0 | 24.5 | 12 | -0 |
 | Answered question: Where shall it round? | 0 | 12 | 12.5 |  |
 | What it set out to do: Now I'll round once, | 0 | 12.5 | 12 | 0 |
-| Messages between agents: a session that is | 0 | 12 | 12 | 0 |
+| Messages between agents: a deleted session The | 0 | 12 | 12 | 0 |
 | Line of Nova's own: Its memory was full, | 0 | 12 | 12.5 |  |
 | What it set out to do: Let me look at | 0 | 12.5 | 12 |  |
 | All else in one line, inside: Looked at The receipt | 0 | 12 | 12.5 |  |
-| Step while it works, inside: Running the tests s | 0 | 12.5 | 13 | 0 |
+| Step while it works, inside: Running tests s | 0 | 12.5 | 13 | 0 |
 | Words of the agent: The receipt and the | 0 | 13 | 24.5 |  |
 | Message that waits: And look at the |  | 24.5 | 7 |  |
 | Under it, 1 |  | 7 |  |  |
@@ -68,9 +68,9 @@
 | Who speaks from here: second | 0.5 | 12 | 24 |  |
 | Your message: Add the new honey |  | 24 | 24.5 |  |
 | Words of the agent: I look at the | 0 | 24.5 | 11.5 |  |
-| Line of Nova's own: The plan's limit is | 0 | 11.5 | 25 |  |
+| Line of Nova's own: Plan limit reached. Resets | 0 | 11.5 | 25 |  |
 | Your message: The receipt is one |  | 25 | 24 |  |
-| Messages between agents: a session that is | 0 | 24 | 12.5 | 0 |
+| Messages between agents: a deleted session The | 0 | 24 | 12.5 | 0 |
 | All work of a turn: Looked in Linear, ran | 0 | 12.5 | 12 |  |
 | Line of Nova's own: Its memory was full, | 0 | 12 | 12.5 |  |
 | Words of the agent: The receipt and the | 0 | 12.5 | 7 |  |
@@ -92,9 +92,9 @@
 | Who speaks from here: second | 0.5 | 12 | 24 |  |
 | Your message: Add the new honey |  | 24 | 24.5 |  |
 | Words of the agent: I look at the | 0 | 24.5 | 11.5 |  |
-| Line of Nova's own: The plan's limit is | 0 | 11.5 | 25 |  |
+| Line of Nova's own: Plan limit reached. Resets | 0 | 11.5 | 25 |  |
 | Your message: The receipt is one |  | 25 | 24 |  |
-| Messages between agents: a session that is | 0 | 24 | 12.5 | 0 |
+| Messages between agents: a deleted session The | 0 | 24 | 12.5 | 0 |
 | All work of a turn: Looked in Linear, ran | 0 | 12.5 | 12 |  |
 | Line of Nova's own: Its memory was full, | 0 | 12 | 12.5 |  |
 | Words of the agent: The receipt and the | 0 | 12.5 | 7 |  |
@@ -116,15 +116,15 @@
 | Who speaks from here: second | 0.5 | 12 | 24 |  |
 | Your message: Add the new honey |  | 24 | 24.5 |  |
 | Words of the agent: I look at the | 0 | 24.5 | 11.5 |  |
-| Line of Nova's own: The plan's limit is | 0 | 11.5 | 25 |  |
+| Line of Nova's own: Plan limit reached. Resets | 0 | 11.5 | 25 |  |
 | Your message: The receipt is one |  | 25 | 24 |  |
-| Messages between agents: a session that is | 0 | 24 | 12.5 | 0 |
+| Messages between agents: a deleted session The | 0 | 24 | 12.5 | 0 |
 | All work of a turn: Looked in Linear, ran | 0 | 12.5 | 13 |  |
 | Chapter, inside: Find where the cent | 0 | 13 | 12 |  |
 | Thought, inside: The till adds the | 0 | 12 | 12.5 |  |
 | Service, inside: Linear Receipt is one | 0 | 12.5 | 12 | -0 |
 | Its list, inside: The agent's list of | 0 | 12 | 12 |  |
-| All else in one line, inside: Ran the tests | 0 | 12 | 6 |  |
+| All else in one line, inside: Ran tests | 0 | 12 | 6 |  |
 | Step, inside: npm test receipt failed | 0 | 6 | 12 | 0 |
 | All else in one line, inside: Searched, read files | 0 | 12 | 6 |  |
 | Step, inside: Read till.ts lines | 0 | 6 | 12 | 0 |
@@ -146,7 +146,7 @@
 | Line | Left edge | Above | Below | Right edge |
 |---|---|---|---|---|
 | What it set out to do: I put some on | 0 |  | 12 |  |
-| Those who help: helpers at work, done | 0 | 12 | 11.5 |  |
+| Those who help: helpers working, done Nova | 0 | 12 | 11.5 |  |
 | Under it, 1 | 0 | 11.5 | 11 |  |
 | Under it, 2 | 0 | 11 | 11 |  |
 | Under it, 3 | 0 | 11 | 11.5 |  |
@@ -159,11 +159,11 @@
 |---|---|---|---|---|
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Message of somebody else: Somebody Which price is | 0 | 24.5 | 24 |  |
-| Put into the room: prices.csv A file, as | 0 | 24 | 12.5 | 0 |
+| Put into the room: prices.csv File, as it | 0 | 24 | 12.5 | 0 |
 | Words of the agent: The one in the | 0 | 12.5 | 24.5 |  |
 | Your message: Compare it with the |  | 24.5 | 24.5 |  |
 | What it set out to do: I let two of | 0 | 24.5 | 12 |  |
-| Steps in one line: Sent helpers | 0.5 | 12 |  |  |
+| Steps in one line: Started helpers | 0.5 | 12 |  |  |
 | Line over the box | 0 |  |  |  |
 
 ## The same, over, with a page it looked at
@@ -172,7 +172,7 @@
 |---|---|---|---|---|
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Message of somebody else: Somebody Which price is | 0 | 24.5 | 24 |  |
-| Put into the room: prices.csv A file, as | 0 | 24 | 12.5 | 0 |
+| Put into the room: prices.csv File, as it | 0 | 24 | 12.5 | 0 |
 | Words of the agent: The one in the | 0 | 12.5 | 24.5 |  |
 | Your message: Compare it with the |  | 24.5 | 24 |  |
 | All work of a turn: Looked at The page, | 0 | 24 | 13 |  |
@@ -186,7 +186,7 @@
 |---|---|---|---|---|
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Message of somebody else: Somebody Which price is | 0 | 24.5 | 24 |  |
-| Put into the room: prices.csv A file, as | 0 | 24 | 12.5 | 0 |
+| Put into the room: prices.csv File, as it | 0 | 24 | 12.5 | 0 |
 | Words of the agent: The one in the | 0 | 12.5 | 24.5 |  |
 | Your message: Compare it with the |  | 24.5 | 24 |  |
 | All work of a turn: Looked at The page, | 0 | 24 | 13 |  |

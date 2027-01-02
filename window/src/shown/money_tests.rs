@@ -14,7 +14,7 @@ pub const MONEY: &str = "**I would buy the new one.** It costs €10,600 more to
 
 const TAKE: &str = ".pick-card .act";
 const CARDS: [&str; 2] = [
-    "Buy the new one My advice €14,500 today Each month €400 In six years €43,300",
+    "Buy the new one Recommended €14,500 today Each month €400 In six years €43,300",
     "Repair the old one €3,900 today Each month €695 In six years €53,940",
 ];
 

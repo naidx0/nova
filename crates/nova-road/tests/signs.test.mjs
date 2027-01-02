@@ -110,5 +110,5 @@ test("the sign of a computer that is away does not stop the others", async () =>
 
 test("a step at work in a plan has the sign of the list", () => {
     const plan = readFileSync(new URL("../web/plan.mjs", import.meta.url), "utf8")
-    assert.match(plan, /it\.state === "at work" \? sign\("working"\)/)
+    assert.match(plan, /it\.state === "running" \? sign\("working"\)/)
 })

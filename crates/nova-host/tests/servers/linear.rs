@@ -10,7 +10,7 @@ use super::{
 use serde_json::Value;
 
 const ASKED: &str = "Can you look at this today?";
-const LOST: &str = "Your words were not sent";
+const LOST: &str = "Your reply wasn't sent";
 const PAGE: usize = 50;
 
 /// `kind` keeps ids of issues, people, states and comments apart.
@@ -239,7 +239,7 @@ async fn an_answer_that_nobody_can_look_for_is_not_called_lost() {
         may(&mut w, id, May::Presses).await;
         linear.shop.behave(&format!("only-listed\n{behaves}"));
         w.ok(says(one(&w, ASKED).id, "Yes")).await;
-        let unknown = "Nobody can say whether your words were sent";
+        let unknown = "Nova can't tell if your reply was sent";
         w.until(behaves, |w| w.decisions.iter().any(|it| it.title == unknown)).await;
         assert_eq!(linear.told("PostComment").len(), 1);
     }
@@ -275,7 +275,7 @@ async fn an_issue_is_begun_and_done_there_once_and_put_back_as_it_was() {
         linear.sets(&id(3, 25), "In Review");
         w.ok(Act::Undo { decision: card }).await;
         w.until("why not", |w| is_open(w, card)).await;
-        assert_eq!(of(&w, card).came, "It is In Review there now.");
+        assert_eq!(of(&w, card).came, "Its status there is now In Review.");
         assert_eq!(linear.told("UpdateIssue").len(), 3, "{label}");
     }
 }
@@ -480,7 +480,7 @@ async fn an_issue_that_is_done_there_goes_also_when_i_have_more_than_a_page() {
 async fn a_card_of_an_issue_that_is_further_down_does_what_its_buttons_say_or_tells_why_not() {
     let mut further = tools()[1].clone();
     further["inputSchema"]["properties"]["offset"] = json!({"type": "integer"});
-    let why = "SHOP-1 is not among your newest 50 issues, so Nova cannot see how it stands.";
+    let why = "SHOP-1 isn't in your latest 50 issues, so Nova can't see its status.";
     for (tools, says, sets) in [(tools(), why, 0), (instead(&further), "", 1)] {
         let folder = tempfile::tempdir().unwrap();
         let at = folder.path();
@@ -572,7 +572,7 @@ async fn a_question_is_answered_also_when_many_wrote_after_it() {
     linear.looks(&mut w, "ListIssues").await;
     w.ok(says(one(&w, "And the other one?").id, "No")).await;
     w.until("it is gone", |w| lost(w).is_some()).await;
-    assert_eq!(lost(&w).unwrap(), "No\nWhat you answer was changed there, or is gone.");
+    assert_eq!(lost(&w).unwrap(), "No\nWhat you're replying to was changed or removed.");
     assert_eq!(linear.told("PostComment").len(), 1);
 }
 

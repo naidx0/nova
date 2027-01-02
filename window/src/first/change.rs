@@ -17,12 +17,12 @@ use crate::nova::Nova;
 use crate::start::Icon;
 use crate::{control, terminal};
 
-const AT_WORK: &str = "A session works with this account. Stop it, or wait until it is done";
-const OUT: &str = "The old account is signed out";
+const AT_WORK: &str = "A session is using this account. Stop it or wait until it's done";
+const OUT: &str = "Signed out of the old account";
 
-const THERE: &str = "Accounts of another computer are changed at that computer";
-const NOBODY: &str = "Nova does not run yet. Try it again";
-const SHOW: &str = "Show what it says";
+const THERE: &str = "Change this account on its own computer";
+const NOBODY: &str = "Nova isn't ready yet. Try again";
+const SHOW: &str = "Show details";
 
 type Then = Box<dyn FnOnce(&mut Nova, Result<(), String>)>;
 
@@ -88,7 +88,7 @@ fn is_on(nova: &mut Nova, at: usize, agent: &str) -> bool {
     if (it.at, &*it.agent) == (at, agent) {
         shows(nova, terminal);
     } else {
-        nova.no_way(marks::agent(agent), format!("{label} changes its account. Finish that first"));
+        nova.no_way(marks::agent(agent), format!("{label} is already switching accounts. Finish that first"));
     }
     true
 }
@@ -145,7 +145,7 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     let ask = Ask {
         sign,
         title: format!("Sign out of {label}?"),
-        line: format!("Also {reaches}"),
+        line: format!("This also signs out {reaches}"),
         yes: "Sign out",
         does: Box::new(does),
         ..Ask::default()
@@ -164,11 +164,11 @@ pub fn asks(nova: &mut Nova, at: usize, agent: &str, then: Option<ThingId>) {
         return;
     }
     let agent = agent.to_owned();
-    let also = known::reaches(&agent).map_or(String::new(), |it| format!(", also {it}"));
+    let also = known::reaches(&agent).map_or(String::new(), |it| format!(", including {it}"));
     let id = nova.yes_or_no(Ask {
         sign: marks::agent(&agent),
-        title: format!("Change the account of {label}?"),
-        line: format!("The new one takes the place of this one{also}"),
+        title: format!("Switch {label} account?"),
+        line: format!("The new account replaces this one{also}"),
         yes: control::accounts::CHANGE,
         does: Box::new(move |nova, yes| begins(nova, (at, agent, label), then, yes)),
         ..Ask::default()
@@ -277,7 +277,7 @@ pub(super) fn turn(nova: &mut Nova) {
     if late {
         let said = terminal::said(nova, terminal);
         let why = if signs_in {
-            format!("{} did not sign in. {}", it.label, did_not_sign_in(&said))
+            format!("Couldn't sign in to {}. {}", it.label, did_not_sign_in(&said))
         } else {
             did_not_sign_out(&it.label, &said)
         };

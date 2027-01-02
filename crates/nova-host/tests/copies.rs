@@ -207,9 +207,9 @@ async fn an_agent_finds_out_how_one_ran() {
         &*host,
         std::env::consts::OS,
         "pretend fine",
-        "in its own copy",
+        "in a separate copy",
         &copy.display().to_string(),
-        "works without asking",
+        "runs without asking",
     ] {
         // Windows takes both strokes in a path, and the one of this test is put together with both.
         assert!(part.replace('\\', "/").contains(&is.replace('\\', "/")), "{is}: {part}");
@@ -332,7 +332,7 @@ async fn a_clash_that_its_helper_leaves_waits_for_the_person_and_changes_nothing
     shop.presses(second, true).await;
     shop.w.ended(second, 2).await;
     shop.until(second, "it says why", |it| it.stuck.is_some()).await;
-    let clash = "Its changes clash with the project in pay.ts";
+    let clash = "Its changes conflict with the project in pay.ts";
     assert_eq!((shop.copied(second).stuck.as_deref(), &*shop.w.thing(second).line), (Some(clash), clash));
     assert_eq!(shop.pay(), charges("one(cart)"));
     shop.w.until("the person is asked", |w| w.decisions.iter().any(|it| it.title == clash)).await;
@@ -375,7 +375,7 @@ async fn who_dies_while_it_settles_a_clash_puts_nothing_half_into_the_project() 
         if !engine {
             shop.presses(second, true).await;
         }
-        let clash = "Its changes clash with the project in pay.ts";
+        let clash = "Its changes conflict with the project in pay.ts";
         shop.until(second, "it says why", |it| it.stuck.as_deref() == Some(clash)).await;
         assert_eq!((shop.pay(), &shop.copied(second).is), (charges("one(cart)"), &Copying::There), "engine: {engine}");
         let lies: String = walk(&shop.copy(second))
@@ -445,7 +445,10 @@ async fn a_clash_after_a_limit_is_no_limit() {
     shop.presses(second, true).await;
     shop.until(second, "it says why", |it| it.stuck.is_some()).await;
     let it = shop.w.thing(second);
-    assert_eq!((it.mark, &*it.line, it.limit), (Mark::Stopped, "Its changes clash with the project in pay.ts", None));
+    assert_eq!(
+        (it.mark, &*it.line, it.limit),
+        (Mark::Stopped, "Its changes conflict with the project in pay.ts", None)
+    );
 }
 
 /// Its next message waits for its plan, which can take days. Nothing runs there, so the person need not wait for that. When it
@@ -564,7 +567,7 @@ async fn what_changed_nothing_goes_by_itself_and_what_nobody_took_is_asked_after
     let of = |w: &Window, id| w.decisions.iter().find(|it| it.about == Some((id, None))).cloned();
     shop.w.until("the Inbox", |w| of(w, first).is_some()).await;
     let card = of(&shop.w, first).unwrap();
-    assert_eq!((&*card.title, &*card.from), ("Take over what it changed?", "One"));
+    assert_eq!((&*card.title, &*card.from), ("Apply its changes?", "One"));
     let hours = (card.later.unwrap() - shop.w.thing(first).touched) / 3_600_000;
     assert_eq!(hours, 24, "until then nobody is asked");
     shop.w.ok(card.press(0).unwrap()).await;
@@ -642,9 +645,9 @@ async fn a_fourth_copy_none_without_room_and_none_without_git() {
     shop.only(4).await;
     fs::write(shop.room.path().join("nova/tight"), "").unwrap();
     shop.kill().await;
-    assert!(says(&mut shop).await.starts_with("No: There is too little room"));
+    assert!(says(&mut shop).await.starts_with("No: Not enough disk space"));
     fs::remove_dir_all(shop.at(".git")).unwrap();
-    assert!(says(&mut shop).await.starts_with("No: There is no copy of this project"));
+    assert!(says(&mut shop).await.starts_with("No: Couldn't create a copy of this project"));
     assert!(!shop.w.things.values().any(|it| it.name == "Four"));
 }
 

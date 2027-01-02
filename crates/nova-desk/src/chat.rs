@@ -270,16 +270,16 @@ impl Helper {
     }
 }
 
-pub const AGAIN: &str = "Start it again";
-const WITHOUT: &str = "Carry on without it";
-const LET_GO_ON: &str = "Let it go on";
+pub const AGAIN: &str = "Restart";
+const WITHOUT: &str = "Skip";
+const LET_GO_ON: &str = "Resume";
 
 /// What happens when one of `Helper::next` is pressed, for who points at it.
 pub fn then(press: &str) -> &'static str {
     match press {
-        AGAIN => "It gets the same task once more.",
-        WITHOUT => "The others go on. What it was to do is left out.",
-        _ => "It goes on where it was stopped.",
+        AGAIN => "Starts the same task from the beginning.",
+        WITHOUT => "The others continue. This task is skipped.",
+        _ => "Continues where it stopped.",
     }
 }
 
@@ -4059,7 +4059,7 @@ mod tests {
                 let body = match to(8) {
                     0 | 1 => said([Sent::Taken, Sent::Waiting, Sent::Starting][to(3) as usize].clone()),
                     2 => Body::Ended(Ended::default()),
-                    _ => Body::Words { text: "Good".into(), done: true },
+                    _ => Body::Words { text: "OK".into(), done: true },
                 };
                 let stands = matches!(body, Body::Said(_)).then(|| to(6)).filter(|it| *it < 4).map(|more| n + more);
                 Item { stands, ..item(n, rev, run, body) }
@@ -4711,7 +4711,7 @@ mod tests {
                     let helper = Some(ThingId(id(to(3) + 900)));
                     add(match to(40) {
                         0..8 => Body::Thought { text: "It could be the till".into(), took: Some(900) },
-                        8..18 => Body::Words { text: "Good".into(), done: true },
+                        8..18 => Body::Words { text: "OK".into(), done: true },
                         18..24 => Body::Call(call(Tool::Read, CallState::Done)),
                         24..32 => Body::Call(written),
                         32..35 => Body::Plan(Plan::default()),
@@ -4769,7 +4769,7 @@ mod tests {
             let body = match n % 10 {
                 0 => said(Sent::Taken),
                 9 => Body::Ended(Ended::default()),
-                _ => Body::Words { text: "Good".into(), done: true },
+                _ => Body::Words { text: "OK".into(), done: true },
             };
             item(n, 1, Some(n / 10), body)
         };
@@ -4804,7 +4804,7 @@ mod tests {
                     ..Call::default()
                 }),
                 9 => call(Tool::Agent, CallState::Done),
-                28 => words("Good".into()),
+                28 => words("OK".into()),
                 29 => Body::Ended(Ended::default()),
                 _ => call(Tool::Read, CallState::Done),
             };

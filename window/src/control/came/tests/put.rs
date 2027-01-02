@@ -70,13 +70,13 @@ fn a_letter_over_a_session_says_who_gets_it_and_lies_in_its_box() {
     let mut s = beside_a_session();
     let thing = over_a_session(&mut s);
     let name = name_of(&s, thing);
-    assert_eq!(s.says(".gives-to"), format!("Give to {name}"));
+    assert_eq!(s.says(".gives-to"), format!("Send to {name}"));
     let line = s.one(".session .what");
     let to = middle(&mut s, line);
     lets_go(&mut s, to);
     assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
     assert_eq!(s.window.nova.desk.paper(thing).files.len(), 1);
-    assert_eq!(s.window.nova.note(), Some(&*format!("Given to {name}")));
+    assert_eq!(s.window.nova.note(), Some(&*format!("Sent to {name}")));
     assert!(!s.log().contains(nova_model::FROM_INBOX), "nothing went");
 }
 
@@ -93,9 +93,9 @@ fn what_was_given_is_brought_back_with_one_press_for_ten_seconds() {
         s.run(400.0);
         over_a_session(&mut s);
         lets_go(&mut s, to);
-        assert_eq!((s.window.nova.desk.paper(thing).files.len(), way(&s)), (2, Some("Bring back")));
+        assert_eq!((s.window.nova.desk.paper(thing).files.len(), way(&s)), (2, Some("Reopen")));
         s.run(9_000.0);
-        assert_eq!(way(&s), Some("Bring back"), "it still stands there");
+        assert_eq!(way(&s), Some("Reopen"), "it still stands there");
         if presses {
             s.press("#note-undo");
             let left = s.window.nova.desk.paper(thing).files.to_vec();
@@ -116,7 +116,7 @@ fn a_letter_on_an_empty_place_in_the_list_begins_a_session_with_it() {
     let row = row_of(&s, "The boat");
     let (from, to) = (middle(&mut s, row), empty_place(&mut s));
     s.carries(from, to);
-    assert_eq!(s.says(".gives-to"), "New session with this letter");
+    assert_eq!(s.says(".gives-to"), "New session with this email");
     let (light, list, last) = (s.one(".lands"), left_of(&mut s), under_all(&mut s));
     let light = s.rect(light);
     assert!(is_in(list, light) && light[1] >= last - 1.0, "{light:?} in {list:?} under {last}");
@@ -186,11 +186,11 @@ fn three_letters_in_the_hand_are_one_pile_with_its_number() {
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
     assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "3 letters");
-    assert_eq!(s.says(".gives-to"), format!("Give to {}", name_of(&s, thing)));
+    assert_eq!(s.says(".gives-to"), format!("Send to {}", name_of(&s, thing)));
     lets_go(&mut s, to);
     assert_eq!(s.window.nova.desk.paper(thing).files.len(), 3);
     let sign = s.one(".session .unsent");
-    assert_eq!(s.window.ui.attr(sign, "title").unwrap().text().unwrap(), "3 letters are not sent yet");
+    assert_eq!(s.window.ui.attr(sign, "title").unwrap().text().unwrap(), "3 unsent letters");
 }
 
 fn ticks(s: &mut Screen, titles: &[&str]) {
@@ -275,7 +275,7 @@ fn who_was_named_gets_it_when_the_lines_move_under_the_hand() {
     let line = s.window.ui.get_element_by_id(&format!("side-{thing}")).unwrap();
     let (light, line) = (s.one(".lands"), s.window.ui.closest(line, ".line").unwrap());
     let (light, line) = (s.rect(light), s.rect(line));
-    assert_eq!((light, s.says(".gives-to")), (line, format!("Give to {name}")));
+    assert_eq!((light, s.says(".gives-to")), (line, format!("Send to {name}")));
     let to = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
     // Wherever that is: the hand let go where it was.
     lets_go(&mut s, to);
@@ -305,7 +305,7 @@ fn at_480(over: impl Fn(&mut Screen) -> (f32, f32)) -> (Screen, (f32, f32)) {
     let (row, fold) = (row_of(&s, "The boat"), s.one("#fold"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, fold));
     s.carries(from, to);
-    assert_eq!(s.says(".gives-to"), "Hold still for the sessions");
+    assert_eq!(s.says(".gives-to"), "Hold to see your sessions");
     s.run(700.0);
     assert_eq!((s.all(".left.over").len(), s.all(".carried.gives").len()), (1, 1), "it came, and the hand is full");
     s.run(400.0);
@@ -323,18 +323,18 @@ fn line_in(s: &mut Screen) -> (f32, f32) {
 fn in_a_narrow_window_the_list_comes_and_a_session_takes_it() {
     let (mut s, to) = at_480(line_in);
     let thing = thing_of(&s, s.one(".left.over .session .what"));
-    assert_eq!(s.says(".gives-to"), format!("Give to {}", name_of(&s, thing)));
+    assert_eq!(s.says(".gives-to"), format!("Send to {}", name_of(&s, thing)));
     lets_go(&mut s, to);
     s.run(400.0);
     assert_eq!(s.window.nova.desk.paper(thing).files.len(), 1);
     assert!(s.all(".left.over").is_empty() && s.window.nova.desk.front() == View::Control, "the list goes again");
-    assert_eq!(way(&s), Some("Bring back"));
+    assert_eq!(way(&s), Some("Reopen"));
 }
 
 #[test]
 fn in_a_narrow_window_an_empty_place_of_the_list_begins_a_session() {
     let (mut s, to) = at_480(empty_place);
-    assert_eq!(s.says(".gives-to"), "New session with this letter");
+    assert_eq!(s.says(".gives-to"), "New session with this email");
     lets_go(&mut s, to);
     s.until("the chip", |s| s.all(".chip-letter").len() == 1);
     s.run(400.0);
@@ -388,13 +388,13 @@ fn nova_on_top_of_the_list_takes_a_letter_like_any_session() {
     let tile = s.one("#nova-tile");
     let (from, to) = (middle(&mut s, row), middle(&mut s, tile));
     s.carries(from, to);
-    assert_eq!(s.says(".gives-to"), "Give to Nova");
+    assert_eq!(s.says(".gives-to"), "Send to Nova");
     let light = s.one(".lands");
     assert_eq!(s.rect(light), s.rect(tile));
     lets_go(&mut s, to);
     let nova = s.window.nova.desk.nova().unwrap();
     assert_eq!(s.window.nova.desk.paper(nova).files.len(), 1);
-    assert_eq!((s.window.nova.desk.front(), s.window.nova.note()), (View::Control, Some("Given to Nova")));
+    assert_eq!((s.window.nova.desk.front(), s.window.nova.note()), (View::Control, Some("Sent to Nova")));
 }
 
 /// A session that was put away takes it as well, says that it comes back with it, and does. Brought back it is put away again.
@@ -412,7 +412,7 @@ fn a_settled_session_takes_a_letter_and_comes_back_with_it() {
     let (row, line) = (row_of(&s, "The boat"), s.one(".session .what"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
-    assert_eq!(s.says(".gives-to"), format!("Give to {name}, back from Settled"));
+    assert_eq!(s.says(".gives-to"), format!("Send to {name} and reopen it"));
     assert!(settled(&s), "nothing happens before one lets go");
     lets_go(&mut s, to);
     s.run(400.0);
@@ -432,7 +432,7 @@ fn held_at_the_left_edge_the_list_comes_and_goes_again() {
     let row = row_of(&s, "The boat");
     let (from, edge) = (middle(&mut s, row), (3.0, 500.0));
     s.carries(from, edge);
-    assert_eq!(s.says(".gives-to"), "Hold still for the sessions");
+    assert_eq!(s.says(".gives-to"), "Hold to see your sessions");
     s.run(300.0);
     assert!(s.all(".left.over").is_empty(), "somebody only passes there");
     s.run(400.0);
@@ -463,13 +463,13 @@ fn held_at_the_left_edge_the_list_comes_over_a_pane_that_fills_the_window() {
     let row = row_of(&s, "The boat");
     let (from, edge) = (middle(&mut s, row), (3.0, 500.0));
     s.carries(from, edge);
-    assert_eq!(s.says(".gives-to"), "Hold still for the sessions");
+    assert_eq!(s.says(".gives-to"), "Hold to see your sessions");
     s.run(700.0);
     s.run(400.0);
     let line = s.one(".session .what");
     let to = middle(&mut s, line);
     moves_to(&mut s, to);
-    assert_eq!(s.says(".gives-to"), format!("Give to {}", name_of(&s, thing)));
+    assert_eq!(s.says(".gives-to"), format!("Send to {}", name_of(&s, thing)));
     lets_go(&mut s, to);
     s.run(800.0);
     assert_eq!((s.sees(".session").len(), s.window.nova.desk.paper(thing).files.len()), (0, 1), "it goes again");
@@ -483,7 +483,11 @@ fn with_the_list_there_the_left_edge_brings_nothing() {
     let from = middle(&mut s, row);
     s.carries(from, (3.0, 500.0));
     s.run(700.0);
-    assert!(s.all(".left.over").is_empty() && !s.says(".gives-to").contains("Hold still"), "{}", s.says(".carries"));
+    assert!(
+        s.all(".left.over").is_empty() && !s.says(".gives-to").contains("Hold to see your sessions"),
+        "{}",
+        s.says(".carries")
+    );
 }
 
 /// The newest last.
@@ -580,5 +584,5 @@ fn films(size: (f32, f32), empty: bool, many: usize) {
     // Away from the row, or one sees what one can press there and not what lies in its box.
     film.moves(&mut s, (size.0 * 0.6, size.1 * 0.7), 50);
     film.runs(&mut s, 70);
-    assert_eq!(way(&s), Some("Bring back"));
+    assert_eq!(way(&s), Some("Reopen"));
 }

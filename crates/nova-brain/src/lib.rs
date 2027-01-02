@@ -628,7 +628,7 @@ impl Brain {
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > VERSION {
             let why = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN);
-            return Err(Error::SqliteFailure(why, Some("a newer Nova has changed it".into())));
+            return Err(Error::SqliteFailure(why, Some("it was changed by a newer version of Nova".into())));
         }
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.set_prepared_statement_cache_capacity(48);

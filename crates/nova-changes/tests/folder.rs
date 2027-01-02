@@ -71,7 +71,7 @@ fn looking_at_a_folder_fetches_nothing_with_a_program_that_its_settings_name() {
     let book = shelf(&w.room.path().join("other"), None).book(&w.root).unwrap();
     let no = book.look(w.thing, Span::Folder, "").unwrap_err();
     assert!(!ran.exists(), "nobody said yes to it");
-    assert!(no.words.starts_with("A piece of this project is not on this computer"), "{}", no.words);
+    assert!(no.words.starts_with("Part of this project isn't on this computer"), "{}", no.words);
 }
 
 /// What such a filter keeps out of commits stays out: without it the file as one reads it would go in.

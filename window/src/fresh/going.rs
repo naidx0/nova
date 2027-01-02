@@ -363,11 +363,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId
     let one = if slim || were <= rows.min(super::ALONE) { most } else { super::tall(were, rows) };
     let other = if slim { usize::MAX } else { were.saturating_sub(most).div_ceil(2).max(rows) };
     let open = state.open.contains(&new);
-    let says = if open { "Fewer".to_owned() } else { format!("{} more", more.len()) };
+    let says = if open { "Show less".to_owned() } else { format!("{} more", more.len()) };
     ui!(retain doc, at =>
         <div>
             if !all.is_empty() {
-                <div class="now-on" role="group" aria-label="Goes on now"
+                <div class="now-on" role="group" aria-label="In progress"
                     on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| holds(n, new, false, true))}
                     on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| holds(n, new, false, false))}>
                     {|doc: &mut Document, at| columns(doc, at, nova, new, first, one)}
@@ -479,7 +479,7 @@ fn job(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Job, ther
 fn other(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Running, there: bool) -> NodeId {
     let port = it.port.as_ref();
     let name = port.map_or_else(|| it.name.clone(), |port| called(port, &it.name));
-    let second = if it.terminal.is_some() { "Terminal" } else { "Outside of Nova" };
+    let second = if it.terminal.is_some() { "Terminal" } else { "Outside Nova" };
     let to = port.filter(|_| there).map(|port| page(new, port, &name)).or_else(|| shell(nova, new, it.terminal));
     // Nova ends only what was started in it.
     let stops = it.terminal.filter(|_| there);

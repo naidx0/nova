@@ -17,7 +17,7 @@ use std::{
 /// What a window ends with when another one of the same name took over what it was started for.
 pub const HANDED: u8 = 77;
 /// Said by the one that stays, when both have the same version.
-pub const OLDER: &str = "The Nova you opened is an older one, so the newer one stays.";
+pub const OLDER: &str = "You opened an older version of Nova. The newer one is kept.";
 /// How often a new version may fail to show a window.
 const TRIES: u32 = 2;
 /// How a program that was fetched is asked to make what the graphics card needs, before anybody opens it. The first window
@@ -94,7 +94,7 @@ enum By {
 
 /// What [`Home::said`] has when a new one showed no window.
 pub fn went_back(bad: Version, now: Version) -> String {
-    format!("Nova {bad} did not open, so this is {now} again.")
+    format!("Nova {bad} didn't open, so Nova went back to {now}.")
 }
 
 impl Home {
@@ -187,7 +187,7 @@ impl Home {
             self.say(&if there == version {
                 OLDER.into()
             } else {
-                format!("The file you opened is Nova {version}. This is {there}, which is newer, so it stays.")
+                format!("You opened Nova {version}. This computer already has {there}, which is newer, so it's kept.")
             })?;
         }
         // One that runs already looks for itself whether another version counts now.
@@ -333,7 +333,7 @@ impl Home {
         if inside.next().is_none() || ["lock", "versions", system::GOES].iter().any(|ours| self.file(ours).exists()) {
             return Ok(());
         }
-        let words = format!("Another program lies in {}, so Nova cannot go there.", self.places.root.display());
+        let words = format!("Nova can't be installed in {}. Another app is already there.", self.places.root.display());
         Err(io::Error::new(io::ErrorKind::AlreadyExists, words))
     }
 
@@ -350,7 +350,7 @@ impl Home {
         if !self.foreign_door() {
             return Ok(());
         }
-        let words = format!("Another program lies in {}, so Nova cannot go there.", self.door().display());
+        let words = format!("Nova can't be installed in {}. Another app is already there.", self.door().display());
         Err(io::Error::new(io::ErrorKind::AlreadyExists, words))
     }
 

@@ -259,8 +259,8 @@ async fn both_killed_at_random_nothing_typed_is_lost_or_sent_twice() {
         assert!(!sure || notes.len() == 1, "{text} was sent and is a draft again");
         let Some(note) = notes.first() else { return *ways.entry("still in the box".into()).or_default() += 1 };
         match (&**note, told(text)) {
-            ("taken" | "Steered", 0 | 1) if along(text) == 1 => {}
-            ("taken" | "Steered", 1) | ("Not sent", 0) | ("Not sure it was sent", 0 | 1) => {}
+            ("taken" | "Added to this turn", 0 | 1) if along(text) == 1 => {}
+            ("taken" | "Added to this turn", 1) | ("Not sent", 0) | ("May not have been sent", 0 | 1) => {}
             (note, times) => panic!("{text}: \"{note}\", and the agent was told {times} times"),
         }
         *ways.entry(format!("{note}, told {}", told(text))).or_default() += 1;

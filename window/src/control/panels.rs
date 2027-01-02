@@ -41,16 +41,16 @@ const WAVE: (f64, f64) = (90.0, 46.0);
 const BY: &str = "panels-by";
 /// How the person put them is one of these once they did.
 const BYS: [(SortedBy, &str); 4] = [
-    (SortedBy::Hand, "Your order"),
-    (SortedBy::Used, "Used most"),
+    (SortedBy::Hand, "Custom order"),
+    (SortedBy::Used, "Most used"),
     (SortedBy::Newest, "Newest"),
     (SortedBy::Name, "Name"),
 ];
 /// As what one sees it.
 pub const WAYS: [(MemoryAs, &str, &str); 3] = [
-    (MemoryAs::Picture, "memory-picture", "Picture"),
-    (MemoryAs::Words, "memory-words", "Words"),
-    (MemoryAs::Use, "memory-use", "Use"),
+    (MemoryAs::Picture, "memory-picture", "Graph"),
+    (MemoryAs::Words, "memory-words", "List"),
+    (MemoryAs::Use, "memory-use", "Usage"),
 ];
 
 /// What the keys know it by, wherever it stands.
@@ -227,7 +227,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, mut all: V
                         {|doc: &mut Document, at| one(doc, at, nova, page, (n, *row), it)}
                         if it.of != Known::Waits && !gone(page, &it.of).is_empty() {
                             <div class="panel-forgot">
-                                for it in gone(page, &it.of), key = it.id { <div role="group" aria-label={format!("Forgotten: {}", it.title)}><p class="fades">{&it.title}</p>{|doc: &mut Document, at| undo(doc, at, it)}</div> }
+                                for it in gone(page, &it.of), key = it.id { <div role="group" aria-label={format!("Deleted: {}", it.title)}><p class="fades">{&it.title}</p>{|doc: &mut Document, at| undo(doc, at, it)}</div> }
                             </div>
                         }
                     </div>
@@ -323,13 +323,13 @@ fn asks(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, n: usize, it: 
                         <em>for (n, part) in parts(d, &it).iter().enumerate(), key = n { <span>{|doc: &mut Document, at| told(doc, at, nova, page, it.id, part)}</span> }</em></div>
                     <div class="panel-ways">
                         <button class="act pill" data-does="keep" aria-label={format!("Keep: {}", it.text)} on:click={{ let (id, text) = (it.id, it.text.clone()); press(move |n| n.act(|d| d.reword(id, &text))) }}>"Keep"</button>
-                        <button class="act bare" data-does="forget" aria-label={format!("Forget: {}", it.text)} on:click={{ let id = it.id; press(move |n| change(n, |page, d| page.forget(d, id))) }}>"Forget"</button>
+                        <button class="act bare" data-does="forget" aria-label={format!("Delete: {}", it.text)} on:click={{ let id = it.id; press(move |n| change(n, |page, d| page.forget(d, id))) }}>"Delete"</button>
                     </div>
                 </div>
             }
             for it in gone(page, &it.of), key = format!("gone-{}", it.id) {
-                <div class="panel-asks panel-gone" role="group" aria-label={format!("Forgotten: {}", it.title)}>
-                    <div class="panel-asked"><p>{&it.title}</p><em>"Forgotten"</em></div>
+                <div class="panel-asks panel-gone" role="group" aria-label={format!("Deleted: {}", it.title)}>
+                    <div class="panel-asked"><p>{&it.title}</p><em>"Deleted"</em></div>
                     <div class="panel-ways">{|doc: &mut Document, at| undo(doc, at, it)}</div>
                 </div>
             }
@@ -422,7 +422,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: &Kno
                 <div class="panel-both">
                     <div class="knows-page">if *of == Known::Waits { <p class="knows-why">{WAITS_WHY}</p> }
                         {|doc: &mut Document, at| memory::rows(doc, at, nova, page)}</div>
-                    if when { <aside class="moments-room" aria-label="When it came">{|doc: &mut Document, at| moments::draw(doc, at, &nova.desk, page)}</aside> }
+                    if when { <aside class="moments-room" aria-label="Timeline">{|doc: &mut Document, at| moments::draw(doc, at, &nova.desk, page)}</aside> }
                 </div>
             </div>
         </section>
@@ -472,16 +472,16 @@ pub fn uses(doc: &mut Document, at: NodeId, nova: &Nova, mut all: Vec<Panel>) ->
         chart::draw(doc, at, &plot)
     };
     ui!(retain doc, at =>
-        <section class="memory-used" aria-label="Given to sessions">
-            if all.is_empty() { <p class="centre-none">"No session was given any of it yet."</p> } else {
+        <section class="memory-used" aria-label="Used in sessions">
+            if all.is_empty() { <p class="centre-none">"Not used in any session yet."</p> } else {
                 for it in all.iter(), key = key(&it.of) {
                     <div class="memory-wave">
                         <div class="wave-name"><b class="fades">{it.of.name()}</b><p class="digits">{times(sum(it))}</p></div>
                         <div>{|doc: &mut Document, at| wave(doc, at, it)}</div>
                     </div>
                 }
-                <div class="memory-wave memory-when" aria-hidden="true"><p>"Given to sessions"</p><p><span>{words::WEEKS}</span><span>"Today"</span></p></div>
-                if let Some(day) = d.counted_since() { <p class="memory-since">{format!("Counted since {}. Before that nothing was counted.", called(day))}</p> }
+                <div class="memory-wave memory-when" aria-hidden="true"><p>"Used in sessions"</p><p><span>{words::WEEKS}</span><span>"Today"</span></p></div>
+                if let Some(day) = d.counted_since() { <p class="memory-since">{format!("Tracked since {}.", called(day))}</p> }
                 <div class="memory-agents">
                     for (agent, many) in agents.iter(), key = agent.clone() {
                         <div class="memory-agent">

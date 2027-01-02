@@ -29,7 +29,7 @@ fn stopped(it: &mut Thing) {
 }
 
 fn at_limit(it: &mut Thing) {
-    (it.mark, it.line, it.limit) = (Mark::Stopped, "The plan's limit is reached".into(), Some(Default::default()));
+    (it.mark, it.line, it.limit) = (Mark::Stopped, "Plan limit reached".into(), Some(Default::default()));
 }
 
 fn failed(it: &mut Thing) {
@@ -37,7 +37,7 @@ fn failed(it: &mut Thing) {
 }
 
 fn in_line(it: &mut Thing) {
-    (it.mark, it.line) = (Mark::Working { work: Work::Think }, "Waits for memory, 2 before it".into());
+    (it.mark, it.line) = (Mark::Working { work: Work::Think }, "Waiting for free memory, 2 ahead".into());
     (it.waits, it.lacks) = (true, Some(Lacks::Memory));
 }
 

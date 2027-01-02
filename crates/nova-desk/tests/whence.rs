@@ -44,33 +44,30 @@ fn a_sentence_says_for_each_way_it_can_come_where_that_was() {
     let gone = ThingId(w.all[0].id());
     let words = |ago: Ms| ItemId(uuid::Builder::from_unix_timestamp_millis((NOW - ago) as u64, &[1; 10]).into_uuid());
     let written = knows(&mut w, "Written", 2 * DAY, |_| ());
-    assert_eq!(line(&w, written), "You wrote it on Monday.");
+    assert_eq!(line(&w, written), "Added by you on Monday.");
     let learned = knows(&mut w, "Learned", DAY, |it| {
         (it.from, it.learned, it.said) = (Some(till), true, Some(words(2 * DAY)));
         (it.used, it.by) = (NOW - 3 * HOUR, Some(receipt));
     });
-    assert_eq!(
-        line(&w, learned),
-        "From what you said on Monday in The till. Used 3 hours ago by Receipt one cent off."
-    );
+    assert_eq!(line(&w, learned), "You said this on Monday in The till. Used 3 hours ago by Receipt one cent off.");
     assert_eq!(leads(&w, learned), [(till, Some(words(2 * DAY))), (receipt, None)]);
     let noted = knows(&mut w, "Noted", DAY, |it| (it.from, it.said) = (Some(till), Some(words(2 * DAY))));
-    assert_eq!(line(&w, noted), "Noted yesterday in The till.", "that was when the agent wrote it down");
+    assert_eq!(line(&w, noted), "Saved yesterday in The till.", "that was when the agent wrote it down");
     let there = knows(&mut w, "There", DAY, |it| {
         (it.from, it.learned, it.by, it.used) = (Some(till), true, Some(till), NOW - 2 * HOUR);
     });
-    assert_eq!(line(&w, there), "From what you said yesterday in The till. Used there 2 hours ago.");
+    assert_eq!(line(&w, there), "You said this yesterday in The till. Used there 2 hours ago.");
     let found = knows(&mut w, "Found", 0, |it| {
         it.from = Some(till);
         it.came = Came::Found { file: "src/pay.ts".into(), line: 1, lines: 1, hash: String::new() };
     });
-    assert_eq!(line(&w, found), "Noted today in The till from src/pay.ts.");
+    assert_eq!(line(&w, found), "Saved today in The till from src/pay.ts.");
     let outside = knows(&mut w, "Outside", 0, |it| {
         it.from = Some(till);
         it.came = Came::Outside { what: "a letter".into(), instead: None };
         it.by = Some(receipt);
     });
-    assert_eq!(line(&w, outside), "Noted today in The till, after it had read a letter.");
+    assert_eq!(line(&w, outside), "Saved today in The till, after reading a letter.");
     // Of an address one reads only where that is. The whole of it is there for who wants it, and a word is no address.
     for (what, name) in [
         ("https://harbour.example/orders/how-we-do-it", Some("harbour.example")),
@@ -85,7 +82,7 @@ fn a_sentence_says_for_each_way_it_can_come_where_that_was() {
             it.came = Came::Outside { what: what.into(), instead: None };
         });
         let says = name.unwrap_or(what);
-        assert_eq!(line(&w, read), format!("Noted today in The till, after it had read {says}."));
+        assert_eq!(line(&w, read), format!("Saved today in The till, after reading {says}."));
         let d = &w.app.desk;
         let mut parts = d.whence(&d.sentence_of(read).unwrap(), None).into_iter();
         let whole = parts.find_map(|it| if let Whence::Place { whole, .. } = it { Some(whole) } else { None });
@@ -95,17 +92,17 @@ fn a_sentence_says_for_each_way_it_can_come_where_that_was() {
     let lost = knows(&mut w, "Lost", 0, |it| {
         (it.from, it.learned, it.by, it.used) = (Some(gone), true, Some(gone), NOW - 60_000);
     });
-    assert_eq!(line(&w, lost), "From what you said today. Used 1 minute ago.");
+    assert_eq!(line(&w, lost), "You said this today. Used 1 minute ago.");
     assert_eq!(leads(&w, lost), []);
     // Words that say they are from after the sentence, or from before all clocks, are not believed.
     for item in [words(-DAY), ItemId(uuid::Uuid::from_u128(7))] {
         let odd = knows(&mut w, "Odd", DAY, |it| (it.from, it.learned, it.said) = (Some(till), true, Some(item)));
-        assert_eq!(line(&w, odd), "From what you said yesterday in The till.");
+        assert_eq!(line(&w, odd), "You said this yesterday in The till.");
     }
     let old = knows(&mut w, "Old", 40 * DAY, |_| ());
-    assert_eq!(line(&w, old), "You wrote it on 20 November. No session has had it yet.");
+    assert_eq!(line(&w, old), "Added by you on 20 November. Not used yet.");
     let older = knows(&mut w, "Older", 400 * DAY, |it| (it.by, it.used) = (Some(receipt), NOW - 30 * DAY));
-    assert_eq!(line(&w, older), "You wrote it on 25 November 2025. Used on 30 November by Receipt one cent off.");
+    assert_eq!(line(&w, older), "Added by you on 25 November 2025. Used on 30 November by Receipt one cent off.");
 }
 
 #[test]
@@ -116,7 +113,7 @@ fn what_i_said_to_nova_itself_was_said_to_it_and_not_in_it() {
     w.all[0].change(nova, |it| it.name = "Nova".into());
     let learned = knows(&mut w, "Learned", 0, |it| (it.from, it.learned) = (Some(nova), true));
     let noted = knows(&mut w, "Noted", 0, |it| it.from = Some(nova));
-    assert_eq!([learned, noted].map(|id| line(&w, id)), ["From what you said today to Nova.", "Noted today by Nova."]);
+    assert_eq!([learned, noted].map(|id| line(&w, id)), ["You said this today to Nova.", "Saved today by Nova."]);
 }
 
 /// "New this week", then "You", then each project. One moves there by itself when its week is over.
@@ -137,7 +134,7 @@ fn what_is_new_stands_first_then_what_is_about_me_then_each_project() {
             .collect::<Vec<_>>()
     };
     let want = [
-        ("Waiting for your yes", &["Waits"][..]),
+        ("Waiting for your approval", &["Waits"][..]),
         ("New this week", &["The newest", "New of the shop", "Six days ago"]),
         ("You", &["Mine"]),
         ("shop", &["Old of the shop"]),

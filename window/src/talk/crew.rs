@@ -113,11 +113,11 @@ fn button(nova: &Nova, thing: ThingId) -> (bool, bool, &'static str) {
         on,
         open,
         if on {
-            "Hide who helps"
+            "Hide helpers"
         } else if open {
-            "Keep watching"
+            "Keep open"
         } else {
-            "Watch who helps"
+            "Show helpers"
         },
     )
 }
@@ -294,7 +294,7 @@ impl Crew {
     }
 
     fn called(&self, nova: &Nova, thing: ThingId) -> &'static str {
-        if nova.desk.nova() == Some(thing) { "What goes on" } else { "Who helps" }
+        if nova.desk.nova() == Some(thing) { "Activity" } else { "Helpers" }
     }
 
     /// All of them on one glass over the line, as long as the person wants to watch: how far they are in numbers, and under that
@@ -760,7 +760,7 @@ pub fn does(it: &Helper, copy: Option<&str>) -> String {
         Some(copy) if it.took.is_some() => copy.into(),
         _ if !it.line.is_empty() => it.line.clone(),
         _ if it.took.is_none() => words::AT_WORK.into(),
-        _ if it.failed => "Did not get to its end".into(),
+        _ if it.failed => "Didn't finish".into(),
         _ => "Done".into(),
     }
 }
@@ -860,7 +860,7 @@ pub fn starts(doc: &mut Document, at: NodeId, id: ThingId, it: &Helper, place: &
     ui!(retain doc, at =>
         <div class="helper-starts" class:starts-in-list={place != "own"}>
             if let Some(cost) = cost { <span class="starts-cost">{cost}</span> }
-            <button class="act" data-does="start-now" title="It begins before all others and does not wait for room." aria-label={label} on:click={press(move |n| n.act(|d| d.start_now(id)))}>{START_NOW}</button>
+            <button class="act" data-does="start-now" title="Starts now, ahead of the others." aria-label={label} on:click={press(move |n| n.act(|d| d.start_now(id)))}>{START_NOW}</button>
             if let Some(way) = &it.elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, true, place, &it.does)} }
         </div>
     )
@@ -889,7 +889,7 @@ const ROWS: usize = 3;
 /// How all of a swarm stand, each in the place that it keeps. The pointer says who it is, and a press opens it.
 fn comb(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Cell]) -> NodeId {
     ui!(retain doc, at =>
-        <div class="comb" style:--columns={all.len().div_ceil(ROWS)} role="group" aria-label="All of them"
+        <div class="comb" style:--columns={all.len().div_ceil(ROWS)} role="group" aria-label="All helpers"
             on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".comb-one", [&[Key::Left, Key::Up], &[Key::Right, Key::Down]])}>
             for (i, it) in all.iter().enumerate(), key = i {
                 <button class="comb-one" style={format!("--column: {}; --row: {}", (i / ROWS) as f32 + if i % ROWS == 1 { 0.5 } else { 0.0 }, i % ROWS)}
@@ -971,8 +971,8 @@ fn goes_on(
 
 /// What it changed is nowhere else, and does not come back.
 fn throws(nova: &mut Nova, of: ThingId, under: String) {
-    let sure = item(Icon::Trash, "Throw away what it changed", move |n| n.act_then_type(|d| d.take_copy(of, false)));
-    nova.menu(Under::Node(under), "Throw away", vec![sure, item(Icon::Undo, "Keep it", |_| ())]);
+    let sure = item(Icon::Trash, "Discard its changes", move |n| n.act_then_type(|d| d.take_copy(of, false)));
+    nova.menu(Under::Node(under), "Discard", vec![sure, item(Icon::Undo, "Keep", |_| ())]);
 }
 
 /// What comes of the changes in its own copy, or takes them back.
@@ -980,7 +980,7 @@ fn take_over(doc: &mut Document, at: NodeId, of: ThingId, name: &str, copy: &Cop
     let (away, folder) = (format!("copy-{of}"), copy.folder.clone());
     if copy.undoes() {
         return ui!(retain doc, at => <div class="helper-acts">
-            <button class="act" aria-label={format!("Take what {name} changed out of the project again")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, false)))}>"Undo"</button>
+            <button class="act" aria-label={format!("Undo the changes by {name}")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, false)))}>"Undo"</button>
         </div>);
     }
     let changed = copy.changed > 0 || copy.stuck.is_some();
@@ -989,13 +989,13 @@ fn take_over(doc: &mut Document, at: NodeId, of: ThingId, name: &str, copy: &Cop
     ui!(retain doc, at =>
         <div class="helper-acts">
             if changed {
-                <button class="act" aria-label={format!("Take over what {name} changed")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, true)))}>"Take over"</button>
-                <button class="act bare or-sign" title="Look" aria-label={format!("Look at what {name} changed")} on:click={press(move |n| n.act(|d| d.go(View::Changes(of))))}><i:{Icon::Diff}/><span>"Look"</span></button>
+                <button class="act" aria-label={format!("Apply the changes by {name}")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, true)))}>"Apply"</button>
+                <button class="act bare or-sign" title="Review" aria-label={format!("Review the changes by {name}")} on:click={press(move |n| n.act(|d| d.go(View::Changes(of))))}><i:{Icon::Diff}/><span>"Review"</span></button>
             } else {
-                <button class="act bare" aria-label={format!("Open the copy of {name}")} on:click={press(move |n| n.file(folder.clone().into(), false))}>"Open its folder"</button>
+                <button class="act bare" aria-label={format!("Open the copy of {name}")} on:click={press(move |n| n.file(folder.clone().into(), false))}>"Open folder"</button>
             }
-            <button id={away.clone()} class="act bare or-sign" title="Throw away" aria-label={format!("Throw away the copy of {name}")} aria-haspopup={asks.then_some("menu")}
-                on:click={press(move |n| if asks { throws(n, of, away.clone()) } else { n.act_then_type(|d| d.take_copy(of, false)) })}><i:{Icon::Trash}/><span>"Throw away"</span></button>
+            <button id={away.clone()} class="act bare or-sign" title="Discard" aria-label={format!("Discard the copy of {name}")} aria-haspopup={asks.then_some("menu")}
+                on:click={press(move |n| if asks { throws(n, of, away.clone()) } else { n.act_then_type(|d| d.take_copy(of, false)) })}><i:{Icon::Trash}/><span>"Discard"</span></button>
         </div>
     )
 }
