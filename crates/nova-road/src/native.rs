@@ -496,7 +496,7 @@ impl Device {
                     incoming=device.endpoint.accept(), if next.len()<16=>{
                         let Some(incoming)=incoming else{break};
                         // At once, also when there is no place: what the relay brings of this call until then would go with it.
-                        if device.failed.leaves_to_relay(&incoming.remote_addr().into()){
+                        if dial::seems(&device.endpoint)&&device.failed.leaves_to_relay(&incoming.remote_addr().into()){
                             incoming.ignore();
                         } else {
                             next.push_back(incoming);

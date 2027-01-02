@@ -345,6 +345,7 @@ place of the 20 s in the table above.
 * Who lost an answer on a direct way sets that way aside. Later calls on it are left
   to the relay. Where the relay does not bring that computer for two seconds, one of
   them is let in. Others who come meanwhile do not make those two seconds begin anew.
+  Who has lost its own relay takes each call at once.
 * Most computers have two direct ways or more. Who missed an answer on one calls again,
   and that call can come first on another one that is as bad. So for five seconds after
   a loss the calls on all direct ways are left to the relay, those not yet known as bad
