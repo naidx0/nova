@@ -449,6 +449,8 @@ struct Host {
     prices: Mutex<logs::prices::Known>,
     servers: servers::Servers,
     passwords: passwords::Asked,
+    /// One thing takes the place of another, one at a time.
+    swaps: tokio::sync::Mutex<()>,
     /// What the other door knows of the way to it.
     outside: Option<Arc<dyn nova_link::Outside>>,
     /// A window waits for this engine to leave: see `leave`.
@@ -795,6 +797,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         holding: left::Holding::default(),
         servers: servers::Servers::new(keys, limits.servers),
         passwords: passwords::Asked::default(),
+        swaps: tokio::sync::Mutex::default(),
         outside: other.as_ref().and_then(|door| door.outside()),
         errands: AtomicBool::new(true),
         _lock: lock,
@@ -806,6 +809,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     }
     host.clean_plugins();
     host.settle_skills();
+    host.settle_swaps();
     host.write(Keep::Soon, counts::begins).map_err(|e| e.to_string())?;
     host.programs();
     host.core().read_devices();

@@ -60,6 +60,8 @@ struct Wire {
     no_done: AtomicBool,
     /// After so many more things with their files the second one is away. Zero: it stays.
     files_left: AtomicUsize,
+    /// What the second one says once it has put something in its place is lost, and it is away then.
+    put_lost: AtomicBool,
     /// A third computer, set up from a copy of the second one, so it says that it is that one.
     twin: Mutex<Option<serde_json::Value>>,
     /// What went to it after its first words.
@@ -159,6 +161,10 @@ impl Road for Way2 {
                         }
                         wire.heard.lock().unwrap().extend_from_slice(&body);
                         if yours.load(SeqCst) {
+                            break;
+                        }
+                        if body.starts_with(b"{\"Ok\":{\"put\"") && wire.put_lost.swap(false, SeqCst) {
+                            wire.cut();
                             break;
                         }
                         if wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
@@ -347,6 +353,7 @@ fn engine(
     outside: Arc<dyn Outside>,
     more: &[Arc<dyn nova_agents::Agent>],
     helpers: fn(&mut nova_host::load::Room, usize) -> Option<usize>,
+    keys: Arc<nova_host::PretendKeys>,
 ) -> (mpsc::Sender<Accepted>, Within) {
     let mut agents = agents(folder);
     agents.extend(more.iter().cloned());
@@ -368,7 +375,7 @@ fn engine(
         },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
         outside: vec![],
-        keys: Some(Arc::new(nova_host::PretendKeys { folder: folder.into(), all: Mutex::default() })),
+        keys: Some(keys),
     };
     let (door, take) = mpsc::channel(4);
     (door, Within::new(options, Some(Box::new(Gate(take, outside)))))
@@ -381,6 +388,8 @@ struct Two {
     names: [String; 2],
     more: [Vec<Arc<dyn nova_agents::Agent>>; 2],
     hosts: [Option<Within>; 2],
+    /// They stay when an engine ends, as those of the system do.
+    keys: [Arc<nova_host::PretendKeys>; 2],
     /// The way into the first one, for guests.
     comes: Option<mpsc::Sender<Accepted>>,
     boss: ThingId,
@@ -405,6 +414,9 @@ impl Two {
     ) -> (Self, Seat, Seat) {
         let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
         let more = [0, 1].map(|which| more(which, folders[which].path()));
+        let keys = [0, 1].map(|which: usize| {
+            Arc::new(nova_host::PretendKeys { folder: folders[which].path().into(), all: Mutex::default() })
+        });
         let wire = Arc::new(Wire {
             door: Mutex::default(),
             up: AtomicBool::new(true),
@@ -416,6 +428,7 @@ impl Two {
             knows_no: Mutex::default(),
             no_done: AtomicBool::new(false),
             files_left: AtomicUsize::new(0),
+            put_lost: AtomicBool::new(false),
             twin: Mutex::default(),
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),
@@ -433,6 +446,7 @@ impl Two {
             names: names.map(Into::into),
             more,
             hosts: [None, None],
+            keys,
             comes: None,
             boss: ThingId::new(),
             space: WorkspaceId::new(),
@@ -459,7 +473,8 @@ impl Two {
         let wire = self.wire.clone();
         let outside: Arc<dyn Outside> = if which == 0 { Arc::new(Paired(wire)) } else { Arc::new(LetsIn(wire)) };
         let helpers = [waits_for_room::here, waits_for_room::there][which];
-        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which], helpers);
+        let (folder, keys) = (self.folders[which].path(), self.keys[which].clone());
+        let (door, host) = engine(folder, &self.names[which], outside, &self.more[which], helpers, keys);
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
@@ -1172,7 +1187,8 @@ async fn at_rest_nothing_goes_round() {
     const SOME: Duration = Duration::from_secs(5);
     let rounds = || nova_host::ROUNDS.each_ref().map(|it| it.load(SeqCst));
     let folder = tempfile::tempdir().unwrap();
-    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[], waits_for_room::here);
+    let keys = Arc::new(nova_host::PretendKeys { folder: folder.path().into(), all: Mutex::default() });
+    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[], waits_for_room::here, keys);
     let seat = house::here(folder.path()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let before = rounds();

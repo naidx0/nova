@@ -12,8 +12,17 @@ fn holds_key(it: &Server) -> bool {
 }
 
 fn stamp(it: &Carried) -> Uuid {
-    let whole = (&it.key, &it.starts, &it.wants, it.signs_in, it.off);
+    stamp_of((&it.key, &it.starts, &it.wants, it.signs_in, it.off))
+}
+
+fn stamp_of(whole: (&str, &[Reach], &[String], bool, bool)) -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, &serde_json::to_vec(&whole).unwrap_or_default())
+}
+
+/// Whether the person made nothing else of it. That one signs in to it a server can say later, and that is no change of theirs.
+pub(crate) fn is_still(it: &Server, is: Uuid) -> bool {
+    let of = |signs_in| stamp_of((&it.name, std::slice::from_ref(&it.reach), &it.keys, signs_in, !it.on));
+    of(true) == is || of(false) == is
 }
 
 /// A folder or a file by its whole name, as either system says it.
@@ -37,6 +46,37 @@ pub(crate) fn lacks(all: &[Reach]) -> Option<String> {
         let away = args.iter().filter(|it| !own(it)).filter_map(|it| place(it)).any(|it| !it.exists());
         away.then(|| "It uses a folder that isn't on this computer".into())
     })
+}
+
+/// It makes room for another one, and its keys stay where they are.
+pub(crate) fn goes(w: &mut Write, id: ServerId) -> Result<Option<Server>> {
+    let it = w.server(id)?;
+    if it.is_some() {
+        w.keep::<Vec<Value>>(TOOLS, id.0, None)?;
+        w.delete_server(id)?;
+    }
+    Ok(it)
+}
+
+/// Back as it was, and tried once more.
+pub(crate) fn comes(w: &mut Write, mut it: Server) -> Result<()> {
+    if w.servers()?.iter().any(|had| had.name == it.name || had.reach == it.reach) {
+        return tools::refuse(NoCode::Clash, "Something new has its name here, so nothing was changed.");
+    }
+    if it.login == Some(Login::Waiting) {
+        it.login = Some(Login::Needed);
+    }
+    if it.on {
+        it.is_tried_anew();
+    }
+    w.server_again(it)
+}
+
+/// For good, and its keys with it.
+pub(crate) fn ends(w: &mut Write, it: Server) -> Result<()> {
+    let id = it.id;
+    w.server_again(it)?;
+    perform(w, &DoServer::Drop { id }).map(|_| ())
 }
 
 impl Host {
