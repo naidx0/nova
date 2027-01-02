@@ -1,6 +1,113 @@
 //! A request that its model refused, and what Nova does about it by itself: each thing once for one message, and then it asks.
 //! What it did for that message stays until a turn goes well, so neither a press nor another engine does it twice.
 
+use crate::{rooms, words, words::GO_ON};
+use nova_model::{Body, Item, ItemId, Reason, RunId, ThingId, Tool};
+use nova_store::{Result, Write};
+use serde::{Deserialize, Serialize};
+
 /// Goes before a message that its agent had begun with.
 pub const BEGAN: &str = "Your last turn broke off after you had begun with this message. Look what is done already before you do any of it \
                          again. Do nothing a second time, and go on.\n\n";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mend {
+    /// Its memory is made shorter first.
+    Shorter,
+    /// It begins without one, and is told what was said.
+    Anew,
+    /// As it was.
+    Again,
+}
+
+const MANY: u32 = 5_000;
+
+/// By thread: what was done for the message that failed there last.
+const MENDS: &str = "mends";
+
+#[derive(Serialize, Deserialize)]
+struct Mended {
+    item: ItemId,
+    did: Vec<Mend>,
+    /// Its agent had done something for it already.
+    began: bool,
+    /// The memory is still to be made shorter before it goes.
+    #[serde(default)]
+    due: bool,
+}
+
+/// The one thing to do now for the message that this turn was for. None: it is the turn of the person. `shortens`: its agent
+/// can do that.
+pub fn next(w: &mut Write, item: &Item, run: RunId, reason: Reason, shortens: bool) -> Result<Option<Mend>> {
+    let Body::Said(said) = &item.body else { return Ok(None) };
+    let before = w.kept::<Mended>(MENDS, item.thing.0)?.filter(|it| it.item == item.id || said.text == GO_ON);
+    let mut did = before.as_ref().map(|it| it.did.clone()).unwrap_or_default();
+    let mut began = before.is_some_and(|it| it.began);
+    let rows = w.newest(item.thing, 0, MANY)?;
+    // Of a turn that long nobody knows all.
+    let mut changed = rows.len() == MANY as usize && rows.iter().all(|it| it.run == Some(run));
+    began |= changed;
+    for row in rows.iter().filter(|it| it.run == Some(run)) {
+        if let Body::Call(call) = &row.body {
+            began = true;
+            changed |= !matches!(call.tool, Tool::Read | Tool::Search | Tool::Web);
+        }
+    }
+    // In a room others would be told what one of them has heard, so nothing begins anew there by itself.
+    let anew = || Ok(Some(Mend::Anew).filter(|_| matches!(rooms::table(w, item.thing), Ok(None))));
+    let mend: Result<Option<Mend>> = match reason {
+        Reason::TooLong if shortens && !did.contains(&Mend::Shorter) => Ok(Some(Mend::Shorter)),
+        Reason::TooLong | Reason::History => anew(),
+        Reason::Silent if !changed => Ok(Some(Mend::Again)),
+        _ => Ok(None),
+    };
+    let Some(mend) = mend?.filter(|it| !did.contains(it)) else { return Ok(None) };
+    did.push(mend);
+    w.keep(MENDS, item.thing.0, Some(&Mended { item: item.id, did, began, due: mend == Mend::Shorter }))?;
+    Ok(Some(mend))
+}
+
+/// Whether its memory is to be made shorter before this message goes.
+pub fn is_due(w: &Write, item: &Item) -> Result<bool> {
+    Ok(w.kept::<Mended>(MENDS, item.thing.0)?.is_some_and(|it| it.due && it.item == item.id))
+}
+
+pub fn waits(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.kept::<Mended>(MENDS, thing.0)?.is_some_and(|it| it.due))
+}
+
+/// It is shorter now, or cannot be made so. Then the next thing is to begin anew, and gives whether that is for this message.
+pub fn was_due(w: &mut Write, thing: ThingId, shorter: bool) -> Result<bool> {
+    let Some(mut it) = w.kept::<Mended>(MENDS, thing.0)?.filter(|it| it.due) else { return Ok(false) };
+    it.due = false;
+    let anew = !shorter && !it.did.contains(&Mend::Anew) && rooms::table(w, thing)?.is_none();
+    if anew {
+        it.did.push(Mend::Anew);
+    }
+    w.keep(MENDS, thing.0, Some(&it))?;
+    Ok(anew)
+}
+
+/// It begins without its memory of this session.
+pub fn anew(w: &mut Write, thing: ThingId, agent: &str, label: &str, says: bool) -> Result<()> {
+    w.set_talk(thing, agent, None, 0)?;
+    if says {
+        w.add(thing, ItemId::new(), None, Body::Note(words::fresh(label)))?;
+    }
+    Ok(())
+}
+
+/// A turn went well.
+pub fn went_well(w: &mut Write, thing: ThingId) -> Result<()> {
+    match w.kept::<Mended>(MENDS, thing.0)? {
+        Some(_) => w.keep::<Mended>(MENDS, thing.0, None),
+        None => Ok(()),
+    }
+}
+
+/// What its agent hears of it.
+pub fn told(w: &Write, thing: ThingId, item: ItemId, text: String) -> Result<String> {
+    let began = w.kept::<Mended>(MENDS, thing.0)?.is_some_and(|it| it.began && it.item == item);
+    // Behind `/` a program takes all of it for its own words.
+    Ok(if began && !text.starts_with('/') { format!("{BEGAN}{text}") } else { text })
+}

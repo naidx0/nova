@@ -10,7 +10,9 @@ use crate::{
     changes::{self, Diary},
     counts, decisions, errands, foreign, goals, health, inside,
     inside::Inside,
-    jobs, library, made, memory, own,
+    jobs, library, made, memory,
+    mends::{self, Mend},
+    own,
     pieces::Pieces,
     place, rooms, routines, skills, sources,
     swarm::{self, Tries},
@@ -19,8 +21,8 @@ use crate::{
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, AtLimit, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER,
-    Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Reason, Rev, Rights, Row, RunId, SHORTENED, Said, Sent,
-    Soon, Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account,
+    Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Reason, Rev, Rights, Row, RunId, SHORTENED,
+    Said, Sent, Soon, Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account,
     proof::{self, Measured},
     says_nothing,
     times::BEAT,
@@ -528,6 +530,8 @@ struct Running {
     pays: bool,
     /// Why its request failed, when its driver knows.
     reason: Option<Reason>,
+    /// It makes its memory shorter now.
+    shortening: bool,
     /// How long only the model was at work, up to that moment.
     writes: (Duration, Instant),
     /// How it sends, where somebody wants to know.
@@ -583,7 +587,7 @@ fn end_turn(
         (ended.why, ended.steered) = (Why::Stopped, None);
     }
     if let Why::Failed(words) = &mut ended.why {
-        *words = words::clip(&decisions::plain(words), RESULT);
+        *words = words::clip(words, RESULT);
     }
     let answers = w.thing(thing)?.and_then(|it| it.answers).filter(|it| it.agent == of_account(&turn.agent).0);
     // The one that was chosen for it, unless its program said another name.
@@ -665,7 +669,10 @@ fn end_turn(
             sources::ends(w, &row, &turn, rows, &mut ended)?;
         }
     }
-    let why = ended.why.clone();
+    let (why, reason) = (ended.why.clone(), ended.reason);
+    if why == Why::Done {
+        mends::went_well(w, thing)?;
+    }
     let last = w.add(thing, ItemId::new(), Some(turn.run), Body::Ended(ended.clone()))?.n;
     let (resume, _) = w.talk(thing, &turn.agent)?;
     w.set_talk(thing, &turn.agent, resume.as_deref(), last)?;
@@ -724,7 +731,7 @@ fn end_turn(
             decisions::went_well(w, &turn.agent, model, turn.at)
         }
         Why::Stopped => Ok(()),
-        why if rests => decisions::stopped(w, id, &turn, &why, prompt.map(|(id, _, pick)| (id, pick))),
+        why if rests => decisions::stopped(w, id, &turn, (&why, reason), prompt.map(|(id, _, pick)| (id, pick))),
         _ => Ok(()),
     }
 }
@@ -1001,6 +1008,7 @@ fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, name: &str, why: &Why) -
         return Ok(());
     }
     let (thing, run) = (item.thing, RunId::new());
+    let (why, reason) = &decisions::told(name, why.clone(), None);
     if let Some(it) = stood_before(w, thing, pick, why)? {
         return stands_again(w, thing, it, not_begun(name, why));
     }
@@ -1013,7 +1021,8 @@ fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, name: &str, why: &Why) -
     rooms::asks(w, thing, true)?;
     w.set_turn(thing, Some(&Turn { run, agent: pick.agent.clone(), at: w.now }))?;
     let (resume, knows) = w.talk(thing, &pick.agent)?;
-    let ended = Ended { why: why.clone(), took: 0, goes_on: goes_on.then_some(item.id), ..Ended::default() };
+    let goes_on = goes_on.then_some(item.id);
+    let ended = Ended { why: why.clone(), took: 0, goes_on, reason: *reason, ..Ended::default() };
     end_turn(w, thing, ended, None, None, Some((item.id, run, pick)), None)?;
     // One that never started has heard no more than before.
     w.set_talk(thing, &pick.agent, resume.as_deref(), knows)?;
@@ -1562,7 +1571,7 @@ impl Worker {
                     self.wants = Wants::default();
                     self.rest(None).await
                 }
-                Ok(None) if std::mem::take(&mut self.wants.shortens) => self.shorten().await,
+                Ok(None) if std::mem::take(&mut self.wants.shortens) => self.shorten(None).await,
                 Ok(None) if std::mem::take(&mut self.wants.name) => self.names().await,
                 Ok(None) if let Some(soon) = self.wants.soon.take() => self.early(soon).await,
                 Ok(None) if self.host.goal_is_due(self.thing) => {
@@ -2416,7 +2425,8 @@ impl Worker {
 
     /// Makes the memory of its agent shorter, because the person wants it, or Nova by itself. Nothing of it is left after a kill: the thread
     /// rests as before, and one presses again.
-    async fn shorten(&mut self) -> bool {
+    /// `whose`: a message waits for it, and is for this one.
+    async fn shorten(&mut self, whose: Option<Pick>) -> bool {
         let host = self.host.clone();
         let who = host.write(Keep::Soon, |w| {
             let Some(it) = w.thing(self.thing)? else { return Ok(None) };
@@ -2429,12 +2439,12 @@ impl Worker {
             Ok(Some((pick, folder)))
         });
         let Ok(Some((pick, folder))) = who else { return true };
-        let pick = self.resolved(&pick);
+        let pick = whose.unwrap_or_else(|| self.resolved(&pick));
         self.tidied = true;
         let on = match self.ready(&pick, folder, None).await {
             Started::Yes => self.turn(What::Shorten).await,
             Started::No(why) => {
-                self.shorter(&why);
+                self.shorter(&pick, &why);
                 true
             }
             Started::Leave => {
@@ -2447,8 +2457,28 @@ impl Worker {
     }
 
     /// That is over. When it did not work, the talk says why.
-    fn shorter(&self, why: &Why) {
-        if self.thing == self.host.nova {
+    fn shorter(&mut self, pick: &Pick, why: &Why) {
+        let host = self.host.clone();
+        let says = self.thing != host.nova;
+        // A message waits for it. When it cannot be made so the next thing is to begin without it.
+        if *why != Why::Stopped {
+            let begins_anew = host.write(Keep::Disk, |w| {
+                let waits = mends::waits(w, self.thing)?;
+                if waits && mends::was_due(w, self.thing, *why == Why::Done)? {
+                    mends::anew(w, self.thing, &pick.agent, &host.label_of(&pick.agent), says)?;
+                    return Ok((waits, true));
+                }
+                Ok((waits, false))
+            });
+            let (waits, anew) = begins_anew.unwrap_or_default();
+            if anew {
+                self.let_go();
+            }
+            if waits {
+                return;
+            }
+        }
+        if !says {
             return;
         }
         let words = match why {
@@ -2469,6 +2499,12 @@ impl Worker {
     /// One message: the program is made ready, then the message is handed over, once.
     async fn message(&mut self, item: Item, said: Said, folder: PathBuf) -> bool {
         let Some(pick) = said.pick.as_ref().map(|pick| self.resolved(pick)) else { return true };
+        if self.host.write(Keep::Soon, |w| mends::is_due(w, &item)).unwrap_or(false) {
+            let on = self.shorten(Some(pick)).await;
+            // Whatever came of it, the message is next.
+            let _ = self.host.write(Keep::Soon, |w| mends::was_due(w, self.thing, true));
+            return on;
+        }
         crate::loops::point(&self.host, "messages");
         self.tidied = false;
         let attempt = Attempt::of(&item);
@@ -3222,6 +3258,7 @@ impl Worker {
             spent: None,
             pays: false,
             reason: None,
+            shortening: shortens.is_some(),
             writes: (Duration::ZERO, Instant::now()),
             pieces,
         };
@@ -3485,10 +3522,8 @@ impl Worker {
                     // Dropping it ends the program and all it started.
                     self.let_go();
                     break Why::Failed(if t.runs != Runs::Nothing {
-                        format!(
-                            "{} said nothing for a long time, so Nova ended it. Say something to go on.",
-                            host.label_of(&t.agent)
-                        )
+                        t.reason = Some(Reason::Silent);
+                        words::no_response(if t.shortening { host.limits.shortens } else { host.limits.quiet })
                     } else {
                         format!("{} did not take the message in time.", host.label_of(&t.agent))
                     });
@@ -3535,10 +3570,12 @@ impl Worker {
         }
         if t.shortens.is_some() && t.runs != Runs::Own {
             std::mem::take(&mut t.steers).into_iter().for_each(|it| self.comes_early(it));
-            self.shorter(&if t.stopped.is_some() { Why::Stopped } else { why });
+            let pick = runs_as(self.live.as_ref(), &t.agent);
+            self.shorter(&pick, &if t.stopped.is_some() { Why::Stopped } else { why });
             return true;
         }
         let mut ended = t.ended(why);
+        (ended.why, ended.reason) = decisions::told(&host.label_of(&t.agent), ended.why, t.reason);
         if let Some(pieces) = t.pieces.take() {
             pieces.ends();
         }
@@ -3600,8 +3637,34 @@ impl Worker {
         let prompt = who.as_ref().zip(t.message).map(|(pick, (id, run))| (id, run, pick));
         let failed = who.as_ref().zip(handed).filter(|_| !t.speaks && ended.goes_on.is_none());
         let plans = host.core().plans.clone();
+        let shortens = host.core().can.get(of_account(&t.agent).0).is_some_and(|can| can.shorten);
         let ends = |w: &mut Write| {
             let mut ended = ended.clone();
+            // The one thing that helps, if there is one, and then the same message goes once more.
+            if let Some(reason) = ended.reason.filter(|_| t.reason.is_some() && t.stopped.is_none())
+                && let Some((id, run, pick)) = prompt.filter(|it| it.1 == t.run)
+                && !stopping(w, run)?
+                && let Some(item) = w.item(id)?
+                && let Some(mend) = mends::next(w, &item, run, reason, shortens)?
+                && waits_anew(w, id)?
+            {
+                let says = self.thing != host.nova;
+                let again = if let Why::Failed(words) = &ended.why {
+                    format!("{words} Nova asked again.")
+                } else {
+                    String::new()
+                };
+                ended.goes_on = Some(id);
+                end_turn(w, self.thing, ended, Some(id), None, prompt, rows.as_ref())?;
+                match mend {
+                    Mend::Shorter => {}
+                    Mend::Anew => mends::anew(w, self.thing, &pick.agent, &host.label_of(&pick.agent), says)?,
+                    Mend::Again if says => _ = w.add(self.thing, ItemId::new(), None, Body::Note(again))?,
+                    Mend::Again => {}
+                }
+                library::ends(w, self.thing, t.run, &seen)?;
+                return Ok((false, Some(mend)));
+            }
             // Nothing came of it there, so it goes once more when the first plan is open.
             if let Some((pick, (item, _))) = failed
                 && let Some(it) = stood_before(w, self.thing, pick, &ended.why)?
@@ -3612,7 +3675,7 @@ impl Worker {
                 end_turn(w, self.thing, ended, Some(item), None, prompt, rows.as_ref())?;
                 stands_again(w, self.thing, it, says)?;
                 library::ends(w, self.thing, t.run, &seen)?;
-                return Ok(false);
+                return Ok((false, None));
             }
             let back = failed.map_or(Ok(None), |(pick, _)| back_to(w, self.thing, pick, &ended.why))?;
             let back = failed.zip(back);
@@ -3658,17 +3721,20 @@ impl Worker {
                 host.goes_on_alone(w, self.thing, &plans)?;
             }
             library::ends(w, self.thing, t.run, &seen)?;
-            Ok(at_plan == AtPlan::GivenUp)
+            Ok((at_plan == AtPlan::GivenUp, None))
         };
-        let given_up = loop {
+        let (given_up, mend) = loop {
             match host.write(Keep::Disk, ends) {
-                Ok(given_up) => break given_up,
+                Ok(it) => break it,
                 Err(e) => self.says(&e),
             }
             sleep(Duration::from_secs(2)).await;
         };
         if given_up {
             host.swarm.gives_up(&t.agent, chosen);
+        }
+        if mend == Some(Mend::Anew) {
+            self.let_go();
         }
         self.waits_again_at_its_plan();
         if let Some((knows, _)) = missed {
@@ -3816,11 +3882,13 @@ impl Worker {
                 host.write(Keep::Soon, |w| w.change_thing(thing, |it| it.forbidden = agent))?;
             }
             // Nova's own talk says nothing of it.
-            Event::Shortens(on) if thing != host.nova && t.runs != Runs::Nothing && t.shortens.is_none() => {
-                let line = if on { words::SHORTENS } else { words::AT_WORK };
-                host.write(Keep::Soon, |w| t.mark(w, thing, Work::Think, Some(line.into())))?;
+            Event::Shortens(on) => {
+                t.shortening = on || t.shortens.is_some();
+                if thing != host.nova && t.runs != Runs::Nothing && t.shortens.is_none() {
+                    let line = if on { words::SHORTENS } else { words::AT_WORK };
+                    host.write(Keep::Soon, |w| t.mark(w, thing, Work::Think, Some(line.into())))?;
+                }
             }
-            Event::Shortens(_) => {}
             Event::Shortened => shortened(&host, thing, SHORTENED)?,
             Event::Summed(name) => shortened(&host, thing, &summed(&name))?,
             Event::Named(name) => self.called(&name)?,
@@ -4963,6 +5031,7 @@ impl Running {
     fn turns(&mut self, runs: Runs, run: RunId) {
         (self.runs, self.run, self.at, self.beat, self.heard) = (runs, run, now(), now(), Instant::now());
         (self.plan, self.spent, self.pays, self.reason) = (None, None, false, None);
+        self.shortening = false;
         self.silent = (runs == Runs::Own).then(|| (Instant::now(), true));
         self.writes = (Duration::ZERO, Instant::now());
         self.parts.clear();
@@ -5003,7 +5072,7 @@ impl Running {
             } else if self.runs == Runs::Nothing && !late {
                 limits.start
             } else if self.runs != Runs::Nothing && self.calls.is_empty() && self.asks.is_empty() {
-                limits.quiet
+                if self.shortening { limits.shortens } else { limits.quiet }
             } else {
                 // A build can be silent for hours, and a person can be asleep.
                 Duration::from_secs(365 * 24 * 3600)

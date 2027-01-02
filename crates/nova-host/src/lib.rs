@@ -188,6 +188,8 @@ pub struct Limits {
     pub stop: Duration,
     /// To say nothing in the middle of a turn, while no call runs and no question waits.
     pub quiet: Duration,
+    /// The same while it makes its memory shorter: then all of a long session is read and summed up at once.
+    pub shortens: Duration,
     /// To say no word and begin nothing in a turn that nobody asked for, while a message waits.
     pub nobody: Duration,
     /// So many programs stay without work, ready for the next message.
@@ -294,6 +296,7 @@ impl Default for Limits {
             start: Duration::from_secs(120),
             stop: Duration::from_secs(10),
             quiet: Duration::from_secs(15 * 60),
+            shortens: Duration::from_secs(30 * 60),
             nobody: Duration::from_secs(60),
             // The made-up days in `tests/alive.rs` count it: the fewest that find nine of ten that five find.
             ready: 4,

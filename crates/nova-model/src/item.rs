@@ -703,6 +703,9 @@ pub struct Ended {
     /// Nothing: none was, the folder is watched by nobody, or an engine from before 0.0.12 ended it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<Ms>,
+    /// Why the request failed that ended it, when that is known. An engine or window from before passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<crate::Reason>,
     /// Whether Nova knows all that its commands changed. `false`: another agent worked in the same folder, or git did not say
     /// it. Nothing: none ran, or an engine from before asked nobody.
     #[serde(default, skip_serializing_if = "Option::is_none")]

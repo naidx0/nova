@@ -226,7 +226,10 @@ impl Reason {
             Self::SignedOut => match ended(said) {
                 Some(plan) => format!("{OUT_OF}{}.", crate::service(plan)),
                 None if said.starts_with(OUT_OF) => said.into(),
-                None if has(&["run /login", "auth login"]) && !has(&["expired", "revoked"]) => OUT.into(),
+                // Whether somebody was signed in before it does not say.
+                None if has(&["run /login", "auth login", "not logged in", "not signed in"]) && !has(&["expired", "revoked"]) => {
+                    OUT.into()
+                }
                 None => format!("Your {} sign-in expired.", label.split(' ').next().unwrap_or(label)),
             },
             Self::NoModel => NO_MODEL.into(),
@@ -256,6 +259,8 @@ pub fn plainly(said: &str) -> String {
     let (mut out, mut before) = (String::with_capacity(said.len()), String::new());
     for word in said.split_inclusive(char::is_whitespace) {
         let bare = word.trim_end();
+        let at_home = homeless(bare);
+        let bare = at_home.as_deref().unwrap_or(bare);
         let core = bare.trim_matches(|c: char| !c.is_alphanumeric() && !"/~".contains(c));
         let hides = is_private(core) || before == "bearer" && core.len() > 7;
         match hides.then(|| bare.find(core)).flatten() {
@@ -266,22 +271,31 @@ pub fn plainly(said: &str) -> String {
             }
             None => out.push_str(bare),
         }
-        out.push_str(&word[bare.len()..]);
+        out.push_str(&word[word.trim_end().len()..]);
         before = core.to_lowercase();
     }
     out
 }
 
+/// A path without the name of whoever's folder it lies in: `~/shop/main.rs`.
+fn homeless(word: &str) -> Option<String> {
+    let (at, home) = ["/Users/", "/home/", "\\Users\\"].iter().find_map(|it| Some((word.find(it)?, it.len())))?;
+    let after = &word[at + home..];
+    let end = after.find(['/', '\\']).unwrap_or_else(|| after.trim_end_matches(|c: char| !c.is_alphanumeric()).len());
+    // "C:" stands before it on Windows.
+    let front =
+        word[..at].strip_suffix(':').map_or(&word[..at], |it| it.trim_end_matches(|c: char| c.is_ascii_alphabetic()));
+    Some(format!("{front}~{}", &after[end..]))
+}
+
 /// An address, an account, a key or the number of a request. The name of a model is long too, and has no such piece in it.
 fn is_private(word: &str) -> bool {
     const KEYS: [&str; 8] = ["sk-", "xai-", "ghp_", "gho_", "github_pat_", "AIza", "eyJ", "req_"];
-    let home = |it: &str| ["/Users/", "/home/", "~/", "\\Users\\"].iter().any(|at| it.contains(at));
     let mixed = |it: &str| it.bytes().any(|b| b.is_ascii_digit()) && it.bytes().any(|b| b.is_ascii_alphabetic());
     let number = |it: &str| it.len() >= 9 && it.bytes().all(|b| b.is_ascii_digit());
     word.contains("://")
         || word.split_once('@').is_some_and(|(who, at)| !who.is_empty() && at.contains('.'))
         || KEYS.iter().any(|it| word.contains(it) && word.len() > it.len() + 4)
-        || home(word)
         || word.split(|c: char| !c.is_ascii_alphanumeric()).any(|it| it.len() >= 16 && mixed(it) || number(it))
         || word.len() == 36 && word.split('-').map(str::len).eq([8, 4, 4, 4, 12])
 }
@@ -330,7 +344,9 @@ mod tests {
             ),
             ("Signed in as ann@example.com, not you", "Signed in as ***, not you"),
             ("See https://a.example/b?c=d.", "See ***."),
-            ("Look in /Users/ann now", "Look in *** now"),
+            ("Look in /Users/ann now", "Look in ~ now"),
+            ("open '/home/ann/shop/a.rs': no", "open '~/shop/a.rs': no"),
+            ("at C:\\Users\\ann\\shop.", "at ~\\shop."),
             ("Bearer abcdefgh is wrong", "Bearer *** is wrong"),
             ("400 {\"error\":{\"message\":\"No.\"},\"request_id\":\"req_12345\"}", "400 No."),
             ("{not json", "{not json"),

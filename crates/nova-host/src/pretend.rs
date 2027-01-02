@@ -96,8 +96,8 @@ use crate::{
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
 use nova_model::health::Span;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Reason, Rights,
-    Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Reason,
+    Rights, Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
 };
 use serde_json::{Value, json};
 use std::{
@@ -834,6 +834,7 @@ pub fn fill(all: &mut Options, quick: bool) {
             start: ms(400),
             stop: ms(200),
             quiet: ms(400),
+            shortens: ms(3_000),
             idle: ms(5_000),
             tidy: ms(300),
             hold: ms(400),

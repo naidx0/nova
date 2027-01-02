@@ -71,6 +71,20 @@ pub const BROKEN: &str = "Nova broke here.";
 /// The turn begins once Nova has noted how the folder is, and that takes long.
 pub const LOOKS: &str = "Looking at the project";
 pub const SHORTENS: &str = "Shortening its memory";
+
+/// It has no memory of the session any more, and was told what was said.
+pub fn fresh(label: &str) -> String {
+    format!("{label} started fresh with a summary.")
+}
+
+/// Nothing came for so long.
+pub fn no_response(time: std::time::Duration) -> String {
+    match time.as_secs() / 60 {
+        0 => "No response for a while.".into(),
+        1 => "No response for a minute.".into(),
+        many => format!("No response for {many} minutes."),
+    }
+}
 pub const THINKING: &str = "Thinking";
 /// Its request got no answer, and its program sends it once more: "Overloaded. Trying again, 2 of 10".
 pub fn again(why: &str, nth: Option<(u32, u32)>) -> String {

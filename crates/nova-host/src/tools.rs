@@ -7,7 +7,7 @@
 use crate::{
     Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
-    library, memory, opened, own, picks, plans, rooms, routines,
+    library, memory, mends, opened, own, picks, plans, rooms, routines,
     show::show,
     turn::{self, Order},
     visits,
@@ -5261,7 +5261,8 @@ pub fn told(
     front: &[ThingId],
     around: &Around,
 ) -> Result<memory::Text> {
-    let mut told = memory::Text::of(said_to(host, w, thing, item, said, agent)?);
+    let text = said_to(host, w, thing, item, said, agent)?;
+    let mut told = memory::Text::of(mends::told(w, thing, item, text)?);
     // Behind `/` a program does what nobody else may set off: some of it sends things out.
     let of_person = if said.by == Who::Me && !foreign::is_wrote(w, thing, item)? { &*said.text } else { "" };
     // A room and a goal leave out the word at its beginning.

@@ -589,7 +589,7 @@ async fn a_request_that_failed_is_told_by_its_reason_and_not_in_the_words_of_its
             acp("This model's maximum prompt length is 262144 but the request contains 270000 tokens"),
             long("Grok Build"),
         ),
-        ("grok", acp("Not signed in as someone@example.com. Run `grok login`."), out("Grok")),
+        ("grok", acp("Not signed in as someone@example.com. Run `grok login`."), "You are signed out.".into()),
         (
             "antigravity",
             acp("The input token count (1200000) exceeds the maximum number of tokens allowed"),

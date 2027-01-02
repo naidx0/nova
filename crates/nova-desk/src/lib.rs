@@ -1192,7 +1192,7 @@ impl Desk {
     /// Observe live changes of mark kind before each row takes effect, including several in one write.
     pub fn hear_with(&mut self, road: &str, down: Down, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
         let Some(h) = self.hosts.iter().position(|h| h.road.as_deref() == Some(road)) else { return };
-        let down = if road == HERE { down } else { self.of_another(h, down) };
+        let down = plainly(if road == HERE { down } else { self.of_another(h, down) });
         if let Down::Welcome { host, start, nova, .. } = down {
             return self.welcome(h, host, start, nova);
         }
@@ -4847,4 +4847,33 @@ impl Desk {
         chat.drop_rows();
         self.outs.extend(chat.splices().into_iter().map(|splice| Out::Show(Show::Rows { thing, splice })));
     }
+}
+/// What a program said of a request that failed may lie in an older file with an address, a key or an account in it. It stays
+/// there as it is, and nobody sees it. Where a folder of the person is gone that line is Nova's own.
+fn plainly(mut down: Down) -> Down {
+    let plain = |words: &mut String| {
+        if nova_model::folder_gone(words).is_none() {
+            *words = nova_model::plainly(words);
+        }
+    };
+    match &mut down {
+        Down::Rows { rows, .. } => {
+            for row in rows {
+                match row {
+                    Said::Decision(it) if it.source == "trouble" => plain(&mut it.why),
+                    Said::Thing(it) if it.mark == Mark::Stopped => plain(&mut it.line),
+                    _ => {}
+                }
+            }
+        }
+        Down::Items { items, .. } => {
+            for item in items {
+                if let Body::Ended(nova_model::Ended { why: nova_model::Why::Failed(words), .. }) = &mut item.body {
+                    plain(words);
+                }
+            }
+        }
+        _ => {}
+    }
+    down
 }
