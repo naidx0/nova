@@ -162,7 +162,7 @@ impl Models {
         if self.seen.is_none() || self.charts || self.high.0 != tall(doc, nova) || !self.is_whole(doc, nova.larger()) {
             return;
         }
-        // "Add an agent" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
+        // "Add or manage agents" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
         let add = drawn(doc, ".models-adds").map_or(0.0, |it| doc.box_size(it).h / nova.larger() - 2.0);
         let high = doc.box_size(self.list).h / nova.larger() + add;
         if high > self.high.1 + 0.5 {
@@ -221,7 +221,7 @@ impl Area for Models {
                 }
             }
         }
-        // "Add an agent" does not scroll with them: it stands under the list as soon as that opens.
+        // "Add or manage agents" does not scroll with them: it stands under the list as soon as that opens.
         let add = all.pop_if(|it| it.0 == InList::Add);
         let index = nova.desk.uses_index();
         let dots = if index || self.charts { nova.desk.chart() } else { vec![] };
@@ -425,7 +425,8 @@ impl Goes {
     /// there. While it is on the way the next line counts from where it goes to, and it keeps its speed.
     fn to(was: Option<Self>, doc: &mut Document, place: &str) -> Option<Self> {
         let list = drawn(doc, place)?;
-        let row = drawn_in(doc, list, ".row.on")?;
+        // The last line of all lies under this place, so what is on its way there goes on to the end.
+        let Some(row) = drawn_in(doc, list, ".row.on") else { return was.filter(|it| it.list == list) };
         // The line of the open provider holds on top. Where it belongs its part begins.
         let part = doc.closest(row, ".models-part").filter(|_| doc.has_class(row, "models-provider"));
         let (it, room, at) = (doc.rect(part.unwrap_or(row)).raw(), doc.rect(list).raw(), doc.node(list).scroll.y);
@@ -602,7 +603,7 @@ fn row_of(
             )
         }
         InList::Add => ui!(retain doc, at =>
-            <button class="row models-add" class:on={on} tabindex="-1" aria-expanded={c.adds.to_string()} on:click={press(|n| n.act(Desk::open_others))}><i:plus/><span class="fades">"Add an agent"</span></button>
+            <button class="row models-add" class:on={on} tabindex="-1" aria-expanded={c.providers.is_empty().then(|| c.adds.to_string())} on:click={press(manages)}><i:plus/><span class="fades">{connected::ALL_AGENTS}</span></button>
         ),
         InList::Other(n) => {
             let it = &c.others[n];
@@ -640,6 +641,15 @@ fn does(doc: &mut Document, at: NodeId, thing: ThingId, it: &Provider) -> NodeId
             }
         </div>
     )
+}
+
+/// To the page for agents. Whoever has none yet gets them right here.
+fn manages(nova: &mut Nova) {
+    if nova.desk.choosing().is_none_or(|c| c.providers.is_empty()) {
+        return nova.act(Desk::open_others);
+    }
+    shuts(nova);
+    connected::all_agents(nova);
 }
 
 /// The press on it.
@@ -700,6 +710,9 @@ fn keys(doc: &mut Document, ev: &mut Event) {
         };
         if let Some((thing, it)) = n.desk.choosing().and_then(other).filter(|_| does == Move::Enter) {
             return goes_on(n, thing, &it);
+        }
+        if does == Move::Enter && n.desk.choosing().is_some_and(|c| c.at() == Some(InList::Add)) {
+            return manages(n);
         }
         n.act(|d| d.move_model(does));
         goes(n);

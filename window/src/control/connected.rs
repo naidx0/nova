@@ -58,6 +58,9 @@ pub fn devices_changed(nova: &mut Nova) {
     links(nova, |page, _| page.connected.phones = phones);
 }
 
+/// What leads to the page for agents says this.
+pub const ALL_AGENTS: &str = "Add or manage agents";
+
 /// From the first question, show all agents even when some are here already.
 pub fn all_agents(nova: &mut Nova) {
     open(nova, List::Connected);

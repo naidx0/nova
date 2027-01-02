@@ -50,7 +50,7 @@ pub struct Model {
     pub full: String,
 }
 
-/// A program that one is signed in to, with all that it offers. Or one that waits under "Add an agent".
+/// A program that one is signed in to, with all that it offers. Or one that waits under "Add or manage agents".
 #[derive(Clone, Debug, PartialEq)]
 pub struct Provider {
     /// Its place among the agents of its computer, as `Row::Agent` has it.
@@ -123,7 +123,7 @@ pub struct Choosing {
     last: Vec<(usize, usize)>,
     /// The account in use, of each program that has several.
     pub providers: Vec<Provider>,
-    /// Those that nobody is signed in to, and those that are not here yet. They stand under the last line, "Add an agent".
+    /// Those that nobody is signed in to, and those that are not here yet. They stand under the last line, "Add or manage agents".
     pub others: Vec<Provider>,
     /// That line is open.
     pub adds: bool,
@@ -415,7 +415,7 @@ impl Choosing {
                 rows.extend(inside);
             }
         }
-        rows.extend((!finds && !self.others.is_empty()).then_some(InList::Add));
+        rows.extend((!finds && !(self.others.is_empty() && self.providers.is_empty())).then_some(InList::Add));
         // Who looks for one of them, or for a model of it, finds it.
         let of = |it: &Provider| {
             let mut its = self.all.iter().filter(|m| m.agent == it.agent);
@@ -1118,7 +1118,8 @@ impl Desk {
         self.show(Show::Models);
     }
 
-    /// A press on "Add an agent": all that one cannot use yet stands under it, or goes.
+    /// A press on the last line of whoever has no agent yet: all that one could use stands under it, or goes. For all others
+    /// it leads to the page for agents.
     pub fn open_others(&mut self) {
         if let Some(c) = &mut self.choosing {
             c.adds = !c.adds;

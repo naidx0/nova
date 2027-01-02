@@ -474,7 +474,7 @@ fn no_agent_that_works_has_a_press_in_the_list() {
     assert_eq!(presses, []);
 }
 
-/// Those under "Add an agent", with what is in the way and what the press on it says.
+/// Those under "Add or manage agents", with what is in the way and what the press on it says.
 fn others(d: &Desk) -> Vec<(String, String, &'static str)> {
     let c = d.choosing().unwrap();
     let one = |it| match it {
@@ -557,7 +557,8 @@ fn only_what_one_is_signed_in_to_stands_in_the_list_and_add_has_the_others() {
     w.all[0].agents = seven();
     w.app.desk.look_again();
     w.rest();
-    assert_ne!(w.app.desk.choosing().unwrap().rows().last(), Some(&InList::Add), "nothing is left to add");
+    let c = w.app.desk.choosing().unwrap();
+    assert!(c.rows().last() == Some(&InList::Add) && c.others.is_empty(), "the way to all of them stays");
 }
 
 #[test]

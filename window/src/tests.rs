@@ -847,6 +847,11 @@ impl Screen {
 
     /// The gear, and one page there with all that it has.
     pub fn sheet(&mut self, name: &str) {
+        if name == "agents" {
+            // What is set for all of them stands on their own page.
+            crate::control::connected::all_agents(&mut self.window.nova);
+            return self.run(500.0);
+        }
         self.general();
         // In a narrow window the row of them goes on sideways.
         let list = if name == "connected" { "#to-connections".into() } else { format!("#list-{name}") };
@@ -4520,7 +4525,7 @@ fn pictures_of_the_rest() {
     shot(&mut s, "projects", &|_| ());
     shot(&mut s, "usage", &|s| s.press("#usage"));
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
-    for list in ["appearance", "agents", "browser", "notifications", "connected", "keys", "computers"] {
+    for list in ["appearance", "sessions", "browser", "notifications", "connected", "keys", "computers"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.general();
             s.press(&if list == "connected" { "#to-connections".into() } else { format!("#list-{list}") });

@@ -475,7 +475,9 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
             asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
-    let all = [vec![Some(again), sign_in, out], vec![names, switch, then, add], vec![update, kept], vec![removes]];
+    let page = Some(item(Icon::Cell, "Manage agents", super::connected::all_agents));
+    let all =
+        [vec![Some(again), sign_in, out], vec![names, switch, then, add], vec![update, kept, page], vec![removes]];
     nova.menu(Under::Node(button), "More", in_groups(all));
 }
 

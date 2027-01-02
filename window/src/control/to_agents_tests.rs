@@ -104,10 +104,19 @@ fn the_plans_have_one_way_to_the_page_and_no_list_of_their_own() {
     s.press("#usage");
     plans(&mut s);
     s.run(400.0);
-    assert_eq!(s.says(".usage-joins"), "Add or manage agents");
+    assert_eq!(s.says("#usage-agents"), "Add or manage agents");
     assert!(s.all(".usage-join").is_empty(), "who could be added stands on the page for agents");
     s.press("#usage-agents");
     leads(&mut s, "the plans");
+    // An account that is signed out stood among the plans. Here one signs in to it as well.
+    s.press("#program-0");
+    s.run(500.0);
+    let out = s.all("#open-program-0 .seat").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("Old"));
+    let press = s.part(out.unwrap_or_else(|| panic!("{}", s.says(".roster"))), "[data-does=sign-in]");
+    s.press_with(press, stencil_ui::PointerButton::Primary);
+    let terminal =
+        |s: &Screen| s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+    s.until("its sign-in", terminal);
     // The menu of an account there has it last but one: what takes something away stays the last.
     s.press("#usage");
     s.run(400.0);
@@ -131,5 +140,36 @@ fn the_page_keeps_its_end_in_every_width() {
             let [left, _, width, _] = s.rect(it);
             assert!(left >= x - 0.5 && left + width <= x + w + 0.5, "{wide}: {}", s.window.ui.text_content(it));
         }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "makes pictures"]
+fn pictures_of_the_ways_to_the_page() {
+    const SIZES: [(f32, f32); 2] = [(1440.0, 1000.0), (480.0, 900.0)];
+    let mut s = seven();
+    for look in ["night", "ultra"] {
+        s.window.nova.act(|d| d.set("frame", look));
+        s.key(Key::Char('t'), Modifiers { primary: true, ..PLAIN });
+        s.run(400.0);
+        s.press(".pane.on .box .model");
+        s.run(500.0);
+        s.shots(&format!("to-agents-models-{look}"), &SIZES, 400.0);
+        s.key(Key::Escape, PLAIN);
+        s.run(400.0);
+        s.sheet("sessions");
+        s.shots(&format!("to-agents-settings-{look}"), &SIZES, 400.0);
+        s.key(Key::Escape, PLAIN);
+        s.run(400.0);
+        s.press("#usage");
+        plans(&mut s);
+        s.over_nothing();
+        s.shots(&format!("to-agents-plans-{look}"), &SIZES, 400.0);
+        page(&mut s);
+        let last = s.one("#renews");
+        s.window.ui.scroll_into_view(last, stencil_ui::ScrollBlock::End);
+        s.over_nothing();
+        s.shots(&format!("to-agents-end-{look}"), &SIZES, 400.0);
     }
 }

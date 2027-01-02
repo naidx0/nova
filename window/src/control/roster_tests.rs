@@ -215,7 +215,8 @@ fn what_agents_lack_and_who_is_not_here_stands_at_the_end_of_the_page() {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let mut s = ready();
     let heads = s.each("#open-agents h3");
-    assert_eq!(heads, ["Add agent", "Add provider"], "no other head");
+    let for_all = ["Agent permissions", "All agents"];
+    assert_eq!(heads, [&["Add agent", "Add provider"][..], &for_all].concat(), "no other head");
     assert_eq!(end(&s, "Devin"), "Install");
     // Where one adds a provider, without opening anything.
     assert_eq!(s.each("[data-does=\"provider\"]"), ["Add", "Add"]);
@@ -234,6 +235,16 @@ fn what_agents_lack_and_who_is_not_here_stands_at_the_end_of_the_page() {
     s.run(300.0);
     let first = crate::terminal::tests::first(&s);
     assert!(first.iter().any(|it| it.contains("login opencode")), "its own sign-in: {first:?}");
+}
+
+/// Who is signed out has "Remove" here. It stood behind its dots among the plans.
+#[test]
+fn whoever_is_signed_out_can_be_removed_here_too() {
+    let mut s = ready();
+    press(&mut s, "Grok Build");
+    let open = part(&s, "Grok Build");
+    assert_eq!(end(&s, "Grok Build"), "Sign in");
+    assert!(s.each(&format!("{open} .roster-rest .act")).contains(&"Remove".into()), "{}", s.says(&open));
 }
 
 /// Another computer with these agents, each with its version and with a newer one where there is any.

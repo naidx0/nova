@@ -1335,7 +1335,9 @@
 /* The page for agents: a row for each, and under the one that is open all that one can do about it. */
 .roster { margin: 0 -12px; }
 .roster > .shop-asks { padding-right: 8px; }
-.roster > .shop-head { margin: 20px 12px 4px; font: var(--second); }
+:is(.roster, .roster-all) > .shop-head { margin: 20px 12px 4px; font: var(--second); }
+.roster-all .head { height: 28px; margin: 20px 0 4px; font: var(--second); }
+.roster-all .may-do { padding-bottom: 4px; }
 .roster-row { display: flex; align-items: center; min-height: 42px; padding-right: 8px; border-radius: var(--r-row); }
 .roster-row:hover { background: var(--kind); }
 .roster-row .shop-line { flex: 1 1 0; min-width: 0; width: auto; height: 42px; }

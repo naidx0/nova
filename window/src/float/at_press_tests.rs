@@ -474,7 +474,7 @@ fn whatever_a_press_opens_opens_at_what_was_pressed() {
         let was = or_the_list(&mut s, was);
         wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("Delete: {it}")));
         closes(&mut s);
-        s.sheet("agents");
+        s.sheet("sessions");
         s.window.ui.scroll_into_view(s.one("#import-sessions"), stencil_ui::ScrollBlock::Center);
         s.run(400.0);
         let was = presses(&mut s, "#import-sessions");

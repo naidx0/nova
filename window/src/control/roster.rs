@@ -13,7 +13,7 @@ use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
 
 use super::connected::{self, Line};
 use super::row::{self, Way};
-use super::{At, Page, accounts, links, may_one, places, shop};
+use super::{At, Page, accounts, links, may_one, places, settings, shop};
 use crate::first;
 use crate::float::Under;
 use crate::marks;
@@ -415,6 +415,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                     </div>
                 }
             }
+            <div>{|doc: &mut Document, at| settings::for_agents(doc, at, nova)}</div>
         </div>
     )
 }

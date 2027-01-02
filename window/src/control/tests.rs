@@ -831,9 +831,9 @@ fn the_settings_float_over_what_is_open_with_the_keys_and_leave_nothing_behind()
     // Left and right go from list to list, and none is larger than another.
     for (goes, name) in [
         (Key::Right, "Appearance"),
-        (Key::Right, "Agents"),
+        (Key::Right, "Sessions"),
         (Key::Right, "Browser"),
-        (Key::Left, "Agents"),
+        (Key::Left, "Sessions"),
         (Key::Left, "Appearance"),
     ] {
         key(&mut s, goes);
@@ -1223,7 +1223,7 @@ fn what_the_box_offers_is_switched_off_in_the_settings() {
     let mut s = Screen::new();
     s.types("what is the differ");
     assert_eq!(s.says(".quiet .fades"), "ence");
-    s.sheet("agents");
+    s.sheet("sessions");
     let on = |s: &Screen, id: &str| {
         s.window.ui.attr(s.one(id), "aria-checked").and_then(|it| it.text()).as_deref() == Some("true")
     };
@@ -2085,7 +2085,7 @@ fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_i
             s.run(300.0);
             let tops: Vec<_> = s.all(".set-list").into_iter().map(|it| s.rect(it)[1]).collect();
             assert!(
-                tops.len() == super::SETTINGS.len() + 2 && tops.iter().all(|it| *it == tops[0]),
+                tops.len() == super::SETTINGS.len() + 3 && tops.iter().all(|it| *it == tops[0]),
                 "{size}: {tops:?}"
             );
             let ([x, _, w, _], [left, _, room, _]) = (s.rect(s.one(".set-list.on")), s.rect(s.one(".set-lists")));
@@ -3696,9 +3696,9 @@ fn pictures_of_skills_that_come_and_go() {
 #[test]
 fn the_settings_say_who_begins_whether_nova_calls_and_where_the_work_lies() {
     let mut s = Screen::new();
-    s.general();
-    list(&mut s, "agents");
+    s.sheet("agents");
     s.until("who begins", |s| s.says("#begins-with") == "fineHigh");
+    s.general();
     list(&mut s, "computers");
     assert!(s.says(".settings-page").contains(&*s.folder().to_string_lossy()), "{}", s.says(".settings-page"));
     assert_eq!(s.all("#show-work").len(), 1);
@@ -3738,7 +3738,7 @@ fn no_switch_of_the_settings_has_a_line_under_it() {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good"));
-    s.sheet("agents");
+    s.sheet("sessions");
     s.until("the switches", |s| !s.all("#names").is_empty() && !s.all("#help-next").is_empty());
     let under: Vec<_> = s
         .all(".settings-line:has([role=switch]) .settings-about")
@@ -3915,15 +3915,15 @@ fn what_agents_may_do_is_one_sentence_in_the_inbox_and_the_agent_is_told() {
 
 /// Find knew it as "permission" and led to the memory of the Inbox.
 #[test]
-fn what_agents_may_do_stands_in_the_settings_and_find_leads_there() {
+fn what_agents_may_do_stands_on_their_page_and_find_leads_there() {
     let mut s = Screen::new();
     let at = nova_desk::connected::here(&s.window.nova.desk).unwrap();
     s.until("what they may", |s| s.window.nova.desk.rights_at(at).is_some());
     super::to_setting(&mut s.window.nova, "agents-may");
     s.run(400.0);
-    let it = s.one(".settings-page #agents-may-bypass");
+    let it = s.one(".roster #agents-may-bypass");
     assert_eq!(s.window.ui.focused(), Some(it));
-    // It was one line among those of the agents. Now it is the first thing in the settings, with all three to be seen.
+    // All three are to be seen, and it stands before what else is set for all of them.
     assert!(s.rect(it)[1] < s.rect(s.one("#begins-with"))[1]);
     s.shot("settings-agents");
     let on = |s: &Screen| {
@@ -5460,7 +5460,7 @@ fn each_skill_has_the_sign_of_skills_and_the_box_takes_its_place() {
 fn no_group_of_the_settings_has_a_sign_at_its_head() {
     let mut s = Screen::new();
     let mut seen = 0;
-    for name in ["appearance", "agents"] {
+    for name in ["appearance", "sessions", "computers"] {
         s.sheet(name);
         for head in s.all(".set .centre-head") {
             let says = s.window.ui.text_content(head);
@@ -6154,7 +6154,7 @@ fn pictures_of_no_telemetry() {
 #[test]
 fn what_the_box_learned_is_forgotten_with_one_press() {
     let mut s = Screen::new();
-    s.sheet("agents");
+    s.sheet("sessions");
     s.until("the switches", |s| !s.all("#help-learns").is_empty());
     assert!(s.all("#forget-habits").is_empty(), "nothing was learned yet");
     s.key(Key::Escape, Modifiers::default());
@@ -6162,7 +6162,7 @@ fn what_the_box_learned_is_forgotten_with_one_press() {
     s.types("say It works.");
     s.key(Key::Enter, Modifiers::default());
     s.until("an answer", |s| s.says(".row-answer").contains("It works"));
-    s.sheet("agents");
+    s.sheet("sessions");
     s.until("what it learned", |s| !s.all("#forget-habits").is_empty());
     let line = s.one("#forget-habits");
     for ground in ["gray", "black"] {
@@ -6370,8 +6370,8 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
 #[test]
 fn the_wheel_over_the_head_of_the_settings_moves_the_page() {
     let mut s = Screen::new();
-    s.window.ui.set_viewport(480.0, 700.0, 1.0);
-    s.sheet("agents");
+    s.window.ui.set_viewport(480.0, 560.0, 1.0);
+    s.sheet("sessions");
     s.run(600.0);
     let at = |s: &Screen| s.window.ui.node(s.one(".set .centre-scroll")).scroll.y;
     let turns = |s: &mut Screen, dy: f32, precise: bool| {
