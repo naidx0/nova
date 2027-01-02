@@ -3,6 +3,7 @@
 
 use crate::sees::World;
 use nova_desk::*;
+use nova_model::tools::{Did, What};
 use nova_model::{Body, Call, CallState, Changes, Ended, Item, RunId, ThingId, Tool, Why};
 
 struct Works(World, ThingId, Option<RunId>);
@@ -288,6 +289,67 @@ fn a_new_step_never_stands_over_older_ones() {
             "{sees:?}"
         );
         assert!(sees[2].contains("Run tests"), "{sees:?}");
+    }
+}
+
+/// What an agent shows is the card while it goes on. No line says that step once more, and the line that counts what was done before the
+/// last three does not count it. What was shown before that is done like all else.
+#[test]
+fn what_it_shows_is_the_card_in_the_place_of_its_step_and_no_line_counts_it() {
+    let shows = |name: &str| {
+        let did = Did {
+            what: What::Opened,
+            thing: None,
+            name: name.into(),
+            no: None,
+            picture: None,
+            sign_in: None,
+            set: None,
+            drew: None,
+            said: None,
+            sorted: None,
+            leads: None,
+            shown: true,
+            url: Some(format!("file:///shop/{name}")),
+        };
+        Body::Did(did)
+    };
+    for words in [None, Some("I build the shop:")] {
+        let mut w = Works::new();
+        if let Some(it) = words {
+            w.says(it);
+        }
+        // The lines of the steps and the card, from top to bottom.
+        let rows = |w: &Works| -> Vec<String> {
+            let desk = &w.0.app.desk;
+            let all = (0..desk.rows(w.1)).filter_map(|at| desk.row(w.1, at));
+            let line = |it: Row| match it.is {
+                Is::Made(it) => Some(format!("card of {}", it.shown.as_deref()?.rsplit('/').next()?)),
+                Is::Quiet { says, .. } => Some(says.to_owned()),
+                Is::Live { it, .. } => Some(it.words().to_owned()),
+                Is::Work(it) => Some(format!("{} {}", it.verb, it.thing)),
+                _ => None,
+            };
+            all.filter_map(line).collect()
+        };
+        for n in 0..2 {
+            w.does(read(&format!("{n}.ts")));
+        }
+        w.add(shows("draft.html"));
+        assert_eq!(rows(&w), ["Read 0.ts", "Read 1.ts", "card of draft.html"]);
+        for n in 2..7 {
+            w.does(read(&format!("{n}.ts")));
+        }
+        w.passes(2_000);
+        let under = ["card of draft.html", "Read 4.ts", "Read 5.ts", "Read 6.ts"];
+        assert_eq!(rows(&w), [&["Read 4 files"][..], &under].concat());
+        w.add(shows("shop.html"));
+        w.passes(2_000);
+        let all = rows(&w);
+        assert_eq!(all.iter().filter(|it| it.starts_with("card")).collect::<Vec<_>>(), ["card of shop.html"]);
+        assert_eq!(all[1..], ["Read 4.ts", "Read 5.ts", "Read 6.ts", "card of shop.html"], "{all:?}");
+        w.add(Body::Ended(Ended { shown: Some("file:///shop/shop.html".into()), ..Ended::default() }));
+        assert_eq!(rows(&w).iter().filter(|it| it.starts_with("card")).count(), 1);
     }
 }
 
