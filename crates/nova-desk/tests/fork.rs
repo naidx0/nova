@@ -140,6 +140,24 @@ fn under_the_box_of_a_fork_stands_in_what_it_works() {
     assert_eq!(it.app.desk.thing(new).unwrap().name, "Build it");
 }
 
+/// What the first one works in is not the project, or something lies in the copy alone: then there is nothing to choose.
+#[test]
+fn where_the_same_folder_is_no_choice_there_is_nothing_to_press() {
+    let mut it = Shop::new();
+    let new = it.app.desk.fork(it.first).unwrap();
+    it.settle();
+    let copy = || Some(Box::new(nova_model::Copied { is: nova_model::Copying::There, ..Default::default() }));
+    it.hosts[0].change(new, |row| row.copy = copy());
+    it.settle();
+    assert!(it.app.desk.picks_folder(new));
+    it.hosts[0].change(new, |row| row.copy.as_mut().unwrap().changed = 1);
+    it.settle();
+    assert!(!it.app.desk.picks_folder(new));
+    it.hosts[0].change(new, |row| (row.copy, row.forked.as_mut().unwrap().apart) = (copy(), true));
+    it.settle();
+    assert!(!it.app.desk.picks_folder(new) && it.app.desk.in_copy(new) == Some(true));
+}
+
 /// The line can be in the talk before anybody knows of the row whose it is, and it is drawn by both.
 #[test]
 fn the_line_is_drawn_anew_when_its_row_changes() {

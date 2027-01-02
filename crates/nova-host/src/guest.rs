@@ -511,6 +511,7 @@ mod tests {
                 n: 3,
                 fresh: true,
                 left: "The early secret".into(),
+                apart: true,
             })),
             task: 7,
             follows: Some("The early secret".into()),

@@ -1008,3 +1008,65 @@ async fn who_chooses_the_same_folder_while_the_copy_is_made_gets_it() {
     assert!(shop.w.thing(new).copy.is_none() && !at.exists());
     assert!(shop.line(new).contains("in the same folder"), "{}", shop.line(new));
 }
+
+/// The project is not where the first one works when that has a copy. And what lies in this one alone is not thrown away.
+#[tokio::test]
+async fn the_same_folder_is_a_choice_only_where_the_first_one_works_in_it_and_nothing_gets_lost() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, &helper("One", "edit pay.ts charge(cart.total) => stripe(cart)")).await;
+    let one = shop.named("One").await;
+    shop.w.ended(one, 1).await;
+    shop.w.ended(shop.home, 2).await;
+    let new = shop.forks(one, true).await;
+    assert!(shop.w.thing(new).forked.as_ref().unwrap().apart);
+    assert_eq!(shop.w.no(Act::InCopy { thing: new, on: false }).await, NoCode::Invalid);
+    let too = shop.forks(new, true).await;
+    assert!(shop.w.thing(too).forked.as_ref().unwrap().apart, "of one that has said nothing itself");
+    let other = shop.forks(shop.home, true).await;
+    assert!(!shop.w.thing(other).forked.as_ref().unwrap().apart);
+    fs::write(shop.copy(other).join("mine.md"), "by hand\n").unwrap();
+    assert_eq!(shop.w.no(Act::InCopy { thing: other, on: false }).await, NoCode::Late);
+    shop.w.wait(300).await;
+    assert_eq!(fs::read_to_string(shop.copy(other).join("mine.md")).unwrap(), "by hand\n");
+    fs::remove_file(shop.copy(other).join("mine.md")).unwrap();
+    shop.w.ok(Act::InCopy { thing: other, on: false }).await;
+}
+
+/// Else what it changed of the one would be applied to the other.
+#[tokio::test]
+async fn a_session_goes_into_another_project_only_with_an_empty_copy_and_gets_a_new_one_there() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    let new = shop.forks(shop.home, true).await;
+    let (till, at) = (WorkspaceId::new(), shop.room.path().join("till"));
+    fs::create_dir(&at).unwrap();
+    let own = ["-c", "user.name=Kim", "-c", "user.email=kim@example.com"];
+    fs::write(at.join("till.ts"), "open()\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-qm", "First"]] {
+        assert!(Command::new("git").args(own).args(args).current_dir(&at).status().unwrap().success());
+    }
+    let folder = Some(at.display().to_string());
+    shop.w.ok(Act::MakeWorkspace { id: till, name: "Till".into(), folder }).await;
+    shop.w.say(new, "edit pay.ts charge(cart.total) => stripe(cart)").await;
+    shop.w.ended(new, 2).await;
+    shop.w.until("what it changed", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.changed == 1)).await;
+    let no = shop.w.act(Act::Move { id: new, workspace: till }).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == "Apply or discard its changes first."), "{no:?}");
+    shop.w.ok(Act::Copy { thing: new, take: true }).await;
+    shop.w.until("it is applied", |w| w.thing(new).copy.as_ref().is_some_and(|it| !it.there())).await;
+    shop.w.ok(Act::Move { id: new, workspace: till }).await;
+    assert!(shop.w.thing(new).copy.as_ref().unwrap().taken.is_none(), "nothing there can be undone here");
+    shop.w.say(new, "edit till.ts open() => shut()").await;
+    shop.w.ended(new, 3).await;
+    assert_eq!(fs::read_to_string(shop.copy(new).join("till.ts")).unwrap(), "shut()\n");
+    shop.w.until("what it changed", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.changed == 1)).await;
+    shop.w.ok(Act::Copy { thing: new, take: true }).await;
+    shop.w.until("it is applied", |w| w.thing(new).copy.as_ref().is_some_and(|it| !it.there())).await;
+    assert_eq!(fs::read_to_string(at.join("till.ts")).unwrap(), "shut()\n");
+    // One that changed nothing takes nothing of the other project along.
+    let idle = shop.forks(shop.home, true).await;
+    shop.w.ok(Act::Move { id: idle, workspace: till }).await;
+    let its = shop.copy(idle);
+    shop.w.until("its copy is of that one", |_| its.join("till.ts").exists() && !its.join("pay.ts").exists()).await;
+}

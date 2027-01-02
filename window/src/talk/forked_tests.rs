@@ -97,7 +97,8 @@ fn a_fork_by_its_word_works_in_the_same_folder_when_i_choose_that() {
     assert_eq!(s.says(&folder), "Shop, separate copy");
     s.press(&folder);
     s.run(400.0);
-    for says in ["Separate copy", "Same folder", "Another project"] {
+    assert!(in_menu(&s, "Another project").is_none(), "its copy is one of this project");
+    for says in ["Separate copy", "Same folder"] {
         assert!(in_menu(&s, says).is_some(), "{says}");
     }
     s.press_with(in_menu(&s, "Same folder").unwrap(), PointerButton::Primary);

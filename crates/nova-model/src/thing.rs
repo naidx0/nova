@@ -323,6 +323,9 @@ pub struct Forked {
     /// What did not come along, in one sentence. Empty: all of it did.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub left: String,
+    /// The first one did not work in the folder of the project, so the same folder is no choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
 }
 
 /// Where a session goes on, and as which one.
@@ -568,7 +571,7 @@ impl Thing {
         let name = clip(&format!("Fork of {}", self.name), 160);
         Self {
             group: self.group.clone(),
-            forked: Some(Box::new(Forked { from: self.id, n, fresh: true, left: String::new() })),
+            forked: Some(Box::new(Forked { from: self.id, n, fresh: true, left: String::new(), apart: false })),
             ..Self::new(id, self.workspace, self.kind.clone(), name, at)
         }
     }
