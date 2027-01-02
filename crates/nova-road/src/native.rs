@@ -40,6 +40,10 @@ const ASKS: Duration = Duration::from_secs(60);
 const HEARD: Duration = Duration::from_millis(500);
 /// For the relay to bring a call that came on a direct way.
 const BRINGS: Duration = Duration::from_secs(2);
+/// The kit sends the first packet of a call again after one second, and after two more.
+const AGAIN: Duration = Duration::from_millis(900);
+/// After so long a silence it is another call. One of those packets can get lost.
+const ANOTHER: Duration = Duration::from_millis(3500);
 /// How long until a relay that is gone is asked again: each second for two minutes, then less and less.
 fn again(gone: Duration) -> Duration {
     Duration::from_secs(match gone.as_secs() {
@@ -500,8 +504,9 @@ impl Device {
                     }
                     incoming=device.endpoint.accept(), if next.len()<16=>{
                         let Some(incoming)=incoming else{break};
+                        let way=TransportAddr::from(incoming.remote_addr());
                         // At once, also when there is no place: what the relay brings of this call until then would go with it.
-                        if dial::seems(&device.endpoint)&&device.failed.leaves_to_relay(&incoming.remote_addr().into()){
+                        if device.failed.leaves(&way,dial::seems(&device.endpoint),||device.access.goes_on(&way)){
                             incoming.ignore();
                         } else {
                             next.push_back(incoming);
@@ -565,7 +570,7 @@ impl Device {
         self.failed.works(&way);
         // It was only far away.
         self.failed.missed().retain(|at| Some(*at) != missed);
-        self.failed.came(Some(peer.remote_id()));
+        self.failed.came(peer.remote_id());
         self.learns(&peer);
         Some(peer)
     }
@@ -925,16 +930,18 @@ fn lost(then: &PathStats, now: &PathStats) -> u64 {
     if missing >= arrived { words } else { 0 }
 }
 
-/// A direct way on which calls are left to the relay for now. A call can still reach us first there, and answered there it would
-/// hang.
+/// A direct way on which calls are left to the relay for now, or to another way. A call can still reach us first there, and answered
+/// there it would hang.
 struct Bad {
     way: TransportAddr,
     /// Whose it is. Who did not finish its greeting did not say.
     who: Option<EndpointId>,
     /// When it counts again by itself, and how long that is this time. Where an answer got lost it has to work first.
     ends: Option<(Instant, Duration)>,
-    /// Since when a call there is left to the relay.
-    since: Option<Instant>,
+    /// Nobody missed anything there. Somebody did elsewhere, and may come here next.
+    guess: bool,
+    /// The first and the last packet of a call there that is left to others.
+    since: Option<(Instant, Instant)>,
 }
 
 #[derive(Default)]
@@ -959,19 +966,19 @@ impl Failed {
     /// An answer got lost there.
     fn mark(&self, way: &TransportAddr, who: EndpointId) {
         self.missed().push(Instant::now());
-        self.adds(Bad { way: way.clone(), who: Some(who), ends: None, since: None });
+        self.adds(Bad { way: way.clone(), who: Some(who), ends: None, guess: false, since: None });
     }
 
     /// A greeting there was not done in time. Whoever called can have left in that moment. So the way counts again by itself.
     fn doubts(&self, way: &TransportAddr) -> Instant {
         let now = Instant::now();
         self.missed().push(now);
-        self.for_a_while(way);
+        self.for_a_while(way, false);
         now
     }
 
     /// Each time a little later.
-    fn for_a_while(&self, way: &TransportAddr) {
+    fn for_a_while(&self, way: &TransportAddr, guess: bool) {
         const LONGEST: Duration = Duration::from_secs(300);
         let before = self.ways().iter().find(|it| it.way == *way).map(|it| it.ends);
         let lasts = match before {
@@ -979,7 +986,8 @@ impl Failed {
             Some(Some((end, lasted))) if end.elapsed() < LONGEST => (2 * lasted).min(LONGEST),
             _ => Duration::from_secs(20),
         };
-        self.adds(Bad { way: way.clone(), who: None, ends: Some((Instant::now() + lasts, lasts)), since: None });
+        let ends = Some((Instant::now() + lasts, lasts));
+        self.adds(Bad { way: way.clone(), who: None, ends, guess, since: None });
     }
 
     fn adds(&self, bad: Bad) {
@@ -1002,33 +1010,25 @@ impl Failed {
 
     /// That one is here now, by whichever way. What is left of that call on its other ways comes to nobody, and its next call there
     /// is another one.
-    fn came(&self, who: Option<EndpointId>) {
-        let may_be = |it: &&mut Bad| it.who.is_none() || who.is_none() || it.who == who;
-        self.ways().iter_mut().filter(may_be).for_each(|it| it.since = None);
+    fn came(&self, who: EndpointId) {
+        self.ways().iter_mut().filter(|it| it.who == Some(who)).for_each(|it| it.since = None);
     }
 
-    /// The same call comes over the relay as well, a moment later. Who still calls here after two seconds in which the relay did
-    /// not bring them has only this way, and one of their calls is let in.
-    fn leaves_to_relay(&self, way: &TransportAddr) -> bool {
+    /// The same call comes over the relay as well, or on another way, a moment later. Who still calls here after that has only this
+    /// way, and one of their calls is let in. `stands` is whether a line goes there already.
+    fn leaves(&self, way: &TransportAddr, relay: bool, stands: impl FnOnce() -> bool) -> bool {
         let is_bad = |it: &Bad| it.way == *way && it.ends.is_none_or(|(end, _)| Instant::now() < end);
         // Who just missed our answer calls again, and that call can come first on another of their addresses.
-        let missed = !way.is_relay() && !self.missed().is_empty();
-        if missed && !self.ways().iter().any(is_bad) {
-            self.for_a_while(way);
+        let missed = relay && !way.is_relay() && !self.missed().is_empty();
+        if missed && !self.ways().iter().any(is_bad) && !stands() {
+            self.for_a_while(way, true);
         }
-        let who = {
-            let mut ways = self.ways();
-            let Some(bad) = ways.iter_mut().find(|it| is_bad(it)) else { return false };
-            // So much later it is another call.
-            let began = bad.since.filter(|at| at.elapsed() <= 10 * BRINGS).unwrap_or_else(Instant::now);
-            bad.since = Some(began);
-            if began.elapsed() < BRINGS {
-                return true;
-            }
-            bad.who
-        };
-        self.came(who);
-        false
+        let (mut ways, now) = (self.ways(), Instant::now());
+        let Some(bad) = ways.iter_mut().find(|it| is_bad(it)) else { return false };
+        let first = bad.since.filter(|(_, last)| now - *last < ANOTHER).map_or(now, |(first, _)| first);
+        let leaves = now - first < if relay && !bad.guess { BRINGS } else { AGAIN };
+        bad.since = leaves.then_some((first, now));
+        leaves
     }
 }
 
