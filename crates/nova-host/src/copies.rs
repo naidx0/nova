@@ -3,7 +3,7 @@
 //! dies: the next look goes on from there.
 
 use crate::{
-    Host, acts, decisions, foreign, health, plans,
+    Host, acts, decisions, foreign, fork, health, plans,
     tools::{folder_of, refuse},
     turn::Order,
 };
@@ -28,14 +28,17 @@ pub const CLASH: &str = "Others changed the same lines, so nothing of yours is i
 pub fn is_due(thing: &Thing, copy: &Copied) -> bool {
     match copy.is {
         Copying::ToCome => false,
-        Copying::There => !thing.busy() && copy.counted != rests(thing),
+        // Until its first message nothing can have changed there, and it has to lie there for that.
+        Copying::There => !thing.busy() && copy.counted != rests(thing) && !fork::is_fresh(thing),
         Copying::Goes(_) | Copying::Returns | Copying::Taken | Copying::Thrown => true,
     }
 }
 
-/// Since when it rests. As long as something it started still runs that is another time, so all is counted again after it.
+/// Since when it rests. As long as something it started still runs that is another time, so all is counted again after it. So is
+/// that of a fork that was put away.
 fn rests(thing: &Thing) -> Ms {
-    if thing.background.is_some() || thing.waits() { -thing.touched } else { thing.touched }
+    let since = thing.touched + Ms::from(thing.forked.is_some() && thing.settled);
+    if thing.background.is_some() || thing.waits() { -since } else { since }
 }
 
 pub fn stirs(news: &News) -> bool {
@@ -116,13 +119,18 @@ impl Host {
         // What it changed before may still be on its way into the project.
         self.sees_to(thing)?;
         let Some(it) = self.write(Keep::Soon, |w| w.thing(thing))? else { return refuse(NoCode::Missing, GONE) };
-        let Some(copy) = it.copy.filter(|copy| !copy.there()) else { return Ok(()) };
+        let Some(copy) = it.copy.clone().filter(|copy| !copy.there()) else { return Ok(()) };
         // Many may have been ordered while there was room, and what is built in each takes as much as in the project.
         if health::free(&self.folder).is_ok_and(|free| free < self.limits.room) {
             return refuse(NoCode::Failed, TIGHT);
         }
-        let project = self.write(Keep::Soon, |w| folder_of(self, w, it.workspace))?;
-        self.changes.shelf.copy(&project, &self.copy_at(&thing.to_string()))?;
+        let at = self.copy_at(&thing.to_string());
+        let (project, first) =
+            self.write(Keep::Soon, |w| Ok((folder_of(self, w, it.workspace)?, fork::begins_in(w, &it)?)))?;
+        match first {
+            Some(first) => self.changes.shelf.copy_too(&self.copy_at(&first.to_string()), &at)?,
+            None => self.changes.shelf.copy(&project, &at)?,
+        }
         let has = |folder: &Path| folder.join(".env").exists();
         let copy = Copied {
             no_env: has(&project) && !has(Path::new(&copy.folder)),
@@ -194,7 +202,9 @@ impl Host {
                 }
                 copy.taken = copy.taken.filter(|_| count == 0);
                 copy.left = left;
-                Ok(clash.is_empty() && count == 0 && copy.left.is_empty() && it.background.is_none())
+                // A fork keeps what it began with, also when it changed nothing of it yet.
+                let goes = took || it.forked.is_none() || it.settled;
+                Ok(goes && clash.is_empty() && count == 0 && copy.left.is_empty() && it.background.is_none())
             })
         };
         (copy.counted, copy.size) = (if returns { 0 } else { rests(&it) }, size(&at));

@@ -427,6 +427,17 @@ pub(crate) fn project_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBu
     }
 }
 
+/// Whether it works in a checkout that was there before.
+pub fn in_worktree(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.kept::<String>(WORKTREE, thing.0)?.is_some())
+}
+
+/// The other one works in the same.
+pub fn worktree_too(w: &mut Write, from: ThingId, to: ThingId) -> Result<()> {
+    let folder = w.kept::<String>(WORKTREE, from.0)?;
+    w.keep(WORKTREE, to.0, folder.as_ref())
+}
+
 /// Git records a linked checkout in both directions. A copied .git file is not a registration.
 fn repository(top: &Path) -> Option<PathBuf> {
     let git = files::within(top, ".git")?;

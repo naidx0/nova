@@ -6,8 +6,8 @@ use crate::{
     turn, uses, words,
 };
 use nova_model::{
-    Act, AskState, Body, CallState, Forked, Item, ItemId, Kind, NoCode, Rev, RunId, Said, Sent, Thing, ThingId, Who,
-    tools::NAMED,
+    Act, AskState, Body, CallState, Copying, Forked, Item, ItemId, Kind, NoCode, Rev, RunId, Said, Sent, Thing,
+    ThingId, Who, tools::NAMED,
 };
 use nova_store::{Coming, Keep, Result, Write};
 use serde::{Deserialize, Serialize};
@@ -157,7 +157,14 @@ fn copied(mut it: Item, own: &HashSet<uuid::Uuid>, which: (ThingId, ThingId)) ->
 
 impl Host {
     /// How the program of this agent can go on with what it knew there when that turn ended.
-    fn talk_of(self: &Arc<Self>, w: &Write, from: ThingId, agent: &str, run: Option<&RunId>, works: bool) -> Result<Option<Talk>> {
+    fn talk_of(
+        self: &Arc<Self>,
+        w: &Write,
+        from: ThingId,
+        agent: &str,
+        run: Option<&RunId>,
+        works: bool,
+    ) -> Result<Option<Talk>> {
         let (Some(talk), n) = w.talk(from, agent)? else { return Ok(None) };
         if !self.agent_of(agent).is_some_and(|it| it.forks()) {
             return Ok(None);
@@ -276,12 +283,22 @@ pub fn begins(w: &mut Write, host: &Host, it: Laid) -> Result<()> {
         return refuse(NoCode::Clash, "This is already there.");
     }
     let name = words::clip(&format!("Fork of {}", row.name), 160);
+    let beside = tools::in_worktree(w, from)?;
+    let copy = if beside || host.no_copy(w, row.workspace)?.is_some() {
+        None
+    } else {
+        Some(host.copied(w, id, row.workspace)?)
+    };
     w.put_thing(Thing {
+        copy,
         group: row.group.clone(),
         forked: Some(Box::new(Forked { from, n: last + 1, fresh: true, left: String::new() })),
         ..Thing::new(id, row.workspace, row.kind.clone(), name, w.now)
     })?;
     w.take_old(at, id)?;
+    if beside {
+        tools::worktree_too(w, from, id)?;
+    }
     uses::used_now(w, id)?;
     // No more than there, and what was chosen for it stays chosen.
     let may = health::rights_of(w, from)?;
@@ -317,6 +334,38 @@ pub fn stands(w: &mut Write, thing: ThingId, agent: &str, run: RunId, at: String
     w.keep(PLACES, thing.0, Some(&all))
 }
 
+/// The person chooses where it works, as long as nothing was said in it.
+pub fn works(w: &mut Write, host: &Host, thing: ThingId, on: bool) -> Result<()> {
+    let Some(mut it) = w.thing(thing)? else { return refuse(NoCode::Missing, GONE) };
+    if it.forked.is_none() {
+        return refuse(NoCode::Invalid, "Only a fork can choose that.");
+    }
+    if !is_fresh(&it) {
+        return refuse(NoCode::Late, "It has begun already.");
+    }
+    if on == it.copy.is_some() {
+        return Ok(());
+    }
+    if on && tools::in_worktree(w, thing)? {
+        return refuse(NoCode::Invalid, "It works in a checkout of its own already.");
+    }
+    if on && let Some(why) = host.no_copy(w, it.workspace)? {
+        return refuse(NoCode::Invalid, why);
+    }
+    it.copy = if on { Some(host.copied(w, thing, it.workspace)?) } else { None };
+    w.put_thing(it)?;
+    says(w, host, thing)
+}
+
+/// The one in whose copy a fork begins, when its own is made for the first time.
+pub fn begins_in(w: &Write, it: &Thing) -> Result<Option<ThingId>> {
+    if it.copy.as_ref().is_none_or(|copy| copy.is != Copying::ToCome) {
+        return Ok(None);
+    }
+    let Some(from) = w.kept::<Began>(BEGAN, it.id.0)?.map(|it| it.from) else { return Ok(None) };
+    Ok(w.thing(from)?.filter(|it| it.copy.as_ref().is_some_and(|copy| copy.there())).map(|it| it.id))
+}
+
 /// Whether the person chooses with this who answers in a fork that has not begun.
 pub fn chooses(w: &Write, act: &Act) -> Result<Option<ThingId>> {
     let (Act::Pick { id, .. } | Act::Say { thing: id, .. }) = act else { return Ok(None) };
@@ -329,23 +378,27 @@ pub fn says(w: &mut Write, host: &Host, thing: ThingId) -> Result<()> {
     let (Some(mut line), Some(mut forked)) = (w.item(it.line)?, row.forked.take()) else { return Ok(()) };
     let Kind::Thread { pick: Some(pick) } = &row.kind else { return Ok(()) };
     let told = w.talk(thing, &pick.agent)?.0.is_none().then(|| host.label_of(&pick.agent));
-    let text = Body::Note(words_of(&it, told.as_deref()));
+    let project = w.workspace(row.workspace)?.is_some_and(|it| it.folder.is_some());
+    let same = project && row.copy.is_none();
+    let text = Body::Note(words_of(&it, told.as_deref(), same));
     if line.body != text {
         line.body = text;
         w.put_item(line)?;
     }
-    let left = if told.is_some() { LEFT } else { "" };
+    let why = if same && !tools::in_worktree(w, thing)? { host.no_copy(w, row.workspace)? } else { None };
+    let left = [told.map(|_| LEFT), why].into_iter().flatten().collect::<Vec<_>>().join(" ");
     if forked.left != left {
-        forked.left = left.into();
+        forked.left = left;
         row.forked = Some(forked);
         w.put_thing(row)?;
     }
     Ok(())
 }
 
-fn words_of(it: &Began, told: Option<&str>) -> String {
+fn words_of(it: &Began, told: Option<&str>, same: bool) -> String {
     let until = if it.works { ", up to its last finished answer" } else { "" };
-    let first = format!("Forked from {}{until}", it.name);
+    let folder = if same { ", in the same folder" } else { "" };
+    let first = format!("Forked from {}{until}{folder}", it.name);
     match told {
         Some(agent) => format!("{first}. {agent} gets a summary."),
         None => first,

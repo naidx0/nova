@@ -1844,6 +1844,9 @@ impl Host {
                     return fork::begins(w, self, forked?).map(|()| vec![]);
                 }
                 tools::relay::refuses(w, &it.act)?;
+                if let Act::InCopy { thing, on } = it.act {
+                    return fork::works(w, self, thing, on).map(|()| vec![]);
+                }
                 let fresh = fork::chooses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
                 if let Some(fork) = fresh {
@@ -1883,6 +1886,13 @@ impl Host {
                         Act::KeepJob { job, .. } => self.keeps_job(job),
                         Act::Settle { .. } | Act::With { .. } | Act::Batch { .. } => self.look_at_jobs(),
                         Act::Tidy { .. } => self.unused.chosen.notify_one(),
+                        // Now, and not with its first message: the project goes on meanwhile. Whatever fails here is tried
+                        // again with that, and said then.
+                        Act::Fork { id: thing, .. } | Act::InCopy { thing, on: true } => {
+                            let host = self.clone();
+                            spawn_blocking(move || host.makes_copy(thing));
+                        }
+                        Act::InCopy { on: false, .. } => self.sees_to_copies(&core),
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act
