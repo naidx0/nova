@@ -1240,8 +1240,25 @@ fn the_line_over_the_box_says_no_step_that_stands_in_the_talk() {
     assert_eq!(now(&w), "Working", "it is open there");
     w.0.app.desk.unfold(thing, RowId { item: three.id, part: Part::Live });
     assert_eq!(now(&w), "Run tests");
-    w.0.app.desk.hand_at(thing, Hand::Away);
     w.ends(&three, CallState::Done);
+    // Never the name of another session, which would stand there for one picture (#753, number 204). Its line in the talk has it.
+    w.add(Body::Did(tools::Did {
+        what: tools::What::Told,
+        thing: None,
+        name: "Lead Orchestrator".into(),
+        no: None,
+        picture: None,
+        sign_in: None,
+        set: None,
+        drew: None,
+        said: None,
+        sorted: None,
+        leads: None,
+        shown: false,
+    }));
+    assert_eq!(now(&w), "Sending a message");
+    w.0.app.desk.hand_at(thing, Hand::Away);
+    assert_eq!(now(&w), "Working");
     w.add(Body::Thought { text: "Hm.".into(), took: None });
     assert_eq!(now(&w), words::THINKING);
 }

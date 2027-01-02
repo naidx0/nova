@@ -249,6 +249,22 @@ fn the_line_that_counts_comes_with_the_fourth_step() {
     assert_eq!(w.sees(), ["Ran 2 commands", "Search the project", "Use Git", "Install packages"]);
 }
 
+/// A clock that somebody sets back holds no step in its place: the new one stands there at once, and not in an hour.
+#[test]
+fn a_step_takes_its_place_also_when_the_clock_was_set_back() {
+    let mut w = Works::new();
+    for n in 0..4 {
+        w.does(ran(&format!("make {n}")));
+    }
+    for now in [&mut w.0.app.now, &mut w.0.all[0].now] {
+        *now -= 3_600_000;
+    }
+    let now = w.0.app.now;
+    w.0.app.desk.time(now);
+    w.does(ran("make 4"));
+    assert_eq!(w.sees(), ["Ran 2 commands", "make 2", "make 3", "make 4"]);
+}
+
 /// "What failed and nobody put right is folded too, with its red sign and "1 failed" in the line" (99, #743). Until then it stood for
 /// itself, open, for as long as nobody put it right.
 #[test]
