@@ -526,7 +526,7 @@ async fn a_helper_says_its_newest_step_and_never_that_it_waits() {
     helper(&p, "h", Event::Began(Some("Look at it.".into()))).await;
     let it = helper_of(&mut w, thing).await;
     let row = w.thing(it).clone();
-    assert_eq!((&*row.line, &*row.role, row.steps), ("At work", "Explore", 0));
+    assert_eq!((&*row.line, &*row.role, row.steps), ("Working", "Explore", 0));
     let (read, run) = (runs(Tool::Read, "/work/shop/src/pay.rs"), runs(Tool::Run, "cd /work/shop && npm test"));
     let own = |part: &str, call: Call| Event::Call { part: part.into(), call };
     for (event, line, work, steps) in [
@@ -608,7 +608,7 @@ async fn a_session_hears_that_the_clock_ended_its_command() {
     p.tell(Event::Left(0, vec![])).await;
     let Tell::Say { key, text, .. } = p.hear().await else { panic!("nobody told it") };
     assert!(
-        text.contains("\nYour command was stopped after 10 hours by Grok Build's time limit. It did not fail.\n"),
+        text.contains("\nYour command was stopped after 10 hours by Grok Build's time limit. It didn't fail.\n"),
         "{text}"
     );
     p.tell(Event::Began(Some(key.clone()))).await;
@@ -1136,7 +1136,7 @@ async fn failed_lists_warn_once_and_keep_the_wait_for_unknown_and_real_exit() {
     p.end(key, Why::Done).await;
     w.ended(thing, 1).await;
 
-    let notice = "Nova cannot see whether your command still runs.";
+    let notice = "Nova can't tell if your command is still running.";
     let unseen = Call { result: notice.into(), ..job.clone() };
     let unknown = Call { state: CallState::Done, exit_unknown: true, ..job.clone() };
     let over = Call { state: CallState::Failed, report_exit: Some(3), ..job };
@@ -1214,7 +1214,7 @@ async fn failed_lists_warn_again_after_recovery() {
     p.tell(Event::Left(1, vec!["check".into()])).await;
     p.end(key, Why::Done).await;
     w.ended(thing, 1).await;
-    let notice = "Nova cannot see whether your command still runs.";
+    let notice = "Nova can't tell if your command is still running.";
     let unseen = Call { result: notice.into(), ..job.clone() };
     for n in 2..=3 {
         call(&p, "job", &unseen).await;
@@ -1245,7 +1245,7 @@ async fn a_list_that_fails_again_and_again_wakes_nobody_without_end() {
     p.tell(Event::Left(1, vec!["check".into()])).await;
     p.end(key, Why::Done).await;
     w.ended(thing, 1).await;
-    let unseen = Call { result: "Nova cannot see whether your command still runs.".into(), ..job.clone() };
+    let unseen = Call { result: "Nova can't tell if your command is still running.".into(), ..job.clone() };
     for n in 2..=3 {
         call(&p, "job", &unseen).await;
         let Tell::Say { key, .. } = p.hear().await else { panic!("no notice") };

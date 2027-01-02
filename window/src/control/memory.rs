@@ -75,12 +75,12 @@ fn top(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
         });
     };
     // There is no room for all of it, and the button beside it needs its own.
-    let name = if doc.viewport.w < NARROW { "Find" } else { "Find, or say what to remember" };
+    let name = if doc.viewport.w < NARROW { "Search" } else { "Search, or add something to remember" };
     ui!(retain doc, at =>
         <div class="knows-finds"><div class="centre-new">{|doc: &mut Document, at|
             Entry { id: writing::NEW, name, begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
         }</div>
-        {|doc: &mut Document, at| several(doc, at, "Seen as", "several", panels::WAYS.map(|(it, id, says)| (id.into(), says.into(), it)), nova.desk.memory_as(), turns)}</div>
+        {|doc: &mut Document, at| several(doc, at, "View", "several", panels::WAYS.map(|(it, id, says)| (id.into(), says.into(), it)), nova.desk.memory_as(), turns)}</div>
     )
 }
 
@@ -93,9 +93,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let long = writing::counts(&page.find).filter(|_| writing::too_long(&page.find));
     let words = match () {
         () if none && let Some(long) = &long => long,
-        () if none && typed => "Nothing like it. Enter remembers it.",
+        () if none && typed => "No results. Press Enter to remember it.",
         () if none && !gone && nova.desk.came().facts.is_empty() => {
-            "Nothing yet. What you wish or correct in a session comes here by itself."
+            "Nothing yet. When you correct an agent or tell it a preference, Nova saves it here."
         }
         () => "",
     };
@@ -180,7 +180,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
                 <div class="knows-acts">
                     if let Some(many) = &many { <span class="knows-many digits" role="status">{many}</span> }
                     if waits { <button class="act pill" data-does="keep" on:click={{ let text = it.text.clone(); press(move |n| n.act(|d| d.reword(id, &text))) }}>"Keep"</button> }
-                    <button class="act bare" data-does="forget" title="Forget, Delete" aria-label={format!("Forget: {}", it.text)} on:click={press(forget)}>"Forget"</button>
+                    <button class="act bare" data-does="forget" title="Delete, Delete key" aria-label={format!("Delete: {}", it.text)} on:click={press(forget)}>"Delete"</button>
                 </div>
             </div>
             if !quiet { {|doc: &mut Document, at| from(doc, at)} }
@@ -235,7 +235,7 @@ fn field(doc: &mut Document, at: NodeId, id: MemoryId, begins: &str) -> NodeId {
     // One in another place has the same name.
     let fresh = row::stands(doc, at, WORDS).is_none();
     let node = ui!(retain doc, at =>
-        <textarea id={WORDS} class="knows-says knows-field" rows="1" placeholder="Other words. None forget it." aria-label="Other words. None forget it."
+        <textarea id={WORDS} class="knows-says knows-field" rows="1" placeholder="Edit. Leave empty to delete." aria-label="Edit. Leave empty to delete."
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| writing::types(n, id, text))}
             on:keydown={move |doc: &mut Document, ev: &mut Event| if !super::fills(ev) {
                 ends(doc, ev, move |n, text| match text {
@@ -276,7 +276,7 @@ fn more(d: &Desk, it: &Sentence) -> (String, Vec<row::Way>) {
     let (id, on) = (it.id, it.at);
     let mut list = vec![];
     if !it.counts() {
-        list.push(way("change", "Change", move |n| write(n, Field::Sentence(id))));
+        list.push(way("change", "Edit", move |n| write(n, Field::Sentence(id))));
         return (String::new(), list);
     }
     // One for all work stays there when a project has it otherwise. The person can have forgotten it since.
@@ -286,14 +286,14 @@ fn more(d: &Desk, it: &Sentence) -> (String, Vec<row::Way>) {
         .filter(|over| it.folder.is_none() || over.folder.is_some() || d.memory_of(over.id).is_some());
     let says = over.map_or(String::new(), |over| match &it.folder {
         Some(folder) if over.folder.is_none() => format!(
-            "In {} it counts in place of \u{201c}{}\u{201d}, which holds for all other work.",
+            "In {}, this replaces \u{201c}{}\u{201d}, which applies everywhere else.",
             d.project_name(folder),
             over.text
         ),
-        _ => format!("It took the place of \u{201c}{}\u{201d}.", over.text),
+        _ => format!("Replaced \u{201c}{}\u{201d}.", over.text),
     });
     if let Some(over) = over.cloned() {
-        list.push(way("both", "Both are true", move |n| _ = n.act(|d| d.recall(on, over.clone()))));
+        list.push(way("both", "Keep both", move |n| _ = n.act(|d| d.recall(on, over.clone()))));
     }
     (says, list)
 }
@@ -303,10 +303,10 @@ pub fn gone(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
     let id = it.id;
     let quiet = it.of.as_ref().is_some_and(|of| *of != Known::Waits) && it.find.trim().is_empty();
     ui!(retain doc, at =>
-        <div class="knows knows-gone" class:on-panel={quiet} role="group" aria-label={format!("Forgotten: {}", it.title)}>
+        <div class="knows knows-gone" class:on-panel={quiet} role="group" aria-label={format!("Deleted: {}", it.title)}>
             <div class="knows-line"><p class="knows-says">{&it.title}</p>
                 <div class="knows-acts"><button class="act bare need-undo" aria-label={format!("{} {}", words::UNDO, it.title)} on:click={press(move |n| change(n, |page, d| page.undo(d, id)))}>{words::UNDO}<kbd>"Z"</kbd></button></div></div>
-            if !quiet { <p class="knows-from">"Forgotten"</p> }
+            if !quiet { <p class="knows-from">"Deleted"</p> }
         </div>
     )
 }
@@ -315,12 +315,12 @@ pub fn gone(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
 fn kept(d: &Desk, it: &Sentence) -> String {
     let Some(on) = it.computer else { return String::new() };
     if it.folder.is_some() || !it.counts() {
-        return format!("It is kept on {on}.");
+        return format!("Stored on {on}.");
     }
     let lacks = d.unheard(it);
     if lacks.is_empty() {
-        "All your computers know it.".into()
+        "Synced to all your computers.".into()
     } else {
-        format!("Not known yet on {}.", lacks.join(" and on "))
+        format!("Not synced yet to {}.", lacks.join(" and "))
     }
 }

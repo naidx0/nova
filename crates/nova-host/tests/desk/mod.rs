@@ -116,6 +116,13 @@ pub fn program(folder: &Path) -> Command {
     host
 }
 
+/// How many messages and answers are not in the index of the search yet.
+pub fn wait_for_the_index(folder: &Path) -> i64 {
+    let db = rusqlite::Connection::open(folder.join("nova.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.query_row("SELECT count(*) FROM words_wait", [], |r| r.get(0)).unwrap()
+}
+
 /// What the agent was told so far, a line each.
 pub fn told(folder: &Path) -> Vec<String> {
     let log = std::fs::read_to_string(folder.join("pretend.log")).unwrap_or_default();
@@ -475,7 +482,7 @@ impl Window {
         std::mem::take(&mut self.windows).iter().for_each(|it| says(it.id, "This window is empty."));
         std::mem::take(&mut self.heres).iter().for_each(|it| says(it.id, "Done."));
         // As a window lists them.
-        let all = "may: What agents may do = Bypass (Ask before commands, Auto, Bypass)\nframe: Theme = Night (Dusk, Night, Black, Ultra black)";
+        let all = "may: Agent permissions = Bypass (Ask before commands, Auto, Bypass)\nframe: Theme = Night (Dusk, Night, Black, Ultra black)";
         for it in std::mem::take(&mut self.sets) {
             let (Some("frame"), Some(to)) = (it.key.as_deref(), &it.to) else {
                 says(it.id, all);

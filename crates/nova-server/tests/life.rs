@@ -31,7 +31,7 @@ fn begins_again(it: &Try, times: usize) -> Option<Child> {
         let mut serves = it.runs(&it.door(), "serve").spawn().unwrap();
         let end = Instant::now() + Duration::from_secs(20);
         while serves.try_wait().unwrap().is_none() {
-            if it.log().contains("did not last") && it.nova("status").0 == 0 {
+            if it.log().contains("kept crashing") && it.nova("status").0 == 0 {
                 return Some(serves);
             }
             assert!(Instant::now() < end, "it neither ends nor makes room:\n{}", it.log());
@@ -118,7 +118,7 @@ fn a_version_that_was_stopped_while_it_was_tried_is_no_bad_one() {
         comes.wait().unwrap();
         assert!(!it.log().contains("did not open"), "by {how}:\n{}", it.log());
         it.well("start");
-        assert!(it.well("status").contains("Nova 0.2 runs."), "by {how}:\n{}", it.log());
+        assert!(it.well("status").contains("Nova 0.2 is running."), "by {how}:\n{}", it.log());
     }
 }
 
@@ -130,16 +130,16 @@ fn a_version_that_answers_and_then_dies_each_time_makes_room_for_the_one_before(
     assert!(it.runs(&first, "start").output().unwrap().status.success());
     let second = it.version("0.2.0 dies");
     let said = it.runs(&second, "start").output().unwrap();
-    assert!(String::from_utf8_lossy(&said.stdout).contains("Nova 0.2 runs."), "it answers first: {said:?}");
+    assert!(String::from_utf8_lossy(&said.stdout).contains("Nova 0.2 is running."), "it answers first: {said:?}");
     until("its first end", || it.nova("status").0 == 3);
     let serves = begins_again(&it, 6);
     assert!(serves.is_some(), "the one before is not used:\n{}", it.log());
     let said = it.well("status");
-    assert!(said.contains("Nova 0.1 runs.") && said.contains("Nova 0.2 did not last here"), "{said}");
+    assert!(said.contains("Nova 0.1 is running.") && said.contains("Nova 0.2 kept crashing here"), "{said}");
     it.well("stop");
     serves.unwrap().wait().unwrap();
     // The next start of the computer does not try it again.
-    assert!(it.well("start").contains("Nova 0.1 runs."));
+    assert!(it.well("start").contains("Nova 0.1 is running."));
 }
 
 /// The same on a computer without a service manager, as in a container: nobody else starts it again there.
@@ -155,10 +155,10 @@ fn without_a_service_manager_it_comes_back_by_itself_and_so_does_the_one_before(
     until("it is back", || engine().is_some_and(|it| it != was) && it.nova("status").0 == 0);
     let second = it.version("0.2.0 dies");
     let said = it.runs(&second, "start").output().unwrap();
-    assert!(String::from_utf8_lossy(&said.stdout).contains("Nova 0.2 runs."), "it answers first: {said:?}");
-    until("the one before", || it.log().contains("did not last") && it.nova("status").0 == 0);
+    assert!(String::from_utf8_lossy(&said.stdout).contains("Nova 0.2 is running."), "it answers first: {said:?}");
+    until("the one before", || it.log().contains("kept crashing") && it.nova("status").0 == 0);
     let said = it.well("status");
-    assert!(said.contains("Nova 0.1 runs.") && said.contains("Nova 0.2 did not last here"), "{said}");
+    assert!(said.contains("Nova 0.1 is running.") && said.contains("Nova 0.2 kept crashing here"), "{said}");
     // A stop is the last word, and nothing of it stays.
     it.well("stop");
     assert!(serve(&it).is_empty(), "{:?}", serve(&it));
@@ -186,7 +186,7 @@ fn a_version_that_lasted_stays_whatever_ends_it_later() {
         all.push(it.runs(&it.door(), "serve").spawn().unwrap());
     }
     until("it runs", || it.nova("status").0 == 0);
-    assert!(it.well("status").contains("Nova 0.2 runs."));
+    assert!(it.well("status").contains("Nova 0.2 is running."));
     it.well("stop");
     for mut it in all {
         it.wait().unwrap();
@@ -270,7 +270,7 @@ fn a_version_that_dies_early_looks_for_the_one_that_mends_it() {
         while !mended && serve.try_wait().unwrap().is_none() {
             assert!(Instant::now() < end, "{}", it.log());
             sleep(Duration::from_millis(50));
-            mended = it.nova("status").1.contains("Nova 0.2 runs.");
+            mended = it.nova("status").1.contains("Nova 0.2 is running.");
         }
         if mended {
             it.well("stop");

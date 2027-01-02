@@ -5,20 +5,24 @@ use std::path::{Path, PathBuf};
 
 /// Whom Nova asks by itself, in which file, and the word for it in the settings.
 const ITSELF: [(&str, &str, &str); 14] = [
-    ("crates/nova-setup/src/update.rs", "github.com", "GitHub for Nova"),
-    ("crates/nova-agents/src/makers.rs", "downloads.claude.ai", "the makers"),
-    ("crates/nova-agents/src/makers.rs", "releases.openai.com", "the makers"),
-    ("crates/nova-agents/src/makers.rs", "antigravity-cli-auto-updater-974169037036.us-central1.run.app", "the makers"),
-    ("crates/nova-agents/src/makers.rs", "x.ai", "the makers"),
-    ("crates/nova-agents/src/makers.rs", "static.devin.ai", "the makers"),
-    ("crates/nova-agents/src/makers.rs", "build.stencil.so", "the makers"),
+    ("crates/nova-setup/src/update.rs", "github.com", "GitHub for Nova updates"),
+    ("crates/nova-agents/src/makers.rs", "downloads.claude.ai", "Each agent's maker"),
+    ("crates/nova-agents/src/makers.rs", "releases.openai.com", "Each agent's maker"),
+    (
+        "crates/nova-agents/src/makers.rs",
+        "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+        "Each agent's maker",
+    ),
+    ("crates/nova-agents/src/makers.rs", "x.ai", "Each agent's maker"),
+    ("crates/nova-agents/src/makers.rs", "static.devin.ai", "Each agent's maker"),
+    ("crates/nova-agents/src/makers.rs", "build.stencil.so", "Each agent's maker"),
     ("crates/nova-agents/src/makers.rs", "registry.npmjs.org", "npm"),
-    ("crates/nova-host/src/logs/prices.rs", "raw.githubusercontent.com", "list of prices"),
+    ("crates/nova-host/src/logs/prices.rs", "raw.githubusercontent.com", "prices"),
     ("crates/nova-host/src/updates.rs", "registry.npmjs.org", "npm"),
     ("crates/nova-host/src/updates.rs", "pypi.org", "PyPI"),
     ("crates/nova-host/src/updates.rs", "api.github.com", "GitHub"),
-    ("crates/nova-road/src/control.rs", "RelayMode::Default", "a relay that cannot read it"),
-    ("crates/nova-server/src/serve.rs", "RelayMode::Default", "a relay that cannot read it"),
+    ("crates/nova-road/src/control.rs", "RelayMode::Default", "a relay that can't read your data"),
+    ("crates/nova-server/src/serve.rs", "RelayMode::Default", "a relay that can't read your data"),
 ];
 
 /// Files whose addresses are asked, opened or typed only after a press of the person, or are never asked.

@@ -164,24 +164,28 @@ fn took(s: &mut Screen, no: u64) {
 #[test]
 fn only_what_has_its_tick_comes_over_and_one_yes_at_the_other_computer_gives_it() {
     let (mut a, mut b) = two();
-    assert!(b.says(LINE).contains("From Desk") && b.says(LINE).contains("Bring over"), "{}", b.says(LINE));
+    assert!(b.says(LINE).contains("From Desk") && b.says(LINE).contains("Import"), "{}", b.says(LINE));
     asks(&mut a, &mut b);
-    assert_eq!(a.says(".yes-title"), "Give your passwords to Laptop?");
-    assert!(a.says(".yes-line").contains("also after you remove that computer"), "{}", a.says(".yes-line"));
-    assert_eq!(a.says("#yes"), "Give 4");
+    assert_eq!(a.says(".yes-title"), "Send your passwords to Laptop?");
+    assert!(
+        a.says(".yes-line").contains("They stay on that computer even if you remove it from Nova"),
+        "{}",
+        a.says(".yes-line")
+    );
+    assert_eq!(a.says("#yes"), "Send 4");
     // An Enter that was meant for something else is no yes and no no.
     a.key(stencil_ui::Key::Enter, Default::default());
     a.run(300.0);
-    assert_eq!(a.says("#yes"), "Give 4");
+    assert_eq!(a.says("#yes"), "Send 4");
     assert_eq!(web(&mut a.window.nova).signed.hello.1, 0);
-    assert!(a.says("#yes-group-0").contains("Banks and mail"), "{}", a.says("#yes-picks"));
+    assert!(a.says("#yes-group-0").contains("Banking and email"), "{}", a.says("#yes-picks"));
     assert_eq!(a.each("[id^=\"yes-pick-0-\"] .yes-pick-name"), ["bank.example", "mail.example"]);
-    assert!(b.says(LINE).contains("Say yes on Desk") && nothing(&mut b), "{}", b.says(LINE));
+    assert!(b.says(LINE).contains("Approve on Desk") && nothing(&mut b), "{}", b.says(LINE));
 
     hello(&mut a, [opens()]);
     a.press("#yes-pick-0-0");
     a.run(32.0);
-    assert_eq!(a.says("#yes"), "Give 3");
+    assert_eq!(a.says("#yes"), "Send 3");
     assert_eq!(web(&mut a.window.nova).signed.hello.1, 0, "nobody is asked before the yes");
     a.press("#yes");
     both(&mut a, &mut b, "they came", |_, b| !b.all("#set-over-0 .set-tick").is_empty());
@@ -202,13 +206,13 @@ fn a_group_takes_its_ticks_away_at_once_and_none_at_all_is_no_yes() {
     asks(&mut a, &mut b);
     a.press("#yes-group-0");
     a.run(32.0);
-    assert_eq!(a.says("#yes"), "Give 2");
+    assert_eq!(a.says("#yes"), "Send 2");
     a.press("#yes-group-1");
     a.run(32.0);
     assert!(a.window.ui.attr(a.one("#yes"), "disabled").is_some(), "{}", a.says("#yes"));
     a.press("#yes-group-0");
     a.run(32.0);
-    assert_eq!(a.says("#yes"), "Give 2");
+    assert_eq!(a.says("#yes"), "Send 2");
 }
 
 /// Closed is no. The question stays with the reason, and what had no tick still has none.
@@ -220,10 +224,10 @@ fn nothing_goes_while_hello_does_not_open_and_the_question_stays() {
     hello(&mut a, [Hello::Closed, opens()]);
     a.press("#yes");
     a.run(300.0);
-    assert!(a.says(".yes-line.wrong").contains("did not open, so nothing went"), "{}", a.text());
-    both(&mut a, &mut b, "it still waits", |_, b| b.says(LINE).contains("Say yes on Desk"));
+    assert!(a.says(".yes-line.wrong").contains("didn't confirm, so nothing was sent"), "{}", a.text());
+    both(&mut a, &mut b, "it still waits", |_, b| b.says(LINE).contains("Approve on Desk"));
     assert!(nothing(&mut b));
-    assert_eq!(a.says("#yes"), "Give 3", "the tick is still away");
+    assert_eq!(a.says("#yes"), "Send 3", "the tick is still away");
     a.press("#yes");
     both(&mut a, &mut b, "they came", |_, b| !b.all("#set-over-0 .set-tick").is_empty());
     assert_eq!(has(&mut b, "https://mail.example", "ada"), None);
@@ -247,7 +251,7 @@ fn whoever_takes_it_back_gets_nothing_and_the_question_goes_there() {
     asks(&mut a, &mut b);
     b.press(LINE);
     both(&mut a, &mut b, "the question goes", |a, _| a.all("#yes-picks").is_empty());
-    both(&mut a, &mut b, "it can be begun anew", |_, b| b.says(LINE).contains("Bring over"));
+    both(&mut a, &mut b, "it can be begun anew", |_, b| b.says(LINE).contains("Import"));
     assert!(nothing(&mut b));
     a.run(500.0);
     asks(&mut a, &mut b);
@@ -280,15 +284,15 @@ fn one_password_comes_after_one_yes_and_no_other_goes_with_it() {
     both(&mut a, &mut b, "the question", |a, _| !a.all("#yes").is_empty());
     a.run(400.0);
     let says = a.text();
-    assert!(says.contains("Give Laptop your password for bread.example?") && says.contains("As ada."), "{says}");
+    assert!(says.contains("Send your password for bread.example to Laptop?") && says.contains("As ada."), "{says}");
     assert!(a.all("#yes-picks").is_empty() && !says.contains("bob") && !says.contains("bank"), "{says}");
-    assert_eq!(a.says("#yes"), "Give");
+    assert_eq!(a.says("#yes"), "Send");
     a.press("#yes");
     assert_eq!(came(&mut a, &mut b, &it), Ok(vec!["ada".to_owned()]));
     assert_eq!(has(&mut b, ALL[0].0, ALL[0].1).as_deref(), Some(ALL[0].2));
     assert!(ALL[1..].iter().all(|it| has(&mut b, it.0, it.1).is_none()), "nothing else came");
     let line = b.says(LINE);
-    assert!(line.contains("Bring over"), "the others are still to come: {line}");
+    assert!(line.contains("Import"), "the others are still to come: {line}");
     // Another password there is a newer one: whoever asks for this very one gets it.
     let new = Secret::new("made-up-new".into());
     signed::logins(&mut a.window.nova).keep(ALL[0].0, ALL[0].1, new).unwrap();
@@ -389,7 +393,7 @@ fn another_password_than_the_one_asked_for_is_not_kept() {
         let (id, wish) = wish(&b).expect("the person there is asked");
         let (sealed, _) = other.gives(&wish, &[(origin.into(), name.into())]).unwrap();
         answers(&mut b, id, GotPasswords::Sealed(sealed));
-        assert!(it.take().unwrap().unwrap_err().contains("nothing was kept"), "{origin}");
+        assert!(it.take().unwrap().unwrap_err().contains("Nothing was saved"), "{origin}");
         assert!(has(&mut b, origin, name).is_none());
     }
 }
@@ -458,6 +462,7 @@ fn no_password_lies_in_a_file_and_the_engine_hears_no_site() {
 fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
     let (mut a, mut b) = two();
     a.press("#connections");
+    a.home();
     a.until("the Laptop", |s| !s.all("[id^=\"phone-\"]").is_empty());
     a.press("[id^=\"phone-\"]");
     a.run(300.0);
@@ -474,7 +479,7 @@ fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
     }
     // It said "4 passwords" before. That was how many went the last time, and so it was less than it has as soon as something
     // went twice, and nothing at all in a window that did not send them. So it names no number any more.
-    assert_eq!(a.says(".device-keeps"), "It has passwords from here and keeps them");
+    assert_eq!(a.says(".device-keeps"), "It has passwords from this computer and keeps them");
 }
 
 /// The engine here began anew while the question stood there, or it asks once more, and now it is another computer that
@@ -554,6 +559,7 @@ fn goes_away(s: &mut Screen) {
 fn visits(a: &mut Screen, b: &mut Screen) {
     b.press("#connections");
     b.run(64.0);
+    b.home();
     both(a, b, "what the Desk has", |_, b| !crossing::counts(&b.window.nova));
     b.run(300.0);
 }
@@ -597,7 +603,7 @@ fn only_what_is_new_at_the_other_computer_is_offered_again() {
     b.press("#over-0");
     both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
     a.run(400.0);
-    assert_eq!((a.says("#yes"), a.each(PICKS)), ("Give 1".into(), vec!["cake.example".to_owned()]));
+    assert_eq!((a.says("#yes"), a.each(PICKS)), ("Send 1".into(), vec!["cake.example".to_owned()]));
     a.press("#yes");
     both(&mut a, &mut b, "it came", |_, b| b.all("#over-0").is_empty());
     assert!(b.says(".shop-over").contains("From Desk: 1 password"), "{}", b.says(".shop"));
@@ -623,10 +629,10 @@ fn a_press_on_the_line_that_has_its_tick_asks_for_all_of_them() {
         b.says(LINE)
     );
     asks(&mut a, &mut b);
-    assert_eq!(a.says("#yes"), "Give 3");
+    assert_eq!(a.says("#yes"), "Send 3");
     a.press("#yes-pick-0-0");
     a.run(32.0);
-    assert_eq!(a.says("#yes"), "Give 4");
+    assert_eq!(a.says("#yes"), "Send 4");
     a.press("#yes");
     both(&mut a, &mut b, "it came", |_, b| b.says(LINE).contains("1 password"));
     assert_eq!(has(&mut b, ALL[2].0, ALL[2].1).as_deref(), Some(ALL[2].2));
@@ -684,6 +690,7 @@ fn what_came_is_known_also_when_the_desk_could_not_say_meanwhile_what_it_has() {
     goes_away(&mut b);
     b.press("#connections");
     b.run(64.0);
+    b.home();
     both(&mut a, &mut b, "that it cannot be read", |_, b| !crossing::counts(&b.window.nova));
     keys.1.lock().unwrap().take();
     a.press("#yes");
@@ -699,7 +706,7 @@ fn what_had_no_room_here_stays_on_offer() {
     web(&mut b.window.nova).signed.logins = Some(Logins::new(Arc::new(Narrow::default())));
     asks(&mut a, &mut b);
     come(&mut a, &mut b);
-    assert!(b.says(LINE).contains("2 passwords, 2 did not fit"), "{}", b.says(LINE));
+    assert!(b.says(LINE).contains("2 passwords, 2 couldn't be saved"), "{}", b.says(LINE));
     for _ in 0..2 {
         let says = offers(&mut a, &mut b);
         assert!(says.contains("From Desk: 2 new passwords"), "{says}");
@@ -707,7 +714,7 @@ fn what_had_no_room_here_stays_on_offer() {
     b.press("#over-0");
     both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
     a.run(400.0);
-    assert_eq!((a.says("#yes"), a.each(PICKS)), ("Give 2".into(), vec!["bread.example".to_owned(); 2]));
+    assert_eq!((a.says("#yes"), a.each(PICKS)), ("Send 2".into(), vec!["bread.example".to_owned(); 2]));
 }
 
 /// The system still asks in this window when the other one of this computer brings them. Then there is nothing left to ask the
@@ -784,6 +791,7 @@ fn of_an_older_nova_one_hears_how_many_it_has() {
     goes_away(&mut b);
     b.press("#connections");
     b.run(64.0);
+    b.home();
     let count = |it: &(u64, AskPasswords)| matches!(it.1, AskPasswords::Count { .. });
     let (id, _) = said(&b).into_iter().rfind(count).expect("it asks");
     b.window.nova.hear(HERE, vec![Down::Got { id, got: Ok(Got::Passwords(GotPasswords::Count(7))) }]);
@@ -828,7 +836,7 @@ fn what_was_left_out_is_known_in_every_window() {
             says
         })
     };
-    let all = ["Give 3", "Give 3", "Give 4"];
+    let all = ["Send 3", "Send 3", "Send 4"];
     assert_eq!(gives(&mut one), all);
     assert_eq!(gives(&mut other), all);
     drop(other);
@@ -868,7 +876,7 @@ fn what_went_comes_to_its_end_while_the_next_one_asks() {
     let (no, ..) = went(&s).pop().expect("they went");
     asked(&mut s, &wants("Studio").1);
     took(&mut s, no);
-    assert_eq!(s.says(".yes-title"), "Give your passwords to Studio?");
+    assert_eq!(s.says(".yes-title"), "Send your passwords to Studio?");
     let keeps = |of: &str| crossing::keeps(&s.window.nova, of).is_some();
     assert!(keeps("Office PC") && !keeps("Studio"));
 }
@@ -887,11 +895,10 @@ fn a_computer_that_may_have_got_them_counts_as_one_that_has_them() {
         if breaks {
             bye(&mut s, HERE);
         }
-        let late =
-            nova_model::No { code: nova_model::NoCode::Missing, words: "Nobody waits for that any more.".into() };
+        let late = nova_model::No { code: nova_model::NoCode::Missing, words: "This request has expired.".into() };
         s.window.nova.hear(HERE, vec![Down::Got { id: no, got: Err(late) }]);
         s.run(300.0);
-        assert!(s.text().contains("does not wait any more"), "{}", s.text());
+        assert!(s.text().contains("The request expired."), "{}", s.text());
         assert_eq!(crossing::keeps(&s.window.nova, "Office PC").is_some(), breaks);
     }
 }
@@ -917,14 +924,14 @@ fn while_the_system_asks_here_a_second_press_takes_it_back() {
     let says = press(&mut b);
     assert!(says.contains("Cancel") && !says.contains("Try again"), "{says}");
     let says = press(&mut b);
-    assert!(says.contains("4 passwords") && says.contains("Bring over"), "{says}");
+    assert!(says.contains("4 passwords") && says.contains("Import"), "{says}");
     // The answer comes after that. It was a no, and nobody wants to know any more.
     answers(&mut b, Hello::Closed);
     let says = b.says(LINE);
-    assert!(says.contains("4 passwords") && says.contains("Bring over"), "{says}");
+    assert!(says.contains("4 passwords") && says.contains("Import"), "{says}");
 
     stands(&mut b);
-    for end in ["Cancel", "Bring over", "Cancel"] {
+    for end in ["Cancel", "Import", "Cancel"] {
         let says = press(&mut b);
         assert!(says.contains(end) && !says.contains("Try again"), "{end}: {says}");
     }
@@ -944,7 +951,7 @@ fn no_password_goes_while_the_system_does_not_say_whether_it_can_ask() {
     a.press("#yes");
     a.run(300.0);
     assert!(went(&a).is_empty(), "they went");
-    assert!(a.says(".yes-line.wrong").contains("did not open, so nothing went"), "{}", a.text());
+    assert!(a.says(".yes-line.wrong").contains("didn't confirm, so nothing was sent"), "{}", a.text());
     assert!(nothing(&mut b));
     hello(&mut a, [Hello::NotThere]);
     a.press("#yes");
@@ -973,8 +980,8 @@ fn a_site_that_the_key_store_does_not_take_keeps_no_other_from_coming() {
     web(&mut b.window.nova).signed.logins = Some(Logins::new(Arc::new(Narrow::default())));
     asks(&mut a, &mut b);
     a.press("#yes");
-    both(&mut a, &mut b, "how it ended", |_, b| !b.says(LINE).contains("Say yes on Desk"));
-    assert!(b.says(LINE).contains("2 passwords, 2 did not fit"), "{}", b.says(LINE));
+    both(&mut a, &mut b, "how it ended", |_, b| !b.says(LINE).contains("Approve on Desk"));
+    assert!(b.says(LINE).contains("2 passwords, 2 couldn't be saved"), "{}", b.says(LINE));
     let there = |s: &mut Screen| ALL.map(|it| has(s, it.0, it.1).is_some());
     assert_eq!(there(&mut b), [false, false, true, true]);
     let sites: Vec<_> = signed::sites(&b.window.nova).into_iter().map(|it| it.site).collect();
@@ -987,7 +994,7 @@ struct Shut(signed::Memory, Mutex<Option<Vec<&'static str>>>);
 impl Keys for Shut {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
         let shut = self.1.lock().unwrap().as_ref().is_some_and(|it| it.is_empty() || it.contains(&of));
-        if shut { Err("It gave no answer.".into()) } else { self.0.read(of) }
+        if shut { Err("No response.".into()) } else { self.0.read(of) }
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
         self.0.write(of, bytes)
@@ -1014,7 +1021,7 @@ fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
     both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("passwords"));
     let wrong = |b: &Screen| {
         let says = b.says(LINE);
-        assert!(says.contains("The passwords on Desk could not be read") && says.contains("Try again"), "{says}");
+        assert!(says.contains("Couldn't read the passwords on Desk") && says.contains("Try again"), "{says}");
     };
     wrong(&b);
     let opens = keys.1.lock().unwrap().take();
@@ -1029,7 +1036,7 @@ fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
     assert!(a.all("#yes-picks").is_empty() && nothing(&mut b));
     keys.1.lock().unwrap().take();
     asks(&mut a, &mut b);
-    assert_eq!(a.says("#yes"), "Give 4");
+    assert_eq!(a.says("#yes"), "Send 4");
 }
 
 /// One place that cannot be read keeps no other from going, and who says yes sees that it is missing, each time.
@@ -1038,13 +1045,13 @@ fn the_question_says_how_many_sites_could_not_be_read_and_the_others_go() {
     let (mut a, mut b) = two_of(|a| _ = shuts(a, &ALL, &["https://bank.example"]));
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("3 passwords"));
     asks(&mut a, &mut b);
-    assert_eq!(a.says("#yes"), "Give 3");
-    assert!(a.says(".yes-line").contains("1 site could not be read"), "{}", a.says(".yes-line"));
+    assert_eq!(a.says("#yes"), "Send 3");
+    assert!(a.says(".yes-line").contains("1 site couldn't be read"), "{}", a.says(".yes-line"));
     hello(&mut a, [Hello::Closed, opens()]);
     a.press("#yes");
     a.run(300.0);
     let says = a.says(".yes-line.wrong");
-    assert!(says.contains("did not open") && says.contains("1 site could not be read"), "{says}");
+    assert!(says.contains("nothing was sent") && says.contains("1 site couldn't be read"), "{says}");
     a.press("#yes");
     both(&mut a, &mut b, "they came", |_, b| !b.all("#set-over-0 .set-tick").is_empty());
     assert!(b.says(LINE).contains("3 passwords"), "{}", b.says(LINE));
@@ -1074,13 +1081,13 @@ fn every_window_asks_for_all_that_any_window_kept() {
         // Only now: what this cuts off is also what the other window says.
         s.window.nova.by_itself();
         asked(s, &wants("Office PC").1);
-        assert_eq!(s.says("#yes"), "Give 4");
+        assert_eq!(s.says("#yes"), "Send 4");
     }
     drop(other);
     let mut one = alone(one.again());
     web(&mut one.window.nova).signed.logins = Some(keys);
     asked(&mut one, &wants("Office PC").1);
-    assert_eq!(one.says("#yes"), "Give 4", "also after Nova was closed");
+    assert_eq!(one.says("#yes"), "Send 4", "also after Nova was closed");
 }
 
 /// Two large windows of this computer over one key store.
@@ -1192,7 +1199,7 @@ fn nothing_comes_to_a_computer_that_cannot_lock_it() {
     hello(&mut b, [Hello::NotThere]);
     b.press(LINE);
     b.run(300.0);
-    assert!(b.says(LINE).contains("can't lock it"), "{}", b.says(LINE));
+    assert!(b.says(LINE).contains("can't lock passwords, so nothing was imported"), "{}", b.says(LINE));
     assert_eq!(brings(&b), 0);
     assert!(nothing(&mut b));
 }
@@ -1223,7 +1230,7 @@ fn that_a_computer_got_some_is_known_in_every_window() {
     took(&mut other, no);
     one.run(64.0);
     let keeps = |s: &Screen| crossing::keeps(&s.window.nova, "Office PC");
-    let says = Some("It has passwords from here and keeps them".to_owned());
+    let says = Some("It has passwords from this computer and keeps them".to_owned());
     assert_eq!((keeps(&one), keeps(&other)), (says.clone(), says.clone()));
     drop(other);
     assert_eq!(keeps(&one.again()), says, "also after Nova was closed");
@@ -1241,7 +1248,7 @@ fn a_question_that_comes_from_another_computer_by_itself_is_none() {
     assert!(s.all("#yes-picks").is_empty(), "{}", s.text());
     s.window.nova.hear(HERE, vec![Down::Passwords(ask.clone())]);
     s.run(300.0);
-    assert_eq!(s.says(".yes-title"), "Give your passwords to Office PC?");
+    assert_eq!(s.says(".yes-title"), "Send your passwords to Office PC?");
     s.window.nova.hear(NOBODY, vec![Down::PageCut { id: ask.id }]);
     s.run(300.0);
     assert_eq!(s.all("#yes-picks").len(), 1);
@@ -1265,7 +1272,7 @@ fn banks_and_mail_are_seen_first_and_hundreds_of_others_are_one_line() {
     let ask = PasswordsAsk { id: Uuid::new_v4(), device: "one".into(), name: "Office PC".into(), wish, which: false };
     s.window.nova.hear(HERE, vec![Down::Passwords(ask)]);
     s.run(300.0);
-    assert_eq!(s.says("#yes"), "Give 185");
+    assert_eq!(s.says("#yes"), "Send 185");
     let mut seen = s.each("[id^=\"yes-pick-\"] .yes-pick-name");
     seen.sort();
     assert_eq!(seen, ["mail.proton.me", "my-bank.example", "web.de", "www.paypal.com"]);
@@ -1275,7 +1282,11 @@ fn banks_and_mail_are_seen_first_and_hundreds_of_others_are_one_line() {
     // A key that nobody can seal for gets nothing, and the reason stands there.
     s.press("#yes");
     s.run(300.0);
-    assert!(s.says(".yes-line.wrong").contains("did not ask in a way that Nova knows"), "{}", s.text());
+    assert!(
+        s.says(".yes-line.wrong").contains("Nova didn't understand the request. Update Nova on that computer."),
+        "{}",
+        s.text()
+    );
 }
 
 /// A new computer beside the old one, from its first page: one press here, one there, one here.
@@ -1307,8 +1318,8 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     can_lock(&mut b);
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
-    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
-    assert!(b.says("#set-over-1").contains("Say yes on Desk"), "{}", b.text());
+    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("Imported stock"));
+    assert!(b.says("#set-over-1").contains("Approve on Desk"), "{}", b.text());
     // The line of what came is no button for anything here.
     b.press(LINE);
     b.run(900.0);
@@ -1329,13 +1340,14 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     saves(&mut a, &[NEW]);
     cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
     b.press("#connections");
+    b.home();
     both(&mut a, &mut b, "both", |_, b| b.text().contains("From Desk: soup and 1 new password"));
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("The passwords too".into(), "Bring over 1".into()));
+    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("Also passwords".into(), "Import 1".into()));
     b.press("#yes-along");
     b.press("#yes");
-    both(&mut a, &mut b, "the soup", |_, b| b.text().contains("soup came over"));
+    both(&mut a, &mut b, "the soup", |_, b| b.text().contains("Imported soup"));
     assert!(!b.text().contains("new password") && a.all("#yes-picks").is_empty(), "left out: {}", b.text());
 }
 
@@ -1350,22 +1362,23 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
     can_lock(&mut b);
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
-    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
+    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("Imported stock"));
     // They read that it came. Nobody answered at the Desk so far, and something else is new there.
     b.run(2_000.0);
     goes_away(&mut b);
     cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
     b.press("#connections");
+    b.home();
     both(&mut a, &mut b, "the soup", |_, b| b.text().contains("From Desk: soup"));
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!((b.all("#yes-along").len(), b.says("#yes-no")), (0, "Leave them".into()));
+    assert_eq!((b.all("#yes-along").len(), b.says("#yes-no")), (0, "Don't import".into()));
     b.press("#yes-no");
     b.run(500.0);
     a.run(400.0);
     a.press("#yes-no");
     both(&mut a, &mut b, "the no", |_, b| b.text().contains("Desk gave none"));
-    assert_eq!(offers(&mut a, &mut b), "From Desk: 4 passwordsBring over");
+    assert_eq!(offers(&mut a, &mut b), "From Desk: 4 passwordsImport");
 }
 
 /// A line with the name of that computer alone says nothing where another one of it stands already.
@@ -1377,14 +1390,14 @@ fn a_computer_that_has_not_said_how_many_it_has_stands_there_once() {
     b.run(16.0);
     let all = b.each(".set-line");
     assert!(all.iter().all(|it| it != "From Desk"), "{all:?}");
-    let says = |s: &Screen| s.each(".set-line").contains(&"From DeskNo passwords are saved there".to_owned());
+    let says = |s: &Screen| s.each(".set-line").contains(&"From DeskNo passwords saved there".to_owned());
     both(&mut a, &mut b, "how many it has", |_, b| says(b));
 }
 
 #[test]
 fn three_presses_bring_the_passwords_and_sign_in_to_all() {
     let (mut a, mut b, makers) = new_computer();
-    assert_eq!(b.says("#over-0"), "Bring over");
+    assert_eq!(b.says("#over-0"), "Import");
     can_lock(&mut b);
     b.press("#over-0");
     both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
@@ -1465,7 +1478,7 @@ fn pictures_of_passwords_that_could_not_be_read() {
         s.window.nova.act(|d| _ = d.set("frame", "night"));
         s.run(600.0);
     }
-    both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("could not be read"));
+    both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("Couldn't read the passwords"));
     b.shots("unread-1-none-of-them", &SIZES, 400.0);
     b.window.ui.set_viewport(1440.0, 900.0, 2.0);
     b.run(300.0);

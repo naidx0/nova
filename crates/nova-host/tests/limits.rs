@@ -164,7 +164,7 @@ async fn what_a_later_version_made_costs_only_itself_and_stays_as_it_is() {
     w.until("the new name", |w| w.thing(board).name == "Numbers").await;
     assert!(sheet(&w));
     let Outcome::No(no) = w.act(Act::Rename { id: lost, name: "x".into() }).await else { panic!("it was renamed") };
-    assert!(no.words.contains("newer Nova"), "{no:?}");
+    assert!(no.words.contains("newer version of Nova"), "{no:?}");
 }
 
 /// The message that waits cannot be understood, or not even be read.
@@ -269,9 +269,9 @@ async fn what_a_newer_window_asks_for_is_answered() {
     raw.say(&json!({ "do": { "id": id, "act": { "archive": { "id": ThingId::new() } } } }));
     raw.say(&json!({ "get": { "id": 7, "get": { "weather": {} } } }));
     let Down::Done { id: answered, outcome: Outcome::No(no) } = raw.hear().await else { panic!("no answer") };
-    assert!(answered == id && no.words.contains("Update Nova on that computer"), "{no:?}");
+    assert!(answered == id && no.words.contains("Update it there first"), "{no:?}");
     let Down::Got { id: 7, got: Err(no) } = raw.hear().await else { panic!("no answer") };
-    assert!(no.words.contains("Update Nova on that computer"), "{no:?}");
+    assert!(no.words.contains("Update it there first"), "{no:?}");
 }
 
 /// The newest item streams, and the window asks for it as an older page again and again.

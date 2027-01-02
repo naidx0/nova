@@ -322,7 +322,7 @@ pub const AGENT: &str = "agent";
 
 /// Why this agent does not work where others are.
 pub fn tells_own(label: &str) -> String {
-    format!("{label} tells every session what your AGENTS.md says, so it cannot work in a room with others.")
+    format!("{label} shares your AGENTS.md with every session, so it can't be used in a shared session.")
 }
 
 #[cfg(test)]

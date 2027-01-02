@@ -65,12 +65,12 @@ impl Does {
     pub fn word(self) -> &'static str {
         match self {
             Self::Update => "Update",
-            Self::Finish => "Finish now",
+            Self::Finish => "Update now",
             Self::Check => "Check",
-            Self::News => "What is new",
-            Self::Tell => "Tell us",
+            Self::News => "What's new",
+            Self::Tell => "Report a problem",
             Self::Seen => "OK",
-            Self::Get => "Get the newest",
+            Self::Get => "Download",
         }
     }
 }
@@ -148,7 +148,7 @@ fn on(runs: &Runs) -> (String, bool) {
     (both.into_iter().flatten().collect::<Vec<_>>().join(" and "), threads + programs == 1)
 }
 
-const NEWEST: &str = "You have the newest version";
+const NEWEST: &str = "Nova is up to date";
 
 impl State {
     /// What the settings speak of.
@@ -161,44 +161,44 @@ impl State {
     pub fn says(&self) -> (Option<Say>, Say) {
         match self {
             Self::Over(news, under) => (news.says().0, under.says().1),
-            Self::Copy => (None, say("This copy does not update itself", Does::Get)),
+            Self::Copy => (None, say("This copy can't update itself", Does::Get)),
             Self::Off => (None, say("Updates are off", None)),
             Self::Newest(None) => (None, say("Not checked yet", Does::Check)),
             Self::Newest(Some(at)) => (None, Say { small: Some(Small::Ago(*at)), ..say(NEWEST, Does::Check) }),
             Self::Looks => (None, Say { small: Some(Small::Turns), ..say("Checking", None) }),
-            Self::Comes(version, part) => (None, say(format!("Getting {version}, {part}%"), None)),
+            Self::Comes(version, part) => (None, say(format!("Downloading {version}, {part}%"), None)),
             Self::Ready(version) => {
                 let it = say(format!("Nova {version} is ready"), Does::Update);
-                let keeps = Small::Under("Nova opens again where you were. Agents keep working.");
+                let keeps = Small::Under("Nova reopens where you left off. Agents keep working.");
                 (Some(it.clone()), Say { small: Some(keeps), ..it })
             }
             Self::Waits { version, on, one, whom, said } => {
-                let tip = Some(format!("{whom}. Finish now stops that."));
+                let tip = Some(format!("{whom}. Updating now stops that."));
                 let (short, long) = if on.is_empty() {
-                    (format!("{version} finishes in a moment"), format!("{version} is in. It finishes in a moment"))
+                    (format!("Finishing the update to {version}"), format!("Finishing the update to {version}"))
                 } else {
                     let are = if *one { "is" } else { "are" };
-                    let long = format!("{version} is in. It finishes when {on} {are} done");
-                    (format!("{version} waits for {on}"), long)
+                    let long = format!("{version} is installed. The update finishes when {on} {are} done");
+                    (format!("{version} is waiting for {on}"), long)
                 };
                 let set = Say { tip, ..say(long, Does::Finish) };
                 ((!said).then(|| Say { words: short, ..set.clone() }), set)
             }
-            Self::New(version) => (Some(say(format!("Now on {version}"), Does::News)), say(NEWEST, Does::Check)),
-            Self::Away => (None, say("No connection. Nova tries again by itself", Does::Check)),
+            Self::New(version) => (Some(say(format!("Updated to {version}"), Does::News)), say(NEWEST, Does::Check)),
+            Self::Away => (None, say("No connection. Nova tries again automatically", Does::Check)),
             Self::Refused { why, long } => {
-                let set = say("Update could not be checked. Nova tries again by itself", Does::Check);
+                let set = say("Couldn't check for updates. Nova tries again automatically", Does::Check);
                 let set = Say { tip: Some(why.clone()), ..set };
-                (long.then(|| Say { words: "Update did not come".into(), ..set.clone() }), set)
+                (long.then(|| Say { words: "Update failed".into(), ..set.clone() }), set)
             }
             Self::Full(why) => {
-                let it = Say { tip: Some(why.clone()), ..say("No room for the update", Does::Check) };
-                (Some(it.clone()), Say { small: Some(Small::Under("Make room on the disk, then check again.")), ..it })
+                let it = Say { tip: Some(why.clone()), ..say("Not enough disk space for the update", Does::Check) };
+                (Some(it.clone()), Say { small: Some(Small::Under("Free up disk space, then check again.")), ..it })
             }
             Self::Back { bad, now, said } => {
-                let words = format!("{bad} did not open here, so {now} is back");
+                let words = format!("{bad} didn't start, so {now} is back");
                 let foot = (!said).then(|| say(words.clone(), Does::Seen));
-                (foot, say(format!("{words}. Nothing to do."), Does::Tell))
+                (foot, say(format!("{words}. You don't need to do anything."), Does::Tell))
             }
         }
     }
@@ -223,7 +223,7 @@ mod tests {
 
     pub fn waits(threads: u32, programs: usize, said: bool) -> State {
         let runs = Runs { threads, programs: vec!["node".into(); programs] };
-        let ((on, one), whom) = (super::on(&runs), "The update waits for One and Two".into());
+        let ((on, one), whom) = (super::on(&runs), "The update is waiting for One and Two".into());
         State::Waits { version: V, on, one, whom, said }
     }
 
@@ -231,43 +231,43 @@ mod tests {
     fn all() -> Vec<(State, &'static str, &'static str)> {
         let refused = |long| State::Refused { why: nova_setup::No::Signature.to_string(), long };
         let back = |said| State::Back { bad: V, now: Version(0, 0, 7), said };
-        let nothing = "Update could not be checked. Nova tries again by itself; Check";
-        let two = "0.0.8 is in. It finishes when 2 sessions are done; Finish now";
-        let gone = "0.0.8 did not open here, so 0.0.7 is back. Nothing to do.; Tell us";
+        let nothing = "Couldn't check for updates. Nova tries again automatically; Check";
+        let two = "0.0.8 is installed. The update finishes when 2 sessions are done; Update now";
+        let gone = "0.0.8 didn't start, so 0.0.7 is back. You don't need to do anything.; Report a problem";
         vec![
-            (State::Copy, "", "This copy does not update itself; Get the newest"),
+            (State::Copy, "", "This copy can't update itself; Download"),
             (State::Off, "", "Updates are off"),
             (State::Newest(None), "", "Not checked yet; Check"),
-            (State::Newest(Some(5)), "", "You have the newest version (ago); Check"),
+            (State::Newest(Some(5)), "", "Nova is up to date (ago); Check"),
             (State::Looks, "", "Checking (turns)"),
-            (State::Comes(V, 40), "", "Getting 0.0.8, 40%"),
+            (State::Comes(V, 40), "", "Downloading 0.0.8, 40%"),
             (
                 State::Ready(V),
                 "Nova 0.0.8 is ready; Update",
-                "Nova 0.0.8 is ready (Nova opens again where you were. Agents keep working.); Update",
+                "Nova 0.0.8 is ready (Nova reopens where you left off. Agents keep working.); Update",
             ),
-            (waits(2, 0, false), "0.0.8 waits for 2 sessions; Finish now", two),
+            (waits(2, 0, false), "0.0.8 is waiting for 2 sessions; Update now", two),
             (waits(2, 0, true), "", two),
             (
                 waits(0, 1, false),
-                "0.0.8 waits for 1 program; Finish now",
-                "0.0.8 is in. It finishes when 1 program is done; Finish now",
+                "0.0.8 is waiting for 1 program; Update now",
+                "0.0.8 is installed. The update finishes when 1 program is done; Update now",
             ),
             (
                 waits(0, 0, false),
-                "0.0.8 finishes in a moment; Finish now",
-                "0.0.8 is in. It finishes in a moment; Finish now",
+                "Finishing the update to 0.0.8; Update now",
+                "Finishing the update to 0.0.8; Update now",
             ),
-            (State::New(V), "Now on 0.0.8; What is new", "You have the newest version; Check"),
-            (State::Away, "", "No connection. Nova tries again by itself; Check"),
+            (State::New(V), "Updated to 0.0.8; What's new", "Nova is up to date; Check"),
+            (State::Away, "", "No connection. Nova tries again automatically; Check"),
             (refused(false), "", nothing),
-            (refused(true), "Update did not come; Check", nothing),
+            (refused(true), "Update failed; Check", nothing),
             (
                 State::Full("full".into()),
-                "No room for the update; Check",
-                "No room for the update (Make room on the disk, then check again.); Check",
+                "Not enough disk space for the update; Check",
+                "Not enough disk space for the update (Free up disk space, then check again.); Check",
             ),
-            (back(false), "0.0.8 did not open here, so 0.0.7 is back; OK", gone),
+            (back(false), "0.0.8 didn't start, so 0.0.7 is back; OK", gone),
             (back(true), "", gone),
         ]
     }
@@ -346,7 +346,10 @@ mod tests {
         said.new = Some(V);
         let State::Waits { on, one, whom, .. } = *waits else { panic!("a copy waits as well") };
         assert!(!one);
-        assert_eq!((&*on, &*whom), ("1 session and 2 programs", "The update waits for Fix the login, node and top"));
+        assert_eq!(
+            (&*on, &*whom),
+            ("1 session and 2 programs", "The update is waiting for Fix the login, node and top")
+        );
         said.engine = None;
         // For its ten seconds it speaks at the bottom, and the settings go on with what is so.
         said.look = Look::Looks;
@@ -354,7 +357,7 @@ mod tests {
         let (foot, set) = now(&said, Some(false)).says();
         assert_eq!(
             (words(&foot.unwrap()), words(&set)),
-            ("Now on 0.0.8; What is new".into(), "Updates are off".into())
+            ("Updated to 0.0.8; What's new".into(), "Updates are off".into())
         );
         said.new = None;
         said.line = Line::Refused { why: "x".into(), long: true };
@@ -381,49 +384,49 @@ mod tests {
         for read in [false, true] {
             for (looks, line, look, set) in [
                 (Some(false), Line::Nothing, Look::Not, "Updates are off"),
-                (None, Line::Nothing, Look::Not, "This copy does not update itself; Get the newest"),
+                (None, Line::Nothing, Look::Not, "This copy can't update itself; Download"),
                 (Some(true), Line::Nothing, Look::Looks, "Checking (turns)"),
-                (Some(true), Line::Nothing, Look::Away, "No connection. Nova tries again by itself; Check"),
+                (Some(true), Line::Nothing, Look::Away, "No connection. Nova tries again automatically; Check"),
                 (
                     Some(true),
                     refused(false),
                     Look::Looked(5),
-                    "Update could not be checked. Nova tries again by itself; Check",
+                    "Couldn't check for updates. Nova tries again automatically; Check",
                 ),
                 (
                     Some(true),
                     refused(true),
                     Look::Looked(5),
-                    "Update could not be checked. Nova tries again by itself; Check",
+                    "Couldn't check for updates. Nova tries again automatically; Check",
                 ),
                 (
                     Some(true),
                     full(),
                     Look::Looked(5),
-                    "No room for the update (Make room on the disk, then check again.); Check",
+                    "Not enough disk space for the update (Free up disk space, then check again.); Check",
                 ),
                 (
                     Some(true),
                     Line::Nothing,
                     Look::Looked(5),
-                    "0.0.9 did not open here, so 0.0.8 is back. Nothing to do.; Tell us",
+                    "0.0.9 didn't start, so 0.0.8 is back. You don't need to do anything.; Report a problem",
                 ),
             ] {
                 let said = Said { line, look, back: Some((bad, read)), ..Said::default() };
                 let (foot, says) = state(&said, looks, V, vec![]).says();
                 assert_eq!(words(&says), set);
                 let foot = foot.as_ref().map(words).unwrap_or_default();
-                assert_eq!(foot == "0.0.9 did not open here, so 0.0.8 is back; OK", !read, "{set}: {foot}");
+                assert_eq!(foot == "0.0.9 didn't start, so 0.0.8 is back; OK", !read, "{set}: {foot}");
             }
             // While the engine of before works on, and also when nothing is said of that any more.
             for told in [false, true] {
                 let engine = Some(Runs { threads: 1, programs: vec![] });
                 let said = Said { engine, told, back: Some((bad, read)), ..Said::default() };
                 let (foot, says) = state(&said, Some(true), V, vec![]).says();
-                assert_eq!(words(&says), "0.0.8 is in. It finishes when 1 session is done; Finish now");
+                assert_eq!(words(&says), "0.0.8 is installed. The update finishes when 1 session is done; Update now");
                 let foot = foot.as_ref().map(words).unwrap_or_default();
-                let waits = if told { "" } else { "0.0.8 waits for 1 session; Finish now" };
-                assert_eq!(foot, if read { waits } else { "0.0.9 did not open here, so 0.0.8 is back; OK" });
+                let waits = if told { "" } else { "0.0.8 is waiting for 1 session; Update now" };
+                assert_eq!(foot, if read { waits } else { "0.0.9 didn't start, so 0.0.8 is back; OK" });
             }
             // One that is ready is the answer to it.
             let said = Said { line: Line::Ready(Version(0, 0, 10)), back: Some((bad, read)), ..Said::default() };

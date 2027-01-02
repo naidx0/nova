@@ -47,7 +47,7 @@ fn work(hand: &Rc<Hand>, want: &Want) -> (End, String) {
             if line.shared.board().dialog.is_some() {
                 return (End::Done, String::new());
             }
-            hand.does("Reads");
+            hand.does("Reading");
             hand.stays(true);
             let seen = hand.wipe().and_then(|()| look(line, *all)).map(|seen| seen.text);
             if *picture

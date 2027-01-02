@@ -89,7 +89,7 @@ fn one_is_written_in_where_it_stands_and_the_box_keeps_its_words() {
     });
     // While it is written in it does not go, and neither does the one behind it.
     std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("the turn is over", |s| s.says(".waits-note") == "Waits until you are done");
+    s.until("the turn is over", |s| s.says(".waits-note") == "Paused while you edit");
     s.run(500.0);
     assert!(!s.log().contains("say One") && !s.log().contains("say Two"), "{}", s.log());
     s.press(".waits-keep");
@@ -131,7 +131,7 @@ fn what_is_removed_comes_back_with_undo_and_the_menu_has_all_with_its_key() {
     s.press_with(second, PointerButton::Secondary);
     s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     let all = s.each(".pop:not(.closing) .mi");
-    let names = ["Send now", "Change", "Up", "Join with the one before", "Remove"];
+    let names = ["Send now", "Edit", "Up", "Merge with previous", "Remove"];
     assert!(all.len() == 5 && names.iter().zip(&all).all(|(name, it)| it.trim().starts_with(name)), "{all:?}");
     assert!(all.iter().zip(names).all(|(it, name)| it.trim().len() > name.len()), "each with its key: {all:?}");
     let up = s.all(".pop:not(.closing) .mi")[2];
@@ -496,7 +496,7 @@ fn what_goes_into_the_work_is_a_whole_bubble_from_the_first_picture() {
 /// written.
 #[test]
 fn one_line_in_the_plus_lets_it_wait() {
-    const LINE: &str = "Send when it is done";
+    const LINE: &str = "Send when the agent is done";
     let mut s = Screen::new();
     s.say("between\nsay The till takes each order once now.\nhold");
     s.until("it works", |s| s.says(".answer").contains("The till"));
@@ -521,7 +521,7 @@ fn one_line_in_the_plus_lets_it_wait() {
     s.press(&format!("#plus-{it}"));
     s.until("the menu", |s| !s.all(".pop").is_empty());
     assert!(!s.says(".pop").contains(LINE), "{}", s.says(".pop"));
-    assert_eq!(s.says(".reads-late"), "Reads it when it is done");
+    assert_eq!(s.says(".reads-late"), "Sends when the agent is done");
 }
 
 /// As a person sees it: one that was sent into the turn, one that is written in, and two behind it.
@@ -638,7 +638,7 @@ fn new_words_that_came_too_late_stand_in_the_list_with_both_ways_out() {
     };
     stands(&mut s);
     let line = s.says(".waits-changed");
-    for says in ["Use the oat milk", "Changed, not sent", "Send", "Take away"] {
+    for says in ["Use the oat milk", "Edited, not sent", "Send", "Discard"] {
         assert!(line.contains(says), "{says}: {line}");
     }
     assert_eq!(lines(&s), ["Use the oat milk", "say One"], "over what waits");

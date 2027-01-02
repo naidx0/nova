@@ -17,6 +17,7 @@ use stencil_window::{Host, Wake};
 
 use crate::disk::{Disk, Lies};
 use crate::engine::{Engine, Hears, Talk};
+use crate::float::by::{self, By};
 use crate::flow::Flow;
 use crate::left::bring;
 use crate::news::News;
@@ -113,6 +114,8 @@ pub struct Nova {
     pub presses: u32,
     /// It was pressed where one of the same kind was pressed before, and the pointer lay still between the two.
     pub again: bool,
+    /// What was pressed for what is done now.
+    by: Option<By>,
     pub data: PathBuf,
     /// Its agent only pretends, and nothing it does reaches what is the person's.
     pub pretend: bool,
@@ -233,7 +236,7 @@ pub fn lies(data: &Path, small: bool, no: u32) -> Lies {
 }
 
 fn trouble(data: &Path, why: &std::io::Error) -> String {
-    format!("Nova cannot use the folder {}: {why}", data.display())
+    format!("Nova can't use the folder {}: {why}", data.display())
 }
 
 /// For `window/tests/starts.py`: when the first greeting of the engine here came, and the first words of a session.
@@ -333,6 +336,7 @@ impl Nova {
             down: f64::NEG_INFINITY,
             presses: 1,
             again: false,
+            by: None,
             data,
             pretend: false,
             small,
@@ -471,7 +475,23 @@ impl Nova {
     /// drawing.
     pub fn later(&mut self, does: impl FnOnce(&mut Document, &Self) + 'static) {
         self.stirs();
-        self.later.push(Box::new(does));
+        match self.by.clone() {
+            None => self.later.push(Box::new(does)),
+            by => self.later.push(Box::new(move |doc, nova| by::again(doc, by, |doc| does(doc, nova)))),
+        }
+    }
+
+    /// What was pressed for this. Nothing when it came without a press.
+    pub fn by(&self) -> Option<By> {
+        self.by.clone()
+    }
+
+    /// What goes on later because of that press, when a file was chosen or somebody answered.
+    pub fn as_pressed<T>(&mut self, by: Option<By>, does: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.by, by);
+        let it = does(self);
+        self.by = was;
+        it
     }
 
     /// One pane has the whole window but for the tabs, and the list is away.
@@ -558,7 +578,7 @@ impl Nova {
             let post = self.post();
             self.system(move |host| {
                 if if shows { host.reveal_path(&path) } else { host.open_path(&path) }.is_err() {
-                    post.send(|n: &mut Self| n.tell("Nothing here opens this file."));
+                    post.send(|n: &mut Self| n.tell("No app on this computer opens this file."));
                 }
             });
         }
@@ -572,7 +592,8 @@ impl Nova {
             let all = std::fs::read_to_string(file).unwrap_or_default();
             return then(self, all.lines().map(PathBuf::from).collect());
         }
-        self.dialogs.push((dialog, Box::new(then)));
+        let by = self.by();
+        self.dialogs.push((dialog, Box::new(move |n, all| n.as_pressed(by, |n| then(n, all)))));
     }
 
     /// The same for a place to write to: it is given one, or nothing happens.
@@ -582,7 +603,8 @@ impl Nova {
             let all = std::fs::read_to_string(file).unwrap_or_default();
             return then(self, all.lines().map(PathBuf::from).collect());
         }
-        self.saves.push((dialog, Box::new(then)));
+        let by = self.by();
+        self.saves.push((dialog, Box::new(move |n, all| n.as_pressed(by, |n| then(n, all)))));
     }
 
     /// For what another thread will say.
@@ -630,7 +652,7 @@ impl Nova {
 
     /// Something was let go and is where it was to go. As long as this stands there one press takes it back.
     pub fn tell_back(&mut self, words: impl Into<String>, does: impl Fn(&mut Self) + 'static) {
-        self.tell_with(words, "Bring back", does);
+        self.tell_with(words, "Reopen", does);
         self.note.as_mut().into_iter().for_each(|it| it.1 = self.clock + BACK);
     }
 
@@ -779,6 +801,10 @@ impl Nova {
         self.later(|doc, nova| {
             // While one looks for something the words belong there.
             if nova.desk.over() != Over::Nothing {
+                return;
+            }
+            // Nor is a letter or an Enter for the box while it is asked who will see something: the search that led there closes.
+            if nova.is_open(crate::gives::ASKS) {
                 return;
             }
             let reached = nova.desk.nova().filter(|_| nova.is_open(reach::NAME)).map(View::Thing);
@@ -1185,7 +1211,7 @@ impl Nova {
                 if let Err(why) = std::fs::remove_dir_all(&it)
                     && it.exists()
                 {
-                    eprintln!("The words of a window that was closed stay in {}: {why}", it.display());
+                    eprintln!("Couldn't restore drafts from a closed window. They're in {}: {why}", it.display());
                 }
             }
         }

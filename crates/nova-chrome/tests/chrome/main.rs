@@ -170,7 +170,7 @@ fn it_ends_with_one_press_wherever_the_person_is() {
     assert!(w.browser.button().contains("take it back"));
     lent.end();
     over(&lent);
-    until("the button", || (w.browser.button() == "Lend this tab to Nova").then_some(()));
+    until("the button", || (w.browser.button() == "Share this tab with Nova").then_some(()));
     // The same tab once more, and it is closed.
     let before = w.tabs.lock().expect("the list").len();
     w.browser.press(&tab);
@@ -183,7 +183,7 @@ fn it_ends_with_one_press_wherever_the_person_is() {
     w.door = None;
     let tab = w.browser.open(&w.site.at("/links"));
     w.browser.press(&tab);
-    until("the button", || w.browser.button().starts_with("Nova is not open").then_some(()));
+    until("the button", || w.browser.button().starts_with("Nova isn't open").then_some(()));
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn frames_dialogs_and_new_tabs_are_as_on_a_page_of_novas_own() {
     assert!(said.contains("link \"Two\""), "{said}");
     let shut = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port();
     let why = run(&lent, &format!(r#"goto("http://127.0.0.1:{shut}/")"#));
-    assert!(why.end == End::Failed && why.text.contains("the site does not answer"), "{}", why.text);
+    assert!(why.end == End::Failed && why.text.contains("the site isn't responding"), "{}", why.text);
 }
 
 /// Whatever Nova asks for: here Nova itself says words that it never says.

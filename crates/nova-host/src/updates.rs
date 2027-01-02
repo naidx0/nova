@@ -57,7 +57,7 @@ const SAYS: Duration = Duration::from_secs(60);
 const REACHES: Duration = Duration::from_secs(5);
 /// The longest answer of the registry has some thirty megabytes, for thousands of versions.
 const BYTES: u64 = 128 << 20;
-const NOT_COME: &str = "The newer version did not come. Nova tries it again in an hour.";
+const NOT_COME: &str = "The update couldn't be downloaded. Nova tries again in an hour.";
 
 /// What came of it when a newer program was to come.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -206,15 +206,15 @@ impl Was {
 }
 
 /// Ends the sentence about a bad one that somebody works with, until it is gone.
-const COMES_BACK: &str = "comes back as soon as nothing works with that one.";
-const IS_BACK: &str = "is there again.";
+const COMES_BACK: &str = "returns when no session is using this one.";
+const IS_BACK: &str = "is installed again.";
 /// `was`: empty when nobody knew the number of the one before.
 fn not_here(version: &str, was: &str, how: &str) -> String {
-    let was = if was.is_empty() { "The one before" } else { was };
-    format!("Version {version} did not work here. {was} {how}")
+    let was = if was.is_empty() { "The previous version" } else { was };
+    format!("Version {version} didn't work here. {was} {how}")
 }
 
-const NOT_JUDGED: &str = "Nobody can say without the network whether it works.";
+const NOT_JUDGED: &str = "Nova can't check if it works while offline.";
 
 pub(crate) async fn keep(host: Arc<Host>) {
     let Some(how) = host.limits.renews else { return };
@@ -439,7 +439,7 @@ impl Host {
     /// Once, however often it is looked again.
     fn says_it_waits(self: &Arc<Self>, agent: &str) {
         let known = self.renewed(agent);
-        let words = format!("Version {} comes as soon as nothing works with this one.", known.newer);
+        let words = format!("Version {} installs when no session is using this one.", known.newer);
         if !known.newer.is_empty() && known.stuck != words {
             self.knows(agent, |it| (it.stuck, it.renew) = (words, String::new()));
             self.tells_renewal(agent);
@@ -698,15 +698,16 @@ impl Host {
             _ => DAY,
         };
         let (stuck, renew) = match &took {
-            Took::NoRights => (format!("Version {want} needs an administrator."), put.command(&want)),
-            Took::NoRoom => (format!("There is no room on the disk for version {want}."), String::new()),
+            Took::NoRights => (format!("Installing version {want} needs an administrator."), put.command(&want)),
+            Took::NoRoom => (format!("Not enough disk space for version {want}."), String::new()),
             Took::Bad(_) if known.pressed => {
                 let how = if self.renewed(key).open.is_some() { COMES_BACK } else { IS_BACK };
                 (not_here(&want, &put.has, how), String::new())
             }
-            Took::Failed(why) if known.pressed && why == NOT_JUDGED => {
-                (format!("Version {want} is there. Nova tries it once its maker can be reached."), String::new())
-            }
+            Took::Failed(why) if known.pressed && why == NOT_JUDGED => (
+                format!("Version {want} is downloaded. Nova tests it when its maker's server is available."),
+                String::new(),
+            ),
             Took::Failed(_) if known.pressed => (NOT_COME.into(), String::new()),
             _ => Default::default(),
         };
@@ -780,7 +781,7 @@ impl Host {
         self.knows(key, |known| (known.open, known.was) = (Some(put.file.clone()), was.clone()));
         let mut took = put.swaps(want, &keep).await;
         if took == Took::New && !says(program, want).await {
-            took = Took::Bad("It does not start in its place.".into());
+            took = Took::Bad("It doesn't start where it was installed.".into());
         }
         if let (Took::New, Some(agent), Some(was)) = (&took, agent, &was) {
             took = match self.weighs(agent, program, was, true).await {
@@ -824,7 +825,7 @@ impl Host {
         if version.is_some() && !offers && info.catalog_failed && !was.again {
             return None;
         }
-        Some(version.filter(|_| offers).ok_or_else(|| Took::Bad("It does not answer as this agent does.".into())))
+        Some(version.filter(|_| offers).ok_or_else(|| Took::Bad("It doesn't respond like this agent.".into())))
     }
 
     /// The same for one that starts. Nothing: what it does not say can need the network, and that was not there all the time.
@@ -876,7 +877,7 @@ impl Host {
                 None => return Took::Failed(NOT_JUDGED.into()),
                 Some(said) => match said {
                     // It can say that all is well and do nothing.
-                    Ok(version) if version == put.has => Took::Failed("It brought nothing.".into()),
+                    Ok(version) if version == put.has => Took::Failed("The update had no files.".into()),
                     Ok(version) => {
                         self.knows(key, |it| (it.version, it.since) = (version, Some(now())));
                         took
@@ -931,7 +932,7 @@ impl Host {
                 let offers = match (only, makers::news(agent, how.makers)) {
                     (Some(it), _) => it,
                     (None, Some(page)) => {
-                        makers::version(agent, &asked(&page).await?).ok_or("Its maker's page says no version.")?
+                        makers::version(agent, &asked(&page).await?).ok_or("The maker's page lists no version.")?
                     }
                     (None, None) => return Ok(None),
                 };
@@ -1031,8 +1032,11 @@ fn of_npm(said: &[u8]) -> Result<Vec<Release>, String> {
 #[cfg(test)]
 #[test]
 fn the_one_before_is_named_also_where_nobody_knew_its_number() {
-    assert_eq!(not_here("1.1.0", "1.0.0", IS_BACK), "Version 1.1.0 did not work here. 1.0.0 is there again.");
-    assert_eq!(not_here("1.1.0", "", IS_BACK), "Version 1.1.0 did not work here. The one before is there again.");
+    assert_eq!(not_here("1.1.0", "1.0.0", IS_BACK), "Version 1.1.0 didn't work here. 1.0.0 is installed again.");
+    assert_eq!(
+        not_here("1.1.0", "", IS_BACK),
+        "Version 1.1.0 didn't work here. The previous version is installed again."
+    );
 }
 
 #[cfg(test)]

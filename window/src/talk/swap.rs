@@ -22,12 +22,12 @@ pub fn before(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> No
         <div class="swap" class:swapping={it.is_some()}>
             if let Some(it) = it {
                 if let Some((from, to)) = &it.accounts {
-                    <button class="act bare swap-now" title={format!("Keep {from}")} aria-label={format!("{from} is at work. Keep it")}
+                    <button class="act bare swap-now" title={format!("Keep {from}")} aria-label={format!("{from} is working. Keep it")}
                         on:click={press(move |n| { n.act(|d| d.stay(thing)); n.focus_box(); })}><span class="swap-account">{from}</span></button>
                     <span class="swap-to" aria-hidden="true"><i:arrow-right class="small"/></span>
                     <span class="swap-account">{to}</span>
                 } else {
-                <button class="act bare swap-now" title={format!("Keep {}", it.now.whole())} aria-label={format!("{} is at work. Keep it", it.now.whole())}
+                <button class="act bare swap-now" title={format!("Keep {}", it.now.whole())} aria-label={format!("{} is working. Keep it", it.now.whole())}
                     on:click={press(move |n| { n.act(|d| d.stay(thing)); n.focus_box(); })}>
                     if it.same {
                         <span>{it.now.effort}</span>

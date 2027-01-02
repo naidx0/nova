@@ -1434,9 +1434,9 @@ fn goes_to(nova: &Nova, onto: Onto) -> String {
         Onto::Pane(_, Side::Up) => "Open above".into(),
         Onto::Pane(_, Side::Down) => "Open below".into(),
         Onto::Group(group) => {
-            format!("Into {}", group.and_then(|at| nova.desk.group(at)).map_or(words::DEFAULT, |it| &it.name))
+            format!("Move to {}", group.and_then(|at| nova.desk.group(at)).map_or(words::DEFAULT, |it| &it.name))
         }
-        Onto::Tab(_) => "Into this tab".into(),
+        Onto::Tab(_) => "Add to this tab".into(),
         Onto::Strip(_) => String::new(),
     }
 }

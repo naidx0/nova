@@ -295,7 +295,7 @@ pub fn boot(args: &[String], _mode: Mode) -> Result<Window, String> {
     #[cfg(not(feature = "harness"))]
     keeps_no_notes();
     let here = setup::here();
-    let data = work(args).ok_or("There is no folder for Nova to keep its work in.")?;
+    let data = work(args).ok_or("Nova can't find a folder to store its data.")?;
     // `<name>=<address>`, one or more: made-up services, for a walk that never leaves this computer.
     #[cfg(feature = "harness")]
     for (name, url) in std::env::var("NOVA_SERVICE").unwrap_or_default().split(' ').filter_map(|it| it.split_once('='))
@@ -477,7 +477,6 @@ impl Window {
         all::listen(&mut ui);
         ui.set_selection_serializer(Some(std::rc::Rc::new(crate::shown::Copies)));
         let mut areas = if small { over::areas(root) } else { areas::all(root) };
-        crate::signs::knows(&mut ui, &nova.desk);
         areas.iter_mut().for_each(|area| area.draw(&mut ui, &nova, &News::first()));
         Self {
             ui,
@@ -578,7 +577,6 @@ impl Window {
     fn show(&mut self) {
         let news = self.nova.take_news();
         if !news.is_empty() {
-            crate::signs::knows(&mut self.ui, &self.nova.desk);
             self.areas.iter_mut().for_each(|area| area.draw(&mut self.ui, &self.nova, &news));
             press::goes(&mut self.ui, &self.nova);
         }

@@ -248,7 +248,7 @@ fn shut(it: &Far) -> Option<String> {
     let name = called(&it.on);
     match () {
         () if it.never => Some(format!("It never began on {name}. Start another one.")),
-        () if it.on.lost => Some(format!("{name} is not paired with this computer any more.")),
+        () if it.on.lost => Some(format!("{name} is no longer paired with this computer.")),
         () if it.unknown => Some(format!("{name} knows nothing of it any more. Start another one.")),
         () => None,
     }
@@ -677,7 +677,7 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     given_there(w, act, &name)?;
     // A stop waits for it, and goes there before all else.
     if it.on.away.is_some() && *by == Who::Me && !stops {
-        return refuse(NoCode::Failed, format!("{name} is away. Try again when it is back."));
+        return refuse(NoCode::Failed, format!("{name} is offline. Try again when it's back online."));
     }
     match act {
         Act::Copy { .. } => {
@@ -976,7 +976,7 @@ fn never_began(w: &mut Write, thing: ThingId, mut it: Far, why: &str, took: &mut
     }
     it.never = true;
     if let Some(mut row) = w.thing(thing)? {
-        row.fails(words::line(&format!("It did not begin on {name}: {why}")));
+        row.fails(words::line(&format!("Couldn't start on {name}: {why}")));
         if why == STOPPED {
             (row.mark, row.line) = (Mark::Seen, nova_model::STOPPED.into());
         }
@@ -2596,7 +2596,12 @@ fn one_of(twins: &[HostId], id: HostId, name: &str) -> Result<()> {
 
 pub(super) const AWAY: &str = "away";
 pub(super) const UNKNOWN: &str = "not reached yet";
-const OLDER: &str = "there, with an older Nova that takes no helpers yet";
+const OLDER: &str = "on an older version of Nova that can't run helpers yet";
+
+/// The same in a sentence. `AWAY` goes over the wire, and older ones know it by that word.
+fn said_of(why: &str) -> &str {
+    if why == AWAY { "offline" } else { why }
+}
 
 /// What another computer is asked about itself: whether it has this repository, how it stands, and whether a helper with
 /// this agent could begin there now.
@@ -2826,7 +2831,7 @@ impl Host {
             Err(OLDER) => refuse(
                 NoCode::Failed,
                 format!(
-                    "Nova on {} is older and takes no helpers yet, or the line broke. Nothing was started. Try again, or the \
+                    "Nova on {} is an older version that can't run helpers yet, or the connection was lost. Nothing was started. Try again, or the \
                      person updates it there.",
                     plain(name)
                 ),
@@ -2834,8 +2839,7 @@ impl Host {
             Err(UNKNOWN) => refuse(
                 NoCode::Failed,
                 format!(
-                    "{} could not be reached for {} seconds, and nobody knows whether it is away. Nothing was started. Try \
-                     again, or start it here.",
+                    "Couldn't reach {} in {} seconds, so nothing was started. Try again, or start it here.",
                     plain(name),
                     WANTED.as_secs()
                 ),
@@ -2843,7 +2847,7 @@ impl Host {
             Err(_) => refuse(
                 NoCode::Failed,
                 format!(
-                    "{} is away, so nothing was started. Start it here, or when that computer is awake.",
+                    "{} is offline, so nothing was started. Start it here, or when that computer is back online.",
                     plain(name)
                 ),
             ),
@@ -3208,12 +3212,12 @@ impl Host {
         let twins: Vec<_> = asked.iter().filter(|it| is_twin(it)).map(|_| on.host).collect();
         one_of(&twins, on.host, &name)?;
         let Some(it) = asked.into_iter().find(|it| Some(&it.route) == route.as_ref()) else {
-            return refuse(NoCode::Missing, format!("{name} is not paired with this computer any more."));
+            return refuse(NoCode::Missing, format!("{name} is no longer paired with this computer."));
         };
         let it = self.waits_for(it, on.host, look).await?;
         let there = match it.there {
             Ok(it) => it,
-            Err(why) => return refuse(NoCode::Failed, format!("{name} is {why}.")),
+            Err(why) => return refuse(NoCode::Failed, format!("{name} is {}.", said_of(why))),
         };
         let repo = match repo.as_ref().map_or(Ok(()), |repo| lies_there(&name, &there, repo)) {
             Err(_) if !needs => None,
@@ -3340,7 +3344,7 @@ impl Host {
         one_of(&asked.iter().filter(|it| is_twin(it)).map(|_| id).collect::<Vec<_>>(), id, &name)?;
         match asked.into_iter().find(|it| it.route == tag(&peer)).map(|it| it.there) {
             Some(Ok(there)) if there.host.id == id => Ok((peer, there)),
-            Some(Err(why)) => refuse(NoCode::Failed, format!("{name} is {why}.")),
+            Some(Err(why)) => refuse(NoCode::Failed, format!("{name} is {}.", said_of(why))),
             _ => refuse(NoCode::Failed, format!("{name} is another computer now.")),
         }
     }

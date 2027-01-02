@@ -19,7 +19,7 @@ async function phone(t) {
         if (path === "client.mjs") return route.fulfill({contentType:"text/javascript", body:""})
         if (path === "dots.mjs") {
             const drawings = ["mark", "icons"].map(it => readFileSync(join(root, "docs/ideas/third", it + ".js"), "utf8"))
-            return route.fulfill({contentType:"text/javascript", body:drawings.join("\n") + "\nexport {ICONS,mark}; export const CELL='', WHO=[], INKS=[]"})
+            return route.fulfill({contentType:"text/javascript", body:drawings.join("\n") + "\nexport {ICONS,mark}; export const MAKERS={'':''}"})
         }
         const file = [join(web, path), join(root, "assets", path), join(root, "assets/fonts", path),
             ...["own", "carbon"].map(kit => join(root, "window/icons", kit, path.split("/").pop()))].find(existsSync)
@@ -217,7 +217,7 @@ test("the pictures of an answer come into their places and a press shows one lar
         }
         const {came} = await import("./talk.mjs"), skies = {"was.png":"#54412c", "is.png":"#1f3a4d", "Night.png":"#1b2030"}
         await came(asked.map(([row, file, room]) => ({thread:"a", row, file, room, ...file === "Black.png"
-            ? {says:"This picture is not there"} : {picture:draw(480, 300, skies[file] ?? "#333333")}})))
+            ? {says:"This image no longer exists"} : {picture:draw(480, 300, skies[file] ?? "#333333")}})))
         const tiles = [...document.querySelectorAll(".shot>i")]
         await Promise.all([...document.querySelectorAll(".shot img")].map(it => it.decode()))
         const [was, is, third] = tiles.map(it => it.getBoundingClientRect())
@@ -234,7 +234,7 @@ test("the pictures of an answer come into their places and a press shows one lar
     }
     assert.deepEqual(got.asked.slice(0, 3), [["1", "was.png", [540, 1040]], ["1", "is.png", [540, 1040]], ["1", "Night.png", [1080, 540]]])
     assert.ok(got.asked.length < 6, "those further along the row wait until somebody swipes")
-    assert.deepEqual([got.seen.slice(0, 3), got.says], [[true, true, true], "This picture is not there"])
+    assert.deepEqual([got.seen.slice(0, 3), got.says], [[true, true, true], "This image no longer exists"])
     assert.ok(got.beside && got.whole && got.swipes && got.page, JSON.stringify(got))
     assert.deepEqual(got.presses[0].slice(0, 2).map(it => it.file ?? it), ["look", "was.png"])
     assert.equal(got.presses[0][1].shot, true, "as a picture of an answer, not as a file to read")
@@ -263,14 +263,14 @@ test("one that cannot be read says so, and a drawing may begin with an empty lin
         await came(requests.flatMap(it => it.files).filter(it => given[it[1]]).map(([row, file, room]) => ({thread:"a", row, file, room, picture:given[file]})))
         return [...document.querySelectorAll(".both .shot>i")].map(it => it.querySelector("img") ? "a picture" : it.textContent)
     })
-    assert.deepEqual(says, ["This cannot be shown as a picture", "a picture"])
+    assert.deepEqual(says, ["Can't show this as an image", "a picture"])
 })
 
 test("one that was missing is asked for again when somebody comes back, or the computer does", async t => {
     const page = await phone(t)
     const missing = () => page.evaluate(async () => {
         const {came} = await import("./talk.mjs"), all = requests.splice(0).flatMap(it => it.files)
-        await came(all.map(([row, file, room]) => ({thread:"a", row, file, room, says:"This picture is not there"})))
+        await came(all.map(([row, file, room]) => ({thread:"a", row, file, room, says:"This image no longer exists"})))
         return all.length
     })
     await answers(page)

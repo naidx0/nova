@@ -44,8 +44,8 @@ fragment said on Comment { id body createdAt viewerDidAuthor author { login } ..
 const ANSWER: &str = "mutation($talk: ID!, $words: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $talk, body: $words}) { comment { id } } }";
 const SETTLE: &str = "mutation($talk: ID!) { resolveReviewThread(input: {threadId: $talk}) { thread { id } } }";
 const REOPEN: &str = "mutation($talk: ID!) { unresolveReviewThread(input: {threadId: $talk}) { thread { id } } }";
-const ODD: &str = "GitHub answered something that Nova cannot read.";
-const OLD: &str = "The pull request is another one now than you saw. Look again.";
+const ODD: &str = "Couldn't read GitHub's response.";
+const OLD: &str = "This pull request changed since you opened it. Review it again.";
 
 fn text<'a>(it: &'a Value, name: &str) -> &'a str {
     it[name].as_str().unwrap_or_default()
@@ -77,7 +77,7 @@ pub fn link(url: &str) -> Option<String> {
 }
 
 fn remark(it: &Value) -> Remark {
-    let who = it["author"]["login"].as_str().unwrap_or("Somebody who left");
+    let who = it["author"]["login"].as_str().unwrap_or("Deleted user");
     Remark {
         who: who.into(),
         mine: it["viewerDidAuthor"] == true,
@@ -272,7 +272,7 @@ fn host(url: &str) -> &str {
 
 pub fn not_so(said: &Heard) -> String {
     if said.signed_out() {
-        return "The program gh is not signed in. Run `gh auth login` in a terminal, then look again.".into();
+        return "GitHub CLI (gh) isn't signed in. Run `gh auth login` in a terminal, then try again.".into();
     }
     format!("GitHub says: {}", complaint(&said.err))
 }
@@ -360,7 +360,7 @@ impl Book {
     pub fn answer(&self, url: &str, talk: Option<&str>, words: &str) -> Result<()> {
         let words = words.trim();
         if words.is_empty() {
-            return no(NoCode::Invalid, "An answer needs words.");
+            return no(NoCode::Invalid, "Enter a reply.");
         }
         let gh = self.talks_in(url, talk)?;
         let Some(talk) = talk else {

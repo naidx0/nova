@@ -334,7 +334,7 @@ impl Page {
                 (Turn::SignIn, "The site asks at another address. Nothing was filled in there.")
             }
             Err(Stop::Press) => (Turn::SignIn, "Nova doesn't know which button signs in here. Sign in yourself."),
-            Ok(SignedIn::Sent) => (Turn::SignIn, "Nova can't tell if you're signed in. Look at the page."),
+            Ok(SignedIn::Sent) => (Turn::SignIn, "Nova can't tell if you're signed in. Check the page."),
             _ => {
                 // The person can have it by now, and then it stays as it is.
                 if self.shared.board().holder != Holder::Person {

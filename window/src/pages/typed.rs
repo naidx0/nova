@@ -143,7 +143,7 @@ pub fn offers(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> No
     };
     // A press on it leaves the keyboard in the line: without it the line would be gone before the press came.
     ui!(retain doc, at =>
-        <div class="glass page-offers" role="group" aria-label="What Enter does" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
+        <div class="glass page-offers" role="group" aria-label="Suggestions" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
             for (i, hit) in all.iter().enumerate(), key = i {
                 <div>{|doc: &mut Document, at| {
                     let to = hit.clone();

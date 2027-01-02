@@ -10,15 +10,15 @@ use std::{
 
 fn sure(nova: &Nova, work: bool) -> Said<bool> {
     if !io::stdin().is_terminal() {
-        return Err("Nobody is there to ask. To take Nova off without a question: nova off --quiet".into());
+        return Err("Nova can't ask for confirmation here. To uninstall without confirmation: nova off --quiet".into());
     }
-    println!("Nova goes from this computer, and what agents are doing now stops.");
+    println!("This uninstalls Nova from this computer and stops everything agents are doing.");
     if work {
-        println!("Your work in {} goes too, with the keys. This cannot be undone.", nova.data().display());
+        println!("Your data in {} is deleted too, including the keys. This can't be undone.", nova.data().display());
     } else {
-        println!("Your work and the keys stay in {}. All is there again if Nova comes back.", nova.data().display());
+        println!("Your data and the keys stay in {}. Reinstall Nova to use them again.", nova.data().display());
     }
-    print!("Take it off? Write yes: ");
+    print!("Uninstall? Type yes: ");
     io::stdout().flush().map_err(|e| e.to_string())?;
     let mut said = String::new();
     io::stdin().read_line(&mut said).map_err(|e| e.to_string())?;
@@ -29,9 +29,9 @@ pub fn off(nova: &Nova, work: bool, quiet: bool) -> Said<ExitCode> {
     let (is_here, has_work) = (nova.home.places.root.exists(), nova.data().exists());
     if !is_here && !(work && has_work) {
         service::goes(nova);
-        println!("Nova is not on this computer.");
+        println!("Nova isn't installed on this computer.");
         if has_work {
-            println!("Your work is still in {}.", nova.data().display());
+            println!("Your data is still in {}.", nova.data().display());
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -49,15 +49,15 @@ pub fn off(nova: &Nova, work: bool, quiet: bool) -> Said<ExitCode> {
     }
     service::goes(nova);
     if work && let Err(why) = keys::gone(nova) {
-        println!("{why} What Nova kept in it stays there, under the name Nova.");
+        println!("{why} What Nova stored there stays, under the name Nova.");
     }
     let gone = nova.home.off(work, |_| Ok(()));
     // It was taken off before, and the work goes now.
     let gone = gone.or_else(|why| if !is_here && why.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(why) });
-    gone.map_err(|why| format!("Not all of it went: {why}. Say it once more: nova off"))?;
-    println!("Nova is gone from this computer.");
+    gone.map_err(|why| format!("Couldn't remove everything: {why}. Try again: nova off"))?;
+    println!("Nova was uninstalled.");
     if !work {
-        println!("Your work is still in {}.", nova.data().display());
+        println!("Your data is still in {}.", nova.data().display());
     }
     Ok(ExitCode::SUCCESS)
 }

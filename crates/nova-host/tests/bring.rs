@@ -272,7 +272,7 @@ async fn a_session_of_t3_code_comes_over_once_with_its_name_and_both_sides() {
         let step =
             |it: &Item| if let Body::Call(it) = &it.body { Some((it.tool.clone(), it.target.clone())) } else { None };
         assert_eq!(w.all(row.id).filter_map(step).collect::<Vec<_>>(), [(Tool::Web, "example.com".into())]);
-        assert_eq!(w.notes(row.id), ["Nova did not know 2 lines of its log."]);
+        assert_eq!(w.notes(row.id), ["Nova skipped 2 lines it couldn't read."]);
         assert_eq!(w.spaces[&w.thing(row.id).workspace].folder.as_deref(), shop.to_str());
         engine.kill_and_start();
         let mut w = Window::open(home);
@@ -307,7 +307,7 @@ async fn the_project_of_t3_code_counts_where_the_folder_is_gone() {
     let one = all.iter().find(|it| it.session == "one").unwrap();
     assert_eq!((&*one.name, &*one.folder, &one.reason), ("From T3", home.to_str().unwrap(), &None));
     let two = all.iter().find(|it| it.session == "two").unwrap();
-    assert_eq!(two.reason.as_deref(), Some("Its folder is gone"));
+    assert_eq!(two.reason.as_deref(), Some("Folder not found"));
     for it in &all {
         w.ok(brings(it)).await;
         w.look_at(it.id).await;
@@ -350,8 +350,8 @@ async fn a_log_that_is_not_the_one_of_the_list_does_not_come() {
     let words = |it: &Outcome| if let Outcome::No(no) = it { Some(no.words.clone()) } else { None };
     let mut words: Vec<_> = w.done.iter().filter_map(|it| words(&it.1)).collect();
     words.sort();
-    let changed = "It has changed since this list. Look again.";
-    assert_eq!(words, [changed, changed, changed, "It is not there any more."]);
+    let changed = "This changed since the list was made. Refresh it.";
+    assert_eq!(words, [changed, changed, changed, "This no longer exists."]);
     let id = |name: &str| all.iter().find(|it| it.session == name).unwrap().id;
     w.until("the one that stayed", |w| w.things.contains_key(&id("stays"))).await;
     assert!(["grown", "same-size", "other-folder", "gone"].iter().all(|it| !w.things.contains_key(&id(it))));
@@ -450,8 +450,8 @@ async fn only_logs_of_sessions_are_looked_at() {
     let mut w = Window::open(home);
     let all = looks(&mut w).await;
     let [row] = &all.rows[..] else { panic!("{all:?}") };
-    assert_eq!((&*row.agent, row.reason.as_deref()), ("omp", Some("Only to read")));
-    assert_eq!(all.issues, ["Nothing comes from Antigravity, Devin and OpenCode yet."]);
+    assert_eq!((&*row.agent, row.reason.as_deref()), ("omp", Some("Read-only")));
+    assert_eq!(all.issues, ["Importing from Antigravity, Devin and OpenCode isn't available yet."]);
     w.ok(brings(row)).await;
     // It would go on in the original, so nothing is said there.
     let say = Act::Say {
@@ -485,7 +485,7 @@ async fn the_list_reads_little_and_what_comes_is_whole() {
     // A long thread comes in parts.
     w.until("all of it", |w| w.all(row.id).count() == 5).await;
     assert_eq!(w.words(row.id).last(), Some(&"End here"));
-    assert_eq!(w.notes(row.id), ["Nova did not know 1 line of its log."]);
+    assert_eq!(w.notes(row.id), ["Nova skipped 1 line it couldn't read."]);
 }
 
 /// What its program put into the talk by itself is not what the person said, and what stood on the screen counts.

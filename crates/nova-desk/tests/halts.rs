@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{sees::World, world::road};
 
-const ENDED: &str = "It had ended. What runs there now goes on.";
+const ENDED: &str = "It had stopped. What runs there now continues.";
 
 /// A session at work, for the seventh time.
 fn works(w: &mut World, name: &str) -> ThingId {
@@ -170,7 +170,7 @@ fn a_stop_that_nobody_answered_goes_out_once_more_with_a_new_link() {
     anew(&mut w);
     w.app.now += 30_000;
     w.act();
-    assert_eq!(w.app.notes, ["No answer: stopped Stock"]);
+    assert_eq!(w.app.notes, ["No response: stopped Stock"]);
     assert!(!w.app.desk.stopping(t));
     w.rest();
     assert_eq!(sent(&w).len(), 1, "too late");
@@ -194,8 +194,8 @@ fn what_went_away_with_its_link_says_so_and_can_be_done_then() {
         anew(&mut w);
         assert_eq!(w.app.notes, Vec::<String>::new(), "nobody can do it before there is a line");
         w.rest();
-        let says = if left { "No answer" } else { "Not sent" };
-        assert_eq!(w.app.notes, [format!("{says}: named Payments anew [Do it now]")]);
+        let says = if left { "No response" } else { "Not sent" };
+        assert_eq!(w.app.notes, [format!("{says}: renamed Payments [Do it now]")]);
         let mine = |w: &World| sent(w).into_iter().filter(|it| !matches!(it.act, Act::RightsHere { .. }));
         assert_eq!(mine(&w).count(), usize::from(left), "it goes nowhere by itself");
         w.app.desk.do_missed();
@@ -231,7 +231,7 @@ fn a_start_goes_out_with_the_next_line_and_without_an_answer_it_can_be_pressed_a
     press(&mut w);
     w.app.now += 30_000;
     w.act();
-    assert_eq!(w.app.notes, ["No answer: started Shop [Do it now]"]);
+    assert_eq!(w.app.notes, ["No response: started Shop [Do it now]"]);
     w.app.desk.do_missed();
     w.act();
     let all = sent(&w);
@@ -242,7 +242,7 @@ fn a_start_goes_out_with_the_next_line_and_without_an_answer_it_can_be_pressed_a
 /// Meanwhile somebody started it, or did more there. Then nothing is offered that does something else than it was.
 #[test]
 fn what_cannot_be_done_as_it_was_is_only_told() {
-    for (gone, says) in [(true, "No answer: started Shop"), (false, "Not sent: named Payments anew")] {
+    for (gone, says) in [(true, "No response: started Shop"), (false, "Not sent: renamed Payments")] {
         let mut w = World::new(1);
         let t = w.thread(0, "Payments");
         w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Stopped)]));
@@ -281,7 +281,7 @@ fn several_that_did_not_go_say_so_once() {
     w.act();
     anew(&mut w);
     w.rest();
-    assert_eq!(w.app.notes, ["3 presses were not answered [Do it now]"]);
+    assert_eq!(w.app.notes, ["No response to 3 actions [Do it now]"]);
     let first = sent(&w);
     w.app.desk.do_missed();
     w.act();
@@ -438,11 +438,11 @@ fn what_somebody_did_meanwhile_is_told_at_the_press() {
     w.act();
     w.app.now += 30_000;
     w.act();
-    assert_eq!(w.app.notes.last().unwrap(), "No answer: started Shop [Do it now]");
+    assert_eq!(w.app.notes.last().unwrap(), "No response: started Shop [Do it now]");
     w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Runs)]));
     w.app.notes.clear();
     (w.app.desk.do_missed(), w.act());
-    assert_eq!(w.app.notes, ["Changed meanwhile, so not done: started Shop"]);
+    assert_eq!(w.app.notes, ["Something changed in the meantime. Not done: started Shop"]);
 }
 
 /// A step is no plan, and what is kept or begun is not stopped.

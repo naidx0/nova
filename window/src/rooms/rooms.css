@@ -36,6 +36,8 @@
 .room-reads { width: min(800px, calc(100vw - 32px)); }
 .room-reads-head { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 12px 6px 20px; }
 .room-why { padding: 8px 20px 24px; font: var(--interface); color: var(--on-glass); }
+.at-press > .room-reads { width: min(800px, var(--wide)); }
+.at-press .room-text { max-height: min(520px, calc(var(--room) - 72px)); }
 .room-text { max-height: min(520px, calc(100vh - 220px)); padding: 0 20px 16px; user-select: text; }
 .room-code { display: block; height: 22px; font: var(--code); color: var(--words2); white-space: pre; }
 .room-came { background: var(--ok-tint); }

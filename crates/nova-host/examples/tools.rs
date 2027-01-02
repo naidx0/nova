@@ -236,7 +236,7 @@ async fn everybody(p: &mut Place) -> (bool, String) {
     })
     .await;
     let nova = p.nova().await;
-    let said = p.turn(nova, "What is everybody doing?").await;
+    let said = p.turn(nova, "What is everyone working on?").await;
     let links = [search, asks].iter().all(|t| said.contains(&format!("(nova:{})", tools::short(t.0))));
     let lines = said.lines().filter(|l| !l.trim().is_empty()).count();
     p.w.ok(Act::Stop { thing: search }).await;
@@ -898,7 +898,7 @@ async fn learns(p: &mut Place, data: &Path, part: usize) -> (bool, String) {
     p.w = Window::open(data);
     let mut things = vec![];
     for talk in &all {
-        let thing = p.thread("Talk").await;
+        let thing = p.thread("Messages").await;
         p.tell(thing, &talk.said[0]).await;
         let mut program = programs.next().await;
         for (n, words) in talk.said.iter().enumerate() {

@@ -111,7 +111,7 @@ impl Home {
         }
         match now.before {
             Some(old) if self.lives(engine, &system::exe(&self.program(old)), BACK)? => Ok(Behind::Back(id)),
-            _ => Err(io::Error::other(format!("Nova {} does not answer.", id.version))),
+            _ => Err(io::Error::other(format!("Nova {} isn't responding.", id.version))),
         }
     }
 

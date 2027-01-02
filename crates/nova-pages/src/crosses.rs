@@ -14,9 +14,9 @@ use zeroize::Zeroizing;
 use crate::others::Login;
 use crate::signs::{Logins, Secret};
 
-const NOT_MINE: &str = "What came was not for this window, so nothing was kept. Ask again.";
-const NOT_ASKED: &str = "That computer did not ask in a way that Nova knows. It may need the new Nova.";
-const NOT_SEALED: &str = "They could not be sealed, so nothing went.";
+const NOT_MINE: &str = "This response wasn't for this window, so nothing was saved. Try again.";
+const NOT_ASKED: &str = "Nova didn't understand the request. Update Nova on that computer.";
+const NOT_SEALED: &str = "Couldn't encrypt them, so nothing was sent.";
 
 /// What a window waits for. It opens one answer and is gone with it, or with the window.
 pub struct Asking {
@@ -84,7 +84,7 @@ impl Logins {
             .filter_map(|(origin, name)| Some((origin, name, self.own(origin, name).ok()??)))
             .collect();
         if all.is_empty() {
-            return Err("None of them opened, so nothing went.".into());
+            return Err("None of them could be unlocked, so nothing was sent.".into());
         }
         let words: Vec<_> = all.iter().map(|(origin, name, secret)| (origin, name, secret.words())).collect();
         let words = Zeroizing::new(serde_json::to_vec(&words).map_err(|_| NOT_SEALED)?);

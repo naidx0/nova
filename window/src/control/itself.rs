@@ -34,19 +34,19 @@ use crate::{marks, pages, reach, signs};
 /// So many of its last times show.
 const RUNS: usize = 5;
 const ITSELF: &str = "Routines";
-const SMALLEST: &str = "The smallest that can";
+const SMALLEST: &str = "Smallest capable model";
 /// Under the switch, so that nobody finds out later what a run does there.
-const ONLY_READS: &str = "It only reads there. Writing, sending and buying it leaves to you.";
+const ONLY_READS: &str = "It can only read there. Posting, sending and buying is left to you.";
 const TABS: [(&str, &str, bool); 2] = [("nova-activity", "Activity", false), ("nova-library", "Library", true)];
-const RULES: &str = "What Nova decides by itself";
-const KNOWS: &str = "What is known";
-const MAY: &str = "What agents may do";
+const RULES: &str = "What Nova decides automatically";
+const KNOWS: &str = "Memory";
+const MAY: &str = "Agent permissions";
 const FIELD: &str = "new-rule";
 /// What one could begin with: what, and when.
 const READY: [(&str, &str); 3] = [
-    ("What came in overnight", "Every day at 8:00"),
-    ("What was done this week", "Fridays at 16:00"),
-    ("Why a check went red", "When a check goes red"),
+    ("Summarize overnight messages", "Every day at 8:00"),
+    ("Summarize this week's work", "Fridays at 16:00"),
+    ("Explain why a check failed", "When a check fails"),
 ];
 
 /// Enter in the field for what Nova decides by itself.
@@ -167,7 +167,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: bool
                 }
             }
             </div></section>
-            <button id="nova-knows" class="head nova-more" on:click={press(knows)}>"Memory and what agents may do"<i:{Icon::ChevronRight12}/></button>
+            <button id="nova-knows" class="head nova-more" on:click={press(knows)}>"Memory and permissions"<i:{Icon::ChevronRight12}/></button>
             }
         </div>
     )
@@ -189,7 +189,7 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
                 <h3 class="head centre-head">{RULES}</h3>
                 for it in d.rules(), key = it.id.to_string() { <div>{|doc: &mut Document, at| rule(doc, at, nova, page, it)}</div> }
                 <div class="centre-new">{|doc: &mut Document, at|
-                    Entry { id: FIELD, name: "Like: newsletters can wait", begins: "", secret: false, types: None, enter: Rc::new(add), leave: None }.draw(doc, at)
+                    Entry { id: FIELD, name: "For example: newsletters can wait", begins: "", secret: false, types: None, enter: Rc::new(add), leave: None }.draw(doc, at)
                 }</div>
             </section>
             <section aria-label={MAY}>
@@ -230,7 +230,7 @@ fn uses(nova: &Nova) -> Vec<(String, &'static str, List, Option<Row>)> {
         let name = services::known(it).map_or(&*it.name, |it| it.name);
         (
             begins_large(name),
-            if it.writes { "Read there, and change things" } else { "Only read there" },
+            if it.writes { "Read and make changes" } else { "Read-only" },
             List::Connected,
             Some(Row::Server(it.id)),
         )
@@ -238,7 +238,7 @@ fn uses(nova: &Nova) -> Vec<(String, &'static str, List, Option<Row>)> {
     let sites = pages::signed::open_to(nova)
         .into_iter()
         .filter(|it| it.1 == nova_pages::Agents::May)
-        .map(|it| (it.0, "Go there as you", List::Connected, None));
+        .map(|it| (it.0, "Use your sign-in there", List::Connected, None));
     servers.chain(sites).collect()
 }
 
@@ -303,7 +303,7 @@ fn on_off(doc: &mut Document, at: NodeId, it: &Routine, key: &str) -> NodeId {
 
 /// What it needs is not connected: one press leads there.
 fn connects(doc: &mut Document, at: NodeId, service: &'static services::Service) -> NodeId {
-    ui!(retain doc, at => <button class="act pill" data-does="connect" title={format!("{} is not connected", service.name)} aria-label={format!("Connect {}", service.name)} on:click={press(move |n| connect::go(n, service))}>"Connect"</button>)
+    ui!(retain doc, at => <button class="act pill" data-does="connect" title={format!("{} isn't connected", service.name)} aria-label={format!("Connect {}", service.name)} on:click={press(move |n| connect::go(n, service))}>"Connect"</button>)
 }
 
 /// In a talk, where it was just made: its sign while it runs or waits, and its switch. One that is off has a press in its place
@@ -332,7 +332,7 @@ fn try_now(it: &Routine) -> row::Way {
     let id = it.id;
     match runs(it).and_then(|run| run.thing) {
         Some(run) => way("stop", "Stop now", move |n| n.act(|d| d.stop(run))),
-        None => way("now", "Try it now", move |n| n.act(|d| d.do_routine(DoRoutine::Now { id }))),
+        None => way("now", "Run now", move |n| n.act(|d| d.do_routine(DoRoutine::Now { id }))),
     }
 }
 
@@ -385,7 +385,7 @@ fn in_talk(
 ) -> NodeId {
     let (id, title, due) = (it.id, it.called(), due_there(nova, it));
     let open = opened(nova, (item, Some(id)));
-    let mut list = vec![try_now(it), way("change", "Change", move |n| changes(n, id))];
+    let mut list = vec![try_now(it), way("change", "Edit", move |n| changes(n, id))];
     if undoes {
         list.push(way("undo", "Undo", move |n| n.act(|d| d.undo_routines(thing, item))));
     }
@@ -480,7 +480,7 @@ fn saves(doc: &mut Document, id: RoutineId) {
     hand(doc, move |n| {
         let [name, when, what] = &all;
         if what.trim().is_empty() {
-            return n.tell("Say what to do.");
+            return n.tell("Describe what to do.");
         }
         if !n.act(|d| d.change_routine(id, [name, when, what])) {
             return n.tell(routines::SAY_WHEN);
@@ -512,27 +512,27 @@ fn form(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
     let by = nova.desk.routine_by(it).filter(|_| it.chosen).unwrap_or_else(|| SMALLEST.into());
     let (under, as_you) = (format!("who-{id}"), it.as_you);
     let fresh = row::stands(doc, at, WHAT).is_none();
-    let next = if it.paused == Some(Paused::ByYou) { Err("It is off".into()) } else { nova.desk.due_next(it) };
+    let next = if it.paused == Some(Paused::ByYou) { Err("It's off".into()) } else { nova.desk.due_next(it) };
     let node = ui!(retain doc, at =>
         <div class="does-form">
-            <textarea id={WHAT} class="types own-field" rows="1" placeholder="What to do" aria-label="What to do"
+            <textarea id={WHAT} class="types own-field" rows="1" placeholder="Task" aria-label="Task"
                 on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, _| begins(n))}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| match ev.key {
                     Some(Key::Escape) if writes => { taken(ev); hand(doc, leave); }
                     Some(Key::Enter) if ev.mods.primary => { taken(ev); saves(doc, id); }
                     _ => {}
                 }}></textarea>
-            <div class="does-line"><span>"Model"</span><button id={under.clone()} class="act bare does-who" data-does="who" title="Choose who does it" aria-label={format!("Model: {by}")} aria-haspopup="menu" on:click={{
+            <div class="does-line"><span>"Model"</span><button id={under.clone()} class="act bare does-who" data-does="who" title="Choose model" aria-label={format!("Model: {by}")} aria-haspopup="menu" on:click={{
                 let under = under.clone();
                 press(move |n| who(n, id, under.clone()))
             }}><span class="fades">{&by}</span><i:{Icon::ChevronRight12} class="small"/></button></div>
-            <div class="does-line"><span>"Time"</span>{|doc: &mut Document, at| line(WHEN, "When, like: every day at 9:00 and 17:00", &due).draw(doc, at)}</div>
+            <div class="does-line"><span>"Time"</span>{|doc: &mut Document, at| line(WHEN, "For example: every day at 9:00 and 17:00", &due).draw(doc, at)}</div>
             <div class="does-line does-next"><span>"Next"</span><p>{|doc: &mut Document, at| comes(doc, at, next)}</p></div>
             if let Some(service) = nova.desk.routine_lacks(it) {
                 <div class="does-line does-lacks"><span>"Needs"</span><p>{service.name}</p>{|doc: &mut Document, at| connects(doc, at, service)}</div>
             }
             <div class="does-line"><span>"Name"</span>{|doc: &mut Document, at| line(NAME, "Name", &called).draw(doc, at)}</div>
-            {|doc: &mut Document, at| row::switch_line(doc, at, "does-as-you", ("On pages as you", Some(ONLY_READS)), (&format!("as-you-{id}"), "On pages as you"), as_you, move |n| n.act(|d| d.do_routine(DoRoutine::AsYou { id, on: !as_you })))}
+            {|doc: &mut Document, at| row::switch_line(doc, at, "does-as-you", ("Use your sign-ins on websites", Some(ONLY_READS)), (&format!("as-you-{id}"), "Use your sign-ins on websites"), as_you, move |n| n.act(|d| d.do_routine(DoRoutine::AsYou { id, on: !as_you })))}
             if writes {
                 <div class="centre-ways">
                     <button class="act pill" data-does="save" on:click={move |doc: &mut Document, _: &mut Event| saves(doc, id)}>"Save"</button>
@@ -573,7 +573,7 @@ fn who(nova: &mut Nova, id: RoutineId, under: String) {
         let on = |pick: &Pick| is.as_ref().is_some_and(|is| (&is.agent, &is.model) == (&pick.agent, &pick.model));
         all.extend(models.into_iter().map(|(name, pick)| choice(name, on(&pick), model(Some(pick)))));
     }
-    nova.menu(Under::Node(under), "Who does it", all);
+    nova.menu(Under::Node(under), "Model", all);
 }
 
 /// All that it is, open to be changed, how it went the last times, and what can be done with it.
@@ -598,7 +598,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
     let why = why.filter(|why| !last.first().is_some_and(|(words, ..)| words.contains(why)));
     let list = [try_now(it)];
     let without = nova.desk.routine_lacks(it).map(|service| {
-        let says = format!("It works without {}", service.name);
+        let says = format!("Doesn't need {}", service.name);
         (Icon::X, way("without", says, move |n| n.act(|d| d.routine_without(id, service))))
     });
     let always = [
@@ -633,22 +633,22 @@ fn rule(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Rule) -> 
     let id = it.id;
     let more = |doc: &mut Document, at: NodeId| {
         let list = [
-            way("change", "Change", move |n| write(n, Field::Rule(id))),
-            way("drop", "Drop it", move |n| n.act(|d| d.reword_rule(id, ""))),
+            way("change", "Edit", move |n| write(n, Field::Rule(id))),
+            way("drop", "Delete", move |n| n.act(|d| d.reword_rule(id, ""))),
         ];
         ui!(retain doc, at => <div class="centre-says"><div>{|doc: &mut Document, at| ways(doc, at, &list)}</div></div>)
     };
     let about = match nova.desk.decided_by(&it.text) {
         0 => String::new(),
-        1 => "once this week".into(),
-        n => format!("{n} times this week"),
+        1 => "used once this week".into(),
+        n => format!("used {n} times this week"),
     };
     let item = Item {
         bare: true,
         title: it.text.clone(),
         about,
         more: Some(Box::new(more)),
-        writes: Some((Field::Rule(id), "Other words. None drop it.", it.text.clone())),
+        writes: Some((Field::Rule(id), "Edit. Leave empty to delete.", it.text.clone())),
         ..Item::default()
     };
     row::draw(doc, at, page, At::Rule(id), &item)

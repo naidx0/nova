@@ -1,7 +1,10 @@
 //! What a session works towards by itself, in words, and how the person begins it.
 
 use crate::Desk;
-use nova_model::{Act, AskId, Goal, Stage, ThingId, goals::BEGIN};
+use nova_model::{
+    Act, AskId, Goal, Stage, ThingId,
+    goals::{BEGIN, BEGIN_BEFORE},
+};
 
 /// So many numbers are told whole. Of more the first one and the last ones.
 const MOST: usize = 5;
@@ -30,8 +33,10 @@ pub fn came(it: &Goal) -> String {
 impl Desk {
     /// The goal that this question begins, with what can be changed before that.
     pub fn begins(&self, thing: ThingId, ask: AskId) -> Option<&Goal> {
-        let first =
-            self.questions(thing).iter().any(|q| q.id == ask && q.choices.first().is_some_and(|it| it.label == BEGIN));
+        let first = self
+            .questions(thing)
+            .iter()
+            .any(|q| q.id == ask && q.choices.first().is_some_and(|it| [BEGIN, BEGIN_BEFORE].contains(&&*it.label)));
         self.thing(thing)?.goal.as_ref().filter(|it| first && it.is == Stage::Asks(ask))
     }
 

@@ -736,7 +736,9 @@ impl Did {
     /// also when it is called "Removed".
     pub fn of_routine(&self) -> Option<(&'static str, &str)> {
         let (how, rest) = self.name.split_once(", ").filter(|it| self.what == What::Routine && it.1.contains(": "))?;
-        Some((["Made", "Changed", "Paused", "Removed"].into_iter().find(|it| *it == how)?, rest))
+        // "Made" is how it is kept.
+        let all = [("Made", "Created"), ("Changed", "Changed"), ("Paused", "Paused"), ("Removed", "Removed")];
+        Some((all.into_iter().find(|it| it.0 == how)?.1, rest))
     }
 
     /// Its name as one says it today. A step from before 0.0.9 has a look by the word under which it is kept, and another look

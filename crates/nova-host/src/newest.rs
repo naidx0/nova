@@ -232,7 +232,8 @@ impl Host {
                     Ok(true) => host.hands_newest(None),
                     how if host.newest.is_over() => drop(how),
                     how => {
-                        let why = how.err().map_or("It broke off".into(), |why| format!("It broke off: {why}"));
+                        let why =
+                            how.err().map_or("It was interrupted".into(), |why| format!("It was interrupted: {why}"));
                         host.newest.hears(HowNew::Refused { why });
                     }
                 }

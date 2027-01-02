@@ -99,24 +99,24 @@ impl Area for Sheet {
             <div class="room-sheet">
                 <div class="room-in">
                     <h2 class="room-head">{format!("A folder on {}", it.name)}</h2>
-                    <input id={PATH} class="types room-field" type="text" autocomplete="off" placeholder="Its path" aria-label="Its path"
+                    <input id={PATH} class="types room-field" type="text" autocomplete="off" placeholder="Folder path" aria-label="Folder path"
                         on:keydown={|doc: &mut Document, ev: &mut Event| ends(doc, ev, |n, text| if let Some(text) = text { look(n, &text) } else { n.shut() })}/>
                     if let Some(no) = &it.no { <p class="room-words" role="alert">{no}</p> }
-                    else if there.is_none() { <p class="room-words" role="status">"One moment."</p> }
+                    else if there.is_none() { <p class="room-words" role="status">"Loading."</p> }
                     if let Some(there) = there {
                         <div class="elsewhere scrolls soft-end" role="group" aria-label="Folders">
                             if let Some(up) = &there.up {
-                                <button id="elsewhere-up" class="row room-line" on:click={press({ let up = up.clone(); move |n| look(n, &up) })}><i:{Icon::ArrowUp}/><span class="room-called fades">"One up"</span></button>
+                                <button id="elsewhere-up" class="row room-line" on:click={press({ let up = up.clone(); move |n| look(n, &up) })}><i:{Icon::ArrowUp}/><span class="room-called fades">"Up one level"</span></button>
                             }
                             for folder in there.names.iter(), key = folder.clone() {
                                 <button class="row room-line elsewhere-one" on:click={press({ let to = below(folder); move |n| look(n, &to) })}><i:folder/><span class="room-called fades">{folder}</span></button>
                             }
                         </div>
-                        if there.names.is_empty() { <p class="room-words">"No folders in it."</p> }
+                        if there.names.is_empty() { <p class="room-words">"No folders here."</p> }
                     }
                     <div class="room-ends">
                         <button id="elsewhere-not" class="act bare" on:click={press(Nova::shut)}>"Cancel"</button>
-                        if there.is_some() { <button id="elsewhere-take" class="act main" on:click={press(takes)}>{format!("Work in {name}")}</button> }
+                        if there.is_some() { <button id="elsewhere-take" class="act main" on:click={press(takes)}>{format!("Use {name}")}</button> }
                     </div>
                 </div>
             </div>

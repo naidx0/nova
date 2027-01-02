@@ -46,7 +46,7 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
     // After a start of the computer nobody may have opened it yet. No other computer could reach this one without the keys.
     if !under && let Some(why) = keys::closed(nova) {
         log::says(&if why == nova_keys::SHUT {
-            format!("{why} Nova waits until somebody opens it.")
+            format!("{why} Nova waits until it's unlocked.")
         } else {
             format!("{why}\nNova waits until then.")
         });
@@ -75,7 +75,7 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
                     return Ok(ExitCode::SUCCESS);
                 }
                 if !how.success() {
-                    return Err(format!("Nova ended by itself: {how}."));
+                    return Err(format!("Nova stopped unexpectedly: {how}."));
                 }
             }
         }
@@ -85,12 +85,12 @@ pub fn serve(nova: &Nova, under: bool) -> Said<ExitCode> {
 /// Only comes back when that did not work, and says why.
 fn becomes(program: &Path) -> String {
     let why = Command::new(program).arg("serve").exec();
-    format!("{} could not be started: {why}", program.display())
+    format!("Couldn't start {}: {why}", program.display())
 }
 
 /// The engine itself, until it leaves.
 fn engine(nova: &Nova, under: bool) -> Said<ExitCode> {
-    log::says(&format!("Nova {} begins.", nova.version));
+    log::says(&format!("Nova {} is starting.", nova.version));
     lasts::begins(nova);
     let args = [vec![nova.data().display().to_string()], pretends()].concat();
     let door = |folder: &Path, _| {
@@ -106,7 +106,7 @@ fn engine(nova: &Nova, under: bool) -> Said<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     if done != ExitCode::SUCCESS {
-        return Err("Nova could not go on.".into());
+        return Err("Nova couldn't continue.".into());
     }
     if under { Ok(ExitCode::SUCCESS) } else { Err(becomes(&nova.me)) }
 }

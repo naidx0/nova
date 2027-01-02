@@ -8,7 +8,9 @@ use std::fmt;
 /// A message that begins so gives one.
 pub const GOAL: &str = "/goal";
 /// The answer that begins it.
-pub const BEGIN: &str = "Begin";
+pub const BEGIN: &str = "Start";
+/// The same as a Nova before 0.0.15 asks it, and as a question from then still has it.
+pub const BEGIN_BEFORE: &str = "Begin";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Goal {

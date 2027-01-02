@@ -127,7 +127,7 @@ pub fn choose(nova: &mut Nova, thing: ThingId, place: String) {
 }
 
 pub fn open(nova: &mut Nova, group: Option<String>) {
-    show(nova, None, Under::Window, String::new(), group);
+    show(nova, None, nova.at_press(), String::new(), group);
 }
 
 fn show(nova: &mut Nova, thing: Option<ThingId>, under: Under, place: String, group: Option<String>) {
@@ -355,13 +355,13 @@ fn why(nova: &Nova, thing: Option<ThingId>, nothing: bool) -> Option<String> {
     let typed = nova.see::<Typed>();
     let empty = typed.words.trim().is_empty();
     if typed.pending {
-        typed.slow.then(|| "Looking.".into())
+        typed.slow.then(|| "Searching.".into())
     } else if typed.missing {
-        (nothing || typed.refused).then(|| "This folder is not there.".into())
+        (nothing || typed.refused).then(|| "This folder doesn't exist.".into())
     } else if !nothing || empty && !looks(nova) {
         None
     } else if far(nova, thing).is_some() {
-        Some("No project has this name.".into())
+        Some("No matching projects.".into())
     } else if folders::is_share(&typed.words) {
         Some("Choose this folder in Explorer.".into())
     } else {
@@ -484,7 +484,7 @@ fn one(
                 if chosen { <span class="folder-now"><i:check/></span> }
             </button>
             if let Some(id) = project.filter(|_| thing.is_some()) {
-                <button class="icon small project-more" title="What to do with it" aria-label="What to do with it" on:click={press(move |n| {
+                <button class="icon small project-more" title="More options" aria-label="More options" on:click={press(move |n| {
                     n.shut();
                     change::project(n, id, place.clone());
                 })}><i:more-horizontal/></button>

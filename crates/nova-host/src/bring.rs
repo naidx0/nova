@@ -24,8 +24,8 @@ use std::{
 use uuid::Uuid;
 
 pub const ELSEWHERE: &str = "Open Nova on that computer to import its sessions.";
-const CHANGED: &str = "It has changed since this list. Look again.";
-const GONE: &str = "It is not there any more.";
+const CHANGED: &str = "This changed since the list was made. Refresh it.";
+const GONE: &str = "This no longer exists.";
 /// Of a thread whose agent cannot go on with it: why not.
 const ONLY_READS: &str = "only-reads";
 /// Of a question for old sessions: which ones came for it.
@@ -281,7 +281,7 @@ fn all(log: &Log) -> Result<Old> {
 fn whole(row: SessionRow, size: u64) -> Result<SessionRow> {
     let plain = |it: u8| it.is_ascii_alphanumeric() || b"-_.".contains(&it);
     if !(1..=160).contains(&row.session.len()) || row.session.starts_with('-') || !row.session.bytes().all(plain) {
-        return refuse(NoCode::Invalid, "This log does not say which session it is.");
+        return refuse(NoCode::Invalid, "Can't tell which session this is.");
     }
     let name = rooms::bare(&row.name);
     let name = if name.trim().is_empty() { row.session.clone() } else { name };
@@ -301,9 +301,9 @@ fn is_local(folder: &str) -> bool {
 fn stays_old(row: &SessionRow) -> Option<(&'static str, String)> {
     let label = transcript::label(&row.agent);
     if !transcript::copies(&row.agent) {
-        Some(("Only to read", format!("Nova cannot go on with a session of {label} yet. You can read it here.")))
+        Some(("Read-only", format!("Nova can't continue {label} sessions yet. You can read it here.")))
     } else if !is_local(&row.folder) {
-        Some(("Only to read", "It ran on another computer. You can read it here.".into()))
+        Some(("Read-only", "It ran on another computer. You can read it here.".into()))
     } else {
         None
     }
@@ -362,7 +362,7 @@ impl Host {
         let find = words::clip(&words::line(find), 120);
         let options = ["Choose sessions", "Not now"].map(|it| Choice { label: it.into(), note: String::new() }).into();
         let kind = AskKind::Choice { options, many: false, free: false };
-        let question = "Import old sessions of other programs into Nova?".into();
+        let question = "Import past sessions from other apps into Nova?".into();
         self.question(thing, call, kind, question, find, None, Wants::Sessions).await.map(tools::Held::words)
     }
 
@@ -403,22 +403,22 @@ impl Host {
     /// Every session that another program began on this computer.
     pub fn old_sessions(&self) -> Sessions {
         let sorry = |words: &str| Sessions { rows: vec![], issues: vec![words.into()] };
-        let Some(home) = self.home.as_deref() else { return sorry("There is no home folder here.") };
+        let Some(home) = self.home.as_deref() else { return sorry("Can't find your home folder.") };
         let finder = self.core().store.finder();
         let Ok((finder, known)) = finder.and_then(|it| it.sessions().map(|known| (it, known))) else {
-            return sorry("Nova could not read its file.");
+            return sorry("Nova couldn't read its data.");
         };
         let mut found = lock(&self.old);
         // Only what a person can have moved is looked for elsewhere: a Nova that pretends has all of its own in its folder.
         let unread = found.looks(transcript::places(home, home != self.folder));
         let mut issues = vec![];
         if unread > 0 {
-            issues.push(format!("{unread} of them could not be read."));
+            issues.push(format!("{unread} couldn't be read."));
         }
         match found.logs.values().filter(|it| it.too_large && !it.helps).count() {
             0 => {}
-            1 => issues.push("1 of them is larger than 200 MB and does not come over.".into()),
-            n => issues.push(format!("{n} of them are larger than 200 MB and do not come over.")),
+            1 => issues.push("1 is larger than 200 MB and can't be imported.".into()),
+            n => issues.push(format!("{n} are larger than 200 MB and can't be imported.")),
         }
         let mut theirs = HashMap::new();
         for (file, second) in [("state.sqlite", false), ("statev2.sqlite", true)] {
@@ -432,7 +432,7 @@ impl Host {
                 }
             });
             if read.is_err() {
-                issues.push("The list of T3 Code could not be read.".into());
+                issues.push("Couldn't read the T3 Code sessions.".into());
             }
         }
         let mut shown: HashMap<_, (SessionRow, Log)> = HashMap::new();
@@ -458,7 +458,7 @@ impl Host {
             }
             row.reason = stays_old(&row).map(|it| it.0.into());
             if row.reason.is_none() && !is_there(&row.folder) {
-                row.reason = Some("Its folder is gone".into());
+                row.reason = Some("Folder not found".into());
             }
             let Ok((id, here)) = id(&row.agent, &row.session, |id| finder.is_there(id)) else { continue };
             (row.id, row.here) = (id, here);
@@ -467,7 +467,7 @@ impl Host {
         let mut rows: Vec<_> = shown.values().map(|it| it.0.clone()).collect();
         rows.sort_by(|a, b| b.end.cmp(&a.end).then(a.id.cmp(&b.id)));
         found.shown = shown;
-        issues.push("Nothing comes from Antigravity, Devin and OpenCode yet.".into());
+        issues.push("Importing from Antigravity, Devin and OpenCode isn't available yet.".into());
         Sessions { rows, issues }
     }
 
@@ -580,7 +580,7 @@ pub fn asked(w: &Write, ask: ItemId) -> Result<bool> {
 pub fn some_came(w: &Write, ask: ItemId) -> Result<()> {
     match w.kept::<Vec<ThingId>>(CAME, ask.0)? {
         Some(_) => Ok(()),
-        None => refuse(NoCode::Invalid, "Choose them in the window of Nova on the computer where they are."),
+        None => refuse(NoCode::Invalid, "Choose them in Nova on the computer they're on."),
     }
 }
 
@@ -648,7 +648,7 @@ fn stands(w: &mut Write, act: &Act, old: Old) -> Result<()> {
     let same = |it: &Workspace| folder.zip(it.folder.as_ref()).is_some_and(|(a, b)| files::same(a, b));
     let project = match w.workspaces()?.into_iter().find(same) {
         Some(it) if rooms::is_shared(w, it.id)? => {
-            return refuse(NoCode::Forbidden, "Its project is shared, and others would see it. Stop sharing it first.");
+            return refuse(NoCode::Forbidden, "This project is shared, so others would see it. Stop sharing it first.");
         }
         Some(it) => {
             if it.closed {
@@ -677,7 +677,7 @@ fn stands(w: &mut Write, act: &Act, old: Old) -> Result<()> {
     foreign::came_over(w, *wanted, &said)?;
     if unknown > 0 {
         let lines = if unknown == 1 { "line" } else { "lines" };
-        let note = Body::Note(format!("Nova did not know {unknown} {lines} of its log."));
+        let note = Body::Note(format!("Nova skipped {unknown} {lines} it couldn't read."));
         n = w.add(*wanted, ItemId::new(), None, note)?.n;
     }
     match reason {

@@ -227,7 +227,7 @@ fn pictures_of_a_plan_that_is_put_away() {
     }
     two.a.window.nova.act(|d| d.go(View::Thing(home)));
     two.a.say("run npm run build\nwait");
-    two.a.until("it works", |s| s.says(".told-now:not(.bye)").contains("Building it"));
+    two.a.until("it works", |s| s.says(".told-now:not(.bye)").contains("Building"));
     shot(&mut two.a, "5-while-it-works");
 }
 

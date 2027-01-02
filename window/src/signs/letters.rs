@@ -1,6 +1,5 @@
 //! The letters that a light goes over, as a picture for the system that plays it: how much of each dot they cover. The kit draws
-//! these words once more, alone and as they stand in the window, and the graphics hand that back. The same for the drawing in
-//! the sign of a helper, which lies over its light.
+//! these words once more, alone and as they stand in the window, and the graphics hand that back.
 
 use std::rc::Rc;
 use std::sync::Once;
@@ -13,11 +12,10 @@ use stencil_ui::snapshot::Snapshot;
 use stencil_ui::{Document, NodeId};
 
 use super::lent::Looks;
-use super::still::whole;
 
 pub struct Letters {
     pub still: Still,
-    /// Where the picture lies, from the left and from above, in whole dots of the window. That of a drawing: from its sign.
+    /// Where the picture lies, from the left and from above, in whole dots of the window.
     pub at: [f64; 2],
 }
 
@@ -30,11 +28,6 @@ struct Asked {
 
 /// At the root: whose are asked for.
 struct Waits(Vec<NodeId>);
-
-/// At the root: the drawings of helpers that were read. They are few, and each stands in many places.
-struct Drawings(Vec<(Looks, Rc<Letters>)>);
-/// So many are kept: all there are, at two sizes.
-const KEEPS: usize = 48;
 
 /// Before the first document.
 pub fn tells() {
@@ -56,18 +49,9 @@ pub fn tells() {
 struct Nothing;
 impl ElementExtension for Nothing {}
 
-/// Those of `node`, which looks like this now, or for the light over a helper those of the drawing over it. When nobody has
-/// asked for them yet they are there after the next picture.
+/// Those of `node`, which looks like this now. When nobody has asked for them yet they are there after the next picture.
 pub fn of(doc: &mut Document, node: NodeId, looks: Looks) -> Option<Rc<Letters>> {
     let root = doc.root();
-    let drawing = looks.drawing();
-    if let Some(it) = &drawing
-        && let Some(known) = doc.state::<Drawings>(root).and_then(|all| all.0.iter().find(|known| known.0 == *it))
-    {
-        return Some(known.1.clone());
-    }
-    let node = if drawing.is_some() { crate::press::drawn_in(doc, doc.parent(node)?, ".gleam ~ .ico")? } else { node };
-    let looks = drawing.unwrap_or(looks);
     if let Some(it) = doc.state::<Asked>(node).filter(|it| it.of == looks) {
         return it.is.clone();
     }
@@ -94,24 +78,9 @@ fn reads(_: ExtensionId, doc: &mut Document, _: &mut Scene, gpu: &Gpu, renderer:
             high: image.height as usize,
             dots: image.pixels.iter().flat_map(|it| [it.0[3]; 4]).collect(),
         };
-        let mut at = [info.viewport_bounds.x, info.viewport_bounds.y].map(|it| f64::from(it * info.scale).round());
-        let sign = doc.rect_now(node).raw();
+        let at = [info.viewport_bounds.x, info.viewport_bounds.y].map(|it| f64::from(it * info.scale).round());
         let Some(it) = doc.state_mut::<Asked>(node) else { continue };
-        let drawing = it.of.drawing();
-        if drawing.is_some() {
-            // The kit paints it from the nearest dot on, and there the light goes, too.
-            at[0] -= whole(f64::from(sign.x * info.scale) + 0.5);
-            at[1] -= whole(f64::from(sign.y * info.scale) + 0.5);
-        }
-        let letters = Rc::new(Letters { still, at });
-        it.is = Some(letters.clone());
-        if let Some(of) = drawing {
-            let root = doc.root();
-            let mut all = doc.take_state::<Drawings>(root).map_or(vec![], |it| it.0);
-            all.truncate(KEEPS - 1);
-            all.insert(0, (of, letters));
-            doc.set_state(root, Drawings(all));
-        }
+        it.is = Some(Rc::new(Letters { still, at }));
     }
 }
 

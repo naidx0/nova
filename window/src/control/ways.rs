@@ -137,7 +137,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             if rest > 0 { <button id="more-sources" class="row rail-one" on:click={press(|n| change(n, |page, _| page.every_source = true))}><i:more-horizontal/><span class="fades">{format!("Show {rest} more")}</span></button> }
             <button id="came-add" class="row rail-one" on:click={press(came::adds)}><i:plus/><span class="fades">"Add source"</span></button>
         </div>
-        <div class="rail-part" role="group" aria-label="Kept">
+        <div class="rail-part" role="group" aria-label="Saved">
             for it in KEPT, key = it.id {
                 <div>{|doc: &mut Document, at| { let on = now.as_ref() == Some(&it.to); one(doc, at, it, on, 0, None) }}</div>
             }

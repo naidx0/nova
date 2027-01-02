@@ -10,7 +10,7 @@ mod pretend_store;
 use one::Try;
 use std::fs;
 
-const STARTS: &str = "It starts again with this computer.";
+const STARTS: &str = "It starts automatically with this computer.";
 /// OpenStack has a program of this name too.
 const THEIRS: &str = "[Service]\nExecStart=/opt/openstack/nova-compute\n";
 
@@ -47,7 +47,7 @@ fn where_this_user_may_not_say_that_it_stays_it_says_who_can() {
     fs::write(it.at.path().join("barred"), "").unwrap();
     let said = it.well("start");
     assert!(!said.contains(STARTS) && said.contains("sudo loginctl enable-linger"), "{said}");
-    assert!(it.well("status").contains(" runs."));
+    assert!(it.well("status").contains(" is running."));
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn a_service_of_that_name_that_is_somebody_elses_is_not_touched_and_said() {
     };
     // Where Nova never was.
     let said = it.well("off --quiet");
-    assert!(said.contains("Nova is not on this computer."), "{said}");
+    assert!(said.contains("Nova isn't installed on this computer."), "{said}");
     is_as_it_was("taking off what is not there");
     let said = it.well("start");
     assert!(!said.contains(STARTS) && said.contains(&it.service().display().to_string()), "{said}");

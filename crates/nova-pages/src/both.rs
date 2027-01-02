@@ -71,7 +71,7 @@ const LOOKS_AGAIN: Duration = Duration::from_secs(30);
 /// What an agent hears of a page whose program ended after it did something there.
 const LOST: &str = "The page was loaded again. What you did on it is gone: look again.";
 /// When the engine threw something instead of doing it.
-const STUCK: &str = "The page does not answer. Close it and open it again.";
+const STUCK: &str = "This page isn't responding. Close it and open it again.";
 /// A page that dies more often than this within a minute stays down until someone loads it again.
 const DEATHS: usize = 3;
 

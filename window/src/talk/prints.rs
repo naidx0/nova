@@ -18,7 +18,7 @@ use crate::nova::Nova;
 use crate::press::press;
 use crate::start::Icon;
 
-pub const NAME: &str = "What it says so far";
+pub const NAME: &str = "Output so far";
 
 pub fn button(thing: ThingId) -> String {
     format!("runs-{thing}")
@@ -49,7 +49,7 @@ pub fn stop(doc: &mut Document, at: NodeId, thing: ThingId, call: ItemId, is: &s
 /// It could not be ended by itself. What is left is to stop all of the turn.
 pub fn stays(doc: &mut Document, at: NodeId, thing: ThingId) -> NodeId {
     ui!(retain doc, at =>
-        <span class="talk-stays"><span class="talk-why">{NOT_ENDED}</span><button class="act bare" on:click={press(move |n| n.act_then_type(|d| d.stop(thing)))}>{words::STOP_TURN}</button></span>
+        <span class="talk-stays"><span class="talk-why">{words::of_note(NOT_ENDED)}</span><button class="act bare" on:click={press(move |n| n.act_then_type(|d| d.stop(thing)))}>{words::STOP_TURN}</button></span>
     )
 }
 
@@ -126,7 +126,7 @@ impl Said {
         let note = if stops {
             words::STOPPING
         } else if stays {
-            NOT_ENDED
+            words::of_note(NOT_ENDED)
         } else {
             ""
         };
@@ -258,7 +258,7 @@ impl Prints {
             <div class="prints" class:thinks={thinks}>
                 for (i, it) in self.said.iter().enumerate(), key = i {
                     <div class="prints-one">
-                        if i == 0 && thinks { {|doc: &mut Document, at| super::head::named(doc, at, thing, "What it thinks", "")} }
+                        if i == 0 && thinks { {|doc: &mut Document, at| super::head::named(doc, at, thing, "Thinking", "")} }
                         if i == 0 && !thinks { {|doc: &mut Document, at| super::head::draw(doc, at, thing, NAME, Some(&it.of), &|doc: &mut Document, at: NodeId| self.head(doc, at, it))} }
                         else { {|doc: &mut Document, at| self.head(doc, at, it)} }
                         if thinks {

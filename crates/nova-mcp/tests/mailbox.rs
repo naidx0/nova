@@ -305,13 +305,13 @@ fn what_did_not_leave_is_said_and_what_nobody_knows_has_no_answer() {
 fn a_wrong_password_is_said_at_once_and_a_far_server_is_never_spoken_to_in_the_open() {
     let post = PostOffice::open("abcd", &[BANK]).unwrap();
     let said = Program::start(&post, "wrong-one").ask("initialize", json!({}))["error"]["message"].clone();
-    assert_eq!(said, "The address or the password is wrong.");
+    assert_eq!(said, "Wrong email address or password.");
     // The same one by an address that is not this computer's own: it cannot prove who it is.
     let mut far = post.clone();
     far.imap = post.imap.replace("127.0.0.1", "0.0.0.0");
     let before = post.heard().len();
     let said = Program::start(&far, "abcd").ask("initialize", json!({}))["error"]["message"].to_string();
-    assert!(said.contains("does not prove who it is") || said.contains("Nothing answers"), "{said}");
+    assert!(said.contains("Couldn't verify the identity") || said.contains("isn't responding"), "{said}");
     assert!(!post.heard()[before..].contains(&"LOGIN".to_owned()), "{:?}", post.heard());
 }
 

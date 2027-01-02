@@ -106,7 +106,7 @@ fn dialog(owner: HWND) {
             None,
         )
         .expect("a dialog");
-        part(it, w!("STATIC"), "This cannot be undone.", 0, [16, 12, 240, 20], 0);
+        part(it, w!("STATIC"), "This can't be undone.", 0, [16, 12, 240, 20], 0);
         part(it, w!("BUTTON"), "Yes, delete", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, [16, 48, 110, 28], YES);
     }
     log("dialog");

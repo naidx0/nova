@@ -65,7 +65,7 @@ fn fills(s: &mut Screen) {
 fn saves_code(s: &mut Screen) -> String {
     s.press("#save-code");
     let code = s.says(".yes-code");
-    assert!(s.says(".yes-line").contains("only on this computer"), "another one has other passwords");
+    assert!(s.says(".yes-line").contains("can't bring them back on another"), "the code alone holds none");
     s.press("#yes-no");
     s.run(600.0);
     settles(s);
@@ -144,7 +144,7 @@ fn a_recovery_code_opens_them_after_a_reset() {
     hello(&mut s, [another()]);
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
-    assert!(s.says(".yes-line.wrong").contains("not the code"));
+    assert!(s.says(".yes-line.wrong").contains("isn't the code"));
     s.instead(&code.to_lowercase().replace('-', " "));
     hello(&mut s, [another()]);
     s.key(Key::Enter, PLAIN);
@@ -356,7 +356,7 @@ fn nothing_is_removed_when_it_was_locked_in_between() {
     web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
     s.press("#yes");
     s.until("why not", |s| !s.all("#yes-close").is_empty());
-    assert!(s.says(".yes-title").contains("locked again meanwhile"), "{}", s.says(".yes-title"));
+    assert!(s.says(".yes-title").contains("locked again, so"), "{}", s.says(".yes-title"));
     assert!(TWO.iter().all(|it| keys.read(it.0).unwrap().is_some()));
 }
 
@@ -434,6 +434,51 @@ fn an_import_after_a_reset_brings_them_back() {
     assert!(says.contains("1 saved password can't be opened"), "{says}");
 }
 
+/// The person has a recovery code and did not enter it yet. A file brings nothing in the place of what that opens, and is not
+/// deleted, until they say that they do not have the code.
+#[test]
+fn an_import_leaves_what_my_recovery_code_still_opens() {
+    let keys = Arc::new(Memory::default());
+    let mut s = has(keys.clone(), &TWO);
+    hello(&mut s, [me()]);
+    fills(&mut s);
+    lists(&mut s);
+    saves_code(&mut s);
+    drop(s);
+    nova_pages::closes();
+    let mut s = after_a_reset(&keys);
+    let imports = |s: &mut Screen| {
+        let file = s.folder().join("passwords.csv");
+        std::fs::write(&file, format!("url,username,password\n{DOOR}/,ada,older-word\n")).unwrap();
+        super::brings(&mut s.window.nova, file.clone());
+        s.until("it asks", |s| !s.all("#yes").is_empty());
+        s.run(300.0);
+        s.press("#yes");
+        s.until("it was read", |s| s.window.nova.note().is_some() || !file.exists());
+        settles(s);
+        file
+    };
+    hello(&mut s, [another()]);
+    let file = imports(&mut s);
+    assert!(file.exists(), "what is not here stays there");
+    let says = s.window.nova.note().unwrap_or_default().to_owned();
+    assert!(
+        says.contains("1 password") && says.contains("recovery code. Enter it, then import the file again"),
+        "{says}"
+    );
+    let has = |s: &mut Screen| {
+        signed::logins(&mut s.window.nova).can_keep(DOOR, "ada", &Secret::new("older-word".into())).is_none()
+    };
+    assert!(!has(&mut s));
+
+    lists(&mut s);
+    s.press("#no-code");
+    s.window.nova.untell();
+    let file = imports(&mut s);
+    assert!(!file.exists());
+    assert!(has(&mut s));
+}
+
 /// Nothing says whether the one that was here before opens, so the file is the only place where it is for sure.
 #[test]
 fn the_file_stays_while_nobody_knows_whether_one_of_them_opens() {
@@ -452,7 +497,7 @@ fn the_file_stays_while_nobody_knows_whether_one_of_them_opens() {
     hello(&mut s, [Hello::NoAnswer]);
     s.press("#yes");
     s.until("it came", |s| s.window.nova.note().is_some());
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("The file is still where it was")));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Keep the file, and import it again later")));
     assert!(file.exists() && keys.read("https://new.example").unwrap().is_some());
 }
 

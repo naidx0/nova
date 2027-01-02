@@ -303,7 +303,7 @@ pub fn others(nova: &Nova, thing: ThingId) -> Vec<MenuItem> {
             .iter()
             .find(|under| under.from == it.into)
             .map_or_else(String::new, |under| format!(" on #{}", under.number));
-        let clashes = it.clashes.then(|| format!("does not fit to {}", clip(&it.into, NAMED)));
+        let clashes = it.clashes.then(|| format!("conflicts with {}", clip(&it.into, NAMED)));
         let draft = (it.is == PullIs::Draft).then(|| "draft".to_owned());
         let (url, there) = (it.url.clone(), it.thing);
         let who = there
@@ -327,7 +327,7 @@ fn checks(nova: &mut Nova, thing: ThingId) {
     let one = |it: &Check| {
         let (icon, says) = match it.is {
             CheckIs::Failed => (Icon::Wrong, "Failed"),
-            CheckIs::Waits => (Icon::Asks, "Waits for approval"),
+            CheckIs::Waits => (Icon::Asks, "Needs approval"),
             CheckIs::Runs => (Icon::Clock, "Running"),
             CheckIs::Passed => (Icon::Done, "Passed"),
             CheckIs::Skipped => (Icon::Skipped, "Skipped"),
@@ -350,7 +350,7 @@ fn checks_say(all: &[Check]) -> Option<(String, &'static str)> {
     Some(match worst {
         CheckIs::Failed => (format!("{} failed", many(n)), "ch-minus"),
         CheckIs::Waits => {
-            (format!("{} for approval", if n == 1 { "1 check waits".into() } else { format!("{n} checks wait") }), "")
+            (format!("{} approval", if n == 1 { "1 check needs".into() } else { format!("{n} checks need") }), "")
         }
         CheckIs::Runs => (format!("{} running", many(n)), ""),
         CheckIs::Passed => (format!("{} passed", many(n)), "ch-plus"),
@@ -372,13 +372,13 @@ pub fn top(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: boo
         && pane.pull.open().is_some_and(|(talks, checks, clashes)| !talks.is_empty() || !checks.is_empty() || clashes);
     let url = it.url.clone();
     let notes = [
-        it.clashes.then(|| format!("It does not fit to {} any more", it.into)),
-        it.more.then(|| "There is more on GitHub than what is shown here".to_owned()),
-        pane.pull.no.clone().map(|no| format!("This is from before. {no}")),
+        it.clashes.then(|| format!("Conflicts with {}", it.into)),
+        it.more.then(|| "See GitHub for more".to_owned()),
+        pane.pull.no.clone().map(|no| format!("May be out of date. {no}")),
     ];
     ui!(retain doc, at =>
         <div class="ch-pull-in">
-            <button class="ch-pull-name" title="Open it on GitHub" on:click={press(move |n| see(n, url.clone()))}>
+            <button class="ch-pull-name" title="Open on GitHub" on:click={press(move |n| see(n, url.clone()))}>
                 <span class="ch-name fades">{&it.title}</span>
                 <span class="ch-quiet digits">{format!("#{}", it.number)}</span>
                 if let Some(is) = is { <span class="ch-quiet">{is}</span> }
@@ -388,11 +388,11 @@ pub fn top(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: boo
                     <button id={format!("changes-checks-{thing}")} class="act bare ch-soft" aria-haspopup="menu" on:click={press(move |n| checks(n, thing))}><span class={class}>{says}</span><i:{Icon::ChevronDown12} class="caret"/></button>
                 }
                 if settled > 0 {
-                    <button class="act bare ch-soft" aria-pressed={pane.pull.settled.to_string()} on:click={press(move |n| { with(n, thing, |it| it.settled = !it.settled); n.focus_box(); })}>{format!("{} {settled} settled", if pane.pull.settled { "Hide" } else { "Show" })}</button>
+                    <button class="act bare ch-soft" aria-pressed={pane.pull.settled.to_string()} on:click={press(move |n| { with(n, thing, |it| it.settled = !it.settled); n.focus_box(); })}>{format!("{} {settled} resolved", if pane.pull.settled { "Hide" } else { "Show" })}</button>
                 }
                 <span class="ch-grows"></span>
                 if open {
-                    <button id={format!("changes-hand-{thing}")} class="act bare ch-soft ch-hand" on:click={press(move |n| hand_over(n, thing, None))}>"Give it to the agent"</button>
+                    <button id={format!("changes-hand-{thing}")} class="act bare ch-soft ch-hand" on:click={press(move |n| hand_over(n, thing, None))}>"Ask agent to fix"</button>
                 }
             </div>
             for (i, says) in notes.into_iter().flatten().enumerate(), key = i { <p class="ch-quiet">{says}</p> }
@@ -417,9 +417,9 @@ pub fn failed(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: 
             if !log.is_empty() { <p class="ch-log">{log}</p> }
             <div class="ch-does">
                 if more > 0 { {|doc: &mut Document, at| more_or_less(doc, at, thing, &it.name, whole)} }
-                if may { <button class="ch-does-it" on:click={press(move |n| hand_over(n, thing, Some(&name)))}>"Give it to the agent"</button> }
-                if let Some(job) = job { <button class="ch-does-it" on:click={press(move |n| { act(n, DoChanges::Again { thing, job }); n.focus_box(); })}>"Run again"</button> }
-                if let Some(url) = url { <button class="ch-does-it" on:click={press(move |n| see(n, url.clone()))}>"See it"</button> }
+                if may { <button class="ch-does-it" on:click={press(move |n| hand_over(n, thing, Some(&name)))}>"Ask agent to fix"</button> }
+                if let Some(job) = job { <button class="ch-does-it" on:click={press(move |n| { act(n, DoChanges::Again { thing, job }); n.focus_box(); })}>"Rerun"</button> }
+                if let Some(url) = url { <button class="ch-does-it" on:click={press(move |n| see(n, url.clone()))}>"Open"</button> }
             </div>
         </div>
     );
@@ -431,7 +431,7 @@ fn more_or_less(doc: &mut Document, at: NodeId, thing: ThingId, name: &str, whol
         Some(at) => _ = it.whole.remove(at),
         None => it.whole.push(name.clone()),
     };
-    ui!(retain doc, at => <button class="ch-does-it" on:click={press(move |n| with(n, thing, &turns))}>{if whole { "Less" } else { "More" }}</button>)
+    ui!(retain doc, at => <button class="ch-does-it" on:click={press(move |n| with(n, thing, &turns))}>{if whole { "Show less" } else { "Show more" }}</button>)
 }
 
 /// What was said, with its answers, and what one does about it.
@@ -446,7 +446,7 @@ pub fn talk(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bo
         (it.path.is_some() && it.line.is_none() && !it.quote.trim().is_empty()).then(|| it.quote.trim().to_owned());
     let sends =
         pane.doing.as_ref().is_some_and(|it| matches!(&it.act, nova_model::Act::Changes(DoChanges::Answer { .. })));
-    let goes = if sends { "Sending" } else { "Enter sends it to GitHub" };
+    let goes = if sends { "Sending" } else { "Press Enter to post on GitHub" };
     let can = may && (it.id.is_none() || it.can_answer);
     let settle_it = it.id.clone().filter(|_| may && it.can_settle);
     let settled = it.settled;
@@ -462,7 +462,7 @@ pub fn talk(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bo
                         if let Some(verdict) = it.verdict {
                             match verdict {
                                 Verdict::Yes => <span class="ch-plus">"Approved"</span>,
-                                Verdict::Changes => <span class="ch-minus">"Wants changes"</span>,
+                                Verdict::Changes => <span class="ch-minus">"Changes requested"</span>,
                             }
                         }
                     </p>
@@ -470,16 +470,16 @@ pub fn talk(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bo
                 </div>
             }
             if let Some(answer) = writes {
-                <textarea id={answer_id(thing)} class="ch-writes" rows="1" placeholder="Answer" aria-label="Answer on GitHub"
+                <textarea id={answer_id(thing)} class="ch-writes" rows="1" placeholder="Reply" aria-label="Reply on GitHub"
                     on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| if let Some(it) = n.my::<Changes>().panes.get_mut(&thing).and_then(|it| it.pull.answer.as_mut()) { it.words = text; })}
                     on:keydown={move |doc: &mut Document, ev: &mut Event| ends(doc, ev, move |n, text| if text.is_some() { send(n, thing) } else { with(n, thing, |it| it.answer = None); n.focus_box(); })}></textarea>
                 <p class="ch-goes" aria-hidden={answer.words.trim().is_empty().to_string()}>{goes}</p>
             } else {
                 <div class="ch-does">
                     if long { {|doc: &mut Document, at| more_or_less(doc, at, thing, &to, whole)} }
-                    if can { <button class="ch-does-it" on:click={press(move |n| begin(n, thing, &one))}>"Answer"</button> }
-                    if may && !settled { <button class="ch-does-it" on:click={press(move |n| hand_over(n, thing, Some(&two)))}>"Give it to the agent"</button> }
-                    if let Some(id) = settle_it { <button class="ch-does-it" on:click={press(move |n| settle(n, thing, id.clone(), !settled))}>{if settled { "Open again" } else { "Settle" }}</button> }
+                    if can { <button class="ch-does-it" on:click={press(move |n| begin(n, thing, &one))}>"Reply"</button> }
+                    if may && !settled { <button class="ch-does-it" on:click={press(move |n| hand_over(n, thing, Some(&two)))}>"Ask agent to fix"</button> }
+                    if let Some(id) = settle_it { <button class="ch-does-it" on:click={press(move |n| settle(n, thing, id.clone(), !settled))}>{if settled { "Reopen" } else { "Resolve" }}</button> }
                 </div>
             }
         </div>

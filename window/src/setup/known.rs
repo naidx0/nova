@@ -22,10 +22,10 @@ impl Answer {
         #[cfg(windows)]
         console();
         match self {
-            Self::Help => println!("Nova opens its window. Words it knows: {KNOWS}"),
+            Self::Help => println!("Opens Nova. Options: {KNOWS}"),
             Self::Version => println!(concat!("Nova ", env!("CARGO_PKG_VERSION"))),
             Self::Not(word) => {
-                eprintln!("Nova does not know {word:?}. Words it knows: {KNOWS}");
+                eprintln!("Unknown option: {word:?}. Options: {KNOWS}");
                 return 2;
             }
         }

@@ -20,7 +20,7 @@ use crate::start::Icon;
 const NOT_LOCKED: &str = concat!(hello!(), " didn't confirm, so nothing was locked.");
 const NOT_OPENED: &str = concat!(hello!(), " didn't confirm, so nothing was opened.");
 const TYPO: &str = "This code has a typo.";
-const OTHER_CODE: &str = "This is not the code for these passwords.";
+const OTHER_CODE: &str = "This isn't the code for these passwords.";
 const STILL: &str = concat!(hello!(), " may still open them, so nothing was removed.");
 const NOT_FAR: &str = "Windows Hello doesn't work over Remote Desktop.";
 const REMOTE: &str = "Windows Hello doesn't work over Remote Desktop. Your passwords open at the computer itself.";
@@ -36,6 +36,8 @@ mod said {
         "If Touch ID or this Mac's password no longer opens your passwords, you need a recovery code.";
     pub const MISSING: &str = "Set a password for this Mac to lock your saved passwords. Until then, other programs on this Mac can read them.";
     pub const SHUT: &str = "Set a password for this Mac to open your saved passwords.";
+    pub const CODE: &str =
+        "It opens the passwords saved on this Mac. It can't bring them back on another or an erased Mac.";
     pub const OPENS: &str = "Open System Settings";
     pub const PAGE: &str = "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension";
 }
@@ -47,6 +49,8 @@ mod said {
     pub const MISSING: &str =
         "Set up Windows Hello to lock your saved passwords. Until then, other programs on this PC can read them.";
     pub const SHUT: &str = "Set up Windows Hello to open your passwords.";
+    pub const CODE: &str =
+        "It opens the passwords saved on this PC. It can't bring them back on another or an erased PC.";
     pub const OPENS: &str = "Set up Windows Hello";
     pub const PAGE: &str = "ms-settings:signinoptions";
 }
@@ -222,6 +226,7 @@ fn line(nova: &Nova) -> Option<(String, Vec<Way>)> {
 /// They are told what is left without it.
 fn has_none(nova: &mut Nova) {
     web(nova).locks.without = true;
+    logins(nova).has_no_code();
 }
 
 fn is_open(nova: &Nova) -> bool {
@@ -283,6 +288,7 @@ fn removes(nova: &mut Nova) {
         title: format!("Remove {}?", many(if is_gone(nova) { counts.locked } else { counts.stuck })),
         line: "They can't be opened, and you can't undo this.".into(),
         yes: "Remove",
+        grave: true,
         // Somebody may have set it up again since this was asked.
         does: Box::new(move |n, yes| {
             holds(n, move |n, there| {
@@ -334,9 +340,7 @@ fn shows(code: Zeroizing<String>, had: bool) -> Ask {
     Ask {
         sign: Icon::Key,
         title: "Save your recovery code".into(),
-        line: format!(
-            "It works only on this computer. Keep it somewhere else, because Nova shows it only once.{until}"
-        ),
+        line: format!("{} Keep it somewhere else, because Nova shows it only once.{until}", said::CODE),
         code: Some(code.to_string()),
         aside: Some(("Copy".into(), Rc::new(move |n| copies(n, &copied)))),
         yes: "Save file",
