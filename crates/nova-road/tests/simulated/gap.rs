@@ -178,8 +178,12 @@ async fn a_ten_minute_gap_toward_both() {
 
 /// The other computer slept, and when it wakes the direct way lets only small packets through: it is in another network, or a
 /// VPN came up. Nobody noticed that before. The relay is there, so it is found over that.
-async fn wakes(blocked: &[u8]) {
+async fn wakes(blocked: &[u8], ways: u8) -> Duration {
     let Two { net, relay, host, client, _leg } = two(1).await;
+    if ways == 2 {
+        net.two_ways(0);
+        net.two_ways(1);
+    }
     let mut reader = Window::new(host.pair(&client).await, Saved::new(), 74);
     reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
     let thread = reader.desk.new_tab(Strip::Agent);
@@ -192,7 +196,8 @@ async fn wakes(blocked: &[u8]) {
     let awake = host.device.clone();
     let _tells = tokio::spawn(async move { awake.back().await });
     let back = timeout(Duration::from_secs(40), reader.until(|w| w.here())).await;
-    eprintln!("from {blocked:?}, there again after {:?}: {back:?}", at.elapsed());
+    let took = at.elapsed();
+    eprintln!("from {blocked:?}, {ways} ways, there again after {took:?}: {back:?}");
     back.expect("it is awake, and the relay reaches it").expect("updates");
     assert_eq!(client.path(host.device.id()).expect("path").map(|p| p.relay), Some(true));
     reader.say(thread, "say still here").expect("ask");
@@ -201,21 +206,30 @@ async fn wakes(blocked: &[u8]) {
     client.close().await;
     host.end().await;
     relay.shutdown().await.expect("stop test relay");
+    took
 }
 
 #[tokio::test]
 async fn a_computer_that_wakes_is_found_when_nothing_large_gets_from_it_to_the_window() {
-    wakes(&[0]).await;
+    wakes(&[0], 1).await;
 }
 
 #[tokio::test]
 async fn a_computer_that_wakes_is_found_when_nothing_large_gets_to_it() {
-    wakes(&[1]).await;
+    wakes(&[1], 1).await;
 }
 
 #[tokio::test]
 async fn a_computer_that_wakes_is_found_when_nothing_large_gets_through_at_all() {
-    wakes(&[0, 1]).await;
+    wakes(&[0, 1], 1).await;
+}
+
+/// Most computers have two kinds of addresses. A call must not find out about one after the other.
+#[tokio::test]
+async fn a_computer_with_two_addresses_is_found_as_soon_as_one_with_a_single_one() {
+    let one = wakes(&[0], 1).await;
+    let two = wakes(&[0], 2).await;
+    assert!(two < 2 * one, "one address {one:?}, two addresses {two:?}");
 }
 
 /// Each of two computers that use each other has a line to the other, and the kit goes the same way with both. Nothing large is
