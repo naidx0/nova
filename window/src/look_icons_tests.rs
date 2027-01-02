@@ -419,7 +419,10 @@ fn three_of_one_provider_lie_one_over_the_other_and_of_five_there_are_two_and_a_
             assert_eq!(lies.len(), many, "{place}");
             assert!(lies.iter().all(|(it, _)| [it[2], it[3]] == [14.0, 14.0]), "{place}: {lies:?}");
             let what = |it: NodeId, what: &str| s.window.ui.query_all_in(it, what).unwrap().len();
-            assert!(lies.iter().all(|it| what(it.1, ".who-is") == 1 && what(it.1, ".who > .who-edge") == 1), "{place}");
+            assert!(lies.iter().all(|it| what(it.1, ".who-is") == 1), "{place}");
+            // An edge parts two of them. The last one lies over nothing.
+            let edges: Vec<_> = lies.iter().map(|it| what(it.1, ".who > .who-edge")).collect();
+            assert!(edges.iter().enumerate().all(|(n, it)| *it == usize::from(n + 1 < many)), "{place}: {edges:?}");
             for two in lies.windows(2) {
                 let [(left, first), (right, _)] = two else { unreachable!() };
                 assert_eq!(right[0] - left[0], 12.0, "{place} a third of it is covered: {lies:?}");

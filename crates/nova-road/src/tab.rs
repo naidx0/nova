@@ -1184,10 +1184,13 @@ mod tests {
         row.mark = Mark::Fresh;
         for serves in [false, true] {
             row.background = Some(nova_model::Background { count: 1, names: vec!["build".into()], serves });
-            let helper =
-                Helper { stands: Some((row.fares(0), None)), took: serves.then_some(1000), ..Helper::default() };
-            let all = crew(&desk, ThingId::new(), vec![helper]);
+            let took = serves.then_some(1000);
+            let helper = |fresh| Helper { stands: Some((row.fares(0), None)), took, fresh, ..Helper::default() };
+            let all = crew(&desk, ThingId::new(), vec![helper(true)]);
             assert_eq!(all[0]["state"], if serves { "fresh" } else { "waits" });
+            // Once the person saw that it is done, its tick is quiet.
+            let seen = crew(&desk, ThingId::new(), vec![helper(false)]);
+            assert_eq!(seen[0]["state"], if serves { "seen" } else { "waits" });
             if !serves {
                 assert!(all[0]["took"].is_null());
                 assert_eq!(all[0]["says"], "Waiting");
