@@ -7,12 +7,20 @@ use nova_model::tools::{What, is, links_at};
 use nova_model::{Body, Item, Kind, Ms, RunId, Site, ThingId, Tool};
 use nova_store::{Result, Write};
 use std::{
+    collections::HashSet,
+    ops::Range,
     path::Path,
     time::{Duration, UNIX_EPOCH},
 };
 
 /// More than this is a list of changes, and stands in the words.
 const MOST: usize = 12;
+/// So many files beside each other are a list of what changed, and nobody is to look at one of them.
+const LIST: usize = 4;
+/// What a name stands in, in Markdown.
+const AROUND: [char; 11] = ['\n', '`', '(', ')', '[', ']', '<', '>', '"', '*', '|'];
+/// What stands behind a name in a sentence.
+const BEHIND: [char; 6] = ['.', ',', ';', ':', '!', '?'];
 /// Some disks count whole seconds.
 const SLACK: Ms = 1_000;
 /// A site that is made while somebody asks for it needs a moment.
@@ -108,14 +116,19 @@ pub fn shown(told: &Told, made: &[String], sites: &mut Vec<Site>, folder: &Path)
 /// in a list of many.
 pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Vec<String>, Vec<String>) {
     let (mut urls, mut wrote, mut code) = (vec![], vec![], vec![]);
-    let mut add = |name: &str| {
+    // What a sentence names, or a line of its own.
+    let mut named = HashSet::new();
+    let mut add = |name: &str, in_list: bool| {
         if let Some(url) = files::local(name) {
+            named.extend(Some(url.clone()).filter(|_| !in_list));
             urls.push(url);
         } else if FileKind::of(name) != FileKind::Text
             && let Some(url) = written(name, folder, since)
-            && !wrote.contains(&url)
         {
-            wrote.push(url);
+            named.extend(Some(url.clone()).filter(|_| !in_list));
+            if !wrote.contains(&url) {
+                wrote.push(url);
+            }
         } else if files::is_code_name(name)
             && let Some(url) = written(name, folder, since)
             && !code.contains(&url)
@@ -123,11 +136,13 @@ pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Ve
             code.push(url);
         }
     };
-    told.shown.iter().for_each(|it| add(it));
-    // The parts of Markdown that a name stands in. One in backticks or in a link can have spaces.
-    for part in told.words.split(['\n', '`', '(', ')', '[', ']', '<', '>', '"', '*', '|']) {
-        for name in std::iter::once(part).chain(part.split_whitespace()) {
-            add(name.trim().trim_end_matches(['.', ',', ';', ':', '!', '?']));
+    told.shown.iter().for_each(|it| add(it, false));
+    let lists = lists(&told.words);
+    // One in backticks or in a link can have spaces.
+    for part in told.words.split(AROUND) {
+        for name in std::iter::once(part.trim()).chain(part.split_whitespace()) {
+            let at = name.as_ptr().addr() - told.words.as_ptr().addr();
+            add(name.trim_end_matches(BEHIND), lists.iter().any(|it| it.contains(&at)));
         }
     }
     let mine =
@@ -150,7 +165,92 @@ pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Ve
     made.extend(wrote);
     made.truncate(MOST);
     code.truncate(MOST);
-    (made, sites, code, vec![])
+    let listed = made.iter().filter(|it| !named.contains(*it)).cloned().collect();
+    (made, sites, code, listed)
+}
+
+/// Where these words are a list of many files: lines under each other that each begin with a sign or a name, or one sentence.
+fn lists(words: &str) -> Vec<Range<usize>> {
+    let (mut all, mut lines, mut names) = (vec![], vec![], HashSet::new());
+    let mut ends = |lines: &mut Vec<Range<usize>>, names: &mut HashSet<&str>| {
+        all.extend(lines.drain(..).filter(|_| names.len() >= LIST));
+        names.clear();
+    };
+    let (mut at, mut alone) = (0, vec![]);
+    for line in words.split_inclusive('\n') {
+        let (from, text) = (at, line.trim());
+        at += line.len();
+        // The head of a group does not end the list, and is none of it.
+        let head = text.starts_with(['#', '`']) && file_names(text).next().is_none() || text.ends_with(':');
+        if text.is_empty() || head {
+            alone.push((from, line));
+        } else if is_of_a_list(line, !lines.is_empty()) {
+            lines.push(from..at);
+            names.extend(file_names(text));
+        } else {
+            ends(&mut lines, &mut names);
+            alone.push((from, line));
+        }
+    }
+    ends(&mut lines, &mut names);
+    for (from, line) in alone {
+        let mut from = from;
+        for it in sentences(line) {
+            if file_names(it).collect::<HashSet<_>>().len() >= LIST {
+                all.push(from..from + it.len());
+            }
+            from += it.len();
+        }
+    }
+    all
+}
+
+/// `goes_on`: the line before it is one, too, and this one can be more of it.
+fn is_of_a_list(line: &str, goes_on: bool) -> bool {
+    let text = line.trim();
+    let behind = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let counts = behind.len() < text.len() && (behind.starts_with(". ") || behind.starts_with(") "));
+    let begins = || text.split(AROUND).flat_map(str::split_whitespace).next().is_some_and(|it| file_name(it).is_some());
+    counts
+        || ["- ", "* ", "+ ", "• ", "|", "├", "└", "│"].iter().any(|it| text.starts_with(it))
+        || goes_on && line.starts_with([' ', '\t'])
+        || begins() && sentences(text).count() == 1
+}
+
+/// Each with what stands behind it, so that all of them are the line.
+fn sentences(line: &str) -> impl Iterator<Item = &str> {
+    let mut rest = line;
+    std::iter::from_fn(move || {
+        let ends = |(at, c): (usize, char)| {
+            (c.is_whitespace() && rest[..at].ends_with(['.', '!', '?']) && !rest[at..].trim().is_empty()).then_some(at)
+        };
+        let end = rest.char_indices().find_map(ends).unwrap_or(rest.len());
+        let (it, more) = rest.split_at(end);
+        rest = more;
+        (!it.is_empty()).then_some(it)
+    })
+}
+
+fn file_names(text: &str) -> impl Iterator<Item = &str> {
+    text.split(AROUND).flat_map(str::split_whitespace).filter_map(file_name)
+}
+
+/// What reads like a file or a site of this computer, whether or not it is there: a list names also what was taken away.
+fn file_name(word: &str) -> Option<&str> {
+    let word = word.trim_matches('\'').trim_end_matches(BEHIND);
+    if files::local(word).is_some() {
+        return Some(word);
+    }
+    // "app.js:12" is a place in it.
+    let word = word.rsplit_once(':').filter(|it| it.1.bytes().all(|c| c.is_ascii_digit())).map_or(word, |it| it.0);
+    let (name, end) = word.rsplit(['/', '\\']).next()?.rsplit_once('.')?;
+    // Neither "1.2" nor "e.g", and no address of the web.
+    let is = end.starts_with(|c: char| c.is_ascii_alphabetic())
+        && end.len() <= 10
+        && end.bytes().all(|c| c.is_ascii_alphanumeric())
+        && name.len() + end.len() > 2
+        && (!word.contains("://") || word.starts_with("file:"));
+    is.then(|| word.trim_start_matches("./"))
 }
 
 /// The address of a file that was written since then.

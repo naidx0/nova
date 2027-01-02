@@ -812,7 +812,7 @@ impl Ended {
         if let Some(it) = self.shown.as_deref() {
             return Some(it).filter(|it| !seen(it));
         }
-        let all = self.came().enumerate().filter(|(_, it)| !seen(it));
+        let all = self.came().enumerate().filter(|(_, it)| !seen(it) && self.listed.iter().all(|listed| listed != it));
         let all = all.filter_map(|(n, it)| Some((looks(it)?, n, it)));
         all.min_by_key(|(looks, n, _)| (*looks, if *looks == 4 { usize::MAX - n } else { *n })).map(|it| it.2)
     }
