@@ -87,8 +87,8 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, talk: ThingId) -> NodeI
         <div>
             if let Some((drawing, name)) = it {
                 <div class="also" role="status">
-                    <span class="also-on">"Changed outside of the frame"</span>
-                    <span class="also-says fades" title="Its agent wrote the file by itself">{name}</span>
+                    <span class="also-on">"Changed outside the frame"</span>
+                    <span class="also-says fades" title="The agent edited the file directly">{name}</span>
                     if seen(drawing) {
                         <button id={format!("stray-undo-{talk}")} class="act bare" on:click={press(move |n| { undoes(n, talk); n.focus_box(); })}>{nova_desk::words::UNDO}</button>
                     } else {

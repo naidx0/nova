@@ -189,7 +189,7 @@ impl Repo {
             Ok(())
         });
         if let Err(e) = made {
-            return no(NoCode::Failed, format!("Nova cannot keep what changes in {}: {e}", own.display()));
+            return no(NoCode::Failed, format!("Nova can't record changes in {}: {e}", own.display()));
         }
         let mut git = Program::new(git.into(), &root).with("GIT_LITERAL_PATHSPECS", "1");
         if let (Some(dir), Some(settings)) = (&git_dir, settings) {
@@ -327,7 +327,7 @@ impl Repo {
         } else if !mine.is_file() || seen != self.known.from {
             let _ = fs::remove_file(&mine);
             let from =
-                self.copy_index(&mine).or_else(|e| no(NoCode::Failed, format!("Git's index cannot be read: {e}")))?;
+                self.copy_index(&mine).or_else(|e| no(NoCode::Failed, format!("Couldn't read Git's index: {e}")))?;
             lost |= from.is_some() || self.known.from.is_some();
             self.known = Known { from, ..Known::default() };
         }
@@ -415,7 +415,7 @@ impl Repo {
     pub fn turns(&self, tree: &str) -> Result<()> {
         self.mine.run(&["read-tree", "--reset", "-u", tree], b"")?;
         fs::remove_file(self.own.join(INDEX.as_path()))
-            .or_else(|e| no(NoCode::Failed, format!("Nova's index stays: {e}")))
+            .or_else(|e| no(NoCode::Failed, format!("Couldn't update Nova's index: {e}")))
     }
 
     /// The same from the one tree to the other. False: a part of it can be written, and `turns` to the first one brings the
@@ -799,7 +799,7 @@ impl Repo {
             };
             (0..).zip(all).map(one).collect()
         };
-        let ask = write().or_else(|e| no(NoCode::Failed, format!("Nova could not write in its folder: {e}")))?;
+        let ask = write().or_else(|e| no(NoCode::Failed, format!("Couldn't write to Nova's folder: {e}")))?;
         let out = if ask.is_empty() {
             vec![]
         } else {
@@ -927,7 +927,7 @@ fn small_enough(folder: &Path) -> Result<()> {
             }
             (count, size) = (count + 1, size + about.len());
             if count > FILES || size > ALL {
-                let words = "This folder is no git repository, and too large to watch without one.";
+                let words = "This folder isn't a Git repository, and it's too large to track without one.";
                 return no(NoCode::Invalid, words);
             }
         }

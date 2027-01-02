@@ -31,7 +31,7 @@ fn a_computer_that_was_off_is_found_again_and_hears_what_waited_for_it() {
 
     for (n, words) in ["After it was off", "And once more"].into_iter().enumerate() {
         engine.off();
-        b.until("that it is away", |s| s.text().contains("Desk is away"));
+        b.until("that it is away", |s| s.text().contains("Desk is offline"));
         b.say(&format!("say {words}"));
         b.run(300.0);
         assert!(!a.log().contains(words));

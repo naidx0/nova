@@ -69,7 +69,7 @@ impl Desk {
             Fares::Stopped { failed: false } => "Stopped",
             Fares::Aside => words::ASIDE,
             _ if let Some(gone) = &it.away => gone.word(),
-            Fares::Waits => "Waits",
+            Fares::Waits => "Waiting",
             Fares::Quiet => "Quiet",
             Fares::Works => match mark {
                 Some(Mark::Working { work: Work::Think }) => "Thinking",
@@ -163,7 +163,7 @@ impl Desk {
         };
         if begun.iter().all(|it| it.ran.is_empty() && self.works_on(it).is_none()) {
             let they = if begun.len() == 1 { "it" } else { "they" };
-            return (!begun.is_empty() && !self.is_guest(of)).then(|| format!("Where {they} ran is not known"));
+            return (!begun.is_empty() && !self.is_guest(of)).then(|| format!("Unknown where {they} ran"));
         }
         let host = &begun.first()?.ran.first()?.host;
         if !begun.iter().all(there) {
@@ -194,7 +194,7 @@ impl Desk {
         let Some(it) = self.thing(id) else { return vec![] };
         let follows = it.follows.as_ref().map(|it| (vec![format!("Follows {it}")], String::new()));
         if it.ran.is_empty() && !it.cloud && !it.busy() && it.on.is_none() && follows.is_none() {
-            return vec![(vec![format!("How it ran: {}", words::NOT_KNOWN)], String::new())];
+            return vec![(vec![format!("Setup: {}", words::NOT_KNOWN)], String::new())];
         }
         follows.into_iter().chain(self.each_run(id).into_iter().map(|it| (it.says, it.folder))).collect()
     }
@@ -231,7 +231,7 @@ impl Desk {
             let name = last_name(&ran.folder);
             // In a sentence, and by its name alone.
             let lies = match ran.lies {
-                Some(Lies::Copy) => Some(("Its own copy".into(), "Own copy")),
+                Some(Lies::Copy) => Some(("Separate copy".into(), "Separate copy")),
                 Some(Lies::Worktree) => Some((format!("Worktree {name}"), name)),
                 _ if name.is_empty() => None,
                 // What Nova keeps for a session without a project is called by an id.
@@ -246,7 +246,7 @@ impl Desk {
             says.extend(lies.as_ref().map(|it| format!("{}{of}", it.0)));
             says.extend(ran.rights.map(|it| words::capital(it.says())));
             says.extend(self.account_named(ran).map(|it| format!("Account {it}")));
-            says.push(format!("Began {}", self.at_the_wall(ran.at)));
+            says.push(format!("Started {}", self.at_the_wall(ran.at)));
             says.extend(ends.clone().filter(|_| n == last));
             // It rested between its last turn and the next one, as far as that was written down.
             let until = it.ran.get(n + 1).map(|next| {
@@ -263,7 +263,7 @@ impl Desk {
                 _ => None,
             };
             let may = ran.rights.and_then(|it| match it {
-                Rights::All => Some("may do everything".to_owned()),
+                Rights::All => Some("full permissions".to_owned()),
                 Rights::Reads => Some(it.says().to_owned()),
                 Rights::Auto | Rights::Asks => None,
             });
@@ -347,7 +347,7 @@ impl Desk {
             says = format!("{says} on {}", self.names_of(&ran.host).0);
         }
         match last_name(&ran.folder) {
-            own if other && own == id.to_string() => says + " in its own copy",
+            own if other && own == id.to_string() => says + " in a separate copy",
             name if other && !name.is_empty() => format!("{says} in {name}"),
             _ => says,
         }

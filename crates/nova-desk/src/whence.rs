@@ -10,9 +10,9 @@ const DAY: Ms = 24 * HOUR;
 const IDLE: Ms = 21 * DAY;
 
 /// What waits for the person, and why it does.
-pub const WAITS: &str = "Waiting for your yes";
+pub const WAITS: &str = "Waiting for your approval";
 pub const WAITS_WHY: &str =
-    "An agent noted this after it had read what others wrote. No agent hears it until you keep it.";
+    "An agent saved this after reading text from others. Agents can't use it until you keep it.";
 
 /// A piece of that line.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,11 +82,11 @@ impl Desk {
     pub fn whence(&self, it: &Sentence, project: Option<&str>) -> Vec<Whence> {
         let words = |it: &str| Whence::Words(it.into());
         let mut all = match it.from {
-            None => vec![words("You wrote it "), Whence::Day(it.made)],
+            None => vec![words("Added by you "), Whence::Day(it.made)],
             Some(_) if it.learned => {
-                vec![words("From what you said "), Whence::Day(said_at(it.said, it.made).unwrap_or(it.made))]
+                vec![words("You said this "), Whence::Day(said_at(it.said, it.made).unwrap_or(it.made))]
             }
-            Some(_) => vec![words("Noted "), Whence::Day(it.made)],
+            Some(_) => vec![words("Saved "), Whence::Day(it.made)],
         };
         if let Some(from) = it.from
             && let Some(session) = self.of_session(from, it.said)
@@ -102,7 +102,7 @@ impl Desk {
         match &it.came {
             Came::Found { file, .. } => all.push(words(&format!(" from {file}"))),
             Came::Outside { what, .. } => {
-                all.push(words(", after it had read "));
+                all.push(words(", after reading "));
                 all.push(match place(what).filter(|name| name != what) {
                     Some(name) => Whence::Place { name, whole: what.clone() },
                     None => words(what),
@@ -129,7 +129,7 @@ impl Desk {
                 }
                 all.push(words("."));
             }
-            None if self.now - it.made > IDLE => all.push(words(" No session has had it yet.")),
+            None if self.now - it.made > IDLE => all.push(words(" Not used yet.")),
             None => {}
         }
         all

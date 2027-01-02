@@ -10,7 +10,7 @@ use crate::nova::Nova;
 use crate::press::{hand, press, soon, taken};
 use crate::start::Icon;
 
-const NAME: &str = "The line shows";
+const NAME: &str = "Show in status bar";
 
 pub fn show(nova: &mut Nova, at: Under) {
     super::card::away(nova);

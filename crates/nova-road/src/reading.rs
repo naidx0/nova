@@ -133,7 +133,7 @@ impl Reading {
 pub(super) fn file(it: &Paper, line: Option<u32>) -> Value {
     let (kind, end) = (FileKind::of(&it.path), it.inside.floor_char_boundary(WORDS));
     let (text, says) =
-        (&it.inside[..end], (end < it.inside.len()).then_some("This is its beginning. The rest is on the computer."));
+        (&it.inside[..end], (end < it.inside.len()).then_some("This is the beginning. See the rest on the computer."));
     match (it.holds, kind) {
         (Holds::Picture, _) => json!({"picture":it.inside}),
         (Holds::Text, FileKind::Picture) => json!({"drawing":it.inside}),
@@ -142,7 +142,7 @@ pub(super) fn file(it: &Paper, line: Option<u32>) -> Value {
         (Holds::Text, FileKind::Page) if line.is_none() => json!({"page":text, "says":says}),
         (Holds::Text, _) => json!({"text":text, "line":line, "says":says}),
         (Holds::Large, _) => json!({"says":"This file is too large for the phone."}),
-        _ => json!({"says":"This kind of file opens on the computer."}),
+        _ => json!({"says":"Open this file on the computer."}),
     }
 }
 

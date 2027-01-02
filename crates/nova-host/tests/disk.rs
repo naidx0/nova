@@ -36,7 +36,7 @@ async fn a_full_disk_refuses_in_plain_words_and_loses_nothing() {
     let (item, act) = say(thing, &format!("say after\n{}", "think again and again\n".repeat(8_000)));
     let id = ActId::new();
     let Outcome::No(no) = w.act_as(id, act.clone()).await else { panic!("kept without room") };
-    assert_eq!(no.words, "The disk is full, so Nova could not save. Make some room and try again.");
+    assert_eq!(no.words, "The disk is full, so Nova couldn't save. Free up space and try again.");
     assert!(w.sent(item).is_none() && !w.busy(thing));
     // Reading still works.
     w.send(Up::Get { id: 1, get: Get::Find { text: "before".into(), count: 9 } });
@@ -86,7 +86,7 @@ async fn a_session_that_breaks_on_a_full_disk_says_so_once_there_is_room() {
     fs::remove_file(&all).unwrap();
     // Also when somebody writes before Nova has said so.
     w.say(thing, "say on").await;
-    let broke = Why::Failed("Nova broke here. Send again.".into());
+    let broke = Why::Failed("Nova ran into a problem. Send it again.".into());
     w.until("it says so", |w| w.ends(thing).first() == Some(&broke) && !w.busy(thing)).await;
     w.say(thing, "say good again").await;
     w.until("it goes on", |w| w.words(thing).last() == Some(&"good again") && !w.busy(thing)).await;
@@ -117,7 +117,7 @@ async fn a_full_disk_and_a_lost_window_keep_the_same_message_id() {
     let id = ActId::new();
     let (item, act) = say(t, &format!("say restored\n{}", "think again and again\n".repeat(8000)));
     let Outcome::No(no) = w.act_as(id, act.clone()).await else { panic!("saved on a full disk") };
-    assert_eq!(no.words, "The disk is full, so Nova could not save. Make some room and try again.");
+    assert_eq!(no.words, "The disk is full, so Nova couldn't save. Free up space and try again.");
     assert!(w.sent(item).is_none());
     drop(w);
     host.kill();
@@ -142,7 +142,7 @@ async fn a_full_disk_and_a_lost_window_keep_the_same_message_id() {
 #[ignore = "needs a small disk of its own"]
 async fn a_disk_that_fills_up_after_a_message_was_taken_loses_and_repeats_nothing() {
     let disk = std::path::PathBuf::from(std::env::var_os("NOVA_SMALL_DISK").unwrap());
-    let full = "The disk is full, so Nova could not save. Make some room and try again.";
+    let full = "The disk is full, so Nova couldn't save. Free up space and try again.";
     let says = |w: &Window, t| w.things.get(&t).is_some_and(|it| it.line.contains("The disk is full"));
     for kills in [false, true] {
         let data = tempfile::tempdir_in(&disk).unwrap();

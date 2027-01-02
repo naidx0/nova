@@ -91,7 +91,7 @@ impl Try {
     /// Its key is made when somebody first wants to connect a computer. There is no relay here, so the code does not come.
     pub fn makes_a_key(&self) {
         let (code, said) = self.nova("pair");
-        assert!(code == 1 && said.contains("could not reach"), "{said}");
+        assert!(code == 1 && said.contains("Couldn't connect"), "{said}");
     }
 
     /// The exit code, and all that it said.

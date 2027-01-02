@@ -7,7 +7,7 @@ use crate::nova::Nova;
 const NEW: &str = "https://github.com/naidx0/nova/issues/new";
 
 pub fn tell(nova: &mut Nova) {
-    opens(nova, address(env!("CARGO_PKG_VERSION"), &nova_setup::runs_on()), "Tell us what broke");
+    opens(nova, address(env!("CARGO_PKG_VERSION"), &nova_setup::runs_on()), "Report a problem");
 }
 
 /// A page where Nova is made, in a tab of its own.

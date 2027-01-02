@@ -451,9 +451,9 @@ fn a_step_whose_beginning_cannot_come_says_so() {
     s.press_with(step, stencil_ui::PointerButton::Primary);
     s.run(500.0);
     let came = s.says(".told-came");
-    assert!(came.contains("more lines come when Nova's engine is back") && came.contains("ok 79 till/0/0/0"), "{came}");
+    assert!(came.contains("more lines load when Nova is back online") && came.contains("ok 79 till/0/0/0"), "{came}");
     let copied = s.copies_all();
-    assert!(copied.contains("79 more lines come when Nova's engine is back"), "{copied}");
+    assert!(copied.contains("79 more lines load when Nova is back online"), "{copied}");
 }
 
 /// A turn that changed a file in thirty lines, and one that goes on and ran a command last.
@@ -500,7 +500,7 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.run(300.0);
     s.press(".took");
     s.run(500.0);
-    let says = "29 more lines come when Nova's engine is back";
+    let says = "29 more lines load when Nova is back online";
     let file = s.says(".told-change");
     assert!(file.contains(says) && file.contains("sum_29 "), "{file}");
     let copied = s.copies_all();
@@ -517,7 +517,7 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.run(500.0);
     let came = s.says(".told-now.told-open .told-came");
     s.shot("lines-that-come-later");
-    assert!(came.contains("29 more lines come when Nova's engine is back"), "{came}");
+    assert!(came.contains("29 more lines load when Nova is back online"), "{came}");
 }
 
 /// So much one tab may hold that nobody looked at for five minutes.

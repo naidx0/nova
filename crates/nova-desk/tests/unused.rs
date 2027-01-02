@@ -263,7 +263,7 @@ fn the_first_line_explains_itself_and_has_the_choice_beside_it() {
     goes(&mut w, till);
     later(&mut w, MINUTE);
     let first = w.app.desk.went_away().unwrap();
-    let says = "Nova settled 1 session that you had not used for 12 hours and closed 1 tab. Nothing is deleted.";
+    let says = "Nova settled 1 session you hadn't used for 12 hours and closed 1 tab. Nothing was deleted.";
     assert_eq!((first.says.as_str(), first.never), (says, true));
     // It is the same line until the person says something to it, also tomorrow.
     w.app.close_and_open(&mut w.all);
@@ -623,7 +623,7 @@ fn the_first_line_says_so_too_when_only_pages_went() {
     here(&mut w, 1);
     night(&mut w);
     let it = w.app.desk.went_away().unwrap();
-    let says = "Nova closed 1 tab that you had not used for 12 hours. Nothing is deleted.";
+    let says = "Nova closed 1 tab you hadn't used for 12 hours. Nothing was deleted.";
     assert_eq!((it.says.as_str(), it.never), (says, true));
 }
 
@@ -876,7 +876,7 @@ fn never_holds_beside_an_engine_that_does_not_know_it_and_reaches_the_next_one()
     assert_eq!((w.app.desk.closes_tabs_after(), w.app.desk.settles_after()), (0, 0));
     for row in ["tidy-tabs", "tidy-sessions"] {
         let it = w.app.desk.setting(row).unwrap();
-        assert_eq!((&*it.now, &*it.about), ("0", "PC 0 needs a newer Nova for it"), "{row}");
+        assert_eq!((&*it.now, &*it.about), ("0", "Update Nova on PC 0 first"), "{row}");
     }
     w.app.close_and_open(&mut w.all);
     w.rest();
@@ -990,7 +990,7 @@ fn the_word_says_on_which_day_it_went() {
     let says = |hours: Ms| words::by_itself(now - hours * HOUR, now, HOUR);
     let all = [0, 22, 23, 46, 47, 6 * 24, 7 * 24].map(says);
     let days = ["today", "today", "yesterday", "yesterday", "Tuesday", "Friday", "24 December"];
-    assert_eq!(all, days.map(|it| format!("by itself, {it}")));
+    assert_eq!(all, days.map(|it| format!("automatically, {it}")));
 }
 
 #[test]
@@ -1283,7 +1283,7 @@ fn with_never_no_page_of_an_agent_leaves_and_with_every_other_choice_it_does() {
         is(&mut w, till, Mark::Fresh);
         a_moment(&mut w);
         assert_eq!(w.app.desk.has_tab(View::Thing(prices)), stays, "{hours}");
-        let says = if stays { "" } else { "Pages your agents are done with close at once" };
+        let says = if stays { "" } else { "Close pages when agents are done with them" };
         assert_eq!(w.app.desk.setting("tidy-tabs").unwrap().about, says);
     }
 }

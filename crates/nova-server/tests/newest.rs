@@ -152,7 +152,7 @@ fn both() -> Both {
             break line.split_whitespace().last().unwrap().to_owned();
         }
     };
-    let (link, digits) = (next("The link:"), next("The six digits:"));
+    let (link, digits) = (next("Link:"), next("Six-digit code:"));
     let mut window = Window::of(&own);
     let id = window.asks(&[json!("pair"), json!(link), json!(digits)]);
     assert_eq!(id[0], "reply", "{id}");
@@ -174,7 +174,7 @@ fn a_server_comes_to_the_newest_nova_when_its_person_says_so_elsewhere() {
     assert_eq!(last(&it.window.until_over(&it.id, &asks)), "rests", "who only asks begins nothing");
     let all = it.window.until_over(&it.id, &json!({"newest": true}));
     assert_eq!(last(&all), "newest", "{all:?}\n{}", it.here.log());
-    assert!(it.here.well("status").contains("Nova 0.2 runs."));
+    assert!(it.here.well("status").contains("Nova 0.2 is running."));
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn a_server_says_that_the_new_one_did_not_open_and_that_updates_are_off() {
     let press = json!({"newest": true});
     let all = it.window.until_over(&it.id, &press);
     assert_eq!(all.last().unwrap()["far"], json!({"is": "bad", "version": "0.2.0"}), "{all:?}\n{}", it.here.log());
-    assert!(it.here.well("status").contains("Nova 0.1 runs."));
+    assert!(it.here.well("status").contains("Nova 0.1 is running."));
     // Whoever only asks hears it too, and it is not tried again.
     let all = it.window.until_over(&it.id, &json!({"newest": false}));
     assert_eq!(last(&all), "bad", "{all:?}");

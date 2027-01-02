@@ -19,7 +19,7 @@ const LONG: usize = 200;
 pub fn asks(w: &mut Write, id: DecisionId) -> Result<()> {
     let card = found(w, id)?;
     if card.source != "github" || card.url.is_none() || card.state != Decided::Open {
-        return refuse(NoCode::Invalid, "There is no change here that an agent could read.");
+        return refuse(NoCode::Invalid, "There are no changes here for an agent to read.");
     }
     if card.checked == Some(Checked::Reads) {
         return Ok(());
@@ -46,16 +46,16 @@ pub async fn read(host: &Arc<Host>, errand: Uuid, id: DecisionId) -> Result<()> 
 async fn says(host: &Arc<Host>, card: &Decision) -> Checked {
     let (source, url) = (host.source(&card.source), card.url.clone());
     let Some(whole) = spawn_blocking(move || source?.whole(&url?)).await.ok().flatten() else {
-        return Checked::Not("The change could not be read at GitHub just now.".into());
+        return Checked::Not("Couldn't load the changes from GitHub.".into());
     };
     let end = whole.char_indices().nth(MOST).map_or(whole.len(), |it| it.0);
     match host.asks(question(card, &whole[..end])).await.as_ref().and_then(verdict) {
         Some(Checked::Read { good, mut bad, merge }) if end < whole.len() => {
-            bad.push("It is so long that only its first part was read.".into());
+            bad.push("It's very long, so only the first part was read.".into());
             Checked::Read { good, bad, merge }
         }
         Some(it) => it,
-        None => Checked::Not("No agent could read it just now.".into()),
+        None => Checked::Not("No agent could review it right now.".into()),
     }
 }
 
@@ -146,8 +146,13 @@ mod tests {
         ];
         let mut wrong = vec![];
         for (title, change, names) in cases.iter().flat_map(|it| [it; 3]) {
-            let card =
-                Decision::new(DecisionId(Uuid::nil()), "github", format!("Merge \"{title}\"?"), "All checks pass.", 0);
+            let card = Decision::new(
+                DecisionId(Uuid::nil()),
+                "github",
+                format!("Merge \"{title}\"?"),
+                "All checks passed.",
+                0,
+            );
             let said = claude.think(question(&card, change)).await.unwrap();
             let Some(Checked::Read { bad, merge, .. }) = sort::object(&said).as_ref().and_then(verdict) else {
                 panic!("{said}")

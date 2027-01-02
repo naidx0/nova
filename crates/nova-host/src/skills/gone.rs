@@ -50,25 +50,27 @@ fn stays(words: &str) -> No {
 }
 
 fn missing() -> No {
-    no(NoCode::Missing, "This skill is no longer there.")
+    no(NoCode::Missing, "This skill no longer exists.")
 }
 
 fn behind() -> No {
-    stays("It lies behind a link, so Nova leaves it there.")
+    stays("This skill is a linked folder, so Nova can't delete it.")
 }
 
 fn too_late() -> No {
-    no(NoCode::Missing, "This skill can no longer be brought back.")
+    no(NoCode::Missing, "This skill can't be restored anymore.")
 }
 
 fn refused(e: &io::Error) -> No {
     let words = match e.kind() {
         // Windows says the same of an open file and of a folder of somebody else, or that it is shared: 32.
         kind if cfg!(windows) && (kind == ErrorKind::PermissionDenied || e.raw_os_error() == Some(32)) => {
-            "A file of this skill is open in another program, or Nova may not change it. Nothing was changed."
+            "A file in this skill is open in another app or is protected. Nothing was changed."
         }
-        ErrorKind::PermissionDenied => "Nova may not change this folder, so the skill stays.",
-        _ => "Nova could not put this skill aside, so it stays.",
+        ErrorKind::PermissionDenied => {
+            "Nova doesn't have permission to change this folder, so the skill wasn't deleted."
+        }
+        _ => "Couldn't delete this skill.",
     };
     no(NoCode::Failed, words)
 }
@@ -96,7 +98,7 @@ fn path_of(id: &SkillId) -> &str {
 fn place(base: &Path, id: &SkillId) -> Result<(PathBuf, PathBuf), No> {
     let path = path_of(id);
     if !valid(id) || cfg!(windows) && !path.split('/').all(component) {
-        return Err(stays("Choose a skill in the list."));
+        return Err(stays("Choose a skill from the list."));
     }
     let (above, name) = path.rsplit_once('/').map_or((None, path), |(above, name)| (Some(above), name));
     let mut at = base.to_owned();
@@ -122,8 +124,8 @@ fn found(base: &Path, id: &SkillId) -> Result<(PathBuf, PathBuf), No> {
     if !about.is_symlink() {
         let file = whole.join("SKILL.md");
         match file.symlink_metadata() {
-            Ok(it) if it.is_file() => _ = fs::File::open(&file).map_err(|_| stays("Nova cannot read it"))?,
-            Err(e) if !super::missing(&e) => return Err(stays("Nova cannot read it")),
+            Ok(it) if it.is_file() => _ = fs::File::open(&file).map_err(|_| stays("Nova can't read it"))?,
+            Err(e) if !super::missing(&e) => return Err(stays("Nova can't read it")),
             _ => return Err(missing()),
         }
     }
@@ -469,7 +471,7 @@ impl Host {
         let last = path_of(skill).rsplit('/').next().unwrap_or_default();
         let name = heading.ok().flatten().map_or_else(|| last.to_owned(), |it| it.0);
         if is.is_some_and(|is| !super::carries::is_still(&whole, is)) {
-            return Err(stays(&format!("{name} stays, for you changed it here since.")));
+            return Err(stays(&format!("{name} wasn't deleted because you changed it here.")));
         }
         let links = links_into(&bases, &whole);
         let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links };
@@ -524,7 +526,7 @@ impl Host {
             return Err(too_late());
         }
         let away = Away::of(self, id, &gone);
-        let clash = || no(NoCode::Clash, "Something new stands in its place, so Nova changed nothing.");
+        let clash = || no(NoCode::Clash, "There's a new folder with the same name, so nothing was changed.");
         if !there(&away.skill) {
             // It came back already, and the answer was lost.
             if !there(&away.whole) {
@@ -539,7 +541,7 @@ impl Host {
                 return Err(too_late());
             }
             if !gone.base.is_dir() {
-                return Err(no(NoCode::Missing, "The folder of this project is not there."));
+                return Err(no(NoCode::Missing, "Can't find this project's folder."));
             }
             let inside = away.parent.strip_prefix(&gone.base).map_err(|_| too_late())?;
             let mut at = gone.base.clone();
@@ -612,7 +614,7 @@ impl Host {
             let way = match (&id, it.skill.notice) {
                 (_, Some(SkillNotice::Incomplete)) => return None,
                 (id, _) if plugins.contains_key(id) => SkillGoes::Stays(comes_with(&plugins[id])),
-                (_, Some(SkillNotice::Unreadable)) => SkillGoes::Stays("Nova cannot read it".into()),
+                (_, Some(SkillNotice::Unreadable)) => SkillGoes::Stays("Nova can't read it".into()),
                 (SkillId::Home(_), _) => way_of(self.home.as_deref()?, &id, false),
                 (SkillId::Project(path), _) => way_of(&project, &id, tracked.contains(path)),
             };
@@ -645,13 +647,15 @@ impl Host {
 
 fn refused_back(e: &io::Error) -> No {
     match e.kind() {
-        ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova may not change this folder, so the skill stays away."),
-        _ => no(NoCode::Failed, "Nova could not bring this skill back. It is still put aside."),
+        ErrorKind::PermissionDenied => {
+            no(NoCode::Failed, "Nova doesn't have permission to change this folder, so the skill wasn't restored.")
+        }
+        _ => no(NoCode::Failed, "Couldn't restore this skill. It's still saved."),
     }
 }
 
 fn comes_with(plugin: &str) -> String {
-    format!("Comes with the plugin {plugin}")
+    format!("Part of the plugin {plugin}")
 }
 
 fn way_of(base: &Path, id: &SkillId, shared: bool) -> SkillGoes {

@@ -77,7 +77,7 @@ fn the_list_goes_on_under_a_hand_that_is_held_at_its_end() {
     let after = down(&s);
     s.run(400.0);
     assert_eq!(down(&s), after, "it stands still when the hand is empty");
-    let name = says.strip_prefix("Give to ").unwrap();
+    let name = says.strip_prefix("Send to ").unwrap();
     let id = s.window.nova.desk.things().find(|it| it.name == name).unwrap().id;
     assert_eq!(s.window.nova.desk.paper(id).files.len(), 1, "{name}");
 }
@@ -132,7 +132,7 @@ fn a_closed_group_opens_under_a_hand_and_takes_what_is_given_to_one_in_it() {
     let line = line_of(&s, "Berth 4");
     let to = middle(&mut s, line);
     moves_to(&mut s, to);
-    assert_eq!(s.says(".gives-to"), "Give to Berth 4");
+    assert_eq!(s.says(".gives-to"), "Send to Berth 4");
     lets_go(&mut s, to);
     s.run(400.0);
     assert_eq!(s.window.nova.desk.paper(id).files.len(), 1);
@@ -166,8 +166,8 @@ fn default_and_settled_open_under_a_hand_too() {
         let line = line_of(&s, "Berth 1");
         let to = middle(&mut s, line);
         moves_to(&mut s, to);
-        let back = if settles { ", back from Settled" } else { "" };
-        assert_eq!(s.says(".gives-to"), format!("Give to Berth 1{back}"));
+        let back = if settles { " and reopen it" } else { "" };
+        assert_eq!(s.says(".gives-to"), format!("Send to Berth 1{back}"));
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
         assert!(!open(&s), "{id}: nothing went there");

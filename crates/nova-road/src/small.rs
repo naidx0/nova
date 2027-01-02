@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 const READS: u64 = 8 << 20;
 const DRAWS: u64 = 2 << 20;
 const TOO_LARGE: &str = "Too large for the phone";
-const PRESS: &str = "Large. Press to see it";
+const PRESS: &str = "Large file. Tap to open";
 /// Beside those of `reading` and `prints`.
 const SMALL: u64 = 1 << 43;
 
@@ -86,10 +86,10 @@ impl Small {
                 Ok(Got::Changes(GotChanges::File(it))) if of_answer && FileKind::of(&it.path) == FileKind::Picture => {
                     json!({"says":if it.holds == Holds::Large { TOO_LARGE } else { PRESS }})
                 }
-                Err(No { code: NoCode::Missing, .. }) if of_answer => json!({"says":"This picture is not there"}),
+                Err(No { code: NoCode::Missing, .. }) if of_answer => json!({"says":"This image no longer exists"}),
                 // It knows better: the file can lie on a third computer.
                 Err(no) if of_answer && !no.words.is_empty() => json!({"says":no.words}),
-                _ if of_answer => json!({"says":"This cannot be shown as a picture"}),
+                _ if of_answer => json!({"says":"Can't show this as an image"}),
                 _ => json!({}),
             };
             (it["thread"], it["row"], it["file"]) = (json!(thread), json!(row), json!(file));
@@ -142,7 +142,7 @@ mod tests {
         assert!(small.hear(&got(&small, no(NoCode::Failed))) && small.ask().is_none());
         let all = small.take();
         let says: Vec<_> = all.iter().map(|it| it["says"].as_str().unwrap_or("")).collect();
-        assert_eq!(says, ["", "", "This picture is not there", "This cannot be shown as a picture"]);
+        assert_eq!(says, ["", "", "This image no longer exists", "Can't show this as an image"]);
         assert_eq!((&all[1]["picture"], &all[1]["room"]), (&json!("AAAA"), &json!([1_080, 540])));
         assert!(all[0]["room"].is_null());
     }
@@ -157,9 +157,9 @@ mod tests {
         let elsewhere = Err(No { code: NoCode::Failed, words: "Its files lie on Attic.".into() });
         for (file, got, says) in [
             ("a.png", elsewhere, "Its files lie on Attic."),
-            ("a.gif", large(5 << 20), "Large. Press to see it"),
+            ("a.gif", large(5 << 20), "Large file. Tap to open"),
             ("a.gif", large(9 << 20), "Too large for the phone"),
-            ("a.svg", large(1 << 20), "Large. Press to see it"),
+            ("a.svg", large(1 << 20), "Large file. Tap to open"),
             ("a.svg", large(3 << 20), "Too large for the phone"),
         ] {
             let mut small = Small::default();
@@ -171,10 +171,10 @@ mod tests {
         }
         // An engine from before the question for a picture has only the look of a file, and that is empty for these.
         for (file, holds, says) in [
-            ("a.gif", Holds::Picture, "Large. Press to see it"),
-            ("a.svg", Holds::Text, "Large. Press to see it"),
+            ("a.gif", Holds::Picture, "Large file. Tap to open"),
+            ("a.svg", Holds::Text, "Large file. Tap to open"),
             ("a.gif", Holds::Large, "Too large for the phone"),
-            ("a.md", Holds::Text, "This cannot be shown as a picture"),
+            ("a.md", Holds::Text, "Can't show this as an image"),
         ] {
             let mut small = Small { old: true, ..Small::default() };
             small.all.push_back((thread, One("1".into(), file.into(), Some([9, 9]))));

@@ -4199,8 +4199,8 @@ pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     let upon: Vec<ThingId> = w.waits_of(thing)?.into_iter().filter(on_its_way).filter_map(|wait| wait.upon).collect();
     let line = match &upon[..] {
         [] => return Ok(goals::waiting(w, thing)?.or(plans::waiting(w, thing)?)),
-        [one] => format!("Waits for {}", w.thing(*one)?.map(|t| t.name).unwrap_or_default()),
-        more => format!("Waits for {} others", more.len()),
+        [one] => format!("Waiting for {}", w.thing(*one)?.map(|t| t.name).unwrap_or_default()),
+        more => format!("Waiting for {} others", more.len()),
     };
     Ok(Some((Mark::Working { work: Work::Help }, words::line(&line))))
 }
@@ -4911,6 +4911,9 @@ fn broke(why: &Why) -> bool {
         _ => return false,
     };
     [
+        "stopped unexpectedly",
+        "closed before it was ready",
+        // From before 0.0.15, in sessions that are kept.
         "ended by itself",
         "ended before it was ready",
         "in time.",

@@ -28,7 +28,7 @@ fn stopped(it: &mut Thing) {
 }
 
 fn at_limit(it: &mut Thing) {
-    (it.mark, it.line, it.limit) = (Mark::Stopped, "The plan's limit is reached".into(), Some(Default::default()));
+    (it.mark, it.line, it.limit) = (Mark::Stopped, "The plan plan limit reached".into(), Some(Default::default()));
 }
 
 fn failed(it: &mut Thing) {
@@ -36,7 +36,7 @@ fn failed(it: &mut Thing) {
 }
 
 fn in_line(it: &mut Thing) {
-    (it.mark, it.line) = (Mark::Working { work: Work::Think }, "Waits for memory, 2 before it".into());
+    (it.mark, it.line) = (Mark::Working { work: Work::Think }, "Waiting for free memory, 2 ahead".into());
     (it.waits, it.lacks) = (true, Some(Lacks::Memory));
 }
 
@@ -248,7 +248,7 @@ fn one_whose_computer_is_away_says_that_over_the_box() {
     assert!(says.contains("Desk") && !says.contains("Running"), "{says}");
     let has = |it: &str| s.window.ui.query_all_in(row, it).unwrap().len();
     assert_eq!((has(".gone"), has(".helper-stop"), has(".step-lit")), (1, 0, 0), "nobody can stop it there");
-    assert!(says.contains("Go on here"), "what one can do in the talk can be done here too: {says}");
+    assert!(says.contains("Continue here"), "what one can do in the talk can be done here too: {says}");
     // In a narrow list of them the place of its computer is gone, and then nothing said why its line is pale.
     s.window.nova.act(|d| d.view_beside(of, View::Helpers(of)));
     for wide in [1440.0, 480.0] {

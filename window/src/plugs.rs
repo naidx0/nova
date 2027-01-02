@@ -224,7 +224,7 @@ pub fn lifts(nova: &mut Nova, talk: ThingId, it: &Along) {
 /// What it is about, beside the talk and lit.
 pub fn shows(nova: &mut Nova, talk: ThingId, it: &Along) {
     if nova.desk.thing(it.from).is_none() {
-        return nova.tell("This drawing is not there any more.");
+        return nova.tell("This drawing no longer exists.");
     }
     if !it.shapes.is_empty() {
         lights(nova, it.from, it.shapes.clone());

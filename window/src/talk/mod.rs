@@ -524,7 +524,7 @@ impl Talk {
                 on:dragleave={|doc: &mut Document, ev: &mut Event| doc.remove_class(ev.current, "talk-takes")}
                 on:drop={move |doc: &mut Document, ev: &mut Event| given::dropped(doc, ev, thing)}>
                 <div ref={&mut fades} class="talk-fades"></div>
-                <div ref={&mut scroll} class="talk-scroll scrolls" role="log" aria-label="Conversation"
+                <div ref={&mut scroll} class="talk-scroll scrolls" role="log" aria-label="Session"
                     on:scroll={move |doc: &mut Document, ev: &mut Event| {
                         let (y, most) = (doc.node(ev.current).scroll.y, doc.max_scroll(ev.current).y);
                         let (was, ends) = (seen.y.get(), most - seen.room.get() - y < 2.0);
@@ -555,7 +555,7 @@ impl Talk {
                 <div ref={&mut back}></div>
                 <div ref={&mut came}></div>
                 <div ref={&mut dock} class="dock"></div>
-                <button ref={&mut to_end} class="glass clear icon to-end" title="To the end" aria-label="To the end" on:click={move |doc: &mut Document, _: &mut Event| {
+                <button ref={&mut to_end} class="glass clear icon to-end" title="Scroll to bottom" aria-label="Scroll to bottom" on:click={move |doc: &mut Document, _: &mut Event| {
                     by_page::to_end(doc, &goes);
                     soon(doc, |n| n.focus_box());
                 }}><i:arrow-down/></button>

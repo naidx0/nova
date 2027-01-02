@@ -25,17 +25,17 @@ fn when_the_engine_is_gone_every_place_says_that_and_not_that_this_computer_is_a
     assert_eq!(s.says(".foot-away"), nova_model::AWAY);
     assert_eq!(
         super::reach::at_work(&s.window.nova).as_deref(),
-        Some("Not answering"),
+        Some("Not responding"),
         "the foot has the sentence, and beside its name is room for two words"
     );
     s.say("And two?");
     s.run(300.0);
-    assert!(s.says(".pane.on").contains("Goes out when Nova's engine is back"), "{}", s.says(".pane.on"));
+    assert!(s.says(".pane.on").contains("Sends when Nova is back online"), "{}", s.says(".pane.on"));
     s.press("#settings");
     s.press("#to-connections");
     s.run(300.0);
-    assert!(s.text().contains("Its engine is not answering"), "{}", s.text());
-    assert!(!s.text().contains("computer is away") && s.text().contains(words::ENGINE_AWAY), "{}", s.text());
+    assert!(s.text().contains("Nova isn't responding"), "{}", s.text());
+    assert!(!s.text().contains("computer is offline") && s.text().contains(words::ENGINE_AWAY), "{}", s.text());
 }
 
 /// Nobody can press a picture that is not there, and one that is opens as every link does.
@@ -45,7 +45,7 @@ fn a_picture_that_is_not_there_says_so_and_one_that_is_opens() {
     let there = s.folder().join("tea.png");
     std::fs::write(&there, "png").unwrap();
     new(&mut s, &format!("say One ![Sales](/nowhere/a.png) and ![Tea]({}) and `![x](y)`.", there.display()), "One");
-    assert_eq!(s.each(".answer .md-img"), ["Sales is not there"]);
+    assert_eq!(s.each(".answer .md-img"), ["Can't find Sales"]);
     assert_eq!(s.each(".answer a"), ["Tea"]);
     assert!(s.says(".answer").contains("![x](y)"), "code stays as it is: {}", s.says(".answer"));
 }
@@ -67,7 +67,7 @@ fn a_picture_is_found_however_its_place_is_written() {
         ("~~~\n![x](y)\n~~~".into(), "~~~\n![x](y)\n~~~".into()),
         (
             "````\n```\n```\n![x](y)\n````\n![x](/no/y.png)".into(),
-            "````\n```\n```\n![x](y)\n````\n![x is not there](/no/y.png)".into(),
+            "````\n```\n```\n![x](y)\n````\n![Can't find x](/no/y.png)".into(),
         ),
     ];
     let wrong: Vec<_> = all
@@ -112,24 +112,24 @@ fn a_tab_whose_first_word_is_too_long_says_its_first_letters() {
 #[test]
 fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words() {
     let mut s = Screen::new();
-    new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
+    new(&mut s, "say One\nlimit 95", "limit reached. Resets");
     let says = s.says(".row-ended");
     assert!(says.contains(" at ") && says.contains(':'), "{says}");
     // Nobody is asked for so short a limit. This one wants to be.
     s.until("it goes on by itself", |s| !s.all("#goes-not").is_empty());
     s.press("#goes-not");
-    s.until("the way on", |s| s.says(".goes-on").starts_with("Go on "));
+    s.until("the way on", |s| s.says(".goes-on").starts_with("Resume "));
     s.run(100.0);
     let way = s.one(".goes-on button");
-    // "Go on tomorrow at 0:25" is the longest of them.
+    // "Resume tomorrow at 0:25" is the longest of them.
     assert!(s.rect(way)[2] < 200.0, "{:?}", s.rect(way));
     // "Go on then" is what one says to somebody who should begin now (#747).
-    assert!(s.says(".goes-on").starts_with("Go on ") && s.says(".goes-on").contains(" at "), "{}", s.says(".goes-on"));
+    assert!(s.says(".goes-on").starts_with("Resume ") && s.says(".goes-on").contains(" at "), "{}", s.says(".goes-on"));
     s.press("#control");
     s.run(300.0);
     let card = s.says(".centre");
     assert!(
-        card.contains("Go on ") && !card.contains("Go on then") && !card.contains("by itself"),
+        card.contains("Resume ") && !card.contains("Go on then") && !card.contains("automatically"),
         "nothing goes on before it is pressed: {card}"
     );
 }
@@ -138,24 +138,24 @@ fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words()
 #[test]
 fn a_session_that_goes_on_by_itself_later_says_when_and_can_be_told_not_to() {
     let mut s = Screen::new();
-    new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
+    new(&mut s, "say One\nlimit 95", "limit reached. Resets");
     s.until("it goes on by itself", |s| !s.all("#goes-not").is_empty());
     s.run(400.0);
     let end = s.says(".row-ended");
-    let at = end.split_once("It opens again ").unwrap().1.split_once('.').unwrap().0;
+    let at = end.split_once("Resets ").unwrap().1.split_once('.').unwrap().0;
     assert!(at.starts_with("at ") && at.contains(':'), "{end}");
-    assert_eq!(s.says(".goes-on-says"), "Then it goes on by itself");
-    assert_eq!(s.says("#goes-not"), "Do not");
+    assert_eq!(s.says(".goes-on-says"), "Resumes automatically");
+    assert_eq!(s.says("#goes-not"), "Cancel");
     assert!(s.window.nova.desk.needs().is_empty(), "nobody is asked");
     s.press("#goes-not");
-    s.until("one can choose", |s| s.says(".goes-on").contains(&format!("Go on {at}")));
+    s.until("one can choose", |s| s.says(".goes-on").contains(&format!("Resume {at}")));
     assert!(s.all("#goes-not").is_empty());
     s.press(".goes-on button");
-    s.until("it does after all", |s| s.says(".goes-on-says") == "Then it goes on by itself");
+    s.until("it does after all", |s| s.says(".goes-on-says") == "Resumes automatically");
     s.press("#control");
     s.run(300.0);
     let inbox = s.says(".centre");
-    assert!(inbox.contains(&format!("It goes on by itself {at}")), "who pressed it reads what comes of it: {inbox}");
+    assert!(inbox.contains(&format!("Resumes automatically {at}")), "who pressed it reads what comes of it: {inbox}");
 }
 
 /// Each session that stands still for a plan goes on by itself, and "Do not" in one of them is said for that one alone.
@@ -175,14 +175,14 @@ fn a_second_session_at_the_same_limit_goes_on_too_and_is_told_not_to_alone() {
         s.window.nova.act(|d| d.go(View::Thing(it)));
         // Until the next picture the one before stands there, with the same words and the same button.
         s.until("its own talk", |s| s.says(".pane.on .answer").contains(says));
-        s.until("the limit", |s| s.says(".pane.on .row-ended").contains("limit is reached. It opens again"));
-        s.until("it goes on", |s| s.says(".pane.on .goes-on").contains("Then it goes on by itself"));
+        s.until("the limit", |s| s.says(".pane.on .row-ended").contains("limit reached. Resets"));
+        s.until("it goes on", |s| s.says(".pane.on .goes-on").contains("Resumes automatically"));
     }
     s.press(".pane.on #goes-not");
-    s.until("the way on", |s| s.says(".pane.on .goes-on").starts_with("Go on "));
+    s.until("the way on", |s| s.says(".pane.on .goes-on").starts_with("Resume "));
     s.window.nova.act(|d| d.go(View::Thing(both[0])));
     s.run(300.0);
-    assert!(s.says(".pane.on .goes-on").contains("Then it goes on by itself"), "{}", s.says(".pane.on .goes-on"));
+    assert!(s.says(".pane.on .goes-on").contains("Resumes automatically"), "{}", s.says(".pane.on .goes-on"));
 }
 
 /// The list knows of the limit before the talk that one comes to has its end. "Do not" stood there at once then, and went down
@@ -415,7 +415,7 @@ fn pictures_of_what_failed() {
     for (name, says, until) in [
         ("words", "say I began with the tests.\nfail The tests stopped: the disk is full", "disk is full"),
         ("died", "say I began with the tests.\ndie", "began"),
-        ("limit", "say I began with the tests.\nlimit 95", "limit is reached"),
+        ("limit", "say I began with the tests.\nlimit 95", "limit reached"),
         ("limit-open", "say I began with the tests.\nlimit 0", "open again"),
     ] {
         new(&mut s, says, until);

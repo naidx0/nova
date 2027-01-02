@@ -185,7 +185,7 @@ async fn what_somebody_changed_meanwhile_is_never_written_over() {
     service.sets(case.on, "In Review");
     w.ok(start.clone()).await;
     w.until("why not", |w| is_open(w, card) && !of(w, card).came.is_empty()).await;
-    assert_eq!(of(&w, card).came, "It is In Review there now.");
+    assert_eq!(of(&w, card).came, "Its status there is now In Review.");
     assert_eq!(service.told(case.tool), Vec::<Value>::new());
 
     // It is so already: another computer was first, and only that one can take it back.
@@ -209,7 +209,7 @@ async fn what_somebody_changed_meanwhile_is_never_written_over() {
     service.sets(case.on, "In Review");
     w.ok(Act::Undo { decision: card }).await;
     w.until("why not", |w| is_open(w, card)).await;
-    assert_eq!(of(&w, card).came, "It is In Review there now.");
+    assert_eq!(of(&w, card).came, "Its status there is now In Review.");
     assert_eq!(service.told(case.tool).len(), 1);
 }
 
@@ -258,7 +258,7 @@ async fn an_answer_that_nobody_can_read_is_never_taken_for_settled() {
         w.until("why not", |w| !of(w, card).busy).await;
         assert_eq!(
             (&of(&w, card).state, &*of(&w, card).came),
-            (&Decided::Open, "Notion gave no answer that Nova can read."),
+            (&Decided::Open, "Notion sent a response that Nova can't read."),
             "{odd}"
         );
         assert_eq!(service.told(case.tool), Vec::<Value>::new(), "{odd}");
@@ -271,7 +271,7 @@ async fn what_goes_wrong_says_so_in_one_sentence_and_nothing_goes_twice() {
     for (behaves, there, why) in [
         ("hangs-up", true, ""),
         // The local HTTP transport reports a disconnect, not the loss of a subprocess.
-        ("hangs-up-first", false, "The line broke off."),
+        ("hangs-up-first", false, "The connection was lost."),
         ("refuses", false, "You may only read here"),
         ("only-says", false, "This needs another plan."),
     ] {

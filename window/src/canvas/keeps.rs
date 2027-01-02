@@ -98,7 +98,7 @@ impl Way {
                 return false;
             };
             left.aside = left.aside || lays(&left.known, &left.it);
-            let says = format!("{} could not be saved: {}.", called(&path), why.says());
+            let says = format!("Couldn't save {}: {}.", called("the", &path), why.says());
             all.push(Unkept { says, comes_back: left.aside });
             true
         });
@@ -171,7 +171,7 @@ impl Arrives {
     pub fn waits(&self) -> Option<String> {
         self.way.until(WAITS / 5, |_| lock(&self.known.last).new == 0);
         let last = lock(&self.known.last);
-        last.refused.clone().or_else(|| (last.new > 0).then(|| "the disk has not answered".into()))
+        last.refused.clone().or_else(|| (last.new > 0).then(|| "the disk isn't responding".into()))
     }
 
     /// As if the disk were slow.
@@ -298,17 +298,17 @@ impl Keeps {
 }
 
 /// As one says it in a line. It may lie where nobody looks.
-fn called(path: &Path) -> String {
+fn called(the: &str, path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    format!("The drawing \u{201c}{}\u{201d}", plugs::called(&name))
+    format!("{the} drawing \u{201c}{}\u{201d}", plugs::called(&name))
 }
 
 /// For a drawing that no pane has: when this comes back it lies there, and whoever reads it next finds it.
 pub fn once(path: PathBuf, way: &Way, (read, was): (u64, Snapshot), is: &Snapshot) -> Result<(), String> {
     let known = Known { file: Mutex::new(Lies { sums: HashSet::from([read]), it: was }), ..Known::default() };
     write(&path, is, &known, &mut false, false).map_err(|why| match why {
-        Not::Theirs(_) => "Somebody else wrote this file, and it is no drawing any more.".to_owned(),
-        Not::Disk(why) => format!("This drawing cannot be kept: {why}."),
+        Not::Theirs(_) => "Another app changed this file, and it's no longer a drawing.".to_owned(),
+        Not::Disk(why) => format!("Couldn't save this drawing: {why}."),
     })?;
     way.goes(|it| it.loose += 1);
     let way = way.clone();
@@ -336,7 +336,7 @@ enum Not {
 impl Not {
     fn says(&self) -> String {
         match self {
-            Self::Theirs(_) => "somebody else wrote it, and it is no drawing any more".into(),
+            Self::Theirs(_) => "another app changed it, and it's no longer a drawing".into(),
             Self::Disk(why) => why.to_string(),
         }
     }
@@ -431,10 +431,12 @@ fn writes(gets: &Receiver<Said>, known: &Arc<Known>, way: &Way, post: &Post) {
                 });
                 if back {
                     let is = match &went {
-                        Ok(()) => "could not be saved last time, and is in its file now.".into(),
-                        Err(why) => format!("is back, but still cannot be saved: {}. Nova goes on trying.", why.says()),
+                        Ok(()) => "wasn't saved last time. It's saved now.".into(),
+                        Err(why) => {
+                            format!("was restored but still can't be saved: {}. Nova keeps trying.", why.says())
+                        }
                     };
-                    let says = format!("{} {is}", called(&at));
+                    let says = format!("{} {is}", called("The", &at));
                     post.send(move |n| n.tell(says));
                     told = true;
                 }
@@ -483,9 +485,9 @@ fn writes(gets: &Receiver<Said>, known: &Arc<Known>, way: &Way, post: &Post) {
                 if let Not::Disk(why) = why
                     && !std::mem::replace(&mut told, true)
                 {
-                    let name = called(&at);
+                    let name = called("the", &at);
                     post.send(move |n| {
-                        n.tell(format!("{name} cannot be saved: {why}. Nova goes on trying."));
+                        n.tell(format!("Couldn't save {name}: {why}. Nova keeps trying."));
                     });
                 }
             }
@@ -505,9 +507,9 @@ fn left(was: &Path, is: &Path, known: &Known) {
 /// What stands in the way of a file, in our words: each system has its own, and none of them say it to a person.
 fn stands(path: &Path, why: std::io::Error) -> std::io::Error {
     if path.is_dir() {
-        std::io::Error::other("a folder stands in its place")
+        std::io::Error::other("a folder has the same name")
     } else if path.ancestors().skip(1).any(Path::is_file) {
-        std::io::Error::other("a file stands where its folder should be")
+        std::io::Error::other("a file has the same name as its folder")
     } else {
         why
     }

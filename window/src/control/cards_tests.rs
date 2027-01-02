@@ -47,7 +47,7 @@ fn there(s: &Screen) -> bool {
 /// What the wide card is about, and the names of the small ones.
 fn cards(s: &Screen) -> (String, Vec<String>) {
     // What a Mac has to allow has a test of its own.
-    let small = s.each(".card-small .card-title").into_iter().filter(|it| it != "What this Mac allows");
+    let small = s.each(".card-small .card-title").into_iter().filter(|it| it != "Mac permissions");
     (s.says(".card-wide .card-head"), small.collect())
 }
 
@@ -79,19 +79,19 @@ fn at_home_with_two() -> (Screen, PathBuf) {
 #[test]
 fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
     let mut s = knows(Screen::new());
-    assert_eq!((mark(&s), name(&s)), ("a ring", "Settings, not all is set up".into()));
+    assert_eq!((mark(&s), name(&s)), ("a ring", "Settings, setup not finished".into()));
     gear(&mut s);
     assert_eq!(s.says(".set-head h2"), "Set up");
     assert_eq!(s.says("#list-set-up .set-count"), "2");
     // "Computers" is a page of the settings, and this leads to another place.
-    let all = ["Pretend", "Services", "A second computer"];
-    assert_eq!(cards(&s), ("What you work with".into(), vec![all[0].into(), all[2].into()]));
+    let all = ["Pretend", "Services", "Another computer"];
+    assert_eq!(cards(&s), ("Connect your apps".into(), vec![all[0].into(), all[2].into()]));
     assert_eq!(s.all("#card-agent .card-tick").len(), 1, "who can answer is here");
     assert_eq!(s.all(".card-wide .act.main").len(), 1, "one white button");
     s.press("#card-later");
     s.run(400.0);
     let now = (s.says(".card-wide .card-head"), s.says("#list-set-up .set-count"));
-    assert_eq!(now, ("Go on at a second computer".into(), "1".into()));
+    assert_eq!(now, ("Add another computer".into(), "1".into()));
     s.press("#card-later");
     s.run(400.0);
     assert_eq!((s.says(".set-head h2"), cards(&s)), ("All set".into(), (String::new(), all.map(Into::into).to_vec())));
@@ -124,7 +124,7 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
     assert_eq!(s.says(".start-far"), format!("Set up, {} of {}", 1 + mac, 3 + mac));
     assert_eq!(
         (s.says(".start-asks"), s.each(".start-card .act.main")),
-        ("What you work with".into(), vec!["Connect".to_owned()])
+        ("Connect your apps".into(), vec!["Connect".to_owned()])
     );
     assert_eq!(s.all(".start-card > .ribbon").len(), 1);
     // It has the free half over the box, and the box stands where it stands without it.
@@ -243,7 +243,7 @@ fn the_card_that_i_press_is_the_wide_one() {
     gear(&mut s);
     s.press("#card-computer .card-whole");
     s.run(400.0);
-    assert_eq!(cards(&s), ("Go on at a second computer".into(), vec!["Pretend".into(), "Services".into()]));
+    assert_eq!(cards(&s), ("Add another computer".into(), vec!["Pretend".into(), "Services".into()]));
     s.press("#card-agent .card-whole");
     s.run(400.0);
     assert!(there(&s), "{}", s.text());
@@ -261,10 +261,10 @@ fn passwords_and_services_begin_at_the_button_of_their_card() {
         if wide {
             s.press("#card-passwords .card-whole");
             s.run(400.0);
-            assert_eq!(s.says(".card-wide .card-head"), "Your passwords");
+            assert_eq!(s.says(".card-wide .card-head"), "Import passwords");
         }
         s.press(if wide { "#card-do" } else { "#card-passwords .act" });
-        s.until("the way to them", |s| s.text().contains("Paste the address in Chrome. It is copied"));
+        s.until("the way to them", |s| s.text().contains("Paste the copied address in Chrome"));
         s.still(&format!("cards-passwords-{wide}"));
         s.key(stencil_ui::Key::Escape, Default::default());
         s.run(400.0);
@@ -285,7 +285,7 @@ fn passwords_and_services_begin_at_the_button_of_their_card() {
 fn who_is_signed_out_has_a_blue_mark_and_signs_in_from_the_card() {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let mut s = with(&codex(false));
-    assert_eq!((mark(&s), name(&s)), ("blue", "Settings, something needs you".into()));
+    assert_eq!((mark(&s), name(&s)), ("blue", "Settings, needs your attention".into()));
     gear(&mut s);
     assert_eq!(s.says(".card-wide .card-head"), "Sign in to Codex");
     assert_eq!(s.says("#card-later"), "Not now", "it is on every card");
@@ -305,7 +305,7 @@ fn what_nova_does_not_know_has_no_tick() {
     assert_eq!(mark(&s), "a ring");
     gear(&mut s);
     assert!(s.all("#card-agent .card-tick").is_empty());
-    assert_eq!(s.says("#card-agent .card-says"), "Not known");
+    assert_eq!(s.says("#card-agent .card-says"), "Unknown");
     assert_eq!(s.says("#card-agent .act"), "Sign in");
 }
 
@@ -319,7 +319,7 @@ fn the_plans_stand_on_the_card_and_the_free_one_says_what_it_does_with_my_words(
     let says = ["Claude", "ChatGPT", "Google AI", "SuperGrok", "None yetA free model, 400 MB", "OpenCodeFree models"];
     assert_eq!(s.each(".card-plan"), says);
     s.shot("card-plans");
-    assert!(s.says(".card-wide").contains("With OpenCode, some free models may be trained on what you send"));
+    assert!(s.says(".card-wide").contains("some free models may train on what you send"));
     assert!(
         s.says(".card-wide").contains("Stencil may train on what you send, until you turn that off in your account")
     );
@@ -333,7 +333,7 @@ fn the_plans_stand_on_the_card_and_the_free_one_says_what_it_does_with_my_words(
     assert!(s.all(".minute-uses").is_empty(), "one press, without the question what it is to use");
     assert_eq!(mark(&s), "a ring");
     gear(&mut s);
-    assert_eq!(s.says("#card-agent .card-says"), "Comes");
+    assert_eq!(s.says("#card-agent .card-says"), "Installing");
 }
 
 /// The bookmarks of all browsers with one press, without a count before it.
@@ -341,13 +341,13 @@ fn the_plans_stand_on_the_card_and_the_free_one_says_what_it_does_with_my_words(
 fn bookmarks_come_from_the_card_with_one_press() {
     let (mut s, _) = at_home_with_two();
     gear(&mut s);
-    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     assert_eq!(s.each(".card-wide .card-row-name"), ["Chrome", "Edge"]);
     s.press("#card-do");
     s.until("they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
     let known = crate::pages::set_up_tests::marked;
     assert!(known(&s, "https://bread.example/") && known(&s, "https://work.example/"));
-    assert_eq!(s.says(".card-wide .card-head"), "What you work with", "the next one");
+    assert_eq!(s.says(".card-wide .card-head"), "Connect your apps", "the next one");
     assert!(s.each(".card-small .card-title").contains(&"Passwords".into()));
     // Passwords need a file that the person saves there. The same glass as ever leads through it.
     s.press("#card-passwords .act");
@@ -451,7 +451,7 @@ fn letters(s: &mut Screen, what: &str) -> (f32, f32) {
 fn the_wide_card_has_one_left_and_one_right_edge() {
     let (mut s, _) = at_home_with_two();
     gear(&mut s);
-    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     for wide in [1440.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(300.0);
@@ -666,9 +666,9 @@ fn a_sign_in_that_somebody_broke_off_says_that_nobody_is_signed_in() {
     let mut s = with(&all);
     gear(&mut s);
     s.press("#card-do");
-    s.until("why", |s| s.says(".minute .minute-why") == "It was stopped");
+    s.until("why", |s| s.says(".minute .minute-why") == "It was canceled");
     gear(&mut s);
-    assert!(!s.text().contains("It did not install"), "{}", s.says(".cards"));
+    assert!(!s.text().contains("Couldn't install it"), "{}", s.says(".cards"));
     assert_eq!(s.says(".card-wide .card-head"), "Sign in to Codex");
     assert_eq!(
         (s.says(".card-wide .card-row-second"), s.says("#card-do")),
@@ -699,14 +699,14 @@ fn the_keys_stay_on_the_page_and_one_hears_the_next_title() {
     };
     let (mut s, _) = at_home_with_two();
     gear(&mut s);
-    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     presses(&mut s, "#card-do");
     s.until("they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
-    assert_eq!((s.says(".card-wide .card-head"), has(&s)), ("What you work with".into(), "card-do".into()));
-    assert_eq!(s.says("#cards-next"), "What you work with");
+    assert_eq!((s.says(".card-wide .card-head"), has(&s)), ("Connect your apps".into(), "card-do".into()));
+    assert_eq!(s.says("#cards-next"), "Connect your apps");
     assert_eq!(s.window.ui.attr(s.one("#cards-next"), "role").unwrap().text().unwrap(), "status");
     presses(&mut s, "#card-later");
-    assert_eq!((s.says("#cards-next"), has(&s)), ("Go on at a second computer".into(), "card-do".into()));
+    assert_eq!((s.says("#cards-next"), has(&s)), ("Add another computer".into(), "card-do".into()));
     let mut s = with(&codex(false));
     gear(&mut s);
     presses(&mut s, "#card-other");
@@ -722,13 +722,13 @@ fn bookmarks_are_done_when_all_of_them_came() {
     let was = std::fs::read(&marks).unwrap();
     std::fs::write(&marks, "not one of these").unwrap();
     gear(&mut s);
-    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     s.press("#card-do");
     let known = crate::pages::set_up_tests::marked;
     s.until("one came", |s| known(s, "https://bread.example/"));
     s.run(600.0);
     assert!(s.all("#card-bookmarks .card-tick").is_empty());
-    assert_eq!(s.says(".card-wide .card-head"), "Your bookmarks and sites", "{}", s.says(".cards"));
+    assert_eq!(s.says(".card-wide .card-head"), "Import bookmarks and history", "{}", s.says(".cards"));
     assert!(s.says(".card-wide .card-rows").contains("could not read any bookmarks of Edge"));
     assert_eq!(
         (s.says("#card-do"), s.all(".card-wide .card-tick").len()),
@@ -740,7 +740,7 @@ fn bookmarks_are_done_when_all_of_them_came() {
     at_home(&mut s, |_| ());
     gear(&mut s);
     s.press("#list-set-up");
-    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     std::fs::write(&marks, was).unwrap();
     s.press("#card-do");
     s.until("now they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
@@ -756,10 +756,10 @@ fn a_browser_with_nothing_in_it_is_no_fault() {
         browser(home, "Edge", &["Default"], &[], &[]);
     });
     gear(&mut s);
-    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     s.press("#card-do");
     s.until("done", |s| !s.all("#card-bookmarks .card-tick").is_empty());
-    assert!(!s.text().contains("could not read"));
+    assert!(!s.text().contains("Couldn't read"));
 }
 
 /// Tens of thousands of pages, and a picture for every letter.
@@ -769,7 +769,7 @@ fn no_picture_goes_through_all_known_pages() {
     let mut s = knows(Screen::new());
     at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &[], &["https://news.example/"]));
     gear(&mut s);
-    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     s.press("#card-do");
     s.until("they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
     s.window.nova.shut();
@@ -807,7 +807,7 @@ fn pictures_of_the_cards() {
     s.run(3000.0);
     shows(&mut s, "gear");
     gear(&mut s);
-    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     shows(&mut s, "cards-bookmarks");
     s.press("#card-do");
     s.until("they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());

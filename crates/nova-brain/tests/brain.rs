@@ -1111,7 +1111,7 @@ fn a_file_of_a_newer_nova_is_left_alone_and_only_the_owner_reads_it() {
     let raw = rusqlite::Connection::open(&file).unwrap();
     raw.pragma_update(None, "user_version", 99).unwrap();
     let why = Brain::open(&file).err().unwrap().to_string();
-    assert!(why.contains("newer Nova"), "{why}");
+    assert!(why.contains("newer version of Nova"), "{why}");
 }
 
 /// The person did something else with one of them since then. Taking back what the agent did leaves that alone, and going

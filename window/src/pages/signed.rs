@@ -25,28 +25,26 @@ pub const PIECE: &str = "signed-in";
 const FEW: usize = 8;
 const ANEW: &str = "site-password";
 const ADDS: &str = "site-adds";
-const NOT_FILLED: &str = concat!(hello!(), " did not open, so nothing was filled in.");
-const NOT_KEPT: &str = concat!(hello!(), " did not open, so nothing was kept.");
-const ANOTHER: &str = concat!(
-    hello!(),
-    " was set up anew. What the old one sealed does not open any more: write those passwords once and keep them again."
-);
+const NOT_FILLED: &str = concat!(hello!(), " didn't confirm, so nothing was filled in.");
+const NOT_KEPT: &str = concat!(hello!(), " didn't confirm, so nothing was saved.");
+const ANOTHER: &str =
+    concat!(hello!(), " was reset, so passwords saved before can't be unlocked. Enter them once and save them again.");
 const CHANGED: &str = concat!(
-    "Something on this computer changed how the passwords are locked. It may know those that you kept since ",
+    "Something on this computer changed how passwords are protected. It may have read those you saved since ",
     hello!(),
-    " was last asked: change them at their sites, and keep them again."
+    " last asked you. Change them on their sites and save them again."
 );
 /// Where they lie. A Mac ties its key store to programs that Apple signed for, so there it is a file of Nova's.
 #[cfg(target_os = "macos")]
 macro_rules! lie {
     () => {
-        "The passwords lie in a file that only this Mac can read"
+        "Passwords are stored in a file only this Mac can read"
     };
 }
 #[cfg(not(target_os = "macos"))]
 macro_rules! lie {
     () => {
-        "The passwords lie in the key store of this computer"
+        "Passwords are stored in this computer's credential store"
     };
 }
 /// Said where agents are let in, and nowhere else.
@@ -87,13 +85,13 @@ impl Site {
     /// What the row says of it.
     fn says(&self, agents: Agents) -> &'static str {
         match (self.signed, agents) {
-            (true, Agents::May) => "Signed in, agents may use it",
+            (true, Agents::May) => "Signed in, agents can use it",
             (true, Agents::Ask) => "Signed in, agents ask first",
-            (true, Agents::Never) => "Signed in, closed to agents",
+            (true, Agents::Never) => "Signed in, agents can't use it",
             _ if !self.marks.is_empty() => "Signed out",
-            _ if self.doors.is_empty() && !self.starts.is_empty() => "It may open a program",
-            _ if self.doors.is_empty() => "Not signed in, but it asked you for something",
-            _ => "A password is kept",
+            _ if self.doors.is_empty() && !self.starts.is_empty() => "Can open an app",
+            _ if self.doors.is_empty() => "Not signed in, asked for a permission",
+            _ => "Password saved",
         }
     }
 
@@ -344,18 +342,18 @@ fn looks_for_hello(nova: &mut Nova) {
 fn lies(signed: &Signed) -> &'static str {
     match signed.has_hello {
         _ if signed.opened == Opened::Changed => CHANGED,
-        _ if signed.sealed => concat!(lie!(), ", sealed. ", hello!(), " opens them, once after each start of Nova."),
+        _ if signed.sealed => concat!(lie!(), ", encrypted. ", hello!(), " unlocks them once each time Nova starts."),
         Has::One => concat!(
             lie!(),
-            ", open to any program that runs as you. The next time you fill one in, Nova asks ",
+            ", and any app you run can read them. The next time you fill one in, Nova asks ",
             hello!(),
-            " to seal them."
+            " to encrypt them."
         ),
         Has::Unfit => {
-            concat!(lie!(), ", open to any program that runs as you, because this ", hello!(), " cannot seal them.")
+            concat!(lie!(), ", and any app you run can read them, because this ", hello!(), " can't encrypt them.")
         }
         Has::None if cfg!(any(windows, target_os = "macos")) => {
-            concat!(lie!(), ", open to any program that runs as you, because ", hello!(), " is not set up.")
+            concat!(lie!(), ", and any app you run can read them, because ", hello!(), " isn't set up.")
         }
         _ => concat!(lie!(), " and nowhere else."),
     }
@@ -862,11 +860,11 @@ pub fn whose(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
         <div class="page-mine">
             if let Some(has) = has {
                 if has && all {
-                    <span class="page-mine-is" title={format!("Every agent may use it on {site}")}>"Your sign-in"</span>
+                    <span class="page-mine-is" title={format!("All agents can use your account on {site}")}>"Using your account"</span>
                 } else if has {
-                    <button class="act bare" title="It works as you. Press to stop that" on:click={press(move |n| gives(n, thing, false))}>"Your sign-in"</button>
+                    <button class="act bare" title="The agent uses your account here. Click to stop" on:click={press(move |n| gives(n, thing, false))}>"Using your account"</button>
                 } else {
-                    <button class="act bare" title={TERMS} on:click={press(move |n| gives(n, thing, true))}>"Use my sign-in"</button>
+                    <button class="act bare" title={TERMS} on:click={press(move |n| gives(n, thing, true))}>"Use my account"</button>
                 }
             }
         </div>
@@ -991,15 +989,15 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             if let Some((offer, form)) = it {
                 <div class="page-sign" class:over-hand={over}>
                     if let Some(offer) = offer {
-                        <div class="glass floats page-yours" role="group" aria-label="Keep the sign-in">
+                        <div class="glass floats page-yours" role="group" aria-label="Save password">
                             <p>{asks(offer)}</p>
                             <span class="page-sign-acts">
-                                <button class="act page-way" title="And do not ask here again" on:click={press(move |n| keeps(n, thing, false))}>"No"</button>
-                                <button id={first_id(thing)} class="act page-way main page-does" title="Into the key store of this computer" on:click={press(move |n| keeps(n, thing, true))}>"Keep"</button>
+                                <button class="act page-way" title="Never for this site" on:click={press(move |n| keeps(n, thing, false))}>"No"</button>
+                                <button id={first_id(thing)} class="act page-way main page-does" title="Saves it in this computer's credential store" on:click={press(move |n| keeps(n, thing, true))}>"Save"</button>
                             </span>
                         </div>
                     } else if let Some(form) = form {
-                        <div class="glass floats page-yours" role="group" aria-label="Fill in a sign-in">
+                        <div class="glass floats page-yours" role="group" aria-label="Fill in password">
                             <p>"Sign in as"</p>
                             <span class="page-sign-acts">
                                 for (n, name) in form.names.iter().enumerate(), key = name.clone() {
@@ -1016,9 +1014,9 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             } else if let Some(site) = out {
                 <div class="page-sign" class:over-hand={over}>
                     <div class="glass floats page-yours" role="group" aria-label="Signed out">
-                        <p>{format!("You are signed out of {site}")}</p>
+                        <p>{format!("You're signed out of {site}")}</p>
                         <span class="page-sign-acts">
-                            <button id={first_id(thing)} class="act page-way main page-does" aria-label={format!("Sign in again to {site}")} on:click={press(move |n| signs_in_again(n, thing))}>"Sign in again"</button>
+                            <button id={first_id(thing)} class="act page-way main page-does" aria-label={format!("Sign in to {site} again")} on:click={press(move |n| signs_in_again(n, thing))}>"Sign in again"</button>
                             <button class="icon" title="Not now" aria-label="Not now" on:click={press(move |n| { sets(n, &site, |it| it.quiet = true); n.focus_box(); })}><i:x/></button>
                         </span>
                     </div>
@@ -1032,9 +1030,9 @@ fn asks(offer: &Offer) -> String {
     let site =
         offer.origin.split_once("://").map_or(&*offer.origin, |(_, site)| site.strip_prefix("www.").unwrap_or(site));
     match (offer.name.is_empty(), offer.other) {
-        (true, _) => format!("Keep the password for {site}?"),
-        (_, true) => format!("Keep the new password of {}?", offer.name),
-        _ => format!("Keep the password of {} for {site}?", offer.name),
+        (true, _) => format!("Save password for {site}?"),
+        (_, true) => format!("Update password for {}?", offer.name),
+        _ => format!("Save password for {} on {site}?", offer.name),
     }
 }
 
@@ -1169,7 +1167,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     };
     ui!(retain doc, at =>
         <div class="plug-sites" role="group" aria-label="Websites">
-            <div class="site-adds">{|doc: &mut Document, at| Entry { id: ADDS, name: "Address or name of a site", begins: "", secret: false, types: None, enter: Rc::new(adds), leave: None }.draw(doc, at)}</div>
+            <div class="site-adds">{|doc: &mut Document, at| Entry { id: ADDS, name: "Website address or name", begins: "", secret: false, types: None, enter: Rc::new(adds), leave: None }.draw(doc, at)}</div>
             if any {
                 <div class="plug-kind">{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
             }
@@ -1191,7 +1189,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             }
             <div>{|doc: &mut Document, at| list(doc, at, &rest)}</div>
             if folds {
-                <div class="centre-ends"><button id="all-kept" class="act bare need-quiet" on:click={press(|n| web(n).signed.all_kept = true)}>{format!("Show {kept} websites with a password")}</button></div>
+                <div class="centre-ends"><button id="all-kept" class="act bare need-quiet" on:click={press(|n| web(n).signed.all_kept = true)}>{format!("Show {kept} websites with saved passwords")}</button></div>
             }
             if any || fills::any(nova) { <div>{|doc: &mut Document, at| fills::draw(doc, at, nova)}</div> }
         </div>
@@ -1251,49 +1249,49 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site) -> NodeId {
     ui!(retain doc, at =>
         <div class="centre-says">
             if knows {
-                <div class="connected-line"><span>"Agents may use it as you"</span>
-                    {|doc: &mut Document, at| { let site = site(); switch(doc, at, &format!("agents-{}", it.site), &format!("Agents may use {} as you", it.site), agents, move |n| let_agents(n, &site, !agents)) }}
+                <div class="connected-line"><span>"Agents can use your account"</span>
+                    {|doc: &mut Document, at| { let site = site(); switch(doc, at, &format!("agents-{}", it.site), &format!("Agents can use your account on {}", it.site), agents, move |n| let_agents(n, &site, !agents)) }}
                 </div>
                 if agents { <p class="connected-when">{TERMS}</p> } else if it.signed { <p class="connected-when">{it.says(agents_at(nova, &it.site))}</p> }
             }
             for (by, name) in once.iter(), key = by.0 {
-                <div class="connected-line"><span>{format!("{name} may use it this time")}</span>
-                    {|doc: &mut Document, at| { let (by, site) = (*by, site()); switch(doc, at, &format!("once-{by}"), &format!("{name} may use {} as you this time", it.site), true, move |n| said(n, by, &site, SiteMay::No)) }}
+                <div class="connected-line"><span>{format!("{name} can use it this time")}</span>
+                    {|doc: &mut Document, at| { let (by, site) = (*by, site()); switch(doc, at, &format!("once-{by}"), &format!("{name} can use your account on {} this time", it.site), true, move |n| said(n, by, &site, SiteMay::No)) }}
                 </div>
             }
             if let Some(why) = trouble { <p>{why}</p> }
             for (door, name) in kept.iter().copied(), key = format!("{door} {name}") {
                 <div class="site-kept">
                     <div class="connected-line"><span>{called(name)}</span>
-                        <span>{|doc: &mut Document, at| { let whose = (door.clone(), name.clone()); can(doc, at, "anew", "Another password", move |n| anew(n, Some(whose.clone()))) }}</span>
-                        <span>{|doc: &mut Document, at| { let (door, name) = (door.clone(), name.clone()); can(doc, at, "forget", "Forget", move |n| forget(n, &door, &name)) }}</span>
+                        <span>{|doc: &mut Document, at| { let whose = (door.clone(), name.clone()); can(doc, at, "anew", "Change password", move |n| anew(n, Some(whose.clone()))) }}</span>
+                        <span>{|doc: &mut Document, at| { let (door, name) = (door.clone(), name.clone()); can(doc, at, "forget", "Delete password", move |n| forget(n, &door, &name)) }}</span>
                     </div>
                     if signed.anew.as_ref().is_some_and(|(d, n)| d == door && n == name) {
                         <div>{|doc: &mut Document, at| {
                             let (door, name) = (door.clone(), name.clone());
                             let enter = Rc::new(move |n: &mut Nova, words: &str| writes(n, &door, &name, words));
-                            Entry { id: ANEW, name: "The new password, then Enter", begins: "", secret: true, types: None, enter, leave: Some(|n| anew(n, None)) }.draw(doc, at)
+                            Entry { id: ANEW, name: "New password", begins: "", secret: true, types: None, enter, leave: Some(|n| anew(n, None)) }.draw(doc, at)
                         }}</div>
                     }
                 </div>
             }
             if !kept.is_empty() { <p class:connected-when={signed.opened != Opened::Changed}>{lies(signed)}</p> }
             for (origin, what, on) in may.iter(), key = format!("{origin} {what:?}") {
-                <div class="connected-line"><span>{format!("{} may {}", known::site(origin), wishes::may(*what))}</span>
-                    {|doc: &mut Document, at| { let (origin, what, on) = (origin.clone(), *what, *on); switch(doc, at, &format!("may-{what:?}-{}", known::site(&origin)), &format!("{} may {}", known::site(&origin), wishes::may(what)), on, move |n| lets(n, &origin, what, !on)) }}
+                <div class="connected-line"><span>{format!("{} can {}", known::site(origin), wishes::may(*what))}</span>
+                    {|doc: &mut Document, at| { let (origin, what, on) = (origin.clone(), *what, *on); switch(doc, at, &format!("may-{what:?}-{}", known::site(&origin)), &format!("{} can {}", known::site(&origin), wishes::may(what)), on, move |n| lets(n, &origin, what, !on)) }}
                 </div>
             }
-            if !may.is_empty() { <p class="connected-when">"Until Nova is closed."</p> }
+            if !may.is_empty() { <p class="connected-when">"Until you quit Nova"</p> }
             for one in it.starts.iter(), key = format!("{} {}", one.0, one.1) {
-                <div class="connected-line"><span>{format!("{} may open {}", known::site(&one.0), one.2)}</span>
-                    {|doc: &mut Document, at| { let (site, one) = (site(), one.clone()); switch(doc, at, &format!("starts-{}-{}", one.1, one.0), &format!("{} may open {}", known::site(&one.0), one.2), true, move |n| sets(n, &site, |it| it.starts.retain(|had| *had != one))) }}
+                <div class="connected-line"><span>{format!("{} can open {}", known::site(&one.0), one.2)}</span>
+                    {|doc: &mut Document, at| { let (site, one) = (site(), one.clone()); switch(doc, at, &format!("starts-{}-{}", one.1, one.0), &format!("{} can open {}", known::site(&one.0), one.2), true, move |n| sets(n, &site, |it| it.starts.retain(|had| *had != one))) }}
                 </div>
             }
             <div class="centre-ways">
-                <span>{|doc: &mut Document, at| { let address = it.address.clone(); can(doc, at, "open", "Open it", move |n| _ = goes(n, &address)) }}</span>
+                <span>{|doc: &mut Document, at| { let address = it.address.clone(); can(doc, at, "open", "Open", move |n| _ = goes(n, &address)) }}</span>
                 if it.signed { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "sign-out", "Sign out", move |n| sign_out(n, &site)) }}</span> }
                 if it.is_out() { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "stays-out", "Stay signed out", move |n| sets(n, &site, |it| it.quiet = true)) }}</span> }
-                if never { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "ask-again", "Offer to keep the password again", move |n| sets(n, &site, |it| it.never = false)) }}</span> }
+                if never { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "ask-again", "Offer to save the password again", move |n| sets(n, &site, |it| it.never = false)) }}</span> }
             </div>
         </div>
     )
@@ -1315,7 +1313,7 @@ fn writes(nova: &mut Nova, door: &str, name: &str, words: &str) {
     let (door, name, words) = (door.to_owned(), name.to_owned(), Secret::new(words.into()));
     sealing(nova, move |n| {
         let done = logins(n).keep(&door, &name, words);
-        n.tell(done.map_or_else(|why| why, |()| "The new password is kept.".into()));
+        n.tell(done.map_or_else(|why| why, |()| "Password updated".into()));
         let site = web(n).signed.of_door(&door).map(|it| it.site.clone());
         site.iter().for_each(|site| reads(n, site));
     });

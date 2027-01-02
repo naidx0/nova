@@ -173,7 +173,7 @@ async fn till(it: &Two, near: &mut Seat, far: &mut Seat, words: &str) -> ThingId
     let given = json!({"name": "Till", "words": words, "computer": "desk", "agent": "claude", "model": "opus"});
     asks(near, it.boss, &tool("start", given)).await;
     let there = helper(far, it.boss, "Till").await.id;
-    until_row(near, it.boss, "the boss rests", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    until_row(near, it.boss, "the boss rests", |it| !it.busy() || it.line.starts_with("Waiting for")).await;
     there
 }
 
@@ -249,7 +249,7 @@ async fn a_model_that_is_missing_there_stops_nobody() {
     assert_eq!(model(&row).as_deref(), Some("opus"));
     assert_eq!(model(&rows(&far)[&there]).as_deref(), Some("opus"));
     assert!(!it.told(1).contains("say more"));
-    until_row(&mut near, it.boss, "the boss rests", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    until_row(&mut near, it.boss, "the boss rests", |it| !it.busy() || it.line.starts_with("Waiting for")).await;
     // Nor does its talk say that something was changed.
     assert_eq!(changed(&near, it.boss), Vec::<String>::new());
 }

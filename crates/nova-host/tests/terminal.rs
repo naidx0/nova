@@ -326,7 +326,7 @@ async fn a_program_that_was_cut_off_with_the_engine_says_so_and_enter_starts_a_n
     host.kill_and_start();
     pane.until("the words of its end", |p| p.copy.now.as_ref().is_some_and(|now| now.ended.is_some())).await;
     assert_eq!(pane.screen(), screen, "what was on it is still there");
-    assert!(pane.copy.now.as_ref().unwrap().ended.as_ref().unwrap().contains("this terminal with it"));
+    assert!(pane.copy.now.as_ref().unwrap().ended.as_ref().unwrap().contains("This terminal ended"));
     // The system tells it that its terminal is gone, and on a busy computer it takes a moment to end.
     let alive = || {
         std::process::Command::new("kill")
@@ -716,7 +716,7 @@ async fn what_is_typed_into_a_sign_in_is_never_written_down() {
         let file = folder.path().join("terminals").join(format!("{}.json", nova.1));
         let kept = loop {
             let kept = std::fs::read_to_string(&file).unwrap_or_default();
-            if kept.contains("The shell has ended") {
+            if kept.contains("Terminal ended") {
                 break kept;
             }
             pane.wait(20).await;

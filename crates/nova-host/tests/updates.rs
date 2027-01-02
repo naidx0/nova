@@ -982,7 +982,7 @@ async fn without_the_network_or_room_it_stays_and_says_only_what_matters() {
     let mut w = there.nova("full").await;
     there.stays("1.0.0").await;
     let info = there.info(&mut w).await;
-    assert_eq!((&*info.stuck, &*info.renew), ("There is no room on the disk for version 1.1.0.", ""));
+    assert_eq!((&*info.stuck, &*info.renew), ("Not enough disk space for version 1.1.0.", ""));
     // They make some, and press "Look again".
     there.how(&json!({}));
     w.send(Up::Get { id: 8, get: Get::Check(health::Part::Agent("made".into())) });
@@ -1001,7 +1001,7 @@ async fn without_rights_one_line_says_so_and_what_to_run() {
     there.stays("1.0.0").await;
     let info = there.info(&mut w).await;
     fs::set_permissions(&below, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(info.stuck, "Version 1.1.0 needs an administrator.");
+    assert_eq!(info.stuck, "Installing version 1.1.0 needs an administrator.");
     assert_eq!(info.renew, "sudo npm install --global @made/up@1.1.0");
 }
 
@@ -1442,7 +1442,7 @@ async fn a_press_brings_the_newer_one_as_soon_as_nothing_works_with_the_program(
         w.say(thread, &format!("hold {}", go.display())).await;
         w.until("it works", |w| w.words(thread).len() == 1).await;
         w.send(Up::Get { id: 8, get: Get::Renew(agent.into()) });
-        let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+        let words = "Version 1.1.0 installs when no session is using this one.";
         w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
         assert!(there.asked().is_empty(), "{agent}: a program that works is left alone");
         fs::write(go, "").unwrap();
@@ -1470,10 +1470,10 @@ async fn where_nobody_knows_what_is_newest_nothing_is_said() {
 #[tokio::test]
 async fn an_update_that_did_not_come_leaves_the_program_and_whoever_pressed_hears_it() {
     for (how, words) in [
-        (json!({"fails": "the network is away"}), "The newer version did not come. Nova tries it again in an hour."),
-        (json!({}), "The newer version did not come. Nova tries it again in an hour."),
-        (json!({"fails": "Permission denied"}), "Version 1.1.0 needs an administrator."),
-        (json!({"newest": "1.1.0", "1.1.0": "gone"}), "Version 1.1.0 did not work here. 1.0.0 is there again."),
+        (json!({"fails": "the network is away"}), "The update couldn't be downloaded. Nova tries again in an hour."),
+        (json!({}), "The update couldn't be downloaded. Nova tries again in an hour."),
+        (json!({"fails": "Permission denied"}), "Installing version 1.1.0 needs an administrator."),
+        (json!({"newest": "1.1.0", "1.1.0": "gone"}), "Version 1.1.0 didn't work here. 1.0.0 is installed again."),
     ] {
         let (mut there, way) = There::by_its_maker(SEVEN[2], &how);
         let mut w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
@@ -1558,7 +1558,7 @@ async fn an_update_waits_for_the_session_that_works_with_the_program_and_says_so
         let card = w.decisions.first().unwrap().clone();
         assert_eq!(card.choices[0].label, "Update");
         w.ok(card.press(0).unwrap()).await;
-        let waits = |it: &Decision| it.state == Decided::Open && it.title == "Made is at work in another session";
+        let waits = |it: &Decision| it.state == Decided::Open && it.title == "Made is working in another session";
         w.until("who works with it", |w| w.decisions.iter().any(waits)).await;
         let card = w.decisions.iter().find(|it| waits(it)).unwrap();
         assert_eq!(card.choices[0].label, "Update");
@@ -1587,7 +1587,7 @@ async fn an_update_waits_for_a_program_outside_nova_and_one_can_let_it_be() {
     w.until("a card", |w| w.decisions.iter().any(|it| it.state == Decided::Open)).await;
     let card = w.decisions.first().unwrap().clone();
     w.ok(card.press(0).unwrap()).await;
-    let outside = |it: &Decision| it.state == Decided::Open && it.title == "Made runs outside Nova";
+    let outside = |it: &Decision| it.state == Decided::Open && it.title == "Made is running outside Nova";
     w.until("it says so", |w| w.decisions.iter().any(outside)).await;
     let card = w.decisions.iter().find(|it| outside(it)).unwrap().clone();
     let looks = nova_host::LOOKS.load(SeqCst);
@@ -1729,7 +1729,7 @@ async fn a_command_that_a_session_left_running_is_not_ended_for_an_update() {
     let mut there = There::new("", &[("1.1.0", 30, "")]);
     let go = there.at("go").display().to_string();
     let (mut w, _) = rests_after(&mut there, &format!("runs {go}")).await;
-    let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+    let words = "Version 1.1.0 installs when no session is using this one.";
     w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
     there.stays("1.0.0").await;
     fs::write(go, "").unwrap();
@@ -1743,7 +1743,7 @@ async fn a_command_that_a_session_left_running_is_not_ended_for_an_update() {
 async fn a_timer_of_an_agent_is_not_ended_for_an_update() {
     let mut there = There::new("", &[("1.1.0", 30, "")]);
     let (mut w, thread) = rests_after(&mut there, "timer").await;
-    let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+    let words = "Version 1.1.0 installs when no session is using this one.";
     w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
     there.stays("1.0.0").await;
     assert_eq!(w.notes(thread), Vec::<String>::new());
@@ -1764,7 +1764,7 @@ async fn a_command_of_which_nobody_can_read_whose_it_is_is_not_ended_for_an_upda
     db.busy_timeout(Duration::from_secs(5)).unwrap();
     assert!(db.execute("UPDATE items SET json = 'broken'", []).unwrap() > 0);
     w.send(Up::Get { id: 8, get: Get::Renew("made".into()) });
-    let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+    let words = "Version 1.1.0 installs when no session is using this one.";
     w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
     assert!(!there.at("go.done").exists());
     there.stays("1.0.0").await;
@@ -1858,7 +1858,7 @@ async fn a_press_that_breaks_says_that_nothing_came_and_the_next_one_brings_it()
     w.send(Up::Get { id: 8, get: Get::Renew("claude".into()) });
     w.until("the end of it", |w| w.renewals.last().is_some_and(|it| !it.stuck.is_empty())).await;
     let last = w.renewals.last().unwrap();
-    let words = "The newer version did not come. Nova tries it again in an hour.";
+    let words = "The update couldn't be downloaded. Nova tries again in an hour.";
     assert_eq!((&*last.version, &*last.stuck, last.renewing), ("1.0.0", words, false));
     there.breaks.now.store(false, SeqCst);
     w.send(Up::Get { id: 9, get: Get::Renew("claude".into()) });

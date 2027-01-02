@@ -44,7 +44,7 @@ const PART: i64 = 5_000;
 
 /// What is gone stays gone: nothing is written into it by any way.
 pub(crate) fn missing<T>() -> Result<T> {
-    Err(no(NoCode::Missing, "This is not there any more.").into())
+    Err(no(NoCode::Missing, "This no longer exists.").into())
 }
 
 impl Write<'_> {

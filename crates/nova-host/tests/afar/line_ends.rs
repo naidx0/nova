@@ -84,7 +84,7 @@ async fn breaks_off(at: usize) {
     until_row(&mut near, old, "what is done is known", |it| it.relay.done == done).await;
     it.wire.cut();
     lets_go(&it, 1);
-    let row = until_row(&mut near, old, "Desk is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    let row = until_row(&mut near, old, "Desk is offline", |it| it.on.as_ref().unwrap().away.is_some()).await;
     assert_eq!((row.relay.done, row.relay.of), (done, 6), "what is known stays: {row:?}");
     far.open(old);
     far.until_said("All six are there").await;
@@ -269,7 +269,7 @@ async fn a_yes_that_only_that_computer_can_give_waits_there() {
     assert_eq!(question(&near, there), Some(ask));
 
     it.ends(1);
-    until_row(&mut near, there, "Desk is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    until_row(&mut near, there, "Desk is offline", |it| it.on.as_ref().unwrap().away.is_some()).await;
     it.starts(1);
     let mut far = it.seat(1).await;
     until_row(&mut near, there, "Desk is back", |it| it.on.as_ref().unwrap().away.is_none()).await;
@@ -291,7 +291,7 @@ async fn a_yes_that_only_that_computer_can_give_waits_there() {
     far.up(&Up::Lent(vec![lent]));
     far.does(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
     until_row(&mut near, there, "it goes on by itself", |it| it.stands(0) == Fares::Done).await;
-    until(&mut near, "the answer", |s| answers(s).contains("The answer: Lend this window")).await;
+    until(&mut near, "the answer", |s| answers(s).contains("The answer: Share window")).await;
     assert!(it.told(1).contains("Invoices 2026"), "it knows which window it has");
 }
 
@@ -304,7 +304,7 @@ async fn one_that_never_rests_is_stopped_too() {
     let there = helper(&mut far, it.boss, "Counts").await.id;
     until_row(&mut near, there, "it works", |it| it.busy() && !it.line.starts_with("On its way")).await;
     it.wire.cut();
-    until_row(&mut near, there, "Desk is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    until_row(&mut near, there, "Desk is offline", |it| it.on.as_ref().unwrap().away.is_some()).await;
     it.wire.paired.store(false, SeqCst);
     until_row(&mut far, there, "it is stopped there", |it| matches!(it.stands(0), Fares::Stopped { .. })).await;
 }
@@ -335,7 +335,7 @@ async fn one_that_began_again_later_is_stopped_too() {
     near.does(say(there, "wait", How::Next)).await;
     until_row(&mut near, there, "it works", |it| it.busy() && !it.line.starts_with("On its way")).await;
     it.wire.cut();
-    until_row(&mut near, there, "Desk is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    until_row(&mut near, there, "Desk is offline", |it| it.on.as_ref().unwrap().away.is_some()).await;
     it.wire.paired.store(false, SeqCst);
     until_row(&mut far, there, "it is stopped there", |it| matches!(it.stands(0), Fares::Stopped { .. })).await;
 }

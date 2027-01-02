@@ -25,7 +25,7 @@ const BEFORE: &str = " pub export default async static const public private prot
 const KINDS: &str = " fn function function* def func fun class struct enum trait interface type protocol macro_rules! ";
 
 /// What can be said, in this order. Before them stands what takes something else now.
-const SAYS: [&str; 7] = ["New", "New tests", "Renamed", "Gone", "Moved", "Changed", "Tests"];
+const SAYS: [&str; 7] = ["New", "New tests", "Renamed", "Deleted", "Moved", "Changed", "Tests"];
 
 /// What is known of one step.
 #[derive(Default)]
@@ -191,7 +191,7 @@ pub fn steps(patch: &Patch, files: &mut [FileChange], from: &[Option<usize>]) ->
         let it = &mut made[file.step as usize];
         match (file.became, file.was.as_deref()) {
             (Became::New, _) => it.says("New", "", name),
-            (Became::Gone, _) => it.says("Gone", "", name),
+            (Became::Gone, _) => it.says("Deleted", "", name),
             (Became::Moved, Some(was)) if name_of(was) != name => {
                 it.says("Renamed", "", &format!("{} to {name}", name_of(was)));
             }
@@ -292,7 +292,7 @@ fn tell(patch: &Patch, files: &[FileChange], from: &[Option<usize>], places: &[(
         } else if let Some(it) = found(next, &called) {
             say(it, "Renamed", "", &format!("{name} to {next}"));
         } else if files[places[old].0].became != Became::Gone {
-            say(old, "Gone", "", name);
+            say(old, "Deleted", "", name);
         }
     }
     let mut new: Vec<_> = came.into_values().flatten().collect();

@@ -236,7 +236,7 @@ fn that_helpers_were_sent_has_no_second_sign_of_work() {
     s.watch();
     assert_eq!(
         (s.says(".helpers-done").as_str(), s.all(".helpers-done .glyph").len(), s.all(".crew-glass .who").len()),
-        ("Sent helpers, 1 failed", 0, 1)
+        ("Started helpers, 1 failed", 0, 1)
     );
     s.shot("helpers-two-ended");
 }
@@ -250,7 +250,7 @@ fn beside_the_signs_what_is_done_now_stays_and_the_step_is_its_number() {
         helpers(3)
     ));
     s.watch();
-    s.until("all of it", |s| s.all(".helps").len() == 3 && s.says(".told-now:not(.bye)").contains("Building it"));
+    s.until("all of it", |s| s.all(".helps").len() == 3 && s.says(".told-now:not(.bye)").contains("Building"));
     unwatched(&mut s);
     let clocks = s.all(".talk-now .clock").into_iter().filter(|it| s.rect(*it)[2] > 0.0).count();
     assert_eq!(clocks, 1, "one time in one line");

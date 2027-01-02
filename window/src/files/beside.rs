@@ -638,7 +638,7 @@ pub fn says(nova: &Nova, thing: ThingId, page: bool) -> Option<String> {
     let comes = || nova.see::<Files>().far.beside.waits.get(&thing).is_some_and(|it| it.1);
     Some(match page {
         true if let Some(is) = gone => format!("{name} {is}"),
-        true if comes() => format!("Coming from {name}"),
+        true if comes() => format!("Loading from {name}"),
         _ => format!("on {name}"),
     })
 }

@@ -66,10 +66,10 @@ test("somebody who looks does not wait for the clock, and it goes once", () => {
 test("one short line says what happened and that Nova goes on by itself", () => {
     const all = [happened(false), happened(true, false), happened(true, true), happened(true)]
     assert.deepEqual(all, [
-        "This phone is offline. Nova goes on when it is back.",
-        "This phone can’t reach the relay. Nova tries again.",
-        "The line was cut. Nova tries again.",
-        "The line was cut. Nova tries again.",
+        "You're offline. Nova will reconnect automatically.",
+        "Can’t connect right now. Trying again.",
+        "Connection lost. Reconnecting.",
+        "Connection lost. Reconnecting.",
     ])
     assert.ok(all.every(it => it.length <= 52 && !/[·–—]/.test(it)))
 })
@@ -85,7 +85,7 @@ test("a phone without a net says that of itself, and calls no computer away", ()
 
 test("of a computer that only does not answer the page does not say that it is away", () => {
     const all = [["Away", true], ["Away", false], ["Offline", true], ["Connecting", true], ["Here", false]]
-    assert.deepEqual(all.map(it => reachWord(...it)), ["Not answering", "Away", "Offline", "Connecting", "Here"])
+    assert.deepEqual(all.map(it => reachWord(...it)), ["Not responding", "Offline", "No connection", "Connecting", "Here"])
 })
 
 test("the key is held only as long as there is something to go on with", () => {
@@ -105,6 +105,6 @@ test("the key is held only as long as there is something to go on with", () => {
 
 test("only a cut line is tried again, and never a refusal or a program that does not run", () => {
     assert.ok(cut("cut") && cut(new TypeError("Failed to fetch")) && cut(new TypeError("Load failed")))
-    for (const it of [null, undefined, "refused", Error("Nova cannot open the saved computers."),
+    for (const it of [null, undefined, "refused", Error("Couldn't open your saved computers."),
                       new WebAssembly.CompileError("no"), new DOMException("no", "NotAllowedError")]) assert.ok(!cut(it), String(it))
 })

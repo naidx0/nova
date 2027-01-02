@@ -16,10 +16,10 @@ const {asleep, clock} = await import("data:text/javascript;base64," + Buffer.fro
 test("the sign of a computer says whether it is away or only does not answer, and goes on saying it", () => {
     const studio = {nick:"Studio", made:"mac", seen:Date.now() - 5 * 60_000 - 1_000}
     const [away, silent] = [asleep(studio), asleep({...studio, silent:true})]
-    const says = is => `Studio is ${is}, last seen 5 min ago. What you write goes out when it is back`
-    assert.deepEqual([away, silent].map(it => it.ariaLabel), [says("away"), says("not answering")])
+    const says = is => `Studio ${is}, last seen 5 min ago. Messages send when it's back online`
+    assert.deepEqual([away, silent].map(it => it.ariaLabel), [says("is offline"), says("isn't responding")])
     clock(silent, Date.now() + 60_000)
-    assert.equal(silent.ariaLabel, says("not answering").replace("5 min", "6 min"))
+    assert.equal(silent.ariaLabel, says("isn't responding").replace("5 min", "6 min"))
     // The small moon is drawn for the one that is away.
     assert.deepEqual([away, silent].map(it => it.all[0].className), ["gone-is", "gone-is silent"])
 })

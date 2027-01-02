@@ -1028,11 +1028,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     Some(StopCall)
                 }
                 PhoneGoesOn => {
-                    let one = screen["helping"]["all"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|it| it["next"][0] == "Start it again");
+                    let one =
+                        screen["helping"]["all"].as_array().into_iter().flatten().find(|it| it["next"][0] == "Restart");
                     tap(
                         json!({"action":"goes_on", "thread":on, "helper":one.ok_or_else(gone)?["thread"], "without":false}),
                     )?;

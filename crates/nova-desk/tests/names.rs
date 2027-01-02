@@ -68,8 +68,7 @@ impl World {
             description: about.into(),
             notice: None,
         };
-        c.skills =
-            vec![skill("notes", "Keep notes"), skill("release", "Cut a release"), skill("usage", "Not this one")];
+        c.skills = vec![skill("notes", "Keep notes"), skill("release", "Cut a release"), skill("usage", "Deselect")];
         c.agents = vec![agent("claude", "Claude Code")];
         c.make_nova();
         let shop = c.space("Shop");
@@ -522,7 +521,7 @@ fn a_command_that_its_agent_does_not_know_is_said_and_everything_else_goes() {
     let desk = &w.app.desk;
     assert_eq!(
         desk.unknown(w.talk, "/zzz now").unwrap(),
-        "Claude Code does not know /zzz. Enter again sends it as words."
+        "Claude Code has no /zzz command. Press Enter again to send it as text."
     );
     for text in ["/review #2", "/notes", "/rename It", "/usr/bin is full", "/ 2", "see /zzz", "zzz", ""] {
         assert_eq!(desk.unknown(w.talk, text), None, "{text:?}");

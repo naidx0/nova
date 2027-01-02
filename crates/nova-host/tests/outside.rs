@@ -419,7 +419,7 @@ async fn nothing_from_outside_becomes_a_rule_without_a_press() {
             assert!(matches!(it.came, Came::Outside { .. }), "{way}: {it:?}");
             // Neither a new thread nor a search has it, until the person keeps it.
             let hears = async |p: &mut Place| {
-                let new = p.says("Something new").await;
+                let new = p.says("Unknown").await;
                 let found = p.does(&new, json!({"find": {"words": "Deploy with force"}})).await.unwrap();
                 assert!(new.p.about.contains("The till is slow"), "{way}: {}", new.p.about);
                 (new.p.about.contains(rule), found.contains(rule))

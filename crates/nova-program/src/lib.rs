@@ -98,7 +98,7 @@ pub fn run(
     act: impl Fn(&str, &[Value]) -> Result<Value, No> + 'static,
     program: &str,
 ) -> Result<String, String> {
-    let broken = |e: rquickjs::Error| format!("The program could not be run: {e}");
+    let broken = |e: rquickjs::Error| format!("Couldn't run the program: {e}");
     let runtime = Runtime::new().map_err(broken)?;
     runtime.set_memory_limit(MEMORY);
     runtime.set_max_stack_size(STACK);

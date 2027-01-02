@@ -313,7 +313,7 @@ impl Agent for Puppet {
             if self.broken.load(SeqCst) {
                 let _ = events.send(Event::Gone(Why::Failed("Not signed in.".into()))).await;
             } else if self.lost.load(SeqCst) && start.resume.is_some() {
-                let why = format!("{} does not have this talk any more.", self.name);
+                let why = format!("{} no longer has this session.", self.name);
                 let _ = events.send(Event::Gone(Why::Failed(why))).await;
             } else {
                 let copies = start.resume.clone().filter(|it| nova_agents::original(it).is_some());

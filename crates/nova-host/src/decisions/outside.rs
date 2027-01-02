@@ -173,12 +173,12 @@ impl Out {
     /// What the card says once it is there, and when it is not.
     fn says(&self) -> [&'static str; 2] {
         match self {
-            Self::Merge { .. } => ["It is merged.", "It was not merged."],
-            Self::Say { .. } => ["Your words are there.", "This was not sent."],
-            Self::Approve { .. } => ["You approved it.", "It was not approved."],
-            Self::Rerun { .. } => ["It runs again.", "It was not run again."],
-            Self::Set { back: false, .. } => ["", "This was not done there."],
-            Self::Set { back: true, .. } => ["", "This was not put back."],
+            Self::Merge { .. } => ["Merged.", "It wasn't merged."],
+            Self::Say { .. } => ["Comment posted.", "This wasn't sent."],
+            Self::Approve { .. } => ["You approved it.", "It wasn't approved."],
+            Self::Rerun { .. } => ["Rerun started.", "It wasn't rerun."],
+            Self::Set { back: false, .. } => ["", "This couldn't be done there."],
+            Self::Set { back: true, .. } => ["", "This couldn't be undone."],
         }
     }
 }
@@ -211,7 +211,7 @@ pub struct Held {
 
 /// Nothing leaves before the browser is back with the Allow of the service.
 pub fn waits(w: &mut Write, mut card: Decision, service: ServerId, out: Out) -> Result<()> {
-    card.came = "Press Allow, and it goes by itself.".into();
+    card.came = "Click Allow to continue.".into();
     let read = (card.title.clone(), card.why.clone());
     let it = Held { decision: card.id, service, out, read, until: w.now + ALLOW };
     // A second press takes the place of the first.
@@ -234,7 +234,7 @@ pub fn held(w: &mut Write, id: Uuid, it: Held) -> Result<()> {
         card.came.clear();
         goes(w, card.id, &card.source, it.out)?;
     } else {
-        let why = if takes { "It is not as you read it any more." } else { "Nobody pressed Allow." };
+        let why = if takes { "It changed since you read it." } else { "Access wasn't allowed." };
         card.came = if choice.is_some() { why.into() } else { format!("{} {why}", it.out.says()[1]) };
         if let Out::Say { text, .. } = it.out {
             card.draft = text;
@@ -341,8 +341,8 @@ fn signed_out(w: &mut Write, source: &dyn Source) -> Result<()> {
     if w.decision(id)?.is_some_and(|card| !matches!(card.state, Decided::Passed { .. })) {
         return Ok(());
     }
-    let title = "GitHub's program is not signed in";
-    let why = "Nova sees no reviews, checks and pull requests until you sign in again.";
+    let title = "GitHub CLI isn't signed in";
+    let why = "Nova can't show reviews, checks and pull requests until you sign in again.";
     let mut card = Decision::new(id, "trouble", title, why, w.now);
     let sign = source.sign_in().map(|c| Way::new("Sign in", Does::Open(Kind::Terminal { shell: Some(c.into()) })));
     card.from = "GitHub".into();
@@ -485,7 +485,9 @@ pub async fn bring(host: &Arc<Host>, id: Uuid, mut it: Going) -> Result<()> {
     };
     let ask = async |it: &Going, does: fn(&dyn Source, &Going) -> std::result::Result<There, String>| {
         let (source, it) = (source.clone(), it.clone());
-        spawn_blocking(move || does(&*source, &it)).await.unwrap_or_else(|_| Err("It ended in the middle.".into()))
+        spawn_blocking(move || does(&*source, &it))
+            .await
+            .unwrap_or_else(|_| Err("It stopped before it finished.".into()))
     };
     if it.began.is_none() {
         let (its, out) = (source.clone(), it.out.clone());
@@ -513,7 +515,7 @@ pub async fn bring(host: &Arc<Host>, id: Uuid, mut it: Going) -> Result<()> {
         // The program that was started may outlive the host that started it.
         let left = began + source.lasts().as_millis() as i64 - now();
         tokio::time::sleep(Duration::from_millis(left.max(0) as u64)).await;
-        it.said = "Nova ended in the middle of it.".into();
+        it.said = "Nova closed before it finished.".into();
     }
     loop {
         let look = |source: &dyn Source, it: &Going| source.happened(&it.out, it.began.map_or(0, |(_, before)| before));
@@ -534,7 +536,7 @@ fn arrived(w: &mut Write, id: Uuid, it: &Going, there: There) -> Result<()> {
     match (&it.out, there) {
         // Somebody was first, so there is nothing of the person to take back.
         (Out::Set { back: false, .. }, There::Yes) if it.began.is_none() => {
-            card.state = Decided::Handled { how: "It was so there already.".into(), at: w.now, undo: false };
+            card.state = Decided::Handled { how: "It was already done there.".into(), at: w.now, undo: false };
         }
         // They took it back while it was on its way.
         (Out::Set { back: false, .. }, There::Yes) if card.state == Decided::Open => {
@@ -545,7 +547,7 @@ fn arrived(w: &mut Write, id: Uuid, it: &Going, there: There) -> Result<()> {
             card.came = it.out.says()[0].into();
             // What was said to the person and is answered needs nothing more.
             if card.came_in() {
-                card.state = Decided::Handled { how: "You answered it.".into(), at: w.now, undo: false };
+                card.state = Decided::Handled { how: "You replied.".into(), at: w.now, undo: false };
             }
         }
         // A card of its own: the one that they were written on can be over by now.
@@ -553,8 +555,8 @@ fn arrived(w: &mut Write, id: Uuid, it: &Going, there: There) -> Result<()> {
             let lost = DecisionId(Uuid::new_v5(&id, b"lost"));
             let why = format!("{text}\n{because}");
             let title = match there {
-                There::Unknown => "Nobody can say whether your words were sent",
-                _ => "Your words were not sent",
+                There::Unknown => "Nova can't tell if your reply was sent",
+                _ => "Your reply wasn't sent",
             };
             let mut again = Decision::new(lost, "trouble", title, why, w.now);
             again.from.clone_from(&card.from);
@@ -573,7 +575,7 @@ fn arrived(w: &mut Write, id: Uuid, it: &Going, there: There) -> Result<()> {
             card.made = w.now.max(card.made.saturating_add(1));
             card.state = Decided::Open;
             card.came = match failed {
-                There::Some(n, all) => format!("{n} of {all} runs again. {because}"),
+                There::Some(n, all) => format!("{n} of {all} is running again. {because}"),
                 _ if matches!(out, Out::Set { .. }) && !because.is_empty() => because,
                 _ => format!("{} {because}", out.says()[1]),
             };

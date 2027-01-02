@@ -319,10 +319,10 @@ async fn a_letter_is_begun_also_while_its_mailbox_does_not_answer_and_the_names_
     post.goes_away(true);
     let all = s.begins(Begins::All, Some(talk)).await;
     assert_eq!((all.says.to.len(), &*all.says.subject), (0, "Re: The proof"));
-    assert!(all.wrong.contains("does not answer"), "{all:?}");
+    assert!(all.wrong.contains("isn't responding"), "{all:?}");
     let on = s.begins(Begins::Forward, Some(talk)).await;
     assert!(on.says.text.contains("Can you look at page two?") && !on.comes && on.files.is_empty(), "{on:?}");
-    assert!(on.wrong.contains("files"), "{on:?}");
+    assert!(on.wrong.contains("attachments"), "{on:?}");
     // What one writes is kept, and one person can be named by hand.
     let says = Says { text: "Dear both".into(), ..all.says.clone() };
     s.does(DoLetter::Keep { id: all.id, says }).await.unwrap();
@@ -363,7 +363,7 @@ async fn a_forward_whose_files_were_coming_when_nova_ended_says_so_and_can_go() 
     let _host = Engine::quick(folder.path());
     let mut s = Desk { w: Window::open(folder.path()), asks, feed };
     let there = s.letter(it.id).await.unwrap();
-    assert!(!there.comes && there.wrong.contains("files of this letter are not here"), "{there:?}");
+    assert!(!there.comes && there.wrong.contains("attachments are missing"), "{there:?}");
     s.w.until("it works", |w| w.servers.values().any(|it| it.works == Works::Yes)).await;
     // They can still come, and without them it goes, too.
     let again = DoLetter::Begin { id: it.id, feed: it.feed.clone(), begins: it.begins, talk: Some(talk) };
@@ -424,7 +424,7 @@ async fn a_clock_that_jumps_sends_nothing_late_and_holds_nothing_for_hours() {
         let there = s.comes(it.id, |it| !matches!(it.stage, Stage::Holds(_) | Stage::Goes)).await;
         if shift < 0 {
             assert_eq!((there.stage, post.sent().len()), (Stage::Draft, 0), "{there:?}");
-            assert!(there.wrong.contains("did not go") && there.says == to_bo(), "{there:?}");
+            assert!(there.wrong.contains("wasn't sent") && there.says == to_bo(), "{there:?}");
         } else {
             assert!(matches!(there.stage, Stage::Sent(_)) && post.sent().len() == 1, "{there:?}");
         }
@@ -507,7 +507,7 @@ async fn a_forward_that_has_not_all_of_the_letter_says_so() {
     let post = PostOffice::open("abcd", &[&long, &nameless]).unwrap();
     let _host = Engine::quick(folder.path());
     let mut s = Desk::open(folder.path(), &post).await;
-    for (title, words) in [("The report", "beginning of its words"), ("The lease", "without a name")] {
+    for (title, words) in [("The report", "Only the beginning"), ("The lease", "unnamed file")] {
         let talk = s.talk(title).await.id;
         let it = s.begins(Begins::Forward, Some(talk)).await;
         let it = s.comes(it.id, |it| !it.comes).await;

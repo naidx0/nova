@@ -25,11 +25,11 @@ pub const SHEET: Sheet = sheet!("reach.css");
 
 /// The name of the glass.
 pub const NAME: &str = "Nova";
-const NOT_YET: &str = "Nova is there as soon as its computer answers.";
+const NOT_YET: &str = "Nova is available when its computer responds.";
 /// What one could begin with. The words go into the box and nothing is sent.
-const FIRST: [&str; 3] = ["What is everybody doing?", EVERY_DAY, "Look something up for me on the web."];
+const FIRST: [&str; 3] = ["What is everyone working on?", EVERY_DAY, "Search the web for me."];
 /// Only where something can run by itself.
-const EVERY_DAY: &str = "Tell me every morning at 8 what is new.";
+const EVERY_DAY: &str = "Tell me what's new every morning at 8.";
 
 #[derive(Default)]
 pub struct Mine {
@@ -83,7 +83,7 @@ pub fn page(nova: &mut Nova) {
 const PANEL: [f32; 3] = [272.0, 312.0, 472.0];
 const ROOM: f32 = 1000.0;
 /// What stands there, for whoever hears it.
-pub const DOES: &str = "What Nova does and made";
+pub const DOES: &str = "Nova's activity and results";
 
 /// How much room what it does by itself takes beside its talk now.
 pub fn panel(nova: &Nova) -> f32 {
@@ -133,7 +133,7 @@ pub fn between(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     grip(
         doc,
         at,
-        ("divider", "How wide what Nova does is", false, 16.0),
+        ("divider", "Width of Nova's activity", false, 16.0),
         move |_, _| now,
         |doc, _, wide| {
             soon(doc, move |n| {
@@ -158,7 +158,7 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     };
     // Before the first word there is no time to say.
     let time = it.as_ref().filter(|_| says.is_some());
-    let says = says.unwrap_or_else(|| "Say what to do".into());
+    let says = says.unwrap_or_else(|| "Type a task".into());
     let gone = who_is_gone(nova).filter(|_| !matches!(sign, Sign::NeedsYou | Sign::Works(_)));
     let lies = nova.desk.nova().and_then(|id| unsent::of(nova, id));
     let node = ui!(retain doc, at =>
@@ -269,7 +269,7 @@ pub fn along(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
         <div class="along-place">
             if let Some((id, name)) = open {
                 <button class="act bare along" class:off={!on} aria-pressed={on.to_string()}
-                    title={if on { "Nova sees this. Press to leave it out" } else { "Nova does not see this" }} aria-label={format!("With {name}")}
+                    title={if on { "Nova can see this. Click to exclude it" } else { "Nova can't see this" }} aria-label={format!("With {name}")}
                     on:click={press(move |n| {
                         let mine = n.my::<Mine>();
                         mine.off = if mine.off == Some(id) { None } else { Some(id) };
@@ -310,11 +310,11 @@ pub fn at_work(nova: &Nova) -> Option<String> {
     let waits = errands.iter().any(|it| nova.desk.errand_waits(it));
     Some(match open {
         _ if let Some(id) = away => signs::away(nova, id).into(),
-        _ if let Some(run) = nova.desk.run_that_asks() => format!("{} waits for you", run.name),
+        _ if let Some(run) = nova.desk.run_that_asks() => format!("{} is waiting for you", run.name),
         0 => return None,
-        1 if waits => "1 thing waits for you".into(),
-        1 => "1 thing under way".into(),
-        n => format!("{n} things under way"),
+        1 if waits => "1 item waiting for you".into(),
+        1 => "1 task in progress".into(),
+        n => format!("{n} tasks in progress"),
     })
 }
 
@@ -351,7 +351,7 @@ pub fn back(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                             <span class="back-what fades">{&it.what}</span><span class="back-came fades">{&it.came}</span>
                         </button>
                     }
-                    if more > 0 { <p class="back-more">{format!("{more} more in the talk")}</p> }
+                    if more > 0 { <p class="back-more">{format!("{more} more in the session")}</p> }
                 </section>
             }
         </div>
@@ -367,7 +367,7 @@ pub fn first(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
                 <div class="reach-first">
                     // In its own place its face stands over the list already.
                     if nova.narrow || !nova.desk.at_nova() { {|doc: &mut Document, at| signs::nova(doc, at, nova, 64)} }
-                    <p>"What shall I do?"</p>
+                    <p>"What should I do?"</p>
                     for says in FIRST.into_iter().filter(|it| *it != EVERY_DAY || nova.desk.works_alone()), key = says {
                         <button class="act bare large" on:click={press(move |n| {
                             if n.desk.paper(thing).text.trim().is_empty() { n.act(|d| d.typed(thing, says)); }
@@ -388,7 +388,7 @@ fn edge(doc: &mut Document, at: NodeId, larger: f32) -> NodeId {
     let now = move |doc: &mut Document, grip| {
         (doc.closest(grip, ".reach-in").map_or(WIDE, |it| doc.rect(it).raw().w / larger), larger)
     };
-    grip(doc, at, ("reach-grip", "How wide Nova is", false, 24.0), now, |doc, _, wide| {
+    grip(doc, at, ("reach-grip", "Width of Nova", false, 24.0), now, |doc, _, wide| {
         let wide = wide.filter(|it| *it > WIDE).map(|it| it.round() as u16);
         soon(doc, move |n| {
             n.act(|d| d.make_nova(wide));
@@ -414,7 +414,7 @@ impl Area for Reach {
         let (mut place, mut models) = (NodeId::default(), NodeId::default());
         let id = nova.desk.nova();
         let chooses = nova.see::<Mine>().chooses;
-        let words = if over::is_open(nova) { "Only the box" } else { "What was said" };
+        let words = if over::is_open(nova) { "Hide messages" } else { "Show messages" };
         ui!(retain doc, self.at =>
             <div class="reach-in" style:--wide={f32::from(nova.desk.nova_wide().unwrap_or(0))}
                 // A press beside the list puts it away, and the glass stays. The one on the name of the model does so itself.
@@ -433,11 +433,11 @@ impl Area for Reach {
                 if nova.small {
                     <button id="over-words" class="icon" title={words} aria-label={words} aria-expanded={over::is_open(nova).to_string()}
                         on:click={press(over::turn_over)}><i:chevron-down/></button>
-                    <button id="over-into" class="icon" title="In Nova's window" aria-label="In Nova's window" on:click={press(over::into)}><i:layout/></button>
+                    <button id="over-into" class="icon" title="Move into Nova's window" aria-label="Move into Nova's window" on:click={press(over::into)}><i:layout/></button>
                     <button id="over-close" class="icon" title="Close" aria-label="Close" on:click={press(over::shut)}><i:{Icon::X}/></button>
                 } else {
-                    if over::is_there() { <button id="reach-over" class="icon" title="Over every program" aria-label="Over every program" on:click={press(over::out)}><i:monitor/></button> }
-                    <button id="reach-beside" class="icon" title="Side by side" aria-label="Side by side" on:click={press(beside)}><i:split/></button>
+                    if over::is_there() { <button id="reach-over" class="icon" title="Keep on top of other apps" aria-label="Keep on top of other apps" on:click={press(over::out)}><i:monitor/></button> }
+                    <button id="reach-beside" class="icon" title="Show side by side" aria-label="Show side by side" on:click={press(beside)}><i:split/></button>
                     <button id="reach-close" class="icon" title="Close" aria-label="Close" on:click={press(Nova::shut)}><i:{Icon::X}/></button>
                 }
             </div>

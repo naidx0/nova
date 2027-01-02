@@ -1485,7 +1485,7 @@ fn a_file_from_a_newer_nova_is_refused_and_left_alone() {
     drop(db);
     let before = std::fs::read(&file).unwrap();
     let refused = Store::open(&file).err().unwrap();
-    assert!(refused.to_string().contains("newer Nova"), "{refused}");
+    assert!(refused.to_string().contains("newer version of Nova"), "{refused}");
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
 
@@ -1520,7 +1520,7 @@ fn whether_it_could_be_opened_is_tried_on_a_copy() {
     assert_eq!(std::fs::read_dir(nobody.path()).unwrap().count(), 0);
     rusqlite::Connection::open(&file).unwrap().pragma_update(None, "user_version", 99).unwrap();
     let room = tempfile::tempdir().unwrap();
-    assert!(Store::could_open(&file, room.path()).unwrap_err().to_string().contains("newer Nova"));
+    assert!(Store::could_open(&file, room.path()).unwrap_err().to_string().contains("newer version of Nova"));
 }
 
 #[test]

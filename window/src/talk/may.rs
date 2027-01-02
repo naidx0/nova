@@ -18,7 +18,8 @@ pub fn line(nova: &Nova, thing: ThingId, under: String) -> Option<MenuItem> {
     let it = d.thing(thing)?;
     let own = matches!(it.kind, Kind::Thread { .. }) && !it.inside && d.nova() != Some(thing);
     let now = d.rights_of(thing).filter(|_| own && !guest(nova, thing) && rooms::of(nova, thing).is_none())?;
-    let words = d.own_rights(thing).map_or("May: as in the settings".into(), |now| format!("May: {}", may(now).name));
+    let words =
+        d.own_rights(thing).map_or("Permissions: default".into(), |now| format!("Permissions: {}", may(now).name));
     Some(item(icon(now), words, move |n| opens(n, thing, under.clone())))
 }
 
@@ -29,7 +30,7 @@ fn opens(nova: &mut Nova, thing: ThingId, under: String) {
     let one = |it: &'static May| {
         let about = match &asks {
             Some(asks) if it.rights == Rights::Auto => asks.clone(),
-            _ if everywhere == Some(it.rights) => "As in the settings".into(),
+            _ if everywhere == Some(it.rights) => "Use the default".into(),
             _ => String::new(),
         };
         let does = choice(it.name, now == it.rights, move |n| n.act_then_type(|d| d.let_here(thing, it.rights)));
@@ -39,5 +40,5 @@ fn opens(nova: &mut Nova, thing: ThingId, under: String) {
     let can = d.ways_of(thing);
     let there = |it: Rights| can.contains(&it) || it == now || everywhere == Some(it);
     let all = ways(Some(now)).filter(|it| it.rights >= least && there(it.rights)).map(one).collect();
-    nova.menu(Under::Node(under), "What agents may do in this session", all);
+    nova.menu(Under::Node(under), "Permissions in this session", all);
 }

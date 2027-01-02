@@ -279,9 +279,9 @@ impl Service {
         let (to, text) = goes(out).ok_or_else(|| strange().words())?;
         let host = self.host.upgrade().ok_or("Nova ends now.")?;
         let it = host.write(Keep::Soon, |w| w.server(to.service)).ok().flatten();
-        let it = it.filter(|it| it.on && Which::of(it) == Some(self.which)).ok_or("It is switched off or gone.")?;
+        let it = it.filter(|it| it.on && Which::of(it) == Some(self.which)).ok_or("It's turned off or was removed.")?;
         if writes && !it.takes() {
-            return Err("Nova only reads there.".into());
+            return Err("Nova can only read there.".into());
         }
         Handle::current().block_on(async {
             let client = self.calls.client(&host, &it).await?;
@@ -336,7 +336,7 @@ impl Source for Service {
                 None => asks.cut(&came),
             };
             if !to.said.as_ref().is_none_or(stands) {
-                return Err(Fault::Says("What you answer was changed there, or is gone.".into()));
+                return Err(Fault::Says("What you're replying to was changed or removed.".into()));
             }
             Ok(times(&all, text))
         })
@@ -531,11 +531,11 @@ fn without<T: Default>(came: Result<T, Fault>) -> Result<T, Fault> {
 
 /// It has not what Nova reads there.
 fn strange() -> Fault {
-    Fault::Says("Nova does not know the tools of this service.".into())
+    Fault::Says("Nova doesn't support this service's tools.".into())
 }
 
 fn is_now(state: &str) -> Fault {
-    Fault::Says(format!("It is {} there now.", clean(state, 40)))
+    Fault::Says(format!("Its status there is now {}.", clean(state, 40)))
 }
 
 impl Asks<'_> {
@@ -716,7 +716,7 @@ impl Asks<'_> {
 
     /// What it said is no answer to the question. So nobody knows how it stands there.
     fn unread(&self) -> Fault {
-        Fault::Says(format!("{} gave no answer that Nova can read.", begins_large(self.which.name())))
+        Fault::Says(format!("{} sent a response that Nova can't read.", begins_large(self.which.name())))
     }
 
     /// The same as `said` where something is done because of it: an answer that nobody can read is none.
@@ -901,9 +901,9 @@ impl Asks<'_> {
         let (all, whole) = self.view(Some(on)).await?;
         let (name, many) = (clean(on, 40), all.len());
         let why = || match whole {
-            true => format!("Nova does not find {name} among your issues any more."),
+            true => format!("Nova can no longer find {name} in your issues."),
             false => {
-                format!("{name} is not among your newest {many} issues, so Nova cannot see how it stands.")
+                format!("{name} isn't in your latest {many} issues, so Nova can't see its status.")
             }
         };
         all.into_iter().find(|it| it["identifier"] == on).ok_or_else(|| Fault::Says(why()))
@@ -918,7 +918,7 @@ impl Asks<'_> {
         let states = if state.is_some() { self.states(&team_of(&it)).await? } else { vec![] };
         let its = Its::of(&it, &states);
         if let Some(state) = state.filter(|state| its.as_ref().is_none_or(|its| !its.states.contains_key(*state))) {
-            return Err(Fault::Says(format!("Linear has no {} for it now.", clean(state, 40))));
+            return Err(Fault::Says(format!("Linear has no {} for it.", clean(state, 40))));
         }
         Ok(To { its, ..to })
     }
@@ -1195,7 +1195,7 @@ impl Asks<'_> {
             let came = said.came(&said.who, &name, said.url.as_ref());
             read.all.push(Came {
                 key: format!("said {place} {}", said.id),
-                line: if direct { "To you alone".into() } else { clean(&format!("In {name}"), TITLE) },
+                line: if direct { "To you only".into() } else { clean(&format!("In {name}"), TITLE) },
                 to: self.to(self.on(&place, &name), Some(&said)),
                 ..came
             });
@@ -1632,7 +1632,7 @@ fn failed(all: &[&Value], project: &str) -> Vec<Came> {
     let one = |it: &&Value| {
         let words = ["githubCommitMessage", "gitlabCommitMessage", "bitbucketCommitMessage"];
         let commit = text(&it["meta"], &words).or_else(|| text(it, &["name"])).unwrap_or_default();
-        let place = if target(it) == "production" { "For everybody" } else { "A preview" };
+        let place = if target(it) == "production" { "To everyone" } else { "Preview" };
         let (id, url) = (text(it, &["uid", "id"])?, link(it, &["inspectorUrl", "url"]));
         let of = |name: &str| text(&it["meta"], &[name]);
         let repo = of("githubCommitOrg").zip(of("githubCommitRepo")).map(|(org, repo)| format!("{org}/{repo}"));
@@ -1641,7 +1641,7 @@ fn failed(all: &[&Value], project: &str) -> Vec<Came> {
             key: format!("deployment {id}"),
             looks: Which::Vercel.looks(repo.or_else(|| Some(project.into())), &id, url.as_deref()),
             who: clean(project, 80),
-            title: clean(&format!("The deployment of {project} failed"), TITLE),
+            title: clean(&format!("Deployment of {project} failed"), TITLE),
             line: clean(&says, TITLE),
             at: made(it),
             url,

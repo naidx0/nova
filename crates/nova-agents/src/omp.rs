@@ -202,7 +202,7 @@ impl Agent for Omp {
             let program = find(&self.program);
             let files = match Files::new(start.tools.as_ref(), start.rights, start.guarded, &[]) {
                 Ok(files) => files,
-                Err(error) => return talk::refuse(format!("{LABEL} could not be started: {error}")),
+                Err(error) => return talk::refuse(format!("Couldn't start {LABEL}: {error}")),
             };
             let mode = match start.rights {
                 _ if start.guarded => "always-ask",
@@ -361,7 +361,7 @@ fn works_with(state: &Value) -> Option<String> {
 const OF_NOVA: [&str; 4] = ["model", "switch", "modelpreset", "session"];
 
 /// Its helpers run without a question, whatever its own talk may do (its `docs/approval-mode.md`).
-const ALONE: &str = "Start another agent? It asks nobody before it runs a command.";
+const ALONE: &str = "Allow another agent? It runs commands without asking.";
 
 /// The end of the choice that keeps a yes until the program ends.
 const FOR_THE_TALK: &str = "for this session";
@@ -673,7 +673,7 @@ impl Speak for Speaks {
         let none = ["No default model", "No model available", "No models available"];
         none.iter()
             .any(|it| complaints.contains(it))
-            .then(|| format!("{LABEL} has no model yet. Sign in to a provider, then send it again."))
+            .then(|| format!("{LABEL} has no model yet. Sign in to a provider, then send again."))
     }
 
     fn stop_call(&mut self, part: &str, desk: &mut Desk) -> bool {
@@ -835,17 +835,17 @@ impl Speaks {
             }
             OPEN => desk.gone(Why::Failed(words::no_start(LABEL, text(&line["error"])))),
             // So it says no to another folder than the one the talk is about.
-            SWITCH if data["cancelled"] == true => desk.gone(Why::Failed(format!(
-                "{LABEL} does not go on with this talk in this folder. Go on in a new session."
-            ))),
+            SWITCH if data["cancelled"] == true => {
+                desk.gone(Why::Failed(format!("{LABEL} can't resume this session in this folder. Start a new one.")))
+            }
             SWITCH if !good => {
                 let said = text(&line["error"]);
                 desk.gone(Why::Failed(if nova_model::other_account(said) {
                     said.into()
                 } else if words::no_such_talk(said, self.resume.as_deref().unwrap_or_default()) {
-                    format!("{LABEL} does not have this talk any more. Go on in a new session.")
+                    format!("{LABEL} no longer has this session. Start a new one.")
                 } else {
-                    format!("{LABEL} could not open this talk again: {said}")
+                    format!("{LABEL} couldn't reopen this session: {said}")
                 }));
             }
             _ if id.strip_prefix(MODEL).is_some_and(|n| n != self.models.to_string()) => {}
@@ -1113,10 +1113,7 @@ impl Speaks {
                 let (asks, begins) = title.split_once('\n').unwrap_or((&title, ""));
                 let whole = fs::read_to_string(text(&line["planFilePath"])).unwrap_or_default();
                 let target = if whole.trim().is_empty() {
-                    format!(
-                        "{}\n\nThis is only how it begins. Nova cannot read the file with all of it.",
-                        begins.trim()
-                    )
+                    format!("{}\n\nThis is only the beginning. Nova can't read the full file.", begins.trim())
                 } else {
                     words::plain(&whole)
                 };

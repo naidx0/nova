@@ -347,7 +347,7 @@ fn twelve_services_and_four_computers_say_only_what_is_unusual() {
     connections(&mut s);
     let says = s.says(".shop");
     assert!(!says.contains("Awake"), "the tick says it: {says}");
-    assert_eq!(says.matches("Agents may change things").count(), 1, "{says}");
+    assert_eq!(says.matches("Agents can make changes").count(), 1, "{says}");
     assert_eq!(says.matches("Linear").count(), 1, "what one has is not offered once more: {says}");
     let computers = "#this-computer b, [id^=\"computer-\"] b";
     for at in SIZES {

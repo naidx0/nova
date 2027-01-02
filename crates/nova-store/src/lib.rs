@@ -69,7 +69,7 @@ pub const PAGE: usize = 2_800;
 const LONG: usize = 1_000;
 /// A shorter text counts as one of so many letters, because it is read by itself.
 const SHORT: usize = 250;
-const FULL: &str = "The disk is full, so Nova could not save. Make some room and try again.";
+const FULL: &str = "The disk is full, so Nova couldn't save. Free up space and try again.";
 
 #[derive(Debug)]
 pub enum Error {
@@ -88,7 +88,7 @@ impl Error {
         match self {
             Self::No(_) | Self::Newer => None,
             Self::Sql(e @ rusqlite::Error::SqliteFailure(..)) => Some(e.to_string()),
-            Self::Sql(_) => Some("a row could not be read".into()),
+            Self::Sql(_) => Some("a row couldn't be read".into()),
             Self::Io(e) => Some(e.to_string()),
         }
     }
@@ -98,19 +98,19 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::No(no) => f.write_str(&no.words),
-            Self::Newer => {
-                f.write_str("This work was saved by a newer Nova. Update Nova to open it. Nothing was changed.")
-            }
+            Self::Newer => f.write_str(
+                "This data was saved by a newer version of Nova. Update Nova to open it. Nothing was changed.",
+            ),
             Self::Sql(e) if e.sqlite_error_code() == Some(ErrorCode::DiskFull) => f.write_str(FULL),
             Self::Sql(e) if is_unknown(e) => {
-                f.write_str("This was saved by another version of Nova, and this one cannot read it. Update Nova.")
+                f.write_str("This was saved by another version of Nova that this one can't read. Update Nova.")
             }
-            Self::Sql(e) if is_damage(e) => f.write_str(
-                "A part of Nova's file on this disk is damaged, and this was in it. Your other sessions are fine.",
-            ),
-            Self::Sql(e) => write!(f, "Nova could not save or read its file: {e}"),
+            Self::Sql(e) if is_damage(e) => {
+                f.write_str("Part of Nova's data file is damaged, and this was in it. Your other sessions are fine.")
+            }
+            Self::Sql(e) => write!(f, "Nova couldn't save or read its data: {e}"),
             Self::Io(e) if e.kind() == io::ErrorKind::StorageFull => f.write_str(FULL),
-            Self::Io(e) => write!(f, "Nova could not reach its file: {e}"),
+            Self::Io(e) => write!(f, "Nova couldn't open its data: {e}"),
         }
     }
 }
@@ -514,7 +514,7 @@ impl Store {
             .prepare_cached("SELECT hash, outcome FROM acts WHERE id = ?")?
             .query_row([it.id.0], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let clash = || Outcome::No(no(NoCode::Clash, "This was already used for something else, so it was not done."));
+        let clash = || Outcome::No(no(NoCode::Clash, "This was already used for something else, so nothing was done."));
         if let Some((first, outcome)) = before {
             return Ok((if first == hash { parse(&outcome)? } else { clash() }, None));
         }

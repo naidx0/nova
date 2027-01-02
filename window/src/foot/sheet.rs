@@ -20,7 +20,7 @@ use crate::signs;
 use crate::start::Icon;
 
 pub(crate) const NAME: &str = "Activity";
-const HIGHEST: &str = "Highest";
+const HIGHEST: &str = "Peak";
 const TABS: [(&str, &str, Fact); 5] = [
     ("activity-processor", "Processor", Fact::Processor),
     ("activity-memory", "Memory", Fact::Memory),

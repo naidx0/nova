@@ -174,10 +174,10 @@ impl Desk {
                 let [down, up] = load.net.map(speed);
                 let sum = |it: f32| small(it / 1e9, 1000.0);
                 let minute = minute.map(|[down, up]| {
-                    [line("Came in, last minute", sum(down)), line("Went out, last minute", sum(up))]
+                    [line("Received in the last minute", sum(down)), line("Sent in the last minute", sum(up))]
                 });
                 let whole = line("Network", speed(load.net[0] + load.net[1]));
-                [whole, line("Comes in", down), line("Goes out", up)]
+                [whole, line("Receiving", down), line("Sending", up)]
                     .into_iter()
                     .chain(minute.into_iter().flatten())
                     .collect()

@@ -248,7 +248,7 @@ fn is_asked(nova: &Nova, one: &One) -> bool {
 fn wants(nova: &Nova, one: &One, works: bool) -> Option<LentNeeds> {
     let before = one.needs.as_ref();
     let (what, text) = match (&one.mouse, &one.turn) {
-        (Some(what), _) => (Needs::Mouse, format!("May I use your mouse {what}?")),
+        (Some(what), _) => (Needs::Mouse, format!("Let Nova use your mouse {what}?")),
         // Not before its agent rests: until then nobody waits.
         (None, Some(why)) if !works => (Needs::Turn, why.clone()),
         _ => return None,
@@ -257,7 +257,7 @@ fn wants(nova: &Nova, one: &One, works: bool) -> Option<LentNeeds> {
         return Some(it.clone());
     }
     let here = nova.desk.computers().into_iter().find(|it| it.road == Some(HERE)).map_or("", |it| it.name);
-    let place = if here.is_empty() { String::new() } else { format!(", on the computer {here}") };
+    let place = if here.is_empty() { String::new() } else { format!(" on {here}") };
     Some(LentNeeds { id: AskId::new(), what, text, why: format!("In \"{}\"{place}.", one.name) })
 }
 
@@ -314,7 +314,9 @@ pub fn asks(nova: &mut Nova) {
     #[cfg(not(test))]
     nova_windows::asks_for(Right::See);
     if blind(nova) {
-        nova.tell("Switch on Nova in System Settings, Privacy & Security, Screen & System Audio Recording, then open Nova anew.");
+        nova.tell(
+            "Turn on Nova in System Settings, Privacy & Security, Screen & System Audio Recording, then restart Nova.",
+        );
     }
 }
 
@@ -356,7 +358,7 @@ fn begin(nova: &mut Nova, window: nova_windows::WindowId) -> Result<LentId, Stri
     #[cfg(test)]
     {
         let there = seen(nova).pretend.iter().any(|it| it.id == window);
-        there.then(|| LentId(Uuid::from_u128(window.0 as u128))).ok_or("This window is closed.".into())
+        there.then(|| LentId(Uuid::from_u128(window.0 as u128))).ok_or("This window was closed.".into())
     }
     #[cfg(not(test))]
     windows(nova).lend(window)
@@ -620,7 +622,7 @@ pub fn in_front(nova: &mut Nova, id: nova_model::LentId) -> bool {
 /// The person looks for it, perhaps at another computer.
 pub fn asked_for(nova: &mut Nova, road: &str, id: Uuid, lent: nova_model::LentId) {
     let ok = in_front(nova, lent);
-    let text = if ok { String::new() } else { "It is not lent any more.".into() };
+    let text = if ok { String::new() } else { "This window is no longer shared.".into() };
     nova.ask_road(road, Up::Paged { id, answer: PageAnswer { ok, text, ..Default::default() } });
 }
 

@@ -57,6 +57,6 @@ pub fn get(url: &str, part: Option<(u64, u64)>) -> Result<Reply, String> {
         status @ (200 | 206) => {
             Ok(Reply { part: status == 206, body: Box::new(Body { runs, reply, here: vec![], read: 0 }) })
         }
-        status => Err(format!("the server says {status}")),
+        status => Err(format!("the server replied {status}")),
     }
 }
