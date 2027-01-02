@@ -10326,7 +10326,10 @@ fn what_was_there_of_a_computer_that_does_not_answer_is_there_after_a_start() {
     }
     assert_eq!(w.app.desk.put_by(), [put_by]);
     let it = &w.app.desk.computers()[0];
-    assert!(it.reach == Reach::Away && it.seen > 0, "{it:?}");
+    assert!((it.reach, it.now) == (Reach::Away, false) && it.seen > 0 && it.version.is_some(), "{it:?}");
+    assert!(w.app.desk.computers()[1].now);
+    w.rest();
+    assert!(w.app.desk.computers()[0].now, "and its version is that of today");
 }
 
 /// As large as the list of somebody who has many at work: helpers of helpers, at both computers, half of them settled.
@@ -16931,8 +16934,11 @@ fn a_computer_says_whether_it_is_this_one_awake_asleep_or_lets_nobody_in() {
     d.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
     assert_eq!(says(d, Row::Computer(1)), (two.clone(), "not responding".into()), "nobody sleeps after a second");
     d.time(d.now() + 2 * 3_600_000 + 60_000);
-    assert_eq!(says(d, Row::Computer(1)), (two.clone(), "asleep for 2 h".into()));
+    assert_eq!(says(d, Row::Computer(1)), (two.clone(), "not responding, last seen 2 h ago".into()));
     assert!(Connected::default().stands(d, Row::Computer(1)).silent.is_some(), "since when, so that it counts on");
+    // The same of one that the window waited for in vain.
+    d.hear(&road(1), Down::Bye { words: words::SILENT.into() });
+    assert_eq!(says(d, Row::Computer(1)), (two.clone(), "not responding, last seen 2 h ago".into()));
     d.hear(&road(1), Down::Bye { words: "This is not open to you.".into() });
     assert_eq!(says(d, Row::Computer(1)), (two, "This is not open to you.".into()), "it is not asleep");
 }
