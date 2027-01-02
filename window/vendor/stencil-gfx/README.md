@@ -25,7 +25,8 @@ it can go to a newer kit, or to them.
   page would stay shut. What a window draws into is BGRA on both (`TARGET_FORMAT`). What a node of others renders stays RGBA
   (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other. On Windows each program that drew into both was translated
   twice without a graphics card.
-- Windows hears which part of a picture is new (`present` in `gpu/d3d11/surface.rs`), as OpenGL does in theirs.
+- Windows hears which part of a picture is new (`present` in `gpu/d3d11/surface.rs`), as OpenGL does in theirs. On a desktop that
+  nobody sees another stands in for the calls that show a picture (`window/src/pages/unseen.rs`), and has to know each of them.
 - What lies over a window changes together with a picture of it (`gpu/d3d11/beside.rs`, on Windows).
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
 - The names of Windows' letters go by the tones that those know, and go with their page, as the kit does it itself from 94792a0ae on
