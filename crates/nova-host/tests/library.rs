@@ -243,7 +243,7 @@ async fn a_guest_sees_none_of_it() {
     }
 }
 
-/// The start of a session gives it what is remembered. That counts, by the day of the person, and nothing else does.
+/// What a session looks for and finds was given to it. That counts, by the day of the person, and its start does not.
 #[tokio::test]
 async fn how_often_sessions_were_given_a_sentence_can_be_asked_for() {
     let (mut s, _host) = Shop::new();
@@ -252,6 +252,7 @@ async fn how_often_sessions_were_given_a_sentence_can_be_asked_for() {
     for _ in 0..2 {
         let thing = s.session().await;
         s.tell(thing, "say Yes.").await;
+        assert!(s.tool(thing, "find", json!({"words": "short answers"})).await.contains("Answers short"));
     }
     s.w.ok(Act::Remember { id: never, text: "Prices with tax".into(), folder: None, at: None }).await;
     let had = s.w.got.len();

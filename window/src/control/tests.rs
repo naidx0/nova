@@ -1433,7 +1433,8 @@ fn a_sentence_that_an_agent_used_says_where_it_came_from_too() {
     let mut s = Screen::new();
     s.window.nova.act(|d| _ = d.remember(0, "Short answers", None));
     s.until("it is known", |s| s.window.nova.desk.memories().len() == 1);
-    s.say("say Bread");
+    // A session has it when it looks for it.
+    s.say("tool find {\"words\":\"short answers\"}\nsay Bread");
     s.until("an agent got it", |s| s.window.nova.desk.memories()[0].by.is_some());
     memory(&mut s);
     memory::reads(&mut s);

@@ -632,11 +632,13 @@
 .knows-panel { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px 0; border-radius: var(--r-pane); background: linear-gradient(var(--known-high), var(--known-low)); text-align: left; overflow: hidden; content-visibility: auto; }
 .knows-panel.panel-opens:hover, .panel-place.here .knows-panel { background: var(--raised); }
 .panel-name { flex: none; font: var(--name); color: var(--words3); }
-.panel-says { flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 64px), transparent calc(100% - 8px)); }
-.panel-says > span { display: block; padding: 5px 0; font: var(--talk); color: var(--words2); overflow-wrap: anywhere; }
+.panel-says { flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 28px), transparent calc(100% - 8px)); }
+/* Three lines of the first and as many of the rest as end over that. */
+.panel-says > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; padding: 8px 0; font: var(--talk); color: var(--words2); overflow-wrap: anywhere; }
 .panel-says > span.often { color: var(--words); }
-.panel-says > span:first-child { padding-bottom: 8px; text-wrap: balance; font: var(--title); color: var(--words); }
-.row-0 .panel-says > span:first-child { font: var(--hello); }
+.row-1 .panel-says > span { -webkit-line-clamp: 2; }
+.panel-place .panel-says > span:first-child { -webkit-line-clamp: 3; padding-bottom: 10px; text-wrap: balance; font: var(--title); color: var(--words); }
+.panel-place.row-0 .panel-says > span:first-child { font: var(--hello); }
 /* What waits is answered on its panel. All of each sentence is read before the press, so it grows for them. */
 .knows-panel.panel-decides { position: static; min-height: 100%; padding-bottom: 14px; content-visibility: visible; }
 .panel-decides > .panel-opens { flex: none; display: block; width: 100%; text-align: left; border-radius: var(--r-strip); }
@@ -732,7 +734,7 @@
 .memory-bar i { display: block; height: 3px; border-radius: 2px; background: var(--now); }
 @container pane (max-width: 860px) {
   /* Two beside each other, and with an odd number the first one alone. */
-  .panel-place, .panel-place.row-0, .panel-place.row-1 { flex-basis: calc(50% - 6px); min-height: 210px; }
+  .panel-place { flex-basis: calc(50% - 6px); }
   .panel-place:first-child:nth-last-child(odd) { flex-basis: 100%; }
   .panel-both { flex-direction: column; gap: 20px; }
   .panel-both > .knows-page { flex: none; max-width: none; }
@@ -752,7 +754,7 @@
 @container pane (max-width: 520px) {
   .nova-about { padding: 0; }
   .panel-open .first .on-panel .knows-says { font: var(--title); }
-  .panel-place, .panel-place.row-0, .panel-place.row-1 { flex-basis: 100%; }
+  .panel-place { flex-basis: 100%; }
   .panel-asks { flex-wrap: wrap; gap: 4px; }
   .panel-asked { flex-basis: 100%; }
   .panel-ways { margin: 4px 0 0; }
