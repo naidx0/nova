@@ -23,6 +23,12 @@ pub fn kept(w: &Write) -> nova_store::Result<Signed> {
     Ok(w.kept(SIGNED, Uuid::nil())?.unwrap_or_default())
 }
 
+/// Whether somebody who came at this moment came later than the person signed out. A moment that is still to come was written
+/// down while the clock was wrong, so nobody knows when it was, and then the word of the person counts.
+pub(crate) fn is_later(w: &Write, since: Ms, at: Ms) -> bool {
+    since > at && since <= w.now
+}
+
 /// What a window says, put to what is known. Of two that say something else of one site the one counts that is so since later.
 fn joined(had: &[SignedSite], new: Vec<SignedSite>, now: Ms) -> Vec<SignedSite> {
     let mut all: BTreeMap<_, _> = had.iter().map(|it| (it.site.clone(), it.clone())).collect();

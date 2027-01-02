@@ -1,7 +1,7 @@
 //! Signs out of agents and of GitHub on this computer, once the person said so on any of theirs. Nova reads and deletes nothing
 //! of a sign-in: the command of each maker does that. Whoever works with an account keeps it until that is over.
 
-use super::{kept, outs};
+use super::{is_later, kept, outs};
 use crate::{Host, LOOK, accounts, decisions, health, updates};
 use nova_model::{AgentInfo, DoAccount, Ms, OutOf, SignOut, health::Is, of_account, signed_in_to};
 use nova_store::{Keep, Result, Write, now};
@@ -26,12 +26,12 @@ struct Since {
 }
 
 /// Whether somebody is signed in to this account, as its program says. Who was in when Nova first looked came at some time
-/// before that.
+/// before that, and so did who came at a moment that is still to come.
 pub(crate) fn is_in(w: &mut Write, key: &str, is: bool) -> Result<()> {
     let (id, at) = (health::key(SINCE, key), w.now);
     match w.kept::<Since>(SINCE, id)? {
-        Some(had) if had.is == is => Ok(()),
-        had => w.keep(SINCE, id, Some(&Since { is, at: had.map_or(0, |_| at) })),
+        Some(had) if had.is == is && had.at <= at => Ok(()),
+        had => w.keep(SINCE, id, Some(&Since { is, at: had.filter(|had| had.is != is).map_or(0, |_| at) })),
     }
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn came_in(w: &mut Write, key: &str) -> Result<()> {
 
 /// Whether whoever is in there came after this.
 fn came_after(w: &Write, key: &str, at: Ms) -> Result<bool> {
-    Ok(w.kept::<Since>(SINCE, health::key(SINCE, key))?.is_some_and(|it| it.is && it.at > at))
+    Ok(w.kept::<Since>(SINCE, health::key(SINCE, key))?.is_some_and(|it| it.is && is_later(w, it.at, at)))
 }
 
 /// The plans of others that this agent was signed in to when it was last looked at, and since when.
@@ -55,7 +55,8 @@ pub(crate) fn plans(w: &Write, agent: &str) -> Result<BTreeMap<String, Ms>> {
 pub(crate) fn plans_in(w: &mut Write, info: &AgentInfo) -> Result<()> {
     let id = health::key(PLANS, &info.name);
     let had = w.kept::<BTreeMap<String, Ms>>(PLANS, id)?;
-    let since = |plan: &str| had.as_ref().map_or(0, |had| had.get(plan).copied().unwrap_or(w.now));
+    let known = |at: &Ms| if *at <= w.now { *at } else { 0 };
+    let since = |plan: &str| had.as_ref().map_or(0, |had| had.get(plan).map_or(w.now, known));
     let now: BTreeMap<_, _> = signed_in_to(&info.models).map(|it| (it.to_owned(), since(it))).collect();
     if had.as_ref() == Some(&now) { Ok(()) } else { w.keep(PLANS, id, Some(&now)) }
 }
@@ -199,9 +200,10 @@ impl Host {
         if info.version.is_none() || !is_in(&info) {
             return Went::Out;
         }
-        match self.write(Keep::Soon, |w| plans(w, name)) {
-            Ok(all) if all.get(plan).is_some_and(|since| *since > it.at) => return Went::Out,
-            Ok(_) => {}
+        match self.write(Keep::Soon, |w| Ok(plans(w, name)?.get(plan).is_some_and(|since| is_later(w, *since, it.at))))
+        {
+            Ok(true) => return Went::Out,
+            Ok(false) => {}
             Err(_) => return Went::Waits,
         }
         let gate = self.gate(name);

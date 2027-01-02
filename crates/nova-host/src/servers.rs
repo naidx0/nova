@@ -311,7 +311,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
 /// stays. What an agent has open there ends with its row: see `Passes::changed`.
 pub(crate) fn signs_out(w: &mut Write, id: ServerId, at: Ms) -> Result<()> {
     let Some(mut it) = w.server(id)? else { return Ok(()) };
-    if w.kept::<Ms>(SINCE, id.0)?.is_some_and(|since| since > at) {
+    if w.kept::<Ms>(SINCE, id.0)?.is_some_and(|since| crate::signed::is_later(w, since, at)) {
         return Ok(());
     }
     if it.login == Some(Login::Waiting) && it.apart {
