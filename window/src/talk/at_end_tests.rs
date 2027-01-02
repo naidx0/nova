@@ -126,3 +126,24 @@ fn the_line_of_an_earlier_turn_stays_where_it_is() {
         assert!((now - was).abs() < 1.0 && did.len() > 1, "on its page: {page}, from {was} to {now}, {did:?}");
     }
 }
+
+mod diag {
+    fn tries(from: usize) {
+        let mut bad = vec![];
+        for n in 0..6 {
+            let (mut s, at) = super::nova_did((from + n) % 2 == 1, 3, [1, 6, 40][n % 3]);
+            let count = s.all(&format!("{at} .told .took")).len();
+            if count != 3 {
+                let nova = s.window.nova.desk.nova().unwrap();
+                let mark = s.window.nova.desk.thing(nova).map(|it| format!("{:?} rev {}", it.mark, it.rev));
+                let first = s.text();
+                s.run(3_000.0);
+                let later = s.all(&format!("{at} .told .took")).len();
+                bad.push(format!("try {n} {at}: {count} lines, later {later}, {mark:?}, {:?}\n{}", s.window.nova.note(), first.chars().take(1500).collect::<String>()));
+            }
+        }
+        assert!(bad.is_empty(), "{} of 6 are bad\n{}", bad.len(), bad.join("\n----\n"));
+    }
+    macro_rules! all { ($($name:ident $n:literal),*) => { $(#[test] fn $name() { tries($n); })* } }
+    all!(t00 0, t01 1, t02 2, t03 3, t04 4, t05 5, t06 6, t07 7, t08 8, t09 9, t10 10, t11 11, t12 12, t13 13, t14 14, t15 15, t16 16, t17 17, t18 18, t19 19, t20 20, t21 21, t22 22, t23 23);
+}
