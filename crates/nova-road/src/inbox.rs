@@ -287,7 +287,7 @@ impl Inbox {
             }).collect::<Vec<_>>(),
             "learned":learned.iter().map(|it| {
                 let from = it.from.and_then(|id| d.thing(id));
-                let about = if !it.counts() { Some("No agent hears it yet") } else { from.map(|it| &*it.name) };
+                let about = if !it.counts() { Some("Not sent to an agent yet") } else { from.map(|it| &*it.name) };
                 json!({"text":it.text, "from":about, "thread":from.map(|it| it.id)})
             }).collect::<Vec<_>>(),
             "done":done.into_iter().filter_map(|(at, it)| over(d, at, it)).collect::<Vec<_>>(),
@@ -345,7 +345,7 @@ impl Inbox {
             _ => None,
         };
         // The quiet ones have one row together, in the width of a hand.
-        let words = if matches!(it.does, Press::Own(..)) { "Answer in words" } else { &it.words };
+        let words = if matches!(it.does, Press::Own(..)) { "Write an answer" } else { &it.words };
         json!({"n":n, "words":words, "note":it.note, "main":it.main, "quiet":n >= card.answers.len(), "ticked":ticked,
             "final":final_one(d, &it.does), "url":leads(d, &it.does), "elsewhere":elsewhere(d, &it.does), "writes":begins})
     }

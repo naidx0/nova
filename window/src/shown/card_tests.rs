@@ -133,7 +133,7 @@ fn one_question_is_open_and_the_others_say_what_is_filled_in() {
             "Order until: Sat 20 March",
             "How many at most?: 120",
             "How do they get them?: Both",
-            "A picture for the top: Nothing yet"
+            "A picture for the top: Not answered"
         ]
     );
     assert!(s.text().contains("Nine of ten orders were for these two"), "one sees why it asks");
@@ -148,8 +148,8 @@ fn who_agrees_presses_once() {
     // What stands there now is what was said, and nothing of it is pressed.
     assert!(s.all(".ask-card :is(button, input, textarea)").is_empty(), "{:?}", s.each(".ask-card button"));
     assert_eq!(lines(&s)[..2], ["Which boxes?: Small and Family", "Order until: Sat 20 March"]);
-    assert_eq!(lines(&s)[4], "A picture for the top: Left open");
-    assert_eq!(bubble(&s), "As you guessed");
+    assert_eq!(lines(&s)[4], "A picture for the top: Skipped");
+    assert_eq!(bubble(&s), "Used the agent's guesses");
 }
 
 /// A second press comes before the next picture, as with a quick hand.
@@ -181,7 +181,7 @@ fn what_was_changed_stands_in_the_bubble_and_the_rest_in_the_card() {
     assert_eq!(open(&s), "Order until");
     hit(&mut s, ".ask-body.is-open .ask-day", 3);
     assert_eq!(said(&mut s, SEND), AGREES.replace("2027-03-20 | as you guessed", "2027-03-18 | changed"));
-    assert_eq!(bubble(&s), "Order untilThu 18 MarchThe rest as you guessed");
+    assert_eq!(bubble(&s), "Order untilThu 18 MarchThe rest as guessed");
 }
 
 /// What was given stands in one column beside what was asked, also when both are long and there is little room.
@@ -579,7 +579,7 @@ fn what_still_waits_for_its_agent_was_answered_too() {
     s.run(400.0);
     assert!(s.all(SEND).is_empty() && s.all(".ask-card button").is_empty(), "nobody sends it twice");
     assert_eq!(lines(&s)[0], "Which boxes?: Small");
-    let given = "Which boxes?SmallThe rest as you guessed";
+    let given = "Which boxes?SmallThe rest as guessed";
     assert_eq!(s.each(".waits-says"), [given], "it looks as it will once it is sent");
     let waits = s.one(".waits-says");
     s.window.ui.focus(waits);
@@ -957,7 +957,7 @@ fn what_was_answered_is_there_on_every_window() {
     s.run(300.0);
     assert!(s.all(SEND).is_empty() && s.all(".ask-card button").is_empty());
     assert_eq!(lines(&s)[2], "How many at most?: 95");
-    assert_eq!(s.each(".row-mine .bubble"), ["Wait.", "How many at most?95The rest as you guessed"]);
+    assert_eq!(s.each(".row-mine .bubble"), ["Wait.", "How many at most?95The rest as guessed"]);
     // It asks the very same once more: that one is open, and the first one stays answered.
     hears(&mut s, [wrote(EASTER), says_it(&back), wrote(EASTER)]);
     s.run(300.0);
@@ -1083,7 +1083,7 @@ fn however_it_is_fenced_it_can_be_answered() {
 fn nobody_types_a_password_into_it() {
     let mut s = asked("```ask\nPassword of the shop | words | I sign in for you\nWhich shop? | North, *South\n```\n");
     assert!(s.all(".ask-card :is(input, textarea):not(.ask-own)").is_empty());
-    assert!(s.says(".ask-body.is-open").contains("Nova has no field for passwords, cards and keys"));
+    assert!(s.says(".ask-body.is-open").contains("Nova never asks for passwords, cards or keys here."));
     assert_eq!(
         said(&mut s, SEND),
         "Password of the shop | | Nova has no field for this\nWhich shop? | South | as you guessed"
@@ -1405,7 +1405,7 @@ fn what_is_filled_in_ends_at_one_edge() {
         s.run(400.0);
         let ends: Vec<_> =
             s.all(".ask-line .ask-is").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
-        assert_eq!(s.each(".ask-line .ask-is"), ["Nothing yet", "Nothing yet", "€2,500"]);
+        assert_eq!(s.each(".ask-line .ask-is"), ["Not answered", "Not answered", "€2,500"]);
         assert!(ends.iter().all(|it| (it - ends[0]).abs() < 0.6), "{wide}: {ends:?}");
         // Its words end before they fade out.
         for it in s.all(".ask-line .ask-is") {
@@ -1652,7 +1652,7 @@ fn it_can_be_heard() {
     let name = |node: NodeId, what: &str| s.window.ui.attr(node, what).and_then(|it| Some(it.text()?.into_owned()));
     let lines: Vec<_> = s.all(".ask-line").into_iter().filter_map(|it| name(it, "aria-label")).collect();
     assert_eq!(lines[0], "Order until: Sat 20 March");
-    assert_eq!(lines[3], "A picture for the top: Nothing yet");
+    assert_eq!(lines[3], "A picture for the top: Not answered");
     let group = s.one(".ask-body.is-open [role=group]");
     assert_eq!(name(group, "aria-label").as_deref(), Some("Which boxes?, Nine of ten orders were for these two"));
     let ticks: Vec<_> =
@@ -1925,7 +1925,7 @@ fn an_answered_card_has_one_blue_sign() {
         "no number is left: {:?}",
         s.each(".is-over .ask-sign")
     );
-    assert_eq!(lines(&s)[9], "Who drives at night?: Left open");
+    assert_eq!(lines(&s)[9], "Who drives at night?: Skipped");
 }
 
 /// `NOVA_PICTURES=<folder>`: twelve questions, as they come, with the tenth open, the last one open, and answered.

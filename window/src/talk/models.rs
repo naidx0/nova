@@ -517,7 +517,7 @@ fn result(
 fn star(doc: &mut Document, at: NodeId, c: &Choosing, i: usize) -> NodeId {
     ui!(retain doc, at =>
         <button class="model-star" tabindex="-1" class:on={c.starred(i)} aria-pressed={c.starred(i).to_string()}
-            aria-label={if c.starred(i) { "Take from the favourites" } else { "Make it a favourite" }}
+            aria-label={if c.starred(i) { "Remove from favorites" } else { "Add to favorites" }}
             on:click={press(move |n| n.act(|d| d.star_model(i)))}>
             <svg viewBox="0 0 16 16" fill={if c.starred(i) { "currentColor" } else { "none" }} stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d={STAR}/></svg>
         </button>

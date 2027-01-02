@@ -753,11 +753,11 @@ fn a_choice_says_what_its_agent_would_take() {
     s.run(300.0);
     let all = s.each(".part-pick");
     assert_eq!(all.len(), 3, "{}", s.text());
-    assert!(all[0].contains("Loft") && all[0].contains("My advice") && !all[0].contains('*'), "{all:?}");
+    assert!(all[0].contains("Loft") && all[0].contains("Recommended") && !all[0].contains('*'), "{all:?}");
     for word in ["\u{20ac}320", "40", "until six"] {
         assert!(all[0].contains(word), "{word}: {all:?}");
     }
-    assert!(!all[1].contains("My advice") && !all[2].contains("My advice"), "{all:?}");
+    assert!(!all[1].contains("Recommended") && !all[2].contains("Recommended"), "{all:?}");
     s.press_with(s.all(".part-pick")[0], PointerButton::Primary);
     s.press("[data-does=send-picks]");
     // The first message of the talk can be in sight as well.
@@ -1251,7 +1251,7 @@ fn what_stands_behind_a_picture_that_an_answer_names_stays_in_one_piece() {
     let mut s = Screen::new();
     let there = dots(&s, "one.png", 400, 200, [9, 90, 9]).replace('\\', "/");
     let parts: Vec<_> = (1..9).map(|n| format!("Part {n}. The till takes the order once now.")).collect();
-    for (name, says) in [(&*there, "The window"), ("nowhere.png", "The window is not there")] {
+    for (name, says) in [(&*there, "The window"), ("nowhere.png", "Can't find The window")] {
         s.press("#new-tab");
         s.say(&format!("say Here it is.\\n\\n![The window]({name})\\n\\n{}", parts.join("\\n\\n")));
         s.until("its end", |s| s.all(".answer.live").is_empty() && s.says(".answer").contains("Part 8"));

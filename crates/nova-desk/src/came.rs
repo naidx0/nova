@@ -169,7 +169,7 @@ fn cleared(many: usize, first: bool) -> String {
     if first {
         format!("{all} cleared. They are still in your mailbox.")
     } else {
-        format!("{all} that needed no answer")
+        format!("{all} that needed no reply")
     }
 }
 
@@ -1717,7 +1717,7 @@ impl Desk {
         }
         self.make_table(|it| it.knows_clear = true);
         Some(if many == 1 {
-            "Cleared here. It is still in your mailbox."
+            "Cleared here. It's still in your mailbox."
         } else {
             "Cleared here. They are still in your mailbox."
         })

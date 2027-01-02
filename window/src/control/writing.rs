@@ -32,7 +32,7 @@ fn key(id: MemoryId) -> String {
 /// "301 of 300 letters", when that is near.
 pub fn counts(text: &str) -> Option<String> {
     let many = letters(text);
-    (many + NEAR >= MOST).then(|| format!("{many} of {MOST} letters"))
+    (many + NEAR >= MOST).then(|| format!("{many} of {MOST} characters"))
 }
 
 pub fn too_long(text: &str) -> bool {
@@ -40,7 +40,7 @@ pub fn too_long(text: &str) -> bool {
 }
 
 pub fn says_too_long(nova: &mut Nova) {
-    nova.tell(format!("{MOST} letters at most."));
+    nova.tell(format!("{MOST} characters at most."));
 }
 
 impl Page {

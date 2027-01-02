@@ -279,14 +279,14 @@ pub fn chooses(nova: &mut Nova, road: &str) {
     let d = &nova.desk;
     let Some(it) = d.carrying(road) else { return };
     let all: Vec<_> = it.heads().into_iter().flat_map(|it| it.1).map(|it| (it.tick(), d.carry_is_new(it))).collect();
-    let (title, picks) = (format!("Bring over from {}", it.from), groups(nova, it));
+    let (title, picks) = (format!("Import from {}", it.from), groups(nova, it));
     let new = || crossing::lines(nova).iter().any(|it| it.road == road && it.is_new());
-    let along = new().then_some("The passwords too");
+    let along = new().then_some("Also passwords");
     let no = all.iter().any(|it| it.1).then(|| {
         let (all, road) = (all.clone(), road.to_owned());
         let named = along.is_some();
         let does = move |n: &mut Nova| leaves(n, &road, all.iter().filter(|it| it.1).map(|it| it.0.clone()), named);
-        ("Leave them", Rc::new(does) as Rc<dyn Fn(&mut Nova)>)
+        ("Don't import", Rc::new(does) as Rc<dyn Fn(&mut Nova)>)
     });
     let road = road.to_owned();
     let does = move |n: &mut Nova, yes: Yes| {

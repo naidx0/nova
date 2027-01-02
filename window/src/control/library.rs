@@ -125,7 +125,7 @@ fn to_cards(nova: &mut Nova) {
 
 fn finds(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
     ui!(retain doc, at => <div class="centre-new">{|doc: &mut Document, at|
-        Entry { id: FIND, name: "Find", begins: &page.library.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(|n, _| to_cards(n)), leave: None }.draw(doc, at)
+        Entry { id: FIND, name: "Search", begins: &page.library.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(|n, _| to_cards(n)), leave: None }.draw(doc, at)
     }</div>)
 }
 
@@ -596,13 +596,13 @@ pub fn stands_at(nova: &mut Nova, at: Option<PieceId>) {
     }
 }
 
-const NONE: &str = "Nothing like it.";
+const NONE: &str = "No results.";
 
 const NOTHING: Invites = Invites {
     sign: Icon::Folder,
-    name: "Nothing made yet",
-    says: "What agents make for you is kept here",
-    begins: "Ask for something",
+    name: "Nothing here yet",
+    says: "Files that agents make for you appear here",
+    begins: "Ask an agent to make something",
 };
 /// So the room of each small picture here begins.
 const ROOM: &str = "library-";
@@ -636,7 +636,7 @@ pub fn of_nova(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
     let many = nova.desk.library().iter().filter(|it| it.1.own).count();
     let mut all = nova.desk.found_made(&page.library.find);
     all.retain(|it| it.1.own);
-    ui!(retain doc, at => <div>if many == 0 { if nova.desk.knows_library() && nova.desk.library_from().is_none() { <p class="centre-lead">"Nothing made yet."</p> } } else {
+    ui!(retain doc, at => <div>if many == 0 { if nova.desk.knows_library() && nova.desk.library_from().is_none() { <p class="centre-lead">"Nothing here yet."</p> } } else {
         <section class="library" aria-label="Library">
             if many > FEW { <div>{|doc: &mut Document, at| finds(doc, at, page)}</div> }
             <div>{|doc: &mut Document, at| few(doc, at, nova, page, all)}</div>
@@ -646,10 +646,9 @@ pub fn of_nova(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
 
 /// Why something that one looks for may not be there.
 fn lacks(d: &Desk) -> Vec<String> {
-    let short = d.library_short().map(|on| format!("There is more on {on}. Update Nova there to see it."));
+    let short = d.library_short().map(|on| format!("There are more files on {on}. Update Nova there to see them."));
     let away = d.find_misses();
-    let away =
-        (!away.is_empty()).then(|| format!("Did not look into files on {}: no answer from there.", away.join(", ")));
+    let away = (!away.is_empty()).then(|| format!("Couldn't search files on {}: not responding.", away.join(", ")));
     short.into_iter().chain(away).collect()
 }
 
@@ -666,7 +665,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             <div class="library-top">{|doc: &mut Document, at| bar(doc, at, nova, page, &seen)}
                 if seen.came.0 > 0 { <button class="glass act library-came" on:click={press(brings)}>{came(&seen.came)}</button> }
             </div>
-            if seen.all.is_empty() && whole { <p class="centre-lead">{if narrowed { NONE } else { "Only code so far. It is under Kind." }}</p> }
+            if seen.all.is_empty() && whole { <p class="centre-lead">{if narrowed { NONE } else { "Only code files so far. Choose Code under Kind to see them." }}</p> }
             <div>{|doc: &mut Document, at| {
                 let list = ui!(retain doc, at => <div class="piece-list"></div>);
                 lays(doc, list, mine, &seen);
@@ -675,7 +674,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             }}</div>
         }
         for says in lacks(d), key = says.clone() { <p class="centre-none library-lacks">{&says}</p> }
-        if let Some(on) = waits { <p class="centre-none library-waits">{format!("Looking on {on}")}</p> }
+        if let Some(on) = waits { <p class="centre-none library-waits">{format!("Searching {on}")}</p> }
     </section>)
 }
 
@@ -732,7 +731,7 @@ fn host_of(d: &Desk, h: usize, it: &Piece) -> Host {
 fn goes(nova: &mut Nova, thing: ThingId, is: &Made, item: nova_model::ItemId, side: bool, host: Host) {
     let host = match host {
         Ok(host) => Some(host),
-        Err(away) => return nova.tell(format!("{away} is away")),
+        Err(away) => return nova.tell(format!("{away} is offline")),
     };
     match is {
         Made::File(url) => {
@@ -742,7 +741,7 @@ fn goes(nova: &mut Nova, thing: ThingId, is: &Made, item: nova_model::ItemId, si
             let main = d.nova().filter(|id| d.host_of(id.0) == host);
             let source = if side { main.or(maker) } else { maker.or(main) };
             let Some(from) = source else {
-                return nova.tell("Its session is gone");
+                return nova.tell("Its session no longer exists");
             };
             // Establish the source at the press. Closing it afterwards cancels a late reply.
             if !side || d.tab().and_then(|t| t.parent().thing()) != Some(from) {
@@ -770,14 +769,14 @@ fn choices(nova: &mut Nova, under: String, it: &Piece, folder: Option<String>) {
     let goes = nova
         .desk
         .thing(thing)
-        .map(|_| lined(Icon::ArrowRight, "Go to its session", move |n| super::visit(n, thing, Some(item))));
+        .map(|_| lined(Icon::ArrowRight, "Open session", move |n| super::visit(n, thing, Some(item))));
     let folder =
         folder.map(|path| lined(Icon::Folder, "Show in its folder", move |n| n.file(path.clone().into(), true)));
     let now = nova.desk.now();
     let before = it.before.iter().rev().filter(|was| nova.desk.thing(was.thing).is_some()).map(|was| {
         let (thing, item) = (was.thing, was.item);
         let (day, at) = (words::on_day(was.at, now, super::wall()), words::hour(was.at + super::wall()));
-        let says = format!("As it was {day} at {at}");
+        let says = format!("Version from {day} at {at}");
         Some(lined(Icon::Clock, says, move |n| super::visit(n, thing, Some(item))))
     });
     let all = crate::press::in_groups([vec![goes, folder], before.collect()]);

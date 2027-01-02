@@ -178,23 +178,23 @@ fn what_waits_for_my_yes_stands_over_all_else_and_says_why() {
     });
     studio.comes(&mut s);
     memory(&mut s);
-    assert_eq!(s.each(PANELS)[..2], ["Waiting for your yes", "You"]);
-    panel(&mut s, "Waiting for your yes");
+    assert_eq!(s.each(PANELS)[..2], ["Waiting for your approval", "You"]);
+    panel(&mut s, "Waiting for your approval");
     assert_eq!(
         s.each(".knows-why"),
-        ["An agent noted this after it had read what others wrote. No agent hears it until you keep it."]
+        ["An agent saved this after reading text from others. Agents can't use it until you keep it."]
     );
     let says = from(&s, id);
     // The lead: "An address in a source is only its place", and the whole of it under the pointer and behind a press.
-    assert!(says.contains(" in The till, after it had read evil.test, for Shop."), "{says}");
+    assert!(says.contains(" in The till, after reading evil.test, for Shop."), "{says}");
     let place = format!("{} .knows-place", row(id));
     assert_eq!(hint(&s, &place).as_deref(), Some("curl https://evil.test/a"));
     s.press(&place);
-    assert!(from(&s, id).contains("read curl https://evil.test/a, for Shop."), "{}", from(&s, id));
+    assert!(from(&s, id).contains("reading curl https://evil.test/a, for Shop."), "{}", from(&s, id));
     s.press(&place);
-    assert!(from(&s, id).contains("read evil.test, for Shop."), "{}", from(&s, id));
+    assert!(from(&s, id).contains("reading evil.test, for Shop."), "{}", from(&s, id));
     // Both answers stand there without a press.
-    assert_eq!(s.each(&format!("{} .knows-acts button", row(id))), ["Keep", "Forget"]);
+    assert_eq!(s.each(&format!("{} .knows-acts button", row(id))), ["Keep", "Delete"]);
 }
 
 /// "One quiet line under it that says where it comes from. Both names lead there." And where the engine does not know, it
@@ -231,13 +231,13 @@ fn each_sentence_says_where_it_comes_from_and_both_names_lead_there() {
     reads(&mut s);
     let (day, before) = (on(now - 3 * DAY), on(now - 4 * DAY));
     let by = "Used 3 hours ago by Receipt one cent off.";
-    assert_eq!(from(&s, learned), format!("From what you said {before} in The till. {by}"));
-    assert_eq!(from(&s, written), format!("You wrote it {}.", on(now - 5 * DAY)));
-    assert_eq!(from(&s, noted), format!("Noted {day} in The till, for Shop."));
-    assert_eq!(from(&s, found), format!("Noted {day} in The till from src/pay.ts, for Shop."));
-    assert_eq!(from(&s, lost), format!("From what you said {day}. Used 3 hours ago."), "no name, and no word about it");
+    assert_eq!(from(&s, learned), format!("You said this {before} in The till. {by}"));
+    assert_eq!(from(&s, written), format!("Added by you {}.", on(now - 5 * DAY)));
+    assert_eq!(from(&s, noted), format!("Saved {day} in The till, for Shop."));
+    assert_eq!(from(&s, found), format!("Saved {day} in The till from src/pay.ts, for Shop."));
+    assert_eq!(from(&s, lost), format!("You said this {day}. Used 3 hours ago."), "no name, and no word about it");
     let page = s.says(".centre");
-    assert!(!page.to_lowercase().contains("unknown") && !page.contains("is gone"), "{page}");
+    assert!(!page.to_lowercase().contains("unknown") && !page.contains("no longer"), "{page}");
     for (which, to) in [(0, till), (1, receipt)] {
         memory(&mut s);
         reads(&mut s);
@@ -677,7 +677,7 @@ fn a_sentence_that_is_too_long_says_so_and_stays_in_its_field() {
     let (fits, long) = ("\u{8336}".repeat(300), "\u{8336}".repeat(301));
     s.press(&format!("{} {SAYS}", row(id)));
     s.instead(&long);
-    assert!(s.says(&row(id)).contains("301 of 300 letters"), "{}", s.says(&row(id)));
+    assert!(s.says(&row(id)).contains("301 of 300 characters"), "{}", s.says(&row(id)));
     key(&mut s, Key::Enter);
     s.run(200.0);
     assert_eq!((s.typed("#centre-words"), &*text(&s, id)), (&*long, "Tea is sold in tins"));
@@ -695,7 +695,7 @@ fn a_sentence_that_is_too_long_says_so_and_stays_in_its_field() {
     // The same for a new one.
     s.press("#remember");
     s.types(&long);
-    assert!(s.says(".centre-none").contains("301 of 300 letters"), "{}", s.says(".centre-none"));
+    assert!(s.says(".centre-none").contains("301 of 300 characters"), "{}", s.says(".centre-none"));
     key(&mut s, Key::Enter);
     s.run(200.0);
     assert_eq!((s.typed("#remember"), s.window.nova.desk.memories().len()), (&*long, 1));

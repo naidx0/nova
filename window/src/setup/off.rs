@@ -4,11 +4,11 @@ use std::path::Path;
 
 use nova_setup::Home;
 
-const TOO: &str = "Delete my work too, with the keys and passwords that Nova keeps. This cannot be undone.";
+const TOO: &str = "Also delete my data, with the keys and passwords stored by Nova. This can't be undone.";
 
 /// For the settings: how much work there is, and what is lost with it.
 pub(super) fn with_the_work(work: &Path) -> (String, String) {
-    (size(work), format!("Keys and passwords too. No undo{}", copies(work).replace("\n\n", " ")))
+    (size(work), format!("Includes keys and passwords. This can't be undone{}", copies(work).replace("\n\n", " ")))
 }
 
 fn size(work: &Path) -> String {
@@ -19,10 +19,12 @@ fn copies(work: &Path) -> String {
     let copies = std::fs::read_dir(work.join("copies")).into_iter().flatten().count();
     match copies {
         0 => String::new(),
-        1 => "\n\nIn it is a copy of a project that a helper worked in. What it changed may not be in the project yet."
-            .into(),
+        1 => {
+            "\n\nThis includes a copy of a project that a helper worked in. Its changes may not be in the project yet."
+                .into()
+        }
         n => format!(
-            "\n\nIn it are {n} copies of projects that helpers worked in. What they changed may not be in the projects yet."
+            "\n\nThis includes {n} copies of projects that helpers worked in. Their changes may not be in the projects yet."
         ),
     }
 }
@@ -31,8 +33,7 @@ fn copies(work: &Path) -> String {
 fn asks_what(work: &Path) -> String {
     let (is, copies) = (size(work), copies(work));
     format!(
-        "Nova goes from this computer, and what agents are doing now stops.\n\nYour work stays in {} ({is}), and so do the \
-         keys and passwords that Nova keeps. All is there again if Nova comes back.{copies}",
+        "This removes Nova from this computer and stops running agents.\n\nYour sessions, saved keys and passwords are kept in {} ({is}). You'll get them back if you reinstall Nova.{copies}",
         work.display()
     )
 }
@@ -95,9 +96,9 @@ fn large(folder: &Path) -> u64 {
 }
 
 pub fn off(home: &Home, quiet: bool, work: bool) -> Result<(), String> {
-    let work = if quiet { Some(work) } else { asks("Take Nova off?", &asks_what(&home.places.data)) };
+    let work = if quiet { Some(work) } else { asks("Uninstall Nova?", &asks_what(&home.places.data)) };
     let Some(work) = work else { return Ok(()) };
-    home.off(work, keys).map_err(|why| format!("It did not work: {why}"))?;
+    home.off(work, keys).map_err(|why| format!("Uninstalling failed: {why}"))?;
     crate::windows::forget();
     leave_only_work();
     Ok(())
@@ -167,7 +168,7 @@ fn chosen(title: &str, words: &str) -> Option<Option<bool>> {
     use windows::core::{BOOL, HRESULT, HSTRING, PCWSTR, s, w};
     type Ask = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
     let (title, words, too) = (HSTRING::from(title), HSTRING::from(words), HSTRING::from(TOO));
-    let button = [TASKDIALOG_BUTTON { nButtonID: IDOK.0, pszButtonText: w!("Take off") }];
+    let button = [TASKDIALOG_BUTTON { nButtonID: IDOK.0, pszButtonText: w!("Uninstall") }];
     let how = TASKDIALOGCONFIG {
         cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
         hwndParent: HWND::default(),
@@ -304,7 +305,7 @@ fn it_says_where_the_work_stays_and_how_much_it_is() {
     std::fs::write(work.path().join("nova.db"), vec![0; 2_000_000]).unwrap();
     std::fs::write(work.path().join("pages/one"), vec![0; 1_400_000]).unwrap();
     let says = asks_what(work.path());
-    assert!(says.contains(&format!("stays in {} (3 MB)", work.path().display())), "{says}");
+    assert!(says.contains(&format!("kept in {} (3 MB)", work.path().display())), "{says}");
     assert!(!says.contains("copies"), "{says}");
     for name in ["one", "two"] {
         std::fs::create_dir_all(work.path().join("copies").join(name)).unwrap();

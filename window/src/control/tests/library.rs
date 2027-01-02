@@ -476,10 +476,10 @@ fn it_says_on_which_computer_it_waits() {
     let (mut s, _) = talk();
     opens(&mut s);
     // The card that invites says so, and what will stand here.
-    let empty = "Nothing made yet";
+    let empty = "Nothing here yet";
     s.until("nothing was made", |s| s.says(".library").starts_with(empty));
     studio(&mut s);
-    s.until("it waits", |s| s.says(".library") == "Looking on Studio");
+    s.until("it waits", |s| s.says(".library") == "Searching Studio");
     says(&mut s, vec![]);
     s.until("it has answered", |s| s.says(".library").starts_with(empty));
 }
@@ -491,7 +491,7 @@ fn the_cards_stay_where_they_are_while_a_computer_has_not_answered() {
     let all = things(&mut s, 9);
     library(&mut s, &all, 9);
     studio(&mut s);
-    s.until("it looks there", |s| s.says(".library-waits") == "Looking on Studio");
+    s.until("it looks there", |s| s.says(".library-waits") == "Searching Studio");
     let cards = |s: &mut Screen| s.all(".piece").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
     let (had, line) = (cards(&mut s), s.one(".library-waits"));
     let line = s.rect(line);
@@ -681,7 +681,9 @@ fn when_all_of_it_is_code_it_says_so() {
     let mut all = things(&mut s, 3);
     all.iter_mut().for_each(|it| it.is = Made::File("file:///shop/low.py".into()));
     knows(&mut s, &all, 3);
-    s.until("it says so", |s| s.says(".library").contains("Only code so far"));
+    s.until("it says so", |s| {
+        s.says(".library").contains("Only code files so far. Choose Code under Kind to see them.")
+    });
     takes(&mut s, "#made-kind", "Code");
     assert_eq!(s.all(".piece").len(), 3);
 }
@@ -842,7 +844,7 @@ fn a_card_of_a_computer_that_is_away_says_so_and_opens_no_file_of_this_one() {
             s.press_with(s.all(".piece-one")[1], PointerButton::Primary);
         }
         s.run(300.0);
-        assert!(told(&s).contains("Studio is away"), "{by_name}: {}", told(&s));
+        assert!(told(&s).contains("Studio is offline"), "{by_name}: {}", told(&s));
         assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
     }
 }
@@ -858,7 +860,7 @@ fn a_card_of_a_file_that_is_gone_says_so() {
     s.press_with(s.all(".piece-one")[0], PointerButton::Primary);
     s.run(1_000.0);
     let says = format!("{} {}", told(&s), s.text());
-    assert!(says.contains("is not there") || says.contains("not there any more"), "{says}");
+    assert!(says.contains("Can't find"), "{says}");
 }
 
 /// Broken, empty, of a kind that nobody knows, or with a name without end: each has its sign and the size of the others.
@@ -973,7 +975,7 @@ fn it_says_that_an_older_nova_has_more_than_it_can_show() {
         })
     });
     s.run(300.0);
-    assert_eq!(s.says(".library-lacks"), "There is more on Studio. Update Nova there to see it.");
+    assert_eq!(s.says(".library-lacks"), "There are more files on Studio. Update Nova there to see them.");
     assert!(!s.all(".piece").is_empty(), "the newest stand there as before");
 }
 

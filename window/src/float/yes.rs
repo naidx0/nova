@@ -18,7 +18,7 @@ use crate::nova::Nova;
 use crate::press::{hand, press, soon, taken, typing};
 use crate::start::Icon;
 
-pub(super) const NAME: &str = "Yes or no";
+pub(super) const NAME: &str = "Confirm";
 /// So long the tick stands there.
 const TICK: f64 = 0.9;
 

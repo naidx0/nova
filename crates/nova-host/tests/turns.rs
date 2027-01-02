@@ -440,11 +440,11 @@ async fn an_agent_that_stalls_is_ended_and_the_thread_says_so() {
     let unsure = w.say(thing, "hush").await;
     w.ended(thing, 1).await;
     assert_eq!(w.sent(unsure), Some(Sent::Unsure));
-    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("did not take")));
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("didn't accept")));
     // It says something and then nothing more.
     w.say(thing, "say hello\nwait").await;
     w.ended(thing, 2).await;
-    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("said nothing")));
+    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("was silent")));
     // A command that runs may be silent for long.
     w.say(thing, "run a long build\nsleep 900\nran a long build\nsay built").await;
     w.ended(thing, 3).await;
@@ -463,7 +463,7 @@ async fn an_agent_that_says_how_long_it_waits_is_not_ended_for_that() {
     // Who says nothing more after that is ended as ever.
     w.say(thing, "again 300 1 10 Overloaded\nwait").await;
     w.ended(thing, 2).await;
-    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("said nothing")));
+    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("was silent")));
     // After a press on Stop it gets no time for that.
     w.say(thing, "deaf\nsay Three\nsleep 100\nagain 60000 1 10 Overloaded\nwait").await;
     w.until("words", |w| w.words(thing).last() == Some(&"Three")).await;
@@ -479,7 +479,7 @@ async fn progress_ends_the_extra_time_for_a_retry() {
     let (_folder, _host, mut w, thing) = quick().await;
     w.say(thing, "again 60000 1 10 Overloaded\nthinks\nwait").await;
     w.ended(thing, 1).await;
-    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("said nothing")));
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("was silent")));
     assert_eq!(w.thing(thing).again, None);
 }
 
@@ -569,7 +569,7 @@ async fn an_agent_that_cannot_start_says_why_and_the_message_can_go_again() {
     w.ok(act).await;
     w.ended(thing, 2).await;
     assert_eq!(w.sent(slow), Some(Sent::NotSent));
-    assert!(w.thing(thing).line.contains("did not start"));
+    assert!(w.thing(thing).line.contains("didn't start"));
 
     // Nobody there at all.
     let mut nobody = pick("fine");
@@ -1289,7 +1289,7 @@ async fn who_has_no_check_of_its_own_asks_first_under_auto() {
     w.say_to(thing, "say Three", "other").await;
     w.ended(thing, 3).await;
     let notes = w.all(thing).filter_map(|it| if let Body::Note(it) = &it.body { Some(&**it) } else { None });
-    assert_eq!(notes.collect::<Vec<_>>(), ["Other has no Auto, so it asks first."]);
+    assert_eq!(notes.collect::<Vec<_>>(), ["Other doesn't support Auto, so it asks first."]);
 }
 
 /// One that can neither check nor ask does not run at all, and nothing says that it asks first. With several that only
@@ -1311,12 +1311,11 @@ async fn it_is_said_once_of_each_agent_that_asks_first_and_of_none_that_cannot()
         w.say_to(thing, "say Hello", name).await;
         w.ended(thing, n + 1).await;
     }
-    assert!(
-        matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("cannot be told to ask")),
-        "{:?}",
-        w.ends(thing)
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("can't be set to ask")), "{:?}", w.ends(thing));
+    assert_eq!(
+        w.notes(thing),
+        ["one doesn't support Auto, so it asks first.", "two doesn't support Auto, so it asks first."]
     );
-    assert_eq!(w.notes(thing), ["one has no Auto, so it asks first.", "two has no Auto, so it asks first."]);
 }
 
 /// A device that was away for a week does not widen what was narrowed at the computer meanwhile.
@@ -1409,10 +1408,10 @@ async fn what_goes_wrong_is_said_with_the_name_that_a_person_knows() {
         w.ok(Act::Rights(Rights::Asks)).await;
         w.say_to(thing, "say Hello again", &name).await;
         w.ended(thing, 2).await;
-        let instead = "Choose another agent, or let agents do everything in Settings.";
+        let instead = "Choose another agent, or allow everything in Settings.";
         let expect = [
-            Why::Failed(format!("{label} ended before it was ready.")),
-            Why::Failed(format!("{label} cannot be told to ask before commands. {instead}")),
+            Why::Failed(format!("{label} closed before it was ready.")),
+            Why::Failed(format!("{label} can't be set to ask before commands. {instead}")),
         ];
         assert_eq!(w.ends(thing), expect, "{name}");
     }
@@ -1426,7 +1425,7 @@ async fn an_agent_that_cannot_be_told_does_not_work_with_more_than_is_allowed() 
     w.say(thing, "say Hello").await;
     w.ended(thing, 1).await;
     let why = format!("{:?}", w.ends(thing));
-    assert!(why.contains("Pretend cannot be told to ask before commands"), "{why}");
+    assert!(why.contains("Pretend can't be set to ask before commands"), "{why}");
     assert!(!told(folder.path()).iter().any(|line| line.starts_with("start ")));
     w.ok(Act::Rights(Rights::All)).await;
     w.say(thing, "say Hello again").await;

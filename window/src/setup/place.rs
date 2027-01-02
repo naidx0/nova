@@ -102,7 +102,7 @@ pub fn begin<O: Only>(args: &[String], only: impl Fn(&Places) -> O) -> Result<Be
     if !settles(args) {
         return Ok(Begun::Window(None));
     }
-    let home = Home::new(Places::here().ok_or("There is no folder for programs on this computer.")?);
+    let home = Home::new(Places::here().ok_or("No Applications folder found on this computer.")?);
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     known_as(&home.places);
     if args.first().is_some_and(|a| a == "off") {
@@ -135,7 +135,7 @@ pub fn begin<O: Only>(args: &[String], only: impl Fn(&Places) -> O) -> Result<Be
         Some(Fault::NoWindow) => sleep(Duration::from_secs(3600)),
         Some(Fault::Dies) | None => {}
     }
-    let id = home.now().ok().and_then(|now| now.now).ok_or("Nova is not in its place any more.")?;
+    let id = home.now().ok().and_then(|now| now.now).ok_or("Nova was moved from where it was installed.")?;
     // They took it off with their work, that was cut off, and now they opened it again.
     std::thread::spawn(|| {
         if let Some(places) = Places::here()
@@ -149,9 +149,9 @@ pub fn begin<O: Only>(args: &[String], only: impl Fn(&Places) -> O) -> Result<Be
 
 fn no_place(why: &io::Error) -> String {
     if why.kind() == io::ErrorKind::StorageFull {
-        return "The disk is too full to install Nova. Make room and open it again".into();
+        return "Not enough disk space to install Nova. Free up space and open it again".into();
     }
-    format!("Nova could not be installed: {}", why.to_string().trim_end_matches('.'))
+    format!("Nova couldn't be installed: {}", why.to_string().trim_end_matches('.'))
 }
 
 pub fn stays_out() -> Option<&'static str> {
@@ -387,9 +387,9 @@ pub mod tests {
     #[test]
     fn why_it_is_not_in_its_place_is_said_with_what_to_do() {
         let full = no_place(&io::ErrorKind::StorageFull.into());
-        assert_eq!(full, "The disk is too full to install Nova. Make room and open it again");
-        let other = no_place(&io::Error::other("Another program lies in there, so Nova cannot go there."));
-        assert_eq!(other, "Nova could not be installed: Another program lies in there, so Nova cannot go there");
+        assert_eq!(full, "Not enough disk space to install Nova. Free up space and open it again");
+        let other = no_place(&io::Error::other("Nova can't be installed in there. Another app is already there."));
+        assert_eq!(other, "Nova couldn't be installed: Nova can't be installed in there. Another app is already there");
     }
 
     #[test]
@@ -468,7 +468,7 @@ pub mod tests {
             true
         };
         s.until("a check without reopening Nova", away);
-        s.until("that nobody answered", |s| s.text().contains("No connection. Nova tries again by itself"));
+        s.until("that nobody answered", |s| s.text().contains("No connection. Nova tries again automatically"));
 
         // What waits here already goes on waiting when the line is down.
         s.press("#newer-look");
@@ -481,7 +481,7 @@ pub mod tests {
         s.window.nova.my::<Said>().line = Line::Nothing;
         s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
         s.run(48.0);
-        assert_eq!(s.says(".update-stands"), "You have the newest versionChecked just now");
+        assert_eq!(s.says(".update-stands"), format!("{} is the latest version", built()));
         s.shots("updates", &[(1440.0, 900.0), (480.0, 800.0)], 300.0);
     }
 
@@ -527,7 +527,7 @@ pub mod tests {
         assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
         s.sheet("computers");
         s.until("the settings", |s| !s.all("#newer-look").is_empty());
-        assert_eq!(s.says(".update-stands"), "You have the newest versionChecked just now");
+        assert_eq!(s.says(".update-stands"), format!("{} is the latest version", built()));
         assert!(asks.try_iter().all(|it| it.starts_with("GET /latest.txt ")), "nothing is fetched");
     }
 
@@ -538,11 +538,11 @@ pub mod tests {
         unsafe { std::env::set_var("NOVA_SETUP_TRY", folder.path()) };
         let mut s = crate::tests::Screen::new();
         s.sheet("computers");
-        s.until("the settings", |s| s.text().contains("Your work is kept in"));
+        s.until("the settings", |s| s.text().contains("Your data is stored in"));
         assert!(s.all("#newer").is_empty(), "this one has no place, so nothing can come");
-        assert!(s.text().contains("This copy does not update itself") && s.all("#newer-look").is_empty());
-        assert_eq!(s.says("#newer-gets"), "Get the newest");
-        assert!(s.text().contains(concat!("Nova ", env!("CARGO_PKG_VERSION"))));
+        assert!(s.text().contains("This copy can't update itself") && s.all("#newer-look").is_empty());
+        assert_eq!(s.says("#newer-gets"), "Download");
+        assert_eq!(s.says(".update-mine .update-has"), built().to_string());
 
         let home = Home::new(Places::here().unwrap());
         std::fs::create_dir_all(&home.places.root).unwrap();
@@ -592,12 +592,12 @@ pub mod tests {
         s.press("#take-off");
         s.until("what goes", |s| s.says(".settings-goes").starts_with("Your work stays ("));
         s.run(500.0);
-        assert_eq!(s.says("#takes-off"), "Take Nova off", "off, until somebody wants it");
+        assert_eq!(s.says("#takes-off"), "Uninstall Nova", "off, until somebody wants it");
         let (page, last) = (s.rect(s.one(".set-page")), s.rect(s.one("#takes-off")));
         assert!(last[1] + last[3] <= page[1] + page[3], "whoever presses sees what goes: {last:?} in {page:?}");
-        let warns = "No undo";
+        let warns = "This can't be undone";
         assert!(!s.says(".set-page").contains(warns));
-        for (says, work) in [("Take Nova off and delete my work", "goes"), ("Take Nova off", "stays")] {
+        for (says, work) in [("Uninstall and delete my data", "goes"), ("Uninstall Nova", "stays")] {
             s.press("#take-work");
             s.run(200.0);
             assert_eq!(s.says("#takes-off"), says);
@@ -629,7 +629,7 @@ pub mod tests {
             data: None,
         });
         s.run(200.0);
-        assert_eq!(s.says("#takes-off"), "Take Nova off and delete my work");
+        assert_eq!(s.says("#takes-off"), "Uninstall and delete my data");
     }
 
     /// `NOVA_PICTURES=<folder>`: Nova taken off in the settings, without and with the work.

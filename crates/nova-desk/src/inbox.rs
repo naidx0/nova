@@ -56,7 +56,7 @@ impl Desk {
             Need::Errand(_) => "Nova".into(),
             Need::Typed(_) => "Saved draft".into(),
             Need::Decision(id) => match self.decision(id) {
-                Some(it) if it.source == MAIL => "Mail".into(),
+                Some(it) if it.source == MAIL => "Email".into(),
                 Some(it) if it.came_in() => service(it).into(),
                 Some(it) => {
                     // A repository is called as its project here, where there is one.

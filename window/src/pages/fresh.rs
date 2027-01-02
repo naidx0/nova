@@ -18,11 +18,11 @@ use crate::press::{Press, opens};
 use crate::start::Icon;
 use crate::{clock, signs};
 
-pub const HINT: &str = "Address, or words to look for";
+pub const HINT: &str = "Search or enter address";
 /// Seconds until it looks again what runs here, and when nobody touched the window for a while. On a Mac each look starts a program.
 const LOOKS: f64 = 3.0;
 const RESTS: f64 = 60.0;
-const ALREADY: &str = "Open already, go there";
+const ALREADY: &str = "Already open. Switch to tab";
 /// So many pages are offered below the box of a new tab.
 const OFFERS: usize = 4;
 
@@ -142,13 +142,13 @@ pub fn offer(
 ) -> NodeId {
     let to = hit.clone();
     let comes = |page| nova.desk.offered(thing).iter().any(|it| it.main == View::Thing(page));
-    let there = if matches!(hit.is, Is::Open(page) if comes(page)) { "Bring that tab here" } else { "Go to that tab" };
+    let there = if matches!(hit.is, Is::Open(page) if comes(page)) { "Move tab here" } else { "Switch to tab" };
     line(doc, at, nova, hit, there, chosen, key, opens(move |n| takes(n, thing, to.clone())))
 }
 
 /// The same line for whatever a press on it does.
 pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit, chosen: bool, key: &str, does: Press) -> NodeId {
-    line(doc, at, nova, hit, "Go to that tab", chosen, key, does)
+    line(doc, at, nova, hit, "Switch to tab", chosen, key, does)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -164,7 +164,7 @@ fn line(
 ) -> NodeId {
     let address = bare(&hit.address);
     let with = nova.desk.searches().0;
-    let twice = format!("{ALREADY}. {} opens it again", crate::keys::here("Ctrl Enter"));
+    let twice = format!("{ALREADY}, or {} to open it again", crate::keys::here("Ctrl Enter"));
     let (first, second) = match hit.is {
         Is::Look => (format!("Search {with}"), &*hit.name),
         Is::Typed => (format!("Open {address}"), ""),

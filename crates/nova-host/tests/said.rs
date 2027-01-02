@@ -72,7 +72,7 @@ async fn what_is_said_right_after_its_program_died_goes_to_a_new_one() {
     p.end(key, Why::CutOff).await;
     tokio::spawn(async move {
         sleep(Duration::from_millis(300)).await;
-        p.tell(Event::Gone(Why::Failed("it ended by itself".into()))).await;
+        p.tell(Event::Gone(Why::Failed("it stopped unexpectedly".into()))).await;
     });
     w.ended(thing, 1).await;
     let second = w.say(thing, "second").await;

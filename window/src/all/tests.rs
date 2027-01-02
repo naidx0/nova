@@ -92,6 +92,6 @@ fn the_inbox_and_usage_give_what_one_reads_there() {
     s.press("#usage");
     s.run(400.0);
     let all = s.copies_all();
-    assert!(all.contains("Limits") && all.contains("Nothing known yet"), "{all}");
+    assert!(all.contains("Limits") && all.contains("No data yet"), "{all}");
     assert!(!all.contains("rm -r build"), "{all}");
 }

@@ -65,7 +65,7 @@ test("what failed is red", async t => {
 })
 
 test("what went into the work is whole and what waits is pale", async t => {
-    const mine = (id, text, note, waits) => ({id, by:"you", text, note, waits, again:false, back:true, backs:"Take back", now:waits, files:[]})
+    const mine = (id, text, note, waits) => ({id, by:"you", text, note, waits, again:false, back:true, backs:"Cancel", now:waits, files:[]})
     const page = await talks(t, [
         {id:"1-0", by:"you", text:"Put the prices into the page.", files:[]},
         {id:"2-0", by:"", text:"I am at the first of them."},
@@ -88,7 +88,7 @@ test("an opened change shows its lines", async t => {
         {id:"2", line:"src/sign.png", lines:[0, 0], open:false, changed:true, bare:true, inside:1}
     ])
     const says = await page.evaluate(() => ["pre .added", "pre .less", "small"].map(it => document.querySelector("#history " + it).textContent.trim()))
-    assert.deepEqual(says, ["+    return cents / 100", "-    return sum", "The rest is on your computer"])
+    assert.deepEqual(says, ["+    return cents / 100", "-    return sum", "See the rest on your computer"])
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#history .step>button")].map(it => it.disabled)), [false, true])
 })
 
@@ -113,7 +113,7 @@ test("a step that is opened says that its words come, and keeps the height that 
             const out = document.querySelector("#history pre.out")
             return [out.offsetHeight, out.textContent]
         })
-        assert.equal(says.includes(n === 60 ? "The rest is on your computer" : "The rest is on its way"), !!comes)
+        assert.equal(says.includes(n === 60 ? "See the rest on your computer" : "Loading more"), !!comes)
         assert.ok(says.includes("line " + (n - 1)), "what is here already stands there")
         heights.push(height)
     }

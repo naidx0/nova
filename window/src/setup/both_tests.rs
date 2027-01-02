@@ -12,7 +12,7 @@ use nova_road::Control;
 use nova_setup::Version;
 use stencil_ui::{Key, Modifiers, ScrollBlock};
 
-use super::both::{Behind, FILE, PRESSED, both, offer, tells};
+use super::both::{Behind, FILE, PRESSED, both, tells, will_do};
 use super::engine::Runs;
 use super::place::tests::here_for_a_test;
 use super::{Line, Look, Said};
@@ -158,7 +158,7 @@ fn rests(s: &mut Screen, ms: nova_model::Ms) {
 
 /// In a test it has nothing to change over to and says so, which shows when it went.
 fn went(s: &Screen) -> bool {
-    s.window.nova.note().is_some_and(|it| it.contains("could not change over"))
+    s.window.nova.note().is_some_and(|it| it.contains("Nova couldn't update:"))
 }
 
 /// The others at which something goes on, each with that. What it has stands there all the same.
@@ -173,12 +173,18 @@ fn lines(s: &Screen) -> Vec<String> {
 
 /// What each of the others has.
 fn have(s: &Screen) -> Vec<String> {
-    s.each(".update-has")
+    s.each(".update-one:not(.update-mine) .update-has")
 }
 
-/// The line with the one press.
+/// The line with the one press: of one computer, or the one over all of them.
 fn offered(s: &Screen) -> String {
     s.says(".settings-line:has(#update-all)")
+}
+
+/// What the one press will do, under the pointer.
+fn will(s: &Screen) -> String {
+    let at = s.one("#update-all");
+    s.window.ui.attr(at, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
 }
 
 /// Nothing goes on at any of them, and nothing is to be pressed.
@@ -207,12 +213,9 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     // That one is newer: this one goes, if it did not just look and find nothing.
     mini.greets(&mut s, "9.0.0");
     s.run(48.0);
-    assert!(
-        offered(&s).contains("One of your computers has a newer one") && offered(&s).ends_with("Update it"),
-        "{}",
-        offered(&s)
-    );
-    assert!(!s.text().contains("has an older Nova") && s.all("#newer-look").is_empty(), "said once, with one press");
+    assert_eq!(s.says(".update-stands"), "9.0 is the latest version");
+    assert!(offered(&s).ends_with(&format!("This computer{}Update", super::place::built())), "{}", offered(&s));
+    assert!(s.all("#newer-look").is_empty(), "one press that brings it, and none beside it that only looks");
     s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
     s.run(48.0);
     assert!(is_well(&s), "a button that does nothing");
@@ -222,30 +225,31 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     assert!(is_well(&s));
     mini.greets(&mut s, "0.0.1");
     s.run(48.0);
-    assert_eq!(offered(&s), "Mac miniNova 0.0.1, olderUpdate it", "in its own line");
+    assert_eq!(offered(&s), "Mac mini0.0.1Update", "in its own line");
     // This one has a newer one ready, and goes with it.
     s.window.nova.my::<Said>().line = Line::Ready(NEXT);
     s.run(48.0);
-    let both_go = "Both computers have an older NovaThey get the newest now. This computer goes lastUpdate both";
-    assert_eq!(offered(&s), both_go);
+    assert!(offered(&s).ends_with("Update all"), "{}", offered(&s));
+    assert_eq!(s.each(".update-one button"), ["Update"; 2], "or only one of them");
+    assert_eq!(will(&s), "Updates 1 computer now and this one last.");
     mini.greets(&mut s, &here);
     s.run(48.0);
-    assert_eq!(offered(&s), both_go);
+    assert!(offered(&s).ends_with("Update all"), "{}", offered(&s));
     // It sleeps, and is known from before.
     mini.sleeps(&mut s);
     s.run(48.0);
-    assert!(offered(&s).contains("They get the newest now, or when they are back"), "{}", offered(&s));
+    assert_eq!(will(&s), "Updates 1 computer when it's back online and this one last.");
+    assert_eq!(s.says(".update-one:not(.update-mine)"), format!("Mac miniOffline{}Update", super::place::built()));
     // The two do not speak the same words any more: it is there all the same.
     s.window.nova.my::<Said>().line = Line::Nothing;
     mini.leaves(&mut s, nova_model::STRANGE);
     s.run(48.0);
-    assert_eq!(
-        offered(&s),
-        "The Nova on Mac mini does not fit this oneThey get the newest now. This computer goes lastUpdate both"
-    );
+    assert!(s.says(".update-one:not(.update-mine)").starts_with("Mac miniIncompatible version"), "{}", s.text());
+    assert_eq!(will(&s), "Updates 1 computer now and this one last.");
 }
 
-/// The press stands in the line of the one that is older. Two that are have one over them, and no name stands there twice.
+/// The press stands in the line of the one that is older. Two that are have one over them, and no name stands there twice. This
+/// one has its line, too, and every line has a sign, a name and a version.
 #[test]
 fn each_computer_has_one_line_and_two_that_are_older_have_one_press_over_them() {
     let mut s = Screen::new();
@@ -262,28 +266,34 @@ fn each_computer_has_one_line_and_two_that_are_older_have_one_press_over_them() 
         for name in ["Mac mini", "MacBook Air", "Mac Studio"] {
             assert_eq!(says.matches(name).count(), 1, "{name}: {says}");
         }
-        assert_eq!((s.all(".update-one").len(), s.all("#update-all").len()), (3, 1), "{says}");
+        assert_eq!((s.all(".update-one").len(), s.all("#update-all").len()), (4, 1), "{says}");
+        for what in [".update-sign", ".update-name", ".update-has"] {
+            assert_eq!(s.all(&format!(".update-one > {what}")).len(), 4, "{what}");
+        }
+        assert_eq!(s.each(".update-mine .update-this"), ["This computer"]);
     };
     once(&s);
-    assert_eq!(s.says(".update-one:has(#update-all)"), "Mac miniNova 0.0.1, olderUpdate it");
+    assert_eq!(s.says(".update-one:has(#update-all)"), "Mac mini0.0.1Update");
     // It is away: the press is for later.
     mini.sleeps(&mut s);
     s.run(48.0);
     once(&s);
-    let later = "Mac miniNova 0.0.1 when last seen, olderGets the newest when it is backUpdate it";
-    assert_eq!(s.says(".update-one:has(#update-all)"), later);
+    assert_eq!(s.says(".update-one:has(#update-all)"), "Mac miniOffline0.0.1Update");
+    assert_eq!(will(&s), "Updates 1 computer when it's back online.");
     // Two.
     air.greets(&mut s, "0.0.1");
     s.run(48.0);
     once(&s);
     assert!(s.all(".update-one:has(#update-all)").is_empty());
-    assert_eq!(offered(&s), "2 computers have an older NovaThey get the newest now, or when they are backUpdate them");
+    assert_eq!(s.each(".update-one button"), ["Update"; 2], "or only one of them");
+    assert!(offered(&s).ends_with("Update all"), "{}", offered(&s));
+    assert_eq!(will(&s), "Updates 1 computer now and 1 computer when it's back online.");
     drop(shop);
 }
 
-/// At all times, in the same place, and whether that is the newest. When all have the same that is said once.
+/// At all times, in one column, also while one of them has a button. What is the newest is said once, over all of them.
 #[test]
-fn each_other_computer_says_its_version_and_whether_it_is_the_newest() {
+fn each_computer_says_its_version_and_the_newest_is_said_once() {
     let mut s = Screen::new();
     here_for_a_test(&s);
     settings(&mut s);
@@ -292,21 +302,27 @@ fn each_other_computer_says_its_version_and_whether_it_is_the_newest() {
     let (mut mini, mut air) =
         (Other::there(&mut s, 1, "Mac mini", &here.whole()), Other::there(&mut s, 2, "MacBook Air", &here.whole()));
     s.run(48.0);
-    assert_eq!(s.says(".update-well"), format!("All on {here}, the newest"));
-    assert_eq!(have(&s), [format!("Nova {here}"), format!("Nova {here}")]);
-    let at = s.rect(s.all(".update-has")[0]);
+    assert_eq!(s.says(".update-stands"), format!("{here} is the latest version"));
+    assert_eq!(s.each(".update-has"), vec![here.to_string(); 3]);
+    let column = |s: &mut Screen| {
+        let ends: Vec<_> = s.all(".update-has").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
+        assert!(ends.iter().all(|it| (it - ends[0]).abs() < 0.6), "{ends:?}");
+        let highs: Vec<_> = s.all(".update-one").into_iter().map(|it| s.rect(it)[3]).collect();
+        assert!(highs.iter().all(|it| *it == highs[0]), "one line each: {highs:?}");
+    };
+    column(&mut s);
     // One is behind.
     mini.greets(&mut s, "0.0.1");
     s.run(48.0);
-    assert!(s.all(".update-well").is_empty());
-    assert_eq!(have(&s), ["Nova 0.0.1, older".into(), format!("Nova {here}, the newest")]);
-    assert_eq!(s.rect(s.all(".update-has")[0])[0], at[0], "in the same place");
+    assert_eq!(have(&s), ["0.0.1".into(), here.to_string()]);
+    assert_eq!(s.says(".update-stands"), format!("{here} is the latest version"));
+    column(&mut s);
     // One is newer than all the others, and one is away.
     mini.greets(&mut s, "9.0.0");
     air.sleeps(&mut s);
     s.run(48.0);
-    assert_eq!(have(&s), ["Nova 9.0, the newest".into(), format!("Nova {here} when last seen, older")]);
-    assert!(s.text().contains("One of your computers has a newer one"), "and this one is not called the newest");
+    assert_eq!(have(&s), ["9.0".into(), here.to_string()]);
+    assert_eq!(s.says(".update-stands"), "9.0 is the latest version", "and this one is not called the newest");
     // While it is on its way it still says what it has.
     mini.greets(&mut s, "0.0.1");
     s.run(48.0);
@@ -314,7 +330,7 @@ fn each_other_computer_says_its_version_and_whether_it_is_the_newest() {
     mini.hears();
     mini.says(HowNew::Getting { version: "9.0.0".into(), percent: 40 });
     s.until("how it stands", |s| lines(s).contains(&"Mac miniGetting 9.0, 40%".to_owned()));
-    assert_eq!(have(&s)[0], "Nova 0.0.1, older");
+    assert_eq!(have(&s)[0], "0.0.1");
 }
 
 #[test]
@@ -327,34 +343,55 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
     presses(&mut s, "#update-all");
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
     assert_eq!(kept(&s).unwrap()["others"][0], mini.road.as_str());
-    s.until("that it is asked", |s| lines(s) == ["Mac miniAsking"]);
+    s.until("that it is asked", |s| lines(s) == ["Mac miniConnecting"]);
     assert!(s.all("#update-all").is_empty(), "it is pressed already");
     for (far, words) in [
         (HowNew::Looks, "Checking"),
-        (HowNew::Getting { version: "9.0.0".into(), percent: 40 }, "Getting 9.0, 40%"),
-        (waits(&["Fix the login", "Prices", "Letters"], 1), "Waits for Fix the login, 2 more and 1 terminalFinish now"),
-        (waits(&["Fix the login"], 0), "Waits for Fix the loginFinish now"),
+        (HowNew::Getting { version: "9.0.0".into(), percent: 40 }, "Downloading 9.0, 40%"),
+        (
+            waits(&["Fix the login", "Prices", "Letters"], 1),
+            "Waiting for Fix the login, 2 more and 1 terminalUpdate now",
+        ),
+        (waits(&["Fix the login"], 0), "Waiting for Fix the loginUpdate now"),
     ] {
         mini.says(far);
         s.until(words, |s| lines(s) == [format!("Mac mini{words}")]);
     }
     let about = s.one(".update-state");
     let tip = s.window.ui.attr(about, "title").and_then(|it| it.text().map(|it| it.into_owned()));
-    assert_eq!(tip.as_deref(), Some("It waits for Fix the login. Finish now stops that."));
+    assert_eq!(tip.as_deref(), Some("Waiting for Fix the login. Updating now stops that."));
     presses(&mut s, ".update-other");
     assert_eq!(mini.asked(), Newest { begins: false, now: true });
     mini.says(HowNew::Changes { version: "9.0.0".into() });
-    s.until("that it changes over", |s| lines(s) == ["Mac miniChanges over to 9.0"]);
+    s.until("that it changes over", |s| lines(s) == ["Mac miniUpdating to 9.0"]);
     // The old engine goes and the new one answers. Nobody says away meanwhile, and nothing is cut off there again.
     mini.hangs_up();
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
-    assert_eq!(lines(&s), ["Mac miniChanges over to 9.0"]);
+    assert_eq!(lines(&s), ["Mac miniUpdating to 9.0"]);
     // It has one that this window could not find a moment ago, so nothing is asked of this computer.
     s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
     mini.greets(&mut s, "9.0.0");
     mini.says(HowNew::Newest);
     s.until("that nothing is left to say", is_well);
     assert_eq!(kept(&s), None, "nothing is left to do");
+}
+
+/// Two are older, and only one of them is to go.
+#[test]
+fn one_of_several_can_go_alone() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    let air = Other::there(&mut s, 2, "MacBook Air", "0.0.1");
+    s.run(48.0);
+    let first = s.all(".update-only")[0];
+    s.press_with(first, stencil_ui::PointerButton::Primary);
+    assert_eq!(mini.hears(), Newest { begins: true, now: false });
+    s.until("that it is asked", |s| lines(s) == ["Mac miniConnecting"]);
+    assert_eq!(kept(&s).unwrap()["others"].as_array().unwrap().len(), 1);
+    assert!(air.dials.recv_timeout(Duration::from_millis(1500)).is_err(), "nobody asked for that one");
+    assert_eq!(s.says(".update-one:has(#update-all)"), "MacBook Air0.0.1Update", "it is the only one left");
 }
 
 /// Its window closes for it. So it goes only when nothing moves at the others.
@@ -367,12 +404,11 @@ fn this_computer_goes_last() {
     let mut air = Other::there(&mut s, 2, "MacBook Air", "0.0.1");
     s.window.nova.my::<Said>().line = Line::Ready(NEXT);
     s.run(48.0);
-    let words = offered(&s);
-    assert!(words.contains("have an older Nova") && words.ends_with("This computer goes lastUpdate all"), "{words}");
+    assert!(offered(&s).ends_with("Update all") && will(&s).ends_with("and this one last."), "{}", will(&s));
     presses(&mut s, "#update-all");
     mini.hears();
     air.hears();
-    s.until("its own line", |s| s.each(".update-last") == ["This computerGoes last"]);
+    s.until("its own line", |s| s.each(".update-last") == ["Updates last"]);
     s.press("#settings-close");
     mini.says(HowNew::Newest);
     air.says(waits(&["Prices"], 0));
@@ -493,7 +529,7 @@ fn this_computer_goes_while_the_page_with_the_press_is_open() {
     mini.says(HowNew::Newest);
     s.until("that the other one is done", |_| both().others_rest());
     assert!(!went(&s), "the press was a moment ago");
-    assert_eq!(s.each(".update-last"), ["This computerGoes last"]);
+    assert_eq!(s.each(".update-mine .update-last"), ["Updates last"]);
     rests(&mut s, 60_000);
     s.until("that this one goes", went);
     assert_eq!(kept(&s), None);
@@ -509,7 +545,7 @@ fn one_that_is_away_gets_it_when_it_is_back_also_from_the_next_window() {
     s.window.nova.my::<Said>().line = Line::Ready(NEXT);
     s.run(48.0);
     presses(&mut s, "#update-all");
-    s.until("what is to come", |s| lines(s) == ["Mac miniGets it when it is backCancel"]);
+    s.until("what is to come", |s| lines(s) == ["Mac miniUpdates when it's back onlineCancel"]);
     // Nobody waits days for it: this one goes.
     s.press("#settings-close");
     rests(&mut s, 60_000);
@@ -543,7 +579,7 @@ fn what_is_still_to_come_can_be_taken_back() {
     mini.sleeps(&mut s);
     s.run(48.0);
     presses(&mut s, "#update-all");
-    s.until("what is to come", |s| lines(s) == ["Mac miniGets it when it is backCancel"]);
+    s.until("what is to come", |s| lines(s) == ["Mac miniUpdates when it's back onlineCancel"]);
     assert_eq!(kept(&s).unwrap()["others"][0], mini.road.as_str());
     presses(&mut s, ".update-other");
     s.until("the offer again", |s| lines(s).is_empty() && !s.all("#update-all").is_empty());
@@ -567,8 +603,8 @@ fn one_that_is_no_longer_connected_is_told_nothing() {
 /// 68: a computer that is awake was called away.
 #[test]
 fn one_that_this_window_talks_with_is_never_called_away() {
-    assert_eq!(tells(&Stands::Away, true).words, "Asking");
-    assert_eq!(tells(&Stands::Away, false).words, "Gets it when it is back");
+    assert_eq!(tells(&Stands::Away, true).words, "Connecting");
+    assert_eq!(tells(&Stands::Away, false).words, "Updates when it's back online");
 }
 
 #[test]
@@ -583,7 +619,9 @@ fn an_older_one_that_cannot_be_told_is_updated_there_once_and_is_not_offered_aga
         mini.hears();
         mini.hangs_up();
     }
-    s.until("what helps", |s| lines(s) == ["Mac miniIts Nova is too old to be told. Update it there once"]);
+    s.until("what helps", |s| {
+        lines(s) == ["Mac miniNova is too old there to update from here. Update it on that computer once"]
+    });
     assert!(s.all("#update-all").is_empty(), "a button that does nothing");
     assert_eq!(kept(&s), None);
 }
@@ -601,7 +639,7 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
     mini.hangs_up();
     mini.hears();
     mini.says(HowNew::Bad { version: "9.0.0".into() });
-    let words = "Mac mini9.0 did not open there, so the one before is backUpdate it";
+    let words = "Mac mini9.0 didn't start there, so the previous version is backUpdate";
     s.until("that it fell back", |s| lines(s) == [words]);
     assert_eq!(kept(&s), None, "it is not tried again and again");
     presses(&mut s, "#update-all");
@@ -612,8 +650,8 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
 #[test]
 fn a_computer_on_which_a_press_changes_nothing_is_not_offered_again() {
     for (far, words) in [
-        (HowNew::Cannot, "Mac miniThat copy does not update itself. Get the newest there"),
-        (HowNew::Newest, "Mac miniHas the newest"),
+        (HowNew::Cannot, "Mac miniThat copy can't update itself. Download the latest version there"),
+        (HowNew::Newest, "Mac miniUp to date"),
     ] {
         let mut s = Screen::new();
         both().forgets();
@@ -647,30 +685,30 @@ fn the_foot_says_of_another_computer_that_the_two_do_not_fit() {
     mini.leaves(&mut s, nova_model::STRANGE);
     s.run(400.0);
     let text = s.text();
-    assert!(text.contains("The Nova on Mac mini does not fit this one"), "{text}");
-    assert!(!text.contains("close Nova everywhere"), "{text}");
+    assert!(text.contains("Nova on Mac mini has an incompatible version"), "{text}");
+    assert!(!text.contains("quit Nova"), "{text}");
 }
 
 fn each_state() -> Vec<(Stands, &'static str)> {
     let says = |far| Stands::Says(HowFar { host: host("Mac mini", "0.0.1"), far });
     let v = || "9.0.0".to_owned();
     vec![
-        (Stands::Dials, "Asking"),
-        (Stands::NotBack, "Went to change over and is not back yet"),
-        (Stands::Old, "Its Nova is too old to be told. Update it there once"),
+        (Stands::Dials, "Connecting"),
+        (Stands::NotBack, "Restarting to update"),
+        (Stands::Old, "Nova is too old there to update from here. Update it on that computer once"),
         (says(HowNew::Looks), "Checking"),
-        (says(waits(&[], 0)), "Finishes in a moment"),
-        (says(waits(&[], 2)), "Waits for 2 terminals; Finish now"),
-        (says(waits(&["One", "Two"], 0)), "Waits for One and Two; Finish now"),
-        (says(HowNew::Opens { version: v() }), "Changes over to 9.0"),
-        (says(HowNew::Newest), "Has the newest"),
-        (says(HowNew::Unread { version: v() }), "9.0 cannot open the work there. Nothing was stopped"),
-        (says(HowNew::NoRoom), "No room for it there. Make some on its disk, then try again"),
-        (says(HowNew::Away), "It does not reach the place with new versions. It tries again by itself"),
-        (says(HowNew::Refused { why: "why".into() }), "Nothing was taken there. It tries again by itself"),
+        (says(waits(&[], 0)), "Finishing the update"),
+        (says(waits(&[], 2)), "Waiting for 2 terminals; Update now"),
+        (says(waits(&["One", "Two"], 0)), "Waiting for One and Two; Update now"),
+        (says(HowNew::Opens { version: v() }), "Updating to 9.0"),
+        (says(HowNew::Newest), "Up to date"),
+        (says(HowNew::Unread { version: v() }), "9.0 can't open the data there. Nothing was stopped"),
+        (says(HowNew::NoRoom), "The disk there is full. Free up space, then try again"),
+        (says(HowNew::Away), "Couldn't check for updates there. Nova tries again automatically"),
+        (says(HowNew::Refused { why: "why".into() }), "The update failed there. Nova tries again automatically"),
         (says(HowNew::Off), "Updates are off there. Turn them on in its settings"),
-        (says(HowNew::Cannot), "That copy does not update itself. Get the newest there"),
-        (says(HowNew::Other), "Goes on there"),
+        (says(HowNew::Cannot), "That copy can't update itself. Download the latest version there"),
+        (says(HowNew::Other), "Continues there"),
     ]
 }
 
@@ -685,41 +723,20 @@ fn what_is_said_of_each_state_is_short_and_plain() {
 }
 
 #[test]
-fn the_press_over_them_says_how_many_get_it_now_and_later() {
-    let of = |name: &str, here| Behind { name: name.into(), road: name.into(), here, strange: false };
-    let (now, later) = (of("One", true), of("Two", false));
-    for (all, this, many, is) in [
+fn the_press_says_how_many_get_it_now_and_later() {
+    let of = |here| Behind { road: String::new(), here, strange: false };
+    for (all, this, says) in [
+        (vec![of(true)], false, "Updates 1 computer now."),
+        (vec![of(true), of(true)], false, "Updates 2 computers now."),
         (
-            vec![of("One", true), of("Two", true)],
-            false,
-            3,
-            ["2 computers have an older Nova", "They get the newest now", "Update them"],
-        ),
-        (
-            vec![now, later],
+            vec![of(true), of(false)],
             true,
-            3,
-            [
-                "All computers have an older Nova",
-                "They get the newest now, or when they are back. This computer goes last",
-                "Update all",
-            ],
+            "Updates 1 computer now, 1 computer when it's back online and this one last.",
         ),
-        (
-            vec![of("One", false), of("Two", false)],
-            false,
-            4,
-            ["2 computers have an older Nova", "They get the newest when they are back", "Update them"],
-        ),
-        (
-            vec![of("One", true)],
-            true,
-            3,
-            ["2 computers have an older Nova", "They get the newest now. This computer goes last", "Update them"],
-        ),
+        (vec![of(false), of(false)], false, "Updates 2 computers when they're back online."),
+        (vec![], true, "Updates this computer."),
     ] {
-        let it = offer(&all, this, many);
-        assert_eq!([&*it.words, &*it.under, it.button], is);
+        assert_eq!(will_do(&all, this), says);
     }
 }
 
@@ -756,7 +773,7 @@ fn a_window_that_is_open_does_it_itself_and_says_each_step() {
     assert_eq!(is(&mut s, &|it| it.back = Some((v, true))), Some(HowNew::Bad { version: v.whole() }));
     // One that is ready is taken without a press here. In this test there is none, and the other one hears that.
     let told = is(&mut s, &|it| it.line = Line::Ready(v));
-    assert!(matches!(&told, Some(HowNew::Refused { why }) if why.contains("could not change over")), "{told:?}");
+    assert!(matches!(&told, Some(HowNew::Refused { why }) if why.contains("Nova couldn't update:")), "{told:?}");
     *s.window.nova.my::<Said>() = Said { shown: true, listed: true, ..Said::default() };
     super::place::look_or_not();
     let end = Instant::now() + Duration::from_secs(5);
@@ -802,14 +819,14 @@ fn pictures_of_the_other_computers() {
     studio.hears();
     mini.says(HowNew::Getting { version: "9.0.0".into(), percent: 40 });
     studio.says(waits(&["Prices for the summer", "Letter to all customers", "One more"], 1));
-    s.until("how they stand", |s| s.text().contains("Waits for") && s.text().contains("40%"));
+    s.until("how they stand", |s| s.text().contains("Waiting for") && s.text().contains("40%"));
     shot(&mut s, "04-on-their-way");
     for look in ["black", "dusk"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
         shot(&mut s, &format!("05-on-their-way-{look}"));
     }
     mini.says(HowNew::Bad { version: "9.0.0".into() });
-    s.until("that it fell back", |s| s.text().contains("did not open there"));
+    s.until("that it fell back", |s| s.text().contains("didn't start there, so the previous version is back"));
     shot(&mut s, "06-one-fell-back");
 }
 
@@ -886,7 +903,7 @@ fn pictures_of_every_state() {
                 old.hangs_up();
             }
         }
-        let last = if n == 0 { "too old to be told" } else { "does not update itself" };
+        let last = if n == 0 { "too old there to update from here" } else { "can't update itself" };
         s.until("how they stand", |s| s.text().contains(last) && !s.text().contains("Asking"));
         shot(&mut s, ".update-others", &format!("12-states-{n}"));
     }
@@ -942,7 +959,7 @@ fn pictures_of_one_press() {
     studio.says(HowNew::Waits { version: version.clone(), sessions, terminals: 0 });
     desk.greets(&mut s, &version);
     desk.says(HowNew::Newest);
-    s.until("that one waits", |s| s.text().contains("Waits for") && s.text().contains("Has the newest"));
+    s.until("that one waits", |s| s.text().contains("Waiting for") && s.text().contains("Up to date"));
     shot(&mut s, "3-one-waits-for-its-work");
     studio.greets(&mut s, &version);
     studio.says(HowNew::Newest);

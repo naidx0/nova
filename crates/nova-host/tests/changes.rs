@@ -157,10 +157,10 @@ async fn a_window_reads_a_file_that_an_agent_named() {
     assert!(it.path.ends_with("/beside.txt") && it.inside == "one\ntwo\n", "{}", it.path);
 
     for (path, words) in [
-        ("web/gone.ts", "There is no file gone.ts there."),
+        ("web/gone.ts", "File not found: gone.ts."),
         ("web", "web is a folder."),
-        ("//till.example/share/pay.ts", "There is no file pay.ts there."),
-        (r"\\till.example\share\pay.ts", "There is no file pay.ts there."),
+        ("//till.example/share/pay.ts", "File not found: pay.ts."),
+        (r"\\till.example\share\pay.ts", "File not found: pay.ts."),
     ] {
         let before = w.no.len();
         w.send(Up::Get { id: 1 << 40, get: Get::Changes(AskChanges::File { thing, path: path.into() }) });
@@ -362,11 +362,11 @@ async fn a_session_goes_on_in_another_branch_and_not_while_an_agent_works_there(
     w.say(thing, "say so far\nwait").await;
     w.until("it works", |w| w.words(thing) == ["so far"]).await;
     let Outcome::No(no) = w.act_as(ActId::new(), to("pay")).await else { panic!("under its hands") };
-    assert!(no.words.contains("An agent works"), "{no:?}");
+    assert!(no.words.contains("An agent is working"), "{no:?}");
     w.ok(Act::Stop { thing }).await;
     w.ended(thing, 1).await;
     w.ok(to("pay")).await;
-    w.until("the line under the box", |w| w.thing(thing).branch.as_deref() == Some("pay")).await;
+    w.until("the line below the message box", |w| w.thing(thing).branch.as_deref() == Some("pay")).await;
 }
 
 /// Real agents often write with a command, and then no step names the file.
@@ -777,7 +777,7 @@ async fn while_messages_wait_for_their_plan_the_branch_can_be_changed_and_they_b
     assert_eq!(git(&work, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "feat");
     w.until("the switch is answered", |w| answer(w) == Some(Outcome::Ok)).await;
     let Outcome::No(no) = w.act_as(ActId::new(), to("main")).await else { panic!("under their hands") };
-    assert!(no.words.contains("An agent works"), "{no:?}");
+    assert!(no.words.contains("An agent is working"), "{no:?}");
     one.end(keys.0, Why::Done).await;
     two.end(keys.1, Why::Done).await;
 }
@@ -931,7 +931,7 @@ async fn a_git_that_never_comes_back_holds_no_turn() {
     // With the end of a turn that was late and changed nothing, so that the look shows all that is in no commit.
     w.until("git is back", |_| keeps(&room.path().join("nova"), "\"ends\":[")).await;
     let look = look(&mut w, thing).await;
-    assert!(look.notes[0].starts_with("Nova could not note how this folder was"), "{:?}", look.notes);
+    assert!(look.notes[0].starts_with("Nova couldn't record this folder"), "{:?}", look.notes);
     assert_eq!(look.files.iter().map(|it| &*it.path).collect::<Vec<_>>(), ["pay.ts"]);
     // The next turn is noted as ever.
     w.say(thing, "edit b.ts two\\n").await;

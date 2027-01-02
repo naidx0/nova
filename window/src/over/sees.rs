@@ -38,9 +38,9 @@ pub fn changed(news: &News) -> bool {
 pub fn along(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let Front { it, off, shut, .. } = nova.see::<Front>();
     let title = match (shut, off) {
-        (true, _) => "Nova answers without it too. A press shows what your Mac has to allow",
-        (_, true) => "Nova does not see this",
-        _ => "Nova sees this when you send. Press to leave it out",
+        (true, _) => "Optional. Click to see which permission is missing.",
+        (_, true) => "Not shared with Nova",
+        _ => "Shared when you send. Click to leave it out.",
     };
     ui!(retain doc, at =>
         <div class="along-place">
@@ -51,7 +51,7 @@ pub fn along(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         if front.shut { return super::rights::shows(n); }
                         front.off ^= true;
                         n.focus_box();
-                    })}><i:monitor/><span class="fades">{if *shut { format!("Let Nova see {}", it.program) } else { it.name.clone() }}</span></button>
+                    })}><i:monitor/><span class="fades">{if *shut { format!("Share {}", it.program) } else { it.name.clone() }}</span></button>
             }
         </div>
     )
@@ -82,7 +82,7 @@ pub fn takes_along(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
             n.my::<Front>().takes = false;
             match kept {
                 Ok(to) => talk::put(n, thing, vec![to]),
-                Err(why) => n.tell(format!("Sent without a picture of {}. {why}", it.program)),
+                Err(why) => n.tell(format!("Sent without a screenshot of {}. {why}", it.program)),
             }
             windows::lends(n, &it, thing);
             talk::send_as(n, thing, None, how);

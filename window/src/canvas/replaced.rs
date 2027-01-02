@@ -206,7 +206,7 @@ impl Gone {
 fn again(it: &mut Editor, m: &mut dyn Measure, gone: &Gone) -> Result<Made, String> {
     let (now, doc) = (it.doc().snapshot(), it.doc());
     if gone.is.shapes.iter().any(|it| doc.shape(it.id).is_some()) {
-        return Err("It is there already.".into());
+        return Err("It's already there.".into());
     }
     let shapes = [&gone.is.shapes[..], &gone.frames[..]].concat();
     let alone = |shapes: Vec<Shape>| Doc::new(Snapshot { shapes, ..Snapshot::default() });
@@ -270,7 +270,7 @@ pub fn offers(nova: &Nova, page: ThingId, it: &Drew) -> Option<&'static str> {
     // Undone, or the person drew it again.
     let there = |all: &Doc| went.gone.is.shapes.iter().any(|it| all.shape(it.id).is_some());
     let there = super::live(nova, page, there) == Some(true);
-    (!there).then_some(if went.back { "Take the new one" } else { "Bring back" })
+    (!there).then_some(if went.back { "Use new version" } else { "Restore" })
 }
 
 /// Both change places, so that the same press leads back.
@@ -295,7 +295,7 @@ pub fn swaps(nova: &mut Nova, page: ThingId, id: Uuid) {
                 keeps_went(n);
                 keeps_drew(n, page);
             }
-            Err(why) => n.tell(format!("It cannot be brought back. {why}")),
+            Err(why) => n.tell(format!("Couldn't restore it. {why}")),
         });
     });
 }

@@ -7,7 +7,7 @@ use serde_json::json;
 pub(super) const CHANGED: &str = "This tool is no longer available as shown. Use find_tool again.";
 pub(super) const OFF: &str = "It was switched off. Check what happened before trying again.";
 pub(super) const AGAIN_CALL: &str = "This call was already sent. Check what happened before trying again.";
-pub(super) const CANCELLED: &str = "This call was cancelled. Check what happened before trying again.";
+pub(super) const CANCELLED: &str = "This call was canceled. Check what happened before trying again.";
 const LACKS: &str = "Nothing that is connected fits. If you named a service, the person is now offered to connect it: \
                      then find_tool has its tools, also in this turn. Go on with what you can do without it.";
 

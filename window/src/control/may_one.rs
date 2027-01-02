@@ -10,7 +10,7 @@ use crate::nova::Nova;
 use crate::press::choice;
 use crate::start::Icon;
 
-const AS_OTHERS: &str = "As the others";
+const AS_OTHERS: &str = "Default";
 
 /// One press, for this agent on all computers of the person, and one that takes it back.
 fn lets(nova: &mut Nova, agent: &str, label: &str, rights: Option<Rights>) {
@@ -30,7 +30,7 @@ pub fn one(d: &Desk, at: usize, it: &AgentInfo, under: String) -> Option<(Icon, 
     let ways = d.agent_ways(at, &it.name);
     let (true, Some(everywhere)) = (ways.len() > 1, d.rights_at(at)) else { return None };
     let now = d.agent_choice(&it.name);
-    let words = now.map_or("May: as the others".into(), |now| format!("May: {}", may(now).name));
+    let words = now.map_or("Permissions: default".into(), |now| format!("Permissions: {}", may(now).name));
     let (agent, label) = (it.name.clone(), it.label.clone());
     let gets = if everywhere == Rights::Auto && !it.can.holds_auto {
         words::asks_instead(vec![label.clone()])
@@ -44,7 +44,7 @@ pub fn one(d: &Desk, at: usize, it: &AgentInfo, under: String) -> Option<(Icon, 
         };
         let mut all = vec![line(None, AS_OTHERS, &gets)];
         all.extend(ways.iter().map(|it| line(Some(*it), may(*it).name, may(*it).about)));
-        n.menu(Under::Node(under.clone()), "What it may do", all);
+        n.menu(Under::Node(under.clone()), "Permissions", all);
     };
     Some((icon(now.unwrap_or(everywhere)), way("may", &words, does)))
 }

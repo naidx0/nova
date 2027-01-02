@@ -23,7 +23,7 @@ fn nova_says_why_a_page_did_not_come_and_it_comes_when_somebody_answers() {
     w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
     w.clear();
     w.pages.go(page, &format!("http://127.0.0.1:{port}/"));
-    let why = News::Failed("The page could not be loaded: the site does not answer.".into());
+    let why = News::Failed("Couldn't load the page: the site isn't responding.".into());
     w.until("why it did not come", || w.heard(page, |n| *n == why));
     w.clear();
     // The engine tries again after a second. Nothing comes and goes for that.

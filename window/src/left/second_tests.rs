@@ -342,7 +342,7 @@ fn one_that_went_on_elsewhere_says_where_also_while_nobody_read_it() {
     it.rev += 1;
     s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
     s.run(500.0);
-    assert_eq!(words(&s, name, ".works-in"), ["Went on at Desktop"]);
+    assert_eq!(words(&s, name, ".works-in"), ["Continued on Desktop"]);
 }
 
 /// One more, who helps this one.

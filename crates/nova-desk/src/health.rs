@@ -87,7 +87,7 @@ impl Desk {
         let it = self.hosts[at].health.get(part)?;
         match it.asked {
             Some(since) if self.now >= self.gives_up(at, since) => {
-                let words = "It did not answer within 10 seconds.".into();
+                let words = "It didn't respond within 10 seconds.".into();
                 let took_ms = PATIENCE_MS;
                 Some((
                     since,

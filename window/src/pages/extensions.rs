@@ -76,7 +76,7 @@ pub(super) fn tells(nova: &Nova) {
         let key = key.to_owned();
         post.send(move |n: &mut Nova| {
             sets(n, &key, false);
-            n.tell("An extension could not start here, so it is off.");
+            n.tell("An extension couldn't start and was turned off.");
         });
     };
     let off = seen(nova).extensions.all.iter().filter(|it| !it.off.is_empty());
@@ -156,7 +156,7 @@ fn fetches(nova: &mut Nova, offer: &'static Offer) {
     if let Some(from) = mine(nova).makers.get(offer.name).cloned() {
         return reads(nova, offer.name, move |to| match from.is_dir() {
             true => unpack(&from, to),
-            false => Err(format!("Its maker took {} back.", offer.name)),
+            false => Err(format!("{} is no longer available from its developer.", offer.name)),
         });
     }
     #[cfg(test)]
@@ -165,15 +165,15 @@ fn fetches(nova: &mut Nova, offer: &'static Offer) {
         // What is no longer at its place there was taken back.
         let gone = |why: &str| why.ends_with(" 404") || why.ends_with(" 410");
         let away = |why: String| match offer.name {
-            name if gone(&why) => format!("Its maker took {name} back."),
-            name => format!("{name} did not come: {why}."),
+            name if gone(&why) => format!("{name} is no longer available from its developer."),
+            name => format!("Couldn't download {name}: {why}."),
         };
         #[cfg(not(test))]
         let web = nova_setup::get(offer.from, None).map_err(away)?.body;
         let (mut bytes, file) = (vec![], to.with_extension("zip"));
         web.take(MOST).read_to_end(&mut bytes).map_err(|why| away(why.to_string()))?;
         if !offer.is(&bytes) {
-            return Err(format!("What came is not the {} that was tried, so it was not added.", offer.name));
+            return Err(format!("The downloaded {} didn't match the tested version, so it wasn't added.", offer.name));
         }
         let lies = fs::create_dir_all(to.with_file_name("")).and_then(|()| fs::write(&file, bytes));
         let it = lies.map_err(|why| why.to_string()).and_then(|()| unpack(&file, to));
@@ -195,7 +195,7 @@ fn adds(nova: &mut Nova, it: Extension) {
     if let Err(why) = puts(nova, it) {
         return nova.tell(why);
     }
-    nova.tell(format!("{name} is on. Open pages have it when they load again."));
+    nova.tell(format!("{name} is on. Reload open pages to use it."));
 }
 
 fn puts(nova: &mut Nova, it: Extension) -> Result<(), String> {
@@ -235,7 +235,7 @@ pub fn tells_others(nova: &mut Nova) {
             value: None,
             at: at.and_then(|(s, ns)| Ms::try_from(s * 1_000 + u64::from(ns / 1_000_000)).ok()),
             stamp: uuid::Uuid::nil(),
-            stays: offer.is_none().then(|| "It came from a file. Add it here from that file".into()),
+            stays: offer.is_none().then(|| "It was added from a file. Add it here from that file.".into()),
         }
     };
     let all = seen(nova).extensions.all.iter().map(one).collect();
@@ -271,7 +271,7 @@ fn came_over(nova: &mut Nova, it: Result<Extension, String>) {
     let Some((road, offer, on)) = mine(nova).next.pop_front() else { return };
     let there = seen(nova).extensions.all.iter().any(|it| it.name == offer.name);
     let (id, why) = match it {
-        Ok(_) if there => (None, Some("It is here already".into())),
+        Ok(_) if there => (None, Some("Already added".into())),
         Ok(it) => (it.key.parse().ok(), puts(nova, Extension { on, ..it }).err()),
         Err(why) => (None, Some(why)),
     };
@@ -364,7 +364,7 @@ fn turns(nova: &mut Nova, key: &str, says: &str, site: &str, on: bool) {
     let name = it.name.clone();
     changed(nova);
     let how = if on { "on" } else { "off" };
-    nova.tell(format!("{name} is {how} on {says} when the page loads again."));
+    nova.tell(format!("{name} is {how} on {says} after you reload the page."));
 }
 
 /// What can be done with one of them.
@@ -373,14 +373,14 @@ fn about(nova: &mut Nova, thing: ThingId, key: &str, at: Under) {
     let (one, other) = (it.key.clone(), it.key.clone());
     let off = is_off(it, here(nova, thing).as_ref());
     let all = [
-        (!off).then(|| item(Icon::Puzzle, "Open its window", move |n| opens(n, thing, &one))),
-        by_site(nova, thing, it, |site| format!("On on {site}")),
-        Some(item(Icon::X, "Switch it off", move |n| {
+        (!off).then(|| item(Icon::Puzzle, "Open extension", move |n| opens(n, thing, &one))),
+        by_site(nova, thing, it, |site| format!("On for {site}")),
+        Some(item(Icon::X, "Turn off", move |n| {
             sets(n, &other, false);
-            n.tell("It is off. Connections has it, to switch it on again.");
+            n.tell("Turned off. Turn it back on in Connections.");
         })),
     ];
-    nova.menu(at, "What to do with the extension", all.into_iter().flatten().collect());
+    nova.menu(at, "Extension options", all.into_iter().flatten().collect());
 }
 
 /// This computer can run them, and they come from these folders instead of from their makers.
@@ -442,8 +442,8 @@ pub fn more(doc: &mut Document, at: NodeId, it: &Extension) -> NodeId {
     let its = || key.clone();
     ui!(retain doc, at =>
         <div class="centre-says">
-            <div class="connected-line"><span>"In use"</span>
-                {|doc: &mut Document, at| { let key = its(); switch(doc, at, &format!("uses-{key}"), &format!("{name} in use"), on, move |n| sets(n, &key, !on)) }}
+            <div class="connected-line"><span>"Enabled"</span>
+                {|doc: &mut Document, at| { let key = its(); switch(doc, at, &format!("uses-{key}"), &format!("{name} enabled"), on, move |n| sets(n, &key, !on)) }}
             </div>
             if !may.is_empty() { <p>{may}</p> }
             if !not.is_empty() { <p class="connected-when">{not}</p> }
@@ -495,7 +495,7 @@ fn asks_file(nova: &mut Nova, it: Extension) {
             yes.leaves(n);
             // Another one lies there by now, and this yes was not for it.
             if mine(n).reads != reads {
-                return n.tell("Another extension came meanwhile. Choose the file again.");
+                return n.tell("Another extension was added in the meantime. Choose the file again.");
             }
             adds(n, it);
         }),

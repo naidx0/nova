@@ -9,7 +9,7 @@ use nova_model::{
 use serde_json::json;
 use tokio::time::{Instant as Now, timeout, timeout_at};
 
-pub(crate) const AWAY: &str = "The other computer is away. Try again when it is back.";
+pub(crate) const AWAY: &str = "The other computer is offline. Try again when it's back online.";
 pub(crate) const UNKNOWN: &str =
     "The other computer could not be reached in 45 seconds. Nothing was asked there. Try again.";
 pub(crate) const OPENS: &str = "Nova is still opening the way to the other computers. Try again in a moment.";
@@ -25,7 +25,7 @@ pub(super) struct Set {
 
 pub(super) fn scope(w: &Write, thing: ThingId) -> Result<(WorkspaceId, bool)> {
     if rooms::table(w, thing)?.is_some() {
-        return tools::refuse(NoCode::Forbidden, "This service cannot be used in a shared room.");
+        return tools::refuse(NoCode::Forbidden, "This service can't be used in a shared session.");
     }
     if door::behind(w, thing)?.is_some() {
         let words = "Another program started this session, so it does not get the person's services.";
@@ -338,7 +338,7 @@ impl Host {
             .map_err(crate::failed)?;
         let mut using = opened.as_ref().and_then(|it| it.line.used());
         if using.is_none() {
-            fs::create_dir_all(&folder).map_err(|_| failed("The service folder could not be opened."))?;
+            fs::create_dir_all(&folder).map_err(|_| failed("Couldn't open the service's folder."))?;
             let ready = self
                 .ready(&it, folder, reads || it.only_reads(), None)
                 .await
@@ -347,7 +347,7 @@ impl Host {
                 return Err(failed(search::OFF));
             }
             let renew = ready.access.as_ref().map(|_| self.renewal(it.id));
-            let new = self.one_for(&it, &ready, renew).await.map_err(|_| failed("The service did not start."))?;
+            let new = self.one_for(&it, &ready, renew).await.map_err(|_| failed("The service didn't start."))?;
             *opened = Some(Opened { server: it.id, workspace, line: new.line() });
             using = Some(new);
         }
@@ -379,7 +379,7 @@ impl Host {
                     tools::refuse(NoCode::Failed, LOST)
                 }
                 Err(Fault::SignIn) => tools::refuse(NoCode::Failed, "Sign in again on the computer with this service."),
-                Err(Fault::Says(_)) => tools::refuse(NoCode::Failed, "The service could not do that."),
+                Err(Fault::Says(_)) => tools::refuse(NoCode::Failed, "The service couldn't do that."),
             }
         };
         let may = || {

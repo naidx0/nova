@@ -139,7 +139,7 @@ fn files_for_a_computer_that_is_away_stay_at_the_box() {
     for _ in 0..2 {
         s.key(Key::Enter, Modifiers::default());
         s.run(48.0);
-        assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio is away")));
+        assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio is offline")));
         assert_eq!((files(&s), value(&s).as_str()), (vec![prices.display().to_string()], "Look at these"));
     }
 }
@@ -155,7 +155,7 @@ fn what_is_pasted_while_the_computer_is_away_stays_at_the_box_too() {
     pastes(&mut s, ClipboardData { files: vec![prices.clone()], ..Default::default() });
     s.key(Key::Enter, Modifiers::default());
     s.run(48.0);
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio is away")));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio is offline")));
     assert_eq!((files(&s), value(&s).as_str()), (vec![prices.display().to_string()], "Look at these"));
 }
 

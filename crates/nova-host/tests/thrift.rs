@@ -574,9 +574,9 @@ async fn what_twelve_errands_cost() {
     };
     let before = now(&own);
     own.new.clear();
-    p.says(&mut own, "What is everybody doing?").await;
+    p.says(&mut own, "What is everyone working on?").await;
     p.one(&mut own, "find", json!({})).await;
-    p.ends(&mut own, "Nobody works now. [Speed up the search](nova:9f3ab2) is done: 840 ms before, 31 ms now.").await;
+    p.ends(&mut own, "Nothing in progress [Speed up the search](nova:9f3ab2) is done: 840 ms before, 31 ms now.").await;
     since(&mut own, before);
     own.tells("3. What is everybody doing");
     sums.push(own.read);
@@ -1056,9 +1056,8 @@ async fn what_few_need_is_said_when_it_is_needed() {
     let one = p.make(p.shop, "Clerk").await;
     let mut t = p.talk(one, "Plan it").await;
     let list = json!(t.tools.list().await).to_string();
-    let written = p
-        .one(&mut t, "plan", json!({"title": "Sundays", "steps": [{"words": "Find it"}, {"words": "Change it"}]}))
-        .await;
+    let written =
+        p.one(&mut t, "plan", json!({"title": "Sundays", "steps": [{"words": "Find it"}, {"words": "Edit"}]})).await;
     let stands = p.one(&mut t, "plan", json!({})).await;
     for word in ["change: true", "drop: true", "after", "folder", "copy: true"] {
         assert!(written.contains(word) && stands.contains(word), "{word}: {written}\n{stands}");

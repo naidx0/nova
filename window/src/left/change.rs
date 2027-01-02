@@ -81,30 +81,30 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
     let (named, group, bundled, high) = (can_name(nova, id), at.clone(), at.clone(), at.clone());
     let slim = super::slim(nova);
     let to = nova.desk.elsewhere(id).filter(|_| own).map(|(_, name)| name.to_owned());
-    let (pin, pins) = if pinned { (Icon::Pinned, "Unpin") } else { (Icon::Pin, "Pin on top") };
-    let (tick, settles) = if settled { (Icon::Undo, "Bring back") } else { (Icon::Settle, words::SETTLE) };
+    let (pin, pins) = if pinned { (Icon::Pinned, "Unpin") } else { (Icon::Pin, "Pin") };
+    let (tick, settles) = if settled { (Icon::Undo, "Reopen") } else { (Icon::Settle, words::SETTLE) };
     // What it is, where it stands, and what ends it: three kinds of things, each by itself.
     let its = [
         named.then(|| item(Icon::Pencil, "Rename", move |n| name(n, Named::Session(id))).keys("F2")),
         (named && talks && it.name != nova_model::NEW && nova.desk.finds_a_name(id)).then(|| {
-            item(Icon::RefreshCw, "Find a better name", move |n| {
+            item(Icon::RefreshCw, "Suggest a new name", move |n| {
                 n.act(|d| d.name_anew(id));
-                n.tell("It gets another name in a moment.");
+                n.tell("Finding a new name.");
             })
         }),
         (named && !settled && !tool).then(|| item(pin, pins, move |n| n.act(|d| d.pin(id, !pinned)))),
         // What one sees over a page is what one means by its link.
         Some(match pages::web_address(nova, id) {
             // The page may have led on since the menu opened.
-            Some(_) => item(Icon::Copy, "Copy the address", move |n| {
+            Some(_) => item(Icon::Copy, "Copy address", move |n| {
                 if let Some(address) = pages::web_address(n, id) {
                     n.copy(address);
-                    n.tell("The address is copied.");
+                    n.tell("Address copied.");
                 }
             }),
-            None => item(Icon::Copy, "Copy a link", move |n| {
+            None => item(Icon::Copy, "Copy link", move |n| {
                 n.copy(format!("nova://{}", short(id.0)));
-                n.tell("The link is copied.");
+                n.tell("Link copied.");
             }),
         }),
         pages::web_address(nova, id)
@@ -124,15 +124,15 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
                 n.act_then_type(|d| d.put_down(Hold::Thing(id), Onto::Pane(pane, Side::Right)))
             })
         }),
-        (own && !tool).then(|| item(Icon::Layout, "Put in a group", move |n| into(n, id, group.clone()))),
+        (own && !tool).then(|| item(Icon::Layout, "Add to group", move |n| into(n, id, group.clone()))),
         bundles::tab_of(nova, id)
             .filter(|_| own)
-            .map(|_| item(Icon::Layout, "Put in a group", move |n| bundles::into(n, id, bundled.clone()))),
+            .map(|_| item(Icon::Layout, "Add to group", move |n| bundles::into(n, id, bundled.clone()))),
         leaving::line(nova, id, line_of(nova, id)),
         to.map(|name| {
-            item(Icon::Folder, format!("Move to the project {name}"), move |n| {
+            item(Icon::Folder, format!("Move to {name}"), move |n| {
                 n.act(|d| d.move_to_its_work(id));
-                n.tell(format!("It is in the project {name} now."));
+                n.tell(format!("Moved to {name}."));
             })
         }),
         // A tile has no lines, and a page is no session.
@@ -142,10 +142,9 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
         stops.then(|| item(Icon::Stop, words::STOP, move |n| n.act(|d| d.stop(id)))),
         own.then(|| item(tick, settles, move |n| n.act(|d| d.settle(id, !settled)))),
         (own && nova.desk.pending_changes(id))
-            .then(|| item(Icon::Undo, "Forget what was not sent", move |n| n.act(|d| d.cancel_changes(id)))),
+            .then(|| item(Icon::Undo, "Discard unsent changes", move |n| n.act(|d| d.cancel_changes(id)))),
         // A page is closed, and the small arrow at the tabs still has it.
-        closes
-            .map(|tab| item(Icon::X, "Close the tab", move |n| top::close(n, tab)).keys(&crate::keys::here("Ctrl+W"))),
+        closes.map(|tab| item(Icon::X, "Close tab", move |n| top::close(n, tab)).keys(&crate::keys::here("Ctrl+W"))),
         (own && closes.is_none()).then(|| {
             item(Icon::Trash, "Delete", move |n| {
                 n.sheet(Under::Node(line_of(n, id)), "Delete", move |_, at, _| Box::new(Deletes { at, id }));
@@ -153,7 +152,7 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
         }),
     ];
     let all = in_groups([its.into(), place.into(), ends.into()]);
-    nova.menu(at, "What to do with it", all);
+    nova.menu(at, "More options", all);
 }
 
 /// As it is called in Settings, too. It holds for all of them.
@@ -172,11 +171,11 @@ pub fn group(nova: &mut Nova, name: &str, at: Under) {
     let (project, own) = (it.project, it.own.then(|| name.to_owned()));
     let into = own.clone();
     let begins = item(Icon::MessageSquare, "New session here", move |n| super::begin(n, project, own.clone()));
-    let folder = into.map(|it| item(Icon::Folder, "Open a folder here", move |n| add_folder(n, Some(it.clone()))));
+    let folder = into.map(|it| item(Icon::Folder, "Add a folder here", move |n| add_folder(n, Some(it.clone()))));
     let (named, name) = (Named::Group(name.into()), name.to_owned());
     let renames = item(Icon::Pencil, "Rename", move |n| self::name(n, named.clone()));
-    let goes = item(Icon::X, "Remove the group, keep its sessions", move |n| n.act(|d| d.drop_group(&name)));
-    nova.menu(at, "What to do with the group", [begins].into_iter().chain(folder).chain([renames, goes]).collect());
+    let goes = item(Icon::X, "Remove group, keep sessions", move |n| n.act(|d| d.drop_group(&name)));
+    nova.menu(at, "Group options", [begins].into_iter().chain(folder).chain([renames, goes]).collect());
 }
 
 /// Into which group this goes.
@@ -187,7 +186,7 @@ fn into(nova: &mut Nova, id: ThingId, at: Under) {
     let mut all = vec![one(words::DEFAULT, None)];
     all.extend(nova.desk.own_groups().into_iter().map(|name| one(&name.clone(), Some(name))));
     all.push(item(Icon::Layout, words::NEW_GROUP, move |n| begin(n, Some(id))));
-    nova.menu(at, "Into which group", all);
+    nova.menu(at, "Choose a group", all);
 }
 
 /// A new group, with its name open to be written. `with`: what is its first.
@@ -206,14 +205,14 @@ pub fn list(nova: &mut Nova, at: Under) {
     let mut all = vec![
         item(Icon::MessageSquare, "New session", |n| leads(n, |d| _ = d.new_tab(Strip::Agent))),
         item(Icon::Layout, words::NEW_GROUP, |n| begin(n, None)),
-        item(Icon::Folder, "Open a folder", |n| add_folder(n, n.desk.group_here())),
+        item(Icon::Folder, "Open folder", |n| add_folder(n, n.desk.group_here())),
         item(Icon::ArrowDown, super::bring::NAME, super::bring::open),
     ];
     // Who presses in the empty room of the list mostly wants to put something there.
     if room {
         all.swap(0, 1);
     }
-    nova.menu(at, "The list", all);
+    nova.menu(at, "List options", all);
 }
 
 /// The person chooses a folder, and a new session begins in it, in this group of theirs.
@@ -318,9 +317,9 @@ pub fn project(nova: &mut Nova, id: WorkspaceId, at: String) {
             n.sheet(Under::Node(at.clone()), RENAME, move |_, at, _| Box::new(Renames { at, id }));
             name(n, Named::Project(id));
         }),
-        item(Icon::X, "Remove from the list, keep its sessions", move |n| n.act(|d| d.close_project(id, true))),
+        item(Icon::X, "Remove from list, keep sessions", move |n| n.act(|d| d.close_project(id, true))),
     ];
-    nova.menu(under, "What to do with the project", all);
+    nova.menu(under, "Project options", all);
 }
 
 struct Renames {
@@ -350,10 +349,10 @@ impl Area for Deletes {
         };
         ui!(retain doc, self.at =>
             <div class="deletes">
-                <p>{format!("{} and all that was said in it goes for good. Files stay as they are.", it.name)}</p>
+                <p>{format!("This permanently deletes {} and all its messages. Your files are kept.", it.name)}</p>
                 <div class="answers two">
                     <button id="delete-yes" class="act pill main" on:click={press(move |n| { n.act(|d| d.delete(id)); n.shut(); })}>"Delete"</button>
-                    <button id="delete-no" class="act pill" on:click={press(Nova::shut)}>"Keep it"</button>
+                    <button id="delete-no" class="act pill" on:click={press(Nova::shut)}>"Cancel"</button>
                 </div>
             </div>
         );

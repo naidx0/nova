@@ -32,10 +32,9 @@ pub fn ready(nova: &Nova, in_file: bool) -> Said<Option<String>> {
     let shut = lies.iter().filter_map(|it| if let Lies::Shut { ours } = it { Some(*ours) } else { None });
     if !in_file && let Some(ours) = shut.max() {
         let me = name(nova);
-        let more = if ours { "\nThen Nova has new keys, and your computers have to be connected again." } else { "" };
+        let more = if ours { "\nThen Nova has new keys, and your computers must be connected again." } else { "" };
         return Err(format!(
-            "The key store of this computer is shut, so Nova was not started. You choose:\n\n  Open it, mostly by signing in at \
-             the screen, and write:  {me} start\n  Or keep the keys in a file that only this user can read:  {me} start \
+            "This computer's credential store is locked, so Nova didn't start. You can:\n\n  Unlock it, usually by signing in on the screen, then run:  {me} start\n  Or store the keys in a file that only this user can read:  {me} start \
              {IN_FILE}{more}"
         ));
     }
@@ -51,20 +50,17 @@ pub fn ready(nova: &Nova, in_file: bool) -> Said<Option<String>> {
     Ok(if went.is_empty() {
         None
     } else if !in_file {
-        Some(format!(
-            "There is no key store for this user here, so the keys lie in a file that only this user can read: {at}"
-        ))
+        Some(format!("This user has no credential store, so the keys are in a file that only this user can read: {at}"))
     } else if went.contains(&Went::Behind) {
         Some(format!(
-            "The keys lie in a file that only this user can read: {at}\nThose from before stay in the key store, which is \
-             shut. Computers that were connected have to be connected again."
+            "The keys are in a file that only this user can read: {at}\nThe old keys stay in the credential store, which is locked. Connected computers must be connected again."
         ))
     } else if went.contains(&Went::Along) {
         Some(format!(
-            "The keys went from the key store into a file that only this user can read: {at}\nYour computers stay connected."
+            "The keys were moved from the credential store to a file that only this user can read: {at}\nYour computers stay connected."
         ))
     } else {
-        Some(format!("The keys lie in a file that only this user can read: {at}"))
+        Some(format!("The keys are in a file that only this user can read: {at}"))
     })
 }
 
@@ -79,11 +75,11 @@ pub fn said(nova: &Nova) -> String {
     match lies(nova) {
         Err(why) => why,
         Ok(all) if all.iter().any(|it| matches!(it, Lies::Shut { .. })) => {
-            "in the key store of this computer, which is shut".into()
+            "in this computer's credential store, which is locked".into()
         }
-        Ok(all) if all.contains(&Lies::Store) => "in the key store of this computer".into(),
+        Ok(all) if all.contains(&Lies::Store) => "in this computer's credential store".into(),
         Ok(all) if all.iter().any(|it| matches!(it, Lies::File { new: true, .. })) => {
-            "none yet. There is no key store for this user here, so they will lie in a file".into()
+            "none yet. This user has no credential store, so they will be in a file".into()
         }
         Ok(all) => format!("in a file that only this user can read: {}", files(&all)),
     }

@@ -45,8 +45,8 @@ impl Pill {
     pub fn new(paper: &Paper, asks: Option<&str>) -> Result<Self> {
         let words = asks.map_or_else(|| "Nova is using this".into(), |what| format!("Needs your mouse {what}"));
         let does = match asks {
-            None => &[(Does::TakeBack, "Take back")][..],
-            Some(_) => &[(Does::Mouse(false), "Not now"), (Does::Mouse(true), "Let it press")][..],
+            None => &[(Does::TakeBack, "Take over")][..],
+            Some(_) => &[(Does::Mouse(false), "Not now"), (Does::Mouse(true), "Allow mouse")][..],
         };
         let names = does.iter().map(|(does, name)| Ok((*does, paper.words(name, LETTERS, 500, PILL_WIDE, false)?)));
         let names: Vec<_> = names.collect::<Result<_>>()?;
@@ -191,10 +191,10 @@ mod tests {
                 save(&name(what), size, &paper.draws(size, scale, |pen| ring(pen, gone)).expect("a sheet").colors());
             }
             for (what, how, name_of) in [
-                ("tag-press", "Presses", "Save"),
-                ("tag-type", "Types", "Grace Hopper"),
-                ("tag-read", "Reads", ""),
-                ("tag-long", "Presses", "Quartalsabrechnung_2026-Q4_final_v12 mit Anmerkungen"),
+                ("tag-press", "Clicking", "Save"),
+                ("tag-type", "Typing", "Grace Hopper"),
+                ("tag-read", "Reading", ""),
+                ("tag-long", "Clicking", "Quartalsabrechnung_2026-Q4_final_v12 mit Anmerkungen"),
             ] {
                 let tag = Tag::new(&paper, how, name_of).expect("words");
                 let size = (dots(tag.wide, scale), dots(TAG, scale));

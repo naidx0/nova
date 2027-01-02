@@ -16,11 +16,11 @@ pub fn perform(w: &mut Write, act: &DoDraft) -> Result<()> {
         return Err(Error::No(no(NoCode::Invalid, OLD)));
     }
     if act.text.len() > LONG || act.on.len() > 200 {
-        return Err(Error::No(no(NoCode::Invalid, "This is too long to keep for the other devices.")));
+        return Err(Error::No(no(NoCode::Invalid, "This is too long to sync to your other devices.")));
     }
     let all = w.drafts(act.thing)?;
     if !all.iter().any(|it| it.id == act.draft) && w.taken(act.draft)? {
-        return Err(Error::No(no(NoCode::Clash, "This is already there.")));
+        return Err(Error::No(no(NoCode::Clash, "This already exists.")));
     }
     let mut lost = None;
     let said = || {

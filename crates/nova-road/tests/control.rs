@@ -152,7 +152,7 @@ async fn the_window_distinguishes_a_refused_connection_from_no_answer() {
     let (_up, mut news) = nova_link::connect(window.road(id), "window");
     assert!(matches!(timeout(Duration::from_secs(2), news.recv()).await.unwrap(), Some(Down::Welcome { .. })));
     host.remove(right.id()).await.unwrap();
-    let refused = Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() };
+    let refused = Down::Bye { words: "The other computer refused the connection. Ask for a new code.".into() };
     timeout(Duration::from_secs(2), async {
         while let Some(message) = news.recv().await {
             if message != (Down::Bye { words: nova_link::AWAY.into() }) {
@@ -253,7 +253,7 @@ async fn a_line_that_is_cut_because_this_computer_was_taken_away_says_why() {
     let (mut ear, _line, _send) = nova_link::open(window.road(id).dial().await.unwrap());
     right.remove(id).await.unwrap();
     let heard = timeout(HANGS, ear.next::<Down>()).await.unwrap().unwrap();
-    assert_eq!(heard, Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() });
+    assert_eq!(heard, Down::Bye { words: "The other computer refused the connection. Ask for a new code.".into() });
     drop(run_a);
     drop(run_b);
     tokio::join!(left.close(), right.close());
@@ -272,7 +272,7 @@ async fn a_line_that_the_other_computer_cuts_before_its_first_word_says_why() {
     let (mut ear, _line, _send) = nova_link::open(window.road(id).dial().await.unwrap());
     host.remove(right.id()).await.unwrap();
     let heard = timeout(HANGS, ear.next::<Down>()).await.unwrap().unwrap();
-    assert_eq!(heard, Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() });
+    assert_eq!(heard, Down::Bye { words: "The other computer refused the connection. Ask for a new code.".into() });
     drop(run_a);
     drop(run_b);
     tokio::join!(left.close(), right.close());
@@ -596,7 +596,7 @@ async fn whoever_joins_hears_whether_it_was_the_digits_or_the_link() {
     window.pair(one.link(), one.digits()).await.unwrap();
     let all = host.invite().await.unwrap();
     let error = window.pair(all.link(), all.digits()).await.unwrap_err();
-    assert_eq!((Unpaired::of(&error), &*error.to_string()), (None, "Nova could not pair these devices."));
+    assert_eq!((Unpaired::of(&error), &*error.to_string()), (None, "Couldn't connect these devices."));
     drop(run_a);
     drop(run_b);
     tokio::join!(left.close(), right.close());

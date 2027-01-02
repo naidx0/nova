@@ -72,7 +72,7 @@ fn what_needs_the_person_stands_at_the_top_and_its_line_at_the_left_stays_where_
 #[test]
 fn what_works_is_one_row_of_signs_that_open() {
     let mut s = arrives(0);
-    assert_eq!(s.says(".shop-side h2"), "All of this works");
+    assert_eq!(s.says(".shop-side h2"), "Everything is working");
     assert!(s.all(".shop-needs").is_empty());
     let names: Vec<_> = s
         .all(".shop-works button")
@@ -94,12 +94,12 @@ fn a_site_that_one_is_often_at_is_a_reason_and_one_visit_is_none() {
     was_at(&mut s, "https://www.notion.so/a", &[30, 31, 32]);
     comes_back(&mut s);
     assert_eq!(s.each(".shop-next .shop-need b"), ["Linear"]);
-    assert_eq!(s.says(".shop-next .shop-need span > span"), "Agents could read your tickets");
+    assert_eq!(s.says(".shop-next .shop-need span > span"), "Agents could read your issues");
     // Not now is for good, also in a window that begins anew.
     s.press("#next-not-linear");
     s.run(300.0);
     // Nothing moves up under the pointer, so that a second press is not one for what comes after it.
-    assert!(s.says(".shop-next").contains("Not offered again"));
+    assert!(s.says(".shop-next").contains("Won't be suggested again"));
     s.over_nothing();
     s.run(300.0);
     assert!(s.all(".shop-next").is_empty());
@@ -284,7 +284,7 @@ fn without_any_agent_the_page_begins_with_those_that_one_can_get() {
     for wide in [1440.0, 480.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(500.0);
-        assert_eq!(s.each(".shop-side h2"), ["No agent is on this computer yet"], "{wide}");
+        assert_eq!(s.each(".shop-side h2"), ["No agents installed yet"], "{wide}");
         assert_eq!(s.each(".shop-side .shop-way b"), ["Claude Code", "Codex", "Grok Build", "OMP"], "{wide}");
         assert_eq!(s.each(".shop-side .shop-way .act"), ["Install"; 4], "{wide}");
         for it in s.all(".shop-side .shop-way .act") {

@@ -164,7 +164,7 @@ fn free(name: String, had: &mut HashSet<String>, folder: &Path) -> String {
 impl Mailbox {
     /// This piece of the letter that has this name, wherever it lies.
     fn piece_of(&mut self, id: &str, what: &str) -> Came<Vec<u8>> {
-        let gone = || Fault::No("This letter is not in its mailbox any more.".into());
+        let gone = || Fault::No("This email is no longer in its mailbox.".into());
         let found = self.with(|imap| {
             // One without a name of its own is known by its place in the inbox.
             if let Some((then, n)) = id.split_once('-').and_then(|(era, n)| Some((era, n.parse::<u32>().ok()?))) {
@@ -190,7 +190,7 @@ impl Mailbox {
     /// Whom it names, about what it is, and which letters come before an answer to it.
     pub(super) fn heads(&mut self, id: &str) -> Came<Value> {
         let head = self.piece_of(id, "BODY.PEEK[HEADER]")?;
-        let Some(it) = read(&head) else { return no("This letter cannot be read.") };
+        let Some(it) = read(&head) else { return no("Couldn't read this email.") };
         let Heads { from, sender, to, cc, .. } = who_is_in(&it);
         let all = |all: Option<mail_parser::TextList<'_>>| -> Vec<String> {
             all.into_iter().flat_map(|all| all.iter().map(flat).collect::<Vec<_>>()).collect()
@@ -210,10 +210,10 @@ impl Mailbox {
     pub(super) fn files(&mut self, id: &str, folder: &Path) -> Came<Value> {
         let letter = self.piece_of(id, &format!("BODY.PEEK[]<0.{LARGE}>"))?;
         if letter.len() >= LARGE {
-            return no("Its files are too large to go on.");
+            return no("Its attachments are too large to forward.");
         }
-        let Some(letter) = read(&letter) else { return no("This letter cannot be read.") };
-        let kept = |why: std::io::Error| Fault::No(format!("Its files cannot be kept: {why}"));
+        let Some(letter) = read(&letter) else { return no("Couldn't read this email.") };
+        let kept = |why: std::io::Error| Fault::No(format!("Couldn't save its attachments: {why}"));
         let lies = fs::read_dir(folder).into_iter().flatten().flatten();
         let mut had: HashSet<_> = lies.map(|it| it.file_name().to_string_lossy().to_lowercase()).collect();
         let (mut all, mut nameless) = (vec![], 0);
@@ -236,18 +236,18 @@ impl Mailbox {
 
     /// `Lost` only when it may have left.
     pub(super) fn sends(&mut self, given: &Value) -> Came<Value> {
-        let Ok(it) = Goes::deserialize(given) else { return no("This is no letter.") };
+        let Ok(it) = Goes::deserialize(given) else { return no("This isn't an email.") };
         let [to, cc, bcc] = [&it.to, &it.cc, &it.bcc].map(|all| all.iter().map(|it| parted(it)).collect::<Vec<_>>());
         let everyone: Vec<_> = [&to, &cc, &bcc].into_iter().flatten().map(|it| it.1.clone()).collect();
         if everyone.is_empty() {
-            return no("Say to whom it goes.");
+            return no("Add a recipient.");
         }
         if let Some(wrong) = everyone.iter().find(|it| !is_address(it)) {
-            return no(format!("{} is no address.", flat(wrong)));
+            return no(format!("{} isn't an email address.", flat(wrong)));
         }
         let mut files = vec![];
         for File { name, path } in &it.files {
-            let bytes = fs::read(path).map_err(|_| Fault::No(format!("{} cannot be read any more.", flat(name))))?;
+            let bytes = fs::read(path).map_err(|_| Fault::No(format!("{} can no longer be read.", flat(name))))?;
             files.push((flat(name), bytes));
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -276,7 +276,7 @@ impl Mailbox {
         smtp.say(&format!("MAIL FROM:<{}>", self.address)).map_err(before)?;
         for one in to {
             smtp.say(&format!("RCPT TO:<{one}>"))
-                .map_err(|fault| Fault::No(format!("It cannot go to {one}. {}", fault.words())))?;
+                .map_err(|fault| Fault::No(format!("Can't send to {one}. {}", fault.words())))?;
         }
         smtp.say("DATA").map_err(before)?;
         // A large one is looked through there before anybody says that it was taken.

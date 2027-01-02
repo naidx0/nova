@@ -453,7 +453,7 @@ fn whatever_a_press_opens_opens_at_what_was_pressed() {
         s.say("say Hello");
         s.until("an answer", |s| s.says(".answer").contains("Hello"));
         let id = s.window.nova.here().unwrap();
-        for says in ["Open a folder", crate::left::bring::NAME] {
+        for says in ["Open folder", crate::left::bring::NAME] {
             list(&mut s);
             let was = presses(&mut s, "#list-more");
             s.run(300.0);

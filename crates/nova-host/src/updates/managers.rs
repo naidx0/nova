@@ -138,7 +138,7 @@ impl Put {
                 let said = program("brew")?
                     .prints(&args, &std::env::temp_dir(), &quiet, MAKES)
                     .await
-                    .ok_or("It did not answer.")?;
+                    .ok_or("It didn't respond.")?;
                 let said: Value = serde_json::from_str(&said).map_err(|e| e.to_string())?;
                 // The list is empty when nothing is newer.
                 said["casks"][0]["current_version"].clone()
@@ -196,7 +196,7 @@ impl Put {
                 let env = makers::env(&self.name, &self.folder);
                 let env: Vec<_> = env.iter().map(|(name, is)| (*name, &**is)).collect();
                 let Some(it) = process::find(&self.file) else {
-                    return Took::Failed("It is not there any more.".into());
+                    return Took::Failed("It no longer exists.".into());
                 };
                 let done = it.quietly().tells(&[self.verb()], &std::env::temp_dir(), &env, MAKES).await;
                 return done.map_or_else(why, |_| Took::New);
@@ -265,7 +265,7 @@ impl Put {
 }
 
 fn program(name: &str) -> Result<Program, String> {
-    process::find(Path::new(name)).ok_or_else(|| format!("There is no {name}."))
+    process::find(Path::new(name)).ok_or_else(|| format!("Can't find {name}."))
 }
 
 async fn does(by: &str, args: &[&str]) -> Result<(), String> {

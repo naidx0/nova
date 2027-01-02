@@ -23,7 +23,7 @@ use crate::start::Icon;
 pub const SHEET: Sheet = sheet!("terminal.css");
 
 /// Its line was away for too long.
-const LOST: &str = "What you typed did not go there";
+const LOST: &str = "Your input wasn't sent";
 
 pub fn find_id(thing: ThingId) -> String {
     format!("find-{thing}")

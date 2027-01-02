@@ -23,9 +23,9 @@ const LARGE: u64 = 64 << 20;
 /// From the first day of their clock to the first of ours, in milliseconds.
 const THEIRS: i64 = 11_644_473_600_000;
 
-const STRANGE: &str = "That is no file of bookmarks, of visited pages or of passwords from a browser.";
+const STRANGE: &str = "This isn't a file with bookmarks, history or passwords from a browser.";
 const MIXED: &str = "This file names a column twice or mixes two programs, so Nova took nothing from it.";
-const TOO_MUCH: &str = "This file holds more than a browser saves, so Nova did not open it.";
+const TOO_MUCH: &str = "This file contains more than browser data, so Nova didn't open it.";
 
 /// A page of another browser. `times` is 0 for one that was only marked.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -166,7 +166,7 @@ impl Other {
         }
         let all = once(all);
         if all.is_empty() && missed {
-            Err(format!("Nova could not read any bookmarks of {}.", self.name))
+            Err(format!("Couldn't read any bookmarks from {}.", self.name))
         } else {
             Ok((all, missed))
         }

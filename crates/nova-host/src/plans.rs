@@ -93,16 +93,17 @@ fn of(w: &Write, thing: ThingId) -> Result<Plan> {
     match w.row(PlanId::of(thing).0)? {
         None => Ok(Plan::new(thing, w.now)),
         Some(Row::Plan(it)) => Ok(it),
-        Some(_) => {
-            refuse(NoCode::Failed, "This plan was made with a newer Nova. Update Nova on this computer to use it.")
-        }
+        Some(_) => refuse(
+            NoCode::Failed,
+            "This plan was made with a newer version of Nova. Update Nova on this computer to use it.",
+        ),
     }
 }
 
 /// What the person does with one.
 pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool) -> Result<Then> {
     let Some(home) = w.thing(act.thing())?.filter(|thing| thing.is_thread()) else {
-        return refuse(NoCode::Missing, "This is not there any more.");
+        return refuse(NoCode::Missing, "This no longer exists.");
     };
     let mut before = of(w, home.id)?;
     if let DoPlan::PutOff { version, away, .. } = act {
@@ -125,29 +126,29 @@ pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool
     match act {
         DoPlan::Take { list, .. } => {
             if !it.blank() && !it.over() {
-                return refuse(NoCode::Late, "There is a plan here already.");
+                return refuse(NoCode::Late, "There's already a plan here.");
             }
             let Some(Body::Plan(all)) = w.item(*list)?.map(|item| item.body) else {
-                return refuse(NoCode::Missing, "This list is not there any more.");
+                return refuse(NoCode::Missing, "This list no longer exists.");
             };
             it = Plan { starts: before.starts, ..Plan::of_list(home.id, *list, &all, &home.name, w.now) };
         }
         DoPlan::Tell { step, .. } => {
             let Some(at) = it.steps.iter().position(|it| it.id == *step) else {
-                return refuse(NoCode::Missing, "This step is not there any more.");
+                return refuse(NoCode::Missing, "This step no longer exists.");
             };
             let step = &before.steps[at];
             let Some(thing) = step.thing.filter(|_| step.old.is_some()) else {
-                return refuse(NoCode::Late, "It works by these words already.");
+                return refuse(NoCode::Late, "The agent already has this version.");
             };
             // Count the other workers only. A correction keeps this step's place.
             it.steps[at].state = State::Todo;
             if step.state == State::Todo || step.then.is_some() || step.proposed() || it.holds(at).is_some() {
-                return refuse(NoCode::Late, "This step cannot go on just now.");
+                return refuse(NoCode::Late, "This step can't resume right now.");
             }
             let owner = Does { plan: it.id, step: step.id };
             let Some(mut behind) = w.kept::<Behind>(BEHIND, step.id.0)? else {
-                return refuse(NoCode::Late, "This step has no work to go on with.");
+                return refuse(NoCode::Late, "There's nothing to resume in this step.");
             };
             let current = w.item(behind.item)?.filter(|i| i.thing == thing && matches!(i.body, Body::Said(_)));
             if w.kept::<Does>(DOES, thing.0)? != Some(owner)
@@ -166,7 +167,7 @@ pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool
                 !free(w, thing)?
             };
             if busy {
-                return refuse(NoCode::Late, "This session is busy with something else.");
+                return refuse(NoCode::Late, "This session is working on something else.");
             }
             let text = format!("I changed the words of what you do here. Now they are:\n\n{}", step.words);
             let new = ItemId::new();
@@ -187,7 +188,7 @@ pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool
             step.came.clear();
         }
         DoPlan::Step { set: Set::By(By::Helper(Some(pick))), .. } if !agent_is_here(&pick.agent) => {
-            return refuse(NoCode::Invalid, "This agent is not on this computer.");
+            return refuse(NoCode::Invalid, "This agent isn't installed on this computer.");
         }
         act => it.does(act).or_else(|why| refuse(NoCode::Late, why))?,
     }
@@ -298,7 +299,7 @@ pub fn resend(w: &mut Write, thing: ThingId, item: ItemId) -> Result<()> {
         return refuse(NoCode::Late, "This session has moved on.");
     }
     let Some(at) = it.steps.iter().position(|other| other.id == step.id) else {
-        return refuse(NoCode::Late, "This step is not there any more.");
+        return refuse(NoCode::Late, "This step no longer exists.");
     };
     if !matches!(step.state, State::Stopped(_))
         || step.then.is_some()
@@ -307,7 +308,7 @@ pub fn resend(w: &mut Write, thing: ThingId, item: ItemId) -> Result<()> {
         || it.holds(at).is_some()
         || !free(w, thing)?
     {
-        return refuse(NoCode::Late, "This step cannot go on just now.");
+        return refuse(NoCode::Late, "This step can't resume right now.");
     }
     w.keep(CORRECTION, item.0, Some(&Correction { owner, steer: None }))?;
     it.steps[at].state = State::Works;
@@ -592,7 +593,7 @@ fn follow(
     let (Some(thing), Some(mut behind)) = (step.thing, w.kept::<Behind>(BEHIND, step.id.0)?) else {
         step.then = None;
         if step.at_work() {
-            step.state = State::Stopped("Nobody knows what became of it.".into());
+            step.state = State::Stopped("Lost track of this step.".into());
         }
         return Ok(());
     };
@@ -630,7 +631,7 @@ fn follow(
             // A late confirmation is history once the step has given up its place.
             Some(Sent::Taken) if !step.at_work() => return Ok(()),
             Some(Sent::Unsure | Sent::NotSent) if step.then.is_none() => {
-                step.state = State::Stopped("The agent did not confirm it received the correction.".into());
+                step.state = State::Stopped("The agent didn't confirm it got your change.".into());
                 return Ok(());
             }
             _ => {
@@ -688,21 +689,21 @@ fn follow(
                     State::Works
                 }
                 (Why::Stopped, _) => stopped(BY_YOU),
-                (Why::CutOff, _) => stopped("It was cut off again and again in the middle."),
+                (Why::CutOff, _) => stopped("It was interrupted several times."),
                 (Why::Failed(why), _) => State::Stopped(words::line(&why)),
                 (Why::Limit { .. }, _) => stopped(nova_model::plans::AT_LIMIT),
             };
         }
         // Nothing is new since it stopped.
         Now::Ended(..) => {}
-        Now::TakenBack if !had_stopped => step.state = stopped("You took it back."),
+        Now::TakenBack if !had_stopped => step.state = stopped("You canceled it."),
         Now::NotSent if asked && !had_stopped => step.state = stopped(BY_YOU),
         // Nothing more comes from there, and its row stays to be read.
         Now::NotSent | Now::Gone if far && !had_stopped => {
             let why = tools::afar::is_over(w, thing)?;
-            step.state = State::Stopped(why.unwrap_or_else(|| "It did not get through to its agent.".into()));
+            step.state = State::Stopped(why.unwrap_or_else(|| "It couldn't be sent to the agent.".into()));
         }
-        Now::NotSent if !had_stopped => step.state = stopped("It did not get through to its agent."),
+        Now::NotSent if !had_stopped => step.state = stopped("It couldn't be sent to the agent."),
         Now::TakenBack | Now::NotSent => {}
         Now::Gone if far => {}
         Now::Gone => (step.state, step.thing) = (stopped("Its session was deleted."), None),
@@ -736,7 +737,7 @@ fn brings(w: &mut Write, thing: ThingId) -> Result<Option<State>> {
     let Some(copy) = &it.copy else { return Ok(None) };
     Ok(match &copy.is {
         Copying::ToCome | Copying::Taken | Copying::Returns => None,
-        Copying::Thrown => Some(State::Stopped("What it changed was thrown away.".into())),
+        Copying::Thrown => Some(State::Stopped("Its changes were discarded.".into())),
         Copying::There if copy.stuck.is_some() => Some(State::Waits),
         // What cannot go along waits there for the person, and for nobody else.
         Copying::There if copy.counted == it.touched && copy.changed == 0 => None,
@@ -836,8 +837,8 @@ fn begin(
     let Kind::Thread { pick: usual } = &home.kind else { return Ok(()) };
     let own = if let By::Helper(own) = &step.by { own.clone() } else { None };
     let why = match own.or_else(|| usual.clone()) {
-        None => Some("Nobody was chosen to do it."),
-        Some(pick) if !host.has(&pick.agent) => Some("Its agent is not on this computer."),
+        None => Some("No model was chosen."),
+        Some(pick) if !host.has(&pick.agent) => Some("Its agent isn't installed on this computer."),
         Some(_) if step.by != By::Here && w.workspace(workspace)?.is_none() => {
             Some("Its helper has no project to work in.")
         }
@@ -908,7 +909,7 @@ pub fn begins_there(
     let Kind::Thread { pick: usual } = &home.kind else { return Ok(orders) };
     let own = if let By::Helper(own) = &step.by { own.clone() } else { None };
     match (own.or_else(|| usual.clone()), ready) {
-        (None, _) => step.state = State::Stopped("Nobody was chosen to do it.".into()),
+        (None, _) => step.state = State::Stopped("No model was chosen.".into()),
         (_, Err(why)) => step.state = State::Stopped(words::line(&why.words)),
         // One that was written before this was refused.
         (_, Ok(_)) if step.apart() => step.state = State::Stopped(NO_COPY.into()),
@@ -1032,7 +1033,7 @@ fn shows(w: &mut Write, thing: ThingId, before: &Plan, it: &Plan) -> Result<()> 
     if let Some(waits) = tools::waiting(w, thing)? {
         (row.mark, row.line) = waits;
     } else if rests && it.over() {
-        (row.mark, row.line, row.touched) = (Mark::Fresh, "The plan is done".into(), w.now);
+        (row.mark, row.line, row.touched) = (Mark::Fresh, "Plan done".into(), w.now);
     } else if let Some((why, step)) = stopped.filter(|_| rests) {
         let line = format!("{}: {why}", words::name(&step.words, &[]));
         row.fails(words::line(&line));

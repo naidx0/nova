@@ -453,7 +453,7 @@ async fn a_task_that_the_limit_cuts_off_goes_on_by_itself_with_the_one_that_was_
             p.words("w", "Now the window.").await;
             p.end(key, Why::Done).await;
             w.until("rest", |w| !w.busy(thing)).await;
-            assert_eq!((w.thing(thing).limit, w.notes(thing)), (None, vec!["The plan of a is used up. b goes on."]));
+            assert_eq!((w.thing(thing).limit, w.notes(thing)), (None, vec!["a reached its plan limit. b continues."]));
             assert_eq!((chosen(w, thing), open(w)), (b, 0));
         } else {
             p.end(key, Why::Limit { until: Some(until) }).await;
@@ -462,7 +462,7 @@ async fn a_task_that_the_limit_cuts_off_goes_on_by_itself_with_the_one_that_was_
             })
             .await;
             w.wait(400).await;
-            assert_eq!((chosen(w, thing), w.notes(thing)), (of("a", "opus"), vec!["The limit of b is reached, too."]));
+            assert_eq!((chosen(w, thing), w.notes(thing)), (of("a", "opus"), vec!["b has also reached its limit."]));
         }
         assert!(t.of_a.none() && t.of_b.none() && speaks(w, thing).is_empty());
     }
@@ -779,7 +779,7 @@ async fn what_was_said_meanwhile_waits_for_a_message_that_can_bring_it() {
     w.ok(say_as(thing, "and now?", &a, How::Next).1).await;
     let told = p.hear().await;
     assert!(matches!(&told, Tell::Say { text, .. } if text.contains("Blue it is.")), "{told:?}");
-    p.tell(Event::Gone(Why::Failed("it ended by itself".into()))).await;
+    p.tell(Event::Gone(Why::Failed("it stopped unexpectedly".into()))).await;
     w.ended(thing, 4).await;
 
     w.ok(say_as(thing, "once more", &a, How::Next).1).await;

@@ -61,20 +61,20 @@ pub fn silent(waits: std::time::Duration) -> String {
         secs if secs >= 60 => (secs / 60, "minute"),
         secs => (secs, "second"),
     };
-    format!("No answer yet. Nova waits {count} {what}{}", if count == 1 { "" } else { "s" })
+    format!("No answer yet. Nova will wait {count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
 /// How a turn ends when Nova itself broke in it.
-pub const BROKE: &str = "Nova broke here. Send again.";
+pub const BROKE: &str = "Nova ran into a problem. Send it again.";
 /// The same where no message was at work.
-pub const BROKEN: &str = "Nova broke here.";
+pub const BROKEN: &str = "Nova ran into a problem.";
 /// The turn begins once Nova has noted how the folder is, and that takes long.
 pub const LOOKS: &str = "Looking at the project";
 pub const SHORTENS: &str = "Shortening its memory";
 pub const THINKING: &str = "Thinking";
 /// Its request got no answer, and its program sends it once more: "Overloaded. Trying again, 2 of 10".
 pub fn again(why: &str, nth: Option<(u32, u32)>) -> String {
-    let why = if why.is_empty() { "The model did not answer" } else { why };
+    let why = if why.is_empty() { "The model didn't respond" } else { why };
     let nth = nth.map_or_else(String::new, |(nth, of)| format!(", {nth} of {of}"));
     format!("{why}{TRIES}{nth}")
 }
@@ -84,18 +84,18 @@ pub const STARTING: &str = "Starting";
 /// A helper for which there is no room yet: what is missing, and how many begin before it.
 pub fn waits_for(lacks: Lacks, before: usize) -> String {
     let what = match lacks {
-        Lacks::Memory => "Waits for memory",
-        Lacks::Processor => "Waits for the processor",
-        Lacks::Room => "Waits for room",
+        Lacks::Memory => "Waiting for free memory",
+        Lacks::Processor => "Waiting for the processor",
+        Lacks::Room => "Waiting for a free slot",
     };
-    if before == 0 { what.into() } else { format!("{what}, {before} before it") }
+    if before == 0 { what.into() } else { format!("{what}, {before} ahead") }
 }
 
 /// One whose plan is used up.
-pub const WAITS_LIMIT: &str = "Waits for the limit of its plan";
+pub const WAITS_LIMIT: &str = "Waiting for the plan to reset";
 
 /// It says of this moment neither what it thinks nor what it does.
-pub const AT_WORK: &str = "At work";
+pub const AT_WORK: &str = "Working";
 
 /// What a call does, for the list, and once it is over what it did: "Running npm test", "Ran npm test".
 pub fn doing(call: &Call) -> (Work, String) {
@@ -146,9 +146,9 @@ pub fn came_of(w: &Write, thing: ThingId, run: Option<RunId>, ended: &Ended) -> 
         }
         // The person did that. It is no failure, and nothing new for them to look at.
         Why::Stopped => (Mark::Seen, nova_model::STOPPED.into()),
-        Why::CutOff => (Mark::Stopped, "Cut off in the middle.".into()),
+        Why::CutOff => (Mark::Stopped, "Interrupted.".into()),
         Why::Failed(words) => (Mark::Stopped, line(words)),
-        Why::Limit { .. } => (Mark::Stopped, "The plan's limit is reached.".into()),
+        Why::Limit { .. } => (Mark::Stopped, "Plan limit reached.".into()),
     })
 }
 
@@ -161,7 +161,7 @@ pub fn limit(why: &Why) -> Option<AtLimit> {
 pub fn by_itself(item: &Item) -> Option<String> {
     let Body::Did(did) = &item.body else { return None };
     let thread = did.thing.map(|id| format!(" (session {})", short(id.0))).unwrap_or_default();
-    (did.what == What::Routine && item.run.is_none()).then(|| format!("By itself: {}{thread}", did.name))
+    (did.what == What::Routine && item.run.is_none()).then(|| format!("Automatic: {}{thread}", did.name))
 }
 
 /// A plan with how far it is, on one line.
@@ -252,17 +252,17 @@ fn wanted(w: &Write, thing: ThingId, between: (u64, u64)) -> Result<String> {
 pub const FOR_NOW: &str = "\n\nThis is for you now:\n\n";
 
 /// The person reads that a program broke. The message to its agent says so itself.
-pub const TRIED_AGAIN: &str = "Its program did not start, so Nova tried it once more.";
+pub const TRIED_AGAIN: &str = "The agent didn't start. Nova tried again.";
 /// One Stop for several, and these had ended while something else is at work there by now.
 pub fn had_ended(names: &[String]) -> Option<String> {
     match names {
         [] => None,
-        [one] => Some(format!("{one} had ended. What runs there now goes on.")),
-        all => Some(format!("{} had ended. What runs there now goes on.", all.join(", "))),
+        [one] => Some(format!("{one} had stopped. What runs there now continues.")),
+        all => Some(format!("{} had stopped. What runs there now continues.", all.join(", "))),
     }
 }
 
-pub const BEGAN_AGAIN: &str = "Its program ended in the middle, so Nova started it once more.";
+pub const BEGAN_AGAIN: &str = "The agent stopped unexpectedly. Nova restarted it.";
 
 /// The same for one that goes on with its own talk, before its next message. What came to `nova` since the last turn there
 /// goes with that message already. What Nova noted there for the person, say that its program was started anew, is no news by

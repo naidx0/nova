@@ -56,7 +56,7 @@ export function clock(item, now) {
         item.textContent = text
     }
 }
-export const WAITS = "What you write goes out when it is back"
+export const WAITS = "Messages send when it's back online"
 /** Which computer is away. A guest has no sign of it: that one is somebody else's. */
 export const absent = view => view.owner && view.reach === "Away" && view.which && {...view.which, silent:view.silent}
 /** The computer that is away, as in the window: its own sign, dimmed, with one small mark, and its short name. */

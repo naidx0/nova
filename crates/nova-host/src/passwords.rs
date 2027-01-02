@@ -25,12 +25,12 @@ type Came<T> = Result<T, No>;
 /// The engine there ends its question first, so that it can say why.
 const LATER: Duration = Duration::from_secs(10);
 /// It hangs up. An older Nova does, and so does one that takes nobody any more.
-const SILENT: &str = "The other computer gave no answer. It may need the new Nova.";
+const SILENT: &str = "The other computer didn't respond. It may need a Nova update.";
 /// It did not even hang up.
-const LATE: &str = "The other computer gave no answer in time. Try again.";
+const LATE: &str = "The other computer didn't respond in time. Try again.";
 /// So long is the name of a computer at most.
 const NAME: usize = 40;
-const OVER: &str = "Nobody waits for that any more.";
+const OVER: &str = "This request has expired.";
 
 #[derive(Default)]
 pub(crate) struct Asked {
@@ -217,7 +217,7 @@ impl Host {
                 let it = all.remove(&id).ok_or_else(over)?;
                 return it.says.send(gives).map(|()| GotPasswords::Heard).map_err(|_| over());
             }
-            _ => return Err(no(NoCode::Invalid, "That is not what was asked.")),
+            _ => return Err(no(NoCode::Invalid, "Unexpected response.")),
         };
         it.many = Some(match it.many.take() {
             Some(known) => known.and(many),
@@ -253,8 +253,8 @@ impl Host {
 
     async fn asks_for_passwords(&self, what: Passwords, device: &str) -> Came<Gives> {
         let me = &self.me.name;
-        let closed = || no(NoCode::Missing, format!("Open Nova on {me}, and try again."));
-        let unread = || failed(format!("The passwords on {me} could not be read."));
+        let closed = || no(NoCode::Missing, format!("Open Nova on {me} and try again."));
+        let unread = || failed(format!("Couldn't read the passwords on {me}."));
         let which = matches!(what, Passwords::PasswordsWhich);
         let (wish, name) = match what {
             Passwords::PasswordsWish { wish, name } => (Some(wish), clean(&name, NAME)),
@@ -284,7 +284,7 @@ impl Host {
             Ok(Ok(Some(gives))) => Ok(gives),
             Ok(Ok(None)) => Err(failed(format!("{me} gave none."))),
             Ok(Err(_)) => Err(closed()),
-            Err(_) if person => Err(failed(format!("Nobody said yes on {me}. Try again when you are there."))),
+            Err(_) if person => Err(failed(format!("Not approved on {me}. Try again when you're at that computer."))),
             // One of them does not answer. What the others said counts.
             Err(_) => match lock(&self.passwords.here).get_mut(&id).and_then(|it| it.many.take()) {
                 Some(Many::Unread) => Err(unread()),

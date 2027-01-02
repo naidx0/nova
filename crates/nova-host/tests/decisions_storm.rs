@@ -281,10 +281,8 @@ async fn storm(seed: u64, steps: usize) {
         let comments = there["comments"].as_object().into_iter().flat_map(|all| all.values());
         let times = comments.flat_map(|all| all.as_array().unwrap()).filter(|it| it["body"] == **text).count();
         assert!(times <= 1, "{text} was sent {times} times");
-        let told = w
-            .decisions
-            .iter()
-            .any(|d| d.title == "Your words were not sent" && d.why.starts_with(&format!("{text}\n")));
+        let told =
+            w.decisions.iter().any(|d| d.title == "Your reply wasn't sent" && d.why.starts_with(&format!("{text}\n")));
         assert!(times == 1 || told, "{text} is lost and nobody was told");
     }
 

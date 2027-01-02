@@ -11,7 +11,7 @@ use crate::nova::Nova;
 use crate::press::press;
 use crate::signs::{self, COLOURS, Form, Mood};
 
-const NAME: &str = "How Nova looks";
+const NAME: &str = "Theme";
 const FACE: &str = "nova-looks";
 
 /// Its face, large, and with a press what can be chosen.
@@ -41,7 +41,7 @@ impl Area for Looks {
         let (colour, form) = signs::looks(nova);
         ui!(retain doc, self.at =>
             <div class="looks">
-                <div class="looks-row" role="radiogroup" aria-label="Colour">
+                <div class="looks-row" role="radiogroup" aria-label="Color">
                     for (key, name) in COLOURS, key = key {
                         <button id={format!("face-{key}")} class="icon look-one" class:on={key == colour} role="radio" aria-checked={(key == colour).to_string()} title={name} aria-label={name}
                             on:click={press(move |n| choose(n, key, signs::looks(n).1))}><i class="look-colour" style={format!("background: var(--face-{key})")}></i></button>

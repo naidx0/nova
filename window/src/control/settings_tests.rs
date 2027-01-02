@@ -106,7 +106,7 @@ fn typing_finds_a_setting_and_it_can_be_pressed_there() {
     s.key(Key::Left, PLAIN);
     s.key(Key::Right, PLAIN);
     s.run(400.0);
-    assert_eq!(s.says(".settings-page"), "Nothing by that name");
+    assert_eq!(s.says(".settings-page"), "No results");
     s.key(Key::Escape, PLAIN);
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
@@ -118,9 +118,9 @@ fn typing_finds_a_setting_and_it_can_be_pressed_there() {
 fn typing_finds_the_other_lines_too() {
     let mut s = opened();
     for (words, says, sees) in [
-        ("folder", "Your work is kept in", "#show-work"),
-        ("update", "Updates of Nova", "#nova-news"),
-        ("shortcuts", "Keys", ".settings-keys"),
+        ("folder", "Your data is stored in", "#show-work"),
+        ("update", "Nova updates", "#nova-news"),
+        ("shortcuts", "Shortcuts", ".settings-keys"),
     ] {
         s.press("#settings-find");
         s.types(words);
@@ -165,10 +165,10 @@ fn a_rare_setting_that_was_changed_stands_at_once_the_next_time() {
 fn more_says_what_lies_in_it() {
     let mut s = opened();
     for (name, has) in [
-        ("appearance", "the line under the box, the line at the bottom"),
-        ("agents", "names, old tabs and sessions, help while you write, other programs"),
-        ("browser", "where agents work, what they open, your history"),
-        ("computers", "no telemetry, tell us what broke"),
+        ("appearance", "the line below the message box, the status bar"),
+        ("agents", "names, old tabs and sessions, typing help, other apps"),
+        ("browser", "where agents work, what agents open, browsing history"),
+        ("computers", "no telemetry, report a problem"),
     ] {
         page(&mut s, name);
         let says = s.says("#settings-more");
@@ -188,11 +188,11 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
     let open = |s: &Screen| {
         s.window.ui.attr(s.one("#list-general"), "aria-expanded").and_then(|it| it.text()).as_deref() == Some("true")
     };
-    assert_eq!(names(&s), ["Set up", "General", "Connections", "Keys"]);
+    assert_eq!(names(&s), ["Set up", "General", "Connections", "Shortcuts"]);
     assert!(!open(&s));
     s.press("#list-general");
     s.run(400.0);
-    let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Keys"]).collect();
+    let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Shortcuts"]).collect();
     assert_eq!(names(&s), all);
     assert!(open(&s) && s.says(".set-head h2") == "Appearance", "the first of them shows");
     // All signs are in one column, so what comes after the parts stands apart from them.
@@ -281,7 +281,8 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
     }
 }
 
-/// This one first, then the way to the others, and what takes Nova away is the last of all.
+/// What is newest, then each computer, this one first, and the way to add one. Then what is about this one alone, and what takes
+/// Nova away is the last of all.
 #[test]
 fn computers_says_which_one_this_is_and_leads_to_the_others() {
     let mut s = opened();
@@ -292,12 +293,14 @@ fn computers_says_which_one_this_is_and_leads_to_the_others() {
     let text = s.says(".settings-page");
     let mut last = 0;
     for says in [
+        "What's new",
         &*here,
-        concat!("Nova ", env!("CARGO_PKG_VERSION")),
-        "Your work is kept in",
-        "Your other computers",
+        env!("CARGO_PKG_VERSION"),
+        "Add another computer",
+        "This computer",
+        "Your data is stored in",
         "No telemetry",
-        "Tell us what broke",
+        "Report a problem",
     ] {
         let at = text[last..].find(says).unwrap_or_else(|| panic!("{says} after {last} in {text}"));
         last += at;
@@ -315,36 +318,36 @@ fn typing_finds_by_the_words_that_people_use() {
         ("dark", "Theme"),
         ("dark mode", "Theme"),
         ("background color", "Theme"),
-        ("font size", "Size in percent"),
-        ("zoom", "Size in percent"),
-        ("bigger text", "Size in percent"),
-        ("sidebar", "Slim list"),
-        ("sound", "In other programs, say when something needs you"),
-        ("mute", "In other programs, say when something needs you"),
-        ("badge", "Number on the app icon"),
-        ("password", "Agents use your sign-ins"),
+        ("font size", "Interface size in percent"),
+        ("zoom", "Interface size in percent"),
+        ("bigger text", "Interface size in percent"),
+        ("sidebar", "Compact sidebar"),
+        ("sound", "Notify me in other apps when something needs me"),
+        ("mute", "Notify me in other apps when something needs me"),
+        ("badge", "Badge on the app icon"),
+        ("password", "Let agents use your sign-ins"),
         ("password", "Connections"),
-        ("login", "Agents use your sign-ins"),
-        ("cookies", "Agents use your sign-ins"),
-        ("chrome", "Agents use"),
-        ("search engine", "Search the web with"),
-        ("permission", "What agents may do"),
-        ("default model", "New sessions begin with"),
-        ("autocomplete", "Tab finishes the word"),
-        ("spell", "Put clear slips right"),
-        ("delete", "Take Nova off this computer"),
-        ("uninstall", "Take Nova off this computer"),
+        ("login", "Let agents use your sign-ins"),
+        ("cookies", "Let agents use your sign-ins"),
+        ("chrome", "Browser for agents"),
+        ("search engine", "Search engine"),
+        ("permission", "Agent permissions"),
+        ("default model", "Agent for new sessions"),
+        ("autocomplete", "Complete words with Tab"),
+        ("spell", "Correct typos automatically"),
+        ("delete", "Uninstall Nova"),
+        ("uninstall", "Uninstall Nova"),
         ("privacy", "No telemetry"),
-        ("bug", "Tell us what broke"),
-        ("help", "Tell us what broke"),
-        ("version", "Updates of Nova"),
-        ("where are my files", "Your work is kept in"),
-        ("shortcut", "Keys"),
+        ("bug", "Report a problem"),
+        ("help", "Report a problem"),
+        ("version", "Nova updates"),
+        ("where are my files", "Your data is stored in"),
+        ("shortcut", "Shortcuts"),
         ("phone", "Connections"),
         ("gmail", "Connections"),
     ] {
         // What cannot be taken off here has no line, on its page either.
-        if says.starts_with("Take Nova off") && !crate::setup::can_go() {
+        if says.starts_with("Uninstall Nova") && !crate::setup::can_go() {
             continue;
         }
         s.press("#settings-find");
@@ -499,7 +502,7 @@ fn typing_finds_by_the_names_that_were_there_before() {
         s.instead(words);
         s.run(200.0);
         let says = s.says(".settings-page");
-        if says == "Nothing by that name" {
+        if says == "No results" {
             none.push(words);
         }
     }

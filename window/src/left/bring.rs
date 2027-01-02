@@ -113,7 +113,7 @@ fn source(row: &SessionRow) -> &str {
 /// Where it stood, or why it does not go on.
 fn place(row: &SessionRow) -> &str {
     match &row.reason {
-        _ if row.here => "Already here",
+        _ if row.here => "Already imported",
         Some(reason) => reason,
         None => nova_model::files::names(&row.folder).next().unwrap_or(&row.folder),
     }
@@ -257,7 +257,7 @@ pub fn hear(n: &mut Nova, id: u64, got: Result<Got, No>) {
                 }
             });
         }
-        Ok(_) => it.failed = Some("Nova could not look for them.".into()),
+        Ok(_) => it.failed = Some("Nova couldn't search for sessions.".into()),
         Err(no) => it.failed = Some(no.words),
     }
 }
@@ -344,9 +344,9 @@ fn ends(n: &mut Nova) {
     // Who has gone on to something else stays there.
     if !looks {
         return n.tell(if came.len() == 1 {
-            "The session is here".into()
+            "Session imported".into()
         } else {
-            format!("{} sessions are here", came.len())
+            format!("{} sessions imported", came.len())
         });
     }
     // What came is in front now, and nothing lies over it.
@@ -393,13 +393,13 @@ pub fn turn(n: &mut Nova) {
 
 /// What one has of it afterwards, of those that are ticked or of all.
 fn goes_on(ticked: usize, only_read: usize) -> String {
-    const GOES: &str = "goes on with the same agent and its whole talk at your next message.";
+    const GOES: &str = "continues with the same agent and full history when you send a message.";
     match (ticked, only_read) {
-        (1, 1) => "It can only be read here.".into(),
+        (1, 1) => "You can read it here, but not continue it.".into(),
         (1, _) => format!("It {GOES}"),
         (_, 0) => format!("Each {GOES}"),
-        (all, some) if all == some => "They can only be read here.".into(),
-        (_, some) => format!("Each {GOES} {some} of these can only be read."),
+        (all, some) if all == some => "You can read them here, but not continue them.".into(),
+        (_, some) => format!("Each {GOES} {some} of them are read-only."),
     }
 }
 
@@ -464,9 +464,9 @@ impl Area for Sheet {
                 <h2 class="room-head bring-head">{NAME}</h2>
                 if let Some(report) = &it.report {
                     <p class="room-words bring-result">{match (report.all - report.missed.len(), report.all) {
-                        (0, 1) => "It did not come.".into(),
-                        (0, _) => "None of them came.".into(),
-                        (came, all) => format!("{came} of {all} came. These did not:"),
+                        (0, 1) => "Couldn't import it.".into(),
+                        (0, _) => "Couldn't import any of them.".into(),
+                        (came, all) => format!("Imported {came} of {all}. Not imported:"),
                     }}</p>
                     <div class="bring-missed scrolls soft-end">
                         for (i, (name, why)) in report.missed.iter().enumerate(), key = i {
@@ -475,20 +475,20 @@ impl Area for Sheet {
                     </div>
                     <div class="room-ends bring-ends">
                         <button id="bring-close" class="act bare" on:click={press(shuts)}>"Close"</button>
-                        <button id="bring-look" class="act main" on:click={press(look)}>"Look again"</button>
+                        <button id="bring-look" class="act main" on:click={press(look)}>"Search again"</button>
                     </div>
                 } else if let Some(batch) = &it.batch {
                     <p class="room-words bring-wait" role="status">{format!("Importing {} of {}", (batch.next() + 1).min(batch.rows.len()), batch.rows.len())}</p>
                 } else if it.loading {
                     <p class="room-words bring-wait" role="status">"Looking for sessions"</p>
                 } else if it.rows.is_empty() {
-                    <p class="room-words bring-wait" role="status">{it.failed.as_deref().unwrap_or("No sessions of other programs are on this computer.")}</p>
+                    <p class="room-words bring-wait" role="status">{it.failed.as_deref().unwrap_or("No sessions from other apps on this computer.")}</p>
                     <div class="bring-issues">
                         for (i, issue) in it.issues.iter().enumerate(), key = i { <p class="room-more">{issue}</p> }
                     </div>
                     <div class="room-ends bring-ends">
                         <button id="bring-close" class="act bare" on:click={press(shuts)}>"Close"</button>
-                        <button id="bring-look" class="act main" on:click={press(look)}>"Look again"</button>
+                        <button id="bring-look" class="act main" on:click={press(look)}>"Search again"</button>
                     </div>
                 } else {
                     <div class="bring-find">
@@ -500,11 +500,11 @@ impl Area for Sheet {
                                 let it = n.my::<Bring>();
                                 it.only = !it.only;
                                 it.show();
-                            })}>{if it.only { "Show all".into() } else { format!("{count} chosen") }}</button>
+                            })}>{if it.only { "Show all".into() } else { format!("{count} selected") }}</button>
                         }
                     </div>
                     if it.shown.is_empty() {
-                        <p class="room-words grows" role="status">"No session is called like that."</p>
+                        <p class="room-words grows" role="status">"No matching sessions."</p>
                     } else {
                         {|doc: &mut Document, at| {
                             let node = ui!(retain doc, at => <div class="bring-list scrolls soft-end" role="group" aria-label="Sessions"></div>);
@@ -517,7 +517,7 @@ impl Area for Sheet {
                     </div>
                     <p class="room-more bring-goes">{goes_on(count, only_read)}</p>
                     <div class="room-ends bring-ends">
-                        <span class="room-more">"The originals stay as they are."</span>
+                        <span class="room-more">"Your originals aren't changed."</span>
                         <button id="bring-close" class="act bare" on:click={press(shuts)}>"Cancel"</button>
                         <button id="bring-now" class="act main" disabled={count == 0} on:click={press(begin)}>{label}</button>
                     </div>

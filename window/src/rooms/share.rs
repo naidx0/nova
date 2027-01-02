@@ -21,7 +21,7 @@ use crate::talk;
 
 /// The window's own count for what it asks about rooms starts here. The desk's and the one for changes are far below.
 pub const MINE: u64 = 1 << 41;
-const NAME: &str = "Shared here";
+const NAME: &str = "Shared in this session";
 const LINE: f32 = 22.0;
 
 pub struct Reading {
@@ -48,11 +48,11 @@ impl Words {
 
 pub fn what(is: SharedIs) -> &'static str {
     match is {
-        SharedIs::File => "A file, as it was when shared",
-        SharedIs::Change => "A change, as it was when shared",
-        SharedIs::Page => "The address of a page",
-        SharedIs::Thread => "A session, up to when it was shared",
-        SharedIs::Terminal => "A terminal, to look at",
+        SharedIs::File => "File, as it was when shared",
+        SharedIs::Change => "Changes, as they were when shared",
+        SharedIs::Page => "Page link",
+        SharedIs::Thread => "Session, up to when it was shared",
+        SharedIs::Terminal => "Terminal, view only",
     }
 }
 
@@ -121,11 +121,11 @@ pub fn could_share(nova: &Nova, view: View) -> Option<(ThingId, Share)> {
 pub fn share_front(nova: &mut Nova) {
     let view = nova.desk.front();
     let Some((room, what)) = in_tab(nova, view).or_else(|| in_only(nova, view)) else {
-        return nova.tell("Open it beside the room first");
+        return nova.tell("Open it next to the session first");
     };
     let who = of(nova, room).map_or(String::new(), names);
     if is_in(nova, view, room) {
-        return nova.tell(format!("Shared with {who} already."));
+        return nova.tell(format!("Already shared with {who}"));
     }
     asks(nova, view, room, what);
 }
@@ -145,7 +145,7 @@ fn asks(nova: &mut Nova, view: View, room: ThingId, what: Share) {
         }
         let who = of(n, room).map_or(String::new(), names);
         n.act(|d| d.put_in(room, what.clone()));
-        n.tell(format!("Shared with {who}."));
+        n.tell(format!("Shared with {who}"));
     });
     // One answers by the keys, also out of a terminal, which would keep Enter and Escape.
     nova.later(|doc, _| {
@@ -189,7 +189,7 @@ pub fn onto_box(nova: &mut Nova, hold: Hold, room: ThingId) {
 
 /// One line in the talk. It opens with a press, for as long as it is shared.
 pub fn card(doc: &mut Document, at: NodeId, room: ThingId, it: &Shared) -> NodeId {
-    let what = if it.open { what(it.is) } else { "Not shared any more" };
+    let what = if it.open { what(it.is) } else { "No longer shared" };
     let shared = it.clone();
     ui!(retain doc, at =>
         <button id={format!("card-{}", it.id)} class="room-card" aria-label={format!("{}, {what}", it.name)} disabled={!it.open} on:click={opens(move |n| read(n, room, &shared))}>
@@ -294,8 +294,8 @@ impl Area for Reads {
         let open = is_open(nova, room, reading.it.id);
         let words = reading.words.as_ref().filter(|_| open);
         let why = match words {
-            _ if !open => Some("This is not shared any more."),
-            None => Some("One moment."),
+            _ if !open => Some("This is no longer shared."),
+            None => Some("Loading"),
             Some(Err(why)) => Some(&**why),
             Some(Ok(_)) => None,
         };
@@ -309,7 +309,7 @@ impl Area for Reads {
                     if let Some(copy) = copy {
                         <button id="room-copy" class="act bare" on:click={press(move |n| {
                             n.copy(copy.clone());
-                            n.tell("Copied.");
+                            n.tell("Copied");
                         })}>"Copy"</button>
                     }
                 </div>
