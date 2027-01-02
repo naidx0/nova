@@ -837,7 +837,11 @@ impl Engine {
                         let is = |it: &&brain::Talk| match look.which {
                             // What was sent stays there when it is cleared.
                             brain::Which::Open if look.way == Some(brain::MailWay::Sent) => it.mine,
-                            brain::Which::Open => matches!(it.stand, brain::Stand::New | brain::Stand::Seen),
+                            brain::Which::Open => {
+                                let all = !look.worth || !look.words.trim().is_empty();
+                                matches!(it.stand, brain::Stand::New | brain::Stand::Seen)
+                                    && (all || it.worth || it.waits)
+                            }
                             brain::Which::Later => it.stand == brain::Stand::Later,
                             brain::Which::Done => it.stand == brain::Stand::Done,
                         };
@@ -996,6 +1000,11 @@ impl Engine {
                             }
                             let all: Vec<_> = self.came.iter().filter(|it| it.waits).cloned().collect();
                             stirs = Some(Down::Waits(all));
+                        }
+                        if let brain::AskBrain::Worth { talk, worth, .. } = it {
+                            for it in self.came.iter_mut().filter(|it| it.id == talk) {
+                                (it.worth, it.waits) = (worth, it.waits && worth);
+                            }
                         }
                         Got::Inbox(match it {
                             brain::AskBrain::Do { .. } => brain::GotBrain::Did(self.came_did.len() as i64),
