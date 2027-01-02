@@ -621,7 +621,12 @@ async fn what_nova_says_of_one_session_has_the_result_of_that_session() {
     for name in ["Shop", "Talk"] {
         w.until("it is done", |w| called(w, name).is_some_and(|it| matches!(it.1, Mark::Fresh | Mark::Seen))).await;
     }
-    w.until("Nova rests", |w| !w.thing(nova).busy()).await;
+    // Each of the two is told to Nova, and between them it can rest for a moment.
+    let heard = |w: &Window| {
+        let of = |it: &&Item| matches!(&it.body, Body::Said(it) if it.by == Who::Agent(nova) && it.sent == Sent::Taken);
+        w.all(nova).filter(of).count()
+    };
+    w.until("Nova heard of both and rests", |w| heard(w) == 2 && !w.thing(nova).busy()).await;
     let link = |w: &Window, name: &str| format!("[{name}](nova:{})", tools::short(called(w, name).unwrap().0.0));
     let (shop, talk) = (link(&w, "Shop"), link(&w, "Talk"));
     for (words, is) in [
