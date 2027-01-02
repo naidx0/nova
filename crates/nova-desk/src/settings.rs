@@ -348,7 +348,7 @@ impl Desk {
             one(
                 SIGN_INS,
                 "Browser",
-                "Agents use your sign-ins",
+                "Sign-ins for agents",
                 "",
                 Way::Several,
                 USES.map(|(_, to, says)| (to.to_owned(), says.to_owned())).into(),

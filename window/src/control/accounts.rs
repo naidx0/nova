@@ -93,7 +93,7 @@ impl Past {
         match self.only() {
             Some(it) => format!("{GO_ON} {}", it.name),
             None if self.accounts.is_some() => SWITCH.into(),
-            None => format!("{GO_ON} another agent"),
+            None => "Switch agent".into(),
         }
     }
 
