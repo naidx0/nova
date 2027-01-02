@@ -186,7 +186,8 @@ async fn who_signed_in_after_it_was_said_stays_signed_in() {
     let mut w = open(at).await;
     let asked = || fs::read_to_string(at.join("gh.asked")).unwrap().lines().count();
     looks(&mut w).await;
-    while asked() < 2 {
+    // It asks, asks whether another account is in, and with the window it asks again. By then it is written down.
+    while asked() < 3 {
         w.wait(20).await;
     }
     let said = nova_store::now();
