@@ -301,7 +301,7 @@ impl Desk {
     pub fn plan_card(&self, agent: &str) -> Option<(Plan, Vec<Meter>)> {
         let mut plans = self.plan_limits();
         plans.retain(|it| it.agent == agent);
-        let front = self.front().thing().and_then(|it| self.rows.get(&it.0)).map(|row| row.h);
+        let front = self.plans_of();
         plans.sort_by_key(|it| (!self.plan_in_use(it), !front.is_some_and(|h| it.hosts.contains(&h))));
         let many = plans.len() > 2;
         let mut plans = plans.into_iter().enumerate().map(|(n, mut plan)| {

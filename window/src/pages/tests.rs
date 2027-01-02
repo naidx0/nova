@@ -3853,6 +3853,29 @@ fn what_i_give_out_of_a_page_stands_in_the_box_of_an_agent() {
     assert!(files.len() == 1 && std::fs::read(&files[0]).unwrap() == b"a picture", "{files:?}");
 }
 
+/// The agent reads the page where that is kept, also when a new session would go to another computer by itself.
+#[test]
+fn a_page_that_i_give_is_read_on_its_own_computer() {
+    let (mut s, [cart, ..]) = crate::devices::tests::only_the_macbook_answers();
+    let thing = s.window.nova.act(|d| {
+        d.go(View::Thing(cart));
+        let new = d.new_tab(nova_desk::Strip::Browser);
+        d.stays_here(new);
+        d.start(new, Kind::Page { url: "https://example.test/start".into(), profile: Profile::Mine }, "Start");
+        new
+    });
+    s.until("its page", |s| s.window.nova.desk.thing(thing).is_some());
+    s.run(48.0);
+    awake(&mut s, thing);
+    assert!(s.window.nova.desk.is_here(thing));
+    came(&mut s, "Bread");
+    says(&mut s, News::Gives(nova_pages::Given::Page));
+    s.run(64.0);
+    let (desk, new) = (&s.window.nova.desk, s.window.nova.desk.front().thing().unwrap());
+    assert_eq!(desk.paper(new).files, [format!("nova:{thing}")]);
+    assert!(desk.on_one_computer(thing, new));
+}
+
 #[test]
 fn what_i_give_beside_a_talk_goes_to_that_talk_and_behind_what_i_wrote() {
     let mut s = Screen::new();

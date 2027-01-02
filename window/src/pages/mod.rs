@@ -531,7 +531,14 @@ pub fn begin(nova: &mut Nova) {
     nova.act(|d| match d.tab().map(|t| (t.id, t.at, t.panes().len() > 1)) {
         Some((_, half, true)) => d.open_tool(half, Opens::Page),
         here => {
-            d.new_tab(Strip::Browser);
+            match d.front().thing() {
+                Some(from) => {
+                    d.new_draft(from, Strip::Browser);
+                }
+                None => {
+                    d.new_tab(Strip::Browser);
+                }
+            }
             here.into_iter().for_each(|(tab, ..)| d.close_tab(tab));
         }
     });
@@ -543,7 +550,7 @@ pub fn begin(nova: &mut Nova) {
 pub fn turns_back(nova: &mut Nova, thing: ThingId) -> ThingId {
     let tab = nova.desk.tab().map(|t| (t.id, t.panes().len() > 1));
     let new = nova.act(|d| {
-        let new = d.new_tab(Strip::Agent);
+        let new = d.new_draft(thing, Strip::Agent);
         match tab {
             Some((_, true)) => d.leaves(thing),
             tab => tab.into_iter().for_each(|(tab, _)| d.close_tab(tab)),

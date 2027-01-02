@@ -2969,11 +2969,13 @@ impl Desk {
         Some(new)
     }
 
-    /// One more new tab with a box, on this side of the strip. What is typed there decides what it becomes.
+    /// One more new tab with a box, on this side of the strip. What is typed there decides what it becomes. It is in the
+    /// project of what is in front, but for one on another computer: a person means the one where they sit.
     pub fn new_tab(&mut self, strip: Strip) -> ThingId {
         self.stale = true;
         let thing = ThingId(self.luck.id(self.now));
-        let project = self.front().thing().and_then(|t| self.project_of(t));
+        let here = |it: &WorkspaceId| self.host_of(it.0) == Some(self.home());
+        let project = self.front().thing().and_then(|t| self.project_of(t)).filter(here);
         let group = self.group_here();
         // An empty one goes when it is left, so a second press moves nothing in the row.
         if self.places.here().is_some_and(|it| it.strip == strip && it.group == group && self.is_blank(it)) {
@@ -2983,6 +2985,18 @@ impl Desk {
             self.places.stood_in(group);
         }
         thing
+    }
+
+    /// Replace a draft with one of another kind, keeping the project or computer chosen for that draft.
+    pub fn new_draft(&mut self, from: ThingId, strip: Strip) -> ThingId {
+        let (project, h) = (self.project_chosen(from), self.host_of(from.0));
+        let new = self.new_tab(strip);
+        if let Some(project) = project {
+            self.choose_project(new, project);
+        } else if let Some(h) = h {
+            self.begins_at(new, (h, None));
+        }
+        new
     }
 
     /// The project a thread is in or, on an empty page, would be made in: what was chosen there, that of the first

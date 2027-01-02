@@ -547,7 +547,7 @@ impl Desk {
     /// Somebody writes in a tab without a thread, or in a session: the agent that would answer there starts now, so that it
     /// is ready for the message. The computer hears it again as long as they write, and ends the program when it hears
     /// nothing more. Whether the one of a session has gone at all only the computer knows.
-    fn soon(&mut self, thing: ThingId) {
+    pub(crate) fn soon(&mut self, thing: ThingId) {
         if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty() && s.files.is_empty()) {
             return;
         }
@@ -1948,7 +1948,11 @@ impl Desk {
 
     /// The place of this computer among them. Kept from the last time, they stand in any order.
     pub(crate) fn home(&self) -> usize {
-        self.hosts.iter().position(|it| it.road.as_deref() == Some(crate::HERE)).unwrap_or(0)
+        self.hosts
+            .iter()
+            .position(|it| it.road.as_deref() == Some(crate::HERE))
+            .or_else(|| self.hosts.iter().position(|it| it.road.as_deref() == Some("web")))
+            .unwrap_or(0)
     }
 
     /// The place of its computer among those of the desk.
