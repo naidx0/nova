@@ -288,6 +288,55 @@ fn each_computer_stands_in_the_part_with_its_version() {
     assert!(says.contains("Not installed") && says.contains("Install it in Nova on Desk"), "{says}");
 }
 
+/// The computers that were asked for the newer one of this agent since the last time.
+fn renewed(s: &mut Screen, agent: &str) -> usize {
+    use nova_model::{Get, Up};
+    let is = |up: &Up| matches!(up, Up::Get { get: Get::Renew(it), .. } if it == agent);
+    let many = s.window.nova.asked.iter().filter(|up| is(up)).count();
+    s.window.nova.asked.clear();
+    many
+}
+
+/// "Better ways to update": one press at the row for all computers, one for a single computer, and one for everything.
+#[test]
+fn update_is_one_press_for_one_computer_for_one_agent_and_for_all() {
+    let mut s = ready();
+    // Only one of them has something newer, so nothing is said of all.
+    assert!(s.all("#update-agents").is_empty());
+    beside(
+        &mut s,
+        "desk",
+        "Desk",
+        &[("codex", "Codex", Some("0.9.0"), "1.1.0"), ("claude", "Claude Code", Some("0.8.0"), "1.0.0")],
+    );
+    let was: Vec<_> = s.all(".roster-row").into_iter().map(|it| s.rect(it)[1]).collect();
+    assert_eq!((end(&s, "Codex"), end(&s, "Claude Code")), ("Update".into(), "Update".into()));
+    assert_eq!(s.says("#update-agents"), "Update all");
+    let codex = row(&s, "Codex");
+    let title = s.window.ui.attr(s.one(&format!("#does-{codex}")), "title").and_then(|it| it.text()).unwrap();
+    assert!(title.contains("Desk") && title.contains(" and "), "on which computers: {title}");
+
+    renewed(&mut s, "codex");
+    s.press(&format!("#does-{codex}"));
+    s.run(200.0);
+    assert_eq!(renewed(&mut s, "codex"), 2, "on both");
+
+    press(&mut s, "Claude Code");
+    let open = part(&s, "Claude Code");
+    let all = s.all(&format!("{open} [data-does=renew]"));
+    assert_eq!(all.len(), 1, "only where there is something newer: {}", s.says(&open));
+    s.press_with(all[0], stencil_ui::PointerButton::Primary);
+    s.run(200.0);
+    assert_eq!(renewed(&mut s, "claude"), 1, "on that one");
+    press(&mut s, "Claude Code");
+
+    s.press("#update-agents");
+    s.run(200.0);
+    assert!(renewed(&mut s, "claude") > 0, "and all of them with one press");
+    let is: Vec<_> = s.all(".roster-row").into_iter().map(|it| s.rect(it)[1]).collect();
+    assert_eq!(was, is, "no row moves for it");
+}
+
 /// What one of them cannot do is said there in one line, and never by a button that does nothing.
 #[test]
 fn what_an_agent_cannot_do_is_one_short_line_in_its_part() {
@@ -346,5 +395,24 @@ fn pictures_of_the_page_for_agents() {
             s.shots(&format!("agents-{}-{look}", label.to_lowercase().replace(' ', "-")), &SIZES, 400.0);
         }
         press(&mut s, "Grok Build");
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_updates_on_two_computers() {
+    const SIZES: [(f32, f32); 2] = [(1440.0, 1000.0), (480.0, 900.0)];
+    let mut s = ready();
+    let desk = [("codex", "Codex", Some("0.9.0"), "1.1.0"), ("claude", "Claude Code", Some("0.8.0"), "1.0.0")];
+    beside(&mut s, "desk", "Desk", &desk);
+    for look in ["night", "ultra"] {
+        s.window.nova.act(|d| d.set("frame", look));
+        s.over_nothing();
+        s.shots(&format!("updates-rest-{look}"), &SIZES, 400.0);
+        press(&mut s, "Codex");
+        s.over_nothing();
+        s.shots(&format!("updates-open-{look}"), &SIZES, 400.0);
+        press(&mut s, "Codex");
     }
 }
