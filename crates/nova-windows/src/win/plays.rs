@@ -497,6 +497,13 @@ impl Plays {
             goes.AddCubic(0.0, from as f32, (way / takes) as f32, 0.0, 0.0)?;
             goes.AddRepeat(takes, takes)?;
             light.SetOffsetX(&goes)?;
+            // Windows draws anew only where something moves, and the light goes where nobody sees it. Where that is all, the letters can be
+            // gone until something else draws them. So they move too, by less than one can see.
+            letters.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR)?;
+            let moves = over.round(began, takes)?;
+            moves.AddCubic(0.0, 0.0, 0.001, 0.0, 0.0)?;
+            moves.AddRepeat(takes, takes)?;
+            letters.SetOffsetX(&moves)?;
             shown.SetClip2(&D2D_RECT_F { left: 0.0, top: 0.0, right: wide, bottom: high })?;
             shown.AddVisual(&ground, true, None)?;
             shown.AddVisual(&light, true, &ground)?;
