@@ -106,6 +106,7 @@ mod waiting;
 mod whereabouts;
 mod windows;
 mod works;
+mod worn;
 
 #[test]
 fn every_file_is_in_it() {

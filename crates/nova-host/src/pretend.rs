@@ -25,6 +25,7 @@
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
 //! `answers <model>` (from now on that one does), `full <percent> <tokens>` (so full is its memory now, and so many it holds; the second can be left out), `shorten <words>` (makes it a tenth of that, and these are what it knows of all of it then, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log),
+//! `packs <percent>` (so full it is from now on each time that it made its memory shorter),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
 //! that long, the nth time of m; all of it can be left out).
 //!
@@ -527,6 +528,7 @@ impl Pretend {
                         nova: start.about.starts_with("You are Nova") && !start.guarded,
                         used,
                         all: ALL,
+                        packs: None,
                         opened: String::new(),
                         found: String::new(),
                         unanswered: false,
@@ -996,6 +998,8 @@ struct Talk {
     used: u64,
     /// And how many it holds.
     all: u64,
+    /// So many percent of that are left when it made itself shorter.
+    packs: Option<u64>,
     /// The id of what it opened last.
     opened: String,
     /// The first tool that it found last.
@@ -1528,7 +1532,7 @@ impl Talk {
                         self.rest(Some(20)).await?;
                     }
                     self.tell(Event::Shortens(false)).await?;
-                    self.used = (self.used / 10).max(LEAST);
+                    self.used = self.packs.map_or(self.used / 10, |it| self.all * it / 100).max(LEAST);
                     self.long = false;
                     if rest == "unseen" {
                         self.used *= 10;
@@ -1540,6 +1544,7 @@ impl Talk {
                     }
                     self.fill().await?;
                 }
+                "packs" => self.packs = Some(count),
                 "fail" => return Err(self.fails(rest).await),
                 "refuse" => {
                     let (until, words) = rest.split_once(' ').unwrap_or((rest, ""));
