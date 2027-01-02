@@ -162,3 +162,79 @@ fn what_is_shown_while_it_works_is_a_card_at_once_and_goes_to_the_end_with_its_p
     assert!(s.rect(card)[1] >= s.rect(last)[1] + s.rect(last)[3], "under its last words");
     s.shot("result-at-the-end");
 }
+
+/// In Nova's own talk each session that waits for a yes is the same line with what it asks. Three of them, and then how many more.
+#[test]
+fn what_waits_for_a_yes_stands_under_what_nova_says_and_a_press_goes_there() {
+    use nova_model::{Body, Down, Ended, Item, ItemId, Kind, Mark, Row, RunId, Said, Sent, Thing, ThingId, Who, tools};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.say("say Good");
+    s.until("Nova", |s| s.says(".answer").contains("Good") && s.window.nova.desk.nova().is_some());
+    crate::reach::come(&mut s.window.nova);
+    s.run(400.0);
+    let nova = s.window.nova.desk.nova().unwrap();
+    let space = s.window.nova.desk.things().find(|it| it.is_thread() && it.id != nova).unwrap().workspace;
+    let asks = [
+        ("Newsletter", "Send it to 1,204 people?"),
+        ("Opening hours", "Put the new hours on the website?"),
+        ("Prices", "Run ./publish.sh prices?"),
+        ("Old photos", "Delete 48 photos?"),
+    ];
+    let all = asks.map(|(name, line)| Thing {
+        mark: Mark::Asks,
+        line: line.into(),
+        rev: 5_000,
+        ..Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), crate::nova::now())
+    });
+    let links: Vec<_> = all.iter().map(|it| format!("[{}](nova:{})", it.name, tools::short(it.id.0))).collect();
+    let rows = all.iter().cloned().map(Row::Thing).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 5_000, rows, anew: false }));
+    let words = format!("Four things need your yes before they go on: {}.", links.join(", "));
+    let run = Some(RunId(ItemId::new().0));
+    let bodies = [
+        Body::Said(Said {
+            by: Who::Me,
+            text: "What needs me?".into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::Taken,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        }),
+        Body::Words { text: words, done: true },
+        Body::Ended(Ended::default()),
+    ];
+    let items = bodies.into_iter().zip(1_000..).map(|(body, n)| Item {
+        id: ItemId::new(),
+        thing: nova,
+        n,
+        rev: 5_000,
+        at: crate::nova::now(),
+        run,
+        stands: None,
+        body,
+    });
+    let down = Down::Items { thing: nova, rev: 5_000, items: items.collect(), older: Some(false), anew: true };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    s.until("what waits", |s| s.all(".asking .result").len() == 3);
+    s.run(600.0);
+    let names = asks.map(|it| it.0.to_owned());
+    assert_eq!(s.each(".asking .made-name"), names[..3]);
+    assert_eq!(s.each(".asking .made-kind"), asks.map(|it| it.1.to_owned())[..3]);
+    assert_eq!((s.each(".asking .act.main").len(), s.says(".asking .made-more")), (3, "1 more".into()));
+    let first = s.one(".asking .result:first-child");
+    assert_eq!(s.rect(first)[3], 44.0);
+    let (scroll, opens) = (s.one(".messenger .talk-scroll"), s.all(".asking .act.main"));
+    let edge = s.rect(scroll);
+    for it in opens {
+        let it = s.rect(it);
+        assert!(it[0] + it[2] <= edge[0] + edge[2] - 8.0, "{it:?} is cut at {edge:?}");
+    }
+    s.shot("result-nova-asks");
+    s.press(".asking .made-more");
+    s.until("all of them", |s| s.each(".asking .made-name") == names);
+    s.press(".asking .result:nth-child(2)");
+    s.until("its talk", |s| s.window.nova.desk.front().thing() == Some(all[1].id));
+}

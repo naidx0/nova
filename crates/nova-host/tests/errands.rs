@@ -596,3 +596,44 @@ async fn a_session_that_nova_started_is_put_away_once_its_result_is_told() {
     w.wait(500).await;
     assert!(!w.thing(taxes).settled && !w.thing(hotel).settled);
 }
+
+/// Nova says what is done by naming the session. What came out of that one is what the person wants to see.
+#[tokio::test]
+async fn what_nova_says_of_one_session_has_the_result_of_that_session() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let nova = nova(&mut w).await;
+    let start = |name: &str, words: &str| {
+        format!("tool start {}", json!({"words": words, "name": name, "project": at.display().to_string()}))
+    };
+    let page = "edit shop.html <h1>Bread</h1>\nedit notes.md # Notes\nsay The shop is in shop.html, see notes.md.";
+    let says = |w: &Window| {
+        let ends =
+            w.all(nova).filter_map(|it| if let Body::Ended(it) = &it.body { Some(it.shown.clone()) } else { None });
+        ends.collect::<Vec<_>>()
+    };
+    left(at, &["say Good"; 4]);
+    tell(&mut w, nova, &[start("Shop", page), start("Talk", "say Good morning."), "say On it".into()].join("\n")).await;
+    let called =
+        |w: &Window, name: &str| w.things.values().find(|it| it.name == name).map(|it| (it.id, it.mark.clone()));
+    for name in ["Shop", "Talk"] {
+        w.until("it is done", |w| called(w, name).is_some_and(|it| matches!(it.1, Mark::Fresh | Mark::Seen))).await;
+    }
+    w.until("Nova rests", |w| !w.thing(nova).busy()).await;
+    let link = |w: &Window, name: &str| format!("[{name}](nova:{})", tools::short(called(w, name).unwrap().0.0));
+    let (shop, talk) = (link(&w, "Shop"), link(&w, "Talk"));
+    for (words, is) in [
+        (format!("say {shop} is ready."), true),
+        (format!("say {talk} is done."), false),
+        (format!("say {shop} and {talk} are done."), false),
+        ("say All is well.".to_owned(), false),
+    ] {
+        let before = says(&w).len();
+        tell(&mut w, nova, &words).await;
+        w.until("its end", |w| says(w).len() > before && !w.thing(nova).busy()).await;
+        let last = says(&w).pop().unwrap();
+        assert_eq!(last.is_some_and(|it| it.ends_with("/shop.html")), is, "{words}");
+    }
+}

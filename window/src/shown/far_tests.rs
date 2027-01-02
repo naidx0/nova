@@ -60,8 +60,13 @@ impl Afar {
 
     /// It is in the talk, and nobody has seen it yet.
     fn comes(&mut self, text: &str) {
+        self.comes_with(text, vec![]);
+    }
+
+    /// With these files, of which the last words name one.
+    fn comes_with(&mut self, text: &str, made: Vec<String>) {
         let run = RunId::new();
-        let ended = Ended { why: Why::Done, took: 34_000, ..Ended::default() };
+        let ended = Ended { why: Why::Done, took: 34_000, made, ..Ended::default() };
         for body in [Body::Words { text: text.into(), done: true }, Body::Ended(ended)] {
             let n = self.rows.len() as u64 + 1;
             let at = crate::nova::now() - 600_000 + n as i64 * 1_000;
@@ -453,4 +458,38 @@ fn pictures_of_pictures_from_afar() {
     a.swipes(false);
     a.s.run(600.0);
     a.s.shots("pictures-afar", &[(1440.0, 1000.0), (480.0, 1000.0)], 500.0);
+}
+
+/// What a turn on another computer is about is the same card here, and its picture comes as those in an answer do.
+#[test]
+fn the_result_of_a_turn_on_another_computer_is_a_card_with_its_picture() {
+    let mut a = of("I drew [the poster](/shop/poster.png).", ThingId::new());
+    a.comes_with("It is [the poster](/shop/poster.png).", vec!["file:///shop/poster.png".into()]);
+    let shows = |s: &Screen| s.all(".result .made-shows").len();
+    let (id, get) = a.asked();
+    let Get::Picture { thing, name, dots } = get else { panic!("the whole file: {get:?}") };
+    assert_eq!((thing, name.as_str(), dots[0]), (a.talk, "/shop/poster.png", 1_360));
+    let place = a.s.rect(a.s.one(".result"));
+    assert_eq!((shows(&a.s), a.s.says(".result-open")), (0, "Open".into()), "its place is there before");
+    a.gives_whole(id, &png(1_360, 2_000));
+    a.s.until("it stands there", |s| shows(s) == 1);
+    assert_eq!(a.s.rect(a.s.one(".result")), place, "nothing moved");
+    assert_eq!((a.s.all(".result .made-fades").len(), a.asks().len()), (1, 0));
+    a.s.shot("result-of-another-computer");
+}
+
+/// Where no picture comes, the card is the line alone, and it says nothing of why.
+#[test]
+fn a_result_that_cannot_be_seen_from_here_is_its_line() {
+    let mut a = of("Here it is.", ThingId::new());
+    a.comes_with("It is [the poster](/shop/poster.png).", vec!["file:///shop/poster.png".into()]);
+    let (id, _) = a.asked();
+    a.no(id, NoCode::Missing);
+    a.s.until("the line alone", |s| s.all(".result .made-picture").is_empty());
+    a.s.run(400.0);
+    assert_eq!((a.s.rect(a.s.one(".result"))[3], a.asks().len()), (44.0, 0));
+    // A page is made where it lies, and no picture of it goes over the road.
+    a.comes_with("It is [the page](/shop/till.html).", vec!["file:///shop/till.html".into()]);
+    a.s.run(600.0);
+    assert!(a.s.all(".result").len() >= 2 && a.s.all(".result .made-picture").is_empty() && a.asks().is_empty());
 }
