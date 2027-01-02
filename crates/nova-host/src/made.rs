@@ -104,8 +104,9 @@ pub fn shown(told: &Told, made: &[String], sites: &mut Vec<Site>, folder: &Path)
 
 /// The addresses of all of it, each thing once: sites of this computer that show a page now, then files that have something
 /// to look at and were written since this time. A site is of this turn when files changed in it or a command told its port.
-/// Last the programs that it names: they stand in the Library alone, for who asks for them.
-pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Vec<String>) {
+/// Then the programs that it names: they stand in the Library alone, for who asks for them. Last what of the first ones it names only
+/// in a list of many.
+pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Vec<String>, Vec<String>) {
     let (mut urls, mut wrote, mut code) = (vec![], vec![], vec![]);
     let mut add = |name: &str| {
         if let Some(url) = files::local(name) {
@@ -149,7 +150,7 @@ pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Ve
     made.extend(wrote);
     made.truncate(MOST);
     code.truncate(MOST);
-    (made, sites, code)
+    (made, sites, code, vec![])
 }
 
 /// The address of a file that was written since then.
@@ -182,12 +183,60 @@ mod tests {
         let words = "I wrote [the report](out/report.md), **out/report.md**, and `my cup.glb`. See chart.svg, old.md, gone.pdf and pay.ts. \
              The log is logs/run.html. Not https://example.com/a.html.";
         let told = |shown: &[String]| Told { shown: shown.to_vec(), words: words.into(), ..Told::default() };
-        let (it, _, code) = all(&told(&[]), &folder, 2_000_000);
+        let (it, _, code, _) = all(&told(&[]), &folder, 2_000_000);
         let short: Vec<_> = it.iter().map(|it| it.rsplit('/').next().unwrap()).collect();
         assert_eq!(short, ["report.md", "my%20cup.glb", "chart.svg"], "{it:?}");
         assert!(code.len() == 1 && code[0].ends_with("pay.ts"), "a program is named by itself: {code:?}");
         // What was opened comes first and is not there twice.
         let it = all(&told(&it[2..]), &folder, 2_000_000).0;
         assert!(it[0].ends_with("chart.svg") && it.len() == 3, "{it:?}");
+    }
+
+    /// A page is the result when a sentence names it or it has a line of its own. Among four or more in a list of what changed it is one
+    /// of many files, and nobody is to look at it (#755, number 184).
+    #[test]
+    fn what_stands_only_in_a_list_of_many_is_told_as_such() {
+        let room = tempfile::tempdir().unwrap();
+        let folder = files::real(room.path()).unwrap();
+        for name in ["index.html", "my shop.html", "style.css", "app.js", "data.json", "before.png"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        let listed = |words: &str| {
+            let told = Told { words: words.into(), ..Told::default() };
+            let (made, _, _, listed) = all(&told, &folder, 2_000_000);
+            assert!(made.iter().any(|it| it.ends_with(".html")), "{words}: {made:?}");
+            assert!(listed.iter().all(|it| made.contains(it)), "{words}: {listed:?}");
+            listed.iter().any(|it| it.ends_with(".html"))
+        };
+        for words in [
+            "I fixed the header in index.html.",
+            "The shop is ready.\n\nindex.html",
+            "Open [the shop](index.html) or `my shop.html`.",
+            "Changed:\n- index.html\n- style.css\n- app.js",
+            "I changed index.html, style.css and app.js.",
+            // Named by itself, and once more in the list.
+            "The page is index.html. I changed:\n\n- index.html\n- style.css\n- app.js\n- data.json",
+            "I changed style.css, app.js, data.json and before.png. Open index.html.",
+            // The same one again is no other.
+            "index.html has a header. In index.html it stays. index.html is small, index.html is quick, index.html is done.",
+            // A number and a short word are no files.
+            "Version 1.2, 1.3 and 1.4 are in index.html, e.g. for 0.5.",
+        ] {
+            assert!(!listed(words), "{words}");
+        }
+        for words in [
+            "Changed:\n- index.html\n- style.css\n- app.js\n- data.json",
+            "Changed:\n\n1. `index.html`: the header\n2. `style.css`: its color\n3. `app.js`\n\n4. `data.json`",
+            "## Page\n- **index.html** has a header\n- style.css\n\n## Code\n- app.js\n- data.json\n\nAll tests pass.",
+            "| File | What |\n|---|---|\n| index.html | header |\n| style.css | color |\n| app.js | |\n| data.json | |",
+            "```\nshop/\n├── index.html\n├── style.css\n├── app.js\n└── data.json\n```",
+            "index.html\nstyle.css\napp.js\ndata.json",
+            "I changed index.html, style.css, app.js and data.json.",
+            "- `my shop.html`\n- `style.css`\n- `app.js`\n- `data.json`",
+            // It does not matter that the others are older or gone.
+            "Changed: index.html, old/a.ts, old/b.ts, old/c.ts.",
+        ] {
+            assert!(listed(words), "{words}");
+        }
     }
 }

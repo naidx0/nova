@@ -745,6 +745,10 @@ pub struct Ended {
     /// More about each site among these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sites: Vec<Site>,
+    /// Those of `made` that its last words name only in a list of four or more, so none of them is the result. An older window passes
+    /// over it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listed: Vec<String>,
     /// The last file or site of this computer that the agent opened for the person. It can be none of `made`: an older one, or one
     /// that lies elsewhere. Nothing: it opened none, or an engine from before 0.0.15 ended it. An older window passes over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -802,12 +806,13 @@ fn looks(url: &str) -> Option<u8> {
 
 impl Ended {
     /// What its person is to look at: what the agent showed, whatever that is. Else the first page that it names, and so on. Of
-    /// pictures the last one, for one says what was before and then what is now. `seen`: this one was seen elsewhere.
+    /// pictures the last one, for one says what was before and then what is now. Nothing of a list of many. `seen`: this one was
+    /// seen elsewhere.
     pub fn result(&self, seen: impl Fn(&str) -> bool) -> Option<&str> {
         if let Some(it) = self.shown.as_deref() {
             return Some(it).filter(|it| !seen(it));
         }
-        let all = self.came().enumerate().filter(|it| !seen(it.1));
+        let all = self.came().enumerate().filter(|(_, it)| !seen(it));
         let all = all.filter_map(|(n, it)| Some((looks(it)?, n, it)));
         all.min_by_key(|(looks, n, _)| (*looks, if *looks == 4 { usize::MAX - n } else { *n })).map(|it| it.2)
     }

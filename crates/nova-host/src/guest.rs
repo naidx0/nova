@@ -650,6 +650,7 @@ mod tests {
             seen: None,
             numbers: vec![],
             made: vec![],
+            listed: vec![],
             sites: vec![],
             shown: None,
             goes_on: None,

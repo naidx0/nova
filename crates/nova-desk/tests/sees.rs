@@ -5044,6 +5044,25 @@ fn of_all_that_came_out_one_is_the_result_or_none() {
     assert_eq!(first, 1);
 }
 
+/// What the last words name only in a list of many files is a name among the others, and no card (#755, number 184).
+#[test]
+fn what_stands_only_in_a_list_of_many_is_no_result() {
+    let w = World::new(1);
+    let url = |it: &str| format!("file:///shop/{it}");
+    let made = ["index.html", "shop.png", "plan.pdf"].map(url).to_vec();
+    let first = |listed: &[&str], shown: Option<&str>| {
+        let listed = listed.iter().map(|it| url(it)).collect();
+        let ended = Ended { made: made.clone(), listed, shown: shown.map(url), ..Ended::default() };
+        let all = w.app.desk.made(ThingId::new(), ItemId::new(), &ended);
+        assert_eq!(all.len(), 3, "each of them can be opened");
+        all.iter().find(|it| it.main).map(|it| it.url.rsplit('/').next().unwrap().to_owned())
+    };
+    assert_eq!(first(&[], None).as_deref(), Some("index.html"));
+    assert_eq!(first(&["index.html"], None).as_deref(), Some("plan.pdf"), "a sentence names this one");
+    assert_eq!(first(&["index.html", "shop.png", "plan.pdf"], None), None);
+    assert_eq!(first(&["index.html"], Some("index.html")).as_deref(), Some("index.html"), "it showed it");
+}
+
 /// Two folders have a file of the same name, and what was only looked at has no lines.
 #[test]
 fn what_came_out_says_how_many_lines_this_turn_changed_in_it() {
