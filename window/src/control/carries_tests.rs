@@ -476,16 +476,21 @@ fn whoever_chooses_sees_both_sides_and_takes_the_other_one() {
     a.run(16.0);
 }
 
+/// The tea of both has more words than there is room for.
+fn too_long(both: [&Screen; 2]) {
+    for (s, word) in both.into_iter().zip(["there", "here"]) {
+        let tea = s.window.nova.data.join(".agents/skills/tea");
+        std::fs::write(tea.join("a.md"), (0..450).map(|n| format!("{word} {n}\n")).collect::<String>()).unwrap();
+        std::fs::write(tea.join("z.md"), word).unwrap();
+    }
+}
+
 /// What does not have room in the sheet is said to be too long, and not to be without words.
 #[test]
 fn a_file_that_is_too_long_for_the_sheet_says_so() {
     let book = MemoryLookup::new();
     let (mut a, mut b) = both_have(&book);
-    for (s, word) in [(&a, "there"), (&b, "here")] {
-        let tea = s.window.nova.data.join(".agents/skills/tea");
-        std::fs::write(tea.join("a.md"), (0..450).map(|n| format!("{word} {n}\n")).collect::<String>()).unwrap();
-        std::fs::write(tea.join("z.md"), word).unwrap();
-    }
+    too_long([&a, &b]);
     visits(&mut b, "1 only on Studio, 3 different");
     b.press("#over-choose-0");
     b.run(500.0);
@@ -793,4 +798,40 @@ fn pictures_of_what_both_have_differently() {
     b.until("its own tea", |s| words(s, "tea").contains("in the shop") && !has(s, "stock"));
     b.run(1_500.0);
     shots(&mut b, "night-7-undone");
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_what_is_too_long_and_of_the_way_back() {
+    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    too_long([&a, &b]);
+    let shots = |s: &mut Screen, name: &str| {
+        for look in ["night", "dusk"] {
+            s.window.nova.act(|d| assert!(d.set("frame", look)));
+            s.run(600.0);
+            s.shots(&format!("differs-{look}-{name}"), &SIZES, 400.0);
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.run(400.0);
+    };
+    visits(&mut b, "1 only on Studio, 3 different");
+    b.press("#over-choose-0");
+    b.run(500.0);
+    b.press("#side-0-1-see");
+    b.until("the files", |s| s.says(".differs-words").contains("z.md"));
+    let last = *b.all(".differs-words .differs-does").last().unwrap();
+    b.window.ui.scroll_into_view(last, ScrollBlock::End);
+    shots(&mut b, "8-too-long");
+    b.key(Key::Escape, Default::default());
+    b.run(400.0);
+    b.press("#over-0");
+    b.until("all of it", |s| line(s).0.contains("soup went there"));
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed(false).is_empty());
+    a.press("#connections");
+    a.press("#this-computer");
+    a.run(600.0);
+    shots(&mut a, "9-this-computer");
 }
