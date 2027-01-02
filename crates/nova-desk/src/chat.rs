@@ -705,7 +705,6 @@ pub(crate) fn is_blank(item: &Item) -> bool {
         Body::Thought { text, .. } => !text.contains(char::is_alphanumeric),
         // How its step of a plan went, which stands there.
         Body::Did(did) => did.what == What::Plan && did.name.is_empty() && did.no.is_none(),
-        Body::Showed(it) => it.urls.is_empty(),
         _ => false,
     }
 }

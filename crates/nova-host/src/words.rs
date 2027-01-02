@@ -380,7 +380,6 @@ pub fn text_size(body: &Body) -> usize {
         Body::Shared(it) => it.name.len(),
         Body::Speaks(_) => 0,
         Body::Ended(ended) => ended.wrote.iter().map(|file| file.path.len() + 40).sum(),
-        Body::Showed(it) => files_size(&it.urls),
         Body::Unknown(odd) => odd.to_string().len(),
     }
 }

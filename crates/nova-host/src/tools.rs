@@ -7,7 +7,7 @@
 use crate::{
     Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
-    library, made, memory, opened, own, picks, plans, rooms, routines,
+    library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
     turn::{self, Order},
     visits,
@@ -2942,7 +2942,6 @@ impl Host {
         }
         let command = matches!(kind, Kind::Terminal { .. });
         let behind = (reads || alone) && is_web(&kind);
-        let shows = !reads && !behind;
         let loads = matches!(kind, Kind::Page { .. }) && !self.core().has_window();
         let loads = if loads { format!(" {NO_WINDOW}, so it loads when there is one.") } else { String::new() };
         let (it, again, gone) = self.write_open(|w, needed| {
@@ -2996,9 +2995,6 @@ impl Host {
                     ItemId::new(),
                     Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
                 )?;
-                if shows {
-                    made::opened(w, thing, &it.kind)?;
-                }
                 let gone = self.makes_room(w, needed, thing, it.id)?;
                 return Ok((it, true, gone));
             }
@@ -3021,9 +3017,6 @@ impl Host {
                 ItemId::new(),
                 Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
             )?;
-            if shows {
-                made::opened(w, thing, &it.kind)?;
-            }
             if wake {
                 crate::commands::begin(w, thing, id, turn, true)?;
             }
@@ -3502,9 +3495,6 @@ impl Host {
             self.spawn(async move { drop(host.files(|_| Ok(())).await) });
         }
         for item in &news.items {
-            if matches!(&item.body, Body::Showed(it) if it.urls.is_empty()) {
-                self.spawn(made::stands(self.clone(), item.clone()));
-            }
             if let Body::Ended(_) = &item.body
                 && let Some(turn) = item.run
             {
@@ -5767,7 +5757,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
             Body::Compacted(_) => format!("Nova: {}", nova_model::SHORTENED),
             Body::Shared(it) => format!("Put into the room for everybody: {}", it.name),
             // Its own business, and it can be long.
-            Body::Thought { .. } | Body::Showed(_) | Body::Unknown(_) => continue,
+            Body::Thought { .. } | Body::Unknown(_) => continue,
         };
         let text = text.trim();
         // The first one may be all that somebody wants to read.

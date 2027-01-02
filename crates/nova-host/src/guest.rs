@@ -372,8 +372,6 @@ impl Guest {
                     it.plan = None;
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
-                // As the step that opened it.
-                Body::Showed(it) => *it = nova_model::Showed::default(),
                 // That is from before the invitation, too.
                 Body::Compacted(it) => it.says.clear(),
                 Body::Did(_) | Body::Unknown(_) => {
