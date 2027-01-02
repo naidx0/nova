@@ -1378,7 +1378,7 @@ fn the_plug_opens_the_connections() {
     let mut s = Screen::new();
     s.press("#connections");
     s.run(100.0);
-    assert_eq!(s.all("#connect-linear").len(), 1, "{}", s.text());
+    assert_eq!(s.all("#shop-add").len(), 1, "{}", s.text());
     let lit = |s: &mut Screen| ["#settings.on", "#connections.on", "#usage.on"].map(|it| s.all(it).len());
     assert_eq!(lit(&mut s), [0, 1, 0], "one of them says where one is");
     s.general();

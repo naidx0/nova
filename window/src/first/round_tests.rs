@@ -138,6 +138,8 @@ pub fn two_with(
         b.until("its page", |s| !s.window.nova.went.is_empty());
         let id = b.window.nova.desk.servers()[0].id;
         b.acts(&format!("#server-{id}"));
+        // A quick engine has its line in the list still, and then it is opened for that.
+        b.home();
         b.until("it is not signed in", |s| s.says(&format!("#need-server-{id}")).contains("Sign in"));
     }
     joins(&mut b, &mut a);
