@@ -426,7 +426,7 @@ fn it_says_what_the_glass_is_for() {
     let mut s = opened();
     page(&mut s, "appearance");
     let says = |s: &mut Screen| s.sees(".settings-line:has(.glass-row) .settings-about");
-    assert_eq!(says(&mut s), ["For menus and pop-ups, not the chat box"]);
+    assert_eq!(says(&mut s), ["For menus and pop-ups"]);
     s.window.ui.set_reduced_transparency(true);
     s.run(300.0);
     assert_eq!(says(&mut s), ["This screen shows no glass"]);
