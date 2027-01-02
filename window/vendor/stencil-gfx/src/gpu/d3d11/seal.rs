@@ -109,9 +109,22 @@ mod tests {
 	};
 
 	/// Nobody brought these two, so the first start of each version loaded the
-	/// compiler for them alone.
+	/// compiler for them alone. Other tests load it too, and it stays, so this is a
+	/// program of its own.
 	#[test]
 	fn nova_what_seals_a_window_is_compiled_by_nobody() {
+		const ALONE: &str = "NOVA_TEST_SEAL";
+		if std::env::var_os(ALONE).is_none() {
+			let name = "gpu::d3d11::seal::tests::nova_what_seals_a_window_is_compiled_by_nobody";
+			let me = std::process::Command::new(std::env::current_exe().unwrap())
+				.args(["--exact", name])
+				.env(ALONE, "1")
+				.output()
+				.unwrap();
+			let said = String::from_utf8_lossy(&me.stdout);
+			assert!(said.contains("1 passed"), "{said}");
+			return;
+		}
 		let device = pollster::block_on(async {
 			for adapter in Adapter::<Direct3D11>::list(InstanceDesc::default()).await {
 				if let Ok(device) = adapter.open().await {
@@ -122,16 +135,12 @@ mod tests {
 		});
 		// SAFETY: it only asks.
 		let compiler = || unsafe { GetModuleHandleW(w!("d3dcompiler_47.dll")) };
-		assert!(compiler().is_err(), "somebody else loads it");
 		Seal::new(&device.0.raw.0).unwrap();
 		assert!(compiler().is_err(), "the compiler is there");
-	}
-
-	#[test]
-	fn nova_what_seals_a_window_was_made_of_what_stands_here() {
 		for (entry, profile, brought) in [("vs", "vs_5_0", VERTEX), ("ps", "ps_5_0", PIXEL)] {
 			let made = fxc::compile(HLSL, entry, profile).unwrap();
 			assert!(*made == *brought, "seal-{entry}.bin is to be written anew");
 		}
+		assert!(compiler().is_ok(), "it does not see the compiler, so this test says nothing");
 	}
 }
