@@ -126,7 +126,8 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* The word beside a sign, which the kit makes. */
 .tooltip { font: var(--interface); zoom: var(--larger); animation-duration: var(--comes); border: 0; color: var(--words); overflow: hidden; }
 /* An unbroken command must shrink inside the row before it can wrap. The full command stays in the steps. */
-.tooltip::part(label) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.tooltip::part(label) { font: var(--interface); min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.tooltip::part(row) { font: var(--interface); }
 .tooltip.rows::part(label) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 /* Who helps: the icon of whoever makes its agent, in the colour of that one, which `marks::colour` says. A small sign at its foot
    says how it stands. The icon is cut there, so both are clear on every ground, whatever is said there of its icons. */
