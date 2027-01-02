@@ -11,6 +11,8 @@ use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, ScrollPhase}
 
 use crate::tests::{BUILT, Screen};
 
+mod stacks;
+
 thread_local! {
     /// Every card that asked for what is in it.
     pub static PICTURED: std::cell::RefCell<HashSet<String>> = Default::default();
@@ -91,10 +93,8 @@ fn paper(lines: &[&str]) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact control::tests::library::pictures_of_all_types`
-#[test]
-#[ignore = "pictures to look at"]
-fn pictures_of_all_types() {
+/// What a shop has of its agents: some of each kind, over a few days, and in four projects.
+fn shop() -> (Screen, Vec<Piece>) {
     use nova_model::{Workspace, WorkspaceId};
     let (mut s, sold) = talk();
     s.window.nova.act(|d| d.rename(sold, "What sold"));
@@ -226,6 +226,14 @@ say The numbers are in."#);
         _ => [246, 242, 234, 255],
     });
     crate::files::small::saw(url, &s.window.nova.data, dots.map(stencil_ui::color::PremulRgba8).collect());
+    (s, all)
+}
+
+/// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact control::tests::library::pictures_of_all_types`
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_all_types() {
+    let (mut s, all) = shop();
     library(&mut s, &all, all.len());
     let shoots = |s: &mut Screen, more: &str| {
         for (wide, name) in [(1440.0, "library-1440"), (900.0, "library-900"), (480.0, "library-480")] {
@@ -1132,7 +1140,12 @@ fn what_is_in_the_cards_comes_a_few_at_a_time() {
 }
 
 /// Down and up again through so many, some lines at a time and then as fast as it goes, so that a hundred are enough for it.
-fn scrolls(many: usize, mut each: impl FnMut(&mut Screen, InputEvent)) {
+fn scrolls(many: usize, each: impl FnMut(&mut Screen, InputEvent)) {
+    scrolls_of(many, many, false, each);
+}
+
+/// The same, with so many things of each session. `open`: the first of these stacks is.
+fn scrolls_of(many: usize, of_each: usize, open: bool, mut each: impl FnMut(&mut Screen, InputEvent)) {
     let (mut s, _) = talk();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let few = things(&mut s, 99);
@@ -1143,9 +1156,17 @@ fn scrolls(many: usize, mut each: impl FnMut(&mut Screen, InputEvent)) {
         name: format!("{n} {}", few[n % 99].name),
         ..few[n % 99].clone()
     };
-    let all: Vec<_> = (0..many).map(same).collect();
+    let mut all: Vec<_> = (0..many).map(same).collect();
+    for its in all.chunks_mut(of_each).skip(1) {
+        let (thing, from) = (ThingId::new(), format!("Session {}", its[0].name));
+        its.iter_mut().for_each(|it| (it.thing, it.from) = (thing, from.clone()));
+    }
     library(&mut s, &all, many);
     s.run(1_000.0);
+    if open {
+        s.press(".stack .piece-one");
+        s.run(1_000.0);
+    }
     let list = s.one(".centre-scroll");
     let (x, y) = s.middle(list);
     BUILT.set(0);
@@ -1203,10 +1224,15 @@ fn how_long_ten_thousand_take_to_scroll() {
 #[ignore = "measures, on an idle computer"]
 fn how_long_the_library_takes() {
     let mut said = String::new();
-    for many in [200, 1_000, 10_000] {
+    // All of one session, and ten of each.
+    for (many, of_each) in [(200, 200), (1_000, 1_000), (10_000, 10_000), (1_000, 10), (10_000, 10)] {
         let (mut s, _) = talk();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-        let all = things(&mut s, many);
+        let mut all = things(&mut s, many);
+        for (n, its) in all.chunks_mut(of_each).enumerate().skip(1) {
+            let (thing, from) = (ThingId::new(), format!("Session {n}"));
+            its.iter_mut().for_each(|it| (it.thing, it.from) = (thing, from.clone()));
+        }
         library(&mut s, &all, many);
         s.run(1_000.0);
         let list = s.one(".centre-scroll");
@@ -1226,7 +1252,7 @@ fn how_long_the_library_takes() {
             whole.sort_by(f64::total_cmp);
             works.sort_by(f64::total_cmp);
             said += &format!(
-                "library {many} {what}: p50 {:.2} p95 {:.2} most {:.2} ms, without drawing p95 {:.2} ms\n",
+                "library {many} by {of_each} {what}: p50 {:.2} p95 {:.2} most {:.2} ms, without drawing p95 {:.2} ms\n",
                 whole[120], whole[227], whole[239], works[227]
             );
         }
