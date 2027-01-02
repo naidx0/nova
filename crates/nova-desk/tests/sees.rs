@@ -1232,6 +1232,16 @@ fn the_line_over_the_box_says_no_step_that_stands_in_the_talk() {
     let two = w.add(step("Rounding all prices"));
     assert_eq!(now(&w), "Working");
     w.ends(&two, CallState::Done);
+    // Who reads further up does not see that step, unless it is the one that they opened.
+    let three = w.add(runs(Tool::Run, "npm test"));
+    w.0.app.desk.hand_at(thing, Hand::Above);
+    assert_eq!(now(&w), "Run the tests");
+    w.0.app.desk.unfold(thing, RowId { item: three.id, part: Part::Live });
+    assert_eq!(now(&w), "Working", "it is open there");
+    w.0.app.desk.unfold(thing, RowId { item: three.id, part: Part::Live });
+    assert_eq!(now(&w), "Run the tests");
+    w.0.app.desk.hand_at(thing, Hand::Away);
+    w.ends(&three, CallState::Done);
     w.add(Body::Thought { text: "Hm.".into(), took: None });
     assert_eq!(now(&w), words::THINKING);
 }
