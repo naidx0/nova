@@ -1835,7 +1835,7 @@ fn a_session_is_named_anew_from_its_menu_and_agents_name_none_when_it_is_off() {
     s.until("another name", |s| row(s, &name).is_some() && row(s, "Mine").is_none());
 
     assert!(s.window.nova.desk.names_sessions(), "agents do it by themselves");
-    s.sheet("agents");
+    s.sheet("sessions");
     s.run(300.0);
     s.press("#names");
     s.run(300.0);

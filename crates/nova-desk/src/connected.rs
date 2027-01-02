@@ -889,7 +889,12 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if !it.stuck.is_empty() => (
             GOOD,
             it.stuck.clone(),
-            Some(if it.renew.is_empty() { LOOK } else { ("Update", Does::Run(it.renew.clone())) }),
+            match () {
+                // It comes by itself, and a press would change nothing.
+                () if it.stuck == nova_model::waits_for_idle(&it.newer) => None,
+                () if it.renew.is_empty() => Some(("Retry", Does::Renew(at))),
+                () => Some(("Update", Does::Run(it.renew.clone()))),
+            },
         ),
         Is::Good if !it.newer.is_empty() => {
             let about = format!("{}, {} available", version(d, at, row).unwrap_or_default(), it.newer);

@@ -112,15 +112,11 @@ pub fn has_keys(s: &Screen, what: &str) -> bool {
     s.window.ui.focused().is_some_and(|it| s.window.ui.matches(it, what))
 }
 
-/// Behind the dots of the row of a program.
-fn of_its_menu(s: &mut Screen, says: &str) -> Was {
-    const MORE: &str = "#open-program-1 [data-does=\"more\"]";
-    if s.all(MORE).is_empty() {
-        s.opens("#program-1");
-        s.run(400.0);
-    }
-    let was = presses(s, MORE);
-    s.choose(says);
+/// In the part of an agent.
+fn of_its_part(s: &mut Screen, key: &str) -> Was {
+    s.opens("#program-1");
+    s.run(400.0);
+    let was = presses(s, &format!("#open-program-1 [data-does=\"{key}\"]"));
     s.run(400.0);
     was
 }
@@ -152,7 +148,7 @@ fn to_sign_out_is_asked_at_the_row_and_says_of_what_and_where() {
         let mut s = with_an_agent();
         sized(&mut s, size);
         connected(&mut s);
-        let was = of_its_menu(&mut s, "Sign out");
+        let was = of_its_part(&mut s, "sign-out");
         let here = s.window.nova.desk.nick(0);
         assert_eq!(s.says(".yes-title"), format!("Sign out of Antigravity on {here}?"));
         assert_eq!(s.says("#yes"), "Sign out");
@@ -350,12 +346,12 @@ fn a_question_outlives_what_it_stood_at() {
     for size in SIZES {
         sized(&mut s, size);
         s.press("#find");
-        s.types("linear");
+        s.types("stripe");
         s.run(300.0);
-        s.press("#find-linear");
+        s.press("#find-stripe");
         s.run(1_000.0);
         assert!(s.all(".find").is_empty(), "the search made way");
-        assert_eq!(s.says(".yes-title"), "Connect Linear?", "{size:?}");
+        assert_eq!(s.says(".yes-title"), "Connect Stripe?", "{size:?}");
         whole(&mut s);
         s.key(Key::Escape, PLAIN);
         s.run(500.0);
@@ -495,7 +491,7 @@ fn whatever_a_press_opens_opens_at_what_was_pressed() {
         let was = or_the_list(&mut s, was);
         wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("Delete: {it}")));
         closes(&mut s);
-        s.sheet("agents");
+        s.sheet("sessions");
         s.window.ui.scroll_into_view(s.one("#import-sessions"), stencil_ui::ScrollBlock::Center);
         s.run(400.0);
         let was = presses(&mut s, "#import-sessions");
@@ -508,7 +504,7 @@ fn whatever_a_press_opens_opens_at_what_was_pressed() {
         s.key(Key::Escape, PLAIN);
         s.run(400.0);
         connected(&mut s);
-        let was = of_its_menu(&mut s, "Sign out");
+        let was = of_its_part(&mut s, "sign-out");
         wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("Sign out: {it}")));
         closes(&mut s);
         s.every();

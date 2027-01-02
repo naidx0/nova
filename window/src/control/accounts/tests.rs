@@ -13,7 +13,8 @@ mod others;
 mod out;
 mod remote;
 
-const SWITCH: &str = "[id^=\"does-program-\"]";
+/// The sign-ins of the one agent in its part on the page for agents.
+const SEATS: &str = ".roster-part [aria-label=\"Accounts\"] .seat";
 
 fn several() -> Screen {
     Screen::with(|data| std::fs::create_dir(data.join("accounts")).unwrap())
@@ -24,12 +25,18 @@ fn home(s: &Screen, id: &str) -> PathBuf {
 }
 
 fn connected(s: &mut Screen) {
-    s.press("#settings");
-    s.press("#to-connections");
-    s.home();
-    s.until("the agent", |s| s.all("[id^=\"program-\"]").len() == 1);
-    s.opens("[id^=\"program-\"]");
-    s.until("the button", |s| !s.all(SWITCH).is_empty());
+    crate::control::tests::agents(s);
+    s.until("the agent", |s| s.all(".roster-name").len() == 1);
+    if s.all(".roster-part").is_empty() {
+        s.press("[id^=\"program-\"]");
+        s.run(400.0);
+    }
+    s.until("its accounts", |s| !s.all(SEATS).is_empty());
+}
+
+/// As they stand there, and the one with the check mark.
+fn seats(s: &Screen) -> (Vec<String>, Vec<String>) {
+    (s.each(&format!("{SEATS} b")), s.each(&format!("{SEATS}:has(.seat-sign .ico) b")))
 }
 
 fn names(s: &Screen) -> Vec<String> {
@@ -58,38 +65,20 @@ fn second(s: &mut Screen) {
 }
 
 #[test]
-fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is_used() {
+fn another_account_signs_in_beside_the_first_and_one_press_changes_which_one_is_used() {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let mut s = several();
     s.run(200.0);
     connected(&mut s);
-    assert_eq!(s.says(SWITCH), "Switch account");
-    s.shots("accounts-row", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
-    s.press(SWITCH);
-    assert_eq!((names(&s), chosen(&s)), (vec!["Account 1".to_owned()], vec!["Account 1".to_owned()]));
-    assert!(!s.all(".shop").is_empty(), "the page stays under it");
-    for wide in [1440.0, 900.0] {
-        s.window.ui.set_viewport(wide, if wide > 1000.0 { 900.0 } else { 700.0 }, 2.0);
-        s.run(400.0);
-        let [glass, row] = [(".accounts", ".sheet"), (SWITCH, ".shop-is")].map(|(it, of)| {
-            let node = s.window.ui.closest(s.all(it)[0], of).unwrap();
-            s.rect(node)
-        });
-        assert!((glass[0] + glass[2] - row[0] - row[2]).abs() < 1.0, "it ends where its row ends: {glass:?} {row:?}");
-    }
+    assert_eq!(seats(&s), (vec!["Account 1".to_owned()], vec!["Account 1".to_owned()]));
     // What comes along is said where the pointer rests and not under the button.
-    let new = s.all("#account-new")[0];
-    assert!(
-        s.window
-            .ui
-            .attr(new, "title")
-            .and_then(|it| it.text().map(|it| it.contains("Your instructions carry over")))
-            .unwrap_or_default()
-    );
-    assert!(!s.says(".accounts").contains("Your instructions carry over"), "{}", s.says(".accounts"));
+    const NEW: &str = ".roster-part [data-does=\"new-account\"]";
+    let title = s.window.ui.attr(s.one(NEW), "title").unwrap().text().unwrap().into_owned();
+    assert!(title.contains("Your instructions carry over. MCP servers set up in"), "{title}");
+    assert!(!s.says(".roster-part").contains("Your instructions carry over"), "{}", s.says(".roster-part"));
     s.shots("accounts-one", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
 
-    s.press("#account-new");
+    s.press(NEW);
     let first = crate::terminal::tests::first(&s);
     // PowerShell has quotes of its own inside the outer ones.
     let ends = |it: &str| it.trim_end_matches(['"', '\'']).ends_with("in");
@@ -104,32 +93,29 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
     assert_eq!(s.window.nova.desk.front(), nova_desk::View::Connections, "one is where one pressed");
 
     connected(&mut s);
-    s.press(SWITCH);
-    s.until("both", |s| names(s).len() == 2 && !s.says("#account-2").contains("Sign in"));
-    assert_eq!(chosen(&s), ["Account 1"], "a sign-in changes nothing by itself");
+    s.until("both", |s| seats(s).0.len() == 2 && !s.each(SEATS)[1].contains("Sign in"));
+    assert_eq!(seats(&s).1, ["Account 1"], "a sign-in changes nothing by itself");
     s.shots("accounts-two", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
-    s.press("#account-2");
+    s.press(&format!("{SEATS} [data-does=\"use\"]"));
     s.run(300.0);
-    assert!(s.all(".accounts").is_empty(), "it is done and goes");
-    s.press(SWITCH);
-    assert_eq!(chosen(&s), ["Account 2"]);
+    assert_eq!(seats(&s).1, ["Account 2"]);
+    s.press("#seat-pretend-2");
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     assert!(
-        s.all(".accounts").is_empty() && !s.all(".shop-open").is_empty(),
-        "Escape closes the glass and not what lies under it"
+        s.all(".pop:not(.closing)").is_empty() && !s.all(".roster-part").is_empty(),
+        "Escape closes the menu and not what lies under it"
     );
 
-    s.press(SWITCH);
-    s.press("#account-");
-    s.press(SWITCH);
-    s.press("#more-account-2");
+    s.press(&format!("{SEATS} [data-does=\"use\"]"));
+    s.run(300.0);
+    assert_eq!(seats(&s).1, ["Account 1"]);
+    s.press("#seat-pretend-2");
     s.choose("Sign out");
     s.until("signed out", |_| !mark.exists());
     s.until("its terminal has gone, too", |s| s.all(".term").is_empty());
     connected(&mut s);
-    s.press(SWITCH);
-    assert!(s.says("#account-2").contains("Sign in"), "{}", s.says("#account-2"));
+    assert!(s.each(SEATS)[1].contains("Sign in"), "{:?}", s.each(SEATS));
 }
 
 #[test]
@@ -138,17 +124,18 @@ fn an_account_is_renamed_and_one_that_is_signed_out_can_be_removed() {
     s.run(200.0);
     second(&mut s);
     connected(&mut s);
-    s.press(SWITCH);
-    s.press("#more-account-2");
+    s.press("#seat-pretend-2");
     let offers = s.each("[role=\"menuitem\"]");
-    assert!(offers.contains(&"Sign out".to_owned()) && !offers.iter().any(|it| it.starts_with("Remove")), "{offers:?}");
+    assert_eq!(offers[offers.len() - 2..], ["Sign out", "Remove account"], "also while somebody is signed in");
     s.shot("accounts-more");
     s.choose("Rename");
     s.takes_all();
     s.types("Work");
     s.shots("accounts-name", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
     s.key(Key::Enter, Modifiers::default());
-    s.until("its name", |s| names(s) == ["Account 1", "Work"]);
+    s.until("its name", |s| seats(s).0 == ["Account 1", "Work"]);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
 
     std::fs::remove_file(home(&s, "2").join("in")).unwrap();
     s.window.nova.act(|d| {
@@ -159,14 +146,14 @@ fn an_account_is_renamed_and_one_that_is_signed_out_can_be_removed() {
     });
     // As the page does each time that it comes in front.
     s.window.nova.act(nova_desk::Desk::look_again);
-    s.until("signed out", |s| s.says("#account-2").contains("Sign in"));
-    s.press("#more-account-2");
+    s.until("signed out", |s| s.each(SEATS)[1].contains("Sign in"));
+    s.press("#seat-pretend-2");
     // Nothing brings it back, so it asks once.
     s.choose("Remove account");
     s.run(300.0);
-    assert_eq!(names(&s), ["Account 1", "Work"]);
-    s.choose("Remove Work");
-    s.until("it is gone", |s| names(s) == ["Account 1"]);
+    assert_eq!(seats(&s).0, ["Account 1", "Work"]);
+    s.choose("Remove WorkIts folder stays on this computer");
+    s.until("it is gone", |s| seats(s).0 == ["Account 1"]);
     assert!(home(&s, "2").exists(), "what lies in its folder is the person's");
 }
 

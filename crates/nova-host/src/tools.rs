@@ -596,8 +596,7 @@ fn works_with(thing: &Thing) -> Option<String> {
     })
 }
 
-const ONLY_READS: &str =
-    "The person lets you only read. They change that in the settings, under Agent permissions. Say what you would do.";
+const ONLY_READS: &str = "The person lets you only read. They change that in Connections, Agents, under Agent permissions. Say what you would do.";
 
 // The slot stays with the worker on early return and with its result until joined or discarded.
 type FileLookup = JoinHandle<(Vec<String>, SemaphorePermit<'static>)>;

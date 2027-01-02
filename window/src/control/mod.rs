@@ -56,6 +56,9 @@ pub mod plus;
 mod programs;
 #[cfg(test)]
 mod programs_tests;
+mod roster;
+#[cfg(test)]
+pub mod roster_tests;
 pub(crate) mod row;
 #[cfg(test)]
 mod shop_read;
@@ -76,6 +79,8 @@ mod skills;
 pub mod table;
 #[cfg(test)]
 pub mod tests;
+#[cfg(test)]
+mod to_agents_tests;
 mod ways;
 mod writing;
 
@@ -127,7 +132,9 @@ pub enum List {
     /// What is not set up yet.
     SetUp,
     Appearance,
+    /// Their page in Connections. It stands in no settings either.
     Agents,
+    Sessions,
     Browser,
     Notifications,
     /// The page Connections. It is a tab and stands in no settings.
@@ -141,18 +148,19 @@ pub enum List {
 const SETTINGS: &[(List, &str, &str)] = &[
     (List::SetUp, "set-up", "Set up"),
     (List::Appearance, "appearance", "Appearance"),
-    (List::Agents, "agents", "Agents"),
+    (List::Sessions, "sessions", "Sessions"),
     (List::Browser, "browser", "Browser"),
     (List::Notifications, "notifications", "Notifications"),
     (List::Keys, "keys", "Shortcuts"),
     (List::Computers, "computers", "Computers"),
 ];
 
-/// It stands between them, and leads to its own page.
-const CONNECTIONS: (List, &str, &str) = (List::Connected, "connections", "Connections");
+/// They stand between them, and each leads to its own page.
+const AWAY: [(List, &str, &str); 2] =
+    [(List::Agents, "agents-page", "Agents"), (List::Connected, "connections", "Connections")];
 
 /// They stand under "General", which folds out.
-const GENERAL: [List; 5] = [List::Appearance, List::Agents, List::Browser, List::Notifications, List::Computers];
+const GENERAL: [List; 5] = [List::Appearance, List::Sessions, List::Browser, List::Notifications, List::Computers];
 
 /// One of the five that go before what came in, and what it shows alone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -299,6 +307,8 @@ pub struct Page {
     stands: Option<shop::Stood>,
     /// What the page shows.
     side: shop::Side,
+    /// Where the way back from the page for agents leads.
+    back: shop::Side,
     /// The next picture of it begins at its top, wherever one was.
     tops: Cell<bool>,
     /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
@@ -520,9 +530,9 @@ impl Page {
         let seen = connected::shows(d);
         if self.seen && !seen {
             // What one looked at is still there when one comes back. What was removed is gone.
-            let (side, open) = (self.side.clone(), self.open);
+            let (side, back, open) = (self.side.clone(), self.back.clone(), self.open);
             self.leave();
-            (self.side, self.open) = (side, open);
+            (self.side, self.back, self.open) = (side, back, open);
             self.gone.iter_mut().for_each(|it| it.until = d.now());
         }
         // How often a service was used is asked for each time one comes to look.
@@ -545,6 +555,8 @@ impl Page {
             // Only the keys that went there since the pointer left hold a row. A press leaves it chosen for ever.
             self.left_at = self.left_at.filter(|_| self.left_at == self.at);
             self.connected.still = self.under || self.at.is_some() && self.left_at.is_none();
+            // However one came there.
+            self.connected.every |= self.side == shop::Side::Agents;
             let turn = self.connected.turn(d, open, clock);
             self.asks.extend(turn.asks);
             due = turn.next;
@@ -571,10 +583,6 @@ impl Page {
             let there = shop::places(d, self);
             self.at = self.at.filter(|at| there.contains(at));
             self.open = self.open.filter(|at| shop::is_there(d, self, *at));
-            // Nobody looks at a list with nothing in it, while the line that says what went wrong is behind it.
-            if self.side == shop::Side::Agents && connected::knows_agents(d) && !shop::adds_agents(d, self) {
-                self.side = Default::default();
-            }
         }
         let ends = self.gone.iter().map(|it| it.until).min();
         due.into_iter().chain(ends.map(|at| clock + (at - d.now()).max(0) as f64 / 1000.0)).reduce(f64::min)
@@ -1361,7 +1369,7 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
         Key::Left | Key::Right if on_panel(nova) => return moments::goes(nova, if key == Key::Left { -1 } else { 1 }),
         Key::Left | Key::Right => {
             // The connections have a page of their own, and no key leads there by the way.
-            let all: Vec<_> = in_order(nova).into_iter().filter(|it| *it != List::Connected).collect();
+            let all: Vec<_> = in_order(nova).into_iter().filter(|it| AWAY.iter().all(|away| away.0 != *it)).collect();
             let Some(at) = all.iter().position(|it| *it == list) else { return };
             let to = at.saturating_add_signed(if key == Key::Left { -1 } else { 1 }).min(all.len() - 1);
             return open(nova, all[to]);
@@ -1638,6 +1646,9 @@ pub fn is_computers(nova: &Nova) -> bool {
 /// The settings with this list, over whatever is open. Where it lies in "General", that opens too. The connections are a
 /// page of their own, in a tab.
 pub fn open(nova: &mut Nova, list: List) {
+    if list == List::Agents {
+        return connected::all_agents(nova);
+    }
     if list == List::Connected {
         // It is no sheet that lies over Nova's own talk, so that goes.
         if nova.is_open(crate::reach::NAME) {
@@ -1708,8 +1719,9 @@ pub fn to(nova: &mut Nova, to: nova_desk::Where) {
 
 /// The settings with this one in sight, and the keyboard on it.
 pub fn to_setting(nova: &mut Nova, key: &'static str) {
-    let (list, rare) = nova.desk.setting(key).map_or((List::Agents, true), |it| (page_of(it.sheet()), it.is_rare()));
-    to_row(nova, list, rare, format!(".settings-page #{key}, .settings-page [id^='{key}-'][aria-checked=true]"));
+    let (list, rare) = nova.desk.setting(key).map_or((List::Sessions, true), |it| (page_of(it.sheet()), it.is_rare()));
+    let on = if list == List::Agents { ".roster" } else { ".settings-page" };
+    to_row(nova, list, rare, format!("{on} #{key}, {on} [id^='{key}-'][aria-checked=true]"));
 }
 
 /// The page of the settings of the desk.
@@ -1718,6 +1730,7 @@ fn page_of(sheet: nova_desk::settings::Sheet) -> List {
     match sheet {
         Sheet::Look => List::Appearance,
         Sheet::Agents => List::Agents,
+        Sheet::Sessions => List::Sessions,
         Sheet::Browser => List::Browser,
         Sheet::Notifications => List::Notifications,
     }
@@ -2320,7 +2333,8 @@ fn sign_of(list: List) -> Icon {
     match list {
         List::SetUp => Icon::Goal,
         List::Appearance => Icon::Half,
-        List::Agents => Icon::Cell,
+        List::Agents => Icon::Agents,
+        List::Sessions => Icon::MessageSquare,
         List::Browser => Icon::Globe,
         List::Notifications => Icon::Bell,
         List::Computers => crate::marks::computer(Default::default()),
@@ -2335,7 +2349,13 @@ fn sign_of(list: List) -> Icon {
 fn in_order(nova: &Nova) -> Vec<List> {
     let left = cards::steps(nova).open() > 0;
     let set_up = |is: bool| is.then_some(List::SetUp);
-    set_up(left).into_iter().chain(GENERAL).chain([List::Connected, List::Keys]).chain(set_up(!left)).collect()
+    set_up(left)
+        .into_iter()
+        .chain(GENERAL)
+        .chain(AWAY.map(|it| it.0))
+        .chain([List::Keys])
+        .chain(set_up(!left))
+        .collect()
 }
 
 /// Its lists at the left, and at the right the one that shows.
@@ -2354,7 +2374,7 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
             lists.push(None);
         }
         if parts || !GENERAL.contains(&list) {
-            lists.extend(SETTINGS.iter().chain([&CONNECTIONS]).copied().filter(|it| it.0 == list).map(Some));
+            lists.extend(SETTINGS.iter().chain(&AWAY).copied().filter(|it| it.0 == list).map(Some));
         }
     }
     let node = ui!(retain doc, at =>
@@ -2363,8 +2383,8 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
             {|doc: &mut Document, at| settings::finds(doc, at, page)}
             <div class="set-lists" role="tablist" aria-label="Settings" aria-orientation="vertical">
                 for it in lists, key = it.map_or("general", |it| it.1) { <div class="set-place">if let Some((list, key, name)) = it {
-                    if list == List::Connected {
-                        <button id="to-connections" class="row set-list" on:click={press(move |n| open(n, list))}><i:{sign_of(list)} class="set-mark"/><span class="set-list-name">{name}</span><i:arrow-right/></button>
+                    if AWAY.iter().any(|it| it.0 == list) {
+                        <button id={format!("to-{key}")} class="row set-list" on:click={press(move |n| open(n, list))}><i:{sign_of(list)} class="set-mark"/><span class="set-list-name">{name}</span><i:arrow-right/></button>
                     } else {
                     <button id={format!("list-{key}")} class="row set-list" class:set-inside={GENERAL.contains(&list)} class:set-last={GENERAL.last() == Some(&list)} class:on={shows(list)} role="tab"
                         aria-selected={shows(list).to_string()} on:click={press(move |n| open(n, list))}><i:{sign_of(list)} class="set-mark"/><span class="set-list-name">{name}</span>

@@ -166,7 +166,9 @@ const ORDER: [&str; 27] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
     Look,
+    /// At the end of the page for agents, once for all of them.
     Agents,
+    Sessions,
     Browser,
     Notifications,
 }
@@ -175,8 +177,9 @@ impl Setting {
     pub fn sheet(&self) -> Sheet {
         match self.head {
             _ if self.key == "number" => Sheet::Notifications,
-            "Agents" | AGENTS_MAY | WRITES => Sheet::Agents,
-            _ if matches!(self.key, NAMES | TABS | SESSIONS) => Sheet::Agents,
+            "Agents" | AGENTS_MAY => Sheet::Agents,
+            WRITES => Sheet::Sessions,
+            _ if matches!(self.key, NAMES | TABS | SESSIONS) => Sheet::Sessions,
             "Browser" => Sheet::Browser,
             "Notifications" => Sheet::Notifications,
             _ => Sheet::Look,

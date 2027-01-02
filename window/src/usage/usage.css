@@ -121,7 +121,6 @@
 .usage-limit .usage-full div { background: var(--words3); }
 .usage-nearly .usage-full div { background: var(--words); }
 .usage-nearly { color: var(--words); }
-.usage-more + .usage-joins { margin-top: 6px; }
 .usage-none + .usage-joins { margin-top: 16px; }
 .usage-joins { padding-bottom: 12px; }
 .usage-joined { margin: 0 0 0 -10px; }
@@ -134,8 +133,9 @@
 .usage-join .usage-more-of { margin-left: 8px; }
 .usage-does { flex: none; font: var(--second); color: var(--words3); }
 .usage-join:hover .usage-does, .usage-join:focus-visible .usage-does { color: var(--words); }
-.usage-joins .usage-more { margin-left: 14px; }
 .usage-seats > .usage-more { margin: 6px 0 0 -10px; }
+.usage-seats:has(+ .usage-manages) { margin-bottom: 12px; }
+.usage-manages { display: flex; margin: 0 0 44px -10px; }
 .usage-besides { display: flex; gap: 10px; margin: 18px 0 0; font: var(--second); color: var(--words3); }
 .usage-besides { flex-wrap: wrap; row-gap: 4px; align-items: center; }
 .usage-beside-one > span { display: flex; align-items: center; gap: 6px; }

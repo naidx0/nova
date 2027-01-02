@@ -5,9 +5,9 @@ use nova_desk::{
     Desk, HERE, Reach, Show,
     accounts::{Other, Row},
     connected::here,
-    known::{self as programs, known},
+    known as programs,
 };
-use nova_model::{Account, DoAccount, Pick, ThingId, account_folder, health::Part, of_account};
+use nova_model::{Account, AgentInfo, DoAccount, Pick, ThingId, account_folder, health::Part, of_account};
 use std::{path::PathBuf, rc::Rc};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
@@ -299,28 +299,39 @@ fn more(nova: &mut Nova, at: usize, agent: String, it: Row, under: String) {
     nova.menu(Under::Node(under), "More", all);
 }
 
-/// The ways out of an account: one signs out of it first, and only then it can be removed. That asks once, for nothing brings
-/// it back.
-fn leaves(at: usize, agent: String, it: &Row, under: String) -> Option<MenuItem> {
-    let account = it.is.clone();
-    if account.signed_in != Some(false) {
-        return (!account.sign_out.is_empty()).then(|| sign_out(at, agent, account));
+/// The same on the page for agents, where its new name is written in the glass.
+pub(super) fn of_one(nova: &mut Nova, at: usize, agent: String, it: &Row, under: String) {
+    let (id, its, beside) = (it.is.id.clone(), agent.clone(), under.clone());
+    let mut all = vec![item(Icon::Pencil, "Rename", move |n| {
+        open(n, at, its.clone(), Under::Below(beside.clone()), None);
+        n.my::<Names>().0 = Some(id.clone());
+    })];
+    let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
+    let folder = info.and_then(|info| folder(nova, info, &it.is.id));
+    all.extend(folder.map(|it| item(Icon::Folder, "Show in folder", move |n| n.file(it.clone(), true))));
+    // A sign-in can be worth nothing while its program still says that somebody is in.
+    if it.is.signed_in != Some(false) && !it.is.sign_in.is_empty() {
+        let (agent, is) = (agent.clone(), it.is.clone());
+        all.push(item(Icon::ArrowRight, "Sign in again", move |n| signs_in(n, at, &agent, &is)));
     }
-    let removes = !it.uses && !account.id.is_empty();
-    removes.then(|| {
-        item(Icon::Trash, "Remove account", move |n| {
-            let (agent, account) = (agent.clone(), account.id.clone());
-            let sure = item(Icon::Trash, format!("Remove {}", it_is(&n.desk, at, &agent, &account)), move |n| {
-                let (agent, account) = (agent.clone(), account.clone());
-                n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
-            });
-            n.menu(Under::Below(under.clone()), "Remove account", vec![sure, item(Icon::Undo, "Cancel", |_| ())]);
-        })
-    })
+    all.extend(leaves(at, agent, it, under.clone()));
+    nova.menu(Under::Node(under), "More", all);
 }
 
-fn it_is(d: &Desk, at: usize, agent: &str, account: &str) -> String {
-    d.accounts(at, agent).and_then(|it| it.get(account)).map_or(String::new(), |it| it.name.clone())
+/// The ways out of an account. One that is not in use can be removed, and that asks once, for nothing brings it back: Nova
+/// forgets it, and its folder stays with the sign-in that is in it.
+fn leaves(at: usize, agent: String, it: &Row, under: String) -> Vec<MenuItem> {
+    let (account, is_in) = (it.is.clone(), it.is.signed_in);
+    let can = is_in != Some(false) && !account.sign_out.is_empty();
+    let out = can.then(|| sign_out(at, agent.clone(), account.clone()));
+    let removes = (!it.uses && !account.id.is_empty()).then(|| {
+        let stays = if is_in == Some(true) { "You stay signed in" } else { "Its folder stays on this computer" };
+        asks(under, "Remove account", format!("Remove {}", account.name), stays, move |n| {
+            let (agent, account) = (agent.clone(), account.id.clone());
+            n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
+        })
+    });
+    out.into_iter().chain(removes).collect()
 }
 
 fn sign_out(at: usize, agent: String, it: Account) -> MenuItem {
@@ -343,24 +354,34 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, id: &str, command: &st
     });
 }
 
-/// The one that was removed last, for its way back.
-#[derive(Default)]
-struct Gone(Option<String>);
+/// What a new account has from the first moment, and what not.
+pub(super) fn comes_along(label: &str) -> String {
+    format!("Your instructions carry over. MCP servers set up in {label} don't")
+}
 
-/// All that one does with a provider, the same behind each of its dots and in the same order. What it cannot do is not there.
-/// `key`: the agent with the account. `name`: of the agent.
+/// Which agent goes on when its plan is used up, as far as another one can.
+pub(super) fn used_up(d: &Desk, at: usize, agent: &str, under: String) -> Option<super::row::Way> {
+    let can = !d.others_for(at, agent).is_empty() || d.then(at, agent).is_some();
+    let agent = agent.to_owned();
+    can.then(|| {
+        super::row::way("used-up", USED_UP, move |n| {
+            open_others(n, at, agent.clone(), Under::Below(under.clone()), None);
+        })
+    })
+}
+
+/// The one that was removed last, and on which computers that was by this press, for its way back.
+#[derive(Default)]
+struct Gone(Option<(String, Vec<usize>)>);
+
+/// What one does with a plan, the same behind each of its dots and in the same order. What it cannot do is not there, and all
+/// else of an agent stands on its page. `key`: the agent with the account. `name`: of the agent.
 pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String) {
     let ((agent, id), d, button) = (of_account(key), &nova.desk, under.clone());
-    let (agent, id, key) = (agent.to_owned(), id.to_owned(), key.to_owned());
-    // At another computer nothing can be typed, and its folders cannot be shown.
+    let (agent, key) = (agent.to_owned(), key.to_owned());
     let local = here(d) == Some(at);
-    let info = d.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent)).filter(|_| local);
-    let accounts = d.accounts(at, &agent);
-    let own = accounts.and_then(|it| it.get(&id)).filter(|_| local);
-    let signed_in = own.map_or(info.and_then(|it| it.signed_in), |it| it.signed_in);
-
     let again = {
-        let (agent, key) = (agent.clone(), key.clone());
+        let agent = agent.clone();
         item(Icon::RefreshCw, "Check again", move |n| {
             crate::usage::minute(n);
             n.act(|d| {
@@ -369,124 +390,58 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
             });
         })
     };
-    let says = if signed_in == Some(false) { "Sign in" } else { "Sign in again" };
-    let sign_in = match own.filter(|it| !it.sign_in.is_empty()).cloned() {
-        Some(it) => {
-            let agent = agent.clone();
-            Some(item(Icon::ArrowRight, says, move |n| signs_in(n, at, &agent, &it)))
-        }
-        None if programs::takes_others(&agent) => info.map(|_| {
-            let (agent, under) = (agent.clone(), under.clone());
-            item(Icon::Plus, "Add a plan", move |n| first::offers(n, &agent, Under::Below(under.clone())))
-        }),
-        None => info.filter(|it| known(&it.name).is_some() || !it.sign_in.is_empty()).map(|it| {
-            let command = programs::signs_in(it);
-            item(Icon::ArrowRight, says, move |n| {
-                n.shut_over();
-                first::go(n, &command);
-            })
-        }),
-    };
-    let out = match own {
-        Some(it) => Some(it.sign_out.clone()).filter(|it| !it.is_empty() && signed_in != Some(false)),
-        None => info.filter(|_| signed_in == Some(true)).and_then(programs::signs_out),
-    };
-
-    // Its program keeps one sign-in, so another one takes its place.
-    let sign_in = match &out {
-        Some(_) if own.is_none() => {
-            let agent = agent.clone();
-            Some(item(Icon::Users, CHANGE, move |n| first::change::asks(n, at, &agent, None)))
-        }
-        _ => sign_in,
-    };
-    let out = out.map(|command| match own {
-        Some(it) => sign_out(at, agent.clone(), it.clone()),
-        None => {
-            let agent = agent.clone();
-            item(Icon::X, "Sign out", move |n| first::change::signs_out(n, at, &agent, &command))
-        }
-    });
-
-    let names = own.map(|_| {
-        let (agent, id, under) = (agent.clone(), id.clone(), under.clone());
-        item(Icon::Pencil, "Rename account", move |n| {
-            open(n, at, agent.clone(), Under::Below(under.clone()), None);
-            n.my::<Names>().0 = Some(id.clone());
-        })
-    });
-    let switch = accounts.filter(|it| it.several()).map(|_| {
+    let switch = d.accounts(at, &agent).filter(|it| it.several()).map(|_| {
         let (agent, under) = (agent.clone(), under.clone());
         item(Icon::Users, SWITCH, move |n| open(n, at, agent.clone(), Under::Below(under.clone()), None))
     });
-    let goes_on = !d.others_for(at, &agent).is_empty() || d.then(at, &agent).is_some();
-    let then = goes_on.then(|| {
-        let (agent, under) = (agent.clone(), under.clone());
-        item(Icon::ArrowRight, USED_UP, move |n| {
-            open_others(n, at, agent.clone(), Under::Below(under.clone()), None);
-        })
-    });
-    let add = accounts.filter(|_| local).map(|it| it.next.clone()).map(|next| {
-        let agent = agent.clone();
-        item(Icon::Plus, "Add another account", move |n| signs_in(n, at, &agent, &next))
-    });
-
-    let there = info.filter(|it| it.version.is_some());
-    let update = there.filter(|it| !it.renewing).and_then(|it| {
-        if it.renew.is_empty() && !it.newer.is_empty() {
-            let name = it.name.clone();
-            return Some(item(Icon::ArrowDown, "Update", move |n| n.act(|d| d.renew(at, &name))));
-        }
-        let (words, command) = if it.renew.is_empty() {
-            (super::connected::LOOKS, programs::updates(it)?)
-        } else {
-            ("Update", it.renew.clone())
-        };
-        Some(item(Icon::ArrowDown, words, move |n| first::go(n, &command)))
-    });
-    let kept = match &*id {
-        "" => info.map(|it| PathBuf::from(&it.kept)).filter(|it| !it.as_os_str().is_empty()),
-        _ => own.map(|_| nova.data.join(account_folder(&agent, &id))),
-    };
-    let kept = kept.map(|it| item(Icon::Folder, "Show in folder", move |n| n.file(it.clone(), true)));
-
-    let uses = accounts.is_some_and(|it| it.uses == id);
-    let removes = match own {
-        // One in use stays, so one switches first.
-        Some(it) if !id.is_empty() => (!uses).then(|| {
-            let (agent, account) = (agent.clone(), id.clone());
-            asks(under, format!("Remove {}", it.name), "You stay signed in", move |n| {
-                let (agent, account) = (agent.clone(), account.clone());
-                n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
-            })
-        }),
-        // Of an account at another computer only that one can be meant, and it is removed there.
-        _ => (local || id.is_empty()).then(|| {
+    let then =
+        used_up(d, at, &agent, under.clone()).map(|(_, says, does)| item(Icon::ArrowRight, says, move |n| does(n)));
+    // The page is about the agents of this computer. One that is only at another is taken out of Nova from here.
+    let last = match local {
+        true => Some(item(Icon::Agents, "Manage agents", super::connected::all_agents)),
+        // Of an account there only that one can be meant, and it is removed there.
+        false => id.is_empty().then(|| {
             let name = name.to_owned();
             let says = "The app itself stays installed";
-            asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
+            asks(under, "Remove", format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
-    let all = [vec![Some(again), sign_in, out], vec![names, switch, then, add], vec![update, kept], vec![removes]];
-    nova.menu(Under::Node(button), "More", in_groups(all));
+    nova.menu(Under::Node(button), "More", in_groups([vec![Some(again)], vec![switch, then], vec![last]]));
+}
+
+/// Where its program keeps what it knows, or Nova for it where there are several accounts.
+pub(super) fn folder(nova: &Nova, agent: &AgentInfo, id: &str) -> Option<PathBuf> {
+    match id {
+        "" => Some(PathBuf::from(&agent.kept)).filter(|it| !it.as_os_str().is_empty()),
+        _ => Some(nova.data.join(account_folder(&agent.name, id))),
+    }
 }
 
 /// It asks once, and says what stays.
-fn asks(under: String, sure: String, stays: &'static str, does: impl Fn(&mut Nova) + 'static) -> MenuItem {
+fn asks(
+    under: String,
+    says: &'static str,
+    sure: String,
+    stays: &'static str,
+    does: impl Fn(&mut Nova) + 'static,
+) -> MenuItem {
     let does = Rc::new(does);
-    item(Icon::Trash, "Remove", move |n| {
+    item(Icon::Trash, says, move |n| {
         let does = does.clone();
         let sure = item(Icon::Trash, sure.clone(), move |n| does(n)).detail(stays);
-        n.menu(Under::Below(under.clone()), "Remove", vec![sure, item(Icon::Undo, "Cancel", |_| ())]);
+        n.menu(Under::Below(under.clone()), says, vec![sure, item(Icon::Undo, "Cancel", |_| ())]);
     })
 }
 
-fn forgets(nova: &mut Nova, agent: &str, name: &str) {
-    nova.act(|d| d.take_out(agent));
-    nova.quiet::<Gone>().0 = Some(agent.to_owned());
-    nova.tell_undo(format!("{name} removed. The app itself stays installed"), |n| {
-        if let Some(agent) = n.quiet::<Gone>().0.take() {
-            n.act(|d| d.take_in(&agent));
+/// Nova does not use it any more, on any computer, and one press brings it back.
+pub(super) fn forgets(nova: &mut Nova, agent: &str, name: &str) {
+    let mut was = vec![];
+    nova.act(|d| was = d.take_out(agent));
+    nova.quiet::<Gone>().0 = Some((agent.to_owned(), was));
+    let all = if nova.desk.own_computers().len() > 1 { " on all computers" } else { "" };
+    nova.tell_undo(format!("{name} removed{all}. The app itself stays installed"), |n| {
+        if let Some((agent, was)) = n.quiet::<Gone>().0.take() {
+            n.act(|d| d.take_in_at(&was, &agent));
         }
     });
 }
@@ -525,7 +480,7 @@ impl Area for Glass {
         let title = if local { label.clone() } else { format!("{label} on {}", d.nick(at)) };
         let next = d.accounts(at, &self.agent).filter(|_| local && !away).map(|it| it.next.clone());
         let names = &nova.see::<Names>().0;
-        let comes = format!("Your instructions carry over. MCP servers set up in {label} don't");
+        let comes = comes_along(&label);
         ui!(retain doc, self.node =>
             <div class="accounts">
                 <p class="head accounts-of">{title.clone()}</p>

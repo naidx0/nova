@@ -1059,7 +1059,7 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     };
     let screen = timeout(Duration::from_secs(20), wrong(&mut phone)).await.expect("what is wrong");
     assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode isn't signed in on that computer"), &own));
-    // Nobody signs in from the phone, so what waits under "Add an agent" only says where.
+    // Nobody signs in from the phone, so what waits under "Add or manage agents" only says where.
     let chat = screen["current"].clone();
     phone.press(json!({"action":"models","thread":chat}));
     let says = |phone: &mut Window| phone.screen()["choosing"]["rows"].to_string().contains("OpenCode, sign in there");

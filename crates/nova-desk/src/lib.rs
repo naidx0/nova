@@ -74,6 +74,7 @@ mod proof;
 pub mod relay;
 mod roads;
 mod rooms;
+pub mod roster;
 mod routines;
 mod row;
 mod same;

@@ -60,9 +60,14 @@ pub fn devices_changed(nova: &mut Nova) {
     links(nova, |page, _| page.connected.phones = phones);
 }
 
+/// What leads to the page for agents says this.
+pub const ALL_AGENTS: &str = "Add or manage agents";
+
 /// From the first question, show all agents even when some are here already.
 pub fn all_agents(nova: &mut Nova) {
     open(nova, List::Connected);
+    // From elsewhere the way back is the list, whatever one looked at there before.
+    links(nova, |page, _| page.side = shop::Side::Shop);
     shop::to(nova, shop::Side::Agents);
     nova.focus_on("program-0", None);
 }
@@ -311,7 +316,7 @@ pub fn asks_what(nova: &mut Nova, name: &str) {
         soon(doc, move |n| {
             let Some(at) = agents(&n.desk).iter().position(|it| it.name == name) else { return };
             let row = Row::Agent(at);
-            links(n, |page, _| (page.at, page.open) = (Some(At::Connected(row)), Some(At::Connected(row))));
+            shop::shows(n, At::Connected(row));
             n.later(move |doc, _| {
                 if let Some(node) = doc.get_element_by_id(&id_of(row)) {
                     doc.scroll_into_view(node, ScrollBlock::Nearest);
@@ -829,11 +834,6 @@ fn computer(d: &Desk, row: Row) -> Option<usize> {
     }
 }
 
-/// Whether this computer said already which ones it has.
-pub(super) fn knows_agents(d: &Desk) -> bool {
-    here(d).and_then(|at| d.agents_at(at)).is_some()
-}
-
 fn agents(d: &Desk) -> &[AgentInfo] {
     here(d).and_then(|at| d.agents_at(at)).unwrap_or_default()
 }
@@ -844,14 +844,14 @@ pub(super) fn begins(d: &Desk, at: usize) -> bool {
 }
 
 /// What else one can do about an agent: what one comes for, and the rest.
-fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>) {
+pub(super) fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>) {
     let Some(it) = agent(d, at) else { return (vec![], vec![]) };
     // After Add the row can already say signed in while the list still lacks the version.
     let there = it.version.is_some() || (!stands.idle && !stands.bad);
     let (mut first, mut ways) = (vec![], vec![]);
     if there && !stands.bad && !begins(d, at) {
         let name = it.name.clone();
-        first.push(way("usual", "Set as default", move |n| {
+        first.push(way("usual", "Use for new sessions", move |n| {
             links(n, |_, d| {
                 if let Some(h) = here(d) {
                     d.begin_with(h, &name)
@@ -906,7 +906,8 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
         here(d).filter(|_| there).and_then(|home| may_one::one(d, home, it, format!("more-{}", id_of(Row::Agent(at))))),
     );
     if there {
-        first.push(way("remove", "Remove", move |n| uses(n, at, Some(""))));
+        let (name, label) = (it.name.clone(), it.label.clone());
+        first.push(way("remove", "Remove", move |n| accounts::forgets(n, &name, &label)));
     }
     (first, ways)
 }
