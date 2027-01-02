@@ -234,7 +234,12 @@ impl<G: Gh> Source for GitHub<G> {
         if said.out.lines().chain(said.err.lines()).any(|it| it.contains("ogged in to ")) {
             return say(Is::Good, "Its program gh says that you are signed in. Another account there ran out.");
         }
-        if words.contains("not logged into any github hosts") || words.contains("failed to log in to ") {
+        // "Failed to log in" is also what gh says for connection failures. Only an explicit authentication result counts.
+        let invalid = words
+            .lines()
+            .any(|line| line.contains("token") && (line.contains("is invalid") || line.contains("has expired")));
+        let denied = words.contains("http 401") || words.contains("bad credentials");
+        if words.contains("not logged into any github hosts") || invalid || denied {
             return say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.");
         }
         say(Is::Wrong, "Its program gh could not check whether you are signed in. Try again.")
@@ -866,6 +871,13 @@ git.shop.example
             at(Failed("You are not logged into any GitHub hosts.")).stands().map(|it| it.is),
             Some(Is::SignedOut)
         );
+        for error in [
+            "X Failed to log in to github.com account someone\nThe token in keyring is invalid.",
+            "X Failed to log in to github.com account someone\nHTTP 401: Bad credentials",
+            "X Failed to log in to github.com account someone\nThe token has expired.",
+        ] {
+            assert_eq!(at(Failed(error)).stands().map(|it| it.is), Some(Is::SignedOut), "{error}");
+        }
     }
 
     struct Talks {
