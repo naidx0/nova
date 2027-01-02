@@ -174,6 +174,15 @@ impl Agent for Acp {
         Help { sign_in: Some(typed(login)), sign_out: logout.map(typed), ..Help::default() }
     }
 
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async {
+            let words = SIGNS.iter().find(|it| it.0 == self.label).and_then(|it| it.2);
+            let Some((words, program)) = words.zip(find(&self.program).map(Program::quietly)) else { return false };
+            let words: Vec<_> = words.split(' ').collect();
+            program.says(&words, &env::temp_dir()).await.is_ok()
+        })
+    }
+
     /// Through Google Cloud, which its page also lets one choose in its settings: https://antigravity.google/docs/install.
     fn works_without(&self) -> bool {
         self.name == "antigravity"

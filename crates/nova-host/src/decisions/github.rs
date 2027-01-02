@@ -159,6 +159,21 @@ impl<G: Gh> GitHub<G> {
     }
 }
 
+/// Where somebody is signed in, and as whom, as `gh auth status` says it, also of a sign-in that is worth nothing any more.
+/// Before 2.40 there was one at each, and that command took no name.
+fn accounts(said: &str) -> Vec<(&str, Option<&str>)> {
+    fn one(line: &str) -> Option<(&str, Option<&str>)> {
+        let (_, who) = line.split_once("ogged in to ").or_else(|| line.split_once(" log in to "))?;
+        let mut words = who.split_whitespace();
+        match (words.next()?, words.next()?, words.next()?) {
+            (host, "account", name) => Some((host, Some(name))),
+            (host, "as", _) => Some((host, None)),
+            _ => None,
+        }
+    }
+    said.lines().filter_map(one).collect()
+}
+
 impl<G: Gh> Source for GitHub<G> {
     fn name(&self) -> &'static str {
         "github"
@@ -196,7 +211,22 @@ impl<G: Gh> Source for GitHub<G> {
                 "GitHub CLI (gh) works, but can't reach GitHub, so it can't check if you're signed in.",
             );
         }
+        // With one account that ran out all of it is an error, and the others are still in.
+        if said.out.lines().chain(said.err.lines()).any(|it| it.contains("ogged in to ")) {
+            return say(Is::Good, "You're signed in to GitHub CLI (gh). The sign-in of another account there expired.");
+        }
         say(Is::SignedOut, "GitHub CLI (gh) works, but you aren't signed in.")
+    }
+
+    fn signs_out(&self) -> Option<health::Seen> {
+        if let Ok(said) = self.gh.say(&self.folder, &["auth", "status"], "") {
+            for (host, name) in accounts(&format!("{}\n{}", said.out, said.err)) {
+                let mut args = vec!["auth", "logout", "--hostname", host];
+                args.extend(name.into_iter().flat_map(|name| ["--user", name]));
+                _ = self.gh.say(&self.folder, &args, "");
+            }
+        }
+        self.stands()
     }
 
     fn watch(&self, _: &[Rule], memory: &mut Value) -> Result<Seen, Cannot> {
@@ -722,6 +752,71 @@ mod tests {
             had: Mutex::default(),
             last: Mutex::default(),
         }
+    }
+
+    /// A program that says this of who is signed in, until it is told to sign somebody out.
+    struct SignedIn(&'static str, Mutex<Vec<String>>);
+
+    impl Gh for SignedIn {
+        fn say(&self, _: &Path, args: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
+            let mut told = self.1.lock().unwrap();
+            if args == ["auth", "status"] && !told.is_empty() {
+                let err = "You are not logged into any GitHub hosts. To log in, run: gh auth login".into();
+                return Ok(nova_changes::Heard { code: 1, out: String::new(), err });
+            }
+            if args != ["auth", "status"] {
+                told.push(args.join(" "));
+            }
+            Ok(nova_changes::Heard { code: 0, out: self.0.into(), err: String::new() })
+        }
+    }
+
+    /// It can have several, also at the GitHub of a company. Without their names it would ask which one is meant.
+    #[test]
+    fn who_signs_out_is_out_of_each_account_that_the_program_names() {
+        let several = "github.com
+  \u{2713} Logged in to github.com account someone (keyring)
+  - Active account: true
+  X Failed to log in to github.com account an-other (keyring)
+  - To re-authenticate, run: gh auth login -h github.com
+  - To forget about this account, run: gh auth logout -h github.com -u an-other
+git.shop.example
+  X Timeout trying to log in to git.shop.example account third (/home/someone/hosts.yml)";
+        // Before 2.40 it had one at each and called it otherwise.
+        let older = "github.com\n  \u{2713} Logged in to github.com as someone (/home/someone/hosts.yml)";
+        for (says, told) in [
+            (
+                several,
+                &[
+                    "auth logout --hostname github.com --user someone",
+                    "auth logout --hostname github.com --user an-other",
+                    "auth logout --hostname git.shop.example --user third",
+                ][..],
+            ),
+            (older, &["auth logout --hostname github.com"][..]),
+        ] {
+            let it = at(SignedIn(says, Mutex::default()));
+            assert_eq!(it.signs_out().map(|it| it.is), Some(Is::SignedOut));
+            assert_eq!(*it.gh.1.lock().unwrap(), told);
+        }
+    }
+
+    /// Found by a reader, 2 January: with one account that ran out its program ends with an error, whoever else is still in.
+    #[test]
+    fn who_is_still_in_beside_an_account_that_ran_out_is_not_said_to_be_out() {
+        /// It signs nobody out.
+        struct Stuck(&'static str);
+        impl Gh for Stuck {
+            fn say(&self, _: &Path, args: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
+                let err = if args == ["auth", "status"] { self.0 } else { "no" };
+                Ok(nova_changes::Heard { code: 1, out: String::new(), err: err.into() })
+            }
+        }
+        let old = "github.com\n  X Failed to log in to github.com account an-other (keyring)";
+        let both = "github.com\n  \u{2713} Logged in to github.com account someone (keyring)
+  X Failed to log in to github.com account an-other (keyring)";
+        assert_eq!(at(Stuck(both)).signs_out().map(|it| it.is), Some(Is::Good));
+        assert_eq!(at(Stuck(old)).signs_out().map(|it| it.is), Some(Is::SignedOut), "that one is worth nothing");
     }
 
     /// GitHub with these talks. It gives what it is asked for and no more.

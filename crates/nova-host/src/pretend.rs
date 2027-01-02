@@ -61,6 +61,10 @@
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
 //! the file no longer says so, and the log says `hangs` when somebody began to wait for it. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
+//! The log says `signs out <name>` when Nova ran the command for that, and with `"leaves": "never"` it says that it did and stays in, with
+//! `"fails"` it cannot. For one of the plans that it works with it says `signs out <name> of <plan>`, and while there is a file
+//! `leaving` beside the log that command runs. In `whose` stands the address of who is signed in. With a file `lags` an answer about how it is waits until that is gone, and says
+//! how it was before. The log says `lags <name>` then.
 //!
 //! With a folder `accounts` beside the log the person can have several sign-ins at each of them. Somebody is signed in to a
 //! further one while there is a file `in` in its folder, and the log says `home <folder>` at each start.
@@ -221,6 +225,12 @@ impl Agent for Another {
         Help { sign_in: self.types("touch", "New-Item"), sign_out: self.types("rm", "Remove-Item"), ..Help::default() }
     }
 
+    fn signs_out(&self) -> Later<'_, bool> {
+        let name = self.home.file_name().unwrap_or_default().display();
+        Log(self.works.log.clone()).note(&format!("signs out {name}"));
+        Box::pin(async { fs::remove_file(self.home.join("in")).is_ok() })
+    }
+
     fn start(&self, start: Start) -> Later<'_, Session> {
         Log(self.works.log.clone()).note(&format!("home {}", self.home.file_name().unwrap_or_default().display()));
         self.works.starts(start, !self.is_in())
@@ -253,6 +263,21 @@ pub fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
         all.push(Arc::new(MadeUp { name: name.into(), program: name.into(), file, works }));
     }
     all
+}
+
+impl MadeUp {
+    /// As long as this file is beside the log.
+    async fn waits_for(&self, file: &str) {
+        while self.file.with_file_name(file).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Whoever reads it meanwhile finds all of it.
+    fn writes(&self, all: &[Value]) -> bool {
+        let part = self.file.with_file_name("agents.part");
+        fs::write(&part, json!(all).to_string()).and_then(|()| fs::rename(part, &self.file)).is_ok()
+    }
 }
 
 impl Agent for MadeUp {
@@ -356,6 +381,10 @@ impl Agent for MadeUp {
                 retires: serde_json::from_value(it["retires"].clone()).unwrap_or_default(),
                 ..is
             };
+            if self.file.with_file_name("lags").exists() {
+                Log(self.works.log.clone()).note(&format!("lags {}", self.name));
+                self.waits_for("lags").await;
+            }
             if it["talks"] == true {
                 AgentInfo { signed_in: it["status"].as_bool(), models: vec![], ..now }
             } else {
@@ -375,12 +404,45 @@ impl Agent for MadeUp {
         Help { sign_in: Some("echo Welcome".into()), sign_out, no_model, ..Help::default() }
     }
 
+    fn signs_out(&self) -> Later<'_, bool> {
+        Log(self.works.log.clone()).note(&format!("signs out {}", self.name));
+        let mut all = made_up(&self.file);
+        let mut left = false;
+        for it in all.iter_mut().filter(|it| it["name"] == *self.name && it["leaves"] != "fails") {
+            it["signed_in"] = (it["leaves"] == "never").into();
+            left = true;
+        }
+        let wrote = self.writes(&all);
+        Box::pin(async move { left && wrote })
+    }
+
+    fn signs_out_of(&self, plan: String) -> Later<'_, bool> {
+        Log(self.works.log.clone()).note(&format!("signs out {} of {plan}", self.name));
+        Box::pin(async move {
+            self.waits_for("leaving").await;
+            let mut all = made_up(&self.file);
+            let its = |it: &Value| it.as_str().or(it["name"].as_str()).and_then(nova_model::plan_of) == Some(&*plan);
+            for it in all.iter_mut().filter(|it| it["name"] == *self.name && it["leaves"].is_null()) {
+                it["models"].as_array_mut().into_iter().for_each(|all| all.retain(|it| !its(it)));
+            }
+            let left = all.iter().any(|it| it["name"] == *self.name && it["leaves"] != "fails");
+            left && self.writes(&all)
+        })
+    }
+
     fn waits_unseen(&self) -> bool {
         made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["waits_unseen"] == true)
     }
 
     fn works_without(&self) -> bool {
         self.talks().is_some_and(|it| it["status"].is_boolean())
+    }
+
+    fn who(&self, key: nova_agents::Key) -> Later<'_, Option<nova_model::health::Who>> {
+        Box::pin(async move {
+            let it = made_up(&self.file).into_iter().find(|it| it["name"] == *self.name)?;
+            nova_agents::who(key, &json!(it["whose"].as_str()?), &json!("a team"), &Value::Null)
+        })
     }
 
     /// What it calls its plan. While a file `counts` is there it still counts.

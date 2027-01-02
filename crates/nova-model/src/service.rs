@@ -88,6 +88,11 @@ pub fn services(models: &[ModelInfo]) -> Vec<(&str, String)> {
     all
 }
 
+/// The same without those that only a key pays for: nobody can sign out of these.
+pub fn signed_in_to(models: &[ModelInfo]) -> impl Iterator<Item = &str> {
+    services(models).into_iter().filter(|it| !it.1.ends_with(BY_KEY)).map(|it| it.0)
+}
+
 /// How it begins when a look at an agent says that it works with the models of others. An engine from before does not say that.
 pub const WORKS_WITH: &str = "Its program answers, and works with ";
 

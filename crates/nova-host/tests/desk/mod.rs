@@ -197,6 +197,10 @@ pub struct Window {
     pub items: HashMap<ThingId, BTreeMap<u64, Item>>,
     /// The main agent, as the host names it.
     pub nova: Option<ThingId>,
+    /// The computer that the host is on.
+    pub on: Option<HostId>,
+    /// Where one is signed in and what one signed out of, as the host said it last.
+    pub signed: Signed,
     pub done: Vec<(ActId, Outcome)>,
     /// What agents want of a page here, and which of it nobody waits for any more.
     pub pages: Vec<PageAsk>,
@@ -316,6 +320,8 @@ impl Window {
             came: 0,
             starts: vec![],
             nova: None,
+            on: None,
+            signed: Signed::default(),
             grown: 0,
             received: None,
             screens: 0,
@@ -338,10 +344,12 @@ impl Window {
             *bytes += 4 + serde_json::to_vec(&down).unwrap().len();
         }
         match down {
-            Down::Welcome { start, nova, .. } => {
+            Down::Welcome { start, nova, host, .. } => {
                 self.starts.push(start);
                 self.nova = Some(nova);
+                self.on = Some(host.id);
             }
+            Down::Signed(it) => self.signed = it,
             Down::Rows { rows, anew, .. } => {
                 if anew {
                     self.things.clear();

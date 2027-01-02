@@ -130,6 +130,13 @@ impl Agent for Codex {
         })
     }
 
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async {
+            let Some(program) = self.asked() else { return false };
+            program.says(&["logout"], &env::temp_dir()).await.is_ok()
+        })
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             // Its protocol has a plan, but 0.179.0 gives no model the tool for it. One that comes is passed on.

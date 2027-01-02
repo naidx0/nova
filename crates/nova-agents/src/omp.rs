@@ -86,6 +86,14 @@ impl Agent for Omp {
         Help { sign_in: Some(types(&self.program, "login")), no_model: true, ..Help::default() }
     }
 
+    /// Its `logout` would begin a talk.
+    fn signs_out_of(&self, plan: String) -> Later<'_, bool> {
+        Box::pin(async move {
+            let Some(program) = self.found().map(Program::quietly) else { return false };
+            program.says(&["auth-broker", "logout", &plan], &env::temp_dir()).await.is_ok()
+        })
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             let can = Can {

@@ -102,7 +102,7 @@ never! {
     sign_in(id: PageId, name: &str, done: impl FnOnce(Result<crate::SignedIn, crate::Stop>) + 'static);
     takes_made(id: PageId, done: impl FnOnce(Option<Secret>) + 'static);
     still_signed(address: &str, marks: Vec<String>, done: impl FnOnce(Option<bool>) + 'static);
-    sign_out(address: &str);
+    sign_out(address: &str, gone: impl FnOnce() + 'static);
     lets(origin: &str, what: May, yes: bool);
     extensions(all: &[(String, PathBuf)], failed: impl Fn(&str) + 'static);
     extensions_off(all: HashMap<String, Vec<String>>);

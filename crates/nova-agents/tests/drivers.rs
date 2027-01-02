@@ -4088,6 +4088,50 @@ async fn every_agent_says_with_its_whole_path_how_one_signs_in() {
     assert!(own.help().sign_in.is_none());
 }
 
+/// Out of everything on a computer is out of its agents, too. Only the command of the maker does that, and only for that account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nova_signs_out_with_the_command_of_the_maker() {
+    for (name, program) in &FAKES[..2] {
+        let (first, folder) = (agent(name, program), Folder::new());
+        let (work, home) = (folder.0.join("work"), folder.0.join("home"));
+        for it in [&work, &home] {
+            fs::create_dir(it).unwrap();
+            fs::write(it.join("in"), "").unwrap();
+        }
+        let (at_work, at_home) = (first.at(&work).unwrap(), first.at(&home).unwrap());
+        assert!(at_work.signs_out().await, "{name}");
+        assert_eq!((at_work.signed_in().await, at_home.signed_in().await), (Some(false), Some(true)), "{name}");
+    }
+    for (name, says) in [("antigravity", "logout"), ("grok", "logout"), ("devin", "auth logout")] {
+        let (_, fake) = FAKES.iter().find(|it| it.0 == name).unwrap();
+        let folder = Folder::new();
+        let own = folder.0.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        fs::copy(fake, &own).unwrap();
+        assert!(agent(name, &own.display().to_string()).signs_out().await, "{name}");
+        assert_eq!(fs::read_to_string(folder.0.join("signed out")).unwrap(), says, "{name}");
+        assert!(!agent(name, "no-such-program").signs_out().await, "{name} is not here");
+    }
+    // OMP has no such command, and of one that the person named nobody knows it.
+    for name in ["omp", "fake"] {
+        let (_, fake) = FAKES.iter().find(|it| it.0 == name).unwrap();
+        assert!(!agent(name, fake).signs_out().await, "{name}");
+    }
+}
+
+/// OMP works with the plans of others. Its own `logout` would begin a talk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nova_signs_out_of_one_plan_with_the_command_of_the_maker() {
+    let (_, fake) = FAKES.iter().find(|it| it.0 == "omp").unwrap();
+    let folder = Folder::new();
+    let own = folder.0.join(format!("omp{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(fake, &own).unwrap();
+    assert!(agent("omp", &own.display().to_string()).signs_out_of("anthropic".into()).await);
+    assert_eq!(fs::read_to_string(folder.0.join("signed out")).unwrap(), "auth-broker logout anthropic");
+    assert!(!agent("omp", "no-such-program").signs_out_of("anthropic".into()).await, "it is not here");
+    let (_, claude) = FAKES.iter().find(|it| it.0 == "claude").unwrap();
+    assert!(!agent("claude", claude).signs_out_of("anthropic".into()).await, "it has no plans of others");
+}
+
 #[test]
 fn a_persons_own_agent_takes_the_place_of_a_known_one() {
     let own = Acp { name: "opencode".into(), label: "Mine".into(), program: "mine".into(), args: vec![], held: None };

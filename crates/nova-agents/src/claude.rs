@@ -157,6 +157,13 @@ impl Agent for Claude {
         })
     }
 
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async {
+            let Some(program) = self.asked() else { return false };
+            program.says(&["auth", "logout"], &env::temp_dir()).await.is_ok()
+        })
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             let can = Can {

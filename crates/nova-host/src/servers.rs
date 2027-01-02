@@ -30,7 +30,10 @@ use nova_mcp::{
 };
 use nova_model::{
     Got, MAIL, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
-    servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, WANTS_KEY, Works},
+    servers::{
+        AskServer, DoServer, Login, MAIL_ADDRESS, May, NO_KEY, NO_PASSWORD, Patience, Reach, Ready, Tool, WANTS_KEY,
+        Works,
+    },
 };
 use nova_store::{Error, Keep, Result, Write, no};
 pub(crate) use plugin::PLUGINS;
@@ -56,6 +59,8 @@ const LEFT: &str = "server-left";
 const ALONE: &str = "server-alone";
 /// The number of the person's own app at Slack.
 const APP: &str = "server-app";
+/// When the person signed in to it last, or gave it a key. An older Nova did not write that down.
+const SINCE: &str = "server-since";
 /// Relays that find it changed do not make the engine look all the time.
 const AGAIN: Duration = Duration::from_secs(60);
 /// What was not reached is tried again after one round of the mail, then after two more, and at last always after so many.
@@ -287,6 +292,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
             w.keep::<Vec<Value>>(TOOLS, id.0, None)?;
             w.keep::<String>(APP, id.0, None)?;
             w.keep::<bool>(ALONE, id.0, None)?;
+            w.keep::<Ms>(SINCE, id.0, None)?;
             sign_in::leave(w, id, &it.keys)?;
             if it.login == Some(Login::Saved) {
                 sign_in::forget(w, id)?
@@ -299,6 +305,35 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
     }
     w.put_server(it)?;
     Ok(None)
+}
+
+/// The person signed out of it on this computer at that moment, wherever they said so. Who signed in or gave it a key later
+/// stays. What an agent has open there ends with its row: see `Passes::changed`.
+pub(crate) fn signs_out(w: &mut Write, id: ServerId, at: Ms) -> Result<()> {
+    let Some(mut it) = w.server(id)? else { return Ok(()) };
+    if w.kept::<Ms>(SINCE, id.0)?.is_some_and(|since| crate::signed::is_later(w, since, at)) {
+        return Ok(());
+    }
+    if it.login == Some(Login::Waiting) && it.apart {
+        // The browser asks for a wider right. Without it they have what they had.
+        sign_in::needed(w, &mut it, "")?;
+    }
+    if it.login == Some(Login::Saved) {
+        sign_in::needed(w, &mut it, &Fault::SignIn.words())?;
+        it.login = Some(Login::Needed);
+    } else if it.login.is_none() && !it.keys.is_empty() {
+        decisions::nothing_goes(w, id)?;
+        sign_in::leave(w, id, &it.keys)?;
+        (it.works, it.trying, it.loading) = (Works::No(without(&it, &it.keys[0])), None, false);
+    } else {
+        return Ok(());
+    }
+    w.put_server(it)
+}
+
+/// What one reads when this key of it is not in the store.
+fn without(it: &Server, key: &str) -> String {
+    if it.reach.mailbox().is_some() { NO_PASSWORD.into() } else { format!("{key} {NO_KEY}") }
 }
 
 /// Whether the agent of this thread may use it. Not where others are in the room: it reaches what is the owner's, and
@@ -437,7 +472,7 @@ impl Host {
         reads: bool,
         refused: Option<Uuid>,
     ) -> std::result::Result<Ready, String> {
-        let (id, names, mailbox) = (it.id, it.keys.clone(), it.reach.mailbox().is_some());
+        let (id, names) = (it.id, it.keys.clone());
         let access = match it.login {
             Some(Login::Saved) => Some(self.access(id, refused).await?),
             _ if refused.is_some() => return Err(Fault::SignIn.words()),
@@ -446,15 +481,11 @@ impl Host {
         let keys = if names.is_empty() {
             vec![]
         } else {
+            let of = it.clone();
             self.servers
                 .keys(move |keys| {
                     let one = |name: String| {
-                        let missing = if mailbox {
-                            "The password is no longer saved. Enter it again.".into()
-                        } else {
-                            format!("{name} {}", nova_model::servers::NO_KEY)
-                        };
-                        let value = keys.get(&account(id, &name))?.ok_or(missing)?;
+                        let value = keys.get(&account(id, &name))?.ok_or_else(|| without(&of, &name))?;
                         Ok((name, value))
                     };
                     names.into_iter().map(one).collect::<std::result::Result<Vec<_>, String>>()
@@ -588,6 +619,10 @@ impl Host {
                 }
                 if app.is_some() {
                     w.keep(APP, it.id.0, app.as_ref())?;
+                }
+                if !it.keys.is_empty() {
+                    let now = w.now;
+                    w.keep(SINCE, it.id.0, Some(&now))?;
                 }
                 w.put_server(it)?;
             }
@@ -772,7 +807,7 @@ fn is_only_cut_off(it: &Server) -> bool {
     let Works::No(why) = &it.works else { return false };
     let quiet = matches!(it.reach, Reach::Address(_)) || it.reach.mailbox().is_some();
     let signed_in = it.login.is_none_or(|it| it == Login::Saved);
-    let asks = [WANTS_KEY, BROKE].contains(&&**why) || is_not_taken(why);
+    let asks = [WANTS_KEY, NO_PASSWORD, BROKE].contains(&&**why) || why.ends_with(NO_KEY) || is_not_taken(why);
     it.on && it.mail == Some(true) && quiet && signed_in && !asks
 }
 

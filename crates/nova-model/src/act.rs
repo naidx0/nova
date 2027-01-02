@@ -336,6 +336,9 @@ pub enum Act {
     Recall(Box<Memory>),
     /// What another computer of the person knows about them, or that it is forgotten there. Nobody pressed anything.
     Know(Box<Memory>),
+    /// The person signs out of something on one of their computers, or takes that back. Or this one hears what they said at
+    /// another one: nobody pressed anything then.
+    SignOuts(Vec<crate::SignOut>),
     Changes(DoChanges),
     Control(DoControl),
     Room(DoRoom),

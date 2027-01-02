@@ -55,6 +55,10 @@ fn main() {
     match words[..] {
         ["usage", "--json"] => return println!("{}", limits()),
         ["models", "--json"] => return println!("{}", json!({"models": models()})),
+        ["auth-broker", ..] => {
+            let place = env::current_exe().unwrap_or_default().with_file_name("signed out");
+            return fs::write(place, words.join(" ")).unwrap_or_default();
+        }
         _ => {}
     }
     let start = start();

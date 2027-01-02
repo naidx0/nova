@@ -59,6 +59,8 @@ const ASKS_FOR_A_KEY: &str = "(() => { const all = globalThis.CredentialsContain
     return Reflect.apply(does, on, args) } }) })()";
 
 pub type Reply = Box<dyn FnOnce(std::result::Result<Value, String>)>;
+/// Called once all that a site kept is gone.
+pub type Gone = Box<dyn FnOnce()>;
 
 /// What a page has on Windows beside what each has.
 #[derive(Default)]
@@ -339,7 +341,7 @@ impl Page {
             return;
         }
         if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {
-            inner.leaves.take().iter().for_each(|address| self.forgets(address));
+            inner.leaves.take().into_iter().for_each(|(address, gone)| self.forgets(&address, gone));
         }
         // SAFETY: live objects on their own thread.
         unsafe {
@@ -1448,19 +1450,30 @@ impl Page {
         self.call("", "Network.getCookies", &ask, Box::new(move |all| done(all.unwrap_or_default())));
     }
 
-    /// Takes away everything that the site of this address keeps here.
-    pub fn forgets(self: &Rc<Self>, address: &str) {
+    /// Takes away everything that the site of this address keeps here, and says when it is gone.
+    pub fn forgets(self: &Rc<Self>, address: &str, gone: Gone) {
         let (weak, origin) = (Rc::downgrade(self), origin_of(address).unwrap_or_default());
-        self.cookies(address, move |all| {
-            let Some(page) = weak.upgrade() else { return };
-            for cookie in list_of(&all) {
-                let which = json!({ "name": cookie["name"], "domain": cookie["domain"], "path": cookie["path"] });
-                page.fire("", "Network.deleteCookies", &which);
+        let done = move |all: std::result::Result<Value, String>| {
+            // An engine that does not say which there are is not one that has none.
+            let (Some(page), Ok(all)) = (weak.upgrade(), all) else { return };
+            let which = |it: &Value| json!({ "name": it["name"], "domain": it["domain"], "path": it["path"] });
+            let mut does: Vec<_> = list_of(&all).map(|it| ("Network.deleteCookies", which(it))).collect();
+            let kinds = "local_storage,indexeddb,service_workers,cache_storage";
+            does.push(("Storage.clearDataForOrigin", json!({ "origin": origin, "storageTypes": kinds })));
+            let (open, gone) = (Rc::new(Cell::new(does.len())), Rc::new(Cell::new(Some(gone))));
+            for (method, what) in does {
+                let (open, gone) = (open.clone(), gone.clone());
+                // With one that failed it never comes to none.
+                let did = move |said: std::result::Result<Value, String>| {
+                    open.set(open.get() - usize::from(said.is_ok()));
+                    if open.get() == 0 {
+                        gone.take().into_iter().for_each(|gone| gone());
+                    }
+                };
+                page.call("", method, &what, Box::new(did));
             }
-            let all =
-                json!({ "origin": origin, "storageTypes": "local_storage,indexeddb,service_workers,cache_storage" });
-            page.fire("", "Storage.clearDataForOrigin", &all);
-        });
+        };
+        self.call("", "Network.getCookies", &json!({ "urls": [address] }), Box::new(done));
     }
 
     pub fn fire(&self, session: &str, method: &str, params: &Value) {

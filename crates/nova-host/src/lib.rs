@@ -65,6 +65,7 @@ mod running;
 mod said;
 mod servers;
 mod show;
+mod signed;
 pub mod site;
 mod skills;
 mod sources;
@@ -482,6 +483,8 @@ struct Host {
     brought: door::Brought,
     /// A window shows how busy this computer is.
     looked_at: Notify,
+    /// The person signed out of something.
+    leaving: Notify,
     takes: takes::Seen,
     holding: left::Holding,
     /// Nova is at something, so a thread that rests may matter to that.
@@ -793,6 +796,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         door: watch::Sender::new(is_open),
         brought: door::Brought::default(),
         looked_at: Notify::new(),
+        leaving: Notify::new(),
         takes: takes::Seen::default(),
         holding: left::Holding::default(),
         servers: servers::Servers::new(keys, limits.servers),
@@ -851,6 +855,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
+    running.spawn(loops::keeps(host.clone(), "signing out", signed::leaves));
     running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
     running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
     running.spawn(loops::keeps(host.clone(), "skills put aside", skills::gone::keep));
@@ -1557,6 +1562,7 @@ impl Host {
                     say(line, &Down::Plans(core.plans.clone()));
                     say(line, &Down::Jobs(jobs));
                     say(line, &Down::Waits(waits.clone()));
+                    say(line, &Down::Signed(core.store.write(Keep::Soon, |w| signed::kept(w))?.0));
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
                     say(line, &Down::Door(core.the_door()?));
@@ -1789,7 +1795,7 @@ impl Host {
             Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
             _ => None,
         };
-        let (mut begins, mut opened) = (false, None);
+        let (mut begins, mut opened, mut signed) = (false, None, None);
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1839,6 +1845,10 @@ impl Host {
                     bring::comes(w, &it.act, read?)?;
                     return Ok(vec![]);
                 }
+                if let Act::SignOuts(all) = &it.act {
+                    signed = signed::outs(w, self, all)?;
+                    return Ok(vec![]);
+                }
                 tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
@@ -1860,6 +1870,10 @@ impl Host {
                     }
                     if let Act::Rights(_) = it.act {
                         core.say_rights();
+                    }
+                    if let Some(signed) = signed {
+                        core.say_signed(signed);
+                        self.leaving.notify_one();
                     }
                     // A workspace without a session has no room whose change would say it.
                     if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::End { .. })) {
@@ -2092,6 +2106,13 @@ impl Host {
                     return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
                 }
                 self.spawn(async move { give(host.asked_to_carry(ask).await.map(Got::Carry)) });
+            }
+            Get::Signed(all) => {
+                // The browser that it is about is only in those.
+                if !self.core().windows.get(&window).is_some_and(Window::is_here) {
+                    return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
+                }
+                give(self.says_signed(all).map(|()| Got::Signed));
             }
             Get::Passwords(ask) => {
                 // The yes to it is worth something only from who sits here.
@@ -2411,11 +2432,17 @@ impl Host {
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().changes(name) == programs {
-            if info.signed_in == Some(false) {
+            if let Some(is) = info.signed_in {
                 let key = self.key_in_use(name);
-                self.core().plan_of_nobody(&key);
+                let _ = self.write(Keep::Soon, |w| signed::is_in(w, &key, is));
+                if !is {
+                    self.core().plan_of_nobody(&key);
+                }
             }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
+            if !silent && agent.help().no_model {
+                let _ = self.write(Keep::Soon, |w| signed::plans_in(w, &info));
+            }
             if silent || !info.says_who && info.signed_in == Some(false) {
                 lock(&self.mute).insert(name.into());
             }
