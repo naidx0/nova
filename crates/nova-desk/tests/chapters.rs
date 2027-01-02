@@ -935,6 +935,8 @@ fn what_failed_is_folded_and_its_line_says_so() {
     // "A press opens the chapters, each shut, and a press on one opens it."
     w.press("= ");
     let sees = w.sees();
+    // What is open under it says so itself, and it is said once (LEAD, 2 January, #755).
+    assert!(sees[0].starts_with("= ") && sees[0].ends_with(", open"), "{sees:#?}");
     assert_eq!(
         sees[1..3],
         ["[wrong, shut] I go through all of it. | 1 failed", "[over, shut] Now I mend it. | +1 -1"],

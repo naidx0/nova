@@ -155,6 +155,44 @@ fn what_somebody_opened_in_the_turn_before_stays_open_when_the_next_one_ends() {
     assert_eq!(sees[..3], open, "nobody shut it: {sees:#?}");
 }
 
+/// How long a turn took is said once. Its line "Worked for 9 s" says it, and where there is none because a step is open by hand the line of
+/// its end does, as before 0.0.15 (LEAD, 2 January, #755).
+#[test]
+fn how_long_it_took_is_said_also_while_a_step_is_open_by_hand() {
+    for why in [Why::Done, Why::Stopped, Why::Failed("The network is gone.".into())] {
+        let mut w = Works::new();
+        w.reads();
+        w.says("I look at it.");
+        w.does(read("src/pay.rs"));
+        w.press("Read pay.rs");
+        w.says("Both round.");
+        w.over(why.clone());
+        let says = |w: &Works| {
+            let (desk, t) = (&w.0.app.desk, w.1);
+            let of = |at: usize| {
+                let over = match desk.row(t, at).unwrap().is {
+                    Is::Over(end, _) => Some(end.says.clone()),
+                    Is::Fold { took, .. } => Some(words::worked(took)),
+                    _ => None,
+                };
+                let told = desk.told(t, at).map(|it| match it.end {
+                    Some(end) => end.says,
+                    // A plain answer has it beside the copy.
+                    None if !it.says_took => words::counts(it.took),
+                    None => String::new(),
+                });
+                [over, told]
+            };
+            (0..desk.rows(t)).flat_map(of).flatten().filter(|it| it.contains("9 s")).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&w).len(), 1, "{why:?}, open: {:?} {:?}", says(&w), w.sees());
+        w.press("Read pay.rs");
+        w.0.app.desk.hand_at(w.1, Hand::Away);
+        w.0.act();
+        assert_eq!(says(&w), ["Worked for 9 s"], "{why:?}, shut: {:?}", w.sees());
+    }
+}
+
 /// "What one opened by hand stays open, also when a message is sent from this window" (LEAD of 31 December, #743). Who leaves the
 /// talk and comes back finds it folded.
 #[test]

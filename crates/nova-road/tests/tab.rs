@@ -3053,6 +3053,81 @@ async fn a_command_that_runs_shows_no_key() {
     assert_eq!([of(&screen, "front"), of(&screen, "behind")], ["deploy --token ***", "serve --token ***"]);
 }
 
+/// The phone has one clock for the whole turn, as the window does, also while it thinks. A finger on the talk is not somebody who reads
+/// further up, so the line over the box does not name the step for it. And a step that read another session leads there, also once the turn
+/// is over and opened (LEAD, 2 January, #755).
+#[tokio::test]
+async fn the_phone_has_one_clock_for_a_turn_and_knows_a_finger_from_who_reads_further_up() {
+    use nova_model::{Body, Call, CallState, Ended, Item, ItemId, Mark, RunId, Tool, Work, tools};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 48);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    let mut talks = vec![];
+    for _ in 0..2 {
+        phone.press(json!({"action":"new"}));
+        let thread = phone.screen()["current"].clone();
+        phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+        phone.press(json!({"action":"send","thread":thread}));
+        phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+        talks.push(serde_json::from_value::<nova_model::ThingId>(thread).unwrap());
+    }
+    let (other, thing, run) = (talks[0], talks[1], Some(RunId::new()));
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let read = Body::Did(tools::Did {
+        what: tools::What::Read,
+        name: "Receipts".into(),
+        thing: Some(other),
+        sign_in: None,
+        drew: None,
+        sorted: None,
+        leads: None,
+        shown: false,
+        no: None,
+        picture: None,
+        set: None,
+        said: None,
+    });
+    let mut rev = phone.desk.thing(thing).unwrap().rev + 1_000;
+    let mut hears = |phone: &mut Window, all: &[Body], works: bool| {
+        rev += 1;
+        let mut row = phone.desk.thing(thing).unwrap().clone();
+        (row.mark, row.rev) = (if works { Mark::Working { work: Work::Run } } else { Mark::Seen }, rev);
+        phone.desk.hear("web", Down::Rows { rev, rows: vec![nova_model::Row::Thing(row)], anew: false });
+        let one = |(n, body)| Item { id: ItemId::new(), thing, n, rev, at: n as i64 * 10_000, run, stands: None, body };
+        let items = (1..).zip(all.iter().cloned()).map(one).collect();
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+    };
+    let mut all = vec![words("I look."), read, Body::Thought { text: "Where is it?".into(), took: None }];
+    hears(&mut phone, &all, true);
+    tab::reads(&mut phone.desk, thing, false, false, None);
+    let now = phone.screen()["now"].clone();
+    assert_eq!((&now[0], &now[1]), (&json!(10_000), &json!("Thinking")), "since the turn began");
+    let runs = |state| {
+        Body::Call(Call { tool: Tool::Run, target: "npm test".into(), state, ..Call::default() })
+    };
+    all[2] = runs(CallState::Running);
+    hears(&mut phone, &all, true);
+    let says = |phone: &mut Window, above, held| {
+        tab::reads(&mut phone.desk, thing, above, held, None);
+        phone.screen()["now"][1].as_str().unwrap().to_owned()
+    };
+    assert_eq!(says(&mut phone, false, true), "Working", "under a finger");
+    assert_eq!(says(&mut phone, true, false), "Run tests", "where one reads further up");
+    assert_eq!(says(&mut phone, true, true), "Run tests", "and there with a finger on it");
+    all[2] = runs(CallState::Done);
+    all.extend([words("It is there."), Body::Ended(Ended { took: 90_000, ..Ended::default() })]);
+    hears(&mut phone, &all, false);
+    tab::reads(&mut phone.desk, thing, false, false, None);
+    let rests = phone.screen()["over"][0].as_f64();
+    tab::reads(&mut phone.desk, thing, false, false, rests);
+    let fold = phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["fold"].is_string()).unwrap()["id"].clone();
+    phone.press(json!({"action":"unfold","thread":thing,"row":fold}));
+    let rows = phone.screen()["rows"].clone();
+    let step = rows.as_array().unwrap().iter().find(|it| it["thing"].as_str().is_some_and(|it| it.contains("Receipts")));
+    assert_eq!(step.unwrap_or_else(|| panic!("{rows}"))["thread"], json!(other), "{rows}");
+}
+
 /// "After a step is done it should be folded, right?" (99, #743): a second after the end the work of a turn is one line on the
 /// phone as well, and not under a finger or where somebody reads further up. The page knows the second, and says so.
 #[tokio::test]
