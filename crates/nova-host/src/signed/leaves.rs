@@ -249,3 +249,50 @@ impl Host {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    const HOUR: Ms = 3_600_000;
+
+    /// The clock was a day ahead and was put right. The day after that moment is over, and still nobody knows when it was.
+    #[test]
+    fn a_moment_that_was_still_to_come_at_a_look_never_counts_as_later() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = nova_store::Store::open(&folder.path().join("nova.db")).unwrap();
+        let info = || AgentInfo {
+            name: "omp".into(),
+            models: vec![nova_model::ModelInfo {
+                id: "anthropic/opus".into(),
+                label: "Opus".into(),
+                efforts: vec![],
+                usual: None,
+                is: None,
+            }],
+            ..AgentInfo::default()
+        };
+        let does = |w: &mut Write| -> Result<()> {
+            let now = w.now;
+            is_in(w, "one", false)?;
+            plans_in(w, &AgentInfo { name: "omp".into(), ..AgentInfo::default() })?;
+            w.now = now + 24 * HOUR;
+            is_in(w, "one", true)?;
+            plans_in(w, &info())?;
+            w.now = now;
+            is_in(w, "one", true)?;
+            plans_in(w, &info())?;
+            w.now = now + 48 * HOUR;
+            let said = now + HOUR;
+            assert!(!came_after(w, "one", said)?);
+            assert!(plans(w, "omp")?["anthropic"] <= said);
+            // With the clock right it is as ever.
+            is_in(w, "one", false)?;
+            is_in(w, "one", true)?;
+            assert!(came_after(w, "one", said)?);
+            Ok(())
+        };
+        store.write(Keep::Soon, does).unwrap();
+    }
+}

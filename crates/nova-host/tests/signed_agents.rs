@@ -359,3 +359,51 @@ async fn a_look_from_before_a_sign_out_does_not_say_that_one_stays() {
     w.until("the engine says so", |w| !order(w, &plan("openai-codex")).unwrap().waits()).await;
     assert!(is_done(&w, &plan("openai-codex")), "it says that one stays");
 }
+
+const DAY: Ms = 24 * 3_600_000;
+
+/// The engine wrote down that these signed in tomorrow, while the clock of its computer was wrong.
+fn signed_in_tomorrow(at: &Path, accounts: &[&str], plan: &str) {
+    let (ahead, mut store) = (nova_store::now() + DAY, nova_store::Store::open(&at.join("nova.db")).unwrap());
+    let id = |kind: &str, name: &str| {
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, format!("nova {kind} {name}").as_bytes())
+    };
+    let (account, plans) = ("signed in since", "signed in to plans since");
+    let writes = |w: &mut nova_store::Write| -> nova_store::Result<()> {
+        for it in accounts {
+            assert!(w.kept::<Value>(account, id(account, it))?.is_some(), "it is written down there");
+            w.keep(account, id(account, it), Some(&json!({"is": true, "at": ahead})))?;
+        }
+        assert!(w.kept::<Value>(plans, id(plans, "omp"))?.is_some(), "it is written down there");
+        w.keep(plans, id(plans, "omp"), Some(&json!({plan: ahead})))
+    };
+    store.write(nova_store::Keep::Disk, writes).unwrap();
+}
+
+/// Found by a reader, 2 January: the clock was ahead when somebody signed in, and was put right since. So they had come later than
+/// whatever the person says, and the engine said that it was done.
+#[tokio::test]
+async fn a_sign_in_from_a_time_that_is_still_to_come_is_signed_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let (at, gpt) = (folder.path(), "openai-codex/gpt");
+    agents(at, &[one("only"), omp(&[gpt])]);
+    github(at, "");
+    fs::write(at.join("gh.asked"), "").unwrap();
+    let mut engine = Engine::start(at);
+    let mut w = open(at).await;
+    sees(&mut w, &[gpt]).await;
+    while fs::read_to_string(at.join("gh.asked")).unwrap().lines().count() < 2 {
+        w.wait(20).await;
+    }
+    w.wait(200).await;
+    engine.kill();
+    signed_in_tomorrow(at, &["only", "github"], "openai-codex");
+    engine.kill_and_start();
+    let mut w = open(at).await;
+    let all = [account("only"), OutOf::Github, plan("openai-codex")];
+    for of in &all {
+        says(&mut w, of.clone(), nova_store::now()).await;
+    }
+    done(&mut w, &all).await;
+    assert_eq!((left(at), did(at).len()), (vec!["omp of openai-codex".to_owned(), "only".into()], 1));
+}

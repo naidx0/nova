@@ -143,3 +143,38 @@ async fn out_of_everything_is_out_of_each_service_key_and_mailbox() {
         assert!(holds(at, secret).is_empty(), "a sign-in was written down");
     }
 }
+
+/// Found by a reader, 2 January: the clock was ahead when somebody signed in there, and was put right since. So they had come later
+/// than whatever the person says, and the engine said that it was done.
+#[tokio::test]
+async fn a_service_signed_in_to_at_a_time_that_is_still_to_come_is_signed_out_of() {
+    let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
+    let at = folder.path();
+    let mut engine = Engine::start(at);
+    let mut w = Window::open(at);
+    let site = Orchard::open().await;
+    let orchard = site.signed_in(&mut w, at).await;
+    let keyed = added(&mut w, at, &shop.config("shop")).await;
+    engine.kill();
+    {
+        let mut store = nova_store::Store::open(&at.join("nova.db")).unwrap();
+        let writes = |w: &mut nova_store::Write| -> nova_store::Result<()> {
+            for id in [orchard, keyed] {
+                assert!(w.kept::<Ms>("server-since", id.0)?.is_some(), "it is written down there");
+                w.keep("server-since", id.0, Some(&(now() + 24 * 3_600_000)))?;
+            }
+            Ok(())
+        };
+        store.write(nova_store::Keep::Disk, writes).unwrap();
+    }
+    engine.kill_and_start();
+    let mut w = Window::open(at);
+    w.until("both are there", |w| w.on.is_some() && w.servers.len() == 2).await;
+    let here = w.on.unwrap();
+    for id in [orchard, keyed] {
+        says(&mut w, OutOf::Service(id), here, now()).await;
+        done(&mut w, OutOf::Service(id)).await;
+    }
+    assert_eq!(login(&w, orchard), Some(Login::Needed));
+    fails(&mut w, keyed, NO_KEY).await;
+}
