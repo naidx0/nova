@@ -8,8 +8,15 @@
   const doc = Math.floor(Math.random() * 2 ** 31) + 1;
   const hello = () => post({ doc });
   hello();
-  // One that the engine kept whole and shows again.
-  addEventListener("pageshow", (e) => { if (e.persisted) hello(); });
+  // One that the engine kept whole and shows again. While that sleeps the engine keeps where each column of it stands, and not
+  // where the page does.
+  let stood = [0, 0];
+  addEventListener("pagehide", () => { stood = [scrollX, scrollY]; });
+  addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    hello();
+    scrollTo({ left: stood[0], top: stood[1], behavior: "instant" });
+  });
   // An agent goes on when the words are there. Pictures, advertisements and counters may come late or never, and so may a
   // script in the middle of the page.
   if (window === top) {

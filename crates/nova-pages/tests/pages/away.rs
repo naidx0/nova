@@ -480,12 +480,47 @@ fn in_a_narrow_pane_it_is_where_it_was() {
     w.pages.place(page, None);
     three(&w);
     goes(&w, page, "a page in a narrow pane");
+    // What the one before still said is on its way.
+    w.wait(Duration::from_secs(1));
     let before = tops().len();
     w.pages.place(page, place);
     w.until("its first words", || w.heard(page, |n| *n == News::Drawn));
     w.wait(Duration::from_secs(1));
     let after = tops().split_off(before);
     assert_eq!(after.last(), Some(&was), "{after:?}");
+}
+
+/// It is left for a moment, and then for so long that it sleeps, in which the engine of a Mac forgets where a page stands. In the
+/// size that an agent has this one is so much shorter that it could not stand where it does.
+#[cfg(target_os = "macos")]
+fn one_that_somebody_left_for_a_while_is_where_it_was() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    w.pages.away_after(Duration::from_secs(600));
+    let (room, place) = pane(&w, 420, 500);
+    let top = || w.site.asked().iter().rev().find_map(|it| it.split(" /top-").nth(1).map(|it| it.trim().to_owned()));
+    let page = w.open_as(Profile::Mine, "/lines");
+    w.pages.place(page, place);
+    w.wait(Duration::from_secs(1));
+    w.wheel(&room, (200.0, 300.0), -14_000);
+    w.wait(Duration::from_secs(1));
+    let was = top().expect("what is on top");
+    let (line, side) = was.split_once('-').expect("a line, and how far to the side");
+    assert!(line.parse::<u32>().unwrap() > 150 && side == "120", "near its end, and moved sideways: {was}");
+    for sleeps in [false, true] {
+        w.pages.place(page, None);
+        w.wait(Duration::from_secs(1));
+        if sleeps {
+            w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
+        }
+        assert!(!w.pages.is_away(page));
+        w.pages.place(page, place);
+        w.wait(Duration::from_secs(1));
+        assert_eq!(top().as_deref(), Some(&*was), "it slept: {sleeps}");
+    }
+    w.pages.place(page, None);
+    w.does(page, "");
+    w.until("the size that an agent has", || top().as_deref() != Some(&*was));
 }
 
 /// The way there and back belongs to the tab, and not to the program that drew it.
@@ -738,6 +773,7 @@ pub const ALL: &[(&str, fn())] = &[
         where_somebody_did_something_it_stays_four_times_as_long,
     ),
     ("in_a_narrow_pane_it_is_where_it_was", in_a_narrow_pane_it_is_where_it_was),
+    ("one_that_somebody_left_for_a_while_is_where_it_was", one_that_somebody_left_for_a_while_is_where_it_was),
     ("back_and_forth_go_on_as_before", back_and_forth_go_on_as_before),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
