@@ -1778,7 +1778,8 @@ fn table_sort_survives_stacking_and_return_to_wide() {
     resize(&mut s, 700);
     assert!(s.window.ui.has_class(table, "broad"));
     let head = s.all(".answer th")[2];
-    s.press_with(head, PointerButton::Primary);
+    s.window.ui.focus(head);
+    s.key(Key::Enter, PLAIN);
     assert_eq!(first(&s), ["A", "C", "B"]);
     resize(&mut s, 480);
     assert!(s.window.ui.has_class(table, "stacks"));
@@ -1788,7 +1789,7 @@ fn table_sort_survives_stacking_and_return_to_wide() {
         assert!(s.window.ui.attr(cell, "data-head").unwrap().text().is_some_and(|it| it == "Detail" || it == "Count"));
     }
     assert_eq!(s.all(".answer td[data-head]").len(), 6);
-    let row = s.one(".answer tbody tr");
+    let row = s.one(".answer tbody tr:first-child");
     assert!(s.rect(row)[2] <= 481.0, "stacked rows fit their container");
     s.shot("table-sort-narrow");
     s.press_with(head, PointerButton::Primary);

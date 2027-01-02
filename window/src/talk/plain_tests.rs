@@ -1049,12 +1049,12 @@ const LISTED: &str = "You are in for **two** of five, and the first one starts o
 /// The same as an agent crammed it into `show`, with its advice starred.
 const CRAMMED: &str = "**What is on**
 
-| Event | When | Where it stands | What is left to do | *Begin |
+| Event | When | Where it stands | What is left to do | * Begin |
 |---|---|---|---|---|
-| Harbour Robotics Weekend | Jan 8 to 10, in person | Confirmed, the team of three is complete | Pack the sensors and print the badges | *Team now, code at the venue |
-| Boats and Bits | Jan 9 to 11, in person | Applied, they answer by Jan 5 | Nothing before they answer | *Jan 4, finish the sketch |
-| Town Data Jam | Jan 23 to 24, online | Confirmed, the first call is on Jan 20 | Choose one of the three sets of data | *Today |
-| Night Shift | Feb 20, online | Open until Feb 1 | Write two sentences about yourself | *Skip |";
+| Harbour Robotics Weekend | Jan 8 to 10, in person | Confirmed, the team of three is complete | Pack the sensors and print the badges | * Team now, code at the venue |
+| Boats and Bits | Jan 9 to 11, in person | Applied, they answer by Jan 5 | Nothing before they answer | * Jan 4, finish the sketch |
+| Town Data Jam | Jan 23 to 24, online | Confirmed, the first call is on Jan 20 | Choose one of the three sets of data | * Today |
+| Night Shift | Feb 20, online | Open until Feb 1 | Write two sentences about yourself | * Skip |";
 
 /// Nova's own talk and a session, each with this as the last answer.
 fn both_talks(text: &str) -> [(&'static str, Screen); 2] {
@@ -1065,7 +1065,7 @@ fn both_talks(text: &str) -> [(&'static str, Screen); 2] {
     both
 }
 
-/// The fifth column faded out at the right edge: "*Team now, c", and nobody saw that it goes on.
+/// The fifth column faded out at the right edge: "* Team now, c", and nobody saw that it goes on.
 #[test]
 fn every_column_of_a_table_is_whole_in_a_narrow_talk() {
     let mut faults = vec![];
@@ -1084,7 +1084,8 @@ fn every_column_of_a_table_is_whole_in_a_narrow_talk() {
             let [first, second] = [cells[0], cells[1]].map(|it| s.rect(it)[1]);
             let head = s.one(".answer thead");
             let high = s.rect(head)[3];
-            if (second > first + 1.0) != (high == 0.0) {
+            let stacked = s.window.ui.has_class(table, "stacks");
+            if (second > first + 1.0) != stacked || high <= 0.0 {
                 faults.push(format!(
                     "{talk} at {wide}: its heads are {high} high, its first cells at {first} and {second}"
                 ));
@@ -1123,7 +1124,7 @@ fn a_star_in_a_table_is_a_look_and_no_letter() {
         let heads: Vec<_> = s.all(".answer th").into_iter().map(|it| s.rect(it)[3]).collect();
         assert!(heads.iter().all(|it| (it - heads[0]).abs() < 0.6), "{talk}: {heads:?}");
         // A bold word is none, an example stays as it is written, and what has a word and a link in it is one piece.
-        let other = "| What | *Take |\n|---|---|\n| **Total** | 5* |\n| `*.rs` | *[This one](https://sea.example/build) **now** |\n\n```\n| *a | b |\n```";
+        let other = "| What | * Take |\n|---|---|\n| **Total** | 5* |\n| `*.rs` | * [This one](https://sea.example/build) **now** |\n\n```\n| *a | b |\n```";
         hears(&mut s, [mine("And?"), words(other), end()]);
         assert_eq!(s.each(".answer .tbl em"), ["Take", "This one now"].map(String::from), "{talk}");
         assert_eq!(s.each(".answer td:is(:first-child)"), ["Total", "*.rs"], "{talk}");

@@ -666,6 +666,10 @@ fn widths(doc: &mut Document, tables: &[NodeId], text: &str) {
     struct Tracks(Vec<[usize; 2]>);
     let all = if tables.is_empty() { vec![] } else { words::columns(text) };
     for (table, columns) in tables.iter().zip(&all).filter(|_| tables.len() <= all.len()) {
+        // The kit's prose records have fewer summary columns and own their widths.
+        if doc.query_all_in(*table, ".md-recs").is_ok_and(|it| !it.is_empty()) {
+            continue;
+        }
         if doc.state::<Tracks>(*table).is_some_and(|it| it.0 == *columns) {
             continue;
         }

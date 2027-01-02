@@ -191,7 +191,11 @@
 .reads:not(.messenger) .talk-scroll .md .even:not(.broad) thead { top: 14px; box-shadow: 0 -14px 0 var(--page); }
 /* Where its columns have no room beside each other each row stands by itself: what it is about, and under that its cells, each
    beside the name of its column. */
-.answer .md .stacks table:not(.md-recs) > thead { display: none; }
+/* The heads are also sort controls, so they stay in reach above stacked rows. */
+.answer .md .stacks table:not(.md-recs) > thead { display: block; }
+.answer .md .stacks :is(table:not(.md-recs), table:not(.md-recs) > *, table:not(.md-recs) tr) { min-width: 0; width: 100%; }
+.answer .md .stacks table:not(.md-recs) > thead tr { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-bottom: 8px; }
+.answer .md .stacks table:not(.md-recs) th { max-width: 100%; }
 .answer .md .stacks table:not(.md-recs) tr { grid-template-columns: minmax(0, 1fr); padding: 9px 0; }
 .answer .md .stacks table:not(.md-recs) tr:first-child { padding-top: 0; }
 .answer .md .stacks table:not(.md-recs) td { display: flow-root; padding: 2px 0 2px 124px; text-align: left !important; }

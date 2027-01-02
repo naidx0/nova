@@ -118,7 +118,7 @@ pub fn comes_back(
 
 /// Looks over the tables that were drawn anew.
 pub fn tables(doc: &mut Document, root: NodeId) {
-    for table in doc.query_all_in(root, ".tbl:not(:has(.md-recs))").unwrap_or_default() {
+    for table in doc.query_all_in(root, ".tbl").unwrap_or_default() {
         cells(doc, table);
     }
     doc.query_all_in(root, ".tbl").unwrap_or_default().into_iter().for_each(|it| sort::table(doc, it));
@@ -135,11 +135,11 @@ fn cells(doc: &mut Document, table: NodeId) {
             doc.set_attr(*cell, "data-head", name.clone());
         }
     }
-    for cell in heads.into_iter().chain(rows.into_iter().flatten()) {
-        if let [one] = doc.children(cell)[..]
-            && doc.node(one).tag() == Some(Tag::Em)
-        {
-            doc.add_class(cell, "advice");
-        }
+    // Record tables move prose into dd and wrap their title. Those have their
+    // own layout, but the same advice mark as an ordinary cell.
+    let cells = doc.query_all_in(table, "th, td, dd, .md-rec-t").unwrap_or_default();
+    for cell in cells {
+        let advice = matches!(doc.children(cell), [one] if doc.node(*one).tag() == Some(Tag::Em));
+        doc.toggle_class(cell, "advice", advice);
     }
 }

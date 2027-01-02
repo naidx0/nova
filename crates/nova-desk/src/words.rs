@@ -2066,12 +2066,71 @@ pub fn drawing(shown: &str, waits: &str) -> Option<(usize, String)> {
 /// As many letters are as wide as the sign of a link.
 const SIGN: usize = 3;
 
+/// A fenced line and everything inside it are code. Only the opening character,
+/// at least its run length and whitespace afterwards can close a CommonMark fence.
+fn in_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
+    let row = line.trim_start_matches(' ');
+    if line.len() - row.len() > 3 {
+        return fence.is_some();
+    }
+    let Some(sign) = row.bytes().next().filter(|it| b"`~".contains(it)) else { return fence.is_some() };
+    let length = row.bytes().take_while(|it| *it == sign).count();
+    if let Some((opened, count)) = *fence {
+        if sign == opened && length >= count && row[length..].trim().is_empty() {
+            *fence = None;
+        }
+        return true;
+    }
+    if length >= 3 && (sign != b'`' || !row[length..].contains('`')) {
+        *fence = Some((sign, length));
+        return true;
+    }
+    false
+}
+
+/// Advice has a separate marker. Without the space a star can belong to a name,
+/// glob or pointer. Stars inside code spans do not close that marker.
+fn advice(cell: &str) -> Option<&str> {
+    let rest = cell.trim().strip_prefix('*')?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let (mut at, mut code) = (0, None);
+    let bytes = rest.as_bytes();
+    while at < bytes.len() {
+        let sign = bytes[at];
+        let run = bytes[at..].iter().take_while(|it| **it == sign).count();
+        if sign == b'`' {
+            code = match code {
+                Some(n) if n == run => None,
+                None => Some(run),
+                had => had,
+            };
+        } else if code.is_none() {
+            if sign == b'\\' {
+                at += 2;
+                continue;
+            }
+            if sign == b'*' && run % 2 == 1 {
+                return None;
+            }
+        }
+        at += run;
+    }
+    Some(rest)
+}
+
 /// The longest word and the longest cell of each column of each table, in letters, by its rows so far. A cell that needs more
 /// gives its column some to spare, so that this is seldom, and none gets narrower again.
 pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
-    let (mut all, mut inside, mut code) = (Vec::<Vec<[usize; 2]>>::new(), false, false);
-    for line in text.replace("\\|", "/").lines().map(str::trim) {
-        code ^= line.starts_with("```");
+    let (mut all, mut inside, mut fence) = (Vec::<Vec<[usize; 2]>>::new(), false, None);
+    for line in text.replace("\\|", "/").lines() {
+        let code = in_fence(line, &mut fence);
+        let line = line.trim();
         let row = line.strip_prefix('|').filter(|_| !code);
         if row.is_some() && !inside {
             all.push(vec![])
@@ -2087,9 +2146,11 @@ pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
                 it.chars().count() + it.chars().filter(|c| c.is_uppercase() || "mw".contains(*c)).count().div_ceil(2)
             };
             // The sign of a link, or of advice, stands before its first word and never without it.
-            let advice = cell.trim_start().strip_prefix('*').is_some_and(|it| !it.starts_with('*'));
+            let marked = cell.trim().strip_prefix('*').and_then(|it| it.strip_suffix('*'));
+            let advice = advice(cell).is_some() || marked.is_some_and(|it| !it.starts_with('*'));
             let sign = if advice || cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
-            let cell = nova_model::plain(cell);
+            let literal = cell.trim().strip_prefix('*').filter(|it| !advice && !it.starts_with('*'));
+            let cell = literal.map_or_else(|| nova_model::plain(cell), |it| format!("*{}", nova_model::plain(it)));
             let (word, long) =
                 (cell.split_whitespace().map(letters).max().unwrap_or(0) + sign, letters(&cell).max(3) + sign);
             match columns.get_mut(i) {
@@ -2143,21 +2204,17 @@ pub fn numbers(text: &str) -> Cow<'_, str> {
     if kept == 0 { Cow::Borrowed(text) } else { Cow::Owned(made + &text[kept..]) }
 }
 
-/// A star before the words of a cell says that they are advice or a guess, as in a choice. Nobody closes it, so Markdown would
+/// A star followed by a space before the words of a cell says that they are advice or a guess, as in a choice. Nobody closes it, so Markdown would
 /// show it as a letter: closed, those words are one piece with a look of its own.
 pub fn starred(text: &str) -> Cow<'_, str> {
     if !text.contains('*') || !text.contains('|') {
         return text.into();
     }
-    let closes = |cell: &str| {
-        let rest = cell.trim().strip_prefix('*')?.trim_start();
-        let bold = rest.starts_with('*') && !rest.starts_with("**");
-        (!rest.is_empty() && !bold && !rest.replace("**", "").contains('*')).then(|| format!(" *{rest}* "))
-    };
-    let (mut out, mut code) = (String::with_capacity(text.len() + 8), false);
+    let closes = |cell: &str| advice(cell).map(|rest| format!(" *{rest}* "));
+    let (mut out, mut fence) = (String::with_capacity(text.len() + 8), None);
     for line in text.split_inclusive('\n') {
         let row = line.trim_start();
-        code ^= row.starts_with("```") || row.starts_with("~~~");
+        let code = in_fence(line, &mut fence);
         if code || !row.starts_with('|') {
             out += line;
             continue;
