@@ -2,7 +2,7 @@
 //! line. Over the box stand signs, and the model of each is under the pointer.
 
 use nova_desk::{Ground, HERE, View};
-use nova_model::{BatchId, Body, Down, Host, HostId, Mark, Pick, Ran, Row, StartedBy, Thing, ThingId, Work};
+use nova_model::{BatchId, Down, Host, HostId, Mark, Pick, Ran, Row, StartedBy, Thing, ThingId, Work};
 use stencil_ui::{NodeId, PointerButton};
 
 use crate::looks_tests::wears;
