@@ -205,7 +205,8 @@ fn downwards_they_come_along_too_and_escape_puts_all_back() {
     let stood: Vec<_> = was.iter().map(|it| at(&mut s, it).1).collect();
     s.carries(from, (from.0, from.1 + 10.0));
     s.run(300.0);
-    let close = steps(&mut s)[0];
+    // Between two that are not in the hand.
+    let close = steps(&mut s)[1];
     moves(&mut s, (from.0, from.1 + 500.0));
     s.run(300.0);
     assert_eq!(heads(&mut s), ["Shop", "Taxes", "Website", "default"]);
