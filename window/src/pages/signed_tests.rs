@@ -364,6 +364,22 @@ fn what_the_browser_could_not_take_away_is_tried_again() {
     assert_eq!(left(&s), [SHOP]);
 }
 
+/// The clock was a day ahead when one signed in there, and was put right since. That moment counted as just now, so they had come
+/// later than the word, and it was said to be done.
+#[test]
+fn a_site_signed_in_to_at_a_time_that_is_still_to_come_is_left() {
+    for all in [what(SHOP), What::All] {
+        let mut s = Screen::new();
+        signs_in(&mut s, &[SHOP]);
+        s.until("it is in the list", |s| how(s, SHOP) == [How::In]);
+        web(&mut s.window.nova).signed.all[0].at_for_a_test(now() + 24 * 3_600_000);
+        out_of(&mut s, &all);
+        std::thread::sleep(Duration::from_millis(5));
+        s.until("one is out", |s| how(s, SHOP).is_empty() && !waits(s));
+        assert_eq!((left(&s), signed::open_to(&s.window.nova)), (vec![SHOP.to_owned()], vec![]), "{all:?}");
+    }
+}
+
 /// Until the browser is done the row says what goes on, and offers no sign-in that would be in its way.
 #[test]
 fn the_row_of_a_site_says_that_one_signs_out_until_the_browser_is_done() {

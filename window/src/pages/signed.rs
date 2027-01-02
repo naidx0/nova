@@ -116,6 +116,11 @@ impl Site {
         self.quiet = on;
     }
 
+    #[cfg(test)]
+    pub fn at_for_a_test(&mut self, at: Ms) {
+        self.at = at;
+    }
+
     /// The person was signed in there and is not any more, and did not want that.
     fn is_out(&self) -> bool {
         !self.signed && !self.quiet && !self.marks.is_empty()
