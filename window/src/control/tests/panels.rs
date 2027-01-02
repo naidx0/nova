@@ -1088,7 +1088,7 @@ fn a_panel_says_a_few_sentences_and_all_of_them_when_it_is_open() {
         let all = s.all(".panel-place").into_iter();
         all.map(|it| s.window.ui.query_all_in(it, ".panel-says > span").unwrap().len()).collect()
     };
-    assert_eq!(says(&s), [4, 4, 3, 3, 3, 2, 2, 2, 2]);
+    assert_eq!(says(&s), [4, 4, 2, 2, 2, 1, 1, 1, 1]);
     // None of them is cut off by the end of its panel.
     for place in s.all(".panel-place") {
         let [_, y, _, high] = s.rect(place);

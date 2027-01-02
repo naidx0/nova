@@ -132,6 +132,7 @@ impl Place {
 
     /// The first that the person says to Nova. It alone is told what is remembered.
     async fn nova(&mut self, words: &str) -> Talk {
+        self.w.until("Nova", |w| w.nova.is_some()).await;
         let nova = self.w.nova.unwrap();
         self.w.say_to(nova, words, "a").await;
         self.begins(nova).await
