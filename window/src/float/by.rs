@@ -33,6 +33,8 @@ struct Spot {
     node: NodeId,
     /// Finds it when it was drawn anew, or else the line that it stood in.
     again: Vec<String>,
+    /// The pointer was in its right half.
+    right: bool,
 }
 
 /// What was pressed, and what had opened that, as far back as it goes: the button in a sheet, and the button of the sheet.
@@ -68,13 +70,22 @@ impl By {
         };
         let line = doc.ancestors(node).take(8).find_map(safe);
         let again = press::named(doc, node).into_iter().chain(line).collect();
-        let mut all = vec![Spot { node, again }];
+        let mut all = vec![Spot { node, again, right: false }];
         if let Some(sheet) = doc.closest(node, ".sheet")
             && let Some(OfSheet(by, _)) = doc.state::<OfSheet>(sheet)
         {
             all.extend(by.0.iter().cloned());
         }
         Self(all.into())
+    }
+
+    /// The same, pressed there.
+    fn pressed(mut self, doc: &mut Document, x: f32) -> Self {
+        if let Some(it) = Arc::get_mut(&mut self.0).and_then(|all| all.first_mut()) {
+            let at = doc.rect(it.node).raw();
+            it.right = x > at.x + at.w / 2.0 + 1.0;
+        }
+        self
     }
 
     /// The thing itself, or what stands for it now. In something that closed it is gone, and then it is what opened that.
@@ -95,8 +106,8 @@ impl By {
     }
 }
 
-/// Something is pressed there, or has the keyboard and hears a key.
-pub fn begins(doc: &mut Document, on: NodeId) {
+/// Something is pressed there, or has the keyboard and hears a key. `x`: where the pointer is, if it was one.
+pub fn begins(doc: &mut Document, on: NodeId, x: Option<f32>) {
     let root = doc.root();
     doc.take_state::<Now>(root);
     if doc.closest(on, ".pop").is_some() {
@@ -112,7 +123,10 @@ pub fn begins(doc: &mut Document, on: NodeId) {
         all.into_iter().find(|it| doc.attr(*it, "id").is_some())
     });
     if let Some(it) = it.filter(|it| doc.rect(*it).raw().h <= LINE) {
-        let by = By::of(doc, it);
+        let mut by = By::of(doc, it);
+        if let Some(x) = x {
+            by = by.pressed(doc, x);
+        }
         doc.set_state(root, Now(by));
     }
 }
@@ -296,9 +310,12 @@ impl Stands {
         doc.rect(sheet);
         let is = doc.box_size(sheet);
         self.holds = (is.h, lists.iter().map(|it| doc.scroll_size(*it).h).sum());
-        // What stands at the right of its line ends with it, and all else begins with it. Where that has no room the other edge
-        // or one of the line has it.
-        let right = at.x + at.w / 2.0 > line.x + line.w / 2.0 + 1.0;
+        // What stands at the right of its line ends with it, and all else begins with it. A button that is wider than this, a
+        // whole row, has it at the half where the pointer was. Where that has no room the other edge or one of the line has it.
+        let right = match by.0.first() {
+            Some(it) if at.w > is.w => it.right,
+            _ => at.x + at.w / 2.0 > line.x + line.w / 2.0 + 1.0,
+        };
         let (begins, ends) = ([at.x, line.x], [at.x + at.w - is.w, line.x + line.w - is.w]);
         let all = if right { [ends, begins] } else { [begins, ends] };
         let (from, to) = match within.filter(|it| it.w >= is.w + 2.0 * edge) {

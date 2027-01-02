@@ -423,7 +423,7 @@ pub fn listen(doc: &mut Document) {
         true
     });
     doc.on_capture_event(root, EventKind::PointerDown, |doc, ev| {
-        by::begins(doc, ev.target);
+        by::begins(doc, ev.target, Some(ev.x));
         let first = ev.button == PointerButton::Primary && ev.pointer.kind == PointerType::Mouse;
         // A screen reader presses what lies out of sight as well. No pointer is there, so none can miss it.
         let button = doc
@@ -470,7 +470,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::Click, |doc, ev| {
         let root = doc.root();
-        by::begins(doc, ev.target);
+        by::begins(doc, ev.target, Some(ev.x));
         if doc.state::<Pressed>(root).is_some_and(|it| it.stray) && ev.clicks > 1 {
             return taken(ev);
         }
@@ -494,7 +494,7 @@ pub fn listen(doc: &mut Document) {
         if matches!(ev.key, Some(Key::Char(_))) && !ev.mods.primary && !ev.mods.secondary {
             by::ends(doc);
         } else {
-            by::begins(doc, ev.target);
+            by::begins(doc, ev.target, None);
         }
         soon(doc, |n| {
             (n.presses, n.typed, n.hand) = (1, n.clock, crate::nova::now());
@@ -520,7 +520,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::PointerUp, |doc, ev| {
         let root = doc.root();
-        by::begins(doc, ev.target);
+        by::begins(doc, ev.target, Some(ev.x));
         soon(doc, |n| (n.pressed, n.hand) = (n.clock, crate::nova::now()));
         if ev.button == PointerButton::Auxiliary
             && let Some(Middle(Some(it))) = doc.take_state::<Middle>(root)
