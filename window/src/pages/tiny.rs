@@ -1596,6 +1596,42 @@ pub(super) mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// Clear glass keeps the contrast of what lies below it. So over a white page that is alive a list was black with a light patch
+    /// in it, and one thought that it was broken.
+    #[test]
+    fn a_list_over_a_white_small_page_has_one_calm_ground() {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.say(
+            "help a asks Explore | Hotels in Oslo | Find three.\nhelp a behind\nsay One is on it.\\n\\n```page\\ntitle Tip\\n<body><p>12</p>\\n```\nhold",
+        );
+        s.until("its page", |s| !s.all(".inlay").is_empty());
+        let mut s = stand_in_with(s, 560.0, 255);
+        s.wheel(".talk-scroll", 1e6);
+        s.run(600.0);
+        s.press(".crew-switch");
+        s.until("the list", |s| !s.all(".over-view.open .crew-glass").is_empty());
+        s.run(600.0);
+        comes_alive(&mut s, 560.0);
+        let mut wrong = vec![];
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.run(300.0);
+            let image = s.image();
+            let ([x, y, wide, _], [_, to, ..]) = (s.rect(s.one(".over-view.open")), s.rect(s.one(".box")));
+            let [_, from, _, high] = s.rect(s.one(".inlay"));
+            assert!(y + 30.0 < from + high && from + high < to, "the page ends behind the list: {y}, {}, {to}", from + high);
+            // Between the names and the times nothing is said.
+            let at = (x + wide * 0.62) as u32;
+            let grounds = || (y as u32 + 4..to as u32 - 4).map(|y| image.pixel(at, y).0[1]);
+            let (dark, light) = (grounds().min().unwrap(), grounds().max().unwrap());
+            if light - dark > 32 {
+                wrong.push(format!("{look:?}: from {dark} to {light}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// One goes to "Next" and presses at once: that press counts, where it was, and only once.
     #[test]
     fn the_first_press_on_a_small_page_counts_though_it_is_not_there_yet() {
