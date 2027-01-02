@@ -274,7 +274,7 @@ fn shows(code: Zeroizing<String>) -> Ask {
     Ask {
         sign: Icon::Key,
         title: "Save your recovery code".into(),
-        line: "Keep it somewhere other than this computer. Nova shows it only once.".into(),
+        line: "It works only on this computer. Keep it somewhere else, because Nova shows it only once.".into(),
         code: Some(code.to_string()),
         aside: Some(("Copy".into(), Rc::new(copies))),
         yes: "Save file",
