@@ -393,7 +393,7 @@ impl Area for Pane {
                             } else if let Some(why) = &it.trouble {
                                 <div class="page-trouble">
                                     <p>{why}</p>
-                                    <div class="page-ways"><button id="allow-again" class="act page-way" on:click={press(move |n| again(n, id))}>"Try again"</button></div>
+                                    <div class="page-ways"><button id="allow-again" class="act page-way" on:click={press(move |n| again(n, id))}>"Retry"</button></div>
                                 </div>
                             } else if let Some(asks) = &it.asks {
                                 <div class="page-over page-waits">

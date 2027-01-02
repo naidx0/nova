@@ -251,7 +251,7 @@ fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
         (Some("2.7.0"), None, Some("local/own"), Some("Sign in"), "works without a sign-in"),
         (Some("2.7.0"), None, None, Some("Sign in"), "has no models yet"),
         (Some("2.7.0"), Some(true), Some("partner/one"), None, "signed in"),
-        (Some("2.7.0"), Some(true), None, Some("Try again"), "couldn't load models"),
+        (Some("2.7.0"), Some(true), None, Some("Retry"), "couldn't load models"),
         (Some("2.7.0"), Some(false), None, Some("Sign in"), "not signed in"),
     ] {
         d.take();
@@ -280,7 +280,7 @@ fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
         let row = Connected::default().stands(&d, Row::Agent(0));
         assert_eq!(row.about, about);
         assert_eq!(row.does.as_ref().map(|it| it.0), button);
-        let also = (about == "has no models yet").then_some(("Try again", Does::Look));
+        let also = (about == "has no models yet").then_some(("Retry", Does::Look));
         assert_eq!(row.also, also, "{about}");
         if button == Some("Sign in") {
             assert_eq!(row.does.unwrap().1, Does::Run("opencode auth login".into()));
@@ -1117,7 +1117,7 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
     assert_eq!((tried.0, tried.1), (changed("Linear"), true));
     let mut says = |at: &str, mail, brings| seen(id, at, Works::Yes, mail, brings);
     let (linear, wispr) = ("https://mcp.linear.app/mcp", "https://api.wisprflow.ai/connect/mcp");
-    let again = || Some(("Try again", Does::Look));
+    let again = || Some(("Retry", Does::Look));
     let failed = |many: &str| (format!("Couldn't load {many}"), true, again());
     assert_eq!(says(linear, Some(true), vec![one("issues", Went::Refused)]), failed("issues"));
     // It wants to be told what Nova does not know. Trying again helps nobody.

@@ -840,7 +840,7 @@ fn what_did_not_come_says_why_and_at_once_when_there_is_no_net() {
     let clock = s.window.nova.clock;
     s.until("it says so", |s| !s.all(".minute-why").is_empty());
     assert!(s.window.nova.clock < clock + 2.0 * super::AGAIN);
-    assert_eq!(minute(&s), ["Couldn't install Claude Code", "Try again", "Choose another plan"]);
+    assert_eq!(minute(&s), ["Couldn't install Claude Code", "Retry", "Choose another plan"]);
     assert!(s.all(".idea").is_empty(), "nobody is on the way");
     assert_eq!(s.says(".minute-why"), "You're offline");
     // Its shell writes the prompt anew for each size, and the page said "Installing" once more, for ever.
@@ -872,7 +872,7 @@ fn what_stopped_for_no_known_reason_shows_its_last_lines_with_one_press() {
         s.run(50.0);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(minute(&s), ["Couldn't install Claude Code", "Try again", "Choose another plan"]);
+    assert_eq!(minute(&s), ["Couldn't install Claude Code", "Retry", "Choose another plan"]);
     assert_eq!(s.says(".minute-why"), "The Claude Code installer stopped");
     assert_eq!(s.says(".minute-details"), "Show details");
     s.press(".minute-details");
@@ -1664,7 +1664,7 @@ fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_termina
         );
     });
     s.until("the first question", |s| !minute(s).is_empty());
-    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Try again", "Choose another plan"]);
+    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Retry", "Choose another plan"]);
     s.shot("opencode-first-no-model");
     let no_terminal =
         |s: &Screen| !s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
@@ -1706,8 +1706,8 @@ fn opencode_without_a_model_can_be_signed_in_to_from_the_first_page() {
     assert!(minute(&s)[0].starts_with("Sign in to OpenCode"), "{:?}", minute(&s));
     s.jump(super::AGAIN);
     s.jump(2.0 * super::AGAIN);
-    s.until("both presses", |s| minute(s).iter().any(|it| it == "Try again"));
-    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Try again", "Choose another plan"]);
+    s.until("both presses", |s| minute(s).iter().any(|it| it == "Retry"));
+    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Retry", "Choose another plan"]);
     assert_eq!(s.says(".minute-why"), "The sign-in wasn't completed");
 }
 
@@ -1720,7 +1720,7 @@ fn an_unchanged_retry_does_not_draw_the_panes_again() {
             &json!([{"name":"opencode","label":"OpenCode","version":"2.7.0","signed_in":true,"catalog_failed":true,"models":[]}]),
         );
     });
-    s.until("the retry", |s| minute(s).iter().any(|text| text == "Try again"));
+    s.until("the retry", |s| minute(s).iter().any(|text| text == "Retry"));
     let n = &mut s.window.nova;
     let page = n.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let terminal = nova_model::ThingId::new();
@@ -2022,7 +2022,7 @@ fn opencode_that_came_without_a_model_says_so_under_the_question() {
             s.press("#minute-signs");
             s.until("its sign-in", |s| typed(s).contains("echo Welcome"));
         } else {
-            assert_eq!(line, ("OpenCode couldn't load models".into(), "Try again".into()));
+            assert_eq!(line, ("OpenCode couldn't load models".into(), "Retry".into()));
             let free = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "signed_in": true,
                 "says_who": true, "models": ["opencode/free"]}]);
             agents(s.folder(), &free);
@@ -2104,7 +2104,7 @@ fn what_went_wrong_waits_under_the_question_too() {
     let (mut s, go) = while_it_downloads();
     ends(&go, "curl: (6) Could not resolve host: maker.example\n");
     s.until("why", |s| s.says(".minute-line .minute-line-says") == "You're offline");
-    assert_eq!(s.says("#minute-signs"), "Try again");
+    assert_eq!(s.says("#minute-signs"), "Retry");
     assert_eq!(s.says(".minute .fresh-asks"), "Import your bookmarks and browsing history?");
     s.key(stencil_ui::Key::Char('4'), Default::default());
     s.run(400.0);

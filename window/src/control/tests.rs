@@ -2012,13 +2012,13 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
     assert_eq!(s.act_says("#program-1"), "Sign in");
     let open = s.opens("#program-1");
     let also = format!("{open} [data-does=\"also\"]");
-    assert_eq!(s.says(&also), "Try again");
+    assert_eq!(s.says(&also), "Retry");
     s.shot("opencode-without-models");
     works[0]["signed_in"] = json!(true);
     tells(s.folder(), "agents.json", &works);
     s.press(&also);
     s.until("it was asked again", |s| hears(s, "OpenCode, couldn't load models, needs you"));
-    assert_eq!(s.act_says("#program-1"), "Try again");
+    assert_eq!(s.act_says("#program-1"), "Retry");
     assert!(s.all(&also).is_empty());
 }
 
@@ -2751,7 +2751,7 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.run(200.0);
 
     // #6: After 3 failures, panel does not repeat the error above identical run lines,
-    // and Inbox card does not contradict "Try again" with "stopped trying".
+    // and Inbox card does not contradict "Retry" with "stopped trying".
     for n in 1..=3 {
         s.press(&format!("#itself-{rid} [data-does=\"now\"]"));
         s.until("wrong", |s| s.window.nova.desk.routines()[0].wrong == n);
@@ -2769,8 +2769,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
         !s.all(".need-in .need-mark .who > .sign-wrong").is_empty() && s.all(".need-in .needs").is_empty(),
         "red there, too"
     );
-    assert!(!card.contains("stopped trying"), "stuck card should not say stopped trying beside Try again: {card}");
-    assert!(card.contains("Try again"), "{card}");
+    assert!(!card.contains("stopped trying"), "stuck card should not say stopped trying beside Retry: {card}");
+    assert!(card.contains("Retry"), "{card}");
 
     // #8: Failed server shows one retry button and one error line.
     connected(&mut s);
@@ -2889,7 +2889,7 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
 
     site.forgets(true);
     s.press(&format!("{open} [data-does=\"more\"]"));
-    s.choose("Try again");
+    s.choose("Retry");
     s.until("it ran out", |s| s.says(&does) == "Sign in again" && s.told(&row).contains("Sign-in expired"));
     s.run(300.0);
     assert_eq!(s.window.nova.went.len(), 4, "no browser opens that nobody asked for");
@@ -4896,7 +4896,7 @@ fn a_service_is_connected_with_one_question() {
     s.jump(5.0);
     assert!(hears(&s, "Linear, Couldn't load issues, needs you"), "it stays: {:?}", rows(&s));
     let id = s.window.nova.desk.servers()[0].id;
-    assert_eq!(s.act_says(&format!("#server-{id}")), "Try again");
+    assert_eq!(s.act_says(&format!("#server-{id}")), "Retry");
     let before = site.looks();
     s.acts(&format!("#server-{id}"));
     s.until("it is asked", |_| site.looks() > before);
@@ -4964,7 +4964,7 @@ fn a_service_that_changed_its_tools_offers_no_other_try() {
         }
         s.press(&more);
         let all = s.all(".pop:not(.closing) .mi");
-        let many = all.into_iter().filter(|it| s.window.ui.text_content(*it).contains("Try again")).count();
+        let many = all.into_iter().filter(|it| s.window.ui.text_content(*it).contains("Retry")).count();
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);
         many
@@ -5046,7 +5046,7 @@ fn a_service_of_one_computer_is_used_on_another() {
     site.forgets(true);
     let open = a.opens(&row);
     a.press(&format!("{open} [data-does=\"more\"]"));
-    a.choose("Try again");
+    a.choose("Retry");
     a.until("it ran out", |s| s.told(&row).contains("Sign in again"));
     connected(&mut b);
     let open = b.opens(&row);

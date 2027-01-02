@@ -486,7 +486,7 @@ fn an_address_becomes_a_page_that_says_where_it_is() {
     assert_eq!(s.all(".page-line-top .icon:disabled").len(), 1, "back, and not forward");
     says(&mut s, News::Failed("The site isn't responding.".into()));
     assert!(s.says(".page-trouble").contains("The site isn't responding."));
-    assert_eq!(keyboard(&s), None, "Tab leads to Try again");
+    assert_eq!(keyboard(&s), None, "Tab leads to Retry");
     s.press(".page-way:first-child");
     assert!(s.all(".page-trouble").is_empty(), "it is tried again");
 }

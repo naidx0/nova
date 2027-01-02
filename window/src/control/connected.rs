@@ -1034,7 +1034,7 @@ pub(super) fn of_server(
         && it.works != Works::Trying
         && !nova_desk::brings::changed(it)
     {
-        let again = way("try", "Try again", move |n| links(n, |_, d| ask(d, Row::Server(id))));
+        let again = way("try", "Retry", move |n| links(n, |_, d| ask(d, Row::Server(id))));
         // What works needs that only when somebody doubts it.
         if it.works == Works::Yes { rest.push((Icon::RefreshCw, again)) } else { first.push(again) }
     }

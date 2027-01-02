@@ -310,7 +310,7 @@ impl Area for Page {
                         <p>{why}</p>
                         if page.is_some_and(|p| p.unproven) { <p>"Someone could impersonate this site and read what you type."</p> }
                         <div class="page-ways">
-                            if web.trouble.is_none() { <button class="act page-way" on:click={press(move |n| again(n, thing))}>"Try again"</button> }
+                            if web.trouble.is_none() { <button class="act page-way" on:click={press(move |n| again(n, thing))}>"Retry"</button> }
                             if page.is_some_and(|p| p.unproven) { <button class="act page-way" data-does="anyway" on:click={press(move |n| anyway(n, thing))}>"Open anyway"</button> }
                             if page.is_some_and(|p| p.address.starts_with("http")) { <button class="act page-way" on:click={press(move |n| elsewhere(n, thing))}>"Open in default browser"</button> }
                         </div>
