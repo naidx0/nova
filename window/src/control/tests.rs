@@ -2905,6 +2905,8 @@ fn what_i_type_while_one_is_added_stays_and_the_first_one_comes() {
     // A quick engine may have it by now: then it stands in the list.
     let adds = |s: &Screen| s.says(".plug-says") == "Adding" || !s.window.nova.desk.servers().is_empty();
     assert!(adds(&s), "{}", s.says(".shop"));
+    // The page shows the list when the first one is there. Whoever came back for the next one before that stays.
+    s.home();
     s.every();
     s.press("#connect");
     s.instead("lin");

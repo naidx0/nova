@@ -7007,13 +7007,14 @@ fn in_a_narrow_window_a_helper_stands_in_the_place_of_its_session() {
     assert_eq!(s.all(".session.on").len(), 1, "no session is the one that one is in");
 }
 
-/// One that is done says what it found and how long it took, as the ones at work say theirs (28 December).
+/// One that is done says what it found, and where the ones at work say their time it says "Done", and a minute later how long ago
+/// that was (185). How long it took is under the pointer.
 #[test]
 fn a_line_of_one_that_is_done_has_its_time_too() {
     let mut s = Screen::new();
     job(&mut s, 2, 1);
     let lines = s.each(".job .helper");
-    assert!(lines[0].contains("Found 2 places") && lines[0].contains("1 min"), "{lines:?}");
+    assert!(lines[0].contains("Found 2 places") && lines[0].contains("Done"), "{lines:?}");
     let times: Vec<_> = s.all(".job .helper-time").into_iter().map(|it| s.rect(it)).collect();
     assert!(times.len() == 2 && times[0][0] + times[0][2] == times[1][0] + times[1][2], "{times:?}");
 }
