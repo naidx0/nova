@@ -317,7 +317,7 @@ impl Crew {
             ui!(retain doc, at =>
                 <div class="crew-sums digits">
                     if self.all.iter().any(|it| it.thing != Some(thing)) { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &done)}</b><span>{helpers}</span></span> }
-                    if let Some(since) = since { <span class="crew-sum"><b>{|doc: &mut Document, at| clock::short(doc, at, since)}</b><span>"at work"</span></span> }
+                    if let Some(since) = since { <span class="crew-sum"><b>{|doc: &mut Document, at| clock::short(doc, at, since)}</b><span>"working"</span></span> }
                     for (count, one, more) in counts.into_iter().filter(|it| it.0 > 0), key = one { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &count.to_string())}</b><span>{if count == 1 { one } else { more }}</span></span> }
                     <span class="with-grows"></span>
                     if self.all.iter().filter(|it| it.thing.is_some_and(|it| it != thing)).count() > 1 && nova.desk.nova() != Some(thing) {
@@ -340,7 +340,7 @@ impl Crew {
                 } else {
                     rove::along(doc, ev, ev.current, ".helper:not([disabled])", [&[Key::Up], &[Key::Down]]);
                 }}>
-                {|doc: &mut Document, at| super::head::draw(doc, at, thing, "who helps", None, &sums)}
+                {|doc: &mut Document, at| super::head::draw(doc, at, thing, "helpers", None, &sums)}
                 if !self.field.is_empty() { {|doc: &mut Document, at| comb(doc, at, thing, &self.field)} }
                 <div class="crew-list scrolls">{|doc: &mut Document, at| self.cards(doc, at, nova, thing, &stands)}</div>
             </div>

@@ -83,7 +83,7 @@ fn the_packed_program_is_fetched_first_and_the_whole_one_when_that_does_not_work
             let plain = |it: &str| it.split_whitespace().collect::<String>();
             let why = installs(files).1.unwrap_err();
             assert!(
-                plain(&why).contains(&plain("The file is not the one that was published. Nothing was installed.")),
+                plain(&why).contains(&plain("The downloaded file does not match the published one. Nothing was installed.")),
                 "{why}"
             );
         });

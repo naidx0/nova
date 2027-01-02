@@ -137,7 +137,7 @@ pub const STOP_COMMAND: &str = "Stop this command";
 pub const STOPPING: &str = "Stopping";
 pub const SLOW_STOP: &str = "Still stopping. You can force it. Your session is kept.";
 pub const END_NOW: &str = "Force stop";
-pub const SHORTEN: &str = "Shorten now";
+pub const SHORTEN: &str = "Compact memory";
 /// In place of `nova_model::GO_ON`.
 pub const WENT_ON: &str = "Continues where it stopped.";
 pub const SEND_AGAIN: &str = "Send again";

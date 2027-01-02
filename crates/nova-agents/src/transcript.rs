@@ -319,7 +319,7 @@ impl Transcript {
 
 /// A message in pieces is no longer than this. In a line to a window one letter can take six, and that line holds 16 MB.
 const LONGEST: usize = 2 << 20;
-const CUT: &str = "\n\n(The rest was too long and did not come over.)";
+const CUT: &str = "\n\n(The rest was too long to import.)";
 
 /// What these programs write in the place of the person's words, and not in a tag.
 const THEIRS: [&str; 5] = [
@@ -717,6 +717,6 @@ mod tests {
         let (_, all) = reads("grok", &vec![piece; 9]);
         assert_eq!(all.len(), 1);
         assert!(serde_json::to_string(&all[0]).unwrap().len() < 15 << 20, "{}", all[0].len());
-        assert!(all[0].ends_with("The rest was too long and did not come over.)"));
+        assert!(all[0].ends_with("The rest was too long to import.)"));
     }
 }

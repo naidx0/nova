@@ -311,7 +311,7 @@ impl Address {
             let user = text(&it, "user");
             let known = self.name(user);
             let robot = known.robot || user.is_empty() || !it["bot_id"].is_null();
-            let own = [known.name.as_str(), text(&it, "username"), user, "Somebody"];
+            let own = [known.name.as_str(), text(&it, "username"), user, "Someone"];
             let who = own.into_iter().find(|it| !it.is_empty()).unwrap_or_default();
             let (name, kind) = self.place_name(&it["channel"]);
             let ts = text(&it, "ts");
