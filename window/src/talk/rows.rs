@@ -21,7 +21,7 @@ use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_ui::{Document, Event, NodeId, Tag, ui};
 
 use super::there::{self, Leads};
-use super::{activity, given, opened, passed, sees, swap, thinks};
+use super::{activity, forked, given, opened, passed, sees, swap, thinks};
 use crate::nova::Nova;
 use crate::over::rights;
 use crate::press::{self, hand, open, press};
@@ -1318,7 +1318,12 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Ask(it) => _ = answered(doc, node, &it),
         Is::Shared(it) => _ = rooms::card(doc, node, thing, it),
         Is::End(words) => {
-            _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| ended(doc, at, &words));
+            _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| {
+                match nova.desk.forked_at(thing, id.item) {
+                    Some(it) => forked::line(doc, at, &words, it),
+                    None => ended(doc, at, &words),
+                }
+            });
         }
         Is::Over(end, why) => {
             _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| over(doc, at, &end, &why));

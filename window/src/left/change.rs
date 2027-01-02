@@ -16,7 +16,7 @@ use crate::over::larges;
 use crate::pages;
 use crate::press::{choice, ends, hand, in_groups, item, press};
 use crate::start::Icon;
-use crate::talk::leaving;
+use crate::talk::{forked, leaving};
 use crate::top::{self, bundles};
 
 #[derive(Clone, PartialEq)]
@@ -110,6 +110,9 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
         pages::web_address(nova, id)
             .filter(|_| own)
             .map(|_| item(Icon::Plus, "Duplicate", move |n| pages::duplicates(n, id))),
+        nova.desk.can_fork(id).then(|| {
+            item(Icon::GitBranch, "Fork", move |n| forked::begins(n, id)).title("Continue from here in a new session")
+        }),
     ];
     let mine = nova.desk.tabs().into_iter().find(|it| it.main == View::Thing(id)).map(|it| it.id);
     let is_page = matches!(it.kind, Kind::Page { .. });

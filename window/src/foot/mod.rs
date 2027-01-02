@@ -31,7 +31,7 @@ use crate::news::News;
 use crate::nova::{HERE, Nova};
 use crate::press::{choice, hand, press, soon, taken};
 use crate::start::Icon;
-use crate::talk::projects;
+use crate::talk::forked;
 use crate::{changes, marks, setup};
 
 pub const SHEET: Sheet = sheet!("foot.css");
@@ -547,7 +547,7 @@ fn pressed(nova: &mut Nova, fact: Fact, of: Option<ThingId>, agent: &str, key: &
         return nova.tell(format!("It works on {name}"));
     }
     match (fact, own) {
-        (Fact::Folder, Some(it)) => projects::choose(nova, it, format!("says-folder-{it}")),
+        (Fact::Folder, Some(it)) => forked::folder(nova, it, format!("says-folder-{it}")),
         (Fact::Branch, Some(it)) => changes::ask(nova, it, AskChanges::Branches { thing: it }),
         _ if of.is_none() => sheet::show(nova, fact, agent, key),
         _ => more::show(nova, fact, of),
