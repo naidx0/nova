@@ -34,10 +34,8 @@
 /* That tone is light where a white program lies under it, so the quiet word beside the model is less quiet there. */
 .over .model .effort { color: var(--answer); }
 /* Glass needs less light of its own in Ultra black, and more in Dusk, or it is darker than what it lies on. */
-/* Over white the rows of clear glass in Dusk have to be told from each other and leave white words readable. With 7 and 12 of 100
-   only one grey did that, and which one it is goes by how a system rounds. With these there is room for one more or less. */
-:root.dusk { --solid: rgb(55 55 55); --question: rgb(70 70 70); --clearest: rgb(122 122 122 / 26%); --clear-held: rgb(255 255 255 / 12.5%); --writes: rgb(69 69 69); }
-:root.black { --solid: rgb(22 22 22); --question: rgb(38 38 38); --clearest: rgb(95 95 95 / 14%); --writes: rgb(47 47 47); }
+:root.dusk { --solid: rgb(55 55 55); --question: rgb(70 70 70); --clearest: rgb(122 122 122 / 26%); --writes: rgb(69 69 69); }
+:root.black { --solid: rgb(22 22 22); --question: rgb(38 38 38); --clearest: rgb(95 95 95 / 16%); --writes: rgb(47 47 47); }
 /* Another one was chosen: the grounds go over into it, in the time in which one of several shows goes the way of its plate. */
 :root.changes-look, :root.changes-look * { transition: background-color var(--slides) var(--lands); }
 
