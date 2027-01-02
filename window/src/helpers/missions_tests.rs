@@ -656,7 +656,7 @@ fn polish_remote_card_computer_has_a_hover_tooltip() {
     s.run(500.0);
     let icon = s.one(".crew-glass .helper-on .ico");
     let tip = hover_text(&mut s, icon);
-    assert!(tip.contains("DESKTOP-AB12CD3"), "computer under pointer: {tip:?}");
+    assert!(tip.contains("DESKTOP-AB12CD3") && tip.contains(SOL.2), "computer and model under pointer: {tip:?}");
 }
 
 /// The same hover gestures before and after the polish, including the computer icon's own hit target.
