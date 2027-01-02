@@ -259,8 +259,8 @@ fn each_line_says_where_it_ran() {
     turns(&mut s, &who[1..2], 702, |it| it.ran = vec![ran("DESKTOP", "claude-opus-5-6")]);
     turns(&mut s, &who[..1], 703, |it| it.ran = vec![]);
     away(&mut s);
-    assert_eq!(s.each(".helpers-on"), ["Desktop", &*on[0], ""]);
-    assert_eq!(s.each(".helpers-only"), ["All3", "Desktop1", &*format!("{}1", on[0])]);
+    assert_eq!(s.each(".helpers-on"), ["DESKTOP", &*on[0], ""]);
+    assert_eq!(s.each(".helpers-only"), ["All3", "DESKTOP1", &*format!("{}1", on[0])]);
     assert!(title(&s, s.all(".helpers-line")[2]).contains("Not known"), "{}", title(&s, s.all(".helpers-line")[2]));
     for wide in [1600.0, 860.0, 480.0, 440.0, 400.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -651,8 +651,11 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
     turns(&mut s, &who, 699, |it| it.line.clear());
     away(&mut s);
     let agree = |s: &Screen| {
-        // What is done has the green check, and no word beside that.
+        // What is done has the green check, and its words are what came of it.
         let word = |line| {
+            if !s.window.ui.query_all_in(line, ".who:is(.done, .seen)").unwrap().is_empty() {
+                return String::new();
+            }
             let word = s.window.ui.query_all_in(line, ".helpers-word").unwrap();
             word.first().map(|it| s.window.ui.text_content(*it)).unwrap_or_default()
         };

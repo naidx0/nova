@@ -56,7 +56,7 @@ const NAMES: [&str; 3] =
     ["Make the checkout ready for the market", "Why is the receipt one cent off?", "Write the spring letter in German"];
 
 fn host(other: bool) -> Host {
-    let (name, system) = if other { ("DESKTOP", "windows") } else { ("MacBook Pro", "macos") };
+    let (name, system) = if other { ("DESKTOP-4K7M2QX", "windows") } else { ("MacBook Pro", "macos") };
     let id = HostId(uuid::Uuid::from_u128(70 + u128::from(other)));
     Host { id, name: name.into(), system: system.into(), laptop: !other, made: None, version: String::new() }
 }
@@ -103,13 +103,24 @@ fn sent(s: &mut Screen, all: &[(&str, &[One], i64)]) -> (ThingId, Vec<Vec<ThingI
     (of, each)
 }
 
+/// The pointer leaves the list: that is as wide as the window in a narrow one, and the order holds under it.
+fn leaves(s: &mut Screen) {
+    s.does(stencil_ui::InputEvent::PointerMove {
+        x: 2.0,
+        y: 2.0,
+        pointer: Default::default(),
+        mods: Default::default(),
+    });
+    s.frame();
+}
+
 /// The three of the drawing that the owner chose, with their list beside the talk.
 fn three(s: &mut Screen, wide: f32) -> (ThingId, Vec<Vec<ThingId>>) {
     s.window.ui.set_viewport(wide, 900.0, 1.0);
     let it = sent(s, &[(NAMES[0], &MARKET, 12), (NAMES[1], &CENT, 400), (NAMES[2], &LETTER, 1_700)]);
     super::sees(&mut s.window.nova, it.0);
     s.run(500.0);
-    s.over_nothing();
+    leaves(s);
     s.run(300.0);
     it
 }
@@ -138,7 +149,7 @@ fn presses(s: &mut Screen, what: &str, n: usize) {
     let all = s.all(what);
     let it = *all.get(n).unwrap_or_else(|| panic!("{} of {what}", all.len()));
     s.press_with(it, PointerButton::Primary);
-    s.over_nothing();
+    leaves(s);
     s.run(400.0);
 }
 
@@ -241,12 +252,7 @@ fn nothing_closes_under_the_pointer() {
         change(&mut s, *id, 800 + n as u64, |it| (it.mark, it.line) = (Mark::Seen, "Fine.".into()));
     }
     assert_eq!((s.each(".helpers-of-name"), open(&s)[0].as_str()), (vec![NAMES[0].into(), NAMES[1].into()], "true"));
-    s.does(stencil_ui::InputEvent::PointerMove {
-        x: 120.0,
-        y: 300.0,
-        pointer: Default::default(),
-        mods: Default::default(),
-    });
+    leaves(&mut s);
     s.run(400.0);
     assert_eq!(
         (s.each(".helpers-of-name"), open(&s)),
@@ -406,7 +412,7 @@ fn pictures_of_the_missions() {
         s.run(1_500.0);
         stencil_kit::TooltipLayer::default().sync(&mut s.window.ui);
         s.still(&format!("under-the-pointer-{wide}"));
-        s.over_nothing();
+        leaves(&mut s);
         s.run(400.0);
     }
     s.window.nova.act_then_type(|d| d.shut_tool(View::Helpers(of)));
@@ -417,11 +423,11 @@ fn pictures_of_the_missions() {
             wears(&mut s, look);
             s.still(&format!("over-the-box-{}-{wide}", look.key()));
             s.watch();
-            s.over_nothing();
+            leaves(&mut s);
             s.run(300.0);
             s.still(&format!("over-the-box-open-{}-{wide}", look.key()));
             s.press(&format!("[id=\"{}\"]", crew::switch(of)));
-            s.over_nothing();
+            leaves(&mut s);
             s.run(400.0);
         }
     }
