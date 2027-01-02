@@ -227,7 +227,9 @@ impl Reason {
                 Some(plan) => format!("{OUT_OF}{}.", crate::service(plan)),
                 None if said.starts_with(OUT_OF) => said.into(),
                 // Whether somebody was signed in before it does not say.
-                None if has(&["run /login", "auth login", "not logged in", "not signed in"]) && !has(&["expired", "revoked"]) => {
+                None if has(&["run /login", "auth login", "not logged in", "not signed in"])
+                    && !has(&["expired", "revoked"]) =>
+                {
                     OUT.into()
                 }
                 None => format!("Your {} sign-in expired.", label.split(' ').next().unwrap_or(label)),
@@ -345,14 +347,14 @@ mod tests {
             ("Signed in as ann@example.com, not you", "Signed in as ***, not you"),
             ("See https://a.example/b?c=d.", "See ***."),
             ("Look in /Users/ann now", "Look in ~ now"),
-            ("open '/home/ann/shop/a.rs': no", "open '~/shop/a.rs': no"),
-            ("at C:\\Users\\ann\\shop.", "at ~\\shop."),
+            ("open '/home/ann/shop/a.rs': no", "open 'a.rs': no"),
+            ("at C:\\Users\\ann\\shop.", "at shop."),
             ("Bearer abcdefgh is wrong", "Bearer *** is wrong"),
             ("400 {\"error\":{\"message\":\"No.\"},\"request_id\":\"req_12345\"}", "400 No."),
             ("{not json", "{not json"),
             ("a\n  b", "a\n  b"),
         ] {
-            assert_eq!(plainly(said), is);
+            assert_eq!(plainly(said), is, "{said}");
             assert_eq!(plainly(is), is, "once more");
         }
     }

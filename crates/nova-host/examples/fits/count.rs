@@ -79,7 +79,19 @@ impl No {
         let has = |all: &[&str]| all.iter().any(|it| low.contains(it));
         // The number of an answer, and not one inside of the number of a request.
         let is = |n: &str| low.split(|it: char| !it.is_ascii_alphanumeric()).any(|it| it == n);
-        if is("401") || has(&["sign in", "signed in", "log in", "logged in", "login", "unauthorized", "authenticat"]) {
+        if is("401")
+            || has(&[
+                "sign in",
+                "signed in",
+                "signed out",
+                "sign-in",
+                "log in",
+                "logged in",
+                "login",
+                "unauthorized",
+                "authenticat",
+            ])
+        {
             Self::SignedOut
         } else if is("429") || has(&["limit", "quota", "credit", "too many"]) {
             Self::Limit

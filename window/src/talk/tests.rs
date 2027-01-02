@@ -10934,7 +10934,7 @@ fn what_went_wrong_has_its_way_on_where_it_is_read() {
     s.say("fail Credit balance is too low");
     s.until("the way on", |s| !s.all(".goes-on button").is_empty());
     assert!(s.says(".ended").contains("Credit balance is too low"));
-    assert_eq!(s.each(".goes-on button"), ["Go on"]);
+    assert_eq!(s.each(".goes-on button"), ["Retry"]);
     let way = s.one(".goes-on button");
     assert!(s.rect(way)[2] < 100.0, "as wide as its words: {:?}", s.rect(way));
     s.press(".goes-on button");

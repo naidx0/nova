@@ -1513,7 +1513,8 @@ impl Talk {
                     if let Some(all) = rest.split_once(' ').and_then(|it| it.1.parse().ok()) {
                         self.all = all;
                     }
-                    self.used = (self.all * rest.split(' ').next().and_then(|it| it.parse().ok()).unwrap_or(0) / 100).max(LEAST);
+                    self.used = (self.all * rest.split(' ').next().and_then(|it| it.parse().ok()).unwrap_or(0) / 100)
+                        .max(LEAST);
                     self.fill().await?;
                 }
                 "shorten" => {
@@ -1534,7 +1535,7 @@ impl Talk {
                         self.tell(Event::Summed("Made up".into())).await?;
                     } else {
                         let sum = if rest.is_empty() { "All of it, in short." } else { rest };
-                        _ = sum;
+                        self.tell(Event::Summary(sum.into())).await?;
                         self.tell(Event::Shortened).await?;
                     }
                     self.fill().await?;
@@ -1588,8 +1589,14 @@ impl Talk {
         }
         let (tools, files) = (self.used.min(16_000) / 2, self.used / 4);
         let parts = Some(Parts { talk: self.used - tools - files, files: Some(files), tools });
-        self.tell(Event::Fill(Fill { used: self.used, all: self.all, parts, shortens_at: Some(self.all / 5 * 4), shortened: 0 }))
-            .await
+        self.tell(Event::Fill(Fill {
+            used: self.used,
+            all: self.all,
+            parts,
+            shortens_at: Some(self.all / 5 * 4),
+            shortened: 0,
+        }))
+        .await
     }
 
     fn edit(&self, what: &str) -> std::io::Result<Changes> {

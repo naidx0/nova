@@ -567,6 +567,13 @@ impl Desk {
         self.events.push(Event::Shortened);
     }
 
+    /// What its memory holds now, where its program says it.
+    pub fn sums_up(&mut self, words: &str) {
+        if !words.trim().is_empty() {
+            self.events.push(Event::Summary(words.trim().into()));
+        }
+    }
+
     pub fn summed(&mut self, name: &str) {
         self.shortens(false);
         self.events.push(Event::Summed(name.into()));

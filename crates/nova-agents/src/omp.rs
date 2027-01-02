@@ -746,7 +746,10 @@ impl Speak for Speaks {
                 let nth = line["attempt"].as_u64().zip(line["maxAttempts"].as_u64());
                 desk.again(words::no_answer(None, text(&line["errorMessage"])), line["delayMs"].as_f64(), nth);
             }
-            "auto_compaction_end" if line["result"].is_object() && line["aborted"] != true => self.shortened(desk),
+            "auto_compaction_end" if line["result"].is_object() && line["aborted"] != true => {
+                desk.sums_up(text(&line["result"]["summary"]));
+                self.shortened(desk);
+            }
             "auto_compaction_end" => desk.shortens(false),
             "todo_updated" => plan(&line["phases"], desk),
             "subagent_lifecycle" => self.helper(&line["payload"], desk),
@@ -818,6 +821,7 @@ impl Speaks {
         let error = || Why::Failed(text(&line["error"]).into());
         match id {
             SHORTEN if good => {
+                desk.sums_up(text(&data["summary"]));
                 self.shortened(desk);
                 desk.ended(None, Why::Done);
             }

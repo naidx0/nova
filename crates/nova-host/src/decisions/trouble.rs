@@ -83,6 +83,7 @@ enum Then {
 }
 /// What a driver says when its program is not there.
 const NOT_HERE: &str = "is not installed on this computer";
+const OUT: &str = "You are signed out.";
 
 /// Why a turn ended, and the reason beside it. What a driver says of a request comes with its reason (`known`) and in plain
 /// words. What was said elsewhere, say while its program started, gets both here. Nova's own words stay as they are.
@@ -92,8 +93,10 @@ pub fn told(label: &str, why: Why, known: Option<Reason>) -> (Why, Option<Reason
         return (Why::Failed(words), known);
     }
     match Reason::of(None, &words) {
-        // Nova's own sentence says it with its name.
-        Reason::SignedOut if words.starts_with(&format!("{label} is not signed in")) => {
+        // That somebody is to sign in it says already, and by its name.
+        Reason::SignedOut
+            if !words.to_lowercase().contains("login") && Reason::SignedOut.says(label, &words) == OUT =>
+        {
             (Why::Failed(words), Some(Reason::SignedOut))
         }
         // Of these it is certain whose words they are. Nothing that Nova does by itself follows from a guess.
@@ -103,11 +106,6 @@ pub fn told(label: &str, why: Why, known: Option<Reason>) -> (Why, Option<Reason
         it @ (Reason::Newer | Reason::NoPlan) => (Why::Failed(words), Some(it)),
         _ => (Why::Failed(words), None),
     }
-}
-
-/// The model is there, but not for a program as old as this one.
-pub fn needs_newer(words: &str) -> bool {
-    Reason::of(None, words) == Reason::Newer
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

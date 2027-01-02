@@ -615,7 +615,7 @@ pub fn calms(w: &mut Write, routine: RoutineId) -> Result<()> {
     trouble::pass(w, routine.went_wrong())
 }
 
-pub use trouble::{all_stay, chose, needs_newer, refuses, refuses_no_more, stopped, told, went_well};
+pub use trouble::{all_stay, chose, refuses, refuses_no_more, stopped, told, went_well};
 
 /// After every write, under its lock: whether there is something to do here.
 pub fn heard(host: &Host, news: &News) {

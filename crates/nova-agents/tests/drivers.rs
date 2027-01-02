@@ -319,6 +319,7 @@ fn short(event: Event) -> String {
         Event::Serves(serves) => format!("serves {serves}"),
         Event::Spent(spent) => format!("spent {spent:?}"),
         Event::Pays => "pays".into(),
+        Event::Summary(words) => format!("sums up {words}"),
         Event::Refused(reason) => format!("refused {reason:?}"),
         Event::Fill(fill) => format!("{fill:?}"),
         Event::Forbidden(is) => format!("forbidden {is}"),

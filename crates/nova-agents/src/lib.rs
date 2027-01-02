@@ -457,6 +457,8 @@ pub enum Event {
     /// Why the request failed that ends this turn, where the program or its provider says so. Only right before that end, which
     /// has the words for it.
     Refused(Reason),
+    /// What its memory holds now of all that was said before, in its own words. Not every program says it.
+    Summary(String),
     /// `text` is the question, `why` its reason. It waits until answered or the turn ends.
     Ask {
         key: String,

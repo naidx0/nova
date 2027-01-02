@@ -47,7 +47,8 @@ async fn long(w: &mut Window) -> ThingId {
 
 /// What the last program that began was told of the session: at its start, and with its message.
 fn heard(folder: &Path) -> (String, String) {
-    let all = told(folder);
+    let mut all = told(folder);
+    all.drain(..all.iter().rposition(|it| it.starts_with("start ")).unwrap());
     let of = |begins: &str| all.iter().rev().find_map(|it| it.strip_prefix(begins)).unwrap_or_default().to_owned();
     (of("about "), of("missed "))
 }
@@ -73,7 +74,12 @@ async fn a_large_model_is_told_more_and_a_small_one_less() {
         w.ended(thing, 62).await;
         let (about, missed) = heard(folder.path());
         let many = said_before(&about).max(said_before(&missed));
-        assert!((least..most).contains(&many), "{model}: {} at its start, {} with its message", about.len(), missed.len());
+        assert!(
+            (least..most).contains(&many),
+            "{model}: {} at its start, {} with its message",
+            about.len(),
+            missed.len()
+        );
         assert!(about.len() < 32_000, "{model}: {}", about.len());
         let all = about + &missed;
         assert!(all.contains("The till has to round up") && all.contains("till-50.txt"), "{model}");
@@ -105,7 +111,11 @@ async fn a_picture_that_was_given_before_is_told_by_its_path() {
     w.ended(thing, 2).await;
     let about = heard(folder.path()).0;
     assert!(about.contains(&format!("Attached: {}", file.display())), "{about}");
-    assert_eq!(told(folder.path()).iter().filter(|it| it.starts_with("given ")).count(), 1, "the file itself went once");
+    assert_eq!(
+        told(folder.path()).iter().filter(|it| it.starts_with("given ")).count(),
+        1,
+        "the file itself went once"
+    );
     assert_eq!(w.notes(thing), [GOT], "one line, once");
 }
 
@@ -122,10 +132,11 @@ async fn what_the_last_agent_noted_goes_on_to_the_next_one_and_is_seen_by_nobody
     }
     say_as(&mut w, thing, "say I go on", made("fine")).await;
     w.ended(thing, 83).await;
-    let about = heard(folder.path()).0;
+    let (about, missed) = heard(folder.path());
+    assert!(about.len() < 32_000);
+    let about = about + &missed;
     let (first, noted) = (about.find("The till has to round up"), about.find("The boss wants it to round to five"));
     assert!(first.is_some() && noted > first, "{first:?} {noted:?}");
-    assert!(about.len() < 32_000);
     let seen = w.all(thing).any(|it| match &it.body {
         Body::Said(_) => false,
         body => format!("{body:?}").contains("round to five"),

@@ -652,6 +652,8 @@ struct Speaks {
     plan_asked: Arc<Mutex<PlanAsked>>,
     /// Its memory is made shorter now because we asked, and whether it was.
     shortens: Option<bool>,
+    /// It was just now, and what came of it is said next.
+    sums: bool,
     /// What goes out once it has the model for it.
     held: Option<(String, Vec<PathBuf>)>,
     /// How often it was asked for a model.
@@ -958,6 +960,7 @@ impl Speak for Speaks {
             }
             "system" if line["subtype"] == "compact_boundary" && !helper => {
                 self.shortens = self.shortens.map(|_| true);
+                self.sums = true;
                 desk.shortened();
                 self.ask_fill(desk);
             }
@@ -973,6 +976,10 @@ impl Speak for Speaks {
                     // A replay after the result starts a new turn. Keep it even if the first word takes minutes.
                     desk.runs();
                     desk.steered(&self.steers.remove(at).1, true);
+                }
+                // The first thing after it, in the place of the person: what all of it came to.
+                if std::mem::take(&mut self.sums) && line["isSynthetic"] == true {
+                    desk.sums_up(&words::whole(&line["message"]["content"]));
                 }
                 let result = line["tool_use_result"].take();
                 for block in list(&line["message"]["content"]) {
