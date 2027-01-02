@@ -403,6 +403,40 @@ async fn a_failed_sign_in_terminal_does_not_cancel_an_older_sign_out() {
     assert_eq!(left(at), ["only"]);
 }
 
+#[tokio::test]
+async fn a_failed_typed_sign_in_does_not_cancel_an_older_sign_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let command = if cfg!(windows) { "cmd.exe /c exit 1" } else { "/bin/sh -c 'exit 1'" };
+    agents(at, &[with(one("only"), "sign_in", command)]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    looks(&mut w).await;
+    let said = nova_store::now();
+    w.wait(5).await;
+    let (mut typed, id) = crate::accounts::begins(at, &mut w, command).await;
+    typed.over(id).await;
+    says(&mut w, account("only"), said).await;
+    done(&mut w, &[account("only")]).await;
+    assert_eq!(left(at), ["only"]);
+}
+
+#[tokio::test]
+async fn signed_a_failed_model_catalog_does_not_acknowledge_a_pending_plan() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    agents(at, &[omp(&["openai-codex/gpt"])]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    sees(&mut w, &["openai-codex/gpt"]).await;
+    let failed = with(with(omp(&[]), "signed_in", Value::Null), "catalog_failed", true);
+    agents(at, &[failed]);
+    says(&mut w, plan("openai-codex"), nova_store::now()).await;
+    looked_again(&mut w).await;
+    assert!(order(&w, &plan("openai-codex")).unwrap().waits());
+    assert!(left(at).is_empty());
+}
+
 /// The engine wrote down that these signed in tomorrow, while the clock of its computer was wrong.
 fn signed_in_tomorrow(at: &Path, accounts: &[&str], plan: &str) {
     let (ahead, mut store) = (nova_store::now() + DAY, nova_store::Store::open(&at.join("nova.db")).unwrap());
