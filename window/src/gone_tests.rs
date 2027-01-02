@@ -1,9 +1,10 @@
 //! A computer that is away is a sign and not a sentence: the same one at every place, with since when and what it means under
 //! the pointer and for who has the screen read aloud. `NOVA_PICTURES=<folder>` draws them, run with `--ignored`.
 
-use nova_desk::{Ground, HERE, Lines, View};
+use nova_desk::{Ground, HERE, Lines, Out, View};
 use nova_model::{
-    Down, Host, HostId, Kind, Mark, Ms, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
+    Down, Get, Got, Host, HostId, Kind, Mark, Ms, PROTOCOL, Row, StartId, Thing, ThingId, Up, Work, Workspace,
+    WorkspaceId,
 };
 use stencil_ui::NodeId;
 
@@ -587,6 +588,14 @@ fn sent_from_desktop(ago: Ms) -> (Screen, Vec<ThingId>, ThingId) {
         d.time(now - ago - 1_000);
         d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start, nova: ThingId::new() });
         d.hear(ROAD, Down::Rows { rev: 9, rows: vec![Row::Workspace(there), Row::Thing(known)], anew: true });
+        // That was all of its list, and what it began since is not in it.
+        for out in d.take() {
+            if let Out::Say { road, up: Up::Get { id, get: Get::Older { .. } } } = out
+                && road == ROAD
+            {
+                d.hear(ROAD, Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
+            }
+        }
         d.time(now - ago);
         d.hear(ROAD, Down::Bye { words: nova_model::COMING.into() });
         d.time(now - ago + 60_000);
