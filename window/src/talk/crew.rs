@@ -628,7 +628,7 @@ pub fn card(doc: &mut Document, at: NodeId, it: &Card) -> NodeId {
                 <span class="helper-says">
                     <span class="helper-first">
                         <span class="helper-name"><span class="fades">{it.name}</span>if !it.kind.is_empty() { <span class="helper-role">{it.kind}</span> }</span>
-                        if let Some((made, name)) = it.on { <span class="helper-on" title={name.clone()}><i:{marks::computer(*made)}/></span> }
+                        if let Some((made, name)) = it.on { <span class="helper-on" title={if it.title.is_empty() { name.clone() } else { it.title.clone() }}><i:{marks::computer(*made)}/></span> }
                         if let Some(time) = it.time { <span class="helper-time">{|doc: &mut Document, at| time(doc, at)}</span> }
                     </span>
                     <span retain="fragment" class="helper-now fades">{|doc: &mut Document, at| (it.step)(doc, at)}</span>
@@ -796,7 +796,11 @@ fn stands(it: &Helper) -> Stands {
 
 pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     if let Some(took) = it.took {
-        ui!(retain doc, at => <span class="digits clock">{words::took_them(clock::seconds(it.since, it.since + took)).unwrap_or_default()}</span>)
+        let node =
+            clock::tells(doc, at, it.since + took, |ms| if ms < 60_000 { "Done".into() } else { words::passed(ms) });
+        doc.add_class(node, "digits");
+        doc.add_class(node, "clock");
+        node
     } else {
         // Of a computer that is away one knows since when, and not what goes on there.
         clock::short(doc, at, it.away.as_ref().map_or(it.since, |it| it.seen))

@@ -18,6 +18,8 @@ pub(crate) fn agent_of(it: &Thing) -> Option<&str> {
 /// On which computer one ran.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RanOn {
+    /// Identity of the computer, independent of its display name.
+    pub host_id: Option<nova_model::HostId>,
     /// In words: the whole name, "Follows DESKTOP", "Cloud" or "Not known".
     pub says: String,
     /// The same as short as a line has it. Nothing when nobody wrote it down.
@@ -129,16 +131,23 @@ impl Desk {
             return Some(self.followed(what));
         }
         if it.cloud {
-            return Some(RanOn { says: CLOUD.into(), nick: CLOUD.into(), made: None, away: None });
+            return Some(RanOn { host_id: None, says: CLOUD.into(), nick: CLOUD.into(), made: None, away: None });
         }
         // Known before it begins, and when an older engine there wrote nothing down.
         if let Some(on) = self.works_on(it) {
-            return Some(RanOn { says: on.name.into(), nick: on.nick, made: Some(on.made), away: None });
+            return Some(RanOn {
+                host_id: it.on.as_ref().map(|it| it.host.id),
+                says: on.name.into(),
+                nick: on.nick,
+                made: Some(on.made),
+                away: None,
+            });
         }
         match it.ran.last() {
             Some(ran) => Some(self.ran_there(&ran.host)),
             // The owner's engine tells a guest nothing of it.
             None => (!it.busy() && !self.is_guest(id)).then(|| RanOn {
+                host_id: None,
                 says: words::NOT_KNOWN.into(),
                 nick: String::new(),
                 made: None,
@@ -151,7 +160,7 @@ impl Desk {
         let (says, nick) = self.names_of(host);
         let here = self.hosts.iter().position(|it| it.id == Some(host.id)).map(|h| self.computer(h).made);
         let made = here.or(host.made).unwrap_or_else(|| computer::kind(&host.name, host.laptop));
-        RanOn { says, nick, made: Some(made), away: None }
+        RanOn { host_id: Some(host.id), says, nick, made: Some(made), away: None }
     }
 
     /// Whoever started it wrote down what it watches. When that is the name of a computer that this window knows, that one is meant.
@@ -163,6 +172,7 @@ impl Desk {
         };
         let h = (0..self.hosts.len()).find(is);
         RanOn {
+            host_id: h.and_then(|h| self.hosts[h].id),
             says: format!("Follows {what}"),
             nick: h.map_or_else(|| what.into(), |h| self.nick(h)),
             made: h.map(|h| self.computer(h).made),

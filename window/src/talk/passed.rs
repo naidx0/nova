@@ -115,11 +115,11 @@ pub fn chosen_blocks(kept: &[(String, Vec<u8>)]) -> Vec<(nova_model::ItemId, boo
 }
 
 /// Who stands in the head of a job that is folded: its words say how they stand.
-fn heads(agents: &[String]) -> Vec<signs::One<'_>> {
-    fn one(agent: &str) -> signs::One<'_> {
-        signs::One { key: agent.to_owned(), agent, stands: Stands::Named, name: String::new(), thing: None }
+fn heads<'a>(agents: &'a [String], detail: &str) -> Vec<signs::One<'a>> {
+    fn one<'a>(agent: &'a str, detail: &str) -> signs::One<'a> {
+        signs::One { key: agent.to_owned(), agent, stands: Stands::Named, name: detail.into(), thing: None }
     }
-    agents.iter().map(|it| one(it)).collect()
+    agents.iter().map(|it| one(it, detail)).collect()
 }
 
 /// Those who help: a head and a line for each while they work, and the head alone when all are done. One alone is its line.
@@ -129,7 +129,7 @@ pub fn job(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId,
     let alone = ends.all == 1 && !it.crew.is_empty();
     let asks = it.needs_you();
     // With which model each runs is under the pointer, and not in words.
-    let at_it = it.crew.iter().filter(|it| works && it.took.is_none() && !it.model.is_empty()).take(8);
+    let at_it = it.crew.iter().filter(|it| !it.model.is_empty()).take(8);
     let detail: Vec<_> = at_it.map(|it| marks::listed(&[&it.does, &it.model])).collect();
     let detail = (!detail.is_empty()).then(|| detail.join("\n"));
     let crew = ((open || alone) && !it.crew.is_empty()).then(|| Crew::of_job(it.crew, it.lines));
@@ -162,12 +162,12 @@ pub fn job(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId,
                 if messages.is_some() { {|doc: &mut Document, at| letters(doc, at)} }
             } else {
             <div class="work-head">
-                <button class="work-line job-head" title={detail} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| {
+                <button class="work-line job-head" title={detail.clone()} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| {
                     unfold(doc, ev, thing, id);
                     soon(doc, |n| n.keep(PIECE, serde_json::to_vec(n.desk.chosen_blocks()).ok()));
                 }}>
                     if !open {
-                        <span class="job-who" aria-hidden="true">{|doc: &mut Document, at| signs::together(doc, at, signs::HEAD, &heads(&signs), 0)}</span>
+                        <span class="job-who" aria-hidden="true">{|doc: &mut Document, at| signs::together(doc, at, signs::HEAD, &heads(&signs, detail.as_deref().unwrap_or_default()), 0)}</span>
                     }
                     <span class="job-name digits fades">{&it.name}</span>
                     if let Some(asks) = &asks { <span class="job-asks digits">{asks}</span> }

@@ -193,6 +193,23 @@ impl Line {
     }
 }
 
+/// Filters and stop actions use the computer identity, never its nickname.
+fn place_key(on: &RanOn) -> String {
+    on.host_id.map_or_else(|| format!("place:{}", on.says), |id| format!("host:{id}"))
+}
+
+/// Duplicate nicknames show the full name; even identical full names remain distinguishable.
+fn place_label(on: &RanOn, places: &[(&RanOn, usize)]) -> String {
+    if places.iter().filter(|it| it.0.nick == on.nick).count() < 2 {
+        return on.nick.clone();
+    }
+    if places.iter().filter(|it| it.0.says == on.says).count() < 2 {
+        return on.says.clone();
+    }
+    let n = places.iter().position(|it| place_key(it.0) == place_key(on)).unwrap_or_default() + 1;
+    format!("{} ({n})", on.says)
+}
+
 /// Those that one message sent.
 struct Mission {
     /// Who was sent first. That one stays the same.
@@ -231,7 +248,7 @@ impl Mission {
         let mut lines: Vec<_> = self.lines.iter().filter(|it| it.place().is_some()).collect();
         lines.sort_by_key(|it| (it.it.since, it.to));
         for on in lines.into_iter().filter_map(|it| it.on.as_ref()) {
-            match all.iter_mut().find(|it| it.0.nick == on.nick) {
+            match all.iter_mut().find(|it| place_key(it.0) == place_key(on)) {
                 Some(it) => it.1 += 1,
                 None => all.push((on, 1)),
             }
@@ -445,12 +462,18 @@ fn head(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission, 
 fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission, only: Option<&String>) -> NodeId {
     let (id, places) = (it.id, it.places());
     // Nobody is there any more, so nobody can be chosen.
-    let only = only.filter(|only| places.len() > 1 && places.iter().any(|it| it.0.nick == **only));
-    let lines: Vec<_> = it.lines.iter().filter(|it| only.is_none_or(|only| it.place() == Some(only))).collect();
+    let only = only.filter(|only| places.len() > 1 && places.iter().any(|it| place_key(it.0) == **only));
+    let lines: Vec<_> = it
+        .lines
+        .iter()
+        .filter(|it| only.is_none_or(|only| it.on.as_ref().is_some_and(|on| place_key(on) == *only)))
+        .collect();
     let columns = how::columns(it.lines.iter().map(|it| (&*it.it.does, it.on.as_ref())));
     // One alone has the way in its own talk.
     let stops: Vec<_> = lines.iter().map(|it| it.to).filter(|it| nova.desk.can_stop(*it)).collect();
-    let stop_all = only.map_or("Stop all".into(), |it| format!("Stop all on {it}"));
+    let stop_all = only
+        .and_then(|key| places.iter().find(|it| place_key(it.0) == *key))
+        .map_or("Stop all".into(), |it| format!("Stop all on {}", place_label(it.0, &places)));
     // Of one that is away one knows where it is, also when nobody wrote down where it ran.
     let says_where = !places.is_empty() || it.lines.iter().any(|it| it.gone().is_some());
     let pills: Vec<_> = if places.len() > 1 {
@@ -459,10 +482,10 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
         vec![]
     };
     let chooses = |on: Option<&RanOn>| {
-        let nick = on.map(|it| it.nick.clone());
+        let key = on.map(place_key);
         press(move |n| {
             let all = &mut state(n, of).only;
-            match &nick {
+            match &key {
                 Some(it) => all.insert(id, it.clone()),
                 None => all.remove(&id),
             };
@@ -472,10 +495,10 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
         <div class="helpers-table" class:says-where={says_where} style={columns}>
             if !pills.is_empty() {
                 <div class="helpers-pills" role="group" aria-label="Computers">
-                    for (on, count) in pills.iter(), key = on.map(|it| it.nick.clone()).unwrap_or_default() {
-                        <button class="act bare helpers-only" aria-pressed={(on.map(|it| &it.nick) == only).to_string()} on:click={chooses(*on)}>
+                    for (on, count) in pills.iter(), key = on.map(place_key).unwrap_or_default() {
+                        <button class="act bare helpers-only" aria-pressed={(on.map(place_key).as_ref() == only).to_string()} on:click={chooses(*on)}>
                             if let Some(made) = on.and_then(|it| it.made) { <i:{marks::computer(made)}/> }
-                            <span>{on.map_or("All", |it| &it.nick)}</span>
+                            <span>{on.map_or_else(|| "All".into(), |it| place_label(it, &places))}</span>
                             <span class="helpers-many digits">{count.to_string()}</span>
                         </button>
                     }
@@ -484,7 +507,7 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
             <div class="helpers-cols" aria-hidden="true">
                 <span>"Helper"</span>
                 if says_where { <span class="helpers-col-on">"Computer"</span> }
-                <span>"Now"</span><span>"Time"</span>
+                <span>"Model"</span><span>"Now"</span><span>"Time"</span>
             </div>
             for one in lines.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={(Line::clone(one), says_where)}>{|doc: &mut Document, at| line(doc, at, of, one, says_where)}if one.it.starts.is_some() { <div class="helpers-starts">{|doc: &mut Document, at| crew::starts(doc, at, one.to, &one.it, "page")}</div> }</div> }
             if stops.len() > 1 { <button class="act bare helpers-stop" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>{stop_all}</button> }
@@ -492,7 +515,7 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
     )
 }
 
-/// Who it is, where it runs, what it does now and for how long. With which model is under the pointer.
+/// Who it is, where it runs, what it does now and for how long. Its model stands beside the computer.
 fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line, says_where: bool) -> NodeId {
     #[cfg(test)]
     crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
@@ -518,6 +541,7 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line, says_where: boo
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
             if says_where { {|doc: &mut Document, at| how::on(doc, at, one.on.as_ref(), gone)} }
+            <span class="helpers-model fades">{ran}</span>
             <span class="helpers-word" class:helpers-waits={one.lacks}><span class="fades">{&one.now}</span></span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>
