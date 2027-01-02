@@ -906,7 +906,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         }
         Is::Good | Is::Old if let Some(uses) = uses(it) => (GOOD, uses, None),
         Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "installed" }.into(), None),
-        Is::SignedOut if known::takes_others(&it.name) => (BAD, "no account or model yet".into(), signs_in()),
+        Is::SignedOut if known::takes_others(&it.name) => (BAD, "needs an account or model".into(), signs_in()),
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "checking".into(), None),
         Is::Wrong if it.catalog_failed => {

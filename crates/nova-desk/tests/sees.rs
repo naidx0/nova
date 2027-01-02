@@ -2751,7 +2751,7 @@ fn an_opened_turn_shows_what_counts_of_a_tool() {
         "each stands in its chapter, none twice, and none behind the rest"
     );
     assert!(
-        w.rows(t).iter().any(|it| matches!(it, Is::Chapter { name: "Look at the till", figure: "1 picture", .. })),
+        w.rows(t).iter().any(|it| matches!(it, Is::Chapter { name: "Look at the till", figure: "1 image", .. })),
         "{:?}",
         w.rows(t)
     );
@@ -6478,7 +6478,7 @@ fn my_own_model_that_cannot_answer_now_says_so_in_a_new_chat_and_stays_mine() {
             w.rest();
             let (line, _) = says(&mut w).unwrap_or_else(|| panic!("{agent}: nothing says it, gone: {gone}"));
             let why = if gone { "isn't installed on" } else { "isn't signed in" };
-            let empty = format!("{label} needs a plan or model");
+            let empty = format!("{label} needs an account or model");
             assert!(line.starts_with(&format!("{label} {why}")) || line == empty, "{line}");
         }
     }
@@ -8660,8 +8660,11 @@ fn a_computer_that_is_away_is_told_in_one_sentence() {
     let it = w.app.desk.absent_from(t).unwrap();
     assert_eq!(Some(&it), w.app.desk.absent_at(&road(1)).as_ref());
     assert_eq!((&*it.nick, it.seen), ("Desktop 2", w.app.desk.computer_at(&road(1)).unwrap().seen));
-    assert_eq!(it.tells(0), "Desktop 2 is offline. Messages send when it's back online");
-    assert_eq!(it.tells(5 * 60_000), "Desktop 2 is offline, last seen 5 min ago. Messages send when it's back online");
+    assert_eq!(it.tells(0), "Desktop 2 is offline. Messages will be sent when it's back online");
+    assert_eq!(
+        it.tells(5 * 60_000),
+        "Desktop 2 is offline, last seen 5 min ago. Messages will be sent when it's back online"
+    );
     // One that answers and lets nobody in has said why.
     w.app.desk.hear(&road(1), Down::Bye { words: "It is not open to you.".into() });
     assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is offline. It is not open to you");
@@ -9416,7 +9419,7 @@ fn what_goes_on_when_its_plan_opens_says_the_hour_where_the_line_over_it_does_no
     let t = w.thread(0, "One");
     let until = w.app.now + 3_600_000;
     let id = DecisionId(w.all[0].id());
-    let mut card = Decision::new(id, "trouble", "Your plan limit reached", "", w.app.now);
+    let mut card = Decision::new(id, "trouble", "Plan limit reached", "", w.app.now);
     (card.about, card.holds, card.until) = (Some((t, None)), true, Some(until));
     card.choices = vec![Way::new("Go on then", Does::Back), Way::new("Leave it", Does::Back)];
     card.state = Decided::Chosen { choice: 0, at: w.app.now };
@@ -11333,7 +11336,7 @@ fn a_plan_at_its_limit_is_no_error_and_has_a_place_only_with_a_way_out() {
         });
     }
     let id = DecisionId(w.all[0].id());
-    let mut it = Decision::new(id, "trouble", "Your plan limit reached", "", now);
+    let mut it = Decision::new(id, "trouble", "Plan limit reached", "", now);
     (it.about, it.holds) = (Some((full, None)), true);
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.rest();
@@ -11382,7 +11385,7 @@ fn one_that_waits_for_its_plan_by_itself_keeps_its_place_beside_one_that_stopped
     };
     let stood = stand(&w);
     let id = DecisionId(w.all[0].id());
-    let mut it = Decision::new(id, "trouble", "Your plan limit reached", "", now);
+    let mut it = Decision::new(id, "trouble", "Plan limit reached", "", now);
     (it.about, it.holds) = (Some((stopped, None)), true);
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.rest();
@@ -11434,7 +11437,7 @@ fn a_limit_without_an_hour_has_a_place_as_soon_as_another_agent_is_there() {
     crowd(&mut w);
     w.all[0].change(full, |t| (t.mark, t.limit) = (Mark::Stopped, Some(AtLimit { until: None })));
     let (id, now) = (DecisionId(w.all[0].id()), w.all[0].now);
-    let mut it = Decision::new(id, "trouble", "Your plan limit reached", "", now);
+    let mut it = Decision::new(id, "trouble", "Plan limit reached", "", now);
     (it.about, it.holds) = (Some((full, None)), true);
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.rest();
@@ -15242,7 +15245,7 @@ fn one_that_waits_for_its_plan_is_not_silent_and_does_not_go_on() {
     let until = w.app.now + 72 * HOUR;
     w.all[0].change(waits, |t| {
         (t.waits, t.limit) = (true, Some(AtLimit { until: Some(until) }));
-        t.line = "Waiting for the plan to reset".into();
+        t.line = "Waiting for the plan limit to reset".into();
     });
     w.rest();
     let goes = |w: &World| {
@@ -15258,7 +15261,7 @@ fn one_that_waits_for_its_plan_is_not_silent_and_does_not_go_on() {
     w.app.now += 3 * HOUR;
     w.act();
     assert_eq!([waits, works].map(|id| w.app.desk.still(id).is_some()), [false, true]);
-    assert_eq!(w.app.desk.does_now(waits), "Waiting for the plan to reset");
+    assert_eq!(w.app.desk.does_now(waits), "Waiting for the plan limit to reset");
     assert!(!goes(&w).contains("waits has said nothing"), "{}", goes(&w));
     w.all[0].change(works, |t| t.mark = Mark::Fresh);
     w.rest();
@@ -15367,7 +15370,7 @@ fn nothing_stays_of_a_computer_that_i_took_away() {
     let steps = nova_desk::steps::Steps::new(desk.later_steps(), |_| nova_desk::steps::How::Open);
     assert!(!steps.is_open(nova_desk::steps::Step::Computer), "taken away is \"Not now\"");
     let kept: Vec<_> = w.app.disk.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
-    assert!(!kept.iter().any(|k| k.contains("Refunds") || k.contains("Messages send when")));
+    assert!(!kept.iter().any(|k| k.contains("Refunds") || k.contains("Messages will be sent when")));
     let learned = String::from_utf8_lossy(&w.app.disk["habits"]);
     assert!(learned.contains("stays with this one"), "what was said to the others is still known: {learned}");
 }

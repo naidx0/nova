@@ -595,10 +595,10 @@ p.changed small {flex-basis:100%}
 .sign {font:var(--goes)}
 .sign i {width:15px;height:15px}
 .sign i.cell {width:14px;height:14px}
-:is([data-state="at work"],[data-state="waits for its plan"]) .tells {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;font:var(--goes);color:var(--hint)}
+.under-way .tells {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;font:var(--goes);color:var(--hint)}
 .tells>:first-child:not(.acts) {padding-block:3px;min-width:0;text-align:left}
 .tells>button:first-child:not(.acts) {padding:13px 6px;margin:-10px -6px;color:inherit}
-#plan [data-state^=waits] .tells:first-of-type>:first-child {color:var(--call)}
+#plan .out-of-plan .tells:first-of-type>:first-child {color:var(--call)}
 .acts {display:flex;margin:-6px 0 -6px -8px}
 .acts button {min-height:44px;min-width:44px;padding-inline:8px;color:var(--ink)}
 .acts button:disabled {color:inherit}

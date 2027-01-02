@@ -65,6 +65,13 @@ const NEVER: &[&str] = &[
     "shortening",
     "too little room",
     "let in",
+    "hand back",
+    "since, so",
+    "until it grows",
+    "plan to reset",
+    "plan resets",
+    "read only",
+    "full size",
 ];
 
 /// Files in which an agent, a log or a picture of a test reads what stands there, and no person.

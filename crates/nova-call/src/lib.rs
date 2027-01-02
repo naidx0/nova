@@ -61,8 +61,8 @@ All: --json prints one line of JSON per entry, --key FILE or NOVA_KEY sets the k
 For you, in your own terminal:
 nova door                            list connected programs, their last activity and new requests
 nova door open | close               allow other programs to connect, or block them all
-nova door yes DIGITS [--may ask]     allow the program that shows these digits: read, ask, auto or all
-nova door no DIGITS                  don't allow it
+nova door yes CODE [--may ask]       allow the program that shows this code: read, ask, auto or all
+nova door no CODE                    don't allow it
 nova door may NAME ask               change what a connected program can do
 nova door end NAME                   remove a program's access
 

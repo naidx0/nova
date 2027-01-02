@@ -1149,7 +1149,7 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
     let all = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR];
     // It was to be open by now, or is in less than a minute.
     let soon = [now - HOUR, now, now + 59_000, now + 60_000].map(|until| plan_opens(until, now, ahead));
-    assert_eq!(soon, ["Plan resets soon", "Plan resets soon", "Plan resets soon", "Plan resets at 20:01"]);
+    assert_eq!(soon, ["Limit resets soon", "Limit resets soon", "Limit resets soon", "Limit resets at 20:01"]);
     let was = nova_desk::words::end(&nova_model::Why::Limit { until: Some(now) }, now, ahead);
     assert_eq!(was.as_deref(), Some("Plan limit reached."), "nobody knows more than that");
     let says = all.map(|until| opens(until, now, ahead));
@@ -1158,7 +1158,7 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
     let says = all.map(|until| plan_opens(until, now, ahead));
     assert_eq!(
         says,
-        ["Plan resets soon", "Plan resets at 21:07", "Plan resets tomorrow at 1:00", "Plan resets in 4 days"]
+        ["Limit resets soon", "Limit resets at 21:07", "Limit resets tomorrow at 1:00", "Limit resets in 4 days"]
     );
 }
 
@@ -1410,8 +1410,8 @@ fn omp_says_which_plans_it_uses_and_the_list_offers_only_what_it_needs() {
         (it.about, it.bad, does, wrong)
     };
     let more = |words| Some((words, Does::Uses(0)));
-    let nothing = "no account or model yet";
-    let wrong = Some(("OMP needs a plan or model".to_owned(), "Choose"));
+    let nothing = "needs an account or model";
+    let wrong = Some(("OMP needs an account or model".to_owned(), "Choose"));
     assert_eq!(row(&[]), (nothing.into(), true, more("Choose"), wrong));
     for (models, says) in [
         (&["openai-codex/gpt-6.2-sol"][..], "uses ChatGPT"),

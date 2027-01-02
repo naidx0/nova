@@ -402,7 +402,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
 
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says(".foot-away"), "Desk is offline. Messages send when it's back online");
+    assert_eq!(b.says(".foot-away"), "Desk is offline. Messages will be sent when it's back online");
 }
 
 /// A word for a folder stands in the box of a new session, under that of a tab for a page, and at the foot of one that has

@@ -81,7 +81,7 @@ pub fn says(it: &Server) -> Option<String> {
     let good = it.brings.iter().filter(|one| reads(one) && NEWS.contains(&&*one.what));
     let good = words::and(good.map(|one| one.what.clone()).collect());
     let goes = GOES.iter().filter(|(what, _)| it.brings.iter().any(|one| one.what == *what && !reads(one)));
-    let goes = words::and(goes.map(|(_, does)| (*does).into()).collect());
+    let goes = words::or(goes.map(|(_, does)| (*does).into()).collect());
     let bad = it.brings.iter().filter(|one| !reads(one) && GOES.iter().all(|(what, _)| one.what != *what));
     let bad = words::and(bad.map(|one| if one.what == "me" { "who you are" } else { &one.what }.into()).collect());
     let but =

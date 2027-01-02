@@ -166,7 +166,7 @@ const KINDS: [(FileKind, &str, &[&str]); 10] = [
     (FileKind::Markdown, "Document", &["md", "markdown"]),
     (
         FileKind::Picture,
-        "Picture",
+        "Image",
         &["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "tif", "tiff", "exr", "hdr", "tga", "svg"],
     ),
     (FileKind::Video, "Video", &["mp4", "m4v", "mov", "webm"]),

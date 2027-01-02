@@ -235,7 +235,7 @@ fn novas_own_talk_says_that_nobody_can_answer_yet() {
     for (all, says, press) in [
         (json!([]), "No agents on this computer yet", "Choose agent"),
         (codex(false), "Codex isn't signed in", "Sign in"),
-        (omp(Some("19.9.0"), &[]), "OMP needs a plan or model", "Choose"),
+        (omp(Some("19.9.0"), &[]), "OMP needs an account or model", "Choose"),
     ] {
         let mut s = Screen::with(|data| {
             std::fs::write(data.join("absent"), "").unwrap();
@@ -1285,7 +1285,7 @@ fn omp_from_the_connections_asks_in_its_row_what_it_is_to_use() {
         agents(&folder, &omp(Some("19.9.0"), &[]));
         s.window.nova.act(nova_desk::Desk::look_again);
         if goes_on {
-            s.until("a word about it", |s| s.window.nova.note() == Some("OMP needs a plan or model"));
+            s.until("a word about it", |s| s.window.nova.note() == Some("OMP needs an account or model"));
             assert!(s.all(".pop").is_empty(), "nothing opens where one works");
             let (says, does) = s.window.nova.way().unwrap();
             assert_eq!(says, "Choose");

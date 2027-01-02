@@ -337,7 +337,7 @@ async fn one_whose_plan_is_used_up_waits_for_that_and_the_others_go_past_it() {
     w.until("it says for what", |w| w.thing(one).waits && w.thing(one).limit == Some(AtLimit { until: Some(until) }))
         .await;
     assert!(programs.none() && !w.thing(two).waits);
-    assert_eq!(w.thing(one).line, "Waiting for the plan to reset");
+    assert_eq!(w.thing(one).line, "Waiting for the plan limit to reset");
     assert_eq!(does(&mut programs.next().await).await.0, "one");
     w.until("it is at work", |w| !w.thing(one).waits && w.thing(one).limit.is_none()).await;
 }
@@ -658,7 +658,7 @@ async fn one_that_waits_for_its_plan_is_before_nobody_and_does_not_start_now() {
     let next = boss.starts(&mut w, "three", "b").await;
     w.until("it is the first", |w| w.thing(next).line == "Waiting for free memory").await;
     let it = w.thing(plan);
-    assert_eq!((&*it.line, it.waits, it.lacks), ("Waiting for the plan to reset", true, None));
+    assert_eq!((&*it.line, it.waits, it.lacks), ("Waiting for the plan limit to reset", true, None));
     let no = w.act(Act::StartNow { thing: plan, at: None }).await;
     assert!(matches!(&no, Outcome::No(no) if no.words == "Its plan limit is reached, so it can't run."), "{no:?}");
     // By then it has asked for the last time by itself.

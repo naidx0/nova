@@ -517,7 +517,7 @@ export function question(row, more, press) {
     if (row.choices.length !== 2 || row.many || row.notes.some(Boolean)) all.classList.add("tall")
     head.append(sign("asks"), node("span", "", row.text), node("small", "", more ? more + " more" : ""))
     item.append(head, node("p", "why", row.why), node("pre", "", row.wants || ""))
-    const give = button("Submit", () => press("picks", {ask:row.ask, picks:[...ticks].sort((a, b) => a - b)}), "main")
+    const give = button("Answer", () => press("picks", {ask:row.ask, picks:[...ticks].sort((a, b) => a - b)}), "main")
     give.hidden = true
     all.append(...row.choices.map((label, index) => {
         const answer = button(label, () => {

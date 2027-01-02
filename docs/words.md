@@ -29,10 +29,12 @@ What only an agent reads follows none of this: the tools, the prompts, the prete
 | To continue what was stopped or paused | Resume, resumes | go on, goes on, let it go on |
 | To begin something | Start, starts | begin, begins, at it |
 | To do again what failed | Retry, or "Try again" in a sentence | once more, anew |
+| To do again what is done | Run again | Redo |
 | To stop and start the same thing | Restart | start it again |
 | To go back on something done | Undo | take back, take that back |
 | To call off what has not happened yet | Cancel, canceled | take back, do not |
 | To take away a right that was given | Remove | take back |
+| To take over a page or window, and to give it back | Take over, then Resume | hand back |
 | To leave something out | Skip, skipped | leave out, left out, carry on without it |
 | To take somebody's result | Apply | take, take over |
 | To refuse a result | Discard | leave, leave it, throw away |
@@ -45,6 +47,8 @@ What only an agent reads follows none of this: the tools, the prompts, the prete
 | A computer or program that is connected and silent | not responding | not answering, does not answer |
 | The limit of a plan | plan limit, "Plan limit reached" | the plan's limit, is used up, rests |
 | When that limit is over | resets | opens again, new again |
+| A photo, drawing or screenshot | image | picture |
+| The numbers that connect two computers | code | digits |
 | How much an agent remembers of its session | memory | context |
 | To make that smaller | Compact memory, Compacting memory, Memory compacted | shorten its memory, compact context |
 | What Nova remembers of a person | Memory | what is known |

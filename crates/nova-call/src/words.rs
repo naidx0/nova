@@ -228,8 +228,8 @@ fn door(plain: &mut impl Iterator<Item = String>, may: Option<Rights>) -> Result
         Some("open") => Door::Open(true),
         Some("close") => Door::Open(false),
         // Without a word about it, it asks first.
-        Some("yes") => Door::Yes { code: next("the four digits")?, may: may.unwrap_or(Rights::Asks) },
-        Some("no") => Door::No { code: next("the four digits")? },
+        Some("yes") => Door::Yes { code: next("the four-digit code")?, may: may.unwrap_or(Rights::Asks) },
+        Some("no") => Door::No { code: next("the four-digit code")? },
         Some("may") => Door::May { name: next("the name of a program")?, may: rights(&next("what it can do")?)? },
         Some("end") => Door::End { name: next("the name of a program")? },
         Some(other) => return Err(format!("Unknown argument for `door`: {other:?}.")),

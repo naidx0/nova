@@ -2208,7 +2208,7 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         connected(s);
         s.until(says, |s| hears(s, says));
     };
-    s.until("what it needs", |s| hears(s, "OMP, no account or model yet, needs you"));
+    s.until("what it needs", |s| hears(s, "OMP, needs an account or model, needs you"));
     for (press, plan, begins, models, says) in [
         ("Choose", 0, ["ChatGPTYour plan", CLAUDE], &[gpt][..], "OMP, uses ChatGPT"),
         ("Add a plan", 1, ["ChatGPTSigned in", CLAUDE], &[gpt, opus], "OMP, uses ChatGPT and Claude"),
@@ -6103,7 +6103,7 @@ fn the_settings_say_that_there_is_no_telemetry_and_whom_nova_asks() {
     }
 }
 
-/// "In every program" stood right over "Nova over every program".
+/// "In every program" stood right over "Nova over other apps".
 #[test]
 fn no_heading_of_the_keys_says_what_its_line_says() {
     let mut s = Screen::new();
