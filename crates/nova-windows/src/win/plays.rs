@@ -39,6 +39,10 @@ const AT_MOST: Duration = Duration::from_millis(50);
 /// Into so many parts a way is cut that begins slowly, goes fast and ends slowly. Then it is off by a thousandth of a dot.
 const PARTS: usize = 16;
 
+/// A try: how a title is put together.
+#[cfg(test)]
+static HOW: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 /// What lies over the picture of one window.
 pub struct Over {
     device: IDCompositionDevice3,
@@ -477,10 +481,15 @@ impl Plays {
         let rows = if lights.high == covers.high { 1 } else { covers.high };
         let rows = Still { wide: lights.wide, high: lights.high * rows, dots: lights.dots.repeat(rows) };
         let (wide, high, under) = (at.wide() as f32, at.high() as f32, (covers.high + GAP) as f32);
+        #[cfg(test)]
+        let how = HOW.load(Relaxed);
+        #[cfg(not(test))]
+        let how = 1;
+        let turned = how == 1 || how == 3;
         // The letters, and below them, where nobody sees it, what is to be seen in them.
         let both = over.visual(None, [0.0; 2])?;
-        let letters = over.visual(Some(&over.film(one(covers))?), [0.0; 2])?;
-        let shown = over.visual(None, [0.0, under])?;
+        let letters = over.visual(Some(&over.film(one(covers))?), [0.0, if turned { under } else { 0.0 }])?;
+        let shown = over.visual(None, [0.0, if turned { 0.0 } else { under }])?;
         let ground = over.visual(None, [0.0; 2])?;
         let light = over.visual(Some(&over.film(&[rows])?), [0.0; 2])?;
         let goes = over.round(began, takes)?;
@@ -507,14 +516,34 @@ impl Plays {
             up.SetBorderMode(D2D1_BORDER_MODE_HARD)?;
             up.SetTransformMatrix(&Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: -under })?;
             let within = over.device.CreateCompositeEffect()?;
-            within.SetMode(D2D1_COMPOSITE_MODE_SOURCE_IN)?;
+            within.SetMode(if turned {
+                windows::Win32::Graphics::Direct2D::Common::D2D1_COMPOSITE_MODE_DESTINATION_IN
+            } else {
+                D2D1_COMPOSITE_MODE_SOURCE_IN
+            })?;
             // Nothing for an input means what hangs at this place itself.
             up.SetInput(0, None, 0)?;
             within.SetInput(0, None, 0)?;
             within.SetInput(1, &up, 0)?;
             both.SetEffect(&within)?;
+            if how == 4 {
+                // Something of its size that moves by nothing one sees as long as the light does.
+                let dot = over.visual(Some(&over.surface(1, 1, &[1, 1, 1, 1])?), [0.0; 2])?;
+                let large = Matrix3x2 { M11: wide, M12: 0.0, M21: 0.0, M22: high, M31: 0.0, M32: 0.0 };
+                dot.SetTransform2(&large)?;
+                let beats = over.round(began, takes)?;
+                beats.AddCubic(0.0, 0.0, 0.001, 0.0, 0.0)?;
+                beats.AddRepeat(takes, takes)?;
+                dot.SetOffsetX(&beats)?;
+                both.AddVisual(&dot, true, &shown)?;
+            }
         }
-        self.lies(at, &both)
+        self.lies(at, &both)?;
+        if how == 2 || how == 3 {
+            // SAFETY: as above.
+            unsafe { self.clip.SetClip2(&D2D_RECT_F { left: 0.0, top: 0.0, right: wide, bottom: under + high })? };
+        }
+        Ok(())
     }
 
     fn dims(&self, it: &IDCompositionVisual2, light: f32) -> Result<()> {
