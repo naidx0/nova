@@ -89,7 +89,7 @@ async fn completes_sign_in(at: &Path, w: &mut Window, command: &str) {
     let thing = w.make(Kind::Terminal { shell: Some(command.into()) }).await;
     let mut pane = crate::terminal::pane::Pane::open(at, thing);
     pane.until("the sign-in command ended", |p| p.copy.now.as_ref().is_some_and(|it| it.ended.is_some())).await;
-    assert!(pane.copy.now.as_ref().unwrap().ended.as_ref().unwrap().contains("The shell has ended."));
+    assert_eq!(pane.copy.now.as_ref().unwrap().ended.as_deref(), Some("Terminal ended."));
 }
 
 /// The engine has seen that OMP works with these. A window hears it as soon as the first agent can answer, and of the others
