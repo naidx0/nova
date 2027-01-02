@@ -1550,7 +1550,7 @@ impl Talk {
                     let (until, words) = rest.split_once(' ').unwrap_or((rest, ""));
                     let line = format!("refused {rest}");
                     let passes = match until {
-                        "shorter" => !self.long,
+                        "shorter" => !self.long || !self.knows,
                         "anew" => !self.knows,
                         "again" => self.log.read().lines().any(|it| it == line),
                         _ => false,

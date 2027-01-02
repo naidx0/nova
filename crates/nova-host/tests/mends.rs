@@ -1,7 +1,7 @@
 //! A request that its model refused: what Nova does about it by itself, each thing once, and what it asks then.
 #![allow(clippy::unwrap_used)]
 
-use crate::desk;
+use crate::{desk, house};
 
 use desk::{Engine, Window, told};
 use nova_model::*;
@@ -103,6 +103,16 @@ async fn an_answer_that_broke_off_is_asked_for_once_more_when_nothing_was_change
     assert_eq!(times(folder.path(), "refused ever"), 1);
 }
 
+/// What its tools of Nova did stands nowhere as a call, and it is done all the same.
+#[tokio::test]
+async fn an_answer_that_broke_off_after_a_tool_of_nova_is_not_asked_for_again() {
+    let (_folder, _host, mut w, thing) = desk(Engine::start).await;
+    let helper = serde_json::json!({"name": "Helper", "words": "say Helped"});
+    w.say(thing, &format!("tool start {helper}\nrefuse again stream disconnected before completion\nsay Two")).await;
+    asks(&mut w, "The response broke off").await;
+    assert_eq!(w.things.values().filter(|it| it.name == "Helper").count(), 1);
+}
+
 #[tokio::test]
 async fn one_that_says_nothing_is_asked_once_more_and_then_the_person() {
     let (folder, _host, mut w, thing) = desk(Engine::quick).await;
@@ -181,4 +191,93 @@ async fn whatever_else_it_says_stands_there_without_addresses_keys_and_accounts(
     w.say(thing, "fail It broke for somebody@example.com at https://api.example.com/v1 with sk-abcdef123456").await;
     let it = asks(&mut w, "The agent could not go on").await;
     assert_eq!((it.why.as_str(), it.choices[0].label.as_str()), ("It broke for *** at *** with ***", "Retry"));
+}
+
+/// Sessions with helpers, and every third request is refused for some reason, at the start of its turn or after a step.
+/// Another storm: `NOVA_SEED=7 cargo nextest run -p nova-host -E 'test(every_third_request)'`.
+#[tokio::test]
+async fn while_every_third_request_is_refused_all_is_answered_once_and_no_step_is_done_twice() {
+    const MANY: usize = 14;
+    let seed = std::env::var("NOVA_SEED").ok().and_then(|it| it.parse().ok()).unwrap_or(1_u64);
+    let mut luck = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut luck = |most: u64| {
+        luck ^= luck << 13;
+        luck ^= luck >> 7;
+        luck ^= luck << 17;
+        luck % most
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let (mut threads, mut refused) = (vec![], 0);
+    for _ in 0..3 {
+        let thing = w.thread().await;
+        w.look_at(thing).await;
+        threads.push(thing);
+    }
+    let mut refuses = |key: &str| {
+        if luck(3) > 0 {
+            return String::new();
+        }
+        refused += 1;
+        match luck(4) {
+            0 => "refuse shorter prompt is too long\n".into(),
+            1 => "refuse anew prompt is too long\n".into(),
+            2 => "refuse anew 400 tool_result without its tool_use\n".into(),
+            // Only what changed nothing goes again after these, so they stand before the step.
+            _ => format!("first refuse again stream disconnected before completion {key}\n"),
+        }
+    };
+    for n in 0..MANY {
+        for (at, thing) in threads.iter().enumerate() {
+            let key = format!("{at}-{n}");
+            let (before, step) = (refuses(&key), format!("ran make-{key} => ok\n"));
+            let begins = match before.strip_prefix("first ") {
+                Some(before) => format!("{before}{step}"),
+                None => format!("{step}{before}"),
+            };
+            let helper = if n % 5 == 2 {
+                let before = refuses(&format!("h{key}"));
+                let words = format!("{}say Helped {key}", before.strip_prefix("first ").unwrap_or(&before));
+                format!("tool start {}\n", serde_json::json!({"name": format!("Helper {key}"), "words": words}))
+            } else {
+                String::new()
+            };
+            w.say(*thing, &format!("{begins}{helper}say Done {key}")).await;
+        }
+    }
+    let words = |w: &Window| w.things.values().flat_map(|it| w.words(it.id)).map(str::to_owned).collect::<Vec<_>>();
+    let done = |w: &Window| words(w).iter().filter(|it| it.starts_with("Done ")).count();
+    w.until("all answers", |w| done(w) >= MANY * threads.len() && threads.iter().all(|it| !w.busy(*it))).await;
+    assert!(refused > 9, "seed {seed}: only {refused} were refused");
+    for (at, thing) in threads.iter().enumerate() {
+        for n in 0..MANY {
+            let (answer, step) = (format!("Done {at}-{n}"), format!("make-{at}-{n}"));
+            assert_eq!(words(&w).iter().filter(|it| **it == answer).count(), 1, "seed {seed}: {answer}");
+            assert_eq!(did(&w, *thing, &step), 1, "seed {seed}: {step}");
+        }
+    }
+    let asked: Vec<_> = open(&w).iter().map(|it| (&it.title, &it.why)).collect();
+    assert!(asked.is_empty(), "seed {seed}: nobody has to help: {asked:?}");
+}
+
+/// A room is made shorter too. It never begins fresh by itself, for each of those in it would be told another beginning.
+#[tokio::test]
+async fn a_room_is_made_shorter_and_never_begins_fresh_by_itself() {
+    use nova_model::rooms::{May, See};
+    let (house, mut owner) = house::House::new().await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Write, See::All, "Ada").await;
+    assert_eq!(owner.says(thing, "@agent\nfull 62\nshorten\nsay One").await, Outcome::Ok);
+    ada.until_said("One").await;
+    let starts = || house.log().lines().filter(|it| it.starts_with("start ")).count();
+    let before = starts();
+    assert_eq!(owner.says(thing, "@agent\nrefuse ever prompt is too long\nsay Two").await, Outcome::Ok);
+    let fails = |s: &house::Seat| {
+        s.items().iter().any(|it| matches!(&it.body, Body::Ended(it) if it.reason.is_some() && it.goes_on.is_none()))
+    };
+    owner.until("it asks", fails).await;
+    assert_eq!(starts(), before, "{}", house.log());
+    assert!(!ada.all().contains("All of it, in short"), "a guest never gets what its program noted");
+    assert!(!owner.all().contains("All of it, in short"), "nor does it stand anywhere else");
 }
