@@ -630,12 +630,16 @@ async fn the_line_says_what_is_missing_and_how_many_are_before_it() {
     assert_eq!((it.waits, it.lacks), (false, None));
 }
 
-/// Whoever waits for its plan is passed by, so it is not before anybody.
+/// Whoever waits for its plan is passed by, so it is not before anybody. And who waits for room beside it is looked at as
+/// often as one that is alone.
 #[tokio::test]
 async fn one_that_waits_for_its_plan_is_before_nobody_and_does_not_start_now() {
+    static FREE: AtomicBool = AtomicBool::new(false);
     let folder = tempfile::tempdir().unwrap();
     let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
-    let _host = here(folder.path(), &[&a, &b], no_memory);
+    let fits =
+        |room: &mut Room, at: usize| Some(room.fits_in(full(if FREE.load(SeqCst) { 12.0 } else { 14.8 }, 0.2), at));
+    let _host = here(folder.path(), &[&a, &b], fits);
     let mut w = Window::open(folder.path());
     let boss = Boss::new(&mut w, &mut programs).await;
     let until = w.things[&boss.thing].touched + 600_000;
@@ -657,6 +661,10 @@ async fn one_that_waits_for_its_plan_is_before_nobody_and_does_not_start_now() {
     assert_eq!((&*it.line, it.waits, it.lacks), ("Waits for the limit of its plan", true, None));
     let no = w.act(Act::StartNow { thing: plan, at: None }).await;
     assert!(matches!(&no, Outcome::No(no) if no.words == "Its plan is used up, so it would not come far."), "{no:?}");
+    // By then it has asked for the last time by itself.
+    w.wait(300).await;
+    FREE.store(true, SeqCst);
+    assert_eq!(does(&mut others.next().await).await.0, "three");
     assert!(w.thing(plan).waits && programs.none());
 }
 
@@ -668,12 +676,16 @@ async fn a_person_starts_one_past_the_line_and_only_that_one() {
     let (_host, mut w, _boss, _works, mut all) =
         stand_in_line(folder.path(), &a, &mut programs, &["one", "two", "three", "four"]).await;
     let now = all.remove(2);
+    // Each of them was looked at as it came. From now on nobody is, before five seconds are over.
+    w.wait(300).await;
+    let since = Instant::now();
     w.ok(Act::StartNow { thing: now, at: None }).await;
     assert_eq!((w.thing(now).waits, w.thing(now).lacks, &*w.thing(now).line), (false, None, "Starting"));
     let mut p = programs.next().await;
     let (name, key) = does(&mut p).await;
     assert_eq!(name, "three");
     w.until("the others are where they were", |w| lines(w, &all) == FOR_MEMORY[..3]).await;
+    assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
     w.ok(Act::StartNow { thing: now, at: None }).await;
     w.wait(300).await;
     assert!(programs.none(), "one press, one begins");
