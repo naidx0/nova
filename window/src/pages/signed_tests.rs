@@ -364,6 +364,20 @@ fn what_the_browser_could_not_take_away_is_tried_again() {
     assert_eq!(left(&s), [SHOP]);
 }
 
+/// Until the browser is done the row says what goes on, and offers no sign-in that would be in its way.
+#[test]
+fn the_row_of_a_site_says_that_one_signs_out_until_the_browser_is_done() {
+    let mut s = Screen::new();
+    signs_in(&mut s, &[SHOP]);
+    web(&mut s.window.nova).signed.browser = Browser::Silent;
+    presses_sign_out(&mut s);
+    assert!(s.says(ROW).contains("Signing out"), "{}", s.says(ROW));
+    assert_eq!(s.all(&format!("{ROW} .plug-no")).len(), 0);
+    web(&mut s.window.nova).signed.browser = Browser::Does;
+    s.run(31_000.0);
+    s.until("the row is gone", |s| s.all(ROW).is_empty());
+}
+
 /// Whoever is in again before the browser was done stays, and nothing of it is taken away later.
 #[test]
 fn who_signs_in_again_before_the_browser_was_done_stays() {

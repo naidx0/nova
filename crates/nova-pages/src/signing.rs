@@ -144,15 +144,16 @@ impl Pages {
         page.cookies(address, move |all| done(Some(has_marks(&all, &marks))));
     }
 
-    /// Signs out by taking away everything the site keeps in the engine for the person, also when no page is open.
-    pub fn sign_out(&self, address: &str) {
+    /// Signs out by taking away everything the site keeps in the engine for the person, also when no page is open. `gone` is
+    /// called once all of it is, and never when the engine could not.
+    pub fn sign_out(&self, address: &str, gone: impl FnOnce() + 'static) {
         let site = site_of(address);
         let its = |page: &&Rc<Page>| page.uses() == Profile::Mine && site.is_some() && site_of(&page.at()) == site;
         all_pages().iter().filter(its).for_each(|page| page.signed_out());
         #[cfg(target_os = "macos")]
-        self.0.forgets(address);
+        self.0.forgets(address, gone);
         #[cfg(windows)]
-        if !self.0.forgets(address) {
+        if !self.0.forgets(address, Box::new(gone)) {
             self.warm();
         }
     }
