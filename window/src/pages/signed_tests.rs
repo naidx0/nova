@@ -438,7 +438,7 @@ fn pictures_of_signing_out_of_a_site_on_all_computers() {
 #[ignore = "pictures for a person to look at"]
 fn pictures_of_signing_out_until_the_browser_is_done() {
     let mut s = Screen::new();
-    signs_in(&mut s, &[SHOP, BANK]);
+    signs_in(&mut s, &[SHOP]);
     web(&mut s.window.nova).signed.browser = Browser::Silent;
     presses_sign_out(&mut s);
     s.shots("site-leaves", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
