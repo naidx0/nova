@@ -248,6 +248,144 @@ fn whoever_takes_it_back_gets_nothing_and_the_question_goes_there() {
     assert_eq!(has(&mut b, ALL[0].0, ALL[0].1).as_deref(), Some(ALL[0].2));
 }
 
+type Came = Rc<std::cell::RefCell<Option<Result<Vec<String>, String>>>>;
+
+/// The press "Ask Desk for it" on a page at the Laptop.
+fn wants_one(b: &mut Screen, origin: &str, name: Option<&str>) -> Came {
+    let road = b.window.nova.desk.own_computers().into_iter().find_map(|(_, it)| it.road.filter(|it| *it != HERE));
+    let (road, came) = (road.expect("the Desk").to_owned(), Came::default());
+    let into = came.clone();
+    crossing::ask_for_one(&mut b.window.nova, &road, origin, name, move |_, it| *into.borrow_mut() = Some(it));
+    came
+}
+
+fn came(a: &mut Screen, b: &mut Screen, it: &Came) -> Result<Vec<String>, String> {
+    both(a, b, "what came of it", |_, _| it.borrow().is_some());
+    it.take().unwrap()
+}
+
+/// Who gives it reads for which computer, for which site and as whom. All else stays there, and stays on offer.
+#[test]
+fn one_password_comes_after_one_yes_and_no_other_goes_with_it() {
+    let (mut a, mut b) = two();
+    let it = wants_one(&mut b, ALL[0].0, Some(ALL[0].1));
+    both(&mut a, &mut b, "the question", |a, _| !a.all("#yes").is_empty());
+    a.run(400.0);
+    let says = a.text();
+    assert!(says.contains("Give Laptop your password for bread.example?") && says.contains("As ada."), "{says}");
+    assert!(a.all("#yes-picks").is_empty() && !says.contains("bob") && !says.contains("bank"), "{says}");
+    assert_eq!(a.says("#yes"), "Give");
+    a.press("#yes");
+    assert_eq!(came(&mut a, &mut b, &it), Ok(vec!["ada".to_owned()]));
+    assert_eq!(has(&mut b, ALL[0].0, ALL[0].1).as_deref(), Some(ALL[0].2));
+    assert!(ALL[1..].iter().all(|it| has(&mut b, it.0, it.1).is_none()), "nothing else came");
+    let line = b.says(LINE);
+    assert!(line.contains("Bring over"), "the others are still to come: {line}");
+    // Another password there is a newer one: whoever asks for this very one gets it.
+    let new = Secret::new("made-up-new".into());
+    signed::logins(&mut a.window.nova).keep(ALL[0].0, ALL[0].1, new).unwrap();
+    a.run(1500.0);
+    let it = wants_one(&mut b, ALL[0].0, Some(ALL[0].1));
+    both(&mut a, &mut b, "the question", |a, _| !a.all("#yes").is_empty());
+    a.press("#yes");
+    assert!(came(&mut a, &mut b, &it).is_ok());
+    assert_eq!(has(&mut b, ALL[0].0, ALL[0].1).as_deref(), Some("made-up-new"));
+}
+
+/// Nobody here knows who signs in there. Over there the person picks.
+#[test]
+fn of_several_at_one_site_the_person_over_there_picks() {
+    let (mut a, mut b) = two();
+    let it = wants_one(&mut b, ALL[0].0, None);
+    both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
+    a.run(400.0);
+    assert_eq!(a.each(PICKS), ["ada", "bob"]);
+    a.press("#yes");
+    a.run(300.0);
+    assert!(it.borrow().is_none() && went(&a).is_empty(), "none of them has a tick so far");
+    a.press("#yes-pick-0-1");
+    a.press("#yes");
+    assert_eq!(came(&mut a, &mut b, &it), Ok(vec!["bob".to_owned()]));
+    assert!(has(&mut b, ALL[1].0, ALL[1].1).is_some() && has(&mut b, ALL[0].0, ALL[0].1).is_none());
+}
+
+/// Only the very address counts, and whoever has none is not asked.
+#[test]
+fn for_a_password_that_is_not_there_nobody_is_asked() {
+    let (mut a, mut b) = two();
+    let asked = |a: &Screen| {
+        said(a).iter().any(|it| matches!(it.1, AskPasswords::Says { gives: None | Some(Gives::Sealed(_)), .. }))
+    };
+    for (origin, name) in [
+        ("https://cake.example", None),
+        ("https://www.bread.example", Some("ada")),
+        ("http://bread.example", Some("ada")),
+        ("https://bread.example", Some("eve")),
+    ] {
+        let it = wants_one(&mut b, origin, name);
+        let why = came(&mut a, &mut b, &it).unwrap_err();
+        assert!(why.starts_with("Desk has no password for "), "{origin}: {why}");
+        assert!(a.all("#yes").is_empty() && !asked(&a), "{origin}");
+    }
+}
+
+#[test]
+fn a_no_and_one_that_is_taken_back_bring_nothing() {
+    let (mut a, mut b) = two();
+    let it = wants_one(&mut b, ALL[0].0, Some(ALL[0].1));
+    both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-no").is_empty());
+    a.run(400.0);
+    a.press("#yes-no");
+    assert!(came(&mut a, &mut b, &it).unwrap_err().contains("Desk gave none"));
+    a.run(1000.0);
+    let it = wants_one(&mut b, ALL[0].0, Some(ALL[0].1));
+    both(&mut a, &mut b, "the question", |a, _| !a.all("#yes").is_empty());
+    crossing::no_more_of_one(&mut b.window.nova);
+    assert!(it.take().unwrap().is_err());
+    both(&mut a, &mut b, "the question goes", |a, _| a.all("#yes").is_empty());
+    assert!(nothing(&mut b));
+    // Hello is closed here: nobody goes to the other computer for nothing.
+    hello(&mut b, [Hello::Closed]);
+    let it = wants_one(&mut b, ALL[0].0, Some(ALL[0].1));
+    assert!(came(&mut a, &mut b, &it).is_err());
+    assert!(a.all("#yes").is_empty() && nothing(&mut b));
+}
+
+/// A computer that sends another password than the one that was asked for is not believed.
+#[test]
+fn another_password_than_the_one_asked_for_is_not_kept() {
+    let (a, b) = two();
+    drop(a);
+    let mut b = alone(b);
+    let answers = |b: &mut Screen, id, got| {
+        b.window.nova.hear(HERE, vec![Down::Got { id, got: Ok(Got::Passwords(got)) }]);
+        b.run(100.0);
+    };
+    // Nobody has to ask the system first: that answers from a thread, and nobody hears those now.
+    signed::logins(&mut b.window.nova).opens(b"what Hello signs for me", &[]).unwrap();
+    let other = Logins::new(Arc::new(signed::Memory::default()));
+    for (origin, name) in [(ALL[2].0, "ada"), (ALL[0].0, "bob")] {
+        other.keep(origin, name, Secret::new("made-up-9".into())).unwrap();
+        let before = said(&b).len();
+        let it = wants_one(&mut b, ALL[0].0, Some("ada"));
+        b.run(50.0);
+        let all = vec![nova_pages::mark("me", ALL[0].0, "ada")];
+        let id = said(&b).pop().unwrap().0;
+        answers(&mut b, id, GotPasswords::Which(nova_model::passwords::Marks { of: "me".into(), all, left: vec![] }));
+        let wish = |b: &Screen| {
+            said(b).into_iter().skip(before).find_map(|(id, it)| match it {
+                AskPasswords::Bring { wish, .. } => Some((id, wish)),
+                _ => None,
+            })
+        };
+        let (id, wish) = wish(&b).expect("the person there is asked");
+        let (sealed, _) = other.gives(&wish, &[(origin.into(), name.into())]).unwrap();
+        answers(&mut b, id, GotPasswords::Sealed(sealed));
+        assert!(it.take().unwrap().unwrap_err().contains("nothing was kept"), "{origin}");
+        assert!(has(&mut b, origin, name).is_none());
+    }
+}
+
 /// The window that asked closes in the middle, and its key is gone with it.
 #[test]
 fn the_question_goes_with_the_window_that_asked_and_nothing_is_given() {
@@ -1235,6 +1373,27 @@ fn three_presses_bring_the_passwords_and_sign_in_to_all() {
     crate::first::round_tests::waits(&mut b, "the end", |s| s.says("#whole-card").contains("3 work here"));
     assert_eq!(has(&mut b, ALL[2].0, ALL[2].1).as_deref(), Some(ALL[2].2));
     a.run(16.0);
+}
+
+/// `NOVA_PICTURES=<folder>`: what the other computer asks for one password, and for one of two.
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_one_password_for_another_computer() {
+    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
+    for look in ["night", "ultra"] {
+        let (mut a, mut b) = two();
+        a.window.nova.act(|d| _ = d.set("frame", look));
+        for (name, file) in [(Some("ada"), "one"), (None, "one-of-two")] {
+            let it = wants_one(&mut b, ALL[0].0, name);
+            both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-no").is_empty());
+            a.shots(&format!("vault-5-gives-{file}-{look}"), &SIZES, 600.0);
+            a.window.ui.set_viewport(1440.0, 900.0, 2.0);
+            a.run(300.0);
+            a.press("#yes-no");
+            assert!(came(&mut a, &mut b, &it).is_err());
+            a.run(1_000.0);
+        }
+    }
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`.

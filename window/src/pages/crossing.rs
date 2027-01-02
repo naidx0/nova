@@ -615,3 +615,17 @@ pub fn keeps(nova: &Nova, device: &str) -> Option<String> {
     let gave = &nova.see::<Crossing>().gave;
     gave.contains(device).then(|| "It has passwords from here and keeps them".into())
 }
+
+/// The password for one place, from another computer of the person.
+pub fn ask_for_one(
+    nova: &mut Nova,
+    _road: &str,
+    _origin: &str,
+    _name: Option<&str>,
+    then: impl FnOnce(&mut Nova, Result<Vec<String>, String>) + 'static,
+) {
+    then(nova, Err("Not yet".into()));
+}
+
+/// The person does not want it any more.
+pub fn no_more_of_one(_: &mut Nova) {}

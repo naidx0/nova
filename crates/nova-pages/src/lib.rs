@@ -46,7 +46,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
-pub use crosses::{Asking, mark};
+pub use crosses::{Asking, mark, mark_of_one};
 pub use far::{Lacks, Part, Wants};
 #[cfg(target_os = "linux")]
 pub use lin::{Pages, Was, extends, hello_there};

@@ -71,6 +71,19 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
         && seen(nova).doors.contains(&site)
     {
         use nova_pages::Agents;
+        let signs_in = match &want {
+            PageWant::Run { program, .. } if program.contains("signIn()") => {
+                let wants_in = signed::wants_in(nova, page).ok();
+                Some(PageAnswer { text: "Stopped here to sign in.".into(), wants_in, ..Default::default() })
+            }
+            PageWant::SignIn { .. } => {
+                Some(PageAnswer { ok: true, text: "You are signed in.".into(), ..Default::default() })
+            }
+            _ => None,
+        };
+        if let Some(answer) = signs_in {
+            return nova.ask(page, Up::Paged { id, answer });
+        }
         let may = person.then(|| signed::may_be(nova, by, &site));
         let text = match may {
             Some(Agents::May) => "2 loaves for you",

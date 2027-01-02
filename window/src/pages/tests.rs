@@ -2087,6 +2087,64 @@ fn pictures_of_one_yes_for_my_sign_ins() {
     }
 }
 
+/// An agent came to a form at which a password is kept, and wants to be signed in.
+fn wants_to_sign_in(wide: f32) -> (Screen, ThingId) {
+    let what = "Look whether there are new orders at Tidepool.";
+    let does = "tool open {\"what\": \"https://tidepool.example/orders\"}\n\
+                tool run {\"page\": \"$opened\", \"program\": \"signIn()\"}\n\
+                say Two orders are new since yesterday. Both can go out today.";
+    let mut s = super::look_tests::starts(|data| {
+        std::fs::write(data.join("plays.json"), serde_json::json!({ what: does }).to_string()).unwrap();
+    });
+    s.window.ui.set_viewport(wide, 900.0, 2.0);
+    s.asks_first();
+    web(&mut s.window.nova).doors.push("tidepool.example".into());
+    super::signed::logins(&mut s.window.nova)
+        .keep("https://tidepool.example", "orders@honeyjar.example", Secret::new("made-up-word".into()))
+        .unwrap();
+    s.press("#new-tab");
+    s.say(what);
+    let thread = s.window.nova.here().unwrap();
+    alive(&mut s, 1);
+    s.until("the question", |s| s.window.nova.desk.questions(thread).len() == 1);
+    s.run(2_500.0);
+    (s, thread)
+}
+
+#[test]
+fn i_say_in_the_talk_whether_an_agent_is_signed_in() {
+    let (mut s, thread) = wants_to_sign_in(1440.0);
+    let says = s.text();
+    assert!(says.contains("Sign in to tidepool.example for Claude Code?"), "{says}");
+    assert!(says.contains("As orders@honeyjar.example. It never sees the password."), "{says}");
+    assert_eq!(s.each(".question-answers .act"), ["Once", "Always here", "No"]);
+    let once = s.all(".question-answers .act")[0];
+    s.press_with(once, stencil_ui::PointerButton::Primary);
+    s.until("it goes on", |s| s.text().contains("Both can go out today"));
+    s.run(1_000.0);
+    assert!(s.text().contains("Signed in to tidepool.example as orders@honeyjar.example."), "{}", s.text());
+    assert!(s.window.nova.desk.questions(thread).is_empty() && !s.text().contains("made-up-word"));
+}
+
+/// The question, and the line that stays of it: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_sign_in_for_an_agent() {
+    for look in ["night", "ultra"] {
+        for wide in [1440.0, 480.0] {
+            let (mut s, _) = wants_to_sign_in(wide);
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(1_000.0);
+            s.still(&format!("vault-5-asks-{look}-{wide}"));
+            let once = s.all(".question-answers .act")[0];
+            s.press_with(once, stencil_ui::PointerButton::Primary);
+            s.until("it goes on", |s| s.text().contains("Both can go out today"));
+            s.run(2_500.0);
+            s.still(&format!("vault-5-signed-in-{look}-{wide}"));
+        }
+    }
+}
+
 #[test]
 fn my_search_from_an_agents_page_opens_in_my_own_tab() {
     let mut s = Screen::new();

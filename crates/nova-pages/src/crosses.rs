@@ -32,8 +32,18 @@ fn of(id: Uuid) -> String {
 /// The number of one saved password for the computer with this public id, see `Marks`.
 pub fn mark(of: &str, origin: &str, name: &str) -> u64 {
     // None of the three has a line break in it, so no two of them make the same words.
-    let all = Sha256::digest(format!("nova.passwords.mark.v1\n{of}\n{origin}\n{name}"));
-    all.iter().take(8).fold(0, |sum, byte| sum << 8 | u64::from(*byte))
+    number(&format!("nova.passwords.mark.v1\n{of}\n{origin}\n{name}"))
+}
+
+/// The same for who wants one password and no other: for this name there, or for whoever signs in there. None: nobody here
+/// knows the name. An older Nova knows no password with such a number and gives none.
+pub fn mark_of_one(of: &str, origin: &str, name: Option<&str>) -> u64 {
+    let name = name.map(|it| format!("\n{it}")).unwrap_or_default();
+    number(&format!("nova.passwords.one.v1\n{of}\n{origin}{name}"))
+}
+
+fn number(words: &str) -> u64 {
+    Sha256::digest(words).iter().take(8).fold(0, |sum, byte| sum << 8 | u64::from(*byte))
 }
 
 impl Asking {
@@ -172,6 +182,19 @@ mod tests {
             mark("the first", "http://bread.example", "ada"),
         ];
         assert!(!others.contains(&it), "{others:?}");
+    }
+
+    #[test]
+    fn the_number_for_one_password_is_none_of_the_others() {
+        let all = [
+            mark_of_one("the first", "https://bread.example", None),
+            mark_of_one("the first", "https://bread.example", Some("")),
+            mark_of_one("the first", "https://bread.example", Some("ada")),
+            mark_of_one("the second", "https://bread.example", Some("ada")),
+            mark("the first", "https://bread.example", "ada"),
+            mark("the first", "https://bread.example", ""),
+        ];
+        assert_eq!(all.iter().collect::<std::collections::BTreeSet<_>>().len(), all.len(), "{all:?}");
     }
 
     #[test]
