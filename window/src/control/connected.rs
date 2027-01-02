@@ -382,6 +382,8 @@ pub(super) struct Line {
     /// What is not usual about it: where it works when that is not everywhere, that agents may change things there.
     pub ends: Vec<String>,
     pub silent: Option<Ms>,
+    /// The Nova that it had then.
+    pub had: String,
     /// Something is wrong with it, and a sign-in would mend that.
     pub bad: bool,
     pub signs: bool,
@@ -458,6 +460,7 @@ pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
         whose: String::new(),
         ends: place.into_iter().collect(),
         silent: None,
+        had: String::new(),
         bad: wrong,
         signs: act.is_some(),
         asked: false,
@@ -755,6 +758,12 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
             .filter(|it| !it.is_empty())
             .collect(),
         silent: it.silent,
+        had: match row {
+            Row::Computer(at) => d.own_computers().iter().find(|it| it.0 == at).and_then(|it| it.1.version),
+            _ => None,
+        }
+        .unwrap_or_default()
+        .to_owned(),
         // One that is away or asleep is not broken.
         bad: it.bad && row.group() < 2,
         signs: it.does.as_ref().is_some_and(|(_, does)| !matches!(does, Does::Page(_) | Does::Look)),

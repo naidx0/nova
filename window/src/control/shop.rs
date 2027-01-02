@@ -314,7 +314,10 @@ pub fn mark(doc: &mut Document, at: NodeId, it: &Mark) -> NodeId {
 /// How it stands: since when it is silent, or what is wrong or unusual.
 fn says(doc: &mut Document, at: NodeId, it: &Line) -> NodeId {
     if let Some(then) = it.silent {
-        return ui!(retain doc, at => <span>{|doc: &mut Document, at| clock::tells(doc, at, then, |ms| connected::seen(&words::silent(ms)))}</span>);
+        let node = ui!(retain doc, at => <span>{|doc: &mut Document, at| clock::tells(doc, at, then, |ms| connected::seen(&words::silent(ms)))}</span>);
+        let had = it.had.clone();
+        clock::names(doc, node, "title", then, move |ms| words::last_had(ms, &had));
+        return node;
     }
     let words = if it.bad { &it.about } else { it.ends.first().unwrap_or(&it.about) };
     ui!(retain doc, at => <span>{words}</span>)

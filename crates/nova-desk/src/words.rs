@@ -1292,6 +1292,13 @@ pub fn unseen_helpers(computer: Option<&str>) -> String {
     computer.map_or(HELPERS.into(), |it| format!("{HELPERS} for sessions on {it}"))
 }
 
+/// The same by itself, with the Nova that it had then.
+pub fn last_had(ms: Ms, version: &str) -> String {
+    let when = if ms < 60_000 { "just now".into() } else { format!("{} ago", span(ms)) };
+    let with = if version.is_empty() { String::new() } else { format!(", with Nova {version}") };
+    format!("Last seen {when}{with}")
+}
+
 pub fn or_computer(name: &str) -> &str {
     if name.is_empty() { "the computer" } else { name }
 }
@@ -1733,7 +1740,7 @@ pub fn aged(ms: Ms, plan: &str) -> String {
 
 /// A computer that is silent, by how long. Mostly it sleeps, and from here nobody can tell whether it is off.
 pub fn silent(ms: Ms) -> String {
-    if ms < 60_000 { "not responding".into() } else { format!("asleep for {}", minutes(ms)) }
+    format!("not responding{}", last_seen(ms))
 }
 
 /// So long before its end the hour of a limit says enough.
