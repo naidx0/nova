@@ -292,7 +292,7 @@ impl Orchard {
         json!({"content":[{"type":"text","text":answer.to_string()}]})
     }
 
-    async fn visit(&self, at: &Path, id: ServerId) -> Url {
+    pub(super) async fn visit(&self, at: &Path, id: ServerId) -> Url {
         self.visit_for(at, id, "fruit.read").await
     }
 

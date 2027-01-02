@@ -6,11 +6,13 @@ use std::rc::Rc;
 
 use nova_desk::connected::here;
 use nova_desk::first::{did_not_sign_in, did_not_sign_out, is_kept, went_wrong};
+use nova_desk::signed::What;
 use nova_desk::{View, known};
 use nova_model::health::Part;
 use nova_model::{ActId, AgentInfo, ThingId};
 
 use super::{AGAIN, go, is_over, looks};
+use crate::control::out::{self, Out, Said};
 use crate::float::{Ask, Yes};
 use crate::marks;
 use crate::nova::Nova;
@@ -113,50 +115,55 @@ pub fn signs_out_of(nova: &mut Nova, at: usize, agent: &str, plan: &str, command
     if nova.desk.plan_at_work(at, agent, plan) {
         return nova.no_way(marks::agent(agent), AT_WORK);
     }
-    go(nova, command);
+    let it = Out {
+        at,
+        what: What::Plan(agent.into(), plan.into()),
+        sign: marks::agent(agent),
+        name: nova_model::service(plan),
+        line: info(nova, at, agent).map_or(String::new(), |it| it.label.clone()),
+        always: false,
+    };
+    let command = command.to_owned();
+    out::asks(nova, it, move |nova, said| {
+        said.goes(nova);
+        go(nova, &command);
+    });
 }
 
 pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     if is_on(nova, at, agent) || is_asked(nova) || !may(nova, at, agent) {
         return;
     }
-    let (agent, command) = (agent.to_owned(), command.to_owned());
-    let Some(reaches) = known::reaches(&agent) else {
-        nova.shut_over();
-        let sign = marks::agent(&agent);
-        let then = move |nova: &mut Nova, how: Result<(), String>| match how {
-            Ok(()) => go(nova, &command),
-            Err(why) => nova.no_way(sign, why),
-        };
-        return leaves(nova, at, &agent, Box::new(then));
+    let Some(label) = info(nova, at, agent).map(|it| it.label.clone()) else { return };
+    nova.shut_over();
+    let (sign, reaches) = (marks::agent(agent), known::reaches(agent));
+    let it = Out {
+        at,
+        what: nova.desk.account_at(at, agent, ""),
+        sign,
+        name: label,
+        line: reaches.map_or(String::new(), |it| format!("This also signs you out of {it}")),
+        always: reaches.is_some(),
     };
-    let Some(label) = info(nova, at, &agent).map(|it| it.label.clone()) else { return };
-    let sign = marks::agent(&agent);
-    let all = nova.desk.own_computers();
-    let on = all.iter().find(|it| it.0 == at).map_or(String::new(), |it| format!(" on {}", it.1.name));
-    let does = move |nova: &mut Nova, yes: Yes| {
-        let name = agent.clone();
-        let then = move |nova: &mut Nova, how: Result<(), String>| match how {
+    let (agent, command) = (agent.to_owned(), command.to_owned());
+    let does = move |nova: &mut Nova, said: Said| {
+        let (name, command) = (agent.clone(), command.clone());
+        let then = move |nova: &mut Nova, how: Result<(), String>| match (how, said) {
             // They pressed Cancel before anything was signed out.
-            Ok(()) if !nova.asks_or_does(yes.id()) => nova.act(|d| d.check(at, Part::Agent(name))),
-            Ok(()) => {
-                yes.leaves(nova);
+            (Ok(()), Said { yes: Some(yes), .. }) if !nova.asks_or_does(yes.id()) => {
+                nova.act(|d| d.check(at, Part::Agent(name)))
+            }
+            (Ok(()), said) => {
+                said.goes(nova);
                 go(nova, &command);
             }
-            Err(why) => yes.ends(nova, Err(why)),
+            (Err(why), Said { yes: Some(yes), .. }) => yes.ends(nova, Err(why)),
+            (Err(why), _) => nova.no_way(sign, why),
         };
         leaves(nova, at, &agent, Box::new(then));
     };
-    let ask = Ask {
-        sign,
-        title: format!("Sign out of {label}{on}?"),
-        line: format!("This also signs you out of {reaches}"),
-        yes: "Sign out",
-        does: Box::new(does),
-        ..Ask::default()
-    };
-    let id = nova.yes_or_no(ask);
-    nova.my::<Changes>().asked = Some(id);
+    let id = out::asks(nova, it, does);
+    nova.my::<Changes>().asked = id;
 }
 
 /// `then`: the session for whose sake it is.

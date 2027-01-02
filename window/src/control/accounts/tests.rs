@@ -10,6 +10,7 @@ use crate::tests::Screen;
 
 mod one;
 mod others;
+mod out;
 mod remote;
 
 const SWITCH: &str = "[id^=\"does-program-\"]";

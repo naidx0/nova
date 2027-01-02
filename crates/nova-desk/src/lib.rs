@@ -83,6 +83,7 @@ mod servers;
 pub mod services;
 pub mod settings;
 mod short;
+pub mod signed;
 pub mod skills;
 pub mod sorts;
 pub mod sources;
@@ -495,6 +496,10 @@ pub(crate) struct Host {
     coming: Ms,
     /// The last word about each sentence sent since this computer was reached.
     told: HashMap<MemoryId, (Ms, String)>,
+    /// Where one is signed in there, and out of what. Nothing: it did not say it, and an older Nova cannot.
+    signed: Option<nova_model::Signed>,
+    /// Of what one signed out, as it was told since it was reached.
+    outs_told: Vec<nova_model::SignOut>,
     /// A room that is no more. Its place stays, because the others are known by theirs.
     pub over: bool,
 }
@@ -579,6 +584,8 @@ enum Asked {
     Carry,
     /// The engine here was told which extensions and settings there are.
     CarryTold,
+    /// The same of the sites at which one is signed in.
+    SitesTold,
     ServerUses,
     /// Whether some are to come.
     OwnSkills(bool),
@@ -779,6 +786,8 @@ pub struct Desk {
     as_begun: Vec<(ThingId, Ms)>,
     /// Something that is remembered came or went, so another computer may lack it.
     carries: bool,
+    /// So often the engine here said where one is signed in, since this window is open.
+    signed_said: u64,
     /// What another computer has that one can bring over, and what came.
     carry: carry::Carry,
     ahead: Ms,
@@ -858,6 +867,8 @@ struct Last {
     agents: Vec<AgentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     github: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed: Option<nova_model::Signed>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     plugins: Vec<nova_model::servers::Plugin>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1055,8 +1066,8 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, jobs, .. } =
-            last;
+        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, .. } = last;
+        let (signed, plugins, jobs) = (last.signed, last.plugins, last.jobs);
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -1073,6 +1084,7 @@ impl Desk {
             agents,
             agents_known,
             github,
+            signed,
             plugins,
             jobs,
             ..Host::default()
@@ -1260,6 +1272,7 @@ impl Desk {
             // Whoever draws the line has these.
             Down::Busy(_) => {}
             Down::Jobs(all) => self.heard_jobs(h, all),
+            Down::Signed(it) => self.heard_signed(h, it),
             Down::Renewal(it) => self.heard_renewal(h, it),
             Down::Waits(all) => {
                 self.heard_asking(h, all);
@@ -1552,6 +1565,7 @@ impl Desk {
         let other = it.start.replace(start) != Some(start);
         it.there = false;
         it.told.clear();
+        it.outs_told.clear();
         it.no_tidy = false;
         self.tells_apart();
         let it = &mut self.hosts[h];
@@ -2092,7 +2106,7 @@ impl Desk {
             (Asked::TheirPlugins, got) => self.their_plugins(h, got),
             (Asked::Carry, got) => self.carry_got(id, got),
             // An older engine does not know it, and then the others hear nothing of them.
-            (Asked::CarryTold, _) => {}
+            (Asked::CarryTold | Asked::SitesTold, _) => {}
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::ServerUses, got) => self.server_uses_came(h, got),
             (Asked::OwnSkills(comes), got) => self.own_skills_came(h, comes, got),
@@ -4698,6 +4712,7 @@ impl Desk {
             since: host.since.filter(|_| host.known()),
             agents: host.agents.clone(),
             github: host.github,
+            signed: host.signed.clone(),
             plugins: host.plugins.clone(),
             jobs: host.jobs.clone(),
         };

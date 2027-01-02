@@ -93,6 +93,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Disallow { .. } => 45,
         Act::Pick { .. } => 46,
         Act::Know(_) => 47,
+        Act::SignOuts(_) => 80,
         Act::Copy { .. } => 48,
         Act::Goal { .. } => 49,
         Act::Nick { .. } => 50,
@@ -261,6 +262,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         }
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
+        80 => Act::SignOuts(vec![SignOut { of: OutOf::All, on: HostId(id), at: 1, stays: false, done: false }]),
         29 => Act::StopCall { thing, call: ItemId(id) },
         45 => Act::Disallow { thing },
         46 => Act::Pick { id: thing, pick: Pick { agent: "pretend".into(), model: None, effort: None } },
@@ -375,9 +377,10 @@ fn get_kind(get: &Get) -> usize {
         Get::OwnSkills(_) => 46,
         Get::Elsewhere(_) => 47,
         Get::SessionsThere => 48,
+        Get::Signed(_) => 49,
     }
 }
-const GETS: usize = 49;
+const GETS: usize = 50;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -445,6 +448,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         }),
         44 => Get::Sessions,
         48 => Get::SessionsThere,
+        49 => Get::Signed(vec![]),
         46 => Get::OwnSkills(vec!["notes".into()]),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }

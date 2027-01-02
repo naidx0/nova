@@ -5,7 +5,7 @@
 //! happened. It is never sent a second time by itself: if it did not happen, the card stands again and says so.
 
 use super::{BEHIND, Behind, Deed, ERRAND, Errand, behind, calls::words, done, letters, put_card, sort};
-use crate::{Host, health, routines};
+use crate::{Host, health, routines, signed};
 use nova_model::{
     Decided, Decision, DecisionId, Does, Kind, LOOKS, MAIL, Ms, Rule, SERVICES, ServerId, Way, WorkspaceId,
 };
@@ -49,6 +49,11 @@ pub trait Source: Send + Sync {
 
     /// Whether somebody is signed in there, as its program says when it is asked. Nothing: it is no part of its own.
     fn stands(&self) -> Option<health::Seen> {
+        None
+    }
+
+    /// Signs out with the command of its program, and says how it stands then. Nothing: it has none.
+    fn signs_out(&self) -> Option<health::Seen> {
         None
     }
 
@@ -299,16 +304,40 @@ pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
     }
 }
 
+/// Where the store has what this source remembers.
+fn memory_of(name: &str) -> Uuid {
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("nova source {name}").as_bytes())
+}
+
+/// The person signed out there, so nobody asks them to sign in again.
+pub(crate) fn has_left(w: &mut Write, name: &str) -> Result<()> {
+    w.keep::<Value>(SOURCE, memory_of(name), None)?;
+    if let Some(mut card) = w.decision(out_card(name))?.filter(|card| card.state == Decided::Open) {
+        card.state = Decided::Passed { at: w.now };
+        w.put_decision(card)?;
+    }
+    Ok(())
+}
+
 /// True: nobody is signed in to its program, which starts for nothing until somebody is.
 async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<bool> {
-    let name = source.name();
-    let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("nova source {name}").as_bytes());
+    let (name, id) = (source.name(), memory_of(source.name()));
     let (rules, before) =
         host.write(Keep::Soon, |w| Ok((w.rules()?, w.kept::<Value>(SOURCE, id)?.unwrap_or_default())))?;
     let (its, mut memory) = (source.clone(), before.clone());
     let looked = spawn_blocking(move || (its.watch(&rules, &mut memory), memory)).await;
     let Some((seen, memory)) = crate::loops::joined(looked) else { return Ok(false) };
     let out = matches!(seen, Err(Cannot::SignedOut)) && source.sign_in().is_some();
+    if source.sign_in().is_some() && (out || seen.is_ok()) {
+        let mut is = !out;
+        // It is about the account in use. That ran out, and its program knows whether another one is still in.
+        if out && host.write(Keep::Soon, |w| signed::was_in(w, name))? {
+            let its = source.clone();
+            let stands = spawn_blocking(move || its.stands()).await.ok().flatten();
+            is = stands.is_some_and(|it| it.is != nova_model::health::Is::SignedOut);
+        }
+        host.write(Keep::Soon, |w| signed::is_in(w, name, is))?;
+    }
     match seen {
         Ok(seen) => {
             if seen.news {
@@ -324,8 +353,10 @@ async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<bool> {
                 host.says_waits(false);
             }
         }
-        // One who never used it here is not told that they do not use it.
-        Err(Cannot::SignedOut) if !before.is_null() => host.write(Keep::Disk, |w| signed_out(w, &**source))?,
+        // One who never used it here is not told that they do not use it, nor one who signed out while it looked.
+        Err(Cannot::SignedOut) if !before.is_null() => host.write(Keep::Disk, |w| {
+            if w.kept::<Value>(SOURCE, id)?.is_some() { signed_out(w, &**source) } else { Ok(()) }
+        })?,
         Err(_) => {}
     }
     Ok(out)

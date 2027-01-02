@@ -55,7 +55,7 @@ fn goes(s: &Screen, how: &str) {
 }
 
 /// Behind the dots of its row.
-fn chooses(s: &mut Screen, what: &str) {
+pub fn chooses(s: &mut Screen, what: &str) {
     if s.all("#open-program-1 [data-does=\"more\"]").is_empty() {
         s.opens("#program-1");
     }
@@ -494,7 +494,7 @@ fn who_signs_out_sees_it_and_the_terminal_goes() {
     let mut s = agy(true);
     connected(&mut s);
     chooses(&mut s, "Sign out");
-    let here = s.window.nova.desk.computers()[0].name.to_owned();
+    let here = s.window.nova.desk.nick(0);
     assert_eq!(s.says(".yes-title"), format!("Sign out of Antigravity on {here}?"));
     assert_eq!(s.says(".yes-line"), "This also signs you out of the Antigravity app");
     assert_eq!(did(&s).len(), 0, "it reaches further than Nova, so it is asked once");

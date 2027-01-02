@@ -31,6 +31,7 @@ use nova_model::{
     Who, WorkspaceId, servers::May,
 };
 use nova_store::{Error, Keep, News, Result, Wait, Write, now};
+pub(crate) use outside::has_left;
 use outside::{Going, Held, Out};
 pub use outside::{Source, clean, nothing_goes, watch};
 pub use pages::Pages;
@@ -86,6 +87,12 @@ impl Control {
     /// Changes when somebody wants to see what is there now, or a window comes.
     pub fn looks(&self) -> looks::Receiver<u64> {
         self.looks.subscribe()
+    }
+
+    /// Whether this command signs in at GitHub. On Windows the program can stand there with its whole place, in quotes.
+    pub(crate) fn signs_in(&self, command: &str) -> bool {
+        let command = command.replace(".exe\"", "");
+        lock(&self.sources).iter().filter_map(|it| it.sign_in()).any(|it| command.contains(it))
     }
 
     pub fn was_tried(&self, name: &'static str) {

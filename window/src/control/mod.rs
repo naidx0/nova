@@ -42,6 +42,7 @@ pub mod now;
 mod opened_tests;
 #[cfg(test)]
 pub mod orchard;
+pub mod out;
 #[cfg(test)]
 mod overview_read;
 #[cfg(test)]

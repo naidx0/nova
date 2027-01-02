@@ -24,7 +24,6 @@ use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 use super::both::{DRAWS, IS_PAPER, Page, Timer, any_renews, lies_in};
 use super::{Chord, Engine, wishes};
 use crate::line::Board;
-use crate::signs::list_of;
 use crate::times::{FIRST_SEEN, Worked};
 use crate::{
     Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of, site_of,
@@ -59,6 +58,8 @@ const ASKS_FOR_A_KEY: &str = "(() => { const all = globalThis.CredentialsContain
     return Reflect.apply(does, on, args) } }) })()";
 
 pub type Reply = Box<dyn FnOnce(std::result::Result<Value, String>)>;
+/// Called once all that a site kept is gone.
+pub type Gone = Box<dyn FnOnce()>;
 
 /// What a page has on Windows beside what each has.
 #[derive(Default)]
@@ -339,7 +340,10 @@ impl Page {
             return;
         }
         if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {
-            inner.leaves.take().iter().for_each(|address| self.forgets(address));
+            let leaves = inner.leaves.take();
+            if !leaves.is_empty() {
+                self.forgets_all(leaves);
+            }
         }
         // SAFETY: live objects on their own thread.
         unsafe {
@@ -1448,19 +1452,52 @@ impl Page {
         self.call("", "Network.getCookies", &ask, Box::new(move |all| done(all.unwrap_or_default())));
     }
 
-    /// Takes away everything that the site of this address keeps here.
-    pub fn forgets(self: &Rc<Self>, address: &str) {
-        let (weak, origin) = (Rc::downgrade(self), origin_of(address).unwrap_or_default());
-        self.cookies(address, move |all| {
-            let Some(page) = weak.upgrade() else { return };
-            for cookie in list_of(&all) {
-                let which = json!({ "name": cookie["name"], "domain": cookie["domain"], "path": cookie["path"] });
-                page.fire("", "Network.deleteCookies", &which);
+    /// Takes away everything that the sites of these addresses keep here, reading cookies once, and says for each when it is
+    /// gone.
+    pub fn forgets_all(self: &Rc<Self>, all: Vec<(String, Gone)>) {
+        let targets: Vec<_> = all
+            .into_iter()
+            .filter_map(|(address, gone)| Some((origin_of(&address)?, cookie_site(&address)?, gone)))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let done = move |all: std::result::Result<Value, String>| {
+            // An engine that does not say which there are is not one that has none.
+            let (Some(page), Ok(all)) = (weak.upgrade(), all) else { return };
+            let Some(cookies) = cookies_in(&all) else { return };
+            let which = |it: &Value| {
+                let mut what = json!({ "name": it["name"], "domain": it["domain"], "path": it["path"] });
+                if it["partitionKey"].is_object() {
+                    what["partitionKey"] = it["partitionKey"].clone();
+                }
+                what
+            };
+            let kinds = "local_storage,indexeddb,service_workers,cache_storage";
+            for (origin, site, gone) in targets {
+                let mut does: Vec<_> = cookies
+                    .iter()
+                    .filter(|it| domain_belongs(it["domain"].as_str().unwrap_or_default(), &site))
+                    .map(|it| ("Network.deleteCookies", which(it)))
+                    .collect();
+                does.push(("Storage.clearDataForOrigin", json!({ "origin": origin, "storageTypes": kinds })));
+                let (open, gone) = (Rc::new(Cell::new(does.len())), Rc::new(Cell::new(Some(gone))));
+                for (method, what) in does {
+                    let (open, gone) = (open.clone(), gone.clone());
+                    // With one that failed it never comes to none.
+                    let did = move |said: std::result::Result<Value, String>| {
+                        open.set(open.get() - usize::from(said.is_ok()));
+                        if open.get() == 0 {
+                            gone.take().into_iter().for_each(|gone| gone());
+                        }
+                    };
+                    page.call("", method, &what, Box::new(did));
+                }
             }
-            let all =
-                json!({ "origin": origin, "storageTypes": "local_storage,indexeddb,service_workers,cache_storage" });
-            page.fire("", "Storage.clearDataForOrigin", &all);
-        });
+        };
+        // Storage.clearDataForOrigin skips Domain cookies in Chromium; read the cookie jar once for the whole batch.
+        self.call("", "Network.getAllCookies", &json!({}), Box::new(done));
     }
 
     pub fn fire(&self, session: &str, method: &str, params: &Value) {
@@ -2371,9 +2408,42 @@ unsafe fn weight_of(all: &ICoreWebView2ProcessExtendedInfoCollection, frame: u32
     }
 }
 
+/// Cookies returned by `Network.getAllCookies`. A missing `cookies` array means the engine did not report the jar.
+fn cookies_in(all: &Value) -> Option<&[Value]> {
+    all.get("cookies").and_then(Value::as_array).map(Vec::as_slice)
+}
+
+/// The owner of a site without its port, because cookies carry no port.
+fn cookie_site(address: &str) -> Option<String> {
+    let site = site_of(address)?;
+    let host = if site.starts_with('[') {
+        site.find("]:").map_or(site.as_str(), |end| &site[..=end])
+    } else {
+        site.split(':').next().unwrap_or(&site)
+    };
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
+/// Whether a cookie's domain belongs to the site being signed out, matching subdomains like Mac's data store.
+fn domain_belongs(domain: &str, site: &str) -> bool {
+    let host = domain.trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let url = if host.contains(':') && !host.starts_with('[') {
+        format!("https://[{host}]")
+    } else {
+        format!("https://{host}")
+    };
+    site_of(&url).as_deref() == Some(site)
+        || (site.ends_with(".localhost") && host.strip_suffix(site).is_some_and(|prefix| prefix.ends_with('.')))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::reason;
+    use serde_json::json;
+
+    use super::{cookie_site, cookies_in, domain_belongs, reason};
 
     #[test]
     fn what_devtools_says_went_wrong_is_what_an_agent_hears() {
@@ -2381,5 +2451,36 @@ mod tests {
         assert_eq!(reason(whole).as_deref(), Some("Cannot find context with specified id"));
         assert_eq!(reason(r#"{"message":"No such node"}"#).as_deref(), Some("No such node"));
         assert_eq!((reason(""), reason(r#"{"id":101}"#)), (None, None));
+    }
+
+    #[test]
+    fn signed_out_cookie_domains_match_site_and_subdomains_only() {
+        let shop = cookie_site("http://shop.localhost:8080/").unwrap();
+        assert_eq!(shop, "shop.localhost");
+        assert!(domain_belongs("shop.localhost", &shop));
+        assert!(domain_belongs(".shop.localhost", &shop));
+        assert!(domain_belongs("api.shop.localhost", &shop));
+        assert!(!domain_belongs("other.localhost", &shop));
+        assert!(!domain_belongs("evilshop.localhost", &shop));
+        assert!(!domain_belongs("localhost", &shop));
+
+        let local = cookie_site("http://localhost:8080/").unwrap();
+        assert_eq!(local, "localhost");
+        assert!(domain_belongs("localhost", &local));
+        assert!(!domain_belongs("shop.localhost", &local));
+
+        let github = cookie_site("https://gist.github.com/").unwrap();
+        assert_eq!(github, "github.com");
+        assert!(domain_belongs(".github.com", &github));
+        assert!(domain_belongs("api.github.com", &github));
+        assert!(!domain_belongs("evilgithub.com", &github));
+
+        let ip6 = cookie_site("http://[::1]:9000/").unwrap();
+        assert_eq!(ip6, "[::1]");
+        assert!(domain_belongs("::1", &ip6));
+        assert!(!domain_belongs("127.0.0.1", &ip6));
+
+        assert!(cookies_in(&json!({})).is_none());
+        assert_eq!(cookies_in(&json!({ "cookies": [] })).map(<[_]>::len), Some(0));
     }
 }

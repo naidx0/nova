@@ -75,19 +75,20 @@ impl Inner {
         waits(CLOSES);
     }
 
-    /// Takes away everything that the site of this address keeps for the person.
-    pub fn forgets(&self, address: &str) {
+    /// Takes away everything that the site of this address keeps for the person, and says when it is gone.
+    pub fn forgets(&self, address: &str, gone: impl FnOnce() + 'static) {
         let (Ok(store), Some(site)) = (self.store(Profile::Mine), site_of(address)) else { return };
         // The engine calls it by its name alone.
         let site = site.split(':').next().unwrap_or_default().to_owned();
         // SAFETY: on the main thread, where the answers come too; the engine hands over a live list.
         unsafe {
             let (kinds, from) = (WKWebsiteDataStore::allWebsiteDataTypes(self.main), store.clone());
-            let what = kinds.clone();
+            let (what, gone) = (kinds.clone(), Cell::new(Some(gone)));
             let there = RcBlock::new(move |all: NonNull<NSArray<WKWebsiteDataRecord>>| {
+                let Some(gone) = gone.take() else { return };
                 let its: Vec<_> = all.as_ref().iter().filter(|it| it.displayName().to_string() == site).collect();
                 let its = NSArray::from_retained_slice(&its);
-                from.removeDataOfTypes_forDataRecords_completionHandler(&what, &its, &RcBlock::new(|| {}));
+                from.removeDataOfTypes_forDataRecords_completionHandler(&what, &its, &after(1, gone));
             });
             store.fetchDataRecordsOfTypes_completionHandler(&kinds, &there);
         }

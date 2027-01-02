@@ -783,6 +783,7 @@ pub fn perform(
         | Act::Bring { .. }
         | Act::GoOn { .. }
         | Act::GoElsewhere { .. }
+        | Act::SignOuts(_)
         | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)

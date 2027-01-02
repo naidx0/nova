@@ -346,9 +346,9 @@ fn a_page_that_comes_back_takes_only_what_belongs_to_it() {
     three(&w);
     w.clear();
     w.until("its sleep", || w.heard(asleep, |n| *n == News::Asleep(true)));
-    w.pages.sign_out("https://example.org/");
+    w.pages.sign_out("https://example.org/", || ());
     assert!(w.pages.last(away).is_some(), "that was another site");
-    w.pages.sign_out(&w.site.at("/home"));
+    w.pages.sign_out(&w.site.at("/home"), || ());
     assert!(w.pages.last(away).is_none());
     goes(&w, asleep, "the second one, again");
     assert!(w.pages.last(asleep).is_none());
@@ -380,7 +380,7 @@ fn what_stood_on_a_page_before_a_sign_out_is_never_shown_again() {
     w.clear();
     w.pages.go(sent, &w.site.at("/pass-late"));
     w.until("that it is asked for", || w.site.asked().iter().any(|it| it.contains("/pass-late")));
-    w.pages.sign_out(&w.site.at("/home"));
+    w.pages.sign_out(&w.site.at("/home"), || ());
     w.until("what was asked for before", || w.heard(sent, |n| matches!(n, News::Loaded { .. })));
     w.pages.place(front, None);
     // A window has one at a time.
@@ -425,7 +425,7 @@ fn nor_when_the_window_was_covered_all_the_while() {
     // People look at another window for a moment, so that takes half a minute.
     w.wait(Duration::from_secs(20));
     w.until("its sleep", || w.heard(front, |n| *n == News::Asleep(true)));
-    w.pages.sign_out(&w.site.at("/home"));
+    w.pages.sign_out(&w.site.at("/home"), || ());
     w.pages.has_memory(hardly_any);
     // The last one that sleeps stays.
     left(&w, "/me", "");

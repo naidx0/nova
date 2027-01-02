@@ -12,6 +12,7 @@ use std::{path::PathBuf, rc::Rc};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
 
+use super::out::{self, Out};
 use super::row::Entry;
 use crate::areas::Area;
 use crate::first;
@@ -303,7 +304,7 @@ fn more(nova: &mut Nova, at: usize, agent: String, it: Row, under: String) {
 fn leaves(at: usize, agent: String, it: &Row, under: String) -> Option<MenuItem> {
     let account = it.is.clone();
     if account.signed_in != Some(false) {
-        return (!account.sign_out.is_empty()).then(|| signs_out(account.sign_out));
+        return (!account.sign_out.is_empty()).then(|| sign_out(at, agent, account));
     }
     let removes = !it.uses && !account.id.is_empty();
     removes.then(|| {
@@ -322,11 +323,24 @@ fn it_is(d: &Desk, at: usize, agent: &str, account: &str) -> String {
     d.accounts(at, agent).and_then(|it| it.get(account)).map_or(String::new(), |it| it.name.clone())
 }
 
-fn signs_out(command: String) -> MenuItem {
-    item(Icon::X, "Sign out", move |n| {
-        n.shut_over();
+fn sign_out(at: usize, agent: String, it: Account) -> MenuItem {
+    item(Icon::X, "Sign out", move |n| signs_out(n, at, &agent, &it.id, &it.sign_out))
+}
+
+/// Of several accounts only this one goes, here and on the other computers.
+pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, id: &str, command: &str) {
+    nova.shut_over();
+    let (d, what) = (&nova.desk, nova.desk.account_at(at, agent, id));
+    let one = d.accounts(at, agent).filter(|it| it.several()).and_then(|it| it.get(id)).map(|it| it.name.clone());
+    let all = d.agents_at(at).unwrap_or_default();
+    let label = all.iter().find(|it| it.name == agent).map_or(agent.to_owned(), |it| it.label.clone());
+    let (name, line) = one.map_or((label.clone(), String::new()), |name| (name, label));
+    let it = Out { at, what, sign: marks::agent(agent), name, line, always: false };
+    let command = command.to_owned();
+    out::asks(nova, it, move |n, said| {
+        said.goes(n);
         first::go(n, &command);
-    })
+    });
 }
 
 /// The one that was removed last, for its way back.
@@ -387,7 +401,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         _ => sign_in,
     };
     let out = out.map(|command| match own {
-        Some(_) => signs_out(command),
+        Some(it) => sign_out(at, agent.clone(), it.clone()),
         None => {
             let agent = agent.clone();
             item(Icon::X, "Sign out", move |n| first::change::signs_out(n, at, &agent, &command))

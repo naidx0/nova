@@ -153,7 +153,7 @@ fn to_sign_out_is_asked_at_the_row_and_says_of_what_and_where() {
         sized(&mut s, size);
         connected(&mut s);
         let was = of_its_menu(&mut s, "Sign out");
-        let here = s.window.nova.desk.computers()[0].name.to_owned();
+        let here = s.window.nova.desk.nick(0);
         assert_eq!(s.says(".yes-title"), format!("Sign out of Antigravity on {here}?"));
         assert_eq!(s.says("#yes"), "Sign out");
         stands_at(&mut s, &was);
