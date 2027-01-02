@@ -184,11 +184,27 @@
 .answer .md .even table:not(.md-recs) :is(th, td) { min-width: 0; padding-right: 0; overflow-wrap: anywhere; }
 .answer .md .even table:not(.md-recs) th { align-self: end; }
 .reads:not(.messenger) .md .broad table tr > :first-child { position: sticky; left: 0; z-index: 1; margin-right: -24px; padding-right: 24px; background: var(--page); }
-.reads:not(.messenger) .md .even:not(.broad) thead { position: sticky; top: 0; z-index: 1; background: var(--page); }
+.reads:not(.messenger) .md .even:not(.broad, .stacks) thead { position: sticky; top: 0; z-index: 1; background: var(--page); }
 /* In a talk it stands below where that goes out, and none of its rows comes out over it. What covers them there ends just over the
    table: the line before it is as near as 6. The ring of a head cell and the arrow behind the last one have their room. */
-.reads:not(.messenger) .talk-scroll .md .even:not(.broad) { clip-path: inset(-4px -14px -8px -8px); }
-.reads:not(.messenger) .talk-scroll .md .even:not(.broad) thead { top: 14px; box-shadow: 0 -14px 0 var(--page); }
+.reads:not(.messenger) .talk-scroll .md .even:not(.broad, .stacks) { clip-path: inset(-4px -14px -8px -8px); }
+.reads:not(.messenger) .talk-scroll .md .even:not(.broad, .stacks) thead { top: 14px; box-shadow: 0 -14px 0 var(--page); }
+/* Where its columns have no room beside each other each row stands by itself: what it is about, and under that its cells, each
+   beside the name of its column. */
+/* The heads are also sort controls, so they stay in reach above stacked rows. */
+.answer .md .stacks table:not(.md-recs) > thead { display: block; }
+.answer .md .stacks :is(table:not(.md-recs), table:not(.md-recs) > *, table:not(.md-recs) tr) { min-width: 0; width: 100%; }
+.answer .md .stacks table:not(.md-recs) > thead tr { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-bottom: 8px; }
+.answer .md .stacks table:not(.md-recs) th { max-width: 100%; }
+.answer .md .stacks table:not(.md-recs) tr { grid-template-columns: minmax(0, 1fr); padding: 9px 0; }
+.answer .md .stacks table:not(.md-recs) tr:first-child { padding-top: 0; }
+.answer .md .stacks table:not(.md-recs) td { display: flow-root; padding: 2px 0 2px 124px; text-align: left !important; }
+.answer .md .stacks table:not(.md-recs) td:first-child { padding-left: 0; font-weight: var(--found); }
+.answer .md .stacks td[data-head]::before { content: attr(data-head); float: left; width: 112px; margin-left: -124px; font: var(--second); line-height: 22px; color: var(--words3); }
+/* Advice or a guess: the colour that a choice has for it, and no star. */
+.answer .md .advice > em { display: block; padding-left: 13px; font-style: normal; color: var(--words); }
+.answer .md th.advice > em { display: inline-block; }
+.answer .md .advice > em::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px -13px; border-radius: 2px; background: var(--ask); }
 /* What goes on at the right, a table or a long command, fades there until one is at its end. */
 .answer .md :is(.even, .code pre, .mfig-body) { scroll-timeline-name: --aside; scroll-timeline-axis: inline; animation: goes-on both; animation-timeline: --aside; }
 @keyframes goes-on { 0%, 99% { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); } 100% { mask-image: none; } }
