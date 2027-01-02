@@ -1347,7 +1347,9 @@ fn lands(nova: &Nova, spot: &Spot) -> Option<(Onto, Box4)> {
                 Some((_, session)) => session.parse().ok().and_then(|id| nova.desk.group_of(id)),
                 None => None,
             };
-            Some((Onto::Group(group), *r))
+            // Who helps a session that cannot be seen now stands there by itself, and nothing else does.
+            let takes = group.and_then(|at| nova.desk.group(at)).is_none_or(|it| !it.helpers);
+            takes.then_some((Onto::Group(group), *r))
         }
         Spot::Row(_) | Spot::Out(..) | Spot::Nowhere => None,
     }

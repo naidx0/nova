@@ -187,6 +187,12 @@ fn will(s: &Screen) -> String {
     s.window.ui.attr(at, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
 }
 
+/// What is known of one that does not answer, under the pointer.
+fn known(s: &Screen) -> String {
+    let at = s.one(".update-one .update-known");
+    s.window.ui.attr(at, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
+}
+
 /// Nothing goes on at any of them, and nothing is to be pressed.
 fn is_well(s: &Screen) -> bool {
     lines(s).is_empty() && s.all("#update-all").is_empty() && s.all(".update-last").is_empty()
@@ -235,11 +241,12 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     mini.greets(&mut s, &here);
     s.run(48.0);
     assert!(offered(&s).ends_with("Update all"), "{}", offered(&s));
-    // It sleeps, and is known from before.
+    // It sleeps. What it had then is no news of today, so nothing is offered for it.
     mini.sleeps(&mut s);
     s.run(48.0);
-    assert_eq!(will(&s), "Updates 1 computer when it's back online and this one last.");
-    assert_eq!(s.says(".update-one:not(.update-mine)"), format!("Mac miniOffline{}Update", super::place::built()));
+    assert!(s.all("#update-all").is_empty(), "{}", s.says(".update-others"));
+    assert_eq!(s.says(".update-one:not(.update-mine)"), "Mac miniOffline");
+    assert_eq!(known(&s), format!("Last seen just now, with Nova {}", super::place::built()));
     // The two do not speak the same words any more: it is there all the same.
     s.window.nova.my::<Said>().line = Line::Nothing;
     mini.leaves(&mut s, nova_model::STRANGE);
@@ -278,12 +285,6 @@ fn each_computer_has_one_line_and_two_that_are_older_have_one_press_over_them() 
     };
     once(&mut s);
     assert_eq!(s.says(".update-one:has(#update-all)"), "Mac mini0.0.1Update");
-    // It is away: the press is for later.
-    mini.sleeps(&mut s);
-    s.run(48.0);
-    once(&mut s);
-    assert_eq!(s.says(".update-one:has(#update-all)"), "Mac miniOffline0.0.1Update");
-    assert_eq!(will(&s), "Updates 1 computer when it's back online.");
     // Two.
     air.greets(&mut s, "0.0.1");
     s.run(48.0);
@@ -291,7 +292,13 @@ fn each_computer_has_one_line_and_two_that_are_older_have_one_press_over_them() 
     assert!(s.all(".update-one:has(#update-all)").is_empty());
     assert_eq!(s.each(".update-one button"), ["Update"; 2], "or only one of them");
     assert!(offered(&s).ends_with("Update all"), "{}", offered(&s));
-    assert_eq!(will(&s), "Updates 1 computer now and 1 computer when it's back online.");
+    assert_eq!(will(&s), "Updates 2 computers now.");
+    // One is away: nobody knows what it has now, and the press is for the other one.
+    mini.sleeps(&mut s);
+    s.run(48.0);
+    once(&mut s);
+    assert_eq!(s.says(".update-one:has(#update-all)"), "MacBook Air0.0.1Update");
+    assert_eq!(will(&s), "Updates 1 computer now.");
     drop(shop);
 }
 
@@ -325,7 +332,7 @@ fn each_computer_says_its_version_and_the_newest_is_said_once() {
     mini.greets(&mut s, "9.0.0");
     air.sleeps(&mut s);
     s.run(48.0);
-    assert_eq!(have(&s), ["9.0".into(), here.to_string()]);
+    assert_eq!(have(&s), ["9.0", ""]);
     assert_eq!(s.says(".update-stands"), "Latest version: 9.0", "and this one is not called the newest");
     // While it is on its way it still says what it has.
     mini.greets(&mut s, "0.0.1");
@@ -548,10 +555,11 @@ fn one_that_is_away_gets_it_when_it_is_back_also_from_the_next_window() {
     here_for_a_test(&s);
     settings(&mut s);
     let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
-    mini.sleeps(&mut s);
     s.window.nova.my::<Said>().line = Line::Ready(NEXT);
     s.run(48.0);
     presses(&mut s, "#update-all");
+    mini.hears();
+    mini.sleeps(&mut s);
     s.until("what is to come", |s| lines(s) == ["Mac miniUpdates when it's back onlineCancel"]);
     // Nobody waits days for it: this one goes.
     s.press("#settings-close");
@@ -583,13 +591,14 @@ fn what_is_still_to_come_can_be_taken_back() {
     here_for_a_test(&s);
     settings(&mut s);
     let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
-    mini.sleeps(&mut s);
     s.run(48.0);
     presses(&mut s, "#update-all");
+    mini.hears();
+    mini.sleeps(&mut s);
     s.until("what is to come", |s| lines(s) == ["Mac miniUpdates when it's back onlineCancel"]);
     assert_eq!(kept(&s).unwrap()["others"][0], mini.road.as_str());
     presses(&mut s, ".update-other");
-    s.until("the offer again", |s| lines(s).is_empty() && !s.all("#update-all").is_empty());
+    s.until("that it is over", |s| lines(s).is_empty() && s.says(".update-others").contains("Mac miniOffline"));
     assert_eq!(kept(&s), None);
     let back = Other::there(&mut s, 1, "Mac mini", "0.0.1");
     s.run(48.0);
@@ -730,17 +739,12 @@ fn what_is_said_of_each_state_is_short_and_plain() {
 }
 
 #[test]
-fn the_press_says_how_many_get_it_now_and_later() {
-    let of = |here| Behind { road: String::new(), here, strange: false };
+fn the_press_says_how_many_get_it() {
+    let of = || Behind { road: String::new(), strange: false };
     for (all, this, says) in [
-        (vec![of(true)], false, "Updates 1 computer now."),
-        (vec![of(true), of(true)], false, "Updates 2 computers now."),
-        (
-            vec![of(true), of(false)],
-            true,
-            "Updates 1 computer now, 1 computer when it's back online and this one last.",
-        ),
-        (vec![of(false), of(false)], false, "Updates 2 computers when they're back online."),
+        (vec![of()], false, "Updates 1 computer now."),
+        (vec![of(), of()], false, "Updates 2 computers now."),
+        (vec![of(), of()], true, "Updates 2 computers now and this one last."),
         (vec![], true, "Updates this computer."),
     ] {
         assert_eq!(will_do(&all, this), says);

@@ -414,6 +414,8 @@ pub(crate) struct Host {
     pub trouble: String,
     /// When it was last here.
     pub seen: Ms,
+    /// When all of its list was here last. 0: nobody wrote that down. See `may_have`.
+    whole: Ms,
     /// The start of the host that speaks.
     start: Option<StartId>,
     /// Up to where the list is known.
@@ -530,11 +532,22 @@ impl Host {
         self.road.is_some() && !self.over && !self.room() && !self.refused() && !closed
     }
 
-    /// The same, also while the news since then come in.
-    fn said_all(&self) -> bool {
-        self.since.is_some() && self.named.is_none()
+    /// A session that is not known here can be there, when one that it began was made at `then`. Not once all of its list is
+    /// here, or was after that.
+    fn may_have(&self, then: Ms) -> bool {
+        self.may_say() && !self.listed() && (self.since.is_none() || then > self.whole - APART)
+    }
+
+    /// The line to it is not there any more, and up to now all of its list was here.
+    fn was_whole(&mut self, now: Ms) {
+        if self.listed() {
+            self.whole = now;
+        }
     }
 }
+
+/// So long a line can have been dead before one knows it, and so far two clocks may be apart.
+const APART: Ms = 5 * 60_000;
 
 /// Any question does to learn that everything asked for before it is here: its answer cannot overtake the others.
 const NOTHING: Get = Get::Older { thing: ThingId(Uuid::nil()), before: 0, count: 0, light: false };
@@ -832,6 +845,7 @@ struct Last {
     system: String,
     nova: Option<ThingId>,
     seen: Ms,
+    whole: Ms,
     since: Option<Since>,
     agents: Vec<AgentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1031,8 +1045,23 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, jobs, .. } =
-            last;
+        let Last {
+            id,
+            road,
+            name,
+            laptop,
+            made,
+            version,
+            system,
+            nova,
+            seen,
+            whole,
+            agents,
+            github,
+            plugins,
+            jobs,
+            ..
+        } = last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -1044,6 +1073,7 @@ impl Desk {
             system,
             nova,
             seen,
+            whole,
             since,
             agents,
             agents_known,
@@ -1384,6 +1414,7 @@ impl Desk {
     /// The line broke, and nobody knows yet whether it is away. What is asked meanwhile waits, and nothing is refused.
     fn comes_again(&mut self, h: usize) {
         let host = &mut self.hosts[h];
+        host.was_whole(self.now);
         if host.reach == Reach::Here {
             (host.reach, host.seen, host.coming) = (Reach::Coming, self.now, self.now);
             self.keep_host(h);
@@ -1438,6 +1469,7 @@ impl Desk {
         }
         let words = words::of_note(&words).to_owned();
         let host = &mut self.hosts[h];
+        host.was_whole(self.now);
         match std::mem::replace(&mut host.reach, Reach::Away) {
             // Not let in, and it says why already.
             Reach::Away if host.trouble == words::TWIN || host.trouble == words => return,
@@ -1569,7 +1601,7 @@ impl Desk {
     }
 
     fn all_there(&mut self, h: usize) {
-        (self.hosts[h].there, self.hosts[h].half) = (true, false);
+        (self.hosts[h].there, self.hosts[h].half, self.hosts[h].whole) = (true, false, self.now);
         self.carries = true;
         // It lacks what the others have, and they what it has.
         self.hosts.iter_mut().for_each(|it| it.makes = true);
@@ -3207,7 +3239,11 @@ impl Desk {
     pub fn put_down(&mut self, held: Hold, onto: Onto) {
         self.stale = true;
         if let Onto::Group(group) = onto {
-            let name = group.and_then(|at| self.group(at)).map(|g| g.name.clone());
+            let group = group.and_then(|at| self.group(at));
+            if group.is_some_and(|it| it.helpers) {
+                return;
+            }
+            let name = group.map(|g| g.name.clone());
             let of = match held {
                 Hold::Thing(thing) => Some(thing),
                 Hold::Tab(id) => self.places.tab(id).and_then(|t| t.front().thing()),
@@ -4639,6 +4675,7 @@ impl Desk {
             system: host.system.clone(),
             nova: host.nova,
             seen: host.seen,
+            whole: if host.listed() { self.now } else { host.whole },
             // Half a list is not worth going on from.
             since: host.since.filter(|_| host.known()),
             agents: host.agents.clone(),

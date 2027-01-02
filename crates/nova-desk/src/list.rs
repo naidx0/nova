@@ -56,7 +56,7 @@ struct Calm {
     /// They stand among the others until nobody has their hands on anything.
     goes: BTreeSet<ThingId>,
     /// Whether the session of a helper is gone when it is in no list.
-    said: bool,
+    unsaid: Vec<(usize, Ms)>,
 }
 
 /// Something that waits for the person.
@@ -235,6 +235,8 @@ pub struct Computer<'a> {
     pub made: computer::Kind,
     /// The Nova that ran there when it was last here. Nothing: it never was. See `nova_model::beside`.
     pub version: Option<&'a str>,
+    /// It answers, so that is what it has. Else that is only what it had then.
+    pub now: bool,
     /// It answered, and its Nova and this one no longer speak the same words.
     pub strange: bool,
     pub road: Option<&'a str>,
@@ -551,14 +553,33 @@ impl Desk {
         let own = match self.thing(parent) {
             Some(parent) => !parent.is_thread(),
             // Its session was deleted, or is at a computer that has not said yet what it has.
-            None => self.each_said(),
+            None => !self.may_come(it),
         };
         own || self.is_nova(parent)
     }
 
-    /// Each computer on which that session could be has said once what it has.
-    pub(crate) fn each_said(&self) -> bool {
-        self.hosts.iter().all(|it| it.said_all() || !it.may_say())
+    /// Its session is not known here, and a computer that has not said what it has since this one began can have it.
+    pub(crate) fn may_come(&self, it: &Thing) -> bool {
+        self.may_be_at(it).next().is_some()
+    }
+
+    /// Those computers.
+    pub(crate) fn may_be_at(&self, it: &Thing) -> impl Iterator<Item = usize> {
+        let made = it.made - self.host_of(it.id.0).map_or(0, |h| self.hosts[h].fast);
+        self.hosts.iter().enumerate().filter(move |(_, host)| host.may_have(made)).map(|(h, _)| h)
+    }
+
+    /// The person has more than one computer. This helps a session that none of them has here, and nobody knows yet that it
+    /// is gone.
+    pub(crate) fn helps_unseen(&self, it: &Thing) -> bool {
+        let of = it.from.filter(|_| it.is_thread() && !it.pinned && it.group.is_none());
+        of.is_some_and(|of| self.thing(of).is_none() && !self.is_nova(of)) && self.may_come(it)
+    }
+
+    /// Of each computer that can have more than is known: up to when its list was whole.
+    fn unsaid(&self) -> Vec<(usize, Ms)> {
+        let open = self.hosts.iter().enumerate().filter(|(_, it)| it.may_have(Ms::MAX));
+        open.map(|(h, it)| (h, it.whole)).collect()
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
@@ -792,6 +813,7 @@ impl Desk {
             laptop: h.laptop,
             made,
             version: (!h.version.is_empty()).then_some(&*h.version),
+            now: h.reach == Reach::Here,
             strange: h.reach == Reach::Away && h.trouble == words::STRANGE,
             road: h.road.as_deref(),
             reach,
@@ -1079,7 +1101,7 @@ impl Desk {
             open: open.iter().filter_map(|it| if let View::Thing(id) = it { Some(*id) } else { None }).collect(),
             novas: self.hosts.iter().map(|it| it.nova).chain([self.nova()]).collect(),
             goes: goes.iter().map(|it| it.id).collect(),
-            said: self.each_said(),
+            unsaid: self.unsaid(),
         };
         list.settled = if list.calm == self.list.calm {
             self.list.settled.clone()
