@@ -56,7 +56,7 @@ const NAMES: [&str; 3] =
     ["Make the checkout ready for the market", "Why is the receipt one cent off?", "Write the spring letter in German"];
 
 fn host(other: bool) -> Host {
-    let (name, system) = if other { ("DESKTOP-4K7M2QX", "windows") } else { ("MacBook Pro", "macos") };
+    let (name, system) = if other { ("DESKTOP-AB12CD3", "windows") } else { ("MacBook Pro", "macos") };
     let id = HostId(uuid::Uuid::from_u128(70 + u128::from(other)));
     Host { id, name: name.into(), system: system.into(), laptop: !other, made: None, version: String::new() }
 }
