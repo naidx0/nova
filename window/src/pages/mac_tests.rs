@@ -202,13 +202,13 @@ fn pictures() {
     let before = picture(&mut s, "open");
     s.press("[id^=more-]");
     s.run(320.0);
-    // The window's --over-web is 70% ink. Below it the system makes 169 of a white page.
+    // The window's --over-web is 74% ink, and a little more where the glass is Clear. Below it the system makes 169 of a white page.
     // Between its edge and its lines, where nothing is lit.
     let [x, y, _, high] = s.rect(s.one(".pop"));
     let at = |image: &stencil_ui::gfx::Image| image.pixel((x * 2.0) as u32 + 5, (y + high / 2.0) as u32 * 2).0;
     let menu = at(&picture(&mut s, "menu"));
-    // The kit gives a picture with the colour as the sheet says it. The frame itself has it times its 70%, which is 27.
-    assert_eq!(menu, [38, 38, 38, 179]);
+    // The kit gives a picture with the colour as the sheet says it. The frame itself has it times its 75%, which is 32.
+    assert_eq!(menu, [43, 43, 43, 192]);
     let ink = u32::from(menu[3]);
     assert!(menu[..3].iter().all(|&c| (u32::from(c) * ink + 169 * (255 - ink)) / 255 < 80));
     s.key(Key::Escape, Modifiers::default());
@@ -222,17 +222,23 @@ fn clear_glass_quiet_words_over_a_white_web_page() {
     let mut s = page();
     for look in nova_desk::Ground::ALL {
         s.window.nova.act(|d| _ = d.set("frame", look.key()));
-        s.run(400.0);
-        s.press("[id^=more-]");
-        s.run(400.0);
-        let menu = s.one(".pop");
-        let style = &s.window.ui.node(menu).style().computed;
-        let quiet = style.var_color("--idle-on-glass").unwrap().to_rgba8().rgb();
-        let [r, g, b, a] = style.color(stencil_ui::css::Property::BackgroundColor).to_rgba8().0;
-        let a = u32::from(a);
-        let rgb = [r, g, b].map(|it| ((u32::from(it) * a + 169 * (255 - a) + 127) / 255) as u8);
-        assert!(quiet.contrast(stencil_ui::color::Rgb8(rgb)) >= 4.5, "{look:?}: {quiet:?} over {rgb:?}");
-        s.key(Key::Escape, Modifiers::default());
-        s.run(400.0);
+        let all = ["0", "clear", "50", "tinted", "100"].map(|tint| {
+            s.window.nova.act(|d| _ = d.set("glass", tint));
+            s.run(400.0);
+            s.press("[id^=more-]");
+            s.run(400.0);
+            let menu = s.one(".pop");
+            let style = &s.window.ui.node(menu).style().computed;
+            let quiet = style.var_color("--idle-on-glass").unwrap().to_rgba8().rgb();
+            let [r, g, b, a] = style.color(stencil_ui::css::Property::BackgroundColor).to_rgba8().0;
+            let own = u32::from(a);
+            let rgb = [r, g, b].map(|it| ((u32::from(it) * own + 169 * (255 - own) + 127) / 255) as u8);
+            let is = quiet.contrast(stencil_ui::color::Rgb8(rgb));
+            assert!(is >= 4.5, "{look:?}, {tint}: {quiet:?} over {rgb:?}");
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+            a
+        });
+        assert!(all.windows(2).all(|it| it[0] < it[1]) && all[4] == 255, "{look:?}: of its own it has {all:?}");
     }
 }

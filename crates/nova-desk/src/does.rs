@@ -123,6 +123,7 @@ fn also(setting: &str) -> &'static str {
         "frame" => {
             "look frame dark darker black ultra light lighter night theme appearance colour color mode background"
         }
+        "glass" => "transparency transparent liquid blur clear tinted tint opaque see through",
         "lines" => "compact density rows sidebar",
         "slim" => "sidebar narrow collapse",
         "number" => "badge dock notifications count unread",
