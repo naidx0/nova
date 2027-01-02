@@ -646,7 +646,7 @@ impl Logins {
                 still.push((origin, None));
             }
         }
-        let lost = self.puts(&new, Order::Down);
+        let (lost, _) = self.puts(&new, Order::Down);
         let (mut done, mut rest) = (vec![], vec![]);
         for (n, (origin, _)) in new.into_iter().enumerate() {
             let Some(mut site) = self.site(&origin).ok().filter(|_| !lost.contains(&n)) else {
@@ -673,7 +673,7 @@ impl Logins {
             if any { done.push((origin, site)) } else { rest.push((origin, site)) }
         }
         // Where this does not get there both lie there, and the next time begins anew.
-        let lost = self.puts(&done, Order::Up);
+        let (lost, _) = self.puts(&done, Order::Up);
         for (n, (origin, site)) in done.into_iter().enumerate() {
             if lost.contains(&n) { still.push((origin, None)) } else { rest.push((origin, site)) }
         }
@@ -698,8 +698,10 @@ impl Logins {
         Ok(site)
     }
 
-    /// Gives those that are not written, by their place. They are as they were, or with somebody twice.
-    fn puts(&self, each: &[(String, Site)], order: Order) -> Vec<usize> {
+    /// Gives those that are not written, by their place, and why, as the store says it. They are as they were, or with
+    /// somebody twice.
+    fn puts(&self, each: &[(String, Site)], order: Order) -> (Vec<usize>, String) {
+        let mut why = None;
         let (mut lost, many) = (BTreeSet::new(), each.iter().map(|it| it.1.entries.len().max(it.1.lie)).max());
         let mut levels: Vec<_> = (0..many.unwrap_or_default()).collect();
         if order == Order::Down {
@@ -719,23 +721,30 @@ impl Logins {
                 }
             }
             if !all.is_empty() {
-                let not = self.0.keys.write_all(&all).unwrap_or_else(|_| (0..all.len()).collect());
+                let not = self.0.keys.write_all(&all).unwrap_or_else(|no| {
+                    why.get_or_insert(no);
+                    (0..all.len()).collect()
+                });
                 lost.extend(not.into_iter().filter_map(|n| which.get(n)));
             }
         }
         // The last one first, so that none is left behind one that is gone.
         for (n, (origin, site)) in each.iter().enumerate().filter(|(n, _)| !lost.contains(n)).collect::<Vec<_>>() {
-            if (site.entries.len()..site.lie).rev().any(|level| self.0.keys.remove(&entry(origin, level)).is_err()) {
+            let gone =
+                (site.entries.len()..site.lie).rev().try_for_each(|level| self.0.keys.remove(&entry(origin, level)));
+            if let Err(no) = gone {
+                why.get_or_insert(no);
                 lost.insert(n);
             }
         }
-        lost.into_iter().collect()
+        (lost.into_iter().collect(), why.unwrap_or_else(|| NO_ROOM.into()))
     }
 
     fn put(&self, origin: &str, site: Site, order: Order) -> Result<Site, String> {
         let all = [(origin.to_owned(), site)];
-        if !self.puts(&all, order).is_empty() {
-            return Err(NO_ROOM.into());
+        let (lost, why) = self.puts(&all, order);
+        if !lost.is_empty() {
+            return Err(why);
         }
         let [(_, mut site)] = all;
         site.lie = site.entries.len();
@@ -835,9 +844,9 @@ impl Logins {
         }
         each.retain(|_, all| all.1);
         let each: Vec<_> = each.into_iter().map(|(origin, all)| (origin, all.0)).collect();
-        let lost = self.puts(&each, Order::Down);
+        let (lost, why) = self.puts(&each, Order::Down);
         if !each.is_empty() && lost.len() == each.len() {
-            return Err(NO_ROOM.into());
+            return Err(why);
         }
         let many = took.new.len();
         let there = |(origin, name): &(String, String)| {
