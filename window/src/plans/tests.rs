@@ -483,7 +483,7 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
         shop.s.press_with(at, PointerButton::Primary);
     };
     press(&mut shop, "Cancel");
-    shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan resets at "));
+    shop.s.until("it waits for the person", |s| s.says(&under).contains("Limit resets at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
     press(&mut shop, "Resume at ");
     shop.s.until("it says so", |s| s.says(&under).contains("Resumes automatically at "));
@@ -511,7 +511,7 @@ fn what_is_done_keeps_its_words_while_the_next_step_waits_for_the_plan() {
     shop.s.run(400.0);
     let under = |at: usize| shop.s.says(&format!("#under-{}", shop.ids()[at])).trim().to_owned();
     assert_eq!([under(0), under(1)], ["It is ten to four", "Two of them"]);
-    assert!(under(2).starts_with("Plan resets at "), "{}", under(2));
+    assert!(under(2).starts_with("Limit resets at "), "{}", under(2));
 }
 
 #[test]
@@ -2060,7 +2060,7 @@ fn a_step_whose_helper_waits_for_its_plan_has_no_light_and_says_until_when() {
     assert!(shop.s.all(".pl-step .who.works").is_empty(), "it looks as if it were at work");
     // Its limit is an hour and a half from now, which late in the day is tomorrow.
     let says = shop.s.says(".pl-step .pl-says-now");
-    assert!(says.starts_with("Plan resets ") && says.contains(" at "), "{}", shop.page());
+    assert!(says.starts_with("Limit resets ") && says.contains(" at "), "{}", shop.page());
     assert!(shop.s.all(".pl-step .pl-since").is_empty(), "no second is counted while nobody works");
     assert!(shop.s.all(".talk-now .who.works").is_empty(), "nor in the line over the box");
 }

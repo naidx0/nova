@@ -883,7 +883,7 @@ fn a_site_that_proves_nothing_is_opened_only_when_i_say_so() {
     assert!(s.all("[data-does=anyway]").is_empty());
     says(&mut s, News::Unproven);
     assert!(
-        s.says(".page-trouble").contains("Someone could be impersonating this site and read what you type."),
+        s.says(".page-trouble").contains("Someone could impersonate this site and read what you type."),
         "{}",
         s.says(".page-trouble")
     );

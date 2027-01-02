@@ -33,7 +33,7 @@ impl Does {
             Self::Mouse => ("let-mouse", "Allow mouse"),
             Self::Halt => ("halt", "Stop"),
             Self::Take => ("take", "Take over"),
-            Self::GoOn => ("go-on", "Hand back"),
+            Self::GoOn => ("go-on", "Resume"),
             Self::Stop => ("stop-lending", "Stop sharing"),
         }
     }

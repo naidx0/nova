@@ -211,7 +211,7 @@ pub struct Held {
 
 /// Nothing leaves before the browser is back with the Allow of the service.
 pub fn waits(w: &mut Write, mut card: Decision, service: ServerId, out: Out) -> Result<()> {
-    card.came = "Click Allow to continue.".into();
+    card.came = "Click Allow in your browser, and it's sent.".into();
     let read = (card.title.clone(), card.why.clone());
     let it = Held { decision: card.id, service, out, read, until: w.now + ALLOW };
     // A second press takes the place of the first.

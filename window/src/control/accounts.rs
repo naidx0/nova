@@ -511,7 +511,7 @@ impl Area for Glass {
         let title = if local { label.clone() } else { format!("{label} on {}", d.nick(at)) };
         let next = d.accounts(at, &self.agent).filter(|_| local && !away).map(|it| it.next.clone());
         let names = &nova.see::<Names>().0;
-        let comes = format!("Your instructions carry over. {label}'s MCP servers don't");
+        let comes = format!("Your instructions carry over. MCP servers set up in {label} don't");
         ui!(retain doc, self.node =>
             <div class="accounts">
                 <p class="head accounts-of">{title.clone()}</p>

@@ -149,7 +149,7 @@ fn over_the_box_stands_where_it_goes_and_then_where_it_went() {
     assert_eq!(over(&it.app.desk, id), Some(("Moving to Studio".into(), says, Next::Back)));
     assert!(it.app.desk.is_left(id));
     it.goes(Some(Leaving::Lost), there);
-    let says = "Studio is no longer connected. It may still run there".to_owned();
+    let says = "Studio was removed from Nova. It may still run there".to_owned();
     assert_eq!(over(&it.app.desk, id), Some(("Moving to Studio".into(), says, Next::Here)));
     assert!(it.app.desk.is_left(id), "nobody writes until the person lets it go on here");
     it.hosts[0].left.clear();

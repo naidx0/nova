@@ -158,7 +158,7 @@ pub const ALLOW_ALWAYS: &str = "Always allow this";
 /// On the computer of that session, for that agent.
 pub const ALLOW_LASTING: &str = "Always allow in every session";
 /// Nova cannot tell it apart from others, so what it holds for is up to the program that asked.
-pub const ALLOW_THEIRS: &str = "Always allow, by the app's own rules";
+pub const ALLOW_THEIRS: &str = "Always allow, by the agent's own rules";
 /// What that button said before. Who types it still means it, and never the one of another reach.
 pub(crate) fn always_before(button: &str) -> Option<&'static str> {
     match button {
@@ -177,7 +177,7 @@ pub(crate) const NO: [&str; 9] =
     ["no", "n", "nope", "don't", "dont", "do not allow", "don't allow", "dont allow", "deny"];
 pub const LATER: &str = "Later";
 pub const OPEN: &str = "Open";
-pub const REPLY: &str = "Answer";
+pub const REPLY: &str = "Reply";
 pub const DONE: &str = "Done";
 pub const AT_ITS_LIMIT: &str = "Limit reached";
 /// An answer that came from an old message, or from a place that did not know yet.
@@ -220,6 +220,8 @@ pub const DRAFT: &str = "Draft";
 pub const TAKE_IT: &str = "Use it";
 pub const BOTH: &str = "Both";
 pub const DISCARD: &str = "Discard";
+/// A draft of another device stays there, and is offered again once it changes.
+pub const NOT_NOW: &str = "Not now";
 /// What a card of the host calls the way that changes nothing. It goes over the wire and is kept, so it stays as it is.
 pub const LEAVE_IT: &str = "Leave it";
 
@@ -234,14 +236,14 @@ pub fn of_choice(label: &str) -> &str {
         "Go on" => "Resume",
         "Take over" => "Apply",
         "Throw away" => DISCARD,
-        "Let them go on" => "Let them continue",
+        "Let them go on" => "Resume",
         "Get it" => "Download",
         "Tell it all again" => "Resend full history",
         "Go on with this account" => "Continue with this account",
         nova_model::SEND_IT_AGAIN => "Send again",
         nova_model::LOOKS => CHECK,
         nova_model::RUN_AGAIN => "Rerun on GitHub",
-        nova_model::QUIET => "Mute until it grows",
+        nova_model::QUIET => "Mute until it gets worse",
         nova_model::DONE_THERE => "Mark as done",
         nova_model::SOLVED => "Mark as resolved",
         nova_model::SETTLED => "Resolve",
@@ -1142,9 +1144,9 @@ pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
     // A narrow window has room for this and "Switch account", and the hour stands at the end.
     // Then it is tried, and tried again when it was refused all the same.
     if until - now < 60_000 {
-        "Plan resets soon".into()
+        "Limit resets soon".into()
     } else {
-        says.replacen("Resets", "Plan resets", 1).trim_end_matches('.').to_owned()
+        says.replacen("Resets", "Limit resets", 1).trim_end_matches('.').to_owned()
     }
 }
 
@@ -1278,7 +1280,7 @@ pub fn not_sent(why: &str) -> String {
 
 pub const AWAY: &str = "Offline";
 /// What that means, and the same as short as it stands at the box.
-pub const GOES_LATER: &str = "Messages send when it's back online";
+pub const GOES_LATER: &str = "Messages will be sent when it's back online";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {

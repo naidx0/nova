@@ -71,7 +71,7 @@ const TAKEN: [&str; 2] = ["frame", crate::settings::SEARCH];
 
 const PLACES: &[(Where, &str, &str)] = &[
     (Where::Memory, "Memory", "remember remembers knows learned rules facts"),
-    (Where::Library, "Library", "made files reports pictures outputs artifacts"),
+    (Where::Library, "Library", "made files reports pictures images outputs artifacts"),
     (
         Where::Connections,
         "Connections",
@@ -106,7 +106,7 @@ fn others(command: Command) -> &'static str {
         Command::Settings => "preferences options configuration setup",
         Command::Waiting => "needs you question asks answer attention jump",
         Command::Usage => "limits plan plans quota cost spend tokens billing",
-        Command::List => "sidebar side bar hide show collapse narrow",
+        Command::List => "sidebar side bar hide show collapse expand narrow",
         Command::Alone => "full screen fullscreen zen focus maximize large hide sidebar",
         Command::Split(Side::Right) => "split beside side by right pane",
         Command::Split(_) => "split under pane",

@@ -333,7 +333,7 @@ fn words(nova: &mut Nova, count: u64) {
 
 pub fn copies(nova: &mut Nova, link: String) {
     nova.copy(link);
-    nova.tell("Copied. Share the digits separately.");
+    nova.tell("Copied. Send the code another way, not with the link.");
 }
 
 /// What one line of "Set up this computer" does.
@@ -445,7 +445,7 @@ const SAYS_WHY: Duration = Duration::from_secs(15);
 /// So long the engine can take to find out whether there is any internet.
 const ASKS_WHY: Duration = Duration::from_secs(9);
 
-const NEEDS: &str = "Enter the words or link and all six digits";
+const NEEDS: &str = "Enter the words or link and the six-digit code";
 
 /// With the words or a link, and six digits, in their places.
 fn connect(nova: &mut Nova, link: &str, digits: &str) {
@@ -871,7 +871,7 @@ pub fn removes(doc: &mut Document, at: NodeId, nova: &Nova, road: &str) -> NodeI
             if let Some(keeps) = &keeps { <p class="connected-when device-keeps">{keeps}</p> }
             if let Some(id) = id {
                 <button data-does="remove" class="act bare need-quiet" class:device-sure={sure} on:click={press(move |n| remove(n, id))}>
-                    {if sure { "Confirm remove" } else { "Remove" }}
+                    {if sure { "Confirm removal" } else { "Remove" }}
                 </button>
             }
         </div>

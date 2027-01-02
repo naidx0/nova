@@ -326,7 +326,7 @@ async fn the_way_for_phones_says_which_part_of_it_is_broken() {
         (Some(Ok(None)), Is::Unused, "yet"),
         (Some(way(4, true)), Is::Good, "A relay responds"),
         (Some(way(4, false)), Is::Wrong, "None of 4 relays responded. This computer is offline"),
-        (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "credential store"),
+        (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "or connect to the network"),
         (None, Is::Silent, "within 1 seconds"),
     ];
     for (says, is, words) in cases {

@@ -43,7 +43,7 @@ let lent = null;
 
 chrome.action.onClicked.addListener((tab) => {
   const same = lent?.tab === tab.id;
-  if (lent) end("You took it back in Chrome.");
+  if (lent) end("Sharing was stopped in Chrome.");
   if (!same) begin(tab.id);
 });
 
@@ -109,7 +109,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (!lent || source.tabId !== lent.tab) return;
   lent.attached = false;
-  end(reason === "target_closed" ? "The tab was closed." : "You took it back in Chrome.");
+  end(reason === "target_closed" ? "The tab was closed." : "Sharing was stopped in Chrome.");
 });
 
 function end(why) {

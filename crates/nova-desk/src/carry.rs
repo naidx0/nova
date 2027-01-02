@@ -763,7 +763,7 @@ impl Desk {
         let it = &self.carry.there[at];
         let h = self.hosts.iter().position(|host| host.road.as_deref() == Some(&it.road));
         // One that takes this computer no more is not away, and says why.
-        let refuses = h.map_or(Some("That computer is no longer connected to this one".to_owned()), |h| {
+        let refuses = h.map_or(Some("That computer was removed from Nova".to_owned()), |h| {
             self.hosts[h].refused().then(|| nova_model::NO_ENTRY.to_owned())
         });
         if let Some(why) = refuses {

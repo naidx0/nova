@@ -79,7 +79,7 @@ Without a valid snapshot, Nova keeps using your custom `window/comparison.csv` i
 
 ## Your data
 
-Nova has no server of its own that sees your work, and it sends no usage data. Your sessions are stored in a folder on your computer, and passwords in your system's credential store. What you write to an agent goes to the company behind that agent, as it does without Nova. Nova checks GitHub for new versions.
+Nova has no server of its own that sees your work, and it sends no usage data. Your sessions are stored in a folder on your computer. Passwords are stored in Windows Credential Manager, or on a Mac in a file only that Mac can read. What you write to an agent goes to the company behind that agent, as it does without Nova. Nova checks GitHub for new versions.
 
 To uninstall Nova, open Settings, General, Computers, More, and choose "Uninstall Nova".
 

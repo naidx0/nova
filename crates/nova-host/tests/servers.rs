@@ -373,7 +373,7 @@ async fn a_key_store_that_says_no_leaves_nothing_behind() {
     let thread = w.thread().await;
     fs::write(at.join("no-keys"), "").unwrap();
     let no = add(at, &shop.config("shop")).await.unwrap_err();
-    assert_eq!(no.words, "This computer's credential store couldn't save it. Nothing was added.");
+    assert_eq!(no.words, format!("{} Nothing was added.", nova_keys::NO_ROOM));
     assert_eq!(answer(&mut w, thread, "servers").await, "Servers: ");
     assert!(w.servers.is_empty() && holds(at, SECRET).is_empty());
     // One without a key needs no store.

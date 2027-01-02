@@ -444,7 +444,7 @@ async fn half_a_sentence_from_the_desk_is_finished_on_the_phone_and_nothing_is_l
         (&here["also"]["on"], &there["also"]["on"]),
         (&json!("Also edited on Workshop"), &json!("Also edited on Phone"))
     );
-    assert_eq!(here["also"]["ways"], json!([["take", "Use it"], ["both", "Both"], ["leave", "Discard"]]));
+    assert_eq!(here["also"]["ways"], json!([["take", "Use it"], ["both", "Both"], ["leave", "Not now"]]));
     let take = json!({"action":"draft","thread":thread,"draft":there["also"]["draft"],"rev":there["also"]["rev"],"with":"take"});
     two.desk.press(json!({"action":"new"}));
     let other = two.desk.screen()["current"].clone();
@@ -1733,7 +1733,7 @@ async fn at_its_limit(win: &mut Window) -> (Value, Value) {
     win.press(json!({"action":"send","thread":thread}));
     // The desk of these tests lives on a day long ago, and the limit is an hour and a half from now: late in the day, tomorrow.
     win.desk.time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
-    let opens = |says: &str| says.starts_with("Plan resets ") && says.contains(" at ");
+    let opens = |says: &str| says.starts_with("Limit resets ") && says.contains(" at ");
     let waits = |v: &Value| v["now"][1].as_str().is_some_and(opens);
     (thread, win.until("that it waits", waits).await)
 }
@@ -1786,8 +1786,8 @@ async fn a_step_whose_helper_waits_for_its_plan_is_not_at_work_on_the_phone() {
     win.flush();
     let screen = win.until("the plan", |v| !v["plan"].is_null()).await;
     win.press(offered(&screen["plan"], "Start"));
-    let screen = win.until("it waits", |v| lines_of(v).contains("Plan resets ")).await;
-    assert_eq!(states(&screen), ["waiting for the plan to reset"]);
+    let screen = win.until("it waits", |v| lines_of(v).contains("Limit resets ")).await;
+    assert_eq!(states(&screen), ["waiting for the plan limit to reset"]);
 }
 
 fn lines_of(screen: &Value) -> String {

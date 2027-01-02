@@ -3598,9 +3598,9 @@ fn what_else_a_pane_can_do_is_under_its_three_dots() {
     choose(&mut s, "New session below");
     let [a, b] = [0, 1].map(|i| s.window.ui.rect(s.all(".pane")[i]).raw());
     assert!(b.y > a.y && a.x == b.x, "one over the other: {a:?} {b:?}");
-    choose(&mut s, "Full size");
+    choose(&mut s, "Maximize pane");
     assert_eq!(s.all(".pane").len(), 1);
-    choose(&mut s, "Exit full size");
+    choose(&mut s, "Restore pane");
     assert_eq!(s.all(".pane").len(), 2);
     choose(&mut s, "Settle");
     s.until("it is settled", |s| s.all(".list .session").is_empty());
@@ -3649,7 +3649,7 @@ fn show_from_fill(wide: f32) {
     s.press(".side-turns");
     s.run(400.0);
     assert_eq!(s.all(".tool.on").len(), 1);
-    pane_menu(&mut s, "Full size");
+    pane_menu(&mut s, "Maximize pane");
     s.window.ui.set_viewport(wide, 900.0, 1.0);
     s.run(400.0);
     assert!(s.window.nova.large());
@@ -3734,11 +3734,11 @@ fn leaving_fill_from_the_menu_returns_the_keyboard_to_the_talk() {
         assert_eq!(s.window.nova.large(), full);
         assert!(focused(&s));
     }
-    pane_menu(&mut s, "Full size");
+    pane_menu(&mut s, "Maximize pane");
     assert!(s.window.nova.large());
     let filled = focused(&s);
     s.still("fill-focus-before");
-    pane_menu(&mut s, "Exit full size");
+    pane_menu(&mut s, "Restore pane");
     let restored = focused(&s);
     s.types("Next order");
     s.still("fill-focus-after");

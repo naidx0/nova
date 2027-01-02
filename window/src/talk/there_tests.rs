@@ -742,7 +742,7 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.in_all_looks("elsewhere-5-lost");
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     a.s.run(400.0);
-    assert!(a.s.says(".talk-relay").contains("Desk is no longer connected. It may still run there"));
+    assert!(a.s.says(".talk-relay").contains("Desk was removed from Nova. It may still run there"));
     assert!(height(&mut a, &field) < 1.0, "nobody writes until the person lets it go on here");
     a.s.window.nova.asked.clear();
     a.s.press(".talk-relay [data-does=\"here\"]");

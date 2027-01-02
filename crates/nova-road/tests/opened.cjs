@@ -182,7 +182,7 @@ test("a message that waits for its plan has the still sign of a limit and no clo
 
 test("in the Inbox one that waits for its plan says until when, and can be stopped", async t => {
     const page = await talks(t, [])
-    const row = {thread:"a", name:"Trail signs", does:"Waits for the limit of its plan", state:"limit", stands:"Until 14:29", since:null, deep:0}
+    const row = {thread:"a", name:"Trail signs", does:"Waiting for the plan limit to reset", state:"limit", stands:"Until 14:29", since:null, deep:0}
     await page.evaluate(async row => {
         const {inbox} = await import("./inbox.mjs")
         document.getElementById("talk")?.setAttribute("hidden", "")

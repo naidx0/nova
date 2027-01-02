@@ -319,7 +319,7 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     a.opens("[id^=\"phone-\"]");
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     assert!(a.window.nova.see::<Devices>().any(), "the first press only asks");
-    assert_eq!(a.says("[data-does=\"remove\"]").trim(), "Confirm remove");
+    assert_eq!(a.says("[data-does=\"remove\"]").trim(), "Confirm removal");
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     a.until("it is gone", |s| s.all("[id^=\"phone-\"]").is_empty());
     connected(&mut b);
@@ -455,7 +455,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
 
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says(".foot-away"), "Desk is offline. Messages send when it's back online");
+    assert_eq!(b.says(".foot-away"), "Desk is offline. Messages will be sent when it's back online");
 }
 
 /// A word for a folder stands in the box of a new session, under that of a tab for a page, and at the foot of one that has
@@ -771,7 +771,7 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
 fn words_that_are_no_link_are_sent_to_nobody() {
     let mut s = screen("Desk", &MemoryLookup::new());
     joins_with(&mut s, "https://example.com", "123456");
-    assert_eq!(s.says(".device-trouble"), "Enter the words or link and all six digits");
+    assert_eq!(s.says(".device-trouble"), "Enter the words or link and the six-digit code");
     assert!(matches!(s.window.nova.see::<Devices>().step, Step::Join { busy: false }));
     let (says, link) = (s.one(".device-trouble"), s.one("#join-link"));
     assert!(s.rect(says)[1] < s.rect(link)[1], "in sight, over the fields that it is about");

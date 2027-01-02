@@ -13,5 +13,5 @@ In the window: "New chat", choose a folder and an agent, write. Without one: `no
 4. `nova new --name Long --wait "$(printf 'say Begun\nsleep 30000\nsay Never')"` in the background. `list` says `works`. `cancel <id>` says `Stopped.`, the one that waited says `It was stopped.` and ends with 5, and "Never" is nowhere.
 
 ## Gotchas
-- "This folder is in no project of Nova": only the person adds one. `start` did it for `$TRY/project`, and commands run in there.
+- "This folder isn't in a Nova project": only the person adds one. `start` did it for `$TRY/project`, and commands run in there.
 - After a stop the list says `stopped` and not `done`. When it says anything else, that is a fault of kind 1.
