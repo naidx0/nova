@@ -315,7 +315,7 @@ fn the_question_says_what_my_agents_may_do_with_it() {
 }
 
 /// Touch ID asks when the first password is to be sealed. My no there came after the sign-ins were in, and the line said that
-/// nothing was kept.
+/// nothing was saved.
 #[test]
 fn a_no_to_the_last_question_brings_nothing_either() {
     let (mut s, _) = begins_with(&["Ada"]);
@@ -324,7 +324,7 @@ fn a_no_to_the_last_question_brings_nothing_either() {
     opened(&mut s);
     asked(&mut s);
     s.press("#set-signs");
-    s.until("it says why", |s| s.says("#set-passwords").contains("nothing was kept"));
+    s.until("it says why", |s| s.says("#set-passwords").contains("nothing was saved"));
     assert!(web(&mut s.window.nova).brings.signs.took.is_some(), "the engine was not even asked");
     assert!(signed_at(&s).is_empty() && s.window.nova.note().is_none());
     assert!(signed::logins(&mut s.window.nova).names(DOOR).unwrap().is_empty());

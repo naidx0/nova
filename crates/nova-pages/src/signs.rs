@@ -2125,6 +2125,34 @@ mod tests {
         }
     }
 
+    /// Takes nothing and gives nothing away.
+    struct Firm(Tiny, AtomicBool);
+    impl Keys for Firm {
+        fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            self.0.read(of)
+        }
+        fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+            if self.1.load(Ordering::SeqCst) { Err("It is locked.".into()) } else { self.0.write(of, bytes) }
+        }
+        fn remove(&self, of: &str) -> Result<(), String> {
+            if self.1.load(Ordering::SeqCst) { Err("It is locked.".into()) } else { self.0.remove(of) }
+        }
+    }
+
+    #[test]
+    fn why_the_store_does_not_do_it_is_what_the_person_reads() {
+        let keys = Arc::new(Firm(Tiny::default(), AtomicBool::new(false)));
+        let all = Logins::new(keys.clone());
+        let (site, words) = ("https://a.example", || Secret::new("tiger-1".into()));
+        all.keep(site, "ada", words()).unwrap();
+        keys.1.store(true, Ordering::SeqCst);
+        let no = || Err("It is locked.".to_owned());
+        assert_eq!((all.forget(site, "ada"), all.keep(site, "bob", words())), (no(), no()));
+        let new = Login { origin: site.into(), name: "bob".into(), secret: words() };
+        assert_eq!(all.keep_all(vec![new], false).map(drop), no());
+        assert_eq!(all.names(site).unwrap(), ["ada"]);
+    }
+
     /// Writes down something else than it was given, and says that all is well.
     struct Wrong(Tiny);
 
