@@ -62,10 +62,7 @@ fn touch(w: &World, page: PageId, does: Does, at: (i32, i32)) {
 
 #[test]
 fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::sync::{Arc, Mutex};
-    // What became of a line on which nothing was asked, when the engine shut it.
-    const SHUT: &str = "shut";
+    use crate::site::{Lines, NOVA, SHUT};
     let (_data, w) = world();
     w.open_as(Profile::Mine, "/count");
     // In its first seconds the engine reads which certificates count, once or twice, and each time shuts every line that nobody
@@ -73,35 +70,19 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
     let (mut shut_all, ends) = (0, std::time::Instant::now() + Duration::from_secs(20));
     let mut hosts = ["shop.localhost", "127.0.0.1"].into_iter().peekable();
     while let Some(host) = hosts.peek() {
-        let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let site = format!("http://{host}:{}", listens.local_addr().expect("an address").port());
-        // Each line, with the first thing that was asked on it.
-        let lines = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
-        let all = lines.clone();
-        std::thread::spawn(move || {
-            for mut stream in listens.incoming().flatten() {
-                let (all, mut first) = (all.clone(), String::new());
-                let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
-                std::thread::spawn(move || {
-                    let read = BufReader::new(stream.try_clone().ok()?).read_line(&mut first).unwrap_or(0);
-                    let asked = first.split(' ').nth(1).filter(|_| read > 0);
-                    all.lock().ok()?[which] = Some(asked.unwrap_or(SHUT).into());
-                    asked?;
-                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
-                });
-            }
-        });
-        let shut = |it: &Option<String>| it.as_deref() == Some(SHUT);
+        let lines = Lines::new();
+        let site = format!("http://{host}:{}", lines.port);
+        let unused = |it: &Option<String>| matches!(it.as_deref(), Some(SHUT | NOVA));
         w.pages.near(&site);
-        w.until("a line", || !lines.lock().unwrap().is_empty());
+        w.until("a line", || lines.came());
         w.wait(Duration::from_millis(700));
-        let before = lines.lock().unwrap().clone();
-        assert!(before.iter().all(|it| it.is_none() || shut(it)), "{host}: nothing is asked: {before:?}");
+        let before = lines.all();
+        assert!(before.iter().all(|it| it.is_none() || unused(it)), "{host}: nothing is asked: {before:?}");
         let page = w.pages.open(Profile::Mine, &format!("{site}/there"));
         w.until("the page", || w.heard(page, |news| matches!(news, News::Loaded { .. })));
         w.pages.close(page);
-        let lines = lines.lock().unwrap().clone();
-        if lines[..before.len()].iter().all(shut) {
+        let lines = lines.all();
+        if lines[..before.len()].iter().all(unused) {
             shut_all += 1;
             assert!(std::time::Instant::now() < ends, "{host}: no line ahead stays, {shut_all} times: {lines:?}");
             continue;
@@ -246,7 +227,8 @@ fn a_small_page_has_the_keys_only_by_a_press() {
 /// A site can leave a program here that answers for it, and that may ask the site for more.
 #[test]
 fn a_line_wakes_nothing_that_the_site_left_here() {
-    use std::io::{BufRead, BufReader, Write};
+    use crate::site::{NOVA, first_asked};
+    use std::io::Write;
     use std::sync::{Arc, Mutex};
     let (_data, w) = world();
     let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -257,9 +239,7 @@ fn a_line_wakes_nothing_that_the_site_left_here() {
         for mut stream in listens.incoming().flatten() {
             let all = all.clone();
             std::thread::spawn(move || {
-                let mut first = String::new();
-                BufReader::new(stream.try_clone().ok()?).read_line(&mut first).ok()?;
-                let path = first.split(' ').nth(1)?.to_owned();
+                let path = first_asked(&stream).filter(|it| it != NOVA)?;
                 let (kind, words) = match &*path {
                     "/left.js" => ("text/javascript", "onfetch = e => e.respondWith(fetch('/by-it'))"),
                     _ => (
