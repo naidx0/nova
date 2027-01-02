@@ -409,26 +409,36 @@ fn when_its_question_is_over_the_line_goes() {
 fn nobody_who_reads_is_moved_by_it() {
     let before =
         format!("say {}\n", (0..60).map(|n| format!("Line {n} of what it found.")).collect::<Vec<_>>().join("\\n\\n"));
+    // Where one sees it, with all that it was scrolled.
+    let stands = |s: &Screen, it| s.window.ui.rect_now(it).raw().y;
     for steps in [ONE.to_owned(), FOUR.to_owned(), LEAVE.to_owned(), plan()] {
         for up in [true, false] {
             let mut s = waits(&format!("{before}{steps}"));
             // Whoever is done folds what they said on the way, and that is nothing of this.
             s.run(3000.0);
-            if up {
-                // What waits is high and lies over the middle of it.
-                let [x, y, wide, _] = s.rect(s.one(".talk-scroll"));
+            // What waits is high and lies over the middle of it. A message of one's own stands at the top, so the end is not there yet.
+            let [x, y, wide, _] = s.rect(s.one(".talk-scroll"));
+            for dy in if up { vec![9000.0, -900.0] } else { vec![9000.0] } {
                 let (x, y, mods) = (x + wide / 2.0, y + 60.0, NO);
                 let (phase, momentum) = Default::default();
-                s.does(InputEvent::Wheel { x, y, dx: 0.0, dy: -900.0, precise: true, phase, momentum, mods });
+                s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum, mods });
                 s.run(900.0);
             }
             let [_, top, _, high] = s.rect(s.one(".talk-scroll"));
-            let rows = s.all(".answer p").into_iter().map(|it| (s.window.ui.text_content(it), s.seen(it)[1]));
-            let (row, was) = rows.filter(|it| (top + 40.0..top + high / 3.0).contains(&it.1)).last().unwrap();
+            let rows = s.all(".answer p").into_iter().map(|it| (s.window.ui.text_content(it), stands(&s, it)));
+            let rows: Vec<_> = rows.filter(|it| (top + 40.0..top + high / 2.0).contains(&it.1)).collect();
+            assert!(
+                !rows.is_empty(),
+                "{steps} {up}: one reads something there, {top} {high}: {}",
+                s.says(".talk-scroll")
+            );
+            let in_sight = |what: &str| rows.iter().any(|it| it.0.starts_with(what));
+            assert!(steps.contains("tool") || !in_sight("Line 1 "), "{up}: one went down");
+            let (row, was) = rows.last().cloned().unwrap();
             // Its row can be drawn anew, so it is found by its words.
             let at = |s: &Screen| {
                 let it = s.all(".answer p").into_iter().find(|it| s.window.ui.text_content(*it) == row);
-                s.seen(it.expect("its row"))[1]
+                stands(s, it.expect("its row"))
             };
             for (press, most) in [(MINIMIZE, if up { 0.5 } else { 44.0 }), (LINE, 0.5)] {
                 let was = if press == LINE { at(&s) } else { was };
