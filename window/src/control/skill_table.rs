@@ -72,7 +72,7 @@ fn columns(page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
 
 /// "Yesterday", "Monday", "3 December".
 fn day(d: &Desk, at: Ms) -> String {
-    words::capital(&words::day_alone(at, d.now(), wall()))
+    words::capital(&words::month_first(at, d.now(), wall()))
 }
 
 /// By nobody since it came, or nobody counted then.
@@ -122,7 +122,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let finds = !skills.find.trim().is_empty();
     ui!(retain doc, at =>
         <div id="open-skills" class="shop-in shop-open skilled" role="group" aria-label="Skills" style={format!("--cols: minmax(0, 1fr){cols}")}>
-            <div class="skill-top"><div class="shop-of"><h2>"Skills"</h2>
+            <div class="skill-top"><div class="shop-of">{|doc: &mut Document, at| shop::back(doc, at)}<h2>"Skills"</h2>
                 <div class="skill-find"><i:search/>
                     <input id={FIND} autocomplete="off" placeholder="Search skills" aria-label="Search skills"
                         on:input={|doc: &mut Document, ev: &mut Event| typing(doc, ev, |n, text| finds_these(n, &text))}

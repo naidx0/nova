@@ -216,7 +216,7 @@ fn read(nova: &mut Nova, room: ThingId, it: &Shared) {
     mine.reading = Some(Reading { room, it: it.clone(), ask, words: None });
     nova.ask(room, Up::Get { id: ask, get: Get::Shared { thing: room, id: it.id } });
     if it.is != SharedIs::Page && !nova.is_open(NAME) {
-        nova.sheet(Under::Window, NAME, |_, at, _| Box::new(Reads { at }));
+        nova.sheet(nova.at_press(), NAME, |_, at, _| Box::new(Reads { at }));
     }
 }
 
@@ -249,7 +249,7 @@ fn is_open(nova: &Nova, room: ThingId, id: ItemId) -> bool {
         .unwrap_or(false)
 }
 
-/// What is read, in the middle of the window.
+/// What is read, at the card that was pressed for it.
 struct Reads {
     at: NodeId,
 }

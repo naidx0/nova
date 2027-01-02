@@ -75,13 +75,7 @@ pub(super) fn opened(s: &mut Screen) {
         s.press("#connections");
         s.run(400.0);
     }
-    // Where the two halves stand in turn, this is in the one to add from.
     s.every();
-    let it = s.one("#setup-here");
-    if s.rect(it)[2] == 0.0 {
-        s.press("#half-overview");
-        s.run(400.0);
-    }
     let it = s.one("#setup-here");
     s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Nearest);
     s.run(64.0);

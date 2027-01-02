@@ -1140,7 +1140,7 @@ impl Host {
             move || files(&folder, &terms)
         });
         let search = move |pending: Option<FileLookup>| -> Result<String> {
-            let finder = crate::lock(&host.finder);
+            let finder = host.searches();
             let (mut things, spaces) = finder.things()?;
             if me.after > 0
                 && let Some(own) = things.iter_mut().find(|t| t.id == me.thing.id)

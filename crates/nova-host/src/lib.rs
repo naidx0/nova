@@ -1455,6 +1455,12 @@ impl Host {
         }
     }
 
+    /// For whoever looks for words: what was said until now is in the index.
+    fn searches(&self) -> MutexGuard<'_, Finder> {
+        self.core().indexes(1);
+        lock(&self.finder)
+    }
+
     /// Its own way into the file. Nobody waits for the engine meanwhile, and the engine for nobody.
     fn finds(&self) -> nova_store::Result<Finder> {
         let file = self.core().store.file().to_owned();
@@ -2026,8 +2032,7 @@ impl Host {
             }
             Get::Find { text, count } => {
                 tokio::task::spawn_blocking(move || {
-                    let finder = lock(&host.finder);
-                    give(finder.find(&text, count.min(500)).map(Got::Find).map_err(failed));
+                    give(host.searches().find(&text, count.min(500)).map(Got::Find).map_err(failed));
                 });
             }
             Get::Shared { thing, id: item } => {
@@ -2798,6 +2803,15 @@ impl Core {
             } else {
                 self.tell_held(rows);
             }
+        }
+        // Everybody has heard of it by now, so nobody waits for this.
+        self.indexes(nova_store::PAGE);
+    }
+
+    /// See `Store::indexes`. What cannot go in now comes again the next time.
+    fn indexes(&mut self, least: usize) {
+        if let Some(why) = self.store.indexes(least).err().and_then(|e| e.fault()) {
+            _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("not in the index: {why}\n"));
         }
     }
 

@@ -20,7 +20,7 @@ impl Walk {
         it.s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         it.s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
         it.press("#connections");
-        it.s.until("the services", |s| !s.all("#connect").is_empty());
+        it.s.until("the services", |s| !s.all("#shop-add").is_empty());
         it.sees("begins");
         it
     }
@@ -33,6 +33,14 @@ impl Walk {
         self.s.press(what);
         self.presses += 1;
         self.told.push(format!("press {}: {what} \"{says}\"", self.presses));
+    }
+
+    /// To what one could add, which is one press more.
+    fn every(&mut self) {
+        if self.s.all("#open-add").is_empty() {
+            self.s.home();
+            self.press("#shop-add");
+        }
     }
 
     fn types(&mut self, words: &str, what: &str) {
@@ -83,6 +91,7 @@ fn walk_from_nothing_to_a_mailbox() {
     super::super::links(&mut w.s.window.nova, |page, _| {
         page.connected.adds.pretend = Some((post.imap.clone(), post.smtp.clone()))
     });
+    w.every();
     w.press("#connect-gmail");
     w.s.run(200.0);
     let page = crate::pages::tests::has_page(&mut w.s, nova_desk::adds::GOOGLE);
@@ -104,6 +113,7 @@ fn to_github(name: &'static str, installs: Option<&str>) {
     std::fs::write(&part, json!({"does": "well", "data": {}}).to_string()).unwrap();
     let brings = format!("mv '{}' '{}' && echo {{agent}} is here", part.display(), file.display());
     nova_desk::known::pretend(installs.map_or("", |_| &brings));
+    w.every();
     w.press("#connect");
     w.s.types("github");
     w.tells("writes \"github\"");
@@ -120,6 +130,7 @@ fn to_github(name: &'static str, installs: Option<&str>) {
         w.tells(format!("the row sees by itself that gh has come: {row}"));
         if !row {
             // The person has to look for it once more.
+            w.every();
             w.press("#connect");
             w.s.types("github");
             w.tells("writes \"github\"");
@@ -158,6 +169,7 @@ fn walk_from_nothing_to_a_service_that_signs_in() {
     let site = Orchard::open();
     nova_desk::services::pretend("Linear", &site.link());
     let mut w = Walk::new("browser", Screen::new());
+    w.every();
     w.press("#connect-linear");
     w.press("#yes");
     w.s.until("the browser", |s| s.window.nova.went.len() == 1);
@@ -207,6 +219,7 @@ fn wants_a_key_after(looks: impl Fn() + Send + Sync + 'static) -> String {
 fn walk_from_nothing_to_a_service_with_a_key() {
     let link = wants_a_key();
     let mut w = Walk::new("key", Screen::new());
+    w.every();
     w.press("#connect");
     w.types(&link, "its link");
     w.s.until("something is missing", |s| rows(s).iter().any(|it| it.starts_with("127") && it.ends_with("needs you")));
@@ -219,6 +232,7 @@ fn walk_from_nothing_to_a_service_with_a_key() {
     w.sees("pressed");
     if w.s.all("#yes-field[type=\"password\"]").is_empty() {
         w.tells(format!("the button gave the same again: {}", rows(&w.s).contains(&says)));
+        w.every();
         w.press("#connect");
         let whole = json!({"mcpServers": {"orchard": {"url": link, "headers": {"Authorization": "Bearer good-key"}}}});
         w.types(&whole.to_string(), "a config in JSON with the key in its head");
@@ -318,6 +332,7 @@ fn allow_is_asked_for_only_once_there_is_a_page_for_it() {
 fn of_github_nothing_is_said_before_it_is_known() {
     let mut s = Screen::with(|data| tells(data, "gh.json", &json!({"does": "hangs", "data": {}})));
     connected(&mut s);
+    s.every();
     s.press("#connect");
     s.types("github");
     s.run(200.0);
@@ -346,6 +361,7 @@ fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() 
     );
     nova_desk::known::pretend(&brings);
     connected(&mut s);
+    s.every();
     s.press("#connect");
     s.types("github");
     s.until("it is known not to be here", |s| !s.all("#connect-go").is_empty());

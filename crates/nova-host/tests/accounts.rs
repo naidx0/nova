@@ -582,7 +582,7 @@ async fn an_account_without_a_plan_asks_for_another_one_and_then_goes_on() {
     let title = "This account's plan doesn't include it";
     w.until("the card", |w| w.decisions.iter().any(|it| it.title == title && it.state == Decided::Open)).await;
     let card = w.decisions.iter().find(|it| it.title == title).unwrap().clone();
-    assert_eq!((&*card.choices[0].label, &card.choices[0].does), ("Another plan", &Does::Model));
+    assert_eq!((&*card.choices[0].label, &card.choices[0].does), ("Choose another plan", &Does::Model));
     assert!(card.choices.iter().all(|it| it.label != "Go on"), "{:?}", card.choices);
     second(&mut w, at, "2").await;
     w.wait(300).await;

@@ -213,7 +213,7 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     // That one is newer: this one goes, if it did not just look and find nothing.
     mini.greets(&mut s, "9.0.0");
     s.run(48.0);
-    assert_eq!(s.says(".update-stands"), "9.0 is the latest version");
+    assert_eq!(s.says(".update-stands"), "Latest version: 9.0");
     assert!(offered(&s).ends_with(&format!("This computer{}Update", super::place::built())), "{}", offered(&s));
     assert!(s.all("#newer-look").is_empty(), "one press that brings it, and none beside it that only looks");
     s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
@@ -244,7 +244,7 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     s.window.nova.my::<Said>().line = Line::Nothing;
     mini.leaves(&mut s, nova_model::STRANGE);
     s.run(48.0);
-    assert!(s.says(".update-one:not(.update-mine)").starts_with("Mac miniIncompatible version"), "{}", s.text());
+    assert!(s.says(".update-one:not(.update-mine)").starts_with("Mac miniVersions don't match"), "{}", s.text());
     assert_eq!(will(&s), "Updates 1 computer now and this one last.");
 }
 
@@ -261,29 +261,33 @@ fn each_computer_has_one_line_and_two_that_are_older_have_one_press_over_them() 
     let mut air = Other::there(&mut s, 2, "MacBook Air", &here.whole());
     let shop = Other::there(&mut s, 3, "Mac Studio", &here.whole());
     s.run(48.0);
-    let once = |s: &Screen| {
+    let once = |s: &mut Screen| {
         let says = s.says(".update-others");
         for name in ["Mac mini", "MacBook Air", "Mac Studio"] {
             assert_eq!(says.matches(name).count(), 1, "{name}: {says}");
         }
         assert_eq!((s.all(".update-one").len(), s.all("#update-all").len()), (4, 1), "{says}");
         for what in [".update-sign", ".update-name", ".update-has"] {
-            assert_eq!(s.all(&format!(".update-one > {what}")).len(), 4, "{what}");
+            let all: Vec<_> = s.all(&format!(".update-one > {what}")).into_iter().map(|it| s.rect(it)).collect();
+            assert_eq!(all.len(), 4, "{what}");
+            // The versions end at one line, all else begins at one.
+            let at = |it: &[f32; 4]| if what == ".update-has" { it[0] + it[2] } else { it[0] };
+            assert!(all.iter().all(|it| (at(it) - at(&all[0])).abs() < 0.6), "{what}: {all:?}");
         }
         assert_eq!(s.each(".update-mine .update-this"), ["This computer"]);
     };
-    once(&s);
+    once(&mut s);
     assert_eq!(s.says(".update-one:has(#update-all)"), "Mac mini0.0.1Update");
     // It is away: the press is for later.
     mini.sleeps(&mut s);
     s.run(48.0);
-    once(&s);
+    once(&mut s);
     assert_eq!(s.says(".update-one:has(#update-all)"), "Mac miniOffline0.0.1Update");
     assert_eq!(will(&s), "Updates 1 computer when it's back online.");
     // Two.
     air.greets(&mut s, "0.0.1");
     s.run(48.0);
-    once(&s);
+    once(&mut s);
     assert!(s.all(".update-one:has(#update-all)").is_empty());
     assert_eq!(s.each(".update-one button"), ["Update"; 2], "or only one of them");
     assert!(offered(&s).ends_with("Update all"), "{}", offered(&s));
@@ -302,7 +306,7 @@ fn each_computer_says_its_version_and_the_newest_is_said_once() {
     let (mut mini, mut air) =
         (Other::there(&mut s, 1, "Mac mini", &here.whole()), Other::there(&mut s, 2, "MacBook Air", &here.whole()));
     s.run(48.0);
-    assert_eq!(s.says(".update-stands"), format!("{here} is the latest version"));
+    assert_eq!(s.says(".update-stands"), format!("Latest version: {here}"));
     assert_eq!(s.each(".update-has"), vec![here.to_string(); 3]);
     let column = |s: &mut Screen| {
         let ends: Vec<_> = s.all(".update-has").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
@@ -315,14 +319,14 @@ fn each_computer_says_its_version_and_the_newest_is_said_once() {
     mini.greets(&mut s, "0.0.1");
     s.run(48.0);
     assert_eq!(have(&s), ["0.0.1".into(), here.to_string()]);
-    assert_eq!(s.says(".update-stands"), format!("{here} is the latest version"));
+    assert_eq!(s.says(".update-stands"), format!("Latest version: {here}"));
     column(&mut s);
     // One is newer than all the others, and one is away.
     mini.greets(&mut s, "9.0.0");
     air.sleeps(&mut s);
     s.run(48.0);
     assert_eq!(have(&s), ["9.0".into(), here.to_string()]);
-    assert_eq!(s.says(".update-stands"), "9.0 is the latest version", "and this one is not called the newest");
+    assert_eq!(s.says(".update-stands"), "Latest version: 9.0", "and this one is not called the newest");
     // While it is on its way it still says what it has.
     mini.greets(&mut s, "0.0.1");
     s.run(48.0);

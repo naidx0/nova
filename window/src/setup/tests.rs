@@ -50,7 +50,7 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
             "The update finishes when 12 sessions and 2 programs are done",
             &|it| it.engine = Some(runs.clone()),
         ),
-        ("Updated to 0.0.9", "is the latest version", &|it| it.new = Some(v)),
+        ("Updated to 0.0.9", "Latest version", &|it| it.new = Some(v)),
         ("Not enough disk space for the update", "Not enough disk space for the update", &|it| {
             it.line = Line::Full("full".into())
         }),

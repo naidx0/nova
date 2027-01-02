@@ -42,7 +42,7 @@ pub(crate) struct Rows {
     /// Each lies beside its place: a row has 1.6 KB, and a table up to twice as many places as rows.
     all: HashMap<Uuid, Box<Held>>,
     by: By,
-    /// What went in or out that the list of the settled ones is made of, and what says who helps whom.
+    /// What went in or out that the list of the settled ones is made of.
     turns: Turns,
     /// How many rows were gone through so far.
     seen: Cell<u64>,
@@ -52,7 +52,6 @@ pub(crate) struct Rows {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Turns {
     pub settled: u64,
-    pub kin: u64,
     /// A card came, went or changed.
     pub decided: u64,
     /// A session began to work, ended that, or is on another computer.
@@ -254,7 +253,6 @@ impl Rows {
         let (old, new) = (old.and_then(|it| Thing::seen(&it.row)), new.and_then(|it| Thing::seen(&it.row)));
         let rests = |it: &Thing| (it.settled && it.mark != Mark::Asks).then_some((put_away(it), it.mark == Mark::Idle));
         let kin = old.map(kin) != new.map(kin);
-        self.turns.kin += u64::from(kin);
         self.turns.settled += u64::from(kin || old.and_then(rests) != new.and_then(rests));
     }
 

@@ -342,6 +342,11 @@ impl Desk {
         all.filter(|it| models::offered(std::slice::from_ref(it.2), &it.1)).map(|it| (it.0, own(it.1))).collect()
     }
 
+    /// The agent of a session that gets something when the person names nobody.
+    pub fn gets_it(&self) -> Option<String> {
+        self.pick_for_new(self.home()).map(|it| nova_model::of_account(&it.agent).0.to_owned())
+    }
+
     /// Of a meeting: how long it took and when it was over, or how far it came.
     pub fn how_long(&self, it: &Talk) -> Option<String> {
         let met = it.met.as_deref()?;

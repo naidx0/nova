@@ -34,6 +34,7 @@ fn connects(s: &mut Screen, site: &Orchard) -> (ServerId, String) {
     shows(s);
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types(&site.link());
     s.key(Key::Enter, Modifiers::default());
@@ -84,7 +85,7 @@ fn a_service_asks_for_my_allow_in_a_tab_of_nova_and_then_i_am_back_where_i_press
     assert_eq!(seen(&s.window.nova).closed, [FIRST]);
     s.until("its tick", |s| s.says(&row(id)).contains("Connected"));
     s.opens(&row(id));
-    assert_eq!(s.says(".tool-many"), "1 reads, 1 makes changes");
+    assert_eq!(s.says(".tool-many"), "Read and change");
 }
 
 /// While I look at something else it waits in its tab, and its end takes me nowhere.
@@ -158,7 +159,7 @@ fn cancel_in_its_row_closes_its_page() {
     s.acts(&row(id));
     s.until("its tab goes", |s| !s.window.nova.desk.has_tab(View::Allow(id)));
     s.run(100.0);
-    assert!(s.says(&row(id)).contains("Not signed in"), "nobody closed a page: {}", s.says(&row(id)));
+    assert!(s.told(&row(id)).contains("Not signed in"), "nobody closed a page: {}", s.says(&row(id)));
 }
 
 #[test]
@@ -176,7 +177,7 @@ fn the_same_sign_in_goes_on_in_my_other_browser() {
     allow(&visit);
     s.until("it is there", |s| s.says(&row(id)).contains("Connected"));
     s.opens(&row(id));
-    assert_eq!(s.says(".tool-many"), "1 reads, 1 makes changes");
+    assert_eq!(s.says(".tool-many"), "Read and change");
     assert_eq!(s.window.nova.went.len(), 1);
 }
 

@@ -25,6 +25,7 @@ fn home(s: &Screen, id: &str) -> PathBuf {
 fn connected(s: &mut Screen) {
     s.press("#settings");
     s.press("#to-connections");
+    s.home();
     s.until("the agent", |s| s.all("[id^=\"program-\"]").len() == 1);
     s.opens("[id^=\"program-\"]");
     s.until("the button", |s| !s.all(SWITCH).is_empty());

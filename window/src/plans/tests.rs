@@ -777,20 +777,21 @@ fn a_step_is_one_row_until_it_has_something_to_say() {
     };
     let one = high(&mut shop);
     assert!(one.iter().all(|it| *it == one[0]), "{one:?}");
-    // An open rim, and no grey: nobody is at it yet.
+    // The icon of whoever will do it, without a sign at its foot: nobody is at it yet.
     let sign = |shop: &Shop| {
         shop.s
-            .all(".pl-step .helper-is")
+            .all(".pl-step .who")
             .into_iter()
-            .map(|it| ["to-come", "works"].into_iter().find(|is| shop.s.window.ui.has_class(it, is)))
+            .map(|it| ["who-named", "works"].into_iter().find(|is| shop.s.window.ui.has_class(it, is)))
             .collect::<Vec<_>>()
     };
-    assert_eq!(sign(&shop), [Some("to-come")]);
-    let ground = shop.s.one(".helper-is.to-come .helper-ground");
-    assert!(
-        shop.s.window.ui.node(ground).style().computed.color(stencil_ui::css::Property::Fill).a() == 0.0,
-        "it is filled"
-    );
+    assert_eq!(sign(&shop), [Some("who-named")]);
+    let whose = |shop: &Shop, of: &str| {
+        let agent = shop.s.window.ui.attr(shop.s.one(of), "data-agent").and_then(|it| Some(it.text()?.into_owned()));
+        agent.expect("an agent")
+    };
+    let to_come = whose(&shop, ".pl-step .who");
+    assert!(!to_come.is_empty());
     shop.press("#start-plan");
     shop.until("it begins", |it| it.steps[0].thing.is_some());
     // There were empty lines under all of them from Start on.
@@ -799,11 +800,7 @@ fn a_step_is_one_row_until_it_has_something_to_say() {
     // Who does it is the same sign in the line over the box, and stands there once.
     shop.s.run(500.0);
     assert_eq!(sign(&shop), [Some("works")]);
-    let colour = |of: &str| {
-        let it = shop.s.one(of);
-        shop.s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color).to_rgba8()
-    };
-    assert_eq!(colour(".talk-now .who"), colour(".pl-step .helper-is"));
+    assert_eq!([whose(&shop, ".talk-now .who"), whose(&shop, ".pl-step .who")], [to_come.clone(), to_come]);
 }
 
 /// In a narrow talk the words of the step were gone, and half of the line was empty.
@@ -1497,19 +1494,19 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
     shop.s.asks_first();
     let signs = |shop: &Shop| {
         shop.s
-            .all(".pl-step .pl-sign .helper-is")
+            .all(".pl-step .pl-sign .who")
             .into_iter()
             .map(|it| {
-                ["to-come", "works", "asks", "done", "failed"]
+                ["who-named", "works", "asks", "done", "failed"]
                     .into_iter()
                     .find(|is| shop.s.window.ui.has_class(it, is))
                     .unwrap()
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(signs(&shop), ["to-come"; 4]);
-    let cells = shop.s.all(".pl-step .pl-sign .nobody svg").into_iter().map(|it| shop.s.rect(it)[2]);
-    assert_eq!(cells.collect::<Vec<_>>(), [16.0; 4], "a step that nobody has yet is an open cell, and one sees it");
+    assert_eq!(signs(&shop), ["who-named"; 4]);
+    let icons = shop.s.all(".pl-step .pl-sign .who > .who-is").into_iter().map(|it| shop.s.rect(it)[2]);
+    assert_eq!(icons.collect::<Vec<_>>(), [16.0; 4], "nobody has them yet, and one sees who will");
     let who = shop.s.one(&format!("#who-{}", shop.ids()[0]));
     assert_eq!(
         shop.s.window.ui.node(who).style().computed.number(stencil_ui::css::Property::Opacity),
@@ -1518,7 +1515,7 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
     );
     shop.press("#start-plan");
     shop.until("each is somewhere else", |it| it.steps[1].state == State::Waits && it.steps[2].state == State::Done);
-    assert_eq!(signs(&shop), ["works", "asks", "done", "to-come"]);
+    assert_eq!(signs(&shop), ["works", "asks", "done", "who-named"]);
     let under = shop.s.one(&format!("#under-{}", shop.ids()[0]));
     let ui = &shop.s.window.ui;
     let parts: Vec<_> =
@@ -2050,13 +2047,13 @@ fn a_step_whose_helper_waits_for_its_plan_has_no_light_and_says_until_when() {
     });
     shop.s.run(1_000.0);
     assert!(helper(&shop).is_some());
-    assert_eq!(shop.s.all(".pl-step .held .ico").len(), 1, "the sign of a limit");
-    assert!(shop.s.all(".pl-step .gleam").is_empty(), "a light says that somebody works");
+    assert_eq!(shop.s.all(".pl-step .who.limit > .held").len(), 1, "the sign of a limit");
+    assert!(shop.s.all(".pl-step .who.works").is_empty(), "it looks as if it were at work");
     // Its limit is an hour and a half from now, which late in the day is tomorrow.
     let says = shop.s.says(".pl-step .pl-says-now");
     assert!(says.starts_with("Plan resets ") && says.contains(" at "), "{}", shop.page());
     assert!(shop.s.all(".pl-step .pl-since").is_empty(), "no second is counted while nobody works");
-    assert!(shop.s.all(".talk-now .gleam").is_empty(), "nor in the line over the box");
+    assert!(shop.s.all(".talk-now .who.works").is_empty(), "nor in the line over the box");
 }
 
 /// As narrow as a side gets, with its half of the gap between the two.

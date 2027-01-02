@@ -212,7 +212,7 @@ pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let set = state.set();
     let older = matches!(set, State::Newest(_) | State::New(_)) && newest > place::mine();
     if older || matches!(set, State::Newest(Some(_)) | State::New(_)) {
-        say.words = format!("{newest} is the latest version");
+        say.words = format!("Latest version: {newest}");
     }
     let goes = older && both::is_for_this(nova);
     let does_it = say.does.filter(|it| *it != Does::Update && !goes);

@@ -46,10 +46,10 @@ pub struct Plugs {
     /// What stood there when it was sent off. Who types on meanwhile keeps that.
     sent: String,
     toggled: Vec<usize>,
-    /// All that one could add stands there.
-    pub every: bool,
-    /// In a narrow window what one has shows, and not the first page.
-    pub lists: bool,
+    /// What somebody just added stands in the list and says there how far it is, so the page shows that.
+    pub came: bool,
+    /// Somebody came back to add the next one while it was still on its way, and stays there.
+    pub stays: bool,
     wants: Vec<(ServerId, Far)>,
     just: Vec<(ServerId, f64)>,
     /// The same of an agent, by its name.
@@ -199,6 +199,11 @@ pub fn mark_of(key: &str) -> Icon {
     Icon::ALL.iter().copied().find(|icon| icon.name() == name).unwrap_or(Icon::Plug)
 }
 
+/// Something that is no service was just added: its line stands in the list, so the page shows that.
+pub fn came(nova: &mut Nova) {
+    links(nova, |page, _| page.plugs.came = true);
+}
+
 impl Plugs {
     /// The page is gone, and with it what was typed. What is on its way goes on.
     pub fn leave(&mut self) -> Self {
@@ -212,6 +217,7 @@ impl Plugs {
             self.words.clear();
         }
         self.wants.extend(ids.iter().map(|id| (*id, Far::New)));
+        self.came |= !ids.is_empty() && !std::mem::take(&mut self.stays);
     }
 
     /// Somebody connected it here, and it is not said yet whether it works.
@@ -566,7 +572,7 @@ pub fn trouble(nova: &Nova, id: ServerId) -> Option<String> {
 /// The page with the keyboard in its field, from wherever one is.
 pub fn begin(nova: &mut Nova) {
     open(nova, List::Connected);
-    shop::to(nova, shop::Side::Shop);
+    shop::to(nova, shop::Side::Add);
     nova.focus_on(FIELD, None);
 }
 
@@ -767,6 +773,7 @@ fn starts(nova: &mut Nova, it: &'static Service) {
         Way::GitHub => {
             let does = links(nova, |page, d| {
                 page.connected.github = true;
+                page.plugs.came = true;
                 page.plugs.words.clear();
                 page.connected.stands(d, Row::GitHub).does
             });
@@ -828,7 +835,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
     let line = says(d, page, offer.as_ref());
     let selected = |defaults: usize, i| (i < defaults) ^ plugs.toggled.contains(&i);
     let mut field = NodeId::default();
-    let hint = if over.is_none() { "A name, a link or a command" } else { "Search, or paste a link" };
+    let hint = if over.is_none() { "Search, or paste a link or command" } else { "Search, or paste a link" };
     let node = ui!(retain doc, at =>
         <div class="plug-top">
             <div class="plug-field">
@@ -867,6 +874,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                                 move |n| links(n, |p, d| {
                                     p.plugs.words.clear();
                                     p.plugs.toggled.clear();
+                                    p.plugs.came = true;
                                     d.added = None;
                                     d.ask_server(AskServer::Install { folder: folder.clone(), id, selected: chosen.clone() });
                                 })
