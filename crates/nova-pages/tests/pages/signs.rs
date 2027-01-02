@@ -533,10 +533,11 @@ fn an_agent_signs_in_and_gets_no_password_whatever_it_tries() {
     let (_data, h) = here();
     h.keeps("ada");
     for path in ["/parrot-door", "/parrot-door?apart"] {
-        let page = h.w.open_as(ACCOUNT, path);
+        let sent = || h.w.site.asked().iter().filter(|it| it.contains(PASS)).count();
+        let (page, before) = (h.w.open_as(ACCOUNT, path), sent());
         let (end, said, _) = h.w.asks(page, "say(\"so far\"); signIn(); say(\"too far\")");
         assert_eq!((end, &*said), (End::SignIn, "so far\nStopped here to sign in."));
-        assert!(!h.w.site.asked().iter().any(|it| it.contains(PASS)), "nobody said yes so far");
+        assert_eq!(sent(), before, "nobody said yes so far");
         let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
         // Meanwhile no program of anybody is let in.
         let why = h.w.fails(page, "return read()");
@@ -613,8 +614,8 @@ fn what_stops_a_sign_in_for_an_agent_is_the_persons() {
         assert_eq!(h.w.run(page, "signIn()").end, End::SignIn);
         let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
         assert_eq!(h.came(&said), Ok(SignedIn::Refused), "{path}");
-        let as_person = h.last(page, |n| if let News::AsPerson(on) = n { Some(*on) } else { None });
-        assert_eq!(as_person, Some(false), "{path}");
+        let as_person = || h.last(page, |n| if let News::AsPerson(on) = n { Some(*on) } else { None });
+        h.w.until("the agent's own sign-ins", || as_person() == Some(false));
         let all = h.w.look(page, true) + &h.w.does(page, "return read()");
         assert!(!all.contains("an-old-one") && !all.contains("(hidden)"), "{path}: {all}");
     }

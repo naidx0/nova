@@ -391,7 +391,7 @@ impl Page {
         });
     }
 
-    fn moves(&self, address: &str) {
+    pub fn moves(&self, address: &str) {
         self.sets_out();
         if let Some(inner) = self.up.upgrade() {
             inner.jobs.push(Job::Elsewhere { page: self.id, address: address.into() });

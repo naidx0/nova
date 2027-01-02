@@ -337,9 +337,15 @@ impl Page {
             Ok(SignedIn::Sent) => (Turn::SignIn, "Nova can't tell if you're signed in. Check the page."),
             _ => {
                 // The person can have it by now, and then it stays as it is.
-                if self.shared.board().holder != Holder::Person {
-                    self.theirs.set(false);
-                    inner.turns(self);
+                if self.shared.board().holder == Holder::Person {
+                    return;
+                }
+                self.theirs.set(false);
+                // As `turns`, but never at once: the page itself is still telling us this, and would be closed in the middle.
+                let address = self.at();
+                let as_person = inner.sites.borrow().open(&address, self.who());
+                if as_person != self.as_person.get() {
+                    self.moves(if origin_of(&address).is_some() { &address } else { "about:blank" });
                 }
                 return;
             }
