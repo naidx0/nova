@@ -511,30 +511,31 @@ impl Desk {
         if a.is_some() || b.is_some() { a == b } else { h == there }
     }
 
-    /// The project of a new session that is to have `it`: this one, or else one on the computer of `it`, as it can only be read
-    /// there. That of the one in front comes first, then its own.
-    pub fn place_to_give(&self, it: ThingId, project: Option<WorkspaceId>) -> Option<WorkspaceId> {
+    /// Where a new session can read `it`: the chosen project, or a project on its computer. Keep the computer even
+    /// when it has no projects yet. The project of the one in front comes first, then its own.
+    pub fn place_to_give(&self, it: ThingId, project: Option<WorkspaceId>) -> (usize, Option<WorkspaceId>) {
+        let source = self.host_of(it.0).filter(|h| !self.hosts[*h].room());
         let usual = || {
-            let h = self.host_of(it.0).filter(|h| !self.hosts[*h].room())?;
+            let h = source?;
             let mut all = [self.front().thing(), Some(it)].into_iter().flatten().filter_map(|it| self.project_of(it));
             all.find(|it| self.host_of(it.0) == Some(h)).or_else(|| self.usual_space(h))
         };
-        project.or_else(usual)
+        let project = project.or_else(usual);
+        let h = project.and_then(|it| self.host_of(it.0)).or(source).unwrap_or_else(|| self.home());
+        (h, project)
     }
 
-    /// So that this new session has `it` with it: `place` is what `place_to_give` said before it was there. Without one it
-    /// stays here, also when somebody could answer only on another computer.
-    pub fn begins_at(&mut self, new: ThingId, place: Option<WorkspaceId>) {
-        match place {
+    /// Begin where `place_to_give` said before the new tab was there, making a project on that computer if needed.
+    pub fn begins_at(&mut self, new: ThingId, (h, project): (usize, Option<WorkspaceId>)) {
+        match project {
             Some(project) => self.choose_project(new, project),
-            None => self.stays_here(new),
+            None => self.choose_computer(new, h),
         }
     }
 
     /// Whether that session begins where `it` is.
     pub fn begins_beside(&self, it: ThingId, project: Option<WorkspaceId>) -> bool {
-        let there = self.place_to_give(it, project).and_then(|it| self.host_of(it.0)).unwrap_or_else(|| self.home());
-        self.host_of(it.0) == Some(there)
+        self.host_of(it.0) == Some(self.place_to_give(it, project).0)
     }
 
     /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.

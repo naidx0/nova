@@ -1947,7 +1947,11 @@ impl Desk {
 
     /// The place of this computer among them. Kept from the last time, they stand in any order.
     pub(crate) fn home(&self) -> usize {
-        self.hosts.iter().position(|it| it.road.as_deref() == Some(crate::HERE)).unwrap_or(0)
+        self.hosts
+            .iter()
+            .position(|it| it.road.as_deref() == Some(crate::HERE))
+            .or_else(|| self.hosts.iter().position(|it| it.road.as_deref() == Some("web") && it.reach == Reach::Here))
+            .unwrap_or(0)
     }
 
     /// The place of its computer among those of the desk.
