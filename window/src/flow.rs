@@ -614,8 +614,9 @@ impl Line {
                 }
                 Some(Next::Words { item, at, mut text, came }) => {
                     // Something behind it: it grows no more.
-                    let whole = late || !self.all.is_empty() || clock - came >= HOLDS;
-                    let long = if late { text.len() } else { due(&text, &mut self.over, whole) };
+                    let more = !self.all.is_empty();
+                    let whole = late || more || clock - came >= HOLDS;
+                    let long = if late { text.len() } else { due(&text, &mut self.over, whole, more) };
                     let rest = text.split_off(long);
                     if long > 0 {
                         now.push(Down::Grow { thing: self.thing, item, at, text });
@@ -647,7 +648,7 @@ fn costs(word: &str) -> f64 {
 
 /// How much of these words can leave for so many letters of the way. Whole words, or one that grows at the end of a line
 /// could jump to the next. The last one may be only a part of one that is still coming: it leaves when its time is up.
-fn due(text: &str, over: &mut f64, whole: bool) -> usize {
+fn due(text: &str, over: &mut f64, whole: bool, more: bool) -> usize {
     let mut long = 0;
     while long < text.len() {
         let Some(end) = first(&text[long..]).map(|it| long + it).or(whole.then_some(text.len())) else { break };
@@ -658,8 +659,10 @@ fn due(text: &str, over: &mut f64, whole: bool) -> usize {
         *over -= costs;
         long = end;
     }
-    // Nothing is saved up for what is not here yet.
-    *over = 0.0;
+    // Nothing is saved up for what is not here yet. What stands behind it is here, and goes on with the rest.
+    if !more {
+        *over = 0.0;
+    }
     long
 }
 
