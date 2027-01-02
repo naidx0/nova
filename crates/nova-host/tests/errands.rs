@@ -609,10 +609,11 @@ async fn what_nova_says_of_one_session_has_the_result_of_that_session() {
         format!("tool start {}", json!({"words": words, "name": name, "project": at.display().to_string()}))
     };
     let page = "edit shop.html <h1>Bread</h1>\nedit notes.md # Notes\nsay The shop is in shop.html, see notes.md.";
-    let says = |w: &Window| {
-        let ends =
-            w.all(nova).filter_map(|it| if let Body::Ended(it) = &it.body { Some(it.shown.clone()) } else { None });
-        ends.collect::<Vec<_>>()
+    // The end of the turn in which it said this. What the sessions bring it has turns of its own, and those can end around it.
+    let end = |w: &Window, words: &str| {
+        let run = w.all(nova).find(|it| matches!(&it.body, Body::Words { text, .. } if text == words))?.run;
+        let mut its = w.all(nova).filter(|it| it.run == run);
+        its.find_map(|it| if let Body::Ended(it) = &it.body { Some(it.shown.clone()) } else { None })
     };
     left(at, &["say Good"; 4]);
     tell(&mut w, nova, &[start("Shop", page), start("Talk", "say Good morning."), "say On it".into()].join("\n")).await;
@@ -625,15 +626,13 @@ async fn what_nova_says_of_one_session_has_the_result_of_that_session() {
     let link = |w: &Window, name: &str| format!("[{name}](nova:{})", tools::short(called(w, name).unwrap().0.0));
     let (shop, talk) = (link(&w, "Shop"), link(&w, "Talk"));
     for (words, is) in [
-        (format!("say {shop} is ready."), true),
-        (format!("say {talk} is done."), false),
-        (format!("say {shop} and {talk} are done."), false),
-        ("say All is well.".to_owned(), false),
+        (format!("{shop} is ready."), true),
+        (format!("{talk} is done."), false),
+        (format!("{shop} and {talk} are done."), false),
+        ("All is well.".to_owned(), false),
     ] {
-        let before = says(&w).len();
-        tell(&mut w, nova, &words).await;
-        w.until("its end", |w| says(w).len() > before && !w.thing(nova).busy()).await;
-        let last = says(&w).pop().unwrap();
-        assert_eq!(last.is_some_and(|it| it.ends_with("/shop.html")), is, "{words}");
+        tell(&mut w, nova, &format!("say {words}")).await;
+        w.until("its end", |w| end(w, &words).is_some()).await;
+        assert_eq!(end(&w, &words).flatten().is_some_and(|it| it.ends_with("/shop.html")), is, "{words}");
     }
 }
