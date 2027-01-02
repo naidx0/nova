@@ -57,9 +57,23 @@ fn what_was_read_stands_at_its_line_while_it_works_and_after() {
     let fold = w.app.desk.row_ids(t).next().unwrap().0;
     w.app.desk.unfold(t, fold);
     w.rest();
-    // Each step has its own as it had while it went on.
-    let own = [&own[..], &[vec!["b.png 4".to_owned()]]].concat();
-    assert_eq!(small(&w), own, "{:?}", w.rows(t));
+    // Several of a kind are one line (LEAD, #755). It is open, for somebody opened the first of them, and each has its own as it had
+    // while it went on.
+    let next = vec!["b.png 4".to_owned()];
+    let bunch = |w: &World| {
+        let ids: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+        let at = ids.iter().position(|it| it.part == Part::Bunch).unwrap();
+        let Is::Quiet { reads, .. } = &w.rows(t)[at] else { panic!("{:?}", w.rows(t)) };
+        (ids[at], kept(reads))
+    };
+    let opened = ([&own[..], std::slice::from_ref(&next)].concat(), vec![]);
+    assert_eq!((small(&w), bunch(&w).1), opened, "{:?}", w.rows(t));
+    w.app.desk.unfold(t, bunch(&w).0);
+    w.rest();
+    assert_eq!((small(&w), bunch(&w).1), (vec![next], three.map(String::from).to_vec()), "shut it has all of them");
+    w.app.desk.unfold(t, bunch(&w).0);
+    w.rest();
+    assert_eq!((small(&w), bunch(&w).1), opened);
 }
 
 /// A tool of a server gives one, and a look at a page is one: whoever goes through the turn comes past all of them.

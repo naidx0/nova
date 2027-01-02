@@ -2841,6 +2841,8 @@ fn an_opened_turn_is_told_by_its_chapters() {
     // The heads that stood there, with the same words and each shut (#755, number 182). Until 0.0.14 they were worded anew.
     let chapters = [
         "fold",
+        // It thought before it said the first of them, and that stood there, too.
+        "2 thinks Where?",
         "0 I will look at where the order is sent first.: 2 files read",
         "0 They call it twice. Now I'll count a press once.: +42 -9",
         "0x Let me try it on a phone.: 1 failed",
@@ -2848,11 +2850,11 @@ fn an_opened_turn_is_told_by_its_chapters() {
         "0 Done.",
     ];
     assert_eq!(told(&w), chapters);
-    press(&mut w, 2);
-    assert_eq!(told(&w)[3..4], ["2 Edit pay.ts: +42 -9"]);
-    press(&mut w, 2);
+    press(&mut w, 3);
+    assert_eq!(told(&w)[4..5], ["2 Edit pay.ts: +42 -9"]);
+    press(&mut w, 3);
     // Only this one opens, and has each step as it stood, one line for each.
-    press(&mut w, 1);
+    press(&mut w, 2);
     let steps = [
         "2 Read a.ts: ",
         "2 Read b.ts: ",
@@ -2862,8 +2864,8 @@ fn an_opened_turn_is_told_by_its_chapters() {
         "2 make: 1 failed",
         "2 make: ",
     ];
-    assert_eq!(told(&w), [&chapters[..2], &steps, &chapters[2..]].concat());
-    assert!(matches!(&w.rows(t)[7], Is::Live { it, .. } if !it.broken), "it went well in the end");
+    assert_eq!(told(&w), [&chapters[..3], &steps, &chapters[3..]].concat());
+    assert!(matches!(&w.rows(t)[8], Is::Live { it, .. } if !it.broken), "it went well in the end");
     // The head closes it.
     press(&mut w, 0);
     assert_eq!(told(&w), ["fold", "0 Done."]);
@@ -4246,7 +4248,7 @@ fn only_work_has_a_sign_at_its_end() {
     assert_eq!(ends(vec![thinks(), words()], Why::Done), (None, None), "to think is no work that one sees");
     assert_eq!(ends(vec![looks(), words()], Why::Done), (Some("Done".into()), None));
     assert_eq!(ends(vec![words()], Why::Stopped), (None, Some((false, "Stopped after 9 s".into()))));
-    assert_eq!(ends(vec![looks(), words()], Why::Stopped), (None, Some((true, "Stopped after 9 s".into()))));
+    assert_eq!(ends(vec![looks(), words()], Why::Stopped), (None, Some((true, "Stopped".into()))));
     // Whoever puts others to work did something, also when they are several and stand there as one block.
     let helper = |n: u128| {
         let said = nova_model::Sending { id: ItemId(uuid::Uuid::from_u128(n)), line: "Do it".into(), waits: true };
@@ -4451,7 +4453,8 @@ fn a_no_is_said_once() {
     let no = || AskState::Answered(Answer::Deny);
     let words = || Body::Words { text: "Then I leave it.".into(), done: true };
     let stopped = || Body::Ended(Ended { why: Why::Stopped, took: 9_000, ..Ended::default() });
-    let (refused, over) = ("1 step not allowed", "Stopped after 9 s");
+    // How long it took is said by the line of its work (#755, number 182).
+    let (refused, over) = ("1 step not allowed", "Stopped");
     for (all, told) in [
         (vec![step(CallState::Refused), asked("rm -r old", no())], vec![refused]),
         (vec![step(CallState::Refused), asked("rm -r old", no()), stopped()], vec![refused]),
@@ -17908,7 +17911,7 @@ fn what_ended_says_only_what_one_does_not_see() {
     assert_eq!(helped(Ends { stopped: 0, ..ends }, 0), "2 helpers done");
     // How it ended stands under its last words with a sign of its own (#730, "The end is beyond doubt").
     assert_eq!(
-        (end(&Why::CutOff, 0, 0).unwrap(), outcome(&Why::CutOff, 9_000, false).unwrap().1),
+        (end(&Why::CutOff, 0, 0).unwrap(), outcome(&Why::CutOff, Some(9_000), false).unwrap().1),
         (String::new(), "Cut off after 9 s".into())
     );
 }

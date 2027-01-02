@@ -1105,6 +1105,12 @@ fn in_a_part_that_one_opens_three_of_a_kind_in_a_row_are_one_line() {
     w.press("Read 3.rs");
     w.press("Read 3.rs");
     assert_eq!(sees(&w), all(", open", &files));
+    // Shut it has none of them, also the one that somebody opened, and that one is shut when they come again.
+    w.press("Read 3.rs");
+    w.press("Read 5 files");
+    assert_eq!(sees(&w), shut);
+    w.press("Read 5 files");
+    assert_eq!(sees(&w), all(", open", &files));
     w.press("Read 5 files");
     assert_eq!(sees(&w), shut);
 }
