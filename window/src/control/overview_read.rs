@@ -200,11 +200,11 @@ fn with_six_that_need_somebody_each_has_its_press_and_none_moves_by_it() {
     let one = |(n, (name, label)): (usize, &(&str, &str))| json!({"name": name, "label": label, "version": "1.0.0", "signed_in": n != 2 && n != 3, "says_who": true, "sign_in": "sleep 20"});
     tells(s.folder(), "agents.json", &json!(AGENTS.iter().enumerate().map(one).collect::<Vec<_>>()));
     super::connected::checks(&mut s.window.nova);
-    s.until("one is in", |s| s.each(".shop-needs .shop-need").iter().any(|it| it.contains("Connected")));
+    // On a slow machine they come in one after the other.
+    let left = |s: &Screen| s.each(".shop-needs .shop-need").iter().filter(|it| !it.contains("Connected")).count();
+    s.until("two are left", |s| left(s) == 2);
     s.run(600.0);
-    assert_eq!(s.rect(act), was);
-    let left = s.each(".shop-needs .shop-need").into_iter().filter(|it| !it.contains("Connected"));
-    assert_eq!(left.count(), 2, "so many as are left");
+    assert_eq!((s.rect(act), left(&s)), (was, 2));
     s.still("first-six-some-in");
 }
 
