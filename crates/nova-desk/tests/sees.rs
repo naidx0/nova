@@ -2165,6 +2165,28 @@ fn a_message_that_got_there_the_second_time_did_not_fail() {
     }
 }
 
+/// An engine from before wrote down whatever a program said. The file stays as it is, and nobody sees that.
+#[test]
+fn what_an_older_engine_wrote_of_a_failed_request_is_drawn_without_addresses_keys_and_accounts() {
+    let mut w = Works::new();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    let raw = "401 for ann@example.com at https://api.example.com/v1, key sk-live-abcdef123456";
+    let is = "401 for *** at ***, key ***";
+    w.add(Body::Ended(Ended { why: Why::Failed(raw.into()), took: 9_000, ..Ended::default() }));
+    let id = DecisionId(w.0.all[0].id());
+    let card = Decision::new(id, "trouble", "The agent could not go on", raw, w.0.app.now);
+    w.0.all[0].write(vec![nova_model::Row::Decision(card)], vec![]);
+    w.0.all[0].change(w.1, |it| (it.mark, it.line) = (Mark::Stopped, raw.into()));
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    w.0.rest();
+    assert_eq!(w.0.app.desk.decision(id).unwrap().why, is);
+    assert_eq!(w.0.app.desk.thing(w.1).unwrap().line, is);
+    let sees = format!("{:?}", w.sees());
+    assert!(sees.contains(is) && !sees.contains("example.com"), "{sees}");
+}
+
 /// A helper failed, and so did the tests: its message stands in its row, and the step that failed has its red line beside it.
 #[test]
 fn what_a_helper_that_failed_says_stands_beside_the_step_that_failed() {
