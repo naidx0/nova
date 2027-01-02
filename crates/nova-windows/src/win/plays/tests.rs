@@ -15,8 +15,8 @@ use windows::core::w;
 use super::*;
 
 /// Where the window stands, and what its ground is.
-const AT: [i32; 2] = [60, 70];
-const SIZE: [i32; 2] = [420, 240];
+const AT: [i32; 2] = [0, 0];
+const SIZE: [i32; 2] = [1000, 700];
 const GROUND: u8 = 38;
 
 struct World {
@@ -540,4 +540,211 @@ fn a_light_goes_over_letters_and_is_cut_out_by_them() {
         w.takes(vec![sign]);
         w.lives(100);
     }
+}
+
+/// What the kit shows in a window: pictures in a tree of the system below that of the signs. Of each Windows hears which parts
+/// are new.
+struct Below {
+    chain: windows::Win32::Graphics::Dxgi::IDXGISwapChain1,
+    _tree: (IDCompositionDevice, IDCompositionTarget, IDCompositionVisual),
+}
+
+impl Below {
+    fn new(w: &World, alpha: windows::Win32::Graphics::Dxgi::Common::DXGI_ALPHA_MODE) -> Self {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+        use windows::Win32::Graphics::Dxgi::*;
+        // SAFETY: fresh objects for the window of this test.
+        unsafe {
+            let card: IDXGIDevice = w.gpu.cast().unwrap();
+            let makes: IDXGIFactory2 = card.GetAdapter().unwrap().GetParent().unwrap();
+            let about = DXGI_SWAP_CHAIN_DESC1 {
+                Width: SIZE[0] as u32,
+                Height: SIZE[1] as u32,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                AlphaMode: alpha,
+                ..Default::default()
+            };
+            let chain = makes.CreateSwapChainForComposition(&w.gpu, &about, None).unwrap();
+            let device: IDCompositionDevice = DCompositionCreateDevice(&card).unwrap();
+            let target = device.CreateTargetForHwnd(w.window, false).unwrap();
+            let visual = device.CreateVisual().unwrap();
+            visual.SetContent(&chain).unwrap();
+            target.SetRoot(&visual).unwrap();
+            device.Commit().unwrap();
+            Self { chain, _tree: (device, target, visual) }
+        }
+    }
+
+    /// One that is nothing but ground, and Windows hears that it is new there. Without any part: everywhere.
+    fn goes_out(&self, w: &World, parts: &[Room]) {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Dxgi::*;
+        let rect = |it: &Room| RECT { left: it.left, top: it.top, right: it.right, bottom: it.bottom };
+        let mut parts: Vec<RECT> = parts.iter().map(rect).collect();
+        let news = DXGI_PRESENT_PARAMETERS {
+            DirtyRectsCount: parts.len() as u32,
+            pDirtyRects: parts.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: a picture as large as the buffer, and parts that outlive the call.
+        unsafe {
+            let to: ID3D11Texture2D = self.chain.GetBuffer(0).unwrap();
+            w.gpu.GetImmediateContext().unwrap().CopyResource(&to, &w.picture(|_, _| [GROUND; 3]));
+            self.chain.Present1(1, DXGI_PRESENT(0), &raw const news).ok().unwrap();
+        }
+    }
+}
+
+/// A title as it stands in the list, 161 wide and 18 high, with a light of 288 that is over it in 2 of 23 seconds.
+fn title(w: &World, at: Room, began: f64) -> (Plays, impl Fn(f64) -> Vec<[f64; 3]>) {
+    let (wide, high) = (at.wide() as usize, at.high() as usize);
+    let covers = move |x: usize, y: usize| {
+        if (x / 5 + y / 4).is_multiple_of(2) { ((x * 37 + y * 11) % 200 + 56) as u8 } else { 0 }
+    };
+    let letters: Vec<_> = (0..high).flat_map(|y| (0..wide).flat_map(move |x| [covers(x, y); 4])).collect();
+    let letters = Still { wide, high, dots: letters };
+    let calm = [0.97, 0.97, 0.97, 1.0];
+    // Darker at both sides, and lighter in its middle.
+    let steps = [(0.0, 247.0), (72.0, 163.0), (116.0, 255.0), (172.0, 255.0), (216.0, 163.0), (288.0, 247.0)];
+    let shade = move |x: f64| {
+        let at = steps.windows(2).find(|it| x <= it[1].0).unwrap_or(&steps[4..6]);
+        at[0].1 + (at[1].1 - at[0].1) * (x - at[0].0) / (at[1].0 - at[0].0)
+    };
+    let row = (0..288).flat_map(|x| {
+        let it = shade(f64::from(x) + 0.5).round() as u8;
+        [it, it, it, 255]
+    });
+    let lights = Still { wide: 288, high: 1, dots: row.collect() };
+    let sign = Plays::new(&w.over).unwrap();
+    assert!(sign.shines(&letters, calm, &lights, at, [-288.0, 6348.0], began, 23.0));
+    let is = move |t: f64| {
+        let far = -288.0 + 276.0 * t.rem_euclid(23.0);
+        let row: Vec<_> = (0..wide)
+            .map(|x| {
+                let x = x as f64 - far;
+                if (0.0..288.0).contains(&x) { shade(x + 0.5) / 255.0 } else { 0.97 }
+            })
+            .collect();
+        let dots = (0..high).flat_map(|y| (0..wide).map(move |x| (x, y)));
+        dots.map(|(x, y)| {
+            let cover = f64::from(covers(x, y)) / 255.0;
+            over([row[x] * cover, row[x] * cover, row[x] * cover, cover])
+        })
+        .collect::<Vec<_>>()
+    };
+    (sign, is)
+}
+
+/// Words in which a light goes round and round, as over the box.
+fn words(w: &World, at: Room, began: f64) -> (Plays, impl Fn(f64) -> Vec<[f64; 3]>) {
+    let (wide, high) = (at.wide() as usize, at.high() as usize);
+    let covers = |x: usize, y: usize| if (x / 4 + y / 4).is_multiple_of(2) { 230_u8 } else { 0 };
+    let letters = (0..high).flat_map(|y| (0..wide).flat_map(move |x| [covers(x, y); 4]));
+    let letters = Still { wide, high, dots: letters.collect() };
+    let band = |x: usize| if x < 96 || x >= 720 { 200 - ((x % 96) as i32 - 48).unsigned_abs() as u8 * 4 } else { 0 };
+    let lights = Still { wide: 816, high: 1, dots: (0..816).flat_map(|x| [band(x); 4]).collect() };
+    let it = Plays::new(&w.over).unwrap();
+    assert!(it.shines(&letters, [0.6, 0.6, 0.6, 1.0], &lights, at, [-96.0, 720.0], began, 2.4));
+    let is = move |t: f64| {
+        let far = -96.0 + 300.0 * t.rem_euclid(2.4);
+        let of = |x: f64| if (0.0..816.0).contains(&x) { f64::from(band(x as usize)) / 255.0 } else { 0.0 };
+        let row: Vec<_> = (0..wide)
+            .map(|x| {
+                let x = x as f64 - far;
+                let (low, near) = (x.floor(), x.rem_euclid(1.0));
+                let light = of(low) * (1.0 - near) + of(low + 1.0) * near;
+                light + 0.6 * (1.0 - light)
+            })
+            .collect();
+        let dots = (0..high).flat_map(|y| (0..wide).map(move |x| (x, y)));
+        dots.map(|(x, y)| {
+            let cover = f64::from(covers(x, y)) / 255.0;
+            over([row[x] * cover, row[x] * cover, row[x] * cover, cover])
+        })
+        .collect::<Vec<_>>()
+    };
+    (it, is)
+}
+
+fn film(w: &World, at: Room, pictures: usize, long: f64) -> Plays {
+    let all: Vec<_> = (0..pictures).map(|n| some(at.wide() as usize, at.high() as usize, n)).collect();
+    let times: Vec<_> = (0..=pictures).map(|n| n as f64 * long / pictures as f64).collect();
+    let it = Plays::new(&w.over).unwrap();
+    assert!(it.turns(&all, &times, at, 0.0, 1.0));
+    it
+}
+
+/// All signs of a window in which agents work, where they stand there, and a picture goes out each second in which the time beside
+/// the titles is new. Whoever looks sees each title, and the light goes on over it, whichever came first.
+#[test]
+fn a_title_stays_whatever_is_new_in_the_picture_under_it() {
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_ALPHA_MODE_IGNORE;
+    let Some(w) = world() else { return };
+    let times = [room(230, 163, 24, 18), room(326, 508, 20, 18)];
+    let below = Below::new(&w, DXGI_ALPHA_MODE_IGNORE);
+    below.goes_out(&w, &[]);
+    let mut wrong = vec![];
+    // T: a title, each in the next row. W: the words over the box. The first one comes first.
+    for (how, order) in (0..5).flat_map(|how| ["TW", "WT", "TTW", "TWT", "WTT", "TTT"].map(|order| (how, order))) {
+        HOW.store(how, Relaxed);
+        let clock = now(w.beats);
+        let still = Still { wide: 120, high: 2, dots: [90; 120 * 2 * 4].to_vec() };
+        let line = Plays::new(&w.over).unwrap();
+        assert!(line.passes(&still, room(310, 537, 644, 2), clock, 1.0, 4.8, 1.0));
+        let others = vec![
+            line,
+            film(&w, room(299, 508, 18, 18), 7, 1.25),
+            film(&w, room(284, 17, 16, 16), 75, 2.5),
+            film(&w, room(14, 164, 16, 16), 75, 2.5),
+        ];
+        w.shows(&others.iter().collect::<Vec<_>>());
+        // The light over the titles begins in 1.3 seconds.
+        let began = now(w.beats) + 1.3;
+        let (mut signs, mut looks): (Vec<Plays>, Vec<(String, Room, f64, Box<dyn Fn(f64) -> Vec<[f64; 3]>>)>) =
+            (vec![], vec![]);
+        for (n, what) in order.chars().enumerate() {
+            if what == 'T' {
+                let at = room(36, 163 + 56 * looks.len() as i32, 161, 18);
+                let (sign, is) = title(&w, at, began - 23.0);
+                signs.push(sign);
+                looks.push((format!("title {n}"), at, began - 23.0, Box::new(is)));
+            } else {
+                let at = room(368, 508, 58, 18);
+                let (sign, is) = words(&w, at, clock);
+                signs.push(sign);
+                looks.push(("words".into(), at, clock, Box::new(is)));
+            }
+        }
+        // All of them with one picture, as where a window hands them over.
+        w.shows(&signs.iter().collect::<Vec<_>>());
+        let mut lines = vec![String::new(); looks.len()];
+        let (from, mut second) = (now(w.beats), 0);
+        while now(w.beats) - from < 4.4 {
+            for ((what, at, began, is), line) in looks.iter().zip(&mut lines) {
+                let gone = now(w.beats) - from;
+                if gone as u32 >= second {
+                    second += 1;
+                    below.goes_out(&w, &times);
+                }
+                let (worst, late) = fits(&w, *at, *began, 1, is);
+                *line += &format!(" {:.1}:{worst:.0}/{:.0}", gone - 1.3, late[0]);
+                if worst > 12.0 {
+                    wrong.push(format!("way {how}, {order}, {what}, {:.1} s: {worst:.0} off", gone - 1.3));
+                }
+            }
+        }
+        for ((what, ..), line) in looks.iter().zip(lines) {
+            println!("TITLE way {how}, {order}, {what}:{line}");
+        }
+        w.takes(signs);
+        w.takes(others);
+        w.lives(60);
+    }
+    // Red in any case, for only then one sees the lines above.
+    panic!("{} wrong: {wrong:#?}", wrong.len());
 }
