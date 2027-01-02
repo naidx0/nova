@@ -2697,7 +2697,12 @@ impl Worker {
         };
         let gate = host.gate(agent.name());
         let (mut until, mut told_anew) = (None, false);
+        // Its words are here too, so nobody waits as long for a copy of all that its program kept of a talk.
+        let (most, mut slow) = (fork::waits(&host, self.thing, original.is_some()), false);
         loop {
+            if std::mem::take(&mut slow) {
+                until = None;
+            }
             // Without its own memory of the talk the agent gets all of it. Else it hears with its next message what it missed:
             // Claude Code keeps to what it was told at the beginning of the talk, the protocol of others has no place for
             // more, and for the rest one other letter there makes their provider read all of the talk anew.
@@ -2732,7 +2737,7 @@ impl Worker {
                 // After a restart many may wait. All at once they would hold up the whole computer.
                 let _turn = host.starts.acquire().await;
                 // Neither is the fault of this one, so its time begins here.
-                let until = *until.get_or_insert_with(|| Instant::now() + host.limits.start);
+                let until = *until.get_or_insert_with(|| Instant::now() + if anew { host.limits.start } else { most });
                 host.look_ahead(start.folder.clone());
                 let begins = async {
                     // It may have waited for long, and what it is told goes to whoever is signed in now.
@@ -2815,7 +2820,13 @@ impl Worker {
                     },
                 }
             };
-            let Some(came) = came else { return no(format!("{name} did not start in time.")) };
+            let Some(came) = came else {
+                if original.is_some() && fork::is_told(&host, self.thing, &pick.agent) {
+                    (resume, original, slow) = (None, None, true);
+                    continue;
+                }
+                return no(format!("{name} did not start in time."));
+            };
             match came {
                 Ok((session, found, model, opened)) => {
                     if agent.opens_without_sign_in() {

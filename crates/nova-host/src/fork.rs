@@ -11,8 +11,10 @@ use nova_model::{
 };
 use nova_store::{Coming, Keep, Result, Write};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
+/// What a program kept of a long session can be hundreds of megabytes. Whoever waits longer than this gets what was said instead.
+const COPIES: Duration = Duration::from_secs(30);
 /// So many items are read or written before others have their turn.
 const PART: u64 = 200;
 /// So many letters of them are written at once.
@@ -422,6 +424,13 @@ pub fn looks(w: &mut Write, host: &Host, thing: ThingId, agent: &str) -> Result<
 fn tells(w: &mut Write, host: &Host, thing: ThingId, agent: &str) -> Result<()> {
     w.set_talk(thing, agent, None, 0)?;
     says(w, host, thing)
+}
+
+/// So long its program may take to begin in the copy.
+pub fn waits(host: &Arc<Host>, thing: ThingId, copies: bool) -> Duration {
+    let is = |w: &mut Write| Ok(w.kept::<Began>(BEGAN, thing.0)?.is_some());
+    let is = copies && host.write(Keep::Soon, is).unwrap_or(false);
+    if is { host.limits.start.min(COPIES) } else { host.limits.start }
 }
 
 /// Its program could not open the copy. True: then it is told what was said instead.
