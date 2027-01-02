@@ -52,17 +52,30 @@ async fn slower(address: std::net::SocketAddr) -> (std::net::SocketAddr, tokio::
     (edge, job)
 }
 
-async fn bridge(blocked: u8) {
+/// Two computers that know each other, on the direct way, and a relay that reaches both.
+struct Two {
+    net: Net,
+    relay: Server,
+    host: Host,
+    client: Device,
+    _leg: tokio::task::JoinSet<()>,
+}
+
+async fn two() -> Two {
     let mut config = ServerConfig::default();
     config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
     let relay = Server::spawn(config).await.expect("private relay");
     let address = relay.http_addr().expect("listener");
-    let (address, _leg) = slower(address).await;
+    let (address, leg) = slower(address).await;
     let url: iroh::RelayUrl = format!("http://{address}").parse().expect("local URL");
     let mode = RelayMode::Custom(url.into());
     let net = Net::new(55, Day { router: [Router::Open; 2], delay: 1, ..clear() });
     let (server, client) = tokio::join!(at(&net, 0, mode.clone()), at(&net, 1, mode));
-    let host = Host::serve(server, "shared");
+    Two { net, relay, host: Host::serve(server, "shared"), client, _leg: leg }
+}
+
+async fn bridge(blocked: &[u8]) {
+    let Two { net, relay, host, client, _leg } = two().await;
     let mut reader = Window::new(host.pair(&client).await, Saved::new(), 73);
     reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
     let thread = reader.desk.new_tab(Strip::Agent);
@@ -120,7 +133,7 @@ async fn bridge(blocked: u8) {
     resume();
     let count = net.count();
     eprintln!(
-        "direction {blocked}, direct large lost {}, small passed {}, relay {moved:?}, first reply {first:?}, away {absent:?}, disconnects {}, updates {seen}, really {:?}",
+        "from {blocked:?}, direct large lost {}, small passed {}, relay {moved:?}, first reply {first:?}, away {absent:?}, disconnects {}, updates {seen}, really {:?}",
         count.large,
         count.small,
         reader.byes,
@@ -145,10 +158,57 @@ async fn bridge(blocked: u8) {
 
 #[tokio::test]
 async fn a_ten_minute_gap_only_toward_the_host() {
-    bridge(1).await;
+    bridge(&[1]).await;
 }
 
 #[tokio::test]
 async fn a_ten_minute_gap_only_toward_the_window() {
-    bridge(0).await;
+    bridge(&[0]).await;
+}
+
+#[tokio::test]
+async fn a_ten_minute_gap_toward_both() {
+    bridge(&[0, 1]).await;
+}
+
+/// The other computer slept, and when it wakes the direct way lets only small packets through: it is in another network, or a
+/// VPN came up. Nobody noticed that before. The relay is there, so it is found over that.
+async fn wakes(blocked: &[u8]) {
+    let Two { net, relay, host, client, _leg } = two().await;
+    let mut reader = Window::new(host.pair(&client).await, Saved::new(), 74);
+    reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    let thread = reader.desk.new_tab(Strip::Agent);
+    reader.say(thread, "say ready").expect("ask");
+    reader.until(|w| w.has(thread, "ready")).await.expect("first reply");
+    host.device.leaves();
+    reader.until(|w| !w.here()).await.expect("it says goodbye");
+    net.stop_large(blocked);
+    let at = Instant::now();
+    let awake = host.device.clone();
+    let _tells = tokio::spawn(async move { awake.back().await });
+    let back = timeout(Duration::from_secs(20), reader.until(|w| w.here())).await;
+    eprintln!("from {blocked:?}, there again after {:?}: {back:?}", at.elapsed());
+    back.expect("it is awake, and the relay reaches it").expect("updates");
+    assert_eq!(client.path(host.device.id()).expect("path").map(|p| p.relay), Some(true));
+    reader.say(thread, "say still here").expect("ask");
+    reader.until(|w| w.has(thread, "still here")).await.expect("reply");
+    drop(reader);
+    client.close().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
+}
+
+#[tokio::test]
+async fn a_computer_that_wakes_is_found_when_nothing_large_gets_from_it_to_the_window() {
+    wakes(&[0]).await;
+}
+
+#[tokio::test]
+async fn a_computer_that_wakes_is_found_when_nothing_large_gets_to_it() {
+    wakes(&[1]).await;
+}
+
+#[tokio::test]
+async fn a_computer_that_wakes_is_found_when_nothing_large_gets_through_at_all() {
+    wakes(&[0, 1]).await;
 }
