@@ -119,6 +119,6 @@ pub fn copies(nova: &mut Nova, open: ThingId) {
         ClipboardData { image, ..ClipboardData::default() }
     };
     nova.copy_data(data);
-    nova.tell("Picture copied");
+    nova.tell("Image copied");
     keys_back(nova, open);
 }

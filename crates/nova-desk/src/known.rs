@@ -242,7 +242,7 @@ pub fn says_nobody(agent: &str) -> bool {
 
 /// Where else its one sign-in counts, by what its maker says: who changes it here changes it there.
 pub fn reaches(agent: &str) -> Option<&'static str> {
-    (agent == "antigravity").then_some("in the Antigravity app")
+    (agent == "antigravity").then_some("the Antigravity app")
 }
 
 /// Neither has a way to say how much of its plan is used.

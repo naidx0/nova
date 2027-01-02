@@ -1515,15 +1515,17 @@ impl Area for Talk {
     /// counts it once more, and has the last word.
     fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
         self.ahead = None;
+        let near = crate::plans::near::beat(doc, nova, self.thing);
         let (y, since) = (doc.node(self.scroll).scroll.y, (nova.clock - self.clock).min(0.1));
-        let [end, high] = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova))?;
+        let goes = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova));
+        let Some([end, high]) = goes else { return near };
         let mut speed = self.speed;
         let left = glide((end - y).min(high), &mut speed, since);
         let to = if left > 0.5 { end - left } else { end };
         self.ahead = Some([y, to]);
         self.eye.y.set(to);
         doc.set_scroll(self.scroll, 0.0, to);
-        None
+        near
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
@@ -2000,7 +2002,9 @@ impl Area for Talk {
         }
     }
 
-    fn leaves(&mut self, _: &mut Document, nova: &Nova) {
+    fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        let thing = self.thing;
+        soon(doc, move |n| crate::plans::near::gone(n, thing));
         let mut all = nova.see::<Places>().0.borrow_mut();
         match self.back_to.or(self.stands) {
             Some(it) => _ = all.insert(self.thing, it),

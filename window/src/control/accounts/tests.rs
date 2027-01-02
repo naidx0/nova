@@ -199,7 +199,7 @@ fn log(s: &Screen) -> String {
 /// A message that waits at the limit has no card, and beside it stands until when, and the way to another account.
 fn waits_with_a_way_on(s: &mut Screen, says: &str) {
     s.until("it waits", |s| s.says(".pane.on").contains(says));
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Limit resets"));
     assert_eq!(s.each(".pane.on .talk-does [id^=\"other-account-\"]"), ["Switch account"]);
     assert!(s.all(".pane.on .goes-on").is_empty(), "it goes by itself");
 }
@@ -257,7 +257,7 @@ fn what_waits_at_a_limit_goes_at_once_with_the_account_that_is_chosen_there() {
                 let all = s.each(".pane.on .answer");
                 all.len() == said.len() && all.iter().zip(said).all(|(is, it)| is.contains(it))
             });
-            assert!(!s.says(".pane.on").contains("Plan resets"));
+            assert!(!s.says(".pane.on").contains("Limit resets"));
         }
         assert!(log(&s).contains("home pretend-2"));
     }
@@ -273,7 +273,7 @@ fn at_its_limit_nothing_moves() {
     // The second one is the last thing said there, and nothing answers it before the plan opens.
     for says in ["First", "And a photo of it"] {
         s.say(says);
-        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
+        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Limit resets"));
         s.run(1_000.0);
         s.still("at-its-limit");
         assert!(!crate::signs::at_work(&s.window.ui), "{says}: a sign says that somebody works");
@@ -310,7 +310,7 @@ fn two_sessions_whose_messages_wait_both_say_until_when() {
             s.press("#new-tab");
             s.run(100.0);
             s.say(says);
-            s.until("it waits", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
+            s.until("it waits", |s| s.says(".pane.on .talk-does").contains("Limit resets"));
             (s.window.nova.here().unwrap(), says)
         });
         for (it, says) in all {
@@ -319,7 +319,7 @@ fn two_sessions_whose_messages_wait_both_say_until_when() {
             if both {
                 waits_with_a_way_on(&mut s, says);
             }
-            s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
+            s.until("until when", |s| s.says(".pane.on .talk-does").contains("Limit resets"));
             assert_eq!(s.text().contains("ccount"), both);
         }
     }

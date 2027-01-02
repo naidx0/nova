@@ -352,9 +352,11 @@ fn its_row_in_the_talk_opens_the_same_card() {
     s.say("And the prices?");
     s.goes_on("go");
     s.until("its answer", |s| s.window.nova.desk.running().is_empty());
+    // A card that is not the last word of its turn folds with the steps of that, and then the line alone leads to it.
+    s.until("its turn folded", |s| s.all(ROW).is_empty());
     s.run(600.0);
     is_line(&s);
-    s.press(ROW);
+    s.press(LINE);
     s.run(600.0);
     is_whole(&s);
     s.press(SEND);
@@ -409,26 +411,33 @@ fn when_its_question_is_over_the_line_goes() {
 fn nobody_who_reads_is_moved_by_it() {
     let before =
         format!("say {}\n", (0..60).map(|n| format!("Line {n} of what it found.")).collect::<Vec<_>>().join("\\n\\n"));
-    for steps in [ONE.to_owned(), FOUR.to_owned(), LEAVE.to_owned(), plan()] {
+    // Where one sees it, with all that it was scrolled.
+    let stands = |s: &Screen, it| s.window.ui.rect_now(it).raw().y;
+    // What its agent says on the way to a plan folds when it is done, and a talk that fits on its page has nothing further up.
+    let all = [ONE, FOUR, LEAVE].map(|it| format!("{before}{it}"));
+    for steps in all.into_iter().chain([format!("{}\n{before}", plan())]) {
         for up in [true, false] {
-            let mut s = waits(&format!("{before}{steps}"));
+            let mut s = waits(&steps);
             // Whoever is done folds what they said on the way, and that is nothing of this.
             s.run(3000.0);
-            if up {
-                // What waits is high and lies over the middle of it.
-                let [x, y, wide, _] = s.rect(s.one(".talk-scroll"));
+            // What waits is high and lies over the middle of it. A message of one's own stands at the top, so the end is not there yet.
+            let [x, y, wide, _] = s.rect(s.one(".talk-scroll"));
+            for dy in if up { vec![9000.0, -900.0] } else { vec![9000.0] } {
                 let (x, y, mods) = (x + wide / 2.0, y + 60.0, NO);
                 let (phase, momentum) = Default::default();
-                s.does(InputEvent::Wheel { x, y, dx: 0.0, dy: -900.0, precise: true, phase, momentum, mods });
+                s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum, mods });
                 s.run(900.0);
             }
             let [_, top, _, high] = s.rect(s.one(".talk-scroll"));
-            let rows = s.all(".answer p").into_iter().map(|it| (s.window.ui.text_content(it), s.seen(it)[1]));
-            let (row, was) = rows.filter(|it| (top + 40.0..top + high / 3.0).contains(&it.1)).last().unwrap();
+            let rows = s.all(".answer p").into_iter().map(|it| (s.window.ui.text_content(it), stands(&s, it)));
+            let rows: Vec<_> = rows.filter(|it| (top + 40.0..top + high / 2.0).contains(&it.1)).collect();
+            let in_sight = |what: &str| rows.iter().any(|it| it.0.starts_with(what));
+            assert!(!rows.is_empty() && !in_sight("Line 1 "), "{steps} {up}: one is in the middle of it or at its end");
+            let (row, was) = rows.last().cloned().unwrap();
             // Its row can be drawn anew, so it is found by its words.
             let at = |s: &Screen| {
                 let it = s.all(".answer p").into_iter().find(|it| s.window.ui.text_content(*it) == row);
-                s.seen(it.expect("its row"))[1]
+                stands(s, it.expect("its row"))
             };
             for (press, most) in [(MINIMIZE, if up { 0.5 } else { 44.0 }), (LINE, 0.5)] {
                 let was = if press == LINE { at(&s) } else { was };

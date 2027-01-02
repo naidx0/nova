@@ -641,6 +641,7 @@ impl Desk {
             Some(_) => self.limit(&Span { minutes: it.minutes, model: String::new(), percent: 0, until: None }).name,
             None if it.unit.is_empty() => "Plan".into(),
             None if counted => words::capital(&it.unit),
+            None if used.is_some() => "Spending".into(),
             None => "Balance".into(),
         };
         let bare = |n: u64| if counted { words::thousandths(n) } else { words::money(n, &it.unit) };

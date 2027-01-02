@@ -250,7 +250,7 @@ async fn without_a_window_the_person_says_yes_in_a_terminal() {
     };
     let (mut it, _out, code) = asks().await;
     let (_, out, _) = door(&[]).await;
-    assert!(out.contains(&format!("My script asks and shows {code}")), "{out}");
+    assert!(out.contains(&format!("My script wants to connect and shows {code}")), "{out}");
     let code: &'static str = code.leak();
     assert_eq!(door(&["yes", "wrong"]).await.0, 2);
     let (done, out, _) = door(&["yes", code]).await;

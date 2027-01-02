@@ -748,6 +748,22 @@ impl Nova {
         }
     }
 
+    /// The same at once, and `then` hears whether the disk took it.
+    pub fn keep_now(&self, name: &str, bytes: Vec<u8>, then: impl FnOnce(&mut Self, bool) + Send + 'static) {
+        let (post, then) = (self.post(), std::sync::Mutex::new(Some(then)));
+        let told = move |done| {
+            // The disk goes on trying, and says so each time.
+            let then = then.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+            if let Some(then) = then {
+                post.send(move |n: &mut Self| then(n, done));
+            }
+        };
+        match &self.disk {
+            Some(disk) => disk.now(name.into(), Some(bytes), told),
+            None => told(false),
+        }
+    }
+
     /// To the shell of this one. When the engine has it already, that need not wait for the disk.
     pub fn tell_terminal(&mut self, thing: ThingId, up: TerminalUp, known: bool) {
         let Some(road) = self.road_for(thing).map(String::from) else { return };
@@ -799,7 +815,7 @@ impl Nova {
                 View::Inbox(_) if control::beside::has_keys(doc) => return,
                 View::Inbox(_) => return control::inbox(doc),
                 View::Trace(thing) => crate::talk::trace::page_id(thing),
-                View::Plan(thing) => nova.see::<plans::Plans>().rests(thing),
+                View::Plan(thing) => nova.see::<plans::Plans>().rests(doc, thing),
                 view if files::of(nova, view).is_some_and(|it| files::draws(nova, it)) => {
                     view.thing().map(files::body_id).unwrap_or_default()
                 }

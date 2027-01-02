@@ -16,7 +16,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// The local notice when there is no reply. The host can send its own reason for closing instead.
-pub const AWAY: &str = "Nova isn't responding. Your messages send when it's back.";
+pub const AWAY: &str = "Nova isn't responding. Your messages will be sent when it's back.";
 /// Said only by the link in this program: the line broke, and nobody knows yet whether the computer there is away.
 pub const COMING: &str = "Connecting";
 /// The line broke after something that is said only once. See `Get::is_once`.

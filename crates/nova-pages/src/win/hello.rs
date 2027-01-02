@@ -1,6 +1,7 @@
 //! Windows Hello: a key in this computer that signs only after its person showed a face, a finger or the PIN. The
 //! questions stand in a window of the system. Nothing here is called by a test: it would come up in front of somebody.
 
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use windows::Security::Credentials::{
@@ -21,14 +22,45 @@ const NAME: &HSTRING = h!("Nova: kept passwords");
 /// Always the same, for what it signs is the key.
 const WORDS: &[u8] = b"nova.sites.v1: what is kept of this person";
 
+/// So long it has to say something that it knows without its person. After that nobody waits for it any more.
+const SAYS: Duration = Duration::from_secs(5);
+
 /// None: it did not say.
 fn there() -> Option<bool> {
-    KeyCredentialManager::IsSupportedAsync().and_then(|it| it.join()).ok()
+    within(SAYS, || KeyCredentialManager::IsSupportedAsync().and_then(|it| it.join()).ok())
+}
+
+fn within<T: Send + 'static>(long: Duration, does: impl FnOnce() -> Option<T> + Send + 'static) -> Option<T> {
+    let (says, hears) = channel();
+    std::thread::spawn(move || _ = says.send(does()));
+    hears.recv_timeout(long).ok().flatten()
 }
 
 /// Whether this computer has one that the person set up. None: it did not say. Asks nobody. `then` is called on another thread.
 pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
     std::thread::spawn(move || then(there()));
+}
+
+/// Whether the key that signs is still there: it goes when Hello is set up anew. Asks nobody. None: it did not say, also because
+/// there is no Hello now, which says nothing of what comes back with it. `then` is called on another thread.
+pub fn hello_holds(then: impl FnOnce(Option<bool>) + Send + 'static) {
+    std::thread::spawn(move || {
+        then(has_key(there(), || {
+            within(SAYS, || holds(KeyCredentialManager::OpenAsync(NAME).and_then(|it| it.join()?.Status())))
+        }));
+    });
+}
+
+fn has_key(there: Option<bool>, holds: impl FnOnce() -> Option<bool>) -> Option<bool> {
+    there.filter(|it| *it).and_then(|_| holds())
+}
+
+fn holds(key: Result<KeyCredentialStatus>) -> Option<bool> {
+    match key {
+        Ok(KeyCredentialStatus::Success) => Some(true),
+        Ok(KeyCredentialStatus::NotFound) => Some(false),
+        _ => None,
+    }
 }
 
 /// Asks the person. The first time it makes the key as well, and Windows asks twice. `then` is called on another thread.
@@ -98,6 +130,36 @@ fn comes_in_front() {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn only_a_key_that_windows_says_is_gone_is_gone() {
+        assert_eq!(holds(Ok(KeyCredentialStatus::Success)), Some(true));
+        assert_eq!(holds(Ok(KeyCredentialStatus::NotFound)), Some(false));
+        for it in [KeyCredentialStatus::UnknownError, KeyCredentialStatus::SecurityDeviceLocked] {
+            assert_eq!(holds(Ok(it)), None);
+        }
+        assert_eq!(holds(Err(windows::core::Error::from_hresult(windows::core::HRESULT(-1)))), None);
+    }
+
+    #[test]
+    fn without_a_hello_nobody_says_that_the_key_is_gone() {
+        for there in [None, Some(false)] {
+            assert_eq!(has_key(there, || panic!("nobody can say it")), None);
+        }
+        assert_eq!([true, false].map(|it| has_key(Some(true), || Some(it))), [Some(true), Some(false)]);
+    }
+
+    #[test]
+    fn nobody_waits_for_a_system_that_says_nothing() {
+        let began = std::time::Instant::now();
+        let never = || {
+            std::thread::sleep(Duration::from_secs(60));
+            Some(true)
+        };
+        assert_eq!(within(Duration::from_millis(100), never), None);
+        assert!(began.elapsed() < Duration::from_secs(30));
+        assert_eq!(within(SAYS, || Some(7)), Some(7));
+    }
 
     /// With keys that Windows makes for this test alone. Nobody is asked anything. With the other padding Windows signs
     /// alike twice too when it is asked this way, but nothing in the signature says that it always will.

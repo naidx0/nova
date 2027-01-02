@@ -2,6 +2,7 @@
 //! system and Nova's own engine say is said here: no test reaches the keychain or the store of a browser.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::mpsc::{Sender, channel};
 
 use nova_pages::Secret;
@@ -175,7 +176,7 @@ fn what_i_kept_or_signed_in_to_since_then_is_mine_and_stays() {
 fn what_i_do_in_another_window_counts_too() {
     let (mut s, _) = begins_with(&["Ada"]);
     has(&mut s, &["bread.example", "shop.example"], &[(DOOR, "ada"), (DOOR, "bob")]);
-    let keys = std::rc::Rc::new(signed::Memory::default());
+    let keys = std::sync::Arc::new(signed::Memory::default());
     web(&mut s.window.nova).signed.logins = Some(nova_pages::Logins::new(keys.clone()));
     opened(&mut s);
     asked(&mut s);
@@ -221,16 +222,16 @@ fn what_the_engine_did_not_let_go_can_be_undone_once_more() {
 
 /// A key store that says no for a while.
 #[derive(Default)]
-struct Shut(signed::Memory, std::cell::Cell<bool>);
+struct Shut(signed::Memory, std::sync::atomic::AtomicBool);
 impl nova_pages::Keys for Shut {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
         self.0.read(of)
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        if self.1.get() { Err("The keychain is locked.".into()) } else { self.0.write(of, bytes) }
+        if self.1.load(SeqCst) { Err("The keychain is locked.".into()) } else { self.0.write(of, bytes) }
     }
     fn remove(&self, of: &str) -> Result<(), String> {
-        if self.1.get() { Err("The keychain is locked.".into()) } else { self.0.remove(of) }
+        if self.1.load(SeqCst) { Err("The keychain is locked.".into()) } else { self.0.remove(of) }
     }
 }
 
@@ -238,7 +239,7 @@ impl nova_pages::Keys for Shut {
 #[test]
 fn an_undo_that_did_not_work_can_be_pressed_again() {
     let (mut s, _) = begins_with(&["Ada"]);
-    let keys = std::rc::Rc::new(Shut::default());
+    let keys = std::sync::Arc::new(Shut::default());
     web(&mut s.window.nova).signed.logins = Some(nova_pages::Logins::new(keys.clone()));
     has(&mut s, &["shop.example"], &[(DOOR, "ada"), ("https://news.example", "ada")]);
     opened(&mut s);
@@ -248,13 +249,13 @@ fn an_undo_that_did_not_work_can_be_pressed_again() {
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
     general(&mut s);
-    keys.1.set(true);
+    keys.1.store(true, SeqCst);
     undone(&mut s);
     let logins = signed::logins(&mut s.window.nova);
     let there = |of: &str| logins.names(of).unwrap().len();
     assert_eq!((there(DOOR), there("https://news.example")), (1, 1));
     assert!(s.text().contains("The keychain is locked."), "{}", s.text());
-    keys.1.set(false);
+    keys.1.store(false, SeqCst);
     undone(&mut s);
     assert_eq!((there(DOOR), there("https://news.example")), (0, 0));
     assert!(s.all("#undo-sign-ins").is_empty(), "nothing is left to undo");
@@ -314,7 +315,7 @@ fn the_question_says_what_my_agents_may_do_with_it() {
 }
 
 /// Touch ID asks when the first password is to be sealed. My no there came after the sign-ins were in, and the line said that
-/// nothing was kept.
+/// nothing was saved.
 #[test]
 fn a_no_to_the_last_question_brings_nothing_either() {
     let (mut s, _) = begins_with(&["Ada"]);
@@ -323,9 +324,7 @@ fn a_no_to_the_last_question_brings_nothing_either() {
     opened(&mut s);
     asked(&mut s);
     s.press("#set-signs");
-    s.until("it says why", |s| {
-        s.says("#set-passwords").contains("This response wasn't for this window, so nothing was saved. Try again.")
-    });
+    s.until("it says why", |s| s.says("#set-passwords").contains("didn't confirm, so nothing was saved."));
     assert!(web(&mut s.window.nova).brings.signs.took.is_some(), "the engine was not even asked");
     assert!(signed_at(&s).is_empty() && s.window.nova.note().is_none());
     assert!(signed::logins(&mut s.window.nova).names(DOOR).unwrap().is_empty());
@@ -436,6 +435,27 @@ fn the_line_says_what_came_and_what_did_not() {
     assert!(some.contains("1 site. Some sites may ask you to sign in again"), "{some}");
 }
 
+/// Hello was reset, and the recovery code was not entered yet. What it opens stays, and the line says why it did not come.
+#[test]
+fn a_password_that_my_recovery_code_opens_does_not_come_from_a_browser() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    let all = signed::logins(&mut s.window.nova);
+    all.keep(DOOR, "ada", Secret::new("newer-word".into())).unwrap();
+    all.opens(b"signed by one", &[DOOR.into()]).unwrap();
+    all.code_is_saved(&all.new_code().unwrap().into_words()).unwrap();
+    nova_pages::closes();
+    has(&mut s, &["c.example"], &[(DOOR, "ada"), (DOOR, "bob")]);
+    opened(&mut s);
+    asked(&mut s);
+    let another = Hello::Signed(zeroize::Zeroizing::new(b"signed by two".to_vec()));
+    super::tests::hello(&mut s, [another]);
+    web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
+    s.press("#set-signs");
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    let says = s.says("#set-passwords");
+    assert!(says.contains("1 site, 1 password. 1 password you saved before needs your recovery code"), "{says}");
+}
+
 /// The question of the system still stands there, and the answer to it comes when nobody wants it any more.
 #[test]
 fn what_i_close_while_the_system_asks_brings_nothing() {
@@ -473,7 +493,7 @@ fn without_the_switch_passwords_come_over_a_file_and_sites_ask_again() {
         let says = s.says("#set-chrome");
         s.key(Key::Escape, PLAIN);
         s.run(600.0);
-        says.contains("sign in again")
+        says.contains("sign in to sites again")
     };
     assert!(!said(&mut s), "they come along, so no site has to ask");
     s.window.nova.act(|d| _ = d.set("brings", "off"));

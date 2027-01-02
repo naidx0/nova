@@ -209,7 +209,7 @@ impl Seen {
 
     /// `end`: of its name, for what does not say in its first bytes what it is.
     pub fn of(bytes: &[u8], end: &str, large: u32) -> Result<Self, String> {
-        let no = "Can't read this picture.";
+        let no = "Can't read this image.";
         if end == "svg" {
             let svg = Svg::parse(bytes, None).map_err(|_| no)?;
             let on_light = Backdrop::measured(&svg) == Some(Backdrop::Light);

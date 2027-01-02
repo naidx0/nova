@@ -105,7 +105,7 @@ impl Desk {
             }
             let info = agents.iter().find(|a| a.name == id);
             let why = match info {
-                _ if room.may() < May::Ask => "Can only comment",
+                _ if room.may() < May::Ask => "You can't use the agent",
                 Some(a) if a.version.is_none() => "Not installed",
                 Some(a) if a.signed_in == Some(false) => "Signed out",
                 Some(a) if !a.can.alone && !a.can.rooms => "Can access files outside the folder",

@@ -303,7 +303,7 @@ async fn what_i_pressed_waits_for_the_allow_and_goes_only_if_it_is_still_the_sam
         assert!(w.servers[&id].asks());
         w.ok(says(card, "Yes [today]")).await;
         let it = w.decisions.iter().find(|it| it.id == card).unwrap();
-        assert_eq!((it.busy, &*it.came), (false, "Click Allow to continue."));
+        assert_eq!((it.busy, &*it.came), (false, "Click Allow in your browser, and it's sent."));
         let back = site.visit_for(at, id, "fruit.read fruit.write").await;
         let said = |n: usize| site.said.as_ref().unwrap().lock().unwrap()[n..].to_vec();
         assert_eq!(said(1), Vec::<Value>::new(), "nothing goes before the Allow");

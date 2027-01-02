@@ -197,11 +197,8 @@ fn manual(w: &mut Write, thing: ThingId) -> Result<()> {
     let mut card = Decision::new(
         of_thread(thing),
         SOURCE,
-        "Choose who should reply",
-        format!(
-            "Nothing was sent again. Choose the agent and model, then use “{}” on the message or write a new one.",
-            nova_model::SEND_IT_AGAIN
-        ),
+        "Choose an agent and model",
+        "Nothing was sent again. Choose them, then click “Send again” on the message or write a new one.",
         w.now,
     );
     card.from = thread.name;
@@ -443,8 +440,10 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
                 None => again,
             };
             let then = if first.0.label == GO_ON_THEN { ONCE_PRESSED } else { "when you try again" };
-            let whose = plan.as_deref().map_or_else(|| "Your".into(), nova_model::service);
-            let title = format!("{whose} plan limit reached");
+            let title = plan.as_deref().map_or_else(
+                || "Plan limit reached".into(),
+                |plan| format!("{} plan limit reached", nova_model::service(plan)),
+            );
             // That it was to be open by now helps nobody: it was refused all the same.
             let until = until.filter(|until| *until > w.now);
             if let Some(until) = until {
@@ -593,11 +592,11 @@ fn in_use(w: &mut Write, it: &Stopped, thing: &Thing, label: &str, way: &InTheWa
     let (title, why) = match way {
         InTheWay::Sessions(names) => {
             let more = if names.len() > 1 { format!(" and {} more", names.len() - 1) } else { String::new() };
-            let rests = if names.len() > 1 { "they finish" } else { "it finishes" };
+            let (uses, rests) = if names.len() > 1 { ("are", "they finish") } else { ("is", "it finishes") };
             (
                 format!("{label} is working in another session"),
                 format!(
-                    "\"{}\"{more} is using it. When {rests}, Nova updates it and sends your message again.",
+                    "\"{}\"{more} {uses} using it. When {rests}, Nova updates it and sends your message again.",
                     names[0]
                 ),
             )
