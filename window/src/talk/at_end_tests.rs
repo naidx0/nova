@@ -126,3 +126,48 @@ fn the_line_of_an_earlier_turn_stays_where_it_is() {
         assert!((now - was).abs() < 1.0 && did.len() > 1, "on its page: {page}, from {was} to {now}, {did:?}");
     }
 }
+
+fn raced(page: bool, turns: usize, steps: usize, early: bool) -> (Screen, &'static str) {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.window.rate.screen = 60.0;
+    s.say("say Good");
+    s.until("Nova is there", |s| s.says(".answer").contains("Good") && s.window.nova.desk.nova().is_some());
+    if page {
+        crate::reach::page(&mut s.window.nova)
+    } else {
+        crate::reach::come(&mut s.window.nova)
+    };
+    s.frame();
+    if !early { std::thread::sleep(std::time::Duration::from_millis(1_500)); s.run(400.0); }
+    let nova = s.window.nova.desk.nova().unwrap();
+    let mut all = vec![];
+    for turn in 0..turns {
+        all.push(said(&format!("Question {turn}: what do we owe, and to whom?")));
+        for step in 0..steps {
+            if step % 3 == 0 {
+                all.push(words(&format!("Now part {}. {}", step / 3, "It is right. ".repeat(12))));
+            }
+            let out = "one line of it\n".repeat(8);
+            all.push(Body::Call(Call { out, ..ran(&format!("npm run {turn}-{step}"), "ok") }));
+        }
+        all.push(words(&format!("Answer {turn}: nothing that is due this month.")));
+        all.push(Body::Ended(Ended { why: Why::Done, took: 77_000, ..Ended::default() }));
+    }
+    hears_in(&mut s, nova, all);
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    s.run(4_000.0);
+    (s, if page { ".messenger" } else { ".from-nova" })
+}
+
+#[test]
+fn diag_raced() {
+    let mut all = vec![];
+    for early in [true, false] {
+        for n in 0..6 {
+            let (s, at) = raced(n % 2 == 1, 3, 6, early);
+            all.push(format!("turns put in {}: {} lines", if early { "before the answer" } else { "after the answer" }, s.all(&format!("{at} .told .took")).len()));
+        }
+    }
+    panic!("{all:#?}");
+}
