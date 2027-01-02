@@ -980,7 +980,8 @@ impl Terminal {
                 && let Some(host) = self.host.upgrade()
             {
                 host.signed_out(&it.command);
-                host.signed_in(&it.command);
+                // A prompt returning also means that a sign-in failed or was cancelled. It has no exit code here.
+                host.signed_in(&it.command, false);
             }
             self.says_how(id, is);
         }
@@ -1152,7 +1153,7 @@ impl Terminal {
         self.runs_no_more();
         // The button "Sign in" on a card opens one that is nothing but the sign-in. Before anybody hears that it is over.
         if let Some((host, program)) = self.host.upgrade().zip(self.program.as_deref()) {
-            host.signed_in(program);
+            host.signed_in(program, code == Some(0) && !self.stops);
         }
         let asked = std::mem::take(&mut self.stops);
         let words = match code {

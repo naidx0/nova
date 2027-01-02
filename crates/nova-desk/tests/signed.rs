@@ -728,7 +728,8 @@ fn default_account_names_are_only_identity_on_the_computer_where_pressed() {
     it.app.desk.sign_out(&what, &[MAC, STUDIO]);
     it.rest();
     assert_eq!(it.outs(MAC).iter().map(|it| &it.of).collect::<Vec<_>>(), [&OutOf::Account("claude@2".into())]);
-    assert!(it.outs(STUDIO).is_empty());
+    assert!(it.outs(MAC).iter().all(|out| out.on == it.all[MAC].me.id));
+    assert_eq!(it.outs(STUDIO), it.outs(MAC), "both computers keep the same ledger, with only Mac as the target");
 }
 
 /// It said "on all computers", and on one of them another account stays.

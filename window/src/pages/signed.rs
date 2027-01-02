@@ -284,6 +284,10 @@ impl Signed {
                 more.extend(it.on.then(|| Site { site, address, signed: true, at: it.at, ..Site::default() }));
                 continue;
             };
+            // A report cannot recall a deletion already queued in a browser that has not become ready yet.
+            if had.clears {
+                continue;
+            }
             if it.at > had.at || it.at == had.at && it.on != had.signed {
                 had.quiet = !it.on && (had.quiet || outs.iter().any(|out| is_of(out, &it.site) && out.at >= had.at));
                 had.clears &= !it.on;
@@ -627,6 +631,9 @@ pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<Str
         all.len() - 1
     });
     let it = &mut all[at];
+    if it.clears {
+        return;
+    }
     (it.address, it.marks, it.signed, it.at) = (plain(address), marks, true, now());
     (it.quiet, it.clears) = (false, false);
     it.doors.extend(door.filter(|door| !it.doors.contains(door)));

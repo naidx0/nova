@@ -47,6 +47,8 @@ pub enum What {
 /// Which account of an agent it is, in what other computers can know of it too.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct One {
+    /// The exact account on the computer where the person pressed it. Names are only for finding it elsewhere.
+    here: Option<(HostId, String)>,
     /// Whose it is, see `nova_model::health::Used::of`.
     mark: Option<u16>,
     /// What the person calls it.
@@ -337,16 +339,24 @@ impl Desk {
         let there = |id: &str, name: Option<&str>, only, signed_in, can| {
             let key = account_key(agent, id);
             let mark = self.hosts[h].plans.iter().find(|it| it.agent == key).and_then(|it| it.of);
-            There { key, one: One { mark, name: name.map(Into::into), only }, signed_in, can }
+            let here = self.hosts[h].id.map(|host| (host, key.clone()));
+            There { key, one: One { here, mark, name: name.map(Into::into), only }, signed_in, can }
         };
         let Some(all) = &it.accounts else { return vec![there("", None, true, it.signed_in, it.can.signs_out)] };
-        let one =
-            |it: &Account| there(&it.id, all.called(&it.id), !all.several(), it.signed_in, !it.sign_out.is_empty());
+        let one = |it: &Account| {
+            let name = all.called(&it.id).filter(|name| *name != nova_model::unnamed(&it.id));
+            there(&it.id, name, !all.several(), it.signed_in, !it.sign_out.is_empty())
+        };
         all.all.iter().map(one).collect()
     }
 
     /// What this account is on that computer. Where more than one could be meant nobody is signed out on a guess.
     fn its(&self, h: usize, agent: &str, one: &One) -> Vec<There> {
+        if let Some((host, key)) = &one.here
+            && self.hosts[h].id == Some(*host)
+        {
+            return self.ones(h, agent).into_iter().filter(|it| it.key == *key && it.can).collect();
+        }
         let mut all: Vec<_> = self.ones(h, agent).into_iter().filter(|it| one.is(&it.one)).collect();
         if all.len() > 1 {
             all.retain(|it| one.mark.is_some() && it.one.mark == one.mark);
@@ -359,7 +369,7 @@ impl Desk {
     /// more of them, or call it something else.
     pub fn account_at(&self, h: usize, agent: &str, id: &str) -> What {
         let key = account_key(agent, id);
-        let one = self.ones(h, agent).into_iter().find(|it| it.key == key || it.one.only).map(|it| it.one);
+        let one = self.ones(h, agent).into_iter().find(|it| it.key == key).map(|it| it.one);
         What::Account(agent.into(), one.unwrap_or_default())
     }
 

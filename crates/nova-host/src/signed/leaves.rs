@@ -58,6 +58,10 @@ pub(crate) fn plans(w: &Write, agent: &str) -> Result<BTreeMap<String, Ms>> {
 
 /// The same that `is_in` does for an account.
 pub(crate) fn plans_in(w: &mut Write, info: &AgentInfo) -> Result<()> {
+    // A failed catalog says nothing about sign-ins that were already known.
+    if info.catalog_failed || info.signed_in.is_none() && info.models.is_empty() {
+        return Ok(());
+    }
     let id = health::key(PLANS, &info.name);
     let had = w.kept::<BTreeMap<String, Ms>>(PLANS, id)?;
     let known = |at: &Ms| if *at <= w.now { *at } else { 0 };
@@ -69,8 +73,7 @@ pub(crate) fn plans_in(w: &mut Write, info: &AgentInfo) -> Result<()> {
 /// Somebody signed in to this one just now, perhaps once more.
 pub(crate) fn came_in_to(w: &mut Write, agent: &str, plan: &str) -> Result<()> {
     let (mut all, at) = (plans(w, agent)?, w.now);
-    let Some(since) = all.get_mut(plan) else { return Ok(()) };
-    *since = at;
+    all.insert(plan.into(), at);
     w.keep(PLANS, health::key(PLANS, agent), Some(&all))
 }
 
@@ -200,10 +203,13 @@ impl Host {
         let is_in = |info: &AgentInfo| signed_in_to(&info.models).any(|it| it == plan);
         // One that was silent before is asked once more. In passing what it said before that would count, each time.
         let info = self.look(&*agent, crate::By::Nova).await;
-        if info.silent() {
+        if info.version.is_none() {
+            return Went::Out;
+        }
+        if info.silent() || info.catalog_failed || info.signed_in.is_none() && info.models.is_empty() {
             return Went::Failed;
         }
-        if info.version.is_none() || !is_in(&info) {
+        if !is_in(&info) {
             return Went::Out;
         }
         match self.write(Keep::Soon, |w| Ok(plans(w, name)?.get(plan).is_some_and(|since| is_later(w, *since, it.at))))
@@ -221,10 +227,13 @@ impl Host {
         let did = self.asking(&*agent, agent.signs_out_of(plan.into())).await;
         // Not what somebody heard who began to ask before that.
         let info = self.look(&*agent, crate::By::Nova).await;
+        if info.silent() || info.catalog_failed || info.signed_in.is_none() && info.models.is_empty() {
+            return Went::Failed;
+        }
         match did {
             true if is_in(&info) => Went::Stays,
             true => Went::Out,
-            false if info.silent() || is_in(&info) => Went::Failed,
+            false if is_in(&info) => Went::Failed,
             false => Went::Out,
         }
     }

@@ -1453,11 +1453,29 @@ impl Page {
     /// Takes away everything that the site of this address keeps here, and says when it is gone.
     pub fn forgets(self: &Rc<Self>, address: &str, gone: Gone) {
         let (weak, origin) = (Rc::downgrade(self), origin_of(address).unwrap_or_default());
+        let authority = origin.split_once("://").map_or("", |(_, it)| it);
+        let host = if authority.starts_with('[') {
+            authority.split(']').next().unwrap_or_default().trim_start_matches('[')
+        } else {
+            authority.split(':').next().unwrap_or_default()
+        }
+        .to_owned();
         let done = move |all: std::result::Result<Value, String>| {
             // An engine that does not say which there are is not one that has none.
             let (Some(page), Ok(all)) = (weak.upgrade(), all) else { return };
-            let which = |it: &Value| json!({ "name": it["name"], "domain": it["domain"], "path": it["path"] });
-            let mut does: Vec<_> = list_of(&all).map(|it| ("Network.deleteCookies", which(it))).collect();
+            let belongs = |it: &&Value| {
+                let domain = it["domain"].as_str().unwrap_or_default().trim_start_matches('.');
+                !domain.is_empty() && (host == domain || host.strip_suffix(domain).is_some_and(|it| it.ends_with('.')))
+            };
+            let which = |it: &Value| {
+                let mut what = json!({ "name": it["name"], "domain": it["domain"], "path": it["path"] });
+                if it["partitionKey"].is_object() {
+                    what["partitionKey"] = it["partitionKey"].clone();
+                }
+                what
+            };
+            let mut does: Vec<_> =
+                list_of(&all).filter(belongs).map(|it| ("Network.deleteCookies", which(it))).collect();
             let kinds = "local_storage,indexeddb,service_workers,cache_storage";
             does.push(("Storage.clearDataForOrigin", json!({ "origin": origin, "storageTypes": kinds })));
             let (open, gone) = (Rc::new(Cell::new(does.len())), Rc::new(Cell::new(Some(gone))));
@@ -1473,7 +1491,8 @@ impl Page {
                 page.call("", method, &what, Box::new(did));
             }
         };
-        self.call("", "Network.getCookies", &json!({ "urls": [address] }), Box::new(done));
+        // An origin URL selects only cookies for /. Enumerate the profile and keep this host's cookies across all paths.
+        self.call("", "Network.getAllCookies", &json!({}), Box::new(done));
     }
 
     pub fn fire(&self, session: &str, method: &str, params: &Value) {

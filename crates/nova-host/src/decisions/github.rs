@@ -205,7 +205,26 @@ impl<G: Gh> Source for GitHub<G> {
             return say(Is::Good, "Its program gh says that you are signed in.");
         }
         let words = format!("{}{}", said.out, said.err).to_lowercase();
-        if ["timeout", "timed out", "error connecting", "dial tcp"].iter().any(|away| words.contains(away)) {
+        if [
+            "timeout",
+            "timed out",
+            "error connecting",
+            "dial tcp",
+            "no such host",
+            "name resolution",
+            "could not resolve",
+            "failed to connect",
+            "connection refused",
+            "connection reset",
+            "network",
+            "tls",
+            "certificate",
+            "proxy",
+            "dns",
+        ]
+        .iter()
+        .any(|away| words.contains(away))
+        {
             return say(
                 Is::Wrong,
                 "Its program gh works, but does not reach GitHub. Whether you are signed in it cannot say.",
@@ -215,7 +234,10 @@ impl<G: Gh> Source for GitHub<G> {
         if said.out.lines().chain(said.err.lines()).any(|it| it.contains("ogged in to ")) {
             return say(Is::Good, "Its program gh says that you are signed in. Another account there ran out.");
         }
-        say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.")
+        if words.contains("not logged into any github hosts") || words.contains("failed to log in to ") {
+            return say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.");
+        }
+        say(Is::Wrong, "Its program gh could not check whether you are signed in. Try again.")
     }
 
     fn signs_out(&self) -> Option<health::Seen> {

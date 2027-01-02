@@ -571,8 +571,8 @@ impl Host {
 
     /// That command is over, and whoever is in there now wants to see what is used of their own plan. Only who is known to be the same
     /// as before keeps the rest: the limit, and the programs that began with that account.
-    pub fn signed_in(self: &Arc<Self>, command: &str) {
-        if self.control.signs_in(command) {
+    pub fn signed_in(self: &Arc<Self>, command: &str, completed: bool) {
+        if completed && self.control.signs_in(command) {
             _ = self.write(Keep::Soon, |w| signed::came_in(w, signed::GITHUB));
         }
         let Some(key) = self.whose_sign_in(command) else { return };
@@ -581,10 +581,20 @@ impl Host {
             // A question that has begun can still be answered about the one before.
             core.changed(&key);
             // Also the same one as before: what was said before this moment is not about them.
-            _ = core.store.write(Keep::Soon, |w| {
-                signed::came_in(w, &key)?;
-                command.rsplit_once(' ').map_or(Ok(()), |(_, plan)| signed::came_in_to(w, &key, plan))
-            });
+            if completed {
+                _ = core.store.write(Keep::Soon, |w| {
+                    signed::came_in(w, &key)?;
+                    let help = self.agent_of(&key).map(|it| it.help());
+                    let plan = help
+                        .filter(|it| it.no_model)
+                        .and_then(|help| {
+                            command.strip_prefix(help.sign_in.as_deref()?).filter(|it| it.starts_with(' '))
+                        })
+                        .map(str::trim)
+                        .filter(|it| !it.is_empty() && !it.contains(' '));
+                    plan.map_or(Ok(()), |plan| signed::came_in_to(w, &key, plan))
+                });
+            }
             core.plan_of(&key)
         };
         let host = self.clone();
