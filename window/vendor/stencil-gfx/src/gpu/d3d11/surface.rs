@@ -730,7 +730,7 @@ impl backend::Drawable<Direct3D11> for Drawable {
 	}
 
 	fn is_opaque(&mut self) {
-		self.seal = None;
+		// A try: it is drawn over once more, as before.
 	}
 
 	fn before(&self) -> Option<Texture> {
