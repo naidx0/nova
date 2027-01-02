@@ -156,25 +156,91 @@ fn the_head_stays_under_the_hand_while_the_list_folds() {
     }
 }
 
-/// Folded they stand close together. Who goes on to the top of the list all the same has it in the hand all the way.
+/// How far each head is from the one over it, as one sees them.
+fn steps(s: &mut Screen) -> Vec<f32> {
+    let all: Vec<_> = heads(s).iter().map(|it| at(s, it).1).collect();
+    all.windows(2).map(|it| it[1] - it[0]).collect()
+}
+
+/// Folded they stand close together around the hand. Who goes on beyond all of them has it in the hand all the way, and the
+/// others come along: between the hand and them nothing is empty.
 #[test]
-fn a_head_that_goes_further_than_all_others_stays_under_the_hand() {
+fn a_head_that_goes_further_than_all_others_takes_them_along() {
     let mut s = house();
     let (from, top) = (at(&mut s, "Website"), at(&mut s, "default"));
-    let to = (from.0, top.1 + 60.0);
-    s.carries(from, to);
+    s.carries(from, (from.0, from.1 - 10.0));
     s.run(300.0);
-    let (held, next) = (at(&mut s, "Website").1, at(&mut s, "default").1);
-    assert!(next - to.1 > 150.0, "the others are far from it: {next} and the hand at {}", to.1);
-    assert!((held - to.1).abs() < 1.5, "{held} and the hand at {}", to.1);
+    let close = steps(&mut s)[0];
+    assert!(close < 60.0, "{close}");
+    let to = (from.0, top.1 + 60.0);
+    for y in [from.1 - 200.0, to.1] {
+        moves(&mut s, (from.0, y));
+        s.run(300.0);
+        let held = at(&mut s, "Website").1;
+        assert!((held - y).abs() < 1.5, "{held} and the hand at {y}");
+        assert_eq!(heads(&mut s), ["Website", "default", "Shop", "Taxes"]);
+        let all = steps(&mut s);
+        assert!(all.iter().all(|it| (it - close).abs() < 1.5), "{close} and {all:?} with the hand at {y}");
+    }
+    // Back again it is among them at once, and not only where they stood before.
+    moves(&mut s, (from.0, to.1 + close));
+    s.run(300.0);
+    assert_eq!(heads(&mut s), ["default", "Website", "Shop", "Taxes"]);
     // Not out of the list, where one would not see it.
     moves(&mut s, (from.0, 20.0));
-    s.run(100.0);
+    s.run(300.0);
     let (held, list) = (at(&mut s, "Website").1, s.one(".left .list"));
     assert!(held > s.rect(list)[1], "{held}");
     lets_go(&mut s, (from.0, 20.0));
     assert_eq!(heads(&mut s), ["Website", "default", "Shop", "Taxes"]);
     assert!((at(&mut s, "Website").1 - top.1).abs() < 1.5);
+    assert_eq!(s.all(SESSIONS).len(), 12);
+}
+
+/// The same the other way, and who changes their mind has all as it was.
+#[test]
+fn downwards_they_come_along_too_and_escape_puts_all_back() {
+    let mut s = house();
+    let (was, from) = (heads(&mut s), at(&mut s, "default"));
+    let stood: Vec<_> = was.iter().map(|it| at(&mut s, it).1).collect();
+    s.carries(from, (from.0, from.1 + 10.0));
+    s.run(300.0);
+    let close = steps(&mut s)[0];
+    moves(&mut s, (from.0, from.1 + 500.0));
+    s.run(300.0);
+    assert_eq!(heads(&mut s), ["Shop", "Taxes", "Website", "default"]);
+    let all = steps(&mut s);
+    assert!(all.iter().all(|it| (it - close).abs() < 1.5), "{close} and {all:?}");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(600.0);
+    lets_go(&mut s, (from.0, from.1 + 500.0));
+    assert_eq!((heads(&mut s), told(&s)), (was.clone(), None));
+    for (name, y) in was.iter().zip(stood) {
+        assert!((at(&mut s, name).1 - y).abs() < 1.5, "{name}");
+    }
+}
+
+/// What is pinned stays over all groups, also for a hand that goes there.
+#[test]
+fn no_head_goes_over_what_is_pinned() {
+    let of = [None, Some("Shop"), Some("Taxes"), Some("Website")];
+    let pins =
+        |n: i64, it: &mut nova_model::Thing| (it.group, it.pinned) = (of[n as usize % 4].map(Into::into), n == 4);
+    let mut s = open(with(12, pins), 4);
+    let from = at(&mut s, "Website");
+    s.carries(from, (from.0, from.1 - 10.0));
+    s.run(300.0);
+    let pinned = s.all(SESSIONS);
+    assert_eq!(pinned.len(), 1);
+    let [_, y, _, h] = s.rect(pinned[0]);
+    moves(&mut s, (from.0, y + 4.0));
+    s.run(300.0);
+    let all: Vec<_> = heads(&mut s).iter().map(|it| at(&mut s, it).1).collect();
+    assert!(all[0] > y + h, "{all:?} and it ends at {}", y + h);
+    let all = steps(&mut s);
+    assert!(all.iter().all(|it| *it < 60.0 && *it > 20.0), "{all:?}");
+    lets_go(&mut s, (from.0, y + 4.0));
+    assert_eq!(heads(&mut s), ["Website", "default", "Shop", "Taxes"]);
 }
 
 /// Escape, the right button, a window that loses the keyboard, and its own place.
