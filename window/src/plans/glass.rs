@@ -70,6 +70,8 @@ impl Area for Glass {
         let (What::Step(thing, _) | What::Rules(thing) | What::List(thing)) = self.what;
         let mine = |show: &Show| match show {
             Show::Plan(it) | Show::Chat(it) | Show::Thing(it) => *it == thing,
+            // The list of an agent stands in its talk.
+            Show::Rows { thing: it, .. } => *it == thing && matches!(self.what, What::List(_)),
             Show::Models | Show::Computers => true,
             _ => false,
         };
@@ -370,7 +372,14 @@ pub fn done_opens(doc: &mut Document, at: NodeId, thing: ThingId, many: usize, o
 fn words_of<'a>(nova: &'a Nova, thing: ThingId, it: &'a Doing, step: usize) -> &'a str {
     let plan = || Some(&*nova.desk.plan(thing)?.real().nth(step)?.words);
     let list = || Some(&*nova.desk.own_list(thing)?.1.phases.iter().flat_map(|it| &it.steps).nth(step)?.text);
-    if it.page { plan() } else { list() }.unwrap_or(&it.steps[step].1)
+    if it.page { plan() } else { list() }.or(it.steps.get(step).map(|it| &*it.1)).unwrap_or_default()
+}
+
+/// All the words of this step of an agent's list, or its name again.
+fn shows_words(nova: &mut Nova, thing: ThingId, step: usize) {
+    let Some(words) = nova.desk.list_of(thing).map(|it| words_of(nova, thing, &it, step).to_owned()) else { return };
+    let (now, it) = ((thing, step, words), &mut nova.my::<Plans>().opened);
+    *it = if it.as_ref() == Some(&now) { None } else { Some(now) };
 }
 
 /// What it is called in a row. What does not fit there fades.
@@ -386,6 +395,10 @@ pub fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> N
     let past: Vec<usize> =
         it.iter().flat_map(|it| (0..it.steps.len()).filter(|at| it.steps[*at].0 == Far::Done)).collect();
     let (many, open) = (past.len(), left.is_empty() || plans.done.contains(&thing));
+    let is_it = |(of, i, words): &&(ThingId, usize, String)| {
+        *of == thing && it.as_ref().is_some_and(|it| words_of(nova, thing, it, *i) == words)
+    };
+    let whole = plans.opened.as_ref().filter(is_it).map(|it| it.1);
     let rows = |doc: &mut Document, at: NodeId, steps: &[usize]| {
         let Some(it) = &it else { return at };
         ui!(retain doc, at =>
@@ -393,12 +406,9 @@ pub fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> N
                 for (n, i) in steps.iter().copied().enumerate(), key = i {
                     <li>
                         if let Some((name, count)) = part(it, steps, n) { <p class="plan-part"><span class="fades">{name}</span><span class="digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &count)}</span></p> }
-                        <button class="plan-of-list" class:past={it.steps[i].0 == Far::Done} class:now={is_now(nova, thing, it, i)} class:whole={plans.opened == Some((thing, i))} on:click={press(move |n| {
-                            let it = &mut n.my::<Plans>().opened;
-                            *it = Some((thing, i)).filter(|_| *it != Some((thing, i)));
-                        })}>
+                        <button class="plan-of-list" class:past={it.steps[i].0 == Far::Done} class:now={is_now(nova, thing, it, i)} class:whole={whole == Some(i)} on:click={press(move |n| shows_words(n, thing, i))}>
                             <span class="plan-tick">{|doc: &mut Document, at| mark(doc, at, nova, thing, it, i)}</span>
-                            if plans.opened == Some((thing, i)) { <span>{words_of(nova, thing, it, i)}</span> } else { <span class="fades">{name(nova, thing, it, i)}</span> }
+                            if whole == Some(i) { <span>{words_of(nova, thing, it, i)}</span> } else { <span class="fades">{name(nova, thing, it, i)}</span> }
                         </button>
                     </li>
                 }

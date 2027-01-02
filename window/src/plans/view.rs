@@ -74,6 +74,8 @@ impl Area for Page {
         let thing = self.thing;
         let mine = |show: &Show| match show {
             Show::Plan(it) | Show::Chat(it) => *it == thing,
+            // The list of an agent stands in its talk.
+            Show::Rows { thing: it, .. } => *it == thing && super::is_list(nova, thing),
             Show::Thing(_) | Show::List | Show::Models | Show::Computers => true,
             // Whether a step at its limit goes on by itself is said there.
             Show::Control => nova.desk.plan(thing).is_some_and(|it| it.steps.iter().any(|step| step.state.at_limit())),

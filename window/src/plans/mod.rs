@@ -92,8 +92,8 @@ pub struct Plans {
     open: HashSet<StepId>,
     /// The lists that show what is done, step by step.
     done: HashSet<ThingId>,
-    /// The step of an agent's list that shows all of its words.
-    opened: Option<(ThingId, usize)>,
+    /// The step of an agent's list that shows all of its words, and these. It has no other name, and its place can be another's.
+    opened: Option<(ThingId, usize, String)>,
     /// The plans that say all of what they are for.
     whole: HashSet<ThingId>,
     /// Where the person writes one of their own, also while the agent keeps a list for itself.
