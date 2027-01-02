@@ -337,7 +337,7 @@ fn one_chooses_how_clear_the_glass_is_and_it_stays_so() {
     for wide in [480.0, 1440.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(500.0);
-        let all = ["#glass-slide", "#glass-clear", "#glass-tinted"].map(|it| {
+        let all = ["#glass-clear", "#glass-tinted", "#glass-slide"].map(|it| {
             let it = s.one(it);
             s.rect(it)
         });

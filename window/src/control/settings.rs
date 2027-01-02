@@ -313,8 +313,8 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
                         "frame" => several_drawn(doc, at, name, "several look-row", all, now, does, Some(sample)),
                         GLASS => ui!(retain doc, at =>
                             <div class="glass-row">
-                                {|doc: &mut Document, at| slide(doc, at, &id, name, nova.desk.glass())}
                                 {|doc: &mut Document, at| several(doc, at, name, "several", all, now, does)}
+                                {|doc: &mut Document, at| slide(doc, at, &id, name, nova.desk.glass())}
                             </div>
                         ),
                         _ => several(doc, at, name, "several", all, now, does),
