@@ -1078,13 +1078,16 @@ pub fn reads(desk: &mut Desk, thread: ThingId, above: bool, held: bool, rests: O
     {
         desk.stand(thread, from);
     }
-    desk.hand_at(thread, if above {
-        Hand::Above
-    } else if held {
-        Hand::Holds
-    } else {
-        Hand::Away
-    });
+    desk.hand_at(
+        thread,
+        if above {
+            Hand::Above
+        } else if held {
+            Hand::Holds
+        } else {
+            Hand::Away
+        },
+    );
     if let Some(from) = desk.ends_from(thread).filter(|from| rests == Some(*from as f64)) {
         desk.stand(thread, from);
     }

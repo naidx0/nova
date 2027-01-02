@@ -4359,7 +4359,9 @@ impl Desk {
         Some(match line {
             // Of these nothing stands in the talk.
             line if line == words::LOOKS && [words::WAITS, words::THINKING].contains(&&*words) => (since, line),
-            line if line == words::THINKING && (words == words::WAITS || nova && words::says_nothing(&words)) => (since, line),
+            line if line == words::THINKING && (words == words::WAITS || nova && words::says_nothing(&words)) => {
+                (since, line)
+            }
             // What its last step was for stays between two of them, and not once it is known that it thinks.
             line if line == words::THINKING && !chat.has_in_hand() => (since, line),
             // The last step has ended, and what that was for says nothing of it.
@@ -4413,7 +4415,9 @@ impl Desk {
 
     fn waits_for_all(&self, thing: ThingId, chat: &Chat) -> Vec<Helper> {
         let rests = self.around(thing).now.is_none() && chat.sent().is_none();
-        if chat.now().map_or(!rests, |(_, says)| !chat.only_asks() && (![words::WAITS, words::AT_WORK_BEFORE].contains(&&*says) || chat.goes_on())) {
+        if chat.now().map_or(!rests, |(_, says)| {
+            !chat.only_asks() && (![words::WAITS, words::AT_WORK_BEFORE].contains(&&*says) || chat.goes_on())
+        }) {
             return vec![];
         }
         let mut all = self.helping(thing);

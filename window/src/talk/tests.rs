@@ -1360,7 +1360,11 @@ fn a_step_that_went_wrong_is_quiet_and_says_why_on_a_press() {
     assert!(r == g && g == b, "it goes on another way, so nothing is red");
     s.press(".told-does");
     s.run(300.0);
-    assert!(s.says(".told-came").len() > 20 && !s.says(".told-came").contains("Nothing came"), "{}", s.says(".told-came"));
+    assert!(
+        s.says(".told-came").len() > 20 && !s.says(".told-came").contains("Nothing came"),
+        "{}",
+        s.says(".told-came")
+    );
 }
 
 /// "Looked for canvas" had an empty box under it: "Nothing came out of it". All of that is in the line now, at its right end.
@@ -3354,8 +3358,7 @@ fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     for width in [1440.0, 900.0, 640.0, 420.0] {
         s.window.ui.set_viewport(width, 800.0, 1.0);
         s.run(300.0);
-        let [row, thing, count] =
-            [".talk-row.row-live", ".told-what", ".told-does .told-result"].map(|it| s.one(it));
+        let [row, thing, count] = [".talk-row.row-live", ".told-what", ".told-does .told-result"].map(|it| s.one(it));
         let [row, thing, count] = [row, thing, count].map(|it| s.rect(it));
         assert!(count[0] + count[2] <= row[0] + row[2] - 28.0 + 0.6, "{count:?} in {row:?} at {width}");
         // The figure has its distance to the words within it.
@@ -7920,7 +7923,12 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
     );
     opens_work(&mut s);
     assert_eq!(
-        (s.all(".told-chapter").len(), s.all(".told-quiet").len(), s.all(".told-thought").len(), s.all(".helped").len()),
+        (
+            s.all(".told-chapter").len(),
+            s.all(".told-quiet").len(),
+            s.all(".told-thought").len(),
+            s.all(".helped").len()
+        ),
         (3, 1, 3, 2),
         "a name and what it thought for each stretch, three of a kind in one line, and who helped: {:?}",
         s.each(".talk-row:not(.row-mine)")
@@ -11089,8 +11097,9 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
     s.window.ui.set_viewport(1440.0, 1000.0, 1.0);
     s.run(100.0);
     let lines = |s: &Screen| s.each(".told-chapter");
-    let open =
-        |s: &Screen| s.all(".told-chapter").into_iter().map(|it| s.window.ui.matches(it, "[aria-expanded=true]")).collect::<Vec<_>>();
+    let open = |s: &Screen| {
+        s.all(".told-chapter").into_iter().map(|it| s.window.ui.matches(it, "[aria-expanded=true]")).collect::<Vec<_>>()
+    };
     s.press(".took");
     s.run(400.0);
     let chapters = lines(&s);
@@ -11359,7 +11368,11 @@ fn a_picture_that_is_still_read_is_only_its_place() {
     }
     s.until("it is read", |s| super::sees::drawn(&s.window.ui, s.all(".seen-stage")[2]).is_some());
     assert!(shows(&mut s, &mut renderer) > 1);
-    assert_eq!((s.rect(s.all(".seen-pane")[2]), s.rect(*s.all(".answer").last().unwrap())), (at, below), "nothing moves");
+    assert_eq!(
+        (s.rect(s.all(".seen-pane")[2]), s.rect(*s.all(".answer").last().unwrap())),
+        (at, below),
+        "nothing moves"
+    );
 }
 
 /// Its read ends when nothing else moves, or while its row is folded. No place waits for good.
@@ -11498,7 +11511,12 @@ fn an_opened_turn_shows_its_pictures_and_why_a_command_failed() {
     let chapter = s.all(".told-chapter")[1];
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
-    assert!(s.window.ui.text_content(chapter).ends_with("5 images") && tiles(&mut s).is_empty(), "{} {:?}", s.text(), tiles(&mut s));
+    assert!(
+        s.window.ui.text_content(chapter).ends_with("5 images") && tiles(&mut s).is_empty(),
+        "{} {:?}",
+        s.text(),
+        tiles(&mut s)
+    );
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
     assert_eq!(tiles(&mut s), three);
@@ -11910,7 +11928,11 @@ fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
             // For as long as all of it. What runs says its row (#755, number 182).
             ("Working".into(), "1 h".into(), quiet.into())
         );
-        assert_eq!(s.each(".told-now .told-what"), ["npm run import", "Build the project"], "each by its name, or as it is");
+        assert_eq!(
+            s.each(".told-now .told-what"),
+            ["npm run import", "Build the project"],
+            "each by its name, or as it is"
+        );
         s.still(&format!("command-{name}"));
         s.press("[id^=runs-on-]");
         s.run(300.0);
@@ -12113,7 +12135,8 @@ fn a_picture_that_goes_into_the_line_moves_nothing_one_reads() {
         );
         if up == 0.0 {
             assert!(
-                s.all(".seen-shot").is_empty() && s.says(".talk-rows").contains("Look at The tillRead next.tsRead next.ts"),
+                s.all(".seen-shot").is_empty()
+                    && s.says(".talk-rows").contains("Look at The tillRead next.tsRead next.ts"),
                 "{:?} {:?}",
                 s.all(".seen-shot").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>(),
                 s.each(".told-what")

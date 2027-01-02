@@ -149,7 +149,8 @@ fn no_line_has_the_name_of_a_tool_in_it() {
 fn no_line_of_steps_is_longer_than_the_talk_or_says_a_whole_address() {
     use super::stream_tests::{Told, read};
     let far = "https://vercel.com/docs/deployments/environments/preview-environment-pre-production/with-a-very-long-name?from=search";
-    let other = "https://docs.railway.com/guides/deployments/healthchecks-and-restarts/and-all-that-belongs-to-it/in-one-page";
+    let other =
+        "https://docs.railway.com/guides/deployments/healthchecks-and-restarts/and-all-that-belongs-to-it/in-one-page";
     for wide in [480.0, 860.0] {
         let mut t = Told::new();
         t.s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -169,7 +170,12 @@ fn no_line_of_steps_is_longer_than_the_talk_or_says_a_whole_address() {
         }
         for it in [t.s.all(".told-quiet > *"), t.s.all(".told-now .told-does")].concat() {
             let [x, _, w, _] = t.s.rect(it);
-            assert!(x + w <= end + 0.5, "{wide}: {} ends at {} and the talk at {end}", t.s.window.ui.text_content(it), x + w);
+            assert!(
+                x + w <= end + 0.5,
+                "{wide}: {} ends at {} and the talk at {end}",
+                t.s.window.ui.text_content(it),
+                x + w
+            );
         }
     }
 }
