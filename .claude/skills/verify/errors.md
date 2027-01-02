@@ -49,7 +49,7 @@ Git joins them without a conflict and each was green.
 
 ## 11. One can see it, but not in the pictures that were taken
 **Try:** the smallest window, a long name, nothing there, a hundred, each of the four looks, a row that comes in while the pointer is on the one below.
-**Was so:** a new sign in black on black, because its file lacked `fill="currentColor"`. An address that ran into the next column. Rows that moved under the finger after the first tap.
+**Was so:** a new sign in black on black, because its file lacked `fill="currentColor"`. An address that ran into the next column. Rows that moved under the finger after the first tap. In a talk the list knows the height of a row from the picture before, so a row that gets lower in the same picture in which another comes took the whole page down by the difference. And a place to which one scrolled says nothing of movement: count where the same line stands in two pictures.
 
 ## 12. In what we write ourselves
 No folder, name or address of a person in a commit, an issue or a file. No long dash and no middle dot in what a person reads. A push ends the run before it on the same branch: look whether one still goes.

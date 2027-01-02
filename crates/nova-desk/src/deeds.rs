@@ -21,7 +21,7 @@ pub enum Uses {
     Search,
     Web,
     /// It did that with something in Nova.
-    Deed,
+    Deed(What),
 }
 
 /// One of the newest things that an agent does, in words of now.
@@ -33,10 +33,8 @@ pub struct Now {
     pub sign: Uses,
     /// The service that it uses for that.
     pub who: String,
-    /// While it is at it.
+    /// What it does, in words that stay when it is over.
     pub says: String,
-    /// Once it is over.
-    pub did: String,
     /// The part of these words that is the command itself, for the letters of code. Empty where a person has a word for it.
     pub code: String,
     pub runs: bool,
@@ -48,23 +46,19 @@ pub struct Now {
     pub came: String,
     pub changes: Option<Changes>,
     pub since: Ms,
-    /// Whether what it says stands under it by itself.
-    pub under: OpenPlace,
     /// What stands there: the last lines of a command, the first ones of a change, each with its sign, and of a search. How many
     /// more lines the change has.
     pub last: Vec<String>,
     /// The same lines of a command in the colours of its program: `nova_model::inks`. Empty where it gave none.
     pub inked: Vec<String>,
-    pub more: usize,
     /// Somebody opened it, and sees all of it.
     pub open: Option<Opened>,
-    /// How many steps this line says, and whether they stand under it.
-    pub many: usize,
-    pub shows: bool,
-    /// How long it took. Said of a step in a line that says several.
-    pub took: String,
     /// A press goes there instead of opening it.
     pub leads: Option<WayTo>,
+    /// The whole address of what these words name short. Empty where they say all of it.
+    pub whole: String,
+    /// Its line says all that is known of it, and there is nothing to open.
+    pub bare: bool,
 }
 
 /// Where the line of a step leads.
@@ -92,16 +86,6 @@ fn leads(item: &Item) -> Option<WayTo> {
         .or_else(|| did.leads.clone().map(WayTo::Words))
 }
 
-/// There is one open place in the work: under the newest step that has something to show.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OpenPlace {
-    #[default]
-    No,
-    Yes,
-    /// It goes on to the next step at that time.
-    Until(Ms),
-}
-
 /// All of a step: the command or the file as its agent wrote it, and what came out until now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
@@ -110,9 +94,8 @@ pub struct Opened {
 }
 
 impl Now {
-    /// What it does, or did when that is over.
     pub fn words(&self) -> &str {
-        if self.runs { &self.says } else { &self.did }
+        &self.says
     }
 
     /// Whether nothing but what it says is another one now, in as many lines. A step can say a thousand of them in a second, and
@@ -130,10 +113,8 @@ impl Now {
     }
 }
 
-/// What came of a step has so many letters at most, or it is not said.
-const FIGURE: usize = 24;
-
-/// What came of a step, where that says more than that it is over. A line says itself what was read and which lines changed.
+/// What came of a step, where that matters to who watches: how many tests passed, or that it was not done. Not how many lines it
+/// read or found (#755, number 182). Which lines changed stands there by itself.
 fn came(item: &Item) -> String {
     let call = match &item.body {
         Body::Call(call) => call,
@@ -141,22 +122,18 @@ fn came(item: &Item) -> String {
         _ => return String::new(),
     };
     match call.state {
-        CallState::Running => return String::new(),
-        CallState::Refused if call.is_in_nova() => return words::KEPT.into(),
-        CallState::Refused => return words::NOT_ALLOWED.into(),
-        CallState::CutOff => return words::HALTED.into(),
-        CallState::Failed if found_nothing(call) => return "no matches".into(),
-        _ if crate::story::failed(item) => return came_wrong(item),
-        CallState::Done | CallState::Failed => {}
+        CallState::Running => String::new(),
+        CallState::Refused if call.is_in_nova() => words::KEPT.into(),
+        CallState::Refused => words::NOT_ALLOWED.into(),
+        // It ran, and nobody stopped it: a clock was over.
+        CallState::CutOff if call.is_by_the_clock() => call.result.clone(),
+        CallState::CutOff => words::HALTED.into(),
+        CallState::Failed if found_nothing(call) => String::new(),
+        _ if crate::story::failed(item) => came_wrong(item),
+        CallState::Done | CallState::Failed => {
+            crate::story::counted(call.own_result().trim(), "passed").unwrap_or_default()
+        }
     }
-    let result = call.own_result().trim();
-    let passed = crate::story::counted(result, "passed");
-    let says_nothing = matches!(call.tool, Tool::Read | Tool::Write)
-        || result.contains('\n')
-        || result.chars().count() > FIGURE
-        || matches!(result, "no output" | "exit 0")
-        || nova_model::shown_line(result) != result;
-    passed.unwrap_or_else(|| if says_nothing { String::new() } else { result.to_owned() })
 }
 
 /// What a run of the tests said, and whether some of them fail: "48 tests passed", "1 test fails". Nothing for all else, and
@@ -184,50 +161,53 @@ pub(crate) fn tested(item: &Item, kept: &Kept) -> Option<(bool, String)> {
     Some((false, passed))
 }
 
-/// What a call does and what it did, in words of a person. Those of a service stand beside its name.
-pub(crate) fn says(call: &Call) -> Option<[String; 2]> {
+/// A step in few words, the same from its first moment to its last: "Read till.ts", "Run tests" (#755, number 182). This is
+/// the one place where they stand. Nothing for who was asked to help, who has a line of their own.
+pub(crate) fn says(call: &Call) -> Option<String> {
     says_of(call, if call.tool == Tool::Run { command::read(&call.target).what } else { For::Other })
 }
 
-fn says_of(call: &Call, what: For) -> Option<[String; 2]> {
+fn says_of(call: &Call, what: For) -> Option<String> {
     let of = call.target.lines().next().unwrap_or_default().trim();
-    let line = |state| words::line(&Call { state, ..call.clone() });
+    // Of one that Nova does in its own place the line says that.
+    if call.is_in_nova() {
+        return Some(words::line(call));
+    }
+    let named = |some: &str| {
+        let thing = words::short(&call.tool, &call.target);
+        let verb = words::verb(&call.tool, CallState::CutOff);
+        format!("{verb} {}", if thing.is_empty() { some } else { &*thing }).trim().to_owned()
+    };
     Some(match &call.tool {
         Tool::Agent => return None,
-        Tool::Other(name) if let Some((_, place, used)) = used::service(name) => {
-            [used.now(&place, of), used.did(&place, of)]
-        }
-        _ if let Some(why) = words::purpose(call) => [why.into(), why.into()],
-        Tool::Write if !of.is_empty() => {
-            let did = if call.result == nova_model::NEW_FILE { "Created" } else { "Changed" };
-            ["Working in", did].map(|it| format!("{it} {}", words::short(&call.tool, &call.target)))
-        }
-        Tool::Search if !of.is_empty() => {
-            ["Searching", "Searched"].map(|it| format!("{it} {}", words::searched_in("the project", of)))
-        }
+        Tool::Other(name) if let Some((_, place, used)) = used::service(name) => used.does(&place, of),
+        _ if let Some(why) = words::purpose(call) => why.into(),
+        Tool::Read | Tool::Write => named("a file"),
+        Tool::Search => match words::searched_in("", &call.target) {
+            it if it.is_empty() => "Search the project".into(),
+            it => format!("Search{it}"),
+        },
+        Tool::Web if !of.is_empty() && !of.contains("://") => format!("Search the web for {of}"),
+        Tool::Web => named("a page"),
+        Tool::Other(_) => named(""),
         Tool::Run => match what {
-            For::Tests => ["Running tests", "Ran tests"],
-            For::Build => ["Building the project", "Built the project"],
-            For::Packages => ["Installing packages", "Installed packages"],
-            For::Git => ["Using Git", "Used Git"],
-            For::Search => ["Searching the project", "Searched the project"],
-            For::Script | For::Other => {
-                let itself = nova_model::shown_command(&call.target);
-                if !itself.is_empty() {
-                    return Some([itself.clone(), itself]);
-                }
-                ["Working in the terminal", "Worked in the terminal"]
-            }
-        }
-        .map(Into::into),
-        _ => [line(CallState::Running), line(CallState::Done)],
+            For::Tests => "Run tests".into(),
+            For::Build => "Build the project".into(),
+            For::Packages => "Install packages".into(),
+            For::Git => "Use Git".into(),
+            For::Search => "Search the project".into(),
+            For::Script | For::Other => match nova_model::shown_command(&call.target) {
+                itself if itself.is_empty() => "Use the terminal".into(),
+                itself => itself,
+            },
+        },
     })
 }
 
 /// `what`: what its command is for. Whether it went wrong is not said yet: that is so only while nothing put it right.
 pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
-    let (mut sign, mut who, mut runs) = (Uses::Deed, String::new(), false);
-    let [says, did] = match &item.body {
+    let (mut sign, mut who, mut runs) = (Uses::Run, String::new(), false);
+    let says = match &item.body {
         Body::Call(call) => {
             runs = call.state == CallState::Running;
             sign = match &call.tool {
@@ -242,32 +222,32 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
                 }
                 Tool::Agent => return None,
             };
-            says_of(call, what)?
+            let says = says_of(call, what)?;
+            // Its name stands before these words already.
+            let bare = says.strip_suffix(&format!(" in {who}")).filter(|it| !who.is_empty() && !it.is_empty());
+            bare.map_or_else(|| says.clone(), Into::into)
         }
         Body::Did(did) => {
-            [did.now().unwrap_or_else(|| did.verb()), words::deed(did)].map(|it| format!("{it} {}", words::named(did)))
+            sign = Uses::Deed(did.what);
+            format!("{} {}", words::does(did), words::named(did))
         }
         _ => return None,
     };
     let changes = if let Body::Call(call) = &item.body { words::lines_of(call) } else { None };
     let changes = changes.filter(|it| it.added + it.removed > 0);
-    // Whoever was stopped did not do it.
-    let cut = matches!(&item.body, Body::Call(call) if call.state == CallState::CutOff);
     let code = match &item.body {
-        Body::Call(call) if call.tool == Tool::Run && did == nova_model::shown_command(&call.target) => did.clone(),
+        Body::Call(call) if call.tool == Tool::Run && says == nova_model::shown_command(&call.target) => says.clone(),
         _ => String::new(),
     };
-    let (did, came) = if cut { (says.clone(), words::HALTED.into()) } else { (did, came(item)) };
+    let came = came(item);
     let (wrong, last) = (String::new(), vec![]);
-    let (broken, under, more, open) = (false, OpenPlace::No, 0, None);
-    let (many, shows, took) = (1, false, String::new());
+    let (broken, open) = (false, None);
     Some(Now {
         id: item.id,
         n: item.n,
         sign,
         who,
         says,
-        did,
         code,
         runs,
         wrong,
@@ -275,15 +255,15 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
         came,
         changes,
         since: item.at,
-        under,
         last,
         inked: vec![],
-        more,
         open,
-        many,
-        shows,
-        took,
         leads: leads(item),
+        whole: match &item.body {
+            Body::Did(did) if words::without_scheme(did.called()).is_some() => did.called().into(),
+            _ => String::new(),
+        },
+        bare: matches!(&item.body, Body::Did(did) if did.no.is_none() || did.found_nothing()),
     })
 }
 
@@ -295,42 +275,26 @@ pub(crate) fn found_nothing(call: &Call) -> bool {
         && command::only_searches(&call.target)
 }
 
-/// What a step says stands under it from then on.
-pub const OPENS: Ms = 300;
-/// A place that would be open for less only flickers.
-const SHORT: Ms = 250;
-
-/// Whether there is something to show under it, without reading all of that.
-fn has_lines(item: &Item) -> bool {
-    let Body::Call(call) = &item.body else { return false };
-    let reads = call.tool == Tool::Write && words::lines_of(call).is_some();
-    (reads || matches!(call.tool, Tool::Run | Tool::Search)) && !call.out.trim_start().is_empty()
-}
-
-/// Under which of these the open place is, the newest first, and when it went or goes on from the one before. The next one takes
-/// it over in the moment in which it opens, so that all above stands still.
-pub(crate) fn places(steps: &[&Item]) -> Vec<(ItemId, OpenPlace)> {
-    let mut all = steps.iter().rev().filter(|i| has_lines(i));
-    let Some(newest) = all.next() else { return vec![] };
-    let mut next = newest.at;
-    let before = all.find(|i| std::mem::replace(&mut next, i.at) - i.at >= SHORT);
-    let before = before.map(|i| (i.id, OpenPlace::Until(newest.at + OPENS)));
-    [(newest.id, OpenPlace::Yes)].into_iter().chain(before).collect()
-}
-
 /// A line for this step, which stays where it is until its turn is put away. `broken`: it went wrong and nothing put it right.
-pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, under: OpenPlace, open: bool) -> Option<Now> {
+pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, open: bool) -> Option<Now> {
     let known = kept.get(item);
     let mut it = known.now.as_deref().cloned().or_else(|| now(item, known.what))?;
     if broken || crate::story::failed(item) {
         let why = if let Body::Did(did) = &item.body { words::why(did) } else { None };
         (it.wrong, it.came) = (why.map_or_else(|| came_wrong(item), Into::into), String::new());
     }
-    if broken || under != OpenPlace::No {
-        (it.last, it.more) = lines(item);
-        it.inked = inked(item, &it.last);
+    // What a command says stands under it while it runs, and why it failed for as long as its line stands there.
+    // Who opened it has all of that.
+    if !open && (it.runs || !it.wrong.is_empty()) {
+        prints(&mut it, item);
+        // What stands at the right already is not said under it again.
+        let many = it.last.len();
+        it.last.retain(|line| line.trim() != it.wrong);
+        if it.last.len() < many {
+            it.inked = inked(item, &it.last);
+        }
     }
-    (it.broken, it.under) = (broken, under);
+    it.broken = broken;
     let all = match &item.body {
         Body::Call(call) => Some((&*call.target, &*call.out)),
         Body::Did(did) => Some((&*did.name, did.no.as_deref().filter(|_| !did.found_nothing()).unwrap_or_default())),
@@ -341,20 +305,12 @@ pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, under: OpenPlace, ope
     Some(it)
 }
 
-/// What steps have in common that follow each other, so that one line says them all.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind<'a> {
-    Reads,
-    Searches,
-    Pages,
-    /// Lines of this file.
-    Changes(&'a str),
-    /// This command.
-    Runs(&'a str),
+/// What it said last stands under it.
+pub(crate) fn prints(it: &mut Now, item: &Item) {
+    it.last = lines(item);
+    it.inked = inked(item, &it.last);
 }
 
-/// So many different commands in a row have a line of their own.
-const COMMANDS: usize = 3;
 /// A command of at most so many letters is a name.
 const NAMED: usize = 40;
 
@@ -366,151 +322,23 @@ pub(crate) fn is_a_name(command: &str) -> bool {
         && command.chars().count() <= NAMED
 }
 
-/// Nothing: it stands for itself. So does all that runs, that failed or that says nothing of what it was about.
-pub(crate) fn kind(item: &Item) -> Option<Kind<'_>> {
-    let Body::Call(call) = &item.body else { return None };
-    let alone = call.state != CallState::Done
-        || crate::story::failed(item)
-        || call.is_in_nova()
-        || call.picture.is_some()
-        || call.target.trim().is_empty()
-        || crate::kept::is_a_number_of_files(call);
-    if alone {
-        return None;
-    }
-    Some(match call.tool {
-        Tool::Read => Kind::Reads,
-        Tool::Search => Kind::Searches,
-        Tool::Web => Kind::Pages,
-        Tool::Write => Kind::Changes(&call.target),
-        Tool::Run => Kind::Runs(&call.target),
-        Tool::Agent | Tool::Other(_) => return None,
-    })
-}
+/// So many lines of what a step said that failed stand under it. An engine sends a phone as many (`Item::cut`), and it says the same there.
+const LINES: usize = 4;
 
-/// These steps, each with those before it that one line says as well. Nothing for one that stands for itself.
-pub(crate) fn bunches<'a>(steps: &[(&'a Item, Option<Kind<'a>>)]) -> Vec<Vec<&'a Item>> {
-    let mut all: Vec<(Option<Kind>, Vec<&Item>)> = vec![];
-    for (item, kind) in steps {
-        match all.last_mut().filter(|it| kind.is_some() && it.0 == *kind) {
-            Some(it) => it.1.push(item),
-            None => all.push((*kind, vec![item])),
-        }
+/// Of a command its newest line, and of one that failed the last of them from the first on that is not well, for they say why. They
+/// stand there without a press, so they hold no key.
+fn lines(item: &Item) -> Vec<String> {
+    let Body::Call(call) = &item.body else { return vec![] };
+    if call.tool != Tool::Run {
+        return vec![];
     }
-    let runs = |it: &(Option<Kind>, Vec<&Item>)| matches!(it.0, Some(Kind::Runs(_)));
-    let mut rows = vec![];
-    let mut at = 0;
-    while at < all.len() {
-        let many = all[at..].iter().take_while(|it| runs(it)).count();
-        if many > COMMANDS {
-            rows.push(all[at..at + many].iter().flat_map(|it| it.1.iter().copied()).collect());
-        } else {
-            rows.extend(all[at..at + many.max(1)].iter().map(|it| it.1.clone()));
-        }
-        at += many.max(1);
-    }
-    rows
-}
-
-/// "pay.rs, order.rs and 3 more": the first two of them.
-fn names(all: impl Iterator<Item = String>) -> String {
-    let mut names: Vec<String> = vec![];
-    for name in all {
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    if names.len() > 2 {
-        let more = names.split_off(2).len();
-        names.push(format!("{more} more"));
-    }
-    words::and(names)
-}
-
-/// One line for all of these. `newest` is that of the one whose words stand under it, else of the last.
-pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
-    let calls = || items.iter().filter_map(|i| if let Body::Call(call) = &i.body { Some(call) } else { None });
-    let (Some(first), Some(last)) = (items.first(), calls().last()) else { return newest };
-    let short = |call: &Call| words::short(&call.tool, &call.target);
-    let same = calls().all(|it| it.target == last.target);
-    let n = items.len();
-    // Of several commands the last one is named by itself, and one that ran again and again as its own line has it.
-    let code = match last.tool {
-        Tool::Run if same => newest.code.clone(),
-        Tool::Run => nova_model::shown_command(&last.target),
-        _ => String::new(),
-    };
-    let did = match last.tool {
-        Tool::Read => format!("Read {}", names(calls().map(short))),
-        Tool::Search if same => format!("{}, {n} times", newest.did),
-        Tool::Search => {
-            // A pattern that only a program reads is one more, and has no name.
-            let plain = |it: &&Call| words::searched_in("", &it.target).starts_with(" for ");
-            let (named, other): (Vec<_>, Vec<_>) = calls().partition(plain);
-            let all = named.iter().chain(&other).map(|it| it.target.trim().to_owned());
-            match named.len() {
-                0 => format!("Searched the project, {n} times"),
-                1 => format!("Searched the project for {} and {} more", named[0].target.trim(), n - 1),
-                _ => format!("Searched the project for {}", names(all)),
-            }
-        }
-        Tool::Web if same => format!("{}, {n} times", newest.did),
-        Tool::Web => format!("{} {}", words::verb(&last.tool, CallState::Done), names(calls().map(short))),
-        Tool::Write => newest.did.clone(),
-        // Its end fades when it is long, so how often stands before it.
-        _ if same && !code.is_empty() => format!("{n} times {code}"),
-        _ if same => format!("{}, {n} times", words_of(last, &newest)),
-        _ if code.is_empty() => format!("Ran {n} commands"),
-        _ => format!("Ran {n} commands, last {code}"),
-    };
-    let changes = crate::story::changes(items.iter().copied()).filter(|it| it.added + it.removed > 0);
-    let came = if matches!(last.tool, Tool::Run) { came(items[n - 1]) } else { String::new() };
-    let last_at = items[n - 1].at;
-    let since = if newest.under == OpenPlace::No { last_at } else { newest.since };
-    Now {
-        id: first.id,
-        says: did.clone(),
-        did,
-        code,
-        came,
-        changes,
-        since,
-        open: None,
-        many: n,
-        shows,
-        leads: None,
-        ..newest
-    }
-}
-
-/// What the last run of a command did, in the words of its line.
-fn words_of(last: &Call, newest: &Now) -> String {
-    says(last).map_or_else(|| newest.did.clone(), |it| it[1].clone())
-}
-
-/// So many lines of what a step says stand under it.
-const LINES: usize = 5;
-
-/// Of a command the last lines, of a search its first hits, of a change the first lines that came or went, and how many more there
-/// are of those. They stand there without a press, so they hold no key.
-fn lines(item: &Item) -> (Vec<String>, usize) {
-    let Body::Call(call) = &item.body else { return Default::default() };
-    let own = |all: Vec<&str>| nova_model::shown_lines(&call.out, all.into_iter().map(str::trim_end));
-    let all = || call.out.lines().filter(|it| !it.trim().is_empty());
-    match call.tool {
-        Tool::Write if words::lines_of(call).is_some() => {
-            let mut new = all().filter(|it| it.starts_with(['+', '-']) && !it[1..].trim().is_empty());
-            let first = own(new.by_ref().take(LINES).collect());
-            (first, new.count())
-        }
-        Tool::Search => (own(all().take(LINES).collect()), 0),
-        Tool::Run => {
-            let mut last: Vec<_> = all().rev().take(LINES).collect();
-            last.reverse();
-            (own(last), 0)
-        }
-        _ => Default::default(),
-    }
+    let many = if crate::story::failed(item) { LINES } else { 1 };
+    let mut last: Vec<_> = call.out.lines().rev().filter(|it| !it.trim().is_empty()).take(many).collect();
+    last.reverse();
+    let went_well = |line: &&&str| ["ok ", "✓", "✔", "PASS"].iter().any(|it| line.trim_start().starts_with(it));
+    let well = last.iter().take_while(went_well).count();
+    last.drain(..if well < last.len() { well } else { 0 });
+    nova_model::shown_lines(&call.out, last.into_iter().map(str::trim_end))
 }
 
 /// The colours of these lines, when they are those that its program coloured. One that is shown without its key has none.
@@ -518,14 +346,16 @@ fn inked(item: &Item, last: &[String]) -> Vec<String> {
     let Body::Call(call) = &item.body else { return vec![] };
     let bare = |line: &String| nova_model::inks(line).iter().map(|it| it.1).collect::<String>();
     let all: Vec<_> = call.out.lines().rev().filter(|it| !it.trim().is_empty()).take(last.len()).collect();
-    let same = call.inked.len() == all.len()
-        && call.inked.iter().zip(all.iter().rev()).all(|(ink, line)| line.starts_with(bare(ink).trim_end()));
+    let Some(before) = call.inked.len().checked_sub(all.len()) else { return vec![] };
+    let inks = &call.inked[before..];
+    let same =
+        !inks.is_empty() && inks.iter().zip(all.iter().rev()).all(|(ink, line)| line.starts_with(bare(ink).trim_end()));
     if call.tool != Tool::Run || !same {
         return vec![];
     }
     let plain = all.iter().rev().zip(last).map(|(line, shown)| line.trim_end() == shown);
     let of = |((ink, plain), shown): ((&String, bool), &String)| if plain { ink.clone() } else { shown.clone() };
-    call.inked.iter().zip(plain).zip(last).map(of).collect()
+    inks.iter().zip(plain).zip(last).map(of).collect()
 }
 
 fn many(says: &str, n: usize) -> String {
@@ -717,32 +547,27 @@ mod tests {
         }
     }
 
-    /// One place is open, under the newest step that has something to show. The one before it closes in the moment in which that
-    /// opens, and what comes and goes at once takes it from nobody.
+    /// Why it failed begins with the first line that is not well, and a command that runs says its newest one.
     #[test]
-    fn the_open_place_goes_on_to_the_next_step_that_has_something_to_show() {
-        let all: Vec<_> = [(1_000, "one"), (2_000, ""), (3_000, "three"), (3_100, "four"), (3_200, "five")]
-            .iter()
-            .map(|(at, out)| {
-                let mut it = ran("npm test");
-                it.at = *at;
-                if let Body::Call(call) = &mut it.body {
-                    call.out = (*out).into();
-                }
-                it
-            })
-            .collect();
-        let of = |n: usize| {
-            let items: Vec<_> = all[..n].iter().collect();
-            let at = |id| all.iter().position(|it| it.id == id).unwrap();
-            places(&items).into_iter().map(|it| (at(it.0), it.1)).collect::<Vec<_>>()
+    fn what_stands_under_a_step_is_its_newest_line_or_why_it_failed() {
+        let of = |tool, state, out: &str| {
+            let mut it = ran("npm test");
+            if let Body::Call(call) = &mut it.body {
+                (call.tool, call.state, call.out) = (tool, state, out.into());
+            }
+            step(&it, &Kept::default(), false, false).unwrap().last
         };
-        assert_eq!(of(0), []);
-        assert_eq!(of(1), [(0, OpenPlace::Yes)]);
-        assert_eq!(of(2), [(0, OpenPlace::Yes)], "it has nothing to show");
-        assert_eq!(of(3), [(2, OpenPlace::Yes), (0, OpenPlace::Until(3_300))]);
-        assert_eq!(of(4), [(3, OpenPlace::Yes), (0, OpenPlace::Until(3_400))], "the third was over at once");
-        assert_eq!(of(5), [(4, OpenPlace::Yes), (0, OpenPlace::Until(3_500))]);
+        let out = "ok 1 - adds\nok 2 - takes\nnot ok 3 - ends\n  expected 10.00, got 9.99\n\n";
+        assert_eq!(of(Tool::Run, CallState::Running, out), ["  expected 10.00, got 9.99"]);
+        assert_eq!(of(Tool::Run, CallState::Failed, out), ["not ok 3 - ends", "  expected 10.00, got 9.99"]);
+        assert_eq!(of(Tool::Run, CallState::Failed, "ok 1\nok 2"), ["ok 1", "ok 2"], "better than nothing");
+        assert_eq!(
+            of(Tool::Run, CallState::Failed, "1\n2\n3\n4\n5\n6"),
+            ["3", "4", "5", "6"],
+            "as many as a phone gets"
+        );
+        assert!(of(Tool::Run, CallState::Done, out).is_empty(), "what came of it stands at the right");
+        assert!(of(Tool::Read, CallState::Running, out).is_empty(), "what was read is for the agent");
     }
 
     #[test]

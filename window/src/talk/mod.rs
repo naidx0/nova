@@ -254,7 +254,7 @@ fn guess(nova: &Nova, around: &rows::Around, i: usize) -> f32 {
                 185.0
             }
         }
-        Is::Live { .. } | Is::Head { .. } | Is::Chapter { .. } | Is::Service { .. } | Is::Quiet { .. } => opened::LINE,
+        Is::Live { .. } | Is::Head { .. } | Is::Quiet { .. } => opened::LINE,
         Is::End(_) | Is::Over(..) | Is::Speaks(_) | Is::Passed { .. } | Is::Rest { .. } => LINE,
         Is::Fold { .. } => LINE - 2.0,
         Is::Files(_) => LINE - 5.0,
@@ -289,7 +289,7 @@ struct Did {
 
 /// A line of what an agent did: a step, or one that stands for several.
 fn is_work(doc: &Document, row: NodeId) -> bool {
-    ["in-story", "told-under", "row-heads", "row-chapter", "row-live", "row-work", "row-thinks", "row-quiet"]
+    ["in-story", "told-under", "row-heads", "row-live", "row-work", "row-thinks", "row-quiet"]
         .iter()
         .any(|it| doc.has_class(row, it))
 }
@@ -812,7 +812,7 @@ impl Talk {
     }
 
     /// A step went into the line over it: all under it comes up from where it stood, in one movement.
-    fn comes_up(&mut self, doc: &mut Document, part: f32) {
+    fn comes_up(&mut self, doc: &mut Document) {
         let was = std::mem::take(&mut self.joins);
         if was.is_empty() || crate::pace::at_once(doc) {
             return;
@@ -827,7 +827,6 @@ impl Talk {
             }
             y += high;
         }
-        opened::joined(doc, self.list, opened::LINE * part);
     }
 
     /// What it said becomes the head of what it does now: its sign comes, and its words make room for it.
@@ -884,7 +883,7 @@ impl Talk {
             return Some((it.0, it.2));
         }
         let steps =
-            |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads") && !doc.has_class(it.1, "row-chapter");
+            |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads");
         if let Some(gone) = all.iter().position(|it| !stands(it)).filter(|gone| all[*gone..].iter().all(steps)) {
             all.truncate(gone);
         }
@@ -1342,8 +1341,7 @@ impl Area for Talk {
         }
         if !self.falls && !sent && did.is_none() && self.pressed.is_none() && self.all.windows(2).any(took) {
             self.joins = self.lines(doc);
-            let gone: Vec<_> = self.joins.iter().filter(|it| had(&it.0)).map(|it| it.1).collect();
-            opened::joins(doc, &gone);
+            opened::joins(doc);
         }
         let opens = std::mem::replace(&mut self.rows, count) == 0;
         if opens {
@@ -1877,7 +1875,7 @@ impl Area for Talk {
             doc.set_scroll(self.scroll, 0.0, self.stood);
         }
         self.unfolds(doc, [rect.y, rect.y + rect.h], nova.clock < self.leaves);
-        self.comes_up(doc, part);
+        self.comes_up(doc);
         // Who shuts one part of a turn still reads the others, until somebody spoke under it.
         let reads = |doc: &Document, line| {
             let at = |it| doc.offset_in(it, self.list).y;

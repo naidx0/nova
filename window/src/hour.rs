@@ -483,7 +483,7 @@ fn what_jumps_in_a_turn() {
         let mut was: Vec<(String, f32)> = vec![];
         let mut looks = |s: &mut Screen, at: f64| {
             let mut is: Vec<(String, f32)> = vec![];
-            for it in s.all(".talk-rows .bubble, .told-says, .told-line, .told-end, .answer, .card-name, .talk-says, .step-now, .question, .crew-switch") {
+            for it in s.all(".talk-rows .bubble, .told-says, .told-does, .told-end, .answer, .card-name, .talk-says, .step-now, .question, .crew-switch") {
                 let [_, y, w, h] = s.rect(it);
                 if w > 0.0 && h > 0.0 {
                     is.push((s.window.ui.text_content(it).chars().take(30).collect(), y));

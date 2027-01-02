@@ -313,7 +313,7 @@ fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_ta
     borrows_unasked(&mut s, "Order form");
     assert_eq!(names(&s), ["Stock list", "Order form"]);
     assert!(did(&mut s).contains(&"warns"), "nobody chose this one by hand, so what it sends waits a moment");
-    assert!(s.text().contains("Took \"Order form\" of Shop"), "the talk says so: {}", s.text());
+    assert!(s.text().contains("Take \"Order form\" of Shop"), "the talk says so: {}", s.text());
 
     // One that only says that it is the same program, and another one.
     for other in ["Price tags", "Letters"] {

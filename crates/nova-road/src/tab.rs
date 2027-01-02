@@ -822,7 +822,7 @@ fn runs(desk: &Desk, thread: ThingId) -> Option<Value> {
 fn helping(desk: &Desk, thread: ThingId) -> Option<Value> {
     let all: Vec<_> = desk.helping(thread).into_iter().filter(|it| it.runs.is_none()).collect();
     if all.is_empty()
-        || !all.iter().any(|it| it.stays(thread)) && desk.at_work(thread).is_none_or(|it| !words::says_nothing(&it.1))
+        || !all.iter().any(|it| it.stays(thread)) && desk.at_work(thread).is_none_or(|it| it.1 != words::WAITS)
     {
         return None;
     }
@@ -913,6 +913,8 @@ fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static
         says if words::tries(says) => "think",
         _ => desk.around(id).now.map_or("run", |it| kind(it.0)),
     };
+    // As in the window the time is that of the turn: a clock that began again with each thought would jump.
+    let since = desk.began(id).filter(|_| shape != "limit").unwrap_or(since);
     Some((since, says, shape))
 }
 
@@ -1076,7 +1078,13 @@ pub fn reads(desk: &mut Desk, thread: ThingId, above: bool, held: bool, rests: O
     {
         desk.stand(thread, from);
     }
-    desk.hand_at(thread, if above || held { Hand::Above } else { Hand::Away });
+    desk.hand_at(thread, if above {
+        Hand::Above
+    } else if held {
+        Hand::Holds
+    } else {
+        Hand::Away
+    });
     if let Some(from) = desk.ends_from(thread).filter(|from| rests == Some(*from as f64)) {
         desk.stand(thread, from);
     }

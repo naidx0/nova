@@ -277,6 +277,9 @@ fn shown(app: &mut App, computers: &mut [Engine], rng: &mut Rng, thing: ThingId)
         app.desk.scrolled_up(thing);
         app.settle(computers, rng);
     }
+    // A step that came just now stands for a second, and who comes later has missed that.
+    app.now += 1_000;
+    app.settle(computers, rng);
     app.desk.stand(thing, u64::MAX);
     let opened = |d: &Desk, at| d.row(thing, at).filter(|r| matches!(r.is, Is::Fold { open: true, .. })).map(|r| r.id);
     while let Some(fold) = (0..app.desk.rows(thing)).find_map(|at| opened(&app.desk, at)) {
