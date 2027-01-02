@@ -44,7 +44,7 @@ const MAY: &str = "Agent permissions";
 const FIELD: &str = "new-rule";
 /// What one could begin with: what, and when.
 const READY: [(&str, &str); 3] = [
-    ("Summarize what came in overnight", "Every day at 8:00"),
+    ("Summarize overnight messages", "Every day at 8:00"),
     ("Summarize this week's work", "Fridays at 16:00"),
     ("Explain why a check failed", "When a check fails"),
 ];

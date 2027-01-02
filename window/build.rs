@@ -73,6 +73,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("inbox", "carbon/email"),
     ("sent", "carbon/send"),
     ("plus", "carbon/add"),
+    ("subtract", "carbon/subtract"),
     ("star", "carbon/star"),
     ("starred", "carbon/star-filled"),
     ("arrow-up", "send"),

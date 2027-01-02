@@ -1427,7 +1427,7 @@ impl Talk {
                     .await?
                 }
                 "reaches" => self.reaches(rest).await?,
-                "choose" | "free" | "also" => {
+                "choose" | "free" | "also" | "picks" => {
                     let choice = |option: &str| {
                         let (label, note) = option.split_once(": ").unwrap_or((option, ""));
                         Choice { label: label.into(), note: note.into() }
@@ -1440,7 +1440,8 @@ impl Talk {
                         None => ("Which one?".into(), rest),
                     };
                     let options = rest.split(", ").filter(|it| !it.is_empty()).map(choice).collect();
-                    let kind = AskKind::Choice { options, many: false, free: step != "choose" };
+                    let (many, free) = (step == "picks", matches!(step, "free" | "also"));
+                    let kind = AskKind::Choice { options, many, free };
                     if step == "also" {
                         self.asks(kind, &asks).await?;
                     } else {

@@ -1,6 +1,7 @@
 //! What is glass over a page. The kit's blur sees only the window's own picture, and that has a hole where a page lies. So
 //! on a Mac the system blurs the page below the glass (`mac.rs`). On Windows what the page looks like now is drawn into the
-//! hole under the glass, and the kit blurs that like everything else.
+//! hole under the glass, and the kit blurs that like everything else. Of a small page in an answer there is a picture at hand,
+//! so that one is drawn there on both.
 
 use std::sync::{Arc, Once};
 
@@ -90,6 +91,22 @@ pub fn glass_over_pages(doc: &Document, layers: &[NativeLayer]) -> Vec<Glass> {
     all
 }
 
+/// This glass lies over a small page that is alive in this node, and so it looks. True: it is the first that does.
+pub fn lies_over_small(doc: &mut Document, hole: NodeId, all: &[Glass], still: Option<(ImageKey, f32)>) -> bool {
+    let (page, scale) = (doc.rect_now(hole).raw(), doc.scale);
+    let now: Vec<Glass> = all.iter().filter(|it| meet(page, room_of(it, scale))).copied().collect();
+    let Some((first, other)) = doc
+        .painted::<Hole>(hole)
+        .map(|was| (was.glass.is_empty() && !now.is_empty(), was.glass != now || was.still != still))
+    else {
+        return false;
+    };
+    if other {
+        doc.update_painted::<Hole, _>(hole, |it| (it.glass, it.still) = (now, still));
+    }
+    first
+}
+
 /// In points again.
 fn room_of(glass: &Glass, scale: f32) -> Rect {
     let [x, y, w, h] = glass.room.map(|v| v as f32 / scale);
@@ -103,6 +120,8 @@ pub struct Hole {
     /// asked for only when something comes over it, it took 60 ms, and so long its letters stood sharp behind the glass.
     glass: Vec<Glass>,
     looks: Option<ImageKey>,
+    /// The same of a small page, and how high that is for its width.
+    still: Option<(ImageKey, f32)>,
     /// The engine sends what it looks like.
     watched: bool,
     /// What one saw of it last, and how high that is for its width: it was put away and has not drawn itself yet.
@@ -123,12 +142,17 @@ impl Painted for Hole {
         cx.scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(room) });
         cx.scene.fill(room, corners, &Paint::Solid(stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, 1.0)));
         cx.scene.pop_layer();
-        let Some(looks) = self.looks.and_then(|key| cx.image(key)) else { return };
+        let whole = |high| Rect::new(room.x, room.y, room.w, room.w * high);
+        let looks = match self.still {
+            Some((key, high)) => cx.image(key).map(|it| (it, whole(high))),
+            None => self.looks.and_then(|key| cx.image(key)).map(|it| (it, room)),
+        };
+        let Some((looks, whole)) = looks else { return };
         cx.scene.push_clip(room, corners);
         for it in &self.glass {
             cx.scene.push_clip(room_of(it, cx.scale), Radii::all(it.corner as f32 / cx.scale));
             // It comes and goes with the glass, so that nobody sees a letter jump.
-            cx.scene.image(room, Radii::default(), looks, it.there as f32, Sampling::Linear);
+            cx.scene.image(whole, Radii::default(), looks, it.there as f32, Sampling::Linear);
             cx.scene.pop_clip();
         }
         cx.scene.pop_clip();
