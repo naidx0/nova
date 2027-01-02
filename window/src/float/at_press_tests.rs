@@ -290,6 +290,58 @@ fn it_goes_along_with_its_row_and_closes_when_that_is_out_of_sight() {
     assert!(s.all(".yes-all").is_empty(), "{}", s.text());
 }
 
+/// Nobody scrolled it away: the window got smaller, or the search that it was pressed in made way. What was not answered is still
+/// asked then, whole in the window, and it is at its button again as soon as that is there.
+#[test]
+fn a_question_outlives_what_it_stood_at() {
+    fn whole(s: &mut Screen) {
+        let open = s.one(".sheet:not(.bye):has(.yes-all)");
+        let ([x, y, w, h], ui) = (s.rect(open), &s.window.ui);
+        let (wide, high) = (ui.viewport.w, ui.viewport.h);
+        assert!(x >= 0.0 && y >= 0.0 && x + w <= wide && y + h <= high, "{x} {y} {w} {h} in {wide} {high}");
+    }
+    let site = Orchard::open();
+    nova_desk::services::pretend("Linear", &site.link());
+    let mut s = Screen::new();
+    sized(&mut s, (480.0, 800.0));
+    connected(&mut s);
+    s.every();
+    let button = s.one("#connect-linear");
+    s.window.ui.scroll_into_view(button, stencil_ui::ScrollBlock::End);
+    s.run(400.0);
+    s.press("#connect-linear");
+    s.run(300.0);
+    let low = s.rect(button)[1] - 10.0;
+    sized(&mut s, (480.0, low));
+    let [_, y, _, h] = s.rect(button);
+    assert!(low > 200.0 && y + h / 2.0 > low, "it is out of sight: {y} in {low}");
+    assert_eq!(s.says(".yes-title"), "Connect Linear?");
+    whole(&mut s);
+    s.run(500.0);
+    assert_eq!(s.says(".yes-title"), "Connect Linear?", "nor does it go later");
+    sized(&mut s, (480.0, 800.0));
+    let now = was(&mut s, "#connect-linear");
+    stands_at(&mut s, &now);
+    s.key(Key::Escape, PLAIN);
+    s.run(500.0);
+    assert!(s.all(".yes-all").is_empty());
+
+    for size in SIZES {
+        sized(&mut s, size);
+        s.press("#find");
+        s.types("linear");
+        s.run(300.0);
+        s.press("#find-linear");
+        s.run(1_000.0);
+        assert!(s.all(".find").is_empty(), "the search made way");
+        assert_eq!(s.says(".yes-title"), "Connect Linear?", "{size:?}");
+        whole(&mut s);
+        s.key(Key::Escape, PLAIN);
+        s.run(500.0);
+        assert!(s.all(".yes-all").is_empty() && s.window.nova.went.is_empty());
+    }
+}
+
 /// What can be taken back has Enter on the filled button. What goes for good, gives rights or hands something out has it on the
 /// quiet one, and so a quick Enter does none of it.
 #[test]
