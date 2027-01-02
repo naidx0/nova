@@ -1998,13 +1998,21 @@ pub fn compacted(it: &nova_model::Compacted) -> String {
 /// How full the context is, for whoever points at its number.
 pub fn context(it: &nova_model::Fill) -> String {
     let itself = it.mark().map_or(String::new(), |at| format!(", compacts automatically at {:.0}%", at * 100.0));
-    format!("{} of {}{itself}", tokens(it.used), tokens(it.all))
+    let fills: Vec<_> =
+        fills(it).into_iter().rev().map(|(name, n)| format!("{} {}", name.to_lowercase(), tokens(n))).collect();
+    let with = if fills.is_empty() { String::new() } else { format!(". {}", capital(&fills.join(", "))) };
+    format!("{} of {}{itself}{with}", tokens(it.used), tokens(it.all))
 }
 
 /// What fills an agent's memory, as far as its program says it.
 pub fn fills(it: &nova_model::Fill) -> Vec<(&'static str, u64)> {
-    let all =
-        it.parts.map(|it| [("Messages", Some(it.talk)), ("Files", it.files), ("Tools and rules", Some(it.tools))]);
+    let all = it.parts.map(|it| {
+        let (tools, rules) = match it.rules {
+            Some(rules) => (Some(it.tools.saturating_sub(rules)), ("Instructions", Some(rules))),
+            None => (None, ("Instructions and tools", Some(it.tools))),
+        };
+        [("Messages", Some(it.talk)), ("Files", it.files), ("Tools", tools), rules]
+    });
     all.into_iter().flatten().filter_map(|(name, count)| Some((name, count.filter(|n| *n > 0)?))).collect()
 }
 
@@ -3127,5 +3135,19 @@ mod tests {
             assert!(columns(&code).is_empty());
             assert_eq!(columns(&format!("{code}| real | table |\n")).len(), 1);
         }
+    }
+
+    #[test]
+    fn the_number_of_the_context_says_what_fills_it_as_far_as_its_program_does() {
+        use nova_model::{Fill, Parts};
+        let parts = Parts { talk: 45_000, files: Some(20_000), tools: 15_000, rules: Some(5_000) };
+        let mut it = Fill { used: 80_000, all: 200_000, parts: Some(parts), shortens_at: Some(160_000), shortened: 0 };
+        let first = "80k of 200k, compacts automatically at 80%";
+        assert_eq!(context(&it), format!("{first}. Instructions 5k, tools 10k, files 20k, messages 45k"));
+        // What an older Nova wrote, and one that does not say what is files.
+        it.parts = Some(Parts { files: None, rules: None, ..parts });
+        assert_eq!(context(&it), format!("{first}. Instructions and tools 15k, messages 45k"));
+        it.parts = None;
+        assert_eq!(context(&it), first);
     }
 }

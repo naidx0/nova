@@ -5,7 +5,7 @@ use super::*;
 use crate::accounts::plain;
 use nova_link::Stream;
 use nova_model::{
-    Body, HostId, Person, PersonId, Who, Work, Workspace,
+    Body, HostId, Person, PersonId, Who, Why, Work, Workspace,
     rooms::{DoRoom, See, SharedIs},
 };
 use rooms::{ANOTHER, Grant};
@@ -18,6 +18,21 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 pub fn forbidden() -> No {
     no(NoCode::Forbidden, "This isn't shared in this session.")
+}
+
+/// Instead of why the account of the owner was refused.
+const NOT_FOR_GUESTS: &str = "The agent couldn't continue.";
+
+/// Who is signed in, and what they pay for.
+fn is_of_the_account(it: &nova_model::Ended) -> bool {
+    use nova_model::Reason;
+    let Why::Failed(words) = &it.why else { return matches!(it.why, Why::Limit { .. }) };
+    let of = |reason| {
+        use Reason::{Limit, NoModel, NoPlan, OtherAccount, SignedOut};
+        [Limit, NoModel, NoPlan, OtherAccount, SignedOut].contains(&reason)
+    };
+    // An engine from before wrote no reason beside it.
+    it.reason.is_some_and(of) || of(Reason::of(None, words)) || words == nova_model::WHICH_ACCOUNT
 }
 
 /// The one who sits at a window that came in by an invitation.
@@ -260,8 +275,8 @@ impl Guest {
                     (t.relay, t.elsewhere) = (nova_model::Relay::default(), None);
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
-                    // How full it is.
-                    t.lacks = None;
+                    // How full it is, and until when a plan of the owner has nothing left. That it waits its messages say.
+                    (t.lacks, t.limit) = (None, None);
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
                     // For which of their words it was started.
@@ -368,12 +383,29 @@ impl Guest {
                     it.read = None;
                     // They come from what a command printed, with the command.
                     it.numbers.clear();
+                    // What the account of the owner has or lacks is theirs.
+                    if is_of_the_account(it) {
+                        it.why = Why::Failed(NOT_FOR_GUESTS.into());
+                    }
+                    // Its name can be that of one of the owner alone.
+                    if it.reason == Some(nova_model::Reason::File) {
+                        it.why = Why::Failed(nova_model::Reason::File.says("The agent", ""));
+                    }
+                    it.reason = None;
                     // It names the files of steps from before they came. Each step says for itself what it did.
                     it.plan = None;
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
                 // That is from before the invitation, too.
                 Body::Compacted(it) => it.says.clear(),
+                Body::Note(text) => {
+                    // Why not can be of the account of the owner. That it could not they hear.
+                    for of in ["Couldn't compact memory", " couldn't start."] {
+                        if let Some((before, _)) = text.split_once(of) {
+                            *text = format!("{before}{}.", of.trim_end_matches('.'));
+                        }
+                    }
+                }
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this.".into());
                 }
@@ -571,7 +603,7 @@ mod tests {
         let mut then = Thing { touched: CAME + 9, ..was.clone() };
         then.times.last.push(stretch(CAME + 2, Some(CAME + 9)));
         let (got, _) = row(1, &then);
-        assert_eq!((got.mark, got.limit, got.touched), (then.mark, then.limit, CAME + 9));
+        assert_eq!((got.mark, got.limit, got.touched), (then.mark, None, CAME + 9), "its plan is of the owner");
         assert_eq!(got.times.last, [stretch(CAME + 2, Some(CAME + 9))]);
 
         // Whoever sees all gets all of this.
@@ -580,7 +612,7 @@ mod tests {
         // Who answers, but not with which sign-in of the owner.
         let bare = Pick { agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) };
         assert_eq!((got.kind, got.answers), (Kind::Thread { pick: Some(bare.clone()) }, Some(bare)));
-        assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, was.limit, 1, CAME - 1));
+        assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, None, 1, CAME - 1));
         assert_eq!((got.times, space), (was.times, Some(1)));
         assert_eq!((got.role, got.steps, got.part, got.did, got.again), (was.role, 7, was.part, was.did, was.again));
         assert_eq!(got.on, None, "that is not of before, it is of the owner");
@@ -610,6 +642,7 @@ mod tests {
             agent: "claude@2".into(),
             wrote: vec![],
             changed_at: None,
+            reason: None,
             seen: None,
             numbers: vec![],
             made: vec![],
@@ -667,6 +700,17 @@ mod tests {
         let (_, items) = guest(thing, 1).items(vec![item]);
         let words = serde_json::to_string(&items).unwrap();
         assert!(!words.contains("secret") && !words.contains("Private"), "{words}");
+    }
+
+    /// Why the account of the owner was refused is theirs.
+    #[test]
+    fn no_item_tells_a_guest_the_reason_of_a_refusal() {
+        use nova_model::{Ended, Reason};
+        let thing = ThingId::new();
+        let body = Body::Ended(Ended { reason: Some(Reason::NoPlan), ..Ended::default() });
+        let item = Item { id: ItemId::new(), thing, n: 4, rev: 1, at: 0, run: None, stands: None, body };
+        let (_, items) = guest(thing, 1).items(vec![item]);
+        assert!(matches!(&items[0].body, Body::Ended(it) if it.reason.is_none()), "{items:?}");
     }
 
     /// A whole plan is told under its last step, with the files of all of them. Who came in between sees only what was done since:

@@ -2192,6 +2192,73 @@ fn a_message_that_got_there_the_second_time_did_not_fail() {
     }
 }
 
+/// An engine from before wrote down whatever a program said. The file stays as it is, and nobody sees that.
+#[test]
+fn what_an_older_engine_wrote_of_a_failed_request_is_drawn_without_addresses_keys_and_accounts() {
+    let mut w = Works::new();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    let raw = "401 for ann@example.com at https://api.example.com/v1, key sk-live-abcdef123456";
+    let is = "401 for *** at ***, key ***";
+    w.add(Body::Ended(Ended { why: Why::Failed(raw.into()), took: 9_000, ..Ended::default() }));
+    let id = DecisionId(w.0.all[0].id());
+    let card = Decision::new(id, "trouble", "The agent could not go on", raw, w.0.app.now);
+    w.0.all[0].write(vec![nova_model::Row::Decision(card)], vec![]);
+    w.0.all[0].change(w.1, |it| (it.mark, it.line) = (Mark::Stopped, raw.into()));
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    w.0.rest();
+    assert_eq!(w.0.app.desk.decision(id).unwrap().why, is);
+    assert_eq!(w.0.app.desk.thing(w.1).unwrap().line, is);
+    let sees = format!("{:?}", w.sees());
+    assert!(sees.contains(is) && !sees.contains("example.com"), "{sees}");
+}
+
+/// The same for what comes only when somebody scrolls up.
+#[test]
+fn what_an_older_engine_wrote_is_drawn_without_addresses_in_older_pages_too() {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let t = w.all[0].thread(space, "Uploads");
+    let raw = "401 for ann@example.com at https://api.example.com/v1";
+    let fails = Body::Ended(Ended { why: Why::Failed(raw.into()), took: 9_000, ..Ended::default() });
+    let run = Some(RunId(w.all[0].id()));
+    for body in [Body::Words { text: "I try.".into(), done: true }, fails] {
+        let item = w.all[0].item(t, run, body);
+        w.all[0].write(vec![], vec![item]);
+    }
+    for n in 0..6 {
+        let run = Some(RunId(w.all[0].id()));
+        let ended = Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
+        for body in [Body::Words { text: format!("Line {n}"), done: true }, ended] {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+        }
+    }
+    w.all[0].page = 3;
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    while w.app.desk.around(t).older {
+        w.app.desk.scrolled_up(t);
+        w.rest();
+    }
+    let sees = format!("{:?}", w.rows(t));
+    assert!(sees.contains("401 for *** at ***") && !sees.contains("example.com"), "{sees}");
+}
+
+/// The same for a line of Nova's that ends with what a program said.
+#[test]
+fn what_an_older_engine_noted_is_drawn_without_addresses() {
+    let mut w = Works::new();
+    for begins in ["Couldn't compact memory: ", "Codex couldn't start. "] {
+        w.add(Body::Note(format!("{begins}401 for ann@example.com at https://api.example.com/v1")));
+    }
+    w.add(Body::Note("Ann wrote to ann@example.com".into()));
+    let sees = format!("{:?}", w.0.rows(w.1));
+    assert_eq!(sees.matches("401 for *** at ***").count(), 2, "{sees}");
+    assert!(sees.contains("Ann wrote to ann@example.com"), "what the person wrote or reads stays: {sees}");
+}
+
 /// A helper failed, and so did the tests: its message stands in its row, and the step that failed has its red line beside it.
 #[test]
 fn what_a_helper_that_failed_says_stands_beside_the_step_that_failed() {

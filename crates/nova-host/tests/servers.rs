@@ -14,6 +14,8 @@ use crate::house;
 mod crosses;
 #[path = "servers/linear.rs"]
 mod linear;
+#[path = "servers/long.rs"]
+mod long;
 #[path = "servers/once.rs"]
 mod once;
 #[path = "servers/pressed.rs"]

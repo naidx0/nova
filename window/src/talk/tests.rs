@@ -10882,11 +10882,40 @@ fn what_went_wrong_has_its_way_on_where_it_is_read() {
     s.say("fail Credit balance is too low");
     s.until("the way on", |s| !s.all(".goes-on button").is_empty());
     assert!(s.says(".ended").contains("Credit balance is too low"));
-    assert_eq!(s.each(".goes-on button"), ["Resume"]);
+    assert_eq!(s.each(".goes-on button"), ["Retry"]);
     let way = s.one(".goes-on button");
     assert!(s.rect(way)[2] < 100.0, "as wide as its words: {:?}", s.rect(way));
     s.press(".goes-on button");
     s.until("it is taken", |s| s.all(".goes-on button").is_empty());
+}
+
+/// What Nova did by itself is one quiet line, and what it cannot mend one plain line with its button. `NOVA_PICTURES` keeps it.
+#[test]
+fn a_request_that_failed_is_one_plain_line_or_mended_with_a_quiet_one() {
+    let mut s = Screen::new();
+    s.say("full 62\nsay I added the receipt");
+    s.until("the first answer", |s| s.all(".answer").len() == 1 && s.window.nova.desk.running().is_empty());
+    s.say("ran make => ok\nrefuse anew prompt is too long\nsay It rounds up now");
+    s.until("the second answer", |s| s.all(".answer").len() == 2 && s.window.nova.desk.running().is_empty());
+    assert!(s.says(".talk").contains("started fresh with a summary."), "{}", s.says(".talk"));
+    assert!(s.all(".goes-on button").is_empty(), "nobody has to help");
+    s.run(600.0);
+    s.shots("mended", &[(860.0, 700.0), (1440.0, 900.0)], 400.0);
+    for (fails, says, button) in [
+        ("401 OAuth token has expired for somebody@example.com", "Your Pretend sign-in expired.", "Sign in"),
+        ("It broke at https://api.example.com/v1", "It broke at ***", "Retry"),
+    ] {
+        s.say(&format!("fail {fails}"));
+        s.until(button, |s| s.each(".goes-on button").first().is_some_and(|it| it == button));
+        assert!(s.says(".talk").contains(says) && !s.says(".ended").contains("example"), "{}", s.says(".talk"));
+        s.run(600.0);
+        // The reason and what helps belong together, and do not touch.
+        let (why, ways) = (*s.all(".ended").last().unwrap(), s.all(".goes-on button")[0]);
+        let (why, ways) = (s.rect(why), s.rect(ways));
+        let between = ways[1] - (why[1] + why[3]);
+        assert!((between - 12.0).abs() < 0.6, "{button}: {between}");
+        s.shots(&button.replace(' ', "-").to_lowercase(), &[(860.0, 700.0), (1440.0, 900.0)], 400.0);
+    }
 }
 
 /// The button leads to what helps, and the choice there is the last press.
@@ -10994,6 +11023,31 @@ fn a_message_that_was_not_sent_has_one_button_for_that() {
     assert_eq!(all, ["Send again"], "{}", s.text());
 }
 
+/// What sends it stands at the message, and what mends the cause under the turn that failed. Of one that went there and broke
+/// later nothing stands at the message.
+#[test]
+fn what_mends_the_cause_is_the_only_other_button_of_a_message_that_was_not_sent() {
+    let mut s = Screen::new();
+    s.until("the engine and its agents", |s| s.window.nova.desk.nova().is_some() && !s.all(".box .model").is_empty());
+    s.press(".box .model");
+    s.until("the models", |s| !s.all(".model-one").is_empty());
+    let all = s.all(".model-one");
+    let broken = all.into_iter().find(|it| s.window.ui.text_content(*it).to_lowercase().contains("broken"));
+    s.press_with(broken.expect("the one that does not begin"), PointerButton::Primary);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(400.0);
+    s.say("say Paid");
+    s.until("what helps", |s| !s.all(".goes-on button").is_empty());
+    assert_eq!(
+        (s.each(".goes-on button"), s.each(".arrives button")),
+        (vec!["Sign in".into()], vec!["Send again".into()])
+    );
+
+    let mut s = talk("fail It broke in the middle");
+    s.until("what helps", |s| !s.all(".goes-on button").is_empty());
+    assert_eq!((s.each(".goes-on button"), s.each(".arrives button").len()), (vec!["Retry".to_owned()], 0));
+}
+
 /// The pointer on the line gets its numbers, and a mark says where the agent makes room by itself. `NOVA_PICTURES` keeps it.
 #[test]
 fn the_line_of_the_context_answers_the_pointer_and_shows_where_it_compacts() {
@@ -11016,7 +11070,11 @@ fn the_line_of_the_context_answers_the_pointer_and_shows_where_it_compacts() {
     let mut layer = stencil_kit::TooltipLayer::default();
     assert!(layer.sync(&mut s.window.ui), "it has a hint");
     s.run(400.0);
-    assert_eq!(s.says(".tooltip"), "Context 40%, 80k of 200k, compacts automatically at 80%");
+    let says = s.says(".tooltip");
+    assert_eq!(
+        says,
+        "Context 40%, 80k of 200k, compacts automatically at 80%. Instructions 2k, tools 6k, files 20k, messages 52k"
+    );
 }
 
 /// For now: what the glass over a talk and questions look like.

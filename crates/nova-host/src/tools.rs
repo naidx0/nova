@@ -7,7 +7,7 @@
 use crate::{
     Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, fork, goals, health,
     history::History,
-    library, memory, opened, own, picks, plans, rooms, routines,
+    library, memory, mends, opened, own, picks, plans, rooms, routines,
     show::show,
     turn::{self, Order},
     visits,
@@ -48,6 +48,7 @@ use tokio::{
 use uuid::Uuid;
 
 pub mod afar;
+pub mod long;
 pub mod meant;
 pub mod moves;
 pub mod relay;
@@ -972,7 +973,10 @@ impl Host {
             Want::FindTool { words } => self.find_tool(thing, &words).await.map(only),
             Want::UseTool { tool, arguments } => {
                 match self.use_tool(thing, &proof, it.id, &tool, arguments.into()).await {
-                    Ok(answer) => return Ok(Got::ToolResult(nova_model::tools::ToolResult(answer))),
+                    Ok(came) => {
+                        let came = long::answer(&self.folder, thing, it.id, came);
+                        return Ok(Got::ToolResult(nova_model::tools::ToolResult(came)));
+                    }
                     Err(e) => Err(e),
                 }
             }
@@ -1053,7 +1057,8 @@ impl Host {
                 Ok(only(String::new()))
             }
         };
-        done.map(|(text, pictures)| Got::Used { text, pictures }).map_err(|e| {
+        let cuts = |text| long::text(&self.folder, thing, it.id, text);
+        done.map(|(text, pictures)| Got::Used { text: cuts(text), pictures }).map_err(|e| {
             let Error::No(no) = e else { return crate::failed(e) };
             // Nothing was said, and it is no step.
             if speaks {
@@ -1391,6 +1396,15 @@ impl Host {
             let path = path.to_string_lossy();
             self.write(Keep::Soon, |w| did(w, &me, What::Read, None, &path))?;
             return self.says_how(thing, proof, drawn(&path)?);
+        }
+        if let Some(path) = long::named(&self.folder, thing, &what) {
+            let path = path?;
+            self.write(Keep::Soon, |w| did(w, &self.me(w, thing)?, What::Read, None, &what))?;
+            let folders = [path.parent().map(Path::to_owned).unwrap_or_default()];
+            let read = move || file(&folders[0], &folders, &path.to_string_lossy(), from.unwrap_or(1).max(1));
+            let (says, text) =
+                spawn_blocking(read).await.unwrap_or_else(|_| refuse(NoCode::Failed, "It could not be read."))?;
+            return Ok(format!("{says}\n{}", data(&plain(&what), &text)));
         }
         let id = Uuid::now_v7();
         let now = self.write(Keep::Soon, |w| stand(w, thing))?;
@@ -5274,7 +5288,8 @@ pub fn told(
     front: &[ThingId],
     around: &Around,
 ) -> Result<memory::Text> {
-    let mut told = memory::Text::of(said_to(host, w, thing, item, said, agent)?);
+    let text = said_to(host, w, thing, item, said, agent)?;
+    let mut told = memory::Text::of(mends::told(w, thing, item, text)?);
     // Behind `/` a program does what nobody else may set off: some of it sends things out.
     let of_person = if said.by == Who::Me && !foreign::is_wrote(w, thing, item)? { &*said.text } else { "" };
     // A room and a goal leave out the word at its beginning.

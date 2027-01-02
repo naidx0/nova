@@ -228,6 +228,14 @@ async fn storm(seed: u64) {
     }
 }
 
+/// How many turns of this message ended for being silent, so that Nova gave it to its agent once more.
+fn asked_again(w: &Window, thing: ThingId, token: &str) -> usize {
+    let said = |it: &&Item| matches!(&it.body, Body::Said(s) if tokens(&s.text).next() == Some(token));
+    let id = w.all(thing).find(said).map(|it| it.id);
+    let silent = |it: &&Item| matches!(&it.body, Body::Ended(e) if e.goes_on == id && e.reason == Some(Reason::Silent));
+    if id.is_none() { 0 } else { w.all(thing).filter(silent).count() }
+}
+
 fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTreeSet<ThingId>, answers: &[Answered]) {
     // What agents heard: how often each message, by its first word.
     let mut heard: HashMap<&str, usize> = HashMap::new();
@@ -297,6 +305,8 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
         }
         match all[0].2 {
             Sent::Taken if along == 1 => assert!(times <= 1, "seed {seed}: {token} was heard {times} times"),
+            // On a busy computer one is silent for too long before it did anything. Nova asks it once more, and says so.
+            Sent::Taken if times == 2 && asked_again(w, all[0].0, token) == 1 => {}
             Sent::Taken => assert_eq!(times, 1, "seed {seed}: {token} was taken"),
             Sent::Unsure => assert!(times <= 1, "seed {seed}: {token} is unsure, and was heard {times} times"),
             Sent::NotSent | Sent::TakenBack => assert_eq!(times + along, 0, "seed {seed}: {token} was not sent"),

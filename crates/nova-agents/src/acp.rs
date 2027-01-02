@@ -542,6 +542,11 @@ impl Empty {
     }
 }
 
+/// A prompt that failed. Each of them has its own fields for why, beside the words.
+fn refused(error: &Value, words: &str, desk: &mut Desk) -> Why {
+    desk.refuses(error["data"]["status"].as_u64(), text(&error["data"]["errorName"]), words)
+}
+
 fn is_grok(hello: &Value) -> bool {
     let more = hello["agentCapabilities"]["_meta"].as_object();
     more.is_some_and(|more| more.keys().any(|name| name.starts_with("x.ai/")))
@@ -1292,14 +1297,17 @@ impl Speaks {
                     let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
                     let why = if self.name == "opencode" {
                         desk.pays(opencode::pays(error, &words));
-                        opencode::failure(error, words, now)
+                        match opencode::failure(error, words, now) {
+                            Why::Failed(words) => refused(error, &words, desk),
+                            why => why,
+                        }
                     } else if error["data"]["status"] == 429
                         && let Some(wait) = error["data"]["retryAfterMs"].as_i64()
                     {
                         desk.pays(!crate::limits::is_everyday(&words));
                         Why::Limit { until: Some(now.saturating_add(wait)) }
                     } else {
-                        Why::Failed(words)
+                        refused(error, &words, desk)
                     };
                     self.over(Some((Value::Null, why)), desk);
                 }

@@ -2390,19 +2390,21 @@ impl Chat {
                 let first = i.run.and_then(|_| after().find(|it| it.run == i.run));
                 let begins = first.map(|it| it.n);
                 let not_sent = matches!(&i.body, Body::Said(it) if it.sent == Sent::NotSent);
+                // A try of its own that was refused. What was done in it stays below the message that asked for it.
+                let tried = |end: &Item| matches!(&end.body, Body::Ended(it) if it.goes_on == Some(i.id) && it.reason.is_some());
                 // Where it was read. A message that came meanwhile stands behind it.
                 let read = |place: u64| {
                     let works = |n: &u64| self.at(*n).is_some_and(|it| !matches!(it.body, Body::Said(_)));
                     (i.n + 1..=place.min(self.end())).rev().find(works)
                 };
                 let behind = match i.run {
-                    _ if waits(i) => wait.then_some(u64::MAX),
+                    _ if waits(i) && !after().any(tried) => wait.then_some(u64::MAX),
                     _ if i.stands.is_some() => i.stands.and_then(read),
                     // It began nothing, so it stays before what was written behind it.
                     _ if not_sent && first.is_some_and(is_end) => None,
                     Some(_) => {
-                        let end =
-                            after().take_while(|it| it.run != i.run).filter(|it| is_end(it)).last().map(|it| it.n);
+                        let end = after().take_while(|it| it.run != i.run).filter(|it| is_end(it) && !tried(it)).last();
+                        let end = end.map(|it| it.n);
                         end.filter(|end| end + 1 == self.end() || begins.is_some())
                     }
                     None => None,
@@ -4054,6 +4056,38 @@ mod tests {
         }
     }
 
+    /// What its agent did for it before the request was refused stays below it, also while it waits to go once more.
+    #[test]
+    fn a_message_that_goes_again_stands_before_its_first_try() {
+        let words = || Body::Words { text: "OK".into(), done: true };
+        let of = |to: Option<u64>, reason| {
+            Body::Ended(Ended { goes_on: to.map(|n| ItemId(id(n))), reason, ..Ended::default() })
+        };
+        let refused = Some(nova_model::Reason::TooLong);
+        // The second one came while the first was worked on.
+        let before = [
+            item(1, 1, Some(1), said(Sent::Taken)),
+            item(2, 1, Some(2), said(Sent::Taken)),
+            item(3, 1, Some(1), of(None, None)),
+            item(4, 1, Some(2), words()),
+        ];
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        chat.take([&before[..], &[item(5, 1, Some(2), of(Some(2), refused))]].concat());
+        chat.take(vec![item(2, 2, Some(2), said(Sent::Waiting)), item(6, 1, None, Body::Note("Fresh".into()))]);
+        assert_eq!(chat.late, [(3, 2)], "while it waits");
+        chat.take(vec![item(2, 3, Some(3), said(Sent::Starting))]);
+        chat.take(vec![item(2, 4, Some(3), said(Sent::Taken)), item(7, 1, Some(3), words())]);
+        assert_eq!(chat.late, [(3, 2)], "while it is worked on");
+        chat.take(vec![item(8, 1, Some(3), of(None, None))]);
+        assert_eq!(chat.late, [(3, 2)]);
+        // A turn that was ended for it was one of another message.
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let other = [item(5, 1, Some(2), of(Some(2), None)), item(6, 1, Some(3), words())];
+        chat.take([&before[..], &other].concat());
+        chat.take(vec![item(2, 2, Some(3), said(Sent::Taken))]);
+        assert_eq!(chat.late, [(5, 2)]);
+    }
+
     /// Entries come, change and are asked for from further up, all by chance. `refresh` compares itself with the slow way.
     #[test]
     fn who_came_late_is_the_same_as_for_one_who_goes_through_the_whole_talk() {
@@ -4069,7 +4103,14 @@ mod tests {
                 let run = to(5).checked_sub(1).map(|back| (n / 6 + 1).saturating_sub(back / 3));
                 let body = match to(8) {
                     0 | 1 => said([Sent::Taken, Sent::Waiting, Sent::Starting][to(3) as usize].clone()),
-                    2 => Body::Ended(Ended::default()),
+                    2 => {
+                        let goes_on = Some(to(12)).filter(|it| *it < 6).map(|back| ItemId(id(n.saturating_sub(back))));
+                        Body::Ended(Ended {
+                            goes_on,
+                            reason: goes_on.map(|_| nova_model::Reason::TooLong),
+                            ..Ended::default()
+                        })
+                    }
                     _ => Body::Words { text: "OK".into(), done: true },
                 };
                 let stands = matches!(body, Body::Said(_)).then(|| to(6)).filter(|it| *it < 4).map(|more| n + more);

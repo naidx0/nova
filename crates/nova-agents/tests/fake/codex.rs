@@ -766,6 +766,7 @@ impl Fake for Codex {
             }
             End::Stopped => self.over("interrupted", Value::Null),
             End::Failed(words) => self.over("failed", json!({"message": words, "codexErrorInfo": "serverOverloaded"})),
+            End::NoAnswer(says) => self.over("failed", says),
             End::Limit => {
                 let (kind, says) = reached();
                 let mut limits = json!({"primary": {"usedPercent": 100, "resetsAt": 1_800_000_000}, "secondary": null});

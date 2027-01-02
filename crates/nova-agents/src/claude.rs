@@ -139,6 +139,12 @@ impl Agent for Claude {
         Some(Arc::new(Self { home, ..Self::new(&self.program) }))
     }
 
+    fn weighs(&self, resume: &str) -> Option<u64> {
+        let all = std::fs::read_dir(home_of(self.home.as_ref(), HOME, ".claude")?.join("projects")).ok()?;
+        let name = format!("{resume}.jsonl");
+        all.flatten().find_map(|it| it.path().join(&name).metadata().ok()).map(|it| it.len())
+    }
+
     fn logs(&self, home: &Path) -> Option<Logs> {
         let own = home_of(self.home.as_ref(), HOME, ".claude")?;
         let first = self.home.is_none() || own == home.join(".claude");
@@ -908,7 +914,7 @@ impl Speak for Speaks {
             && let Some(mut it) = desk.compacted.take()
         {
             if line["isSynthetic"] == true {
-                it.says = summary(text(&line["message"]["content"])).into();
+                it.says = summary(&words::whole(&line["message"]["content"])).into();
             }
             desk.shortened(it);
         }
@@ -1025,7 +1031,11 @@ impl Speak for Speaks {
 /// What it says to itself of the talk so far, without what stands around it for the program.
 fn summary(says: &str) -> &str {
     let says = says.split_once("\nSummary:\n").map_or("", |it| it.1);
-    let ends = ["\n\nIf you need specific details from before", "\n\nThe messages after this summary"];
+    let ends = [
+        "\n\nIf you need specific details from before",
+        "\n\nThe messages after this summary",
+        "\nPlease continue the conversation from where",
+    ];
     ends.iter().fold(says, |says, end| says.split_once(end).map_or(says, |it| it.0)).trim()
 }
 
@@ -1516,18 +1526,21 @@ impl Speaks {
             _ => errors.join(" "),
         };
         let answer = said.clone();
+        // While it compacts it calls that no error, and gives no number.
+        let limited = line["api_error_status"] == 429
+            || self.shortens == Some(false) && nova_model::Reason::of(None, &said) == nova_model::Reason::Limit;
         let why = if text(&line["terminal_reason"]).starts_with("aborted") {
             Why::Stopped
+        } else if limited && self.limit.is_some() {
+            desk.pays(self.credits || !crate::limits::is_everyday(&said));
+            Why::Limit { until: self.limit.take() }
         } else if self.shortens == Some(false) && line["is_error"] != true {
             // Say because there is too little in it.
             Why::Failed(if said.is_empty() { format!("{LABEL} couldn't do this.") } else { said })
         } else if line["is_error"] != true {
             Why::Done
-        } else if line["api_error_status"] == 429 && self.limit.is_some() {
-            desk.pays(self.credits || !crate::limits::is_everyday(&said));
-            Why::Limit { until: self.limit.take() }
         } else {
-            Why::Failed(said)
+            desk.refuses(line["api_error_status"].as_u64(), "", &said)
         };
         let usage = &line["usage"];
         let all = line["total_cost_usd"].as_f64();
@@ -1691,11 +1704,14 @@ fn fill(usage: &Value) -> Option<Fill> {
     let parts = known.then(|| {
         let tokens = |row: &Value| row["tokens"].as_u64().unwrap_or(0);
         let tools = rows().filter(|row| row["id"] != "messages").map(tokens).sum::<u64>().min(used);
+        // "system_tools" and "mcp_tools" are tools. All else is told to it: its maker's words, the person's files, skills.
+        let told = |row: &&Value| row["id"] != "messages" && !text(&row["id"]).contains("tools");
+        let rules = Some(rows().filter(told).map(tokens).sum::<u64>().min(tools));
         let calls = usage["messageBreakdown"]["toolCallsByType"].as_array();
         let read = |call: &&Value| matches!(text(&call["name"]), "Read" | "NotebookRead");
         let files = calls.map(|calls| calls.iter().filter(read).filter_map(|call| call["resultTokens"].as_u64()).sum());
         let files = files.map(|files: u64| files.min(used - tools));
-        Parts { talk: used - tools - files.unwrap_or(0), files, tools }
+        Parts { talk: used - tools - files.unwrap_or(0), files, tools, rules }
     });
     let itself = usage["isAutoCompactEnabled"] == true;
     let shortens_at = usage["autoCompactThreshold"].as_u64().filter(|_| itself);
@@ -1768,6 +1784,18 @@ fn changes(result: &Value) -> Changes {
 mod tests {
     use super::*;
     use crate::Event;
+
+    #[test]
+    fn what_it_reads_of_a_session_at_each_start_is_the_file_of_that_one() {
+        let home = tempfile::tempdir().unwrap();
+        for (folder, name, size) in [("-work-shop", "s-1", 900), ("-work-shop", "s-2", 20), ("-work", "s-3", 7)] {
+            let at = home.path().join("projects").join(folder);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join(format!("{name}.jsonl")), vec![b' '; size]).unwrap();
+        }
+        let it = Claude::new("claude").at(home.path()).unwrap();
+        assert_eq!(["s-1", "s-3", "s-4"].map(|name| it.weighs(name)), [Some(900), Some(7), None]);
+    }
 
     /// Seen of 2.1.358: with a line for its model before it, the report stood under the helper's own last words once more.
     #[test]

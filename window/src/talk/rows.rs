@@ -2413,8 +2413,16 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     let early = nova.desk.lacks_end(thing);
     let helps = helps.filter(|_| !early);
     let ways = helps.and_then(|it| nova.desk.card(it, None)).map_or_else(Vec::new, |it| it.answers);
-    // The message itself has that button.
-    let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::of_choice(words::SEND_IT_AGAIN)).collect();
+    // The message itself has that button, whatever this card calls it.
+    let said = |i| match nova.desk.row(thing, i)?.is {
+        Is::Said(it) => Some(it.again),
+        _ => None,
+    };
+    let has_it = !ways.is_empty() && (0..nova.desk.rows(thing)).rev().find_map(said) == Some(true);
+    let same = |it: &nova_desk::Button| {
+        it.words == words::of_choice(words::SEND_IT_AGAIN) || has_it && nova.desk.sends_again(it)
+    };
+    let ways: Vec<_> = ways.into_iter().filter(|it| !same(it)).collect();
     // It goes on by itself at that hour. Another agent or account could still go on at once.
     let later = if helps.is_none() && !early { nova.desk.goes_on_then(thing) } else { None };
     let past = (helps.is_some() || later.is_some()).then(|| control::accounts::Past::of(nova, thing)).flatten();

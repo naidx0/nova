@@ -169,6 +169,7 @@ impl Host {
             );
         }
         did(w, &me, What::Forgot, None, &old.text)?;
+        leaves(w, old.id)?;
         w.drops_memory(&old, MomentBy::Session(thing))?;
         Ok(format!("Forgot: {}", old.text))
     }
@@ -521,6 +522,24 @@ pub fn heard_too(w: &mut Write, from: ThingId, to: ThingId, name: &str, agent: &
         all.extend(start);
     }
     hears_in(w, to, THERE, name, all)
+}
+
+/// What any agent heard in this thread and may still know.
+pub fn heard_here(w: &Write, thing: ThingId) -> Result<HashSet<Uuid>> {
+    let all = [START, SINCE].map(|when| w.kept::<Told>(when, thing.0));
+    let all: Vec<_> = all.into_iter().collect::<Result<_>>()?;
+    Ok(all.into_iter().flatten().flat_map(HashMap::into_values).flatten().collect())
+}
+
+/// Whether all of these are still remembered in the same words.
+pub fn all_hold(w: &Write, heard: &HashSet<Uuid>) -> Result<bool> {
+    let now: HashSet<Uuid> = w.memories()?.iter().filter(|it| it.counts()).map(wording).collect();
+    Ok(heard.is_subset(&now))
+}
+
+/// It is forgotten, and what an agent noted after it had heard it goes too.
+pub fn leaves(w: &mut Write, id: MemoryId) -> Result<()> {
+    w.memory(id)?.map_or(Ok(()), |it| crate::words::forgets_summaries_with(w, wording(&it)))
 }
 
 /// The agents here may not know any more what came with a message.

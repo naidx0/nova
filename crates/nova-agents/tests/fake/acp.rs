@@ -775,6 +775,7 @@ impl Fake for Acp {
                     End::Stopped => ("cancelled", ""),
                     End::Failed(words) => ("error", words),
                     End::Limit => ("rate_limit", ""),
+                    End::NoAnswer(_) => ("error", ""),
                 };
                 let usage = json!({"inputTokens": 7, "outputTokens": 2, "totalTokens": 9});
                 let end = json!({"sessionUpdate": "turn_completed", "prompt_id": "task-completed-7",
@@ -800,6 +801,10 @@ impl Fake for Acp {
             End::Failed(words) => {
                 self.running = false;
                 fail(&self.prompt, -32603, words);
+            }
+            End::NoAnswer(says) => {
+                self.running = false;
+                send(json!({"jsonrpc": "2.0", "id": self.prompt, "error": says}));
             }
             // As OpenCode says it.
             End::Limit => send(json!({"jsonrpc": "2.0", "id": self.prompt, "error": {

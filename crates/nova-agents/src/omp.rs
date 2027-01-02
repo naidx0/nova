@@ -1227,7 +1227,7 @@ impl Speaks {
             "completed" => Why::Done,
             "aborted" => Why::Stopped,
             _ if error["httpStatus"] == 429 => Why::Limit { until: None },
-            _ => Why::Failed(text(&error["message"]).into()),
+            _ => desk.refuses(error["httpStatus"].as_u64(), "", text(&error["message"])),
         };
         let spent = self.spent();
         self.forget();
@@ -1684,12 +1684,11 @@ mod tests {
         speaks.shortened(&json!({"tokensBefore": 100_000, "summary": "second"}), &mut desk);
         let second = desk.sent().last().unwrap()["id"].as_str().unwrap().to_owned();
         assert_ne!(first, second);
-        let reply = |id: &str, used: u64| {
-            json!({"type": "response", "id": id, "success": true, "data": {"contextUsage": {"tokens": used, "contextWindow": 200_000}}})
-        };
+        let reply = |id: &str, used: u64| json!({"type": "response", "id": id, "success": true, "data": {"contextUsage": {"tokens": used, "contextWindow": 200_000}}});
         speaks.answered(&reply(&first, 18_000), &mut desk);
         speaks.answered(&reply(&second, 10_000), &mut desk);
-        let measured: Vec<_> = desk.told().iter().filter_map(|e| if let Event::Measured(u) = e { Some(*u) } else { None }).collect();
+        let measured: Vec<_> =
+            desk.told().iter().filter_map(|e| if let Event::Measured(u) = e { Some(*u) } else { None }).collect();
         assert_eq!(measured, [10_000]);
     }
 }

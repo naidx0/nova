@@ -1349,3 +1349,21 @@ async fn neither_a_run_nor_its_helper_can_be_forked() {
         assert!(matches!(&no, Outcome::No(no) if no.words == words), "{no:?}");
     }
 }
+
+/// Nobody sits there, so what Nova can do by itself it does there too, and no more than once.
+#[tokio::test]
+async fn a_run_whose_answer_broke_off_is_asked_once_more_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let id = routine(&mut w, "Every hour refuse again stream disconnected before completion\nsay All is well").await;
+    w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    done(&mut w, id, 1).await;
+    assert!(
+        matches!(&begun(&w, id)[0].came, Came::Done(it) if it.contains("All is well")),
+        "{:?}",
+        begun(&w, id)[0].came
+    );
+    assert_eq!(told(folder.path()).iter().filter(|it| it.starts_with("refused ")).count(), 1);
+    assert!(w.decisions.iter().all(|it| it.state != Decided::Open));
+}

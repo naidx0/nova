@@ -7,6 +7,7 @@ use nova_model::health::{Amount, Span, Theirs, Used};
 use nova_model::{
     Answer, AskKind, CallState, Can, Fill, Parts, Pick, Plan, Retires, Rights, Spent, StepState, Tool, Wants, Why,
 };
+use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -65,7 +66,7 @@ fn agent(name: &str, program: &str) -> Box<dyn Agent> {
         "claude" => Box::new(Claude::new(program)),
         "codex" => Box::new(Codex { program, home: None }),
         "omp" => Box::new(Omp { program }),
-        "devin" | "antigravity" | "grok" => Box::new(Acp { program, ..known(name) }),
+        "devin" | "antigravity" | "grok" | "opencode" => Box::new(Acp { program, ..known(name) }),
         _ => Box::new(Acp { name: name.into(), label: "Fake".into(), program, args: vec![], held: None }),
     }
 }
@@ -143,6 +144,8 @@ struct Talk {
     place: Option<String>,
     /// What was left after it compacted its memory, where that is said apart.
     measured: Option<u64>,
+    /// What it still knew when its memory was made shorter last.
+    knows: String,
     forbidden: Option<bool>,
     /// The same of its plan.
     used: Option<Vec<Span>>,
@@ -169,6 +172,7 @@ impl Talk {
             ended: 0,
             fill: None,
             measured: None,
+            knows: String::new(),
             forbidden: None,
             place: None,
             used: None,
@@ -190,6 +194,9 @@ impl Talk {
                 event => break event,
             }
         };
+        if let Some(Event::Shortened(it)) = &event {
+            self.knows.clone_from(&it.says);
+        }
         match &event {
             Some(Event::Began(Some(key))) => {
                 self.began = self.ended + 1;
@@ -328,6 +335,7 @@ fn short(event: Event) -> String {
         Event::Spent(spent) => format!("spent {spent:?}"),
         Event::Pays => "pays".into(),
         Event::Place(place) => format!("place {place}"),
+        Event::Refused(reason) => format!("refused {reason:?}"),
         Event::Fill(fill) => format!("{fill:?}"),
         Event::Forbidden(is) => format!("forbidden {is}"),
         Event::Efforts { model, efforts } => format!("efforts {model} {efforts:?}"),
@@ -539,6 +547,105 @@ async fn a_failure_is_told_in_the_programs_words() {
         assert_eq!(lines.last().unwrap(), "ended Failed(\"the servers are down\")", "{}", talk.name);
         talk.say("hello").await;
         assert_eq!(talk.turn().await.last().unwrap(), "ended Done", "{}", talk.name);
+    });
+}
+
+/// One line that is really printed, or said in the docs, for each reason and each agent that has one: https://code.claude.com/docs/en/errors,
+/// https://developers.openai.com/codex/app-server, the types of the SDK of OpenCode, and the patterns in the source of OMP, which
+/// stand for the providers of the others as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_failed_is_told_by_its_reason_and_not_in_the_words_of_its_provider() {
+    let claude = |status: u64, says: &str| json!({"api_error_status": status, "result": says});
+    let codex = |info: Value, says: &str| json!({"message": says, "codexErrorInfo": info});
+    let omp = |status: u64, says: &str| json!({"message": says, "httpStatus": status});
+    let acp = |says: &str| json!({"code": -32603, "message": format!("Internal error: {says}")});
+    let open = |name: &str, status: u64, says: &str| json!({"code": -32603, "message": says, "data": {"service": "session", "errorName": name, "status": status}});
+    let long = |who: &str| format!("This session is too long for {who}.");
+    let out = |who: &str| format!("Your {who} sign-in expired.");
+    let unread = |who: &str| format!("{who} couldn't read this session's history.");
+    let broke = "The response broke off.".to_owned();
+    let all = [
+        ("claude", claude(400, "Prompt is too long"), long("Claude Code")),
+        ("claude", claude(413, "Request too large (max 32MB). Accumulated images"), long("Claude Code")),
+        ("claude", claude(401, "OAuth token has expired. Please run /login"), out("Claude")),
+        ("claude", claude(401, "API Error: 401 Invalid authentication credentials"), out("Claude")),
+        ("claude", claude(400, "API Error: 400 orphaned tool_result in conversation history."), unread("Claude Code")),
+        (
+            "claude",
+            claude(400, "API Error: 400 thinking blocks in the latest message cannot be modified"),
+            unread("Claude Code"),
+        ),
+        (
+            "claude",
+            json!({"result": "API Error: The response stopped arriving. The response above may be incomplete."}),
+            broke.clone(),
+        ),
+        (
+            "codex",
+            codex(json!("contextWindowExceeded"), "Codex ran out of room in the model's context window."),
+            long("Codex"),
+        ),
+        ("codex", codex(json!("unauthorized"), "unexpected status 401 Unauthorized: Missing bearer"), out("Codex")),
+        ("codex", codex(json!("badRequest"), "No tool output found for function call call_9x2kQ."), unread("Codex")),
+        ("codex", codex(json!("badRequest"), "The encrypted content gAAA could not be verified."), unread("Codex")),
+        (
+            "codex",
+            codex(
+                json!({"responseStreamDisconnected": {"httpStatusCode": null}}),
+                "stream disconnected before completion: idle timeout waiting for SSE",
+            ),
+            broke.clone(),
+        ),
+        ("omp", omp(400, "This model's maximum context length is 200000 tokens."), long("OMP")),
+        ("omp", omp(401, "Unauthorized"), out("OMP")),
+        ("omp", omp(400, "messages.3.content.0: Invalid `signature` in `thinking` block"), unread("OMP")),
+        ("omp", omp(400, "Function call is missing a thought_signature"), unread("OMP")),
+        ("omp", json!({"message": "Provider stream stalled while waiting for the next event"}), broke.clone()),
+        (
+            "grok",
+            acp("This model's maximum prompt length is 262144 but the request contains 270000 tokens"),
+            long("Grok Build"),
+        ),
+        ("grok", acp("Not signed in as someone@example.com. Run `grok login`."), "You're signed out.".into()),
+        (
+            "antigravity",
+            acp("The input token count (1200000) exceeds the maximum number of tokens allowed"),
+            long("Antigravity"),
+        ),
+        ("opencode", open("ContextOverflowError", 400, "Request failed"), long("OpenCode")),
+        ("opencode", open("ProviderAuthError", 401, "Request failed"), out("OpenCode")),
+        ("opencode", open("APIError", 400, "tool_use ids were found without tool_result blocks"), unread("OpenCode")),
+    ];
+    for (name, says, reads) in all {
+        let program = FAKES.iter().find(|it| it.0 == name).map_or(opencode::PROGRAM, |it| it.1);
+        let mut talk = Talk::new(name, program).await;
+        fs::write(talk.folder.0.join("no-answer"), says.to_string()).unwrap();
+        talk.say("no answer").await;
+        let lines = talk.turn().await;
+        assert_eq!(lines.last().unwrap(), &format!("ended Failed({reads:?})"), "{name}: {says}");
+    }
+}
+
+/// Whatever else a provider says stands in the talk, in the list and in a notice, and a screen is shared. Who it was, where it
+/// lives and with what it signed in is not in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_provider_says_comes_without_addresses_keys_and_accounts() {
+    let says = r#"API Error: 422 {"type":"error","error":{"type":"x","message":"Ann's team (ann@example.com) cannot use gpt-6.1-sol with key sk-live-Ab3dEf6hIj9kLmN2 in org-Zx81kQ0pLm7vT2sW, see https://example.com/u/ann?id=7. Look in /Users/ann/shop/main.rs"},"request_id":"req_011CQAb12Cd34Ef56Gh78"}"#;
+    every!(talk {
+        let own = match talk.name {
+            "claude" => json!({"api_error_status": 422, "result": says}),
+            "codex" => json!({"message": says, "codexErrorInfo": "other"}),
+            "omp" => json!({"message": says, "httpStatus": 422}),
+            _ => json!({"code": -32603, "message": says}),
+        };
+        fs::write(talk.folder.0.join("no-answer"), own.to_string()).unwrap();
+        talk.say("no answer").await;
+        let lines = talk.turn().await;
+        let end = lines.last().unwrap();
+        assert!(end.contains("cannot use gpt-6.1-sol with key"), "{}: {end}", talk.name);
+        for no in ["ann@", "sk-live", "org-Zx81", "https:", "/Users/ann", "req_011", "{"] {
+            assert!(!end.contains(no), "{}: {no} in {end}", talk.name);
+        }
     });
 }
 
@@ -3355,7 +3462,7 @@ async fn how_full_its_memory_is_and_with_what_as_far_as_it_says() {
         let mut expect = Fill { used: 105, all: 1000, ..Fill::default() };
         if talk.name == "claude" {
             // Tools that it would first have to load are not in there, nor is what it keeps free.
-            expect.parts = Some(Parts { talk: 45, files: Some(30), tools: 30 });
+            expect.parts = Some(Parts { talk: 45, files: Some(30), tools: 30, rules: Some(15) });
             expect.shortens_at = Some(900);
         }
         assert_eq!(talk.holds(105).await, expect, "{}", talk.name);
@@ -3374,10 +3481,23 @@ async fn a_grok_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     assert_eq!(lines.last().unwrap(), "ended Done");
 }
 
+/// Then it waits for the hour like any other turn. Claude Code calls that end no error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_at_its_limit_while_it_compacts_says_until_when() {
+    let mut talk = of(FAKES[0], Rights::All, "no plan").await;
+    talk.say("hello").await;
+    talk.turn().await;
+    talk.shorten().await;
+    assert_eq!(talk.turn().await.last().unwrap(), "ended Limit { until: Some(1800000000000) }");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
     every!(talk {
-        let ends = |lines: Vec<String>| lines.into_iter().filter(|line| !line.starts_with("spent")).collect::<Vec<_>>();
+        let ends = |lines: Vec<String>| {
+            let counts = |line: &String| !line.starts_with("spent");
+            lines.into_iter().filter(counts).collect::<Vec<_>>()
+        };
         talk.shorten().await;
         let lines = ends(talk.turn().await);
         if !shortens(talk.name) {
@@ -3402,7 +3522,7 @@ async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
         talk.shorten().await;
         talk.turn().await;
         let now = talk.holds(40).await;
-        let parts = (talk.name == "claude").then_some(Parts { talk: 10, files: Some(0), tools: 30 });
+        let parts = (talk.name == "claude").then_some(Parts { talk: 10, files: Some(0), tools: 30, rules: Some(15) });
         assert_eq!((now.all, now.parts), (1000, parts), "{}", talk.name);
     });
 }
@@ -3464,6 +3584,9 @@ async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
         let lines = talk.turn().await;
         let times = lines.iter().filter(|line| *line == "shortened").count();
         assert_eq!(times, usize::from(shortens(talk.name)), "{}: {lines:?}", talk.name);
+        // Of these two it is known what they know now: whoever goes on after them can be told.
+        let knows = if ["claude", "omp"].contains(&talk.name) { "They said hello." } else { "" };
+        assert_eq!(talk.knows, knows, "{}: {lines:?}", talk.name);
         // Until then it says that it is at it.
         let at = |what: &str| lines.iter().rposition(|line| line == what);
         let (on, off) = (at("shortens true"), at("shortens false"));

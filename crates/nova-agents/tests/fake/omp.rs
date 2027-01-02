@@ -942,6 +942,7 @@ impl Fake for Omp {
             End::Done => self.over("completed", Value::Null),
             End::Stopped => self.over("aborted", Value::Null),
             End::Failed(words) => self.over("error", json!({"message": words, "httpStatus": 500, "retryable": true})),
+            End::NoAnswer(says) => self.over("error", says),
             End::Limit => {
                 self.over("error", json!({"message": "You've hit your limit", "httpStatus": 429, "retryable": false}))
             }

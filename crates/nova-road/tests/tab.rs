@@ -1466,7 +1466,7 @@ async fn a_press_names_the_card_as_it_was_seen() {
     assert!(why(row).starts_with("The branch moved"), "{row}");
     let mut press = button(row, "Remove from this list");
     let valid = press.clone();
-    button(row, "Resume");
+    button(row, "Retry");
     press["seen"] = json!("0");
     assert!(!win.takes(&press), "another card was read");
     win.press(valid.clone());

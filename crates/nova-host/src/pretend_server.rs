@@ -399,6 +399,10 @@ impl PretendServer {
                 Ok("Done".into())
             }
             "last" if self.is("basket") => Ok(format!("Basket: {}", self.basket.borrow())),
+            // So many rows.
+            "find" if let Some(Ok(rows)) = text("what").strip_prefix("long ").map(str::parse::<u32>) => {
+                Ok((1..=rows).map(|n| format!("row {n} of the long list\n")).collect())
+            }
             "find" | "buy" | "gift" => Ok(format!("{name}: {}", text("what"))),
             "key" if key.ends_with("s3cret-0123456789") => Ok("The key is right".into()),
             "key" => Err("The key is wrong".into()),

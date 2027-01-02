@@ -16,13 +16,17 @@
 //! stop),
 //! `deaf` (does not hear stop), `misses` (words into its turn come too late, and it says so a moment after the end), `between` (words into its turn are read only before its next step), `hush` (first: never says that it began), `twice` (says that it began, what it ran and that it ended twice),
 //! `weak <model> <words>` (says them, but not with that model: then it says that it could not),
-//! `fail <words>`, `die`, `wake <ms>` (begins again by itself right after the end, for so long),
+//! `fail <words>`, `refuse <shorter, anew, again, ever> <words>` (its request fails with them until its memory was made shorter, until
+//! it began without one, until it was asked once more, or each time; without words it stands still instead. What stood before that in the
+//! message it does not do again when it is told to go on), `die`, `wake <ms>` (begins again by itself right after the end, for so long),
 //! `clock <minutes>` (the engine's clock stands so far ahead of the real one, or behind it),
 //! `help <name> <step>` (a helper within its program, told as Claude Code tells of one: `asks <kind> | <description> | <order>`,
 //! `behind`, `run`, `ran`, `read`, `say`, and at the end `done` or `fail` with what it reports),
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
-//! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log; `unseen` behind it: it does not look how full it is then; `late`: it says that only at the step `measured`),
+//! `answers <model>` (from now on that one does), `full <percent> <tokens>` (so full is its memory now, and so many it holds; the second can be left out), `shorten <words>` (makes it a tenth of that and says these words of it, as it does without words when it is told to, and is at it for as long as there is a file `shortens-long` beside the log; `unseen` behind it: it does not look how full it is then; `late`: it says that only at the step `measured`),
+//! `packs <percent>` (so full it is from now on each time that it made its memory shorter), `grows <percent>` (so much more of
+//! it is full, and at 80% it makes it shorter at the end of its turn),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
 //! that long, the nth time of m; all of it can be left out).
 //!
@@ -85,6 +89,7 @@ use crate::{
     errands::{AT, NOBODY, WRITTEN},
     goals::{TURN, WISH},
     memory::MAY_MATTER,
+    mends::BEGAN,
     plans::{STANDS, STEP},
     rooms::SINCE,
     routines::{CUT_OFF, RUN},
@@ -98,7 +103,7 @@ use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell,
 use nova_model::health::Span;
 use nova_model::{
     AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Compacted, Fill, ModelInfo, Parts, Phase, Plan,
-    Rights, Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
+    Reason, Rights, Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
 };
 use serde_json::{Value, json};
 use std::{
@@ -574,6 +579,9 @@ impl Pretend {
                         offers: start.offers,
                         forks,
                         model: model.into(),
+                        label: label.into(),
+                        knows: start.resume.is_some(),
+                        long: true,
                         deaf: false,
                         misses: false,
                         missed: vec![],
@@ -590,6 +598,8 @@ impl Pretend {
                             .unwrap_or_default(),
                         nova: start.about.starts_with("You are Nova") && !start.guarded,
                         used,
+                        all: ALL,
+                        packs: None,
                         opened: String::new(),
                         found: String::new(),
                         unanswered: false,
@@ -898,6 +908,7 @@ pub fn fill(all: &mut Options, quick: bool) {
             start: ms(400),
             stop: ms(200),
             quiet: ms(400),
+            shortens: ms(3_000),
             idle: ms(5_000),
             tidy: ms(300),
             hold: ms(400),
@@ -1031,6 +1042,11 @@ struct Talk {
     /// Its helpers, by the names that the script gives them.
     asked: HashMap<String, Call>,
     model: String,
+    /// As the person knows it.
+    label: String,
+    /// It was told of something before this message, and its memory was not made shorter since.
+    knows: bool,
+    long: bool,
     offers: bool,
     /// Its program can begin in a copy of a talk, and says where each turn ended.
     forks: bool,
@@ -1053,6 +1069,10 @@ struct Talk {
     nova: bool,
     /// How many tokens are in its memory.
     used: u64,
+    /// And how many it holds.
+    all: u64,
+    /// So many percent of that are left when it made itself shorter.
+    packs: Option<u64>,
     /// The id of what it opened last.
     opened: String,
     /// The first tool that it found last.
@@ -1212,6 +1232,7 @@ impl Talk {
             let me = step.unwrap_or(&self.me).to_owned();
             let goes_on =
                 text.starts_with(DONE) || text.starts_with("What you waited for") || text.starts_with("You asked: ");
+            let again = text.contains(BEGAN);
             let mut text = if text.starts_with(CLASH) {
                 fs::read_to_string(self.log.0.with_file_name("settles")).unwrap_or("say I left it".into())
             } else if let Some((_, more)) = text.split_once(GOES_ON) {
@@ -1237,8 +1258,16 @@ impl Talk {
             } else if !me.is_empty() {
                 self.log.note(&began);
             }
+            // It remembers what it did, or reads it in what it was told.
+            if again {
+                let more = text.strip_prefix(BEGAN).unwrap_or(&text);
+                let from = more.find("\nrefuse ").map_or(more, |at| &more[at..]);
+                text = from.trim_start().into();
+            }
             let times = if text.contains("twice") { 2 } else { 1 };
-            let why = match self.play(&key, &text).await {
+            let came = self.play(&key, &text).await;
+            self.knows = true;
+            let why = match came {
                 Ok(()) => Why::Done,
                 Err(End::Ended(why)) => why,
                 Err(End::Died) => return,
@@ -1276,6 +1305,18 @@ impl Talk {
                 return;
             }
         }
+    }
+
+    /// As the drivers say it of the real ones.
+    async fn fails(&mut self, words: &str) -> End {
+        let words = words.replace("\\n", "\n");
+        let reason = Reason::of(None, &words);
+        if reason != Reason::Other
+            && let Err(end) = self.tell(Event::Refused(reason)).await
+        {
+            return end;
+        }
+        End::Ended(Why::Failed(reason.says(&self.label, &words)))
     }
 
     /// A turn nobody asked for, however long it takes.
@@ -1553,7 +1594,11 @@ impl Talk {
                     self.tell(Event::Ready { resume: Some("talk-1".into()), model }).await?;
                 }
                 "full" => {
-                    self.used = (ALL * count / 100).max(LEAST);
+                    if let Some(all) = rest.split_once(' ').and_then(|it| it.1.parse().ok()) {
+                        self.all = all;
+                    }
+                    self.used = (self.all * rest.split(' ').next().and_then(|it| it.parse().ok()).unwrap_or(0) / 100)
+                        .max(LEAST);
                     self.fill().await?;
                 }
                 "shorten" => {
@@ -1567,10 +1612,17 @@ impl Talk {
                         self.rest(Some(20)).await?;
                     }
                     self.tell(Event::Shortens(false)).await?;
+                    // What keeps it from that: the words of `fail`, or `limit` and its minutes.
+                    if let Ok(why) = fs::read_to_string(self.log.0.with_file_name("shortens-not")) {
+                        let Some(count) = why.strip_prefix("limit ") else { return Err(self.fails(&why).await) };
+                        let until = nova_store::now() + (count.parse().unwrap_or(1.0) * 60_000.0) as i64;
+                        return Err(End::Ended(Why::Limit { until: Some(until) }));
+                    }
                     // One that does not look how full it is says the number of before.
                     if rest != "unseen" {
-                        self.used = (self.used / 10).max(LEAST);
+                        self.used = self.packs.map_or(self.used / 10, |it| self.all * it / 100).max(LEAST);
                     }
+                    self.long = false;
                     let says =
                         if ["unseen", "late"].contains(&rest) { String::new() } else { rest.replace("\\n", "\n") };
                     self.tell(Event::Shortened(Compacted { says, ..Compacted::default() })).await?;
@@ -1580,8 +1632,32 @@ impl Talk {
                         _ => self.measured().await?,
                     }
                 }
+                "grows" => {
+                    self.used += self.all * count as u64 / 100;
+                    if self.used * 5 >= self.all * 4 {
+                        lines.push_back("shorten".into());
+                    }
+                }
+                "packs" => self.packs = Some(count),
                 "measured" => self.measured().await?,
-                "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
+                "fail" => return Err(self.fails(rest).await),
+                "refuse" => {
+                    let (until, words) = rest.split_once(' ').unwrap_or((rest, ""));
+                    let line = format!("refused {rest}");
+                    let passes = match until {
+                        "shorter" => !self.long || !self.knows,
+                        "anew" => !self.knows,
+                        "again" => self.log.read().lines().any(|it| it == line),
+                        _ => false,
+                    };
+                    if !passes {
+                        self.log.note(&line);
+                        if words.is_empty() {
+                            self.rest(None).await?;
+                        }
+                        return Err(self.fails(words).await);
+                    }
+                }
                 "limit" | "costs" => {
                     // One that is about money has an hour too.
                     if step.eq_ignore_ascii_case("costs") {
@@ -1617,9 +1693,15 @@ impl Talk {
             self.tell(Event::Ready { resume: Some(format!("talk-1 {}", self.used)), model: None }).await?;
         }
         let (tools, files) = (self.used.min(16_000) / 2, self.used / 4);
-        let parts = Some(Parts { talk: self.used - tools - files, files: Some(files), tools });
-        self.tell(Event::Fill(Fill { used: self.used, all: ALL, parts, shortens_at: Some(160_000), shortened: 0 }))
-            .await
+        let parts = Some(Parts { talk: self.used - tools - files, files: Some(files), tools, rules: Some(tools / 4) });
+        self.tell(Event::Fill(Fill {
+            used: self.used,
+            all: self.all,
+            parts,
+            shortens_at: Some(self.all / 5 * 4),
+            shortened: 0,
+        }))
+        .await
     }
 
     fn edit(&self, what: &str) -> std::io::Result<Changes> {

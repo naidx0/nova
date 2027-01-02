@@ -10,10 +10,10 @@ use nova_store::{Result, Write};
 use uuid::Uuid;
 
 use crate::acts::{self, LONG, Then};
-use crate::rooms;
 use crate::tools::refuse;
 use crate::turn::{Attempt, Order};
 use crate::words;
+use crate::{mends, rooms};
 
 const READ: &str = "It was already read.";
 const ELSEWHERE: &str = "It's being edited in another window.";
@@ -234,6 +234,7 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
             said.sent = Sent::TakenBack;
             put(w, to, all)?;
             put(w, it, said)?;
+            mends::joins(w, thing, *item, *with)?;
             looks_at(w, thing, *with)
         }
         DoWaiting::Back { item } => {
@@ -287,11 +288,14 @@ pub fn sent_now(w: &mut Write, item: &Item) -> Result<()> {
     acts::goes_on(w, item.thing)
 }
 
-/// All that waits, as it goes.
+/// All that waits, as it goes. What goes again was there before all others, and its agent may have begun with it.
 pub fn in_order(w: &Write, thing: ThingId) -> Result<Vec<Item>> {
     let mut all: Vec<_> = w.unfinished(thing)?.into_iter().filter(is_waiting).collect();
     if let Some(it) = w.thing(thing)?.filter(|it| !it.waiting.order.is_empty()) {
         all.sort_by_key(|item| it.waiting.place(item.id));
+    }
+    if let Some(first) = mends::is_first(w, thing)? {
+        all.sort_by_key(|item| item.id != first);
     }
     Ok(all)
 }
