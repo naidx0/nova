@@ -414,15 +414,25 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
 
 /// Looks at this place of the screen again and again, until what it gives is called: when each look was, and how much light lay
 /// there on the ground of its first dot.
-fn watches([x, y, w, h]: [i32; 4]) -> impl FnOnce() -> Vec<(f64, f64)> {
+fn watches(at: [i32; 4]) -> impl FnOnce() -> Vec<(f64, f64)> {
+    looks_at(at, |dots| {
+        let ground = f64::from(dots[0][0]);
+        dots.iter().map(|it| (f64::from(it[0]) - ground).abs()).sum::<f64>()
+    })
+}
+
+/// The same with what `of` says to the dots of each look.
+fn looks_at<T: Send + 'static>(
+    at: [i32; 4],
+    of: impl Fn(Vec<[u8; 3]>) -> T + Send + 'static,
+) -> impl FnOnce() -> Vec<(f64, T)> {
     let ends = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let end = ends.clone();
     let looks = std::thread::spawn(move || {
         let mut all = vec![];
         while !end.load(std::sync::atomic::Ordering::Relaxed) {
-            let dots = screen([x, y, w, h]);
-            let ground = f64::from(dots[0][0]);
-            all.push((clock(), dots.iter().map(|it| (f64::from(it[0]) - ground).abs()).sum::<f64>()));
+            let dots = screen(at);
+            all.push((clock(), of(dots)));
         }
         all
     });
@@ -541,6 +551,79 @@ fn a_sign_that_moves_on_is_never_missing_on_the_screen() {
     notes("moves-on", &told);
     assert!(turns >= 40, "{told}");
     assert!(wrong.is_empty(), "{wrong:?}\n{told}");
+}
+
+/// A session asks something and goes to the top of the list, and those over it go down by one. Somebody watches the list: once the
+/// words under a name have set off, that name is gone from where it stood, too. What the system leaves in place of one that goes
+/// (`Over::changes`) would lie over the row that comes there, which had the wrong name for a moment then.
+#[test]
+fn no_name_stays_on_the_screen_where_another_row_comes() {
+    /// Where the list is, and how long a refresh takes, with something for a look that came late.
+    const LIST: [i32; 4] = [30, 60, 190, 640];
+    const ONE: f64 = 20.0;
+    let Some(mut it) = Real::with(1.0, crate::calm_tests::list_of_a_day) else { return };
+    let dot = |x: i32, y: i32| ((y - LIST[1]) * LIST[2] + x - LIST[0]) as usize;
+    let inside = |[x, y, w, h]: [i32; 4]| {
+        let [right, bottom] = [(x + w).min(LIST[0] + LIST[2]), (y + h).min(LIST[1] + LIST[3])];
+        [x.max(LIST[0]), y.max(LIST[1]), right, bottom]
+    };
+    // Which dots there are letters, and how many of them are still lit.
+    let letters = |was: &[[u8; 3]], at: [i32; 4]| -> Vec<(usize, f64)> {
+        let [left, top, right, bottom] = inside(at);
+        let ground = f64::from(was[dot(left, top)][0]);
+        let all = (top..bottom).flat_map(|y| (left..right).map(move |x| dot(x, y)));
+        all.filter(|it| (f64::from(was[*it][0]) - ground).abs() > 40.0).map(|it| (it, ground)).collect()
+    };
+    let lit = |look: &[[u8; 3]], of: &[(usize, f64)]| {
+        let lit = of.iter().filter(|(at, ground)| (f64::from(look[*at][0]) - ground).abs() > 20.0).count();
+        lit as f64 / of.len().max(1) as f64
+    };
+    let (mut told, mut longest, mut names) = (String::new(), 0.0_f64, 0);
+    let mut asked: Option<String> = None;
+    for n in 0..9 {
+        if let Some(name) = asked.take() {
+            crate::calm_tests::asks(&mut it.s, &name, false);
+        }
+        // The rows come to their places, and the system has the names.
+        it.lives(1500);
+        let mut had: Vec<_> = it.places().into_iter().filter(|it| it.1.contains("\"name\"")).collect();
+        had.sort_by_key(|it| it.2[1]);
+        let Some(last) = had.last().map(|it| it.0) else { break };
+        let under = |it: &Real, node: NodeId| -> [i32; 4] {
+            let doc = &it.s.window.ui;
+            let row = doc.closest(node, ".session").expect("its row");
+            let at = doc.rect_now(doc.query_all_in(row, ".works-in").unwrap()[0]).raw();
+            [at.x as i32, at.y as i32, at.w as i32, at.h as i32]
+        };
+        let was = screen(LIST);
+        // The one that asks says something else under its name at once, so there the one over it says when they set off.
+        let places: Vec<_> = had[..had.len() - 1].iter().map(|one| (one.2, under(&it, one.0))).collect();
+        let name = it.s.window.ui.text_content(last);
+        let all = looks_at(LIST, |dots| dots);
+        crate::calm_tests::asks(&mut it.s, &name, true);
+        it.lives(300);
+        let all = all();
+        asked = Some(name);
+        for (stood, under) in &places {
+            let (title, line) = (letters(&was, *stood), letters(&was, *under));
+            let stale = all.iter().filter(|it| lit(&it.1, &line) < 0.7 && lit(&it.1, &title) > 0.9).map(|it| it.0);
+            let stale: Vec<_> = stale.collect();
+            let long = stale.first().map_or(0.0, |first| (stale[stale.len() - 1] - first) * 1000.0);
+            let gone = all.iter().filter(|it| lit(&it.1, &line) < 0.7).count();
+            told += &format!("{n}: at {}, {} dots of letters and {} under them, ", stood[1], title.len(), line.len());
+            told += &format!(
+                "{} looks, {gone} after it set off, its name stayed in {} for {long:.0} ms\n",
+                all.len(),
+                stale.len()
+            );
+            (longest, names) =
+                (longest.max(long), names + usize::from(gone > 0 && title.len() > 50 && line.len() > 20));
+        }
+    }
+    println!("{told}");
+    notes("names-that-stay", &told);
+    assert!(names >= 8, "{told}");
+    assert!(longest <= ONE, "{longest}\n{told}");
 }
 
 /// Seconds that all processors together were busy so far, and those of this program.
