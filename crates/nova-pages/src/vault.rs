@@ -22,6 +22,8 @@ pub fn at(n: usize) -> String {
 /// What can open it. Another one that a later Nova adds stays as it is.
 pub const BY_HELLO: &str = "hello";
 pub const BY_CODE: &str = "code";
+/// So many codes that were shown and not saved still open it.
+const SHOWN: usize = 4;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Opener {
@@ -83,23 +85,48 @@ impl Vault {
         self.by.iter().any(|it| it.by == BY_HELLO && it.of == of)
     }
 
-    /// From now on this opens it too, in the place of the last one of its kind.
-    pub fn takes(&mut self, own: &Own, by: &str, with: &[u8]) -> Option<()> {
-        let sealed = BASE64.encode(wraps(with, &own.seed[..], by)?);
-        let of = if by == BY_HELLO { BASE64.encode(Key::of(with).lock().bytes()) } else { String::new() };
+    /// From now on this Hello opens it, in the place of the last one.
+    pub fn takes_hello(&mut self, own: &Own, signed: &[u8]) -> Option<()> {
+        let sealed = BASE64.encode(wraps(signed, &own.seed[..], BY_HELLO)?);
+        let of = BASE64.encode(Key::of(signed).lock().bytes());
         self.lock = own.named();
-        self.by.retain(|it| it.by != by);
-        self.by.push(Opener { by: by.into(), sealed, of, saved: false, more: Map::new() });
+        self.by.retain(|it| it.by != BY_HELLO);
+        self.by.push(Opener { by: BY_HELLO.into(), sealed, of, saved: false, more: Map::new() });
         Some(())
     }
 
-    /// Whether there is a code, and whether the person has it.
-    pub fn code(&self) -> Option<bool> {
-        self.by.iter().find(|it| it.by == BY_CODE).map(|it| it.saved)
+    /// From now on this code opens it too. Those that are saved stay, and of those that were only shown the last ones: more of
+    /// them than windows can stand there at once.
+    pub fn takes_code(&mut self, own: &Own, with: &[u8], saved: bool) -> Option<()> {
+        let sealed = BASE64.encode(wraps(with, &own.seed[..], BY_CODE)?);
+        let shown = |it: &Opener| it.by == BY_CODE && !it.saved;
+        while self.by.iter().filter(|it| shown(it)).count() >= SHOWN
+            && let Some(first) = self.by.iter().position(shown)
+        {
+            self.by.remove(first);
+        }
+        self.by.push(Opener { by: BY_CODE.into(), sealed, of: String::new(), saved, more: Map::new() });
+        Some(())
     }
 
-    pub fn code_is_saved(&mut self) {
-        self.by.iter_mut().filter(|it| it.by == BY_CODE).for_each(|it| it.saved = true);
+    /// Whether there is a code, and whether the person has one.
+    pub fn code(&self) -> Option<bool> {
+        let mut codes = self.by.iter().filter(|it| it.by == BY_CODE).peekable();
+        codes.peek()?;
+        Some(codes.any(|it| it.saved))
+    }
+
+    /// The person has this one. Those from before it go: it is the newest that somebody saved. `false`: it does not open this.
+    pub fn code_is_saved(&mut self, with: &[u8]) -> bool {
+        let opens = |it: &Opener| {
+            let sealed = BASE64.decode(&it.sealed).ok().filter(|_| it.by == BY_CODE);
+            sealed.is_some_and(|sealed| unwraps(with, &sealed, BY_CODE).is_some())
+        };
+        let Some(at) = self.by.iter().position(opens) else { return false };
+        let mut n = 0..;
+        self.by.retain(|it| n.next().is_some_and(|n| it.by != BY_CODE || n == at || n > at && !it.saved));
+        self.by.iter_mut().filter(|it| opens(it)).for_each(|it| it.saved = true);
+        true
     }
 }
 
@@ -251,7 +278,7 @@ mod tests {
     fn what_a_later_nova_adds_to_it_stays() {
         let own = Own::new().unwrap();
         let mut it = Vault::new(&own);
-        it.takes(&own, BY_HELLO, b"signed").unwrap();
+        it.takes_hello(&own, b"signed").unwrap();
         let mut value: Value = serde_json::from_slice(&it.bytes().unwrap()).unwrap();
         value["since"] = 7.into();
         value["by"]
@@ -259,8 +286,8 @@ mod tests {
             .unwrap()
             .push(serde_json::json!({ "by": "computer", "sealed": "AAAA", "which": "b" }));
         let mut it = Vault::read(&serde_json::to_vec(&value).unwrap()).unwrap();
-        it.takes(&own, BY_CODE, b"a code").unwrap();
-        it.takes(&own, BY_HELLO, b"signed anew").unwrap();
+        it.takes_code(&own, b"a code", true).unwrap();
+        it.takes_hello(&own, b"signed anew").unwrap();
         let now: Value = serde_json::from_slice(&it.bytes().unwrap()).unwrap();
         assert_eq!((&now["since"], &now["by"][0]["which"]), (&7.into(), &"b".into()));
         assert!(it.opens(BY_HELLO, b"signed").is_none() && it.opens(BY_CODE, b"signed anew").is_none());
