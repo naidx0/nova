@@ -38,6 +38,8 @@ const ANSWERS: Duration = Duration::from_secs(8);
 const ASKS: Duration = Duration::from_secs(60);
 /// So long after our answer a greeting is done, also far away.
 const HEARD: Duration = Duration::from_millis(500);
+/// For the relay to bring a call that came on a direct way.
+const BRINGS: Duration = Duration::from_secs(2);
 /// How long until a relay that is gone is asked again: each second for two minutes, then less and less.
 fn again(gone: Duration) -> Duration {
     Duration::from_secs(match gone.as_secs() {
@@ -544,20 +546,22 @@ impl Device {
             return incoming.await.ok();
         }
         let (way, began) = (TransportAddr::from(incoming.remote_addr()), SystemTime::now());
-        let mut greeting = std::pin::pin!(incoming.into_future());
+        let (mut greeting, mut missed) = (std::pin::pin!(incoming.into_future()), None);
         let peer = tokio::select! {
             biased;
             peer = &mut greeting => peer,
             () = tokio::time::sleep(HEARD), if !way.is_relay() => {
                 // When this computer slept in between, that says nothing of the way.
                 if began.elapsed().is_ok_and(|it| it < 6 * HEARD) {
-                    self.failed.doubts(&way);
+                    missed = Some(self.failed.doubts(&way));
                 }
                 greeting.await
             }
         };
         let peer = peer.ok()?;
         self.failed.works(&way);
+        // It was only far away.
+        self.failed.missed().retain(|at| Some(*at) != missed);
         self.failed.came(Some(peer.remote_id()));
         self.learns(&peer);
         Some(peer)
@@ -933,8 +937,8 @@ struct Bad {
 #[derive(Default)]
 struct Failed {
     ways: Mutex<VecDeque<Bad>>,
-    /// When an answer got lost last, or a greeting was not done in time.
-    missed: Mutex<Option<Instant>>,
+    /// When answers got lost a moment ago, or greetings were not done in time.
+    missed: Mutex<Vec<Instant>>,
 }
 
 impl Failed {
@@ -942,20 +946,25 @@ impl Failed {
         self.ways.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn missed(&self) -> MutexGuard<'_, Option<Instant>> {
-        self.missed.lock().unwrap_or_else(|e| e.into_inner())
+    /// Who missed an answer has called again by then.
+    fn missed(&self) -> MutexGuard<'_, Vec<Instant>> {
+        let mut all = self.missed.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|at| at.elapsed() < dial::SPARE + BRINGS);
+        all
     }
 
     /// An answer got lost there.
     fn mark(&self, way: &TransportAddr, who: EndpointId) {
-        *self.missed() = Some(Instant::now());
+        self.missed().push(Instant::now());
         self.adds(Bad { way: way.clone(), who: Some(who), ends: None, since: None });
     }
 
     /// A greeting there was not done in time. Whoever called can have left in that moment. So the way counts again by itself.
-    fn doubts(&self, way: &TransportAddr) {
-        *self.missed() = Some(Instant::now());
+    fn doubts(&self, way: &TransportAddr) -> Instant {
+        let now = Instant::now();
+        self.missed().push(now);
         self.for_a_while(way);
+        now
     }
 
     /// Each time a little later.
@@ -998,11 +1007,10 @@ impl Failed {
     /// The same call comes over the relay as well, a moment later. Who still calls here after two seconds in which the relay did
     /// not bring them has only this way, and one of their calls is let in.
     fn leaves_to_relay(&self, way: &TransportAddr) -> bool {
-        const BRINGS: Duration = Duration::from_secs(2);
         let is_bad = |it: &Bad| it.way == *way && it.ends.is_none_or(|(end, _)| Instant::now() < end);
         // Who just missed our answer calls again, and that call can come first on another of their addresses.
-        let missed = self.missed().is_some_and(|at| at.elapsed() < dial::SPARE + BRINGS);
-        if missed && !way.is_relay() && !self.ways().iter().any(is_bad) {
+        let missed = !way.is_relay() && !self.missed().is_empty();
+        if missed && !self.ways().iter().any(is_bad) {
             self.for_a_while(way);
         }
         let who = {

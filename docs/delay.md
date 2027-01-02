@@ -357,7 +357,8 @@ place of the 20 s in the table above.
   relay, so nobody waits for it.
 * Who answers a call on a direct way and is not greeted within half a second sets that
   way aside for 20 s, then for 40 s, and so on up to five minutes. Whoever called can
-  have left in that moment, and that says nothing of the way.
+  have left in that moment, and that says nothing of the way. Far apart a greeting
+  takes longer than that. As soon as it is done, all of this is taken back.
 * As long as a line to a computer stands, also one that it opened itself, the kit
   sends each call only where that line goes. So a call that brought nothing for three
   seconds closes it, if it goes the direct way and this computer has its relay. The
