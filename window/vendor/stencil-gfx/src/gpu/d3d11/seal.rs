@@ -111,13 +111,15 @@ impl Seal {
 
 #[cfg(test)]
 mod tests {
+	use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::w};
+
 	use super::Seal;
 	use crate::gpu::{Adapter, InstanceDesc, d3d11::Direct3D11};
 
+	/// Nobody brought these two, so the first start of each version loaded the
+	/// compiler for them alone.
 	#[test]
-	fn nova_what_seals_a_window_is_compiled_once_and_kept() {
-		let dir = std::env::temp_dir().join(format!("nova-seal-{}", std::process::id()));
-		crate::set_shader_cache(dir.clone());
+	fn nova_what_seals_a_window_is_compiled_by_nobody() {
 		let device = pollster::block_on(async {
 			for adapter in Adapter::<Direct3D11>::list(InstanceDesc::default()).await {
 				if let Ok(device) = adapter.open().await {
@@ -126,10 +128,10 @@ mod tests {
 			}
 			panic!("no Direct3D 11 device");
 		});
-		let kept = || std::fs::read_dir(&dir).map_or(0, Iterator::count);
-		let before = kept();
+		// SAFETY: it only asks.
+		let compiler = || unsafe { GetModuleHandleW(w!("d3dcompiler_47.dll")) };
+		assert!(compiler().is_err(), "somebody else needs it, so this test sees nothing");
 		Seal::new(&device.0.raw.0).unwrap();
-		assert_eq!(kept() - before, 2, "both of its programs lie on the disk");
-		let _ = std::fs::remove_dir_all(dir);
+		assert!(compiler().is_err(), "the compiler is there");
 	}
 }
