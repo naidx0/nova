@@ -823,7 +823,11 @@ fn pictures_of_what_is_too_long_and_of_the_way_back() {
     b.press("#side-0-1-see");
     b.until("the files", |s| s.says(".differs-words").contains("z.md"));
     let last = *b.all(".differs-words .differs-does").last().unwrap();
-    b.window.ui.scroll_into_view(last, ScrollBlock::End);
+    // The sheet grows still at the first, and then its end is further down.
+    for _ in 0..2 {
+        b.window.ui.scroll_into_view(last, ScrollBlock::End);
+        b.run(1_000.0);
+    }
     shots(&mut b, "8-too-long");
     b.key(Key::Escape, Default::default());
     b.run(400.0);
