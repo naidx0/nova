@@ -255,7 +255,7 @@ async fn one_reads_what_is_different_in_two_skills() {
     {
         let ask = AskCarry::Words { road: ROAD.into(), one: says(stays, one).remove(0) };
         let Ok(GotCarry::Words(all)) = asks_for(&mut near, ask).await else { panic!("no words") };
-        let [Words { path, lines, cut: false, ends: false }] = &all[..] else { panic!("{all:?}") };
+        let [Words { path, lines, cut: false, ends: false, empty: false }] = &all[..] else { panic!("{all:?}") };
         assert_eq!(path, "SKILL.md");
         let of = |is| lines.iter().filter(|it| it.is == is).map(|it| it.text.clone()).collect::<Vec<_>>();
         use nova_model::changes::Is;

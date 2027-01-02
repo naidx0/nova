@@ -237,3 +237,36 @@ impl Host {
         self.installs(files, view, parts, &chosen)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use nova_store::{Keep, Store};
+
+    fn adds(w: &mut Write, name: &str) -> nova_store::Result<Uuid> {
+        let id = Uuid::now_v7();
+        let view = Plugin { id, name: name.into(), parts: vec![], defaults: 0, issue: None, servers: vec![] };
+        let (folder, source) = (id.to_string(), Uuid::nil());
+        let it = Installed { view, source, folder, servers: vec![], skills: vec![], hooks: vec![], files: vec![] };
+        w.keep(PLUGINS, id, Some(&it)).map(|()| id)
+    }
+
+    /// Another one of its name was added after one looked. That one was never to go, so it stays and nothing comes beside it.
+    #[test]
+    fn what_was_added_by_its_name_since_one_looked_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = Store::open(&dir.path().join("nova.db")).unwrap();
+        book.write(Keep::Disk, |w| {
+            let looked_at = adds(w, "shop")?;
+            let aside = goes(w, looked_at)?.unwrap();
+            let newer = adds(w, "shop")?;
+            assert!(goes(w, looked_at)?.is_none());
+            assert!(matches!(comes(w, aside), Err(nova_store::Error::No(no)) if no.code == NoCode::Clash));
+            let all: Vec<_> = w.all_kept::<Installed>(PLUGINS)?.into_iter().map(|it| it.0).collect();
+            assert_eq!(all, [newer]);
+            Ok(())
+        })
+        .unwrap();
+    }
+}

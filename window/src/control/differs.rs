@@ -158,7 +158,7 @@ fn words(doc: &mut Document, at: NodeId, seen: &Seen) -> NodeId {
             for it in all, key = it.path.clone() {
                 <div>
                     <p class="differs-does fades">{&it.path}</p>
-                    if it.lines.is_empty() { <p class="differs-does">{if it.cut { "Too long to show here" } else if it.ends { "Only the line ends are different" } else { "This file can't be shown as text" }}</p> }
+                    if it.lines.is_empty() { <p class="differs-does">{if it.cut { "Too long to show here" } else if it.ends { "Only the line ends are different" } else if it.empty { "This file is empty" } else { "This file can't be shown as text" }}</p> }
                     for (n, line) in it.lines.iter().enumerate(), key = n { <div>{|doc: &mut Document, at| changes::reads(doc, at, line)}</div> }
                     if it.cut && !it.lines.is_empty() { <p class="differs-does">"The rest is too long to show here"</p> }
                 </div>

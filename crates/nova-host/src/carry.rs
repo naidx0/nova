@@ -380,12 +380,12 @@ impl Host {
                     let both = text(old).zip(text(new));
                     let lines = both.map(|(old, new)| nova_changes::compare(&old, &new));
                     // Not the same, and still no line is another one.
-                    let ends = on_both && lines.as_ref().is_some_and(Vec::is_empty);
+                    let none = lines.as_ref().is_some_and(Vec::is_empty);
                     let mut lines = lines.unwrap_or_default();
                     let cut = lines.len() > left;
                     lines.truncate(left);
                     left -= lines.len();
-                    Words { path, lines, cut, ends }
+                    Words { path, lines, cut, ends: none && on_both, empty: none && !on_both }
                 })
             };
             Ok(files.into_iter().filter_map(differs).collect())

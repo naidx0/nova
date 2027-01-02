@@ -225,9 +225,12 @@ impl Desk {
         let mut all: Vec<(&str, Vec<String>)> = vec![];
         for it in &self.carry.swaps {
             let Some(by) = self.changed_by(it, long) else { continue };
+            let name = self.swap_name(it);
             match all.iter_mut().find(|it| it.0 == by) {
-                Some(of) => of.1.push(self.swap_name(it)),
-                None => all.push((by, vec![self.swap_name(it)])),
+                // It came more than once.
+                Some(of) if of.1.contains(&name) => {}
+                Some(of) => of.1.push(name),
+                None => all.push((by, vec![name])),
             }
         }
         let says = |by: &str, all| match by {
@@ -273,7 +276,7 @@ impl Desk {
             }
             match it.why {
                 Some(why) => drop(whys.insert(format!("{}.", why.trim_end_matches('.')))),
-                None => back.extend(name),
+                None => back.extend(name.filter(|it| !back.contains(it))),
             }
         }
         self.carry.brought.retain(|it| !it.all.is_empty());

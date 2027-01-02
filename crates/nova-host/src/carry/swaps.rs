@@ -164,7 +164,20 @@ impl Host {
         over: Uuid,
         by: Option<String>,
     ) -> Came<Option<Uuid>> {
-        let _one = self.swaps.lock().await;
+        let one = self.swaps.lock().await;
+        let came = self.takes_its_place(it, files, over, by).await;
+        // What could not be ended has its way back in the list, as soon as nobody is at it.
+        drop(one);
+        came.inspect_err(|_| self.says_swaps())
+    }
+
+    async fn takes_its_place(
+        self: &Arc<Self>,
+        it: Carried,
+        files: Vec<CarriedFile>,
+        over: Uuid,
+        by: Option<String>,
+    ) -> Came<Option<Uuid>> {
         let (host, one) = (self.clone(), it.clone());
         let before = move || {
             host.settle_swaps();
@@ -175,9 +188,7 @@ impl Host {
         }
         let id = Uuid::now_v7();
         let (host, one) = (self.clone(), it.clone());
-        let aside = blocking(move || host.puts_aside(id, &one, over, by)).await;
-        // What could not be ended has its way back in the list.
-        aside.inspect_err(|_| self.says_swaps())?;
+        blocking(move || host.puts_aside(id, &one, over, by)).await?;
         let (kind, key, is) = (it.kind, it.key.clone(), it.stamp);
         let landed = match it.kind {
             Carries::Setting => Ok(None),
@@ -197,7 +208,7 @@ impl Host {
                 false => Ok(Some(id)),
             },
         };
-        blocking(done).await.inspect_err(|_| self.says_swaps())
+        blocking(done).await
     }
 
     fn puts_aside(self: &Arc<Self>, id: Uuid, it: &Carried, over: Uuid, by: Option<String>) -> Came<()> {
@@ -343,7 +354,7 @@ impl Host {
 
     /// What one of these took the place of is here again, and what stood there goes aside. Once more changes nothing.
     pub(super) async fn undoes(self: &Arc<Self>, all: Vec<Uuid>) -> Vec<Undone> {
-        let _one = self.swaps.lock().await;
+        let one = self.swaps.lock().await;
         // The newest first: what it put aside is what the one before it put there.
         let mut newest: Vec<_> = all.iter().take(MOST).copied().collect();
         newest.sort_unstable_by(|a, b| b.cmp(a));
@@ -355,6 +366,7 @@ impl Host {
             let gone = no.as_ref().is_some_and(|no| no.code == NoCode::Missing);
             came.insert(id, Undone { id, why: no.map(|no| no.words), waits: false, gone });
         }
+        drop(one);
         self.says_swaps();
         all.iter().filter_map(|id| came.get(id).cloned()).collect()
     }
