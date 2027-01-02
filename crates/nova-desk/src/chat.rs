@@ -2903,6 +2903,12 @@ impl Chat {
         over.into_iter().for_each(|(_, id)| self.touch(id));
     }
 
+    /// The one at this place says something that its session knows, and that is another now.
+    pub(crate) fn touch_at(&mut self, n: Option<u64>) {
+        let it = self.items.iter().find(|it| Some(it.n) == n).map(|it| it.id);
+        it.into_iter().for_each(|id| self.touch(id));
+    }
+
     /// What waits says who answers it or what it waits for, and that is another one now.
     pub(crate) fn touch_names(&mut self) {
         let named = |i: &&Item| match &i.body {

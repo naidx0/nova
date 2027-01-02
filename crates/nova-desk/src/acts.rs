@@ -9,6 +9,7 @@ use crate::{
     chat::{Chat, State, Typed},
     control,
     drafts::Known,
+    fork,
     list::Project,
     places::{Strip, View},
     plans, routines,
@@ -365,7 +366,9 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
             (it.is, it.stuck) = (if *take { Copying::Goes(Who::Me) } else { out }, None);
         }
         (Act::Later { until, .. }, Row::Thing(thing)) if thing.mark == Mark::Asks => thing.times.later = *until,
+        (Act::InCopy { .. }, Row::Thing(thing)) => fork::apply(act, thing),
         (Act::Say { text, files, pick, .. }, Row::Thing(thing)) => {
+            fork::apply(act, thing);
             thing.settled = false;
             thing.touched = thing.touched.max(at);
             thing.moment = thing.moment.max(Some(at));
@@ -2024,7 +2027,7 @@ impl Desk {
     /// Its computer has it or hears of it with the next `take`. Before its engine is there nobody was told to make it, and
     /// what is said to it until then is lost.
     pub fn is_told(&self, thing: ThingId) -> bool {
-        let waits = |it: &Sending| !it.said && matches!(it.act, Act::Make { .. });
+        let waits = |it: &Sending| !it.said && matches!(it.act, Act::Make { .. } | Act::Fork { .. });
         !self.slips.get(&thing.0).is_some_and(|it| it.acts.iter().any(waits))
     }
 
@@ -2158,7 +2161,7 @@ impl Desk {
         let thing = ThingId(about);
         let item = item_of(&slip.acts[at].act);
         let held = self.chats.iter().find(|c| c.thing == thing).zip(item).and_then(|(c, i)| c.item(i));
-        let makes = matches!(slip.acts[at].act, Act::Make { .. } | Act::MakeWorkspace { .. });
+        let makes = matches!(slip.acts[at].act, Act::Make { .. } | Act::MakeWorkspace { .. } | Act::Fork { .. });
         let lets = matches!(slip.acts[at].act, Act::RightsHere { .. });
         // One that came too late says nothing: what was chosen after it counts.
         let strict = lets && matches!(&outcome, Outcome::No(no) if no.code != NoCode::Late);
@@ -2274,6 +2277,10 @@ impl Desk {
                     self.show(Show::Box(thing));
                     return;
                 }
+                if let Act::Fork { id, from } = act {
+                    self.overlay(about);
+                    self.no_fork(id, from);
+                }
                 match answered {
                     Some(ask) => self.answer_refused(thing, ask, &why),
                     None => self.say_note(&why),
@@ -2377,7 +2384,13 @@ impl Desk {
             let mut row = self.under.entry(about).or_insert_with(|| shown.get(&about).map(|r| r.row.clone())).clone();
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
                 // All times in the row are by the clock of its computer.
-                row = apply(&sending.act, row, sending.at + self.hosts[h].fast);
+                let at = sending.at + self.hosts[h].fast;
+                row = match sending.act {
+                    Act::Fork { id, from } if row.is_none() => {
+                        self.thing(from).map(|it| Row::Thing(it.fork(id, u64::MAX, at)))
+                    }
+                    _ => apply(&sending.act, row, at),
+                };
             }
             // It asked more than this one thing, and goes on asking when this is answered.
             let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));

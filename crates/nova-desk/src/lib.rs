@@ -1813,6 +1813,11 @@ impl Desk {
                 if a.board != b.board {
                     self.show(Show::Tabs);
                 }
+                if a.forked != b.forked {
+                    self.show(Show::Box(thing));
+                    let line = b.forked.as_ref().map(|it| it.n);
+                    self.chats.iter_mut().filter(|it| it.thing == thing).for_each(|it| it.touch_at(line));
+                }
                 if a.copy != b.copy {
                     // Its line stands over the box of who asked it too.
                     b.from.into_iter().chain([thing]).for_each(|it| self.show(Show::Box(it)));

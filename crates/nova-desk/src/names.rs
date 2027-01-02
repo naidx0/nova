@@ -90,13 +90,14 @@ enum Act {
     Plan,
     Changes,
     Shorten,
+    Fork,
     /// It is a message, and the engine knows it by its first word.
     Goal,
     Routine,
 }
 
 /// By the names that Nova's own tool has for them.
-const ACTS: [(&str, &str, Act); 19] = [
+const ACTS: [(&str, &str, Act); 20] = [
     ("new", "Open a new session", Act::New),
     ("plan", "Open the plan of this session", Act::Plan),
     ("goal", "Work on until a command says that it is reached", Act::Goal),
@@ -104,6 +105,7 @@ const ACTS: [(&str, &str, Act); 19] = [
     ("compact", "Make the memory of this talk shorter", Act::Shorten),
     ("model", "Choose who answers", Act::Model),
     ("effort", "Choose how hard it thinks", Act::Model),
+    ("fork", "Continue from here in a new session", Act::Fork),
     ("settle", "Settle this session", Act::Deed(Deed::Settle)),
     ("rename", "Give this session another name", Act::With(Deed::Rename)),
     ("pin", "Keep this session on top", Act::Deed(Deed::Pin)),
@@ -436,6 +438,7 @@ impl Desk {
         match does {
             Act::Deed(Deed::Stop) => self.paper(thing).works,
             Act::Shorten => self.can_shorten(thing),
+            Act::Fork => self.can_fork(thing),
             Act::Goal => !self.is_nova(thing),
             Act::Routine => self.is_nova(thing) && self.works_alone(),
             Act::Model | Act::New | Act::Place(_) | Act::Deed(Deed::Beside) => true,
@@ -468,6 +471,7 @@ impl Desk {
             Act::Plan => Wish::Go(View::Plan(thing)),
             Act::Changes => Wish::Go(View::Changes(thing)),
             Act::Shorten => Wish::Shorten,
+            Act::Fork => Wish::Fork,
             Act::Goal => return None,
         })
     }
