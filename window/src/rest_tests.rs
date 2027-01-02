@@ -397,11 +397,9 @@ fn what_one_left_in_a_talk_is_there_an_hour_later() {
     trip(&mut s, 1.0);
     s.wheel(".talk-scroll", -50_000.0);
     s.run(300.0);
-    for opens in [".took", ".told-quiet"] {
-        s.press(opens);
-        s.run(400.0);
-    }
-    let step = s.all(".told-does").into_iter().find(|it| s.window.ui.text_content(*it).contains("npm test"));
+    s.press(".took");
+    s.run(400.0);
+    let step = s.all(".told-does").into_iter().find(|it| s.window.ui.text_content(*it).contains("Run the tests"));
     s.press_with(step.unwrap(), stencil_ui::PointerButton::Primary);
     s.run(500.0);
     let opened = |s: &mut Screen| {
@@ -442,11 +440,9 @@ fn a_step_whose_beginning_cannot_come_says_so() {
     s.run(300.0);
     s.wheel(".talk", -50_000.0);
     s.run(300.0);
-    for opens in [".took", ".told-quiet"] {
-        s.press(opens);
-        s.run(400.0);
-    }
-    let is = |it: &_| s.window.ui.text_content(*it).contains("npm test");
+    s.press(".took");
+    s.run(400.0);
+    let is = |it: &_| s.window.ui.text_content(*it).contains("Run the tests");
     let step = s.all(".told-does").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
     s.press_with(step, stencil_ui::PointerButton::Primary);
     s.run(500.0);
@@ -466,6 +462,8 @@ fn changes(s: &mut Screen) -> ThingId {
     });
     s.say(&format!("ran npm run lint => {}\nrun npm test => {}\nhold", lines("lint"), lines("ok")));
     s.until("it ran", |s| s.says(".told-says").contains("ok_29 "));
+    // The pictures of a test go faster than the clock at the wall, and by that one it has to have run for a moment.
+    crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
     s.window.nova.here().unwrap()
 }
 

@@ -305,7 +305,7 @@
 /* What it said before it began with something is the head of that: its sign, its own sentence, and what came of it at the end. */
 .told-chapter { display: flex; align-items: flex-start; width: 100%; min-width: 0; padding: 4px 0; color: var(--words); cursor: default; }
 /* Forty bright ones would be louder than the answer under them. */
-.in-story:not(.under-work) .told-chapter:not(.wrong, :hover, [aria-expanded="true"]) { color: var(--words2); }
+.of-past .told-chapter:not(.wrong, :hover, [aria-expanded="true"]) { color: var(--words2); }
 .told-chapter:focus-visible { outline-offset: 3px; border-radius: 4px; }
 .told-sign { flex: none; display: grid; place-items: center; width: 16px; height: 22px; margin-right: 9px; }
 .told-over { display: grid; place-items: center; width: 16px; height: 16px; color: var(--ok-ink); }

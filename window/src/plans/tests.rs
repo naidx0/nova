@@ -375,20 +375,23 @@ fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
     shop.until("it stopped", |it| matches!(it.steps[1].state, State::Stopped(_)));
     let thing = shop.plan().thing;
     shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
-    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped after"));
+    // How long that took says the line over the answer (182, #755).
+    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped"));
     shop.s.run(300.0);
     assert!(shop.s.all(".row-ended .end-failed").len() == 1, "{}", shop.s.text());
     assert_eq!(shop.s.says(".ended").trim(), why);
     assert!(!shop.s.text().contains("Planned src"), "{}", shop.s.text());
     // That it told its plan so is no step that one has to read.
-    // Who comes back finds what it did in one line.
+    // Who comes back finds all of it in one line.
     shop.s.window.nova.act(|d| d.go(View::Control));
     shop.s.run(600.0);
     shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
     shop.s.run(600.0);
-    let says = shop.s.says(".talk-rows");
-    let plans = says.matches("Planned").count();
-    assert!(says.contains("Read pay.ts") && plans == 1, "only where it made the plan: {says}");
+    // What it did stands in the hint of that line (182, #755).
+    let hint = |it| shop.s.window.ui.attr(it, "title").and_then(|it| it.text().map(|it| it.to_string()));
+    let hints: Vec<_> = shop.s.all(".took").into_iter().filter_map(hint).collect();
+    let plans = hints.iter().filter(|it| it.contains("Planned")).count();
+    assert!(hints.iter().any(|it| it.contains("ead pay.ts")) && plans == 1, "only where it made the plan: {hints:?}");
 
     shop.s.window.nova.act(|d| d.go(View::Plan(thing)));
     shop.s.run(300.0);
@@ -408,7 +411,8 @@ fn what_is_told_of_a_turn_that_stopped_stands_right_behind_that_word() {
     shop.until("it stopped", |it| matches!(it.steps[0].state, State::Stopped(_)));
     let thing = shop.plan().thing;
     shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
-    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped after"));
+    // How long that took says the line over the answer (182, #755).
+    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped"));
     for wide in [1_200.0, 480.0] {
         shop.s.window.ui.set_viewport(wide, 800.0, 2.0);
         shop.s.run(600.0);
@@ -1310,7 +1314,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     let field = format!("#{}", box_id(home));
     shop.press(&field);
     shop.s.say("run npm run build\nwait");
-    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Building it"));
+    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Build it"));
     // Below the split breakpoint the new pane takes the place of the talk.
     shop.s.press(".side-turns");
     shop.s.window.ui.set_viewport(900.0, 710.0, 1.0);
@@ -1325,7 +1329,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     assert!(!shop.there(".plan-starts") && shop.plan().waits());
     let [x, _, w, _] = shop.s.rect(shop.s.one(".plan-off"));
     assert!(w >= 16.0 && x >= left && x + w <= left + width + 1.0, "the way to it is in sight: {x} + {w}");
-    assert!(shop.s.says(".told-now:not(.bye)").contains("Building it"), "dismissing should never stop a turn");
+    assert!(shop.s.says(".told-now:not(.bye)").contains("Build it"), "dismissing should never stop a turn");
 }
 
 #[test]

@@ -221,6 +221,7 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
     );
     t.s.run(2_000.0);
     assert_eq!(says(&t), ["ok 5", "ok 6", "ok 7", "ok 8"], "what failed keeps them");
+    assert!(t.s.copies_all().contains("Run the tests 1 failed\nok 5\nok 6\nok 7\nok 8"), "{}", t.s.copies_all());
     t.does(Call { out: prints(3), ..ran("npm test", "8 passed") });
     t.s.run(1_000.0);
     assert_eq!(says(&t).len(), 4, "why it failed goes with its line");

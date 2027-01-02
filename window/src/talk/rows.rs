@@ -93,6 +93,8 @@ struct Shown {
     inside: u8,
     /// It is a part of work that goes on.
     works: bool,
+    /// Its turn is over.
+    past: bool,
     /// The talk begins with it, and nothing of it is still on its computer.
     first: bool,
     /// A step of the chapter whose head stands over it.
@@ -784,6 +786,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         },
         inside: row.inside,
         works: (row.inside > 0 || matches!(row.is, Is::Passed { .. })) && !row.over,
+        past: nova.desk.is_of_past(thing, row.id.item),
         first: i == 0 && !nova.desk.around(thing).older,
         headed: row.headed,
         turns: kind(&row.is) == "row-mine"
@@ -829,6 +832,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-last", shown.last_step);
     doc.toggle_class(node, "in-story", shown.inside > 0);
     doc.toggle_class(node, "under-work", shown.works);
+    doc.toggle_class(node, "of-past", shown.past);
     doc.toggle_class(node, "row-first", shown.first);
     doc.toggle_class(node, "still-wrong", row.wrong);
     doc.toggle_class(node, "inside-2", shown.inside == 2);
@@ -939,6 +943,11 @@ pub(super) fn lacks(nova: &Nova, thing: ThingId, id: RowId) -> Option<String> {
 /// The words of a row, as they stand there.
 pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
     let some = |all: &[&str]| all.iter().filter(|it| !it.is_empty()).copied().collect::<Vec<_>>().join(" ");
+    // Nobody takes the end of it for the whole.
+    let opened = |line: String, out: &str| {
+        let lacks = nova.desk.lacks_lines(thing, row.id).map(|it| it.0 + "\n").unwrap_or_default();
+        format!("{line}\n{lacks}{}", out.trim_end())
+    };
     match &row.is {
         Is::Said(it) => it.asked.map_or_else(|| it.says().into_owned(), |asked| format!("{asked}\n{}", it.text)),
         Is::Words { text, live } => all::plain(&words::drives(&nova.desk.answer_copy(thing, text, *live))),
@@ -946,9 +955,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
             let line = some(&[it.verb, &it.thing, &changes, it.came().unwrap_or_default()]);
             if it.open && !it.out.is_empty() {
-                // Nobody takes the end of it for the whole.
-                let lacks = nova.desk.lacks_lines(thing, row.id).map(|it| it.0 + "\n").unwrap_or_default();
-                format!("{line}\n{lacks}{}", it.out.trim_end())
+                opened(line, &it.out)
             } else {
                 std::iter::once(&line).chain(&it.last).map(|it| &**it).collect::<Vec<_>>().join("\n")
             }
@@ -975,7 +982,11 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
         Is::Rest { about, .. } => (*about).into(),
         Is::Live { it, .. } => {
             let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
-            some(&[&it.who, it.words(), &changes, &it.came, &it.wrong])
+            let line = some(&[&it.who, it.words(), &changes, &it.came, &it.wrong]);
+            match &it.open {
+                Some(open) if !open.out.is_empty() => opened(line, &open.out),
+                _ => std::iter::once(&line).chain(&it.last).map(|it| &**it).collect::<Vec<_>>().join("\n"),
+            }
         }
         Is::Head { says: name, figure, changes, .. } => {
             some(&[name, figure, &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed))])
