@@ -1,0 +1,13 @@
+Everyday words, before and after (#755). The same made-up session, 1440x900 and 480x800, looks "night" and "black", 2 dots per point.
+Name: <n>-<scene>-<look>-<width>-before.png and -after.png
+
+1-helpers            two helpers at work
+2-question           an agent asks before a command
+3-limit              the plan limit is reached, and the session resumes by itself
+4-failed             a message that waits for the plan limit to reset
+5-stopped            a session that was stopped, with its menu (1440) and the list of tabs (480)
+6-settings-agents    Settings, Agents
+7-settings-browser   Settings, Browser
+8-settings-computers Settings, Computers
+9-inbox              Inbox
+10-connections       Connections
