@@ -134,6 +134,29 @@ fn everything_comes_back_as_one_over_what_happened_meanwhile_and_can_be_undone()
 }
 
 /// The one that this is all for: the same line in the same second.
+/// A session that works in a copy is forked: both go on from the same state, and each brings into the project what is its own.
+#[test]
+fn a_copy_of_a_copy_begins_as_that_one_lies_there_and_belongs_to_the_same_project() {
+    let it = Copies::new(&[]);
+    let first = it.make("first");
+    change(&first, "3\n", "three\n");
+    fs::write(first.join("new.txt"), "new").unwrap();
+    it.w.write("b.txt", "the project goes on");
+    let second = it.at("second");
+    it.shelf.copy_too(&first, &second).unwrap();
+    assert_eq!(fs::read(second.join("a.txt")).unwrap(), fs::read(first.join("a.txt")).unwrap());
+    assert_eq!(fs::read_to_string(second.join("new.txt")).unwrap(), "new");
+    assert_eq!(it.shelf.changed(&second).unwrap(), (2, vec![]), "counted from where the first one began");
+    fs::write(second.join("more.txt"), "more").unwrap();
+    assert!(!first.join("more.txt").exists() && !it.w.root.join("more.txt").exists());
+    // It goes without the first one.
+    it.shelf.throw(&first).unwrap();
+    assert!(it.take("second").is_empty());
+    assert!(it.a().contains("three\n"));
+    assert_eq!((it.w.read("new.txt"), it.w.read("more.txt")), (b"new".to_vec(), b"more".to_vec()));
+    assert_eq!(it.w.read("b.txt"), b"the project goes on");
+}
+
 #[test]
 fn a_clash_changes_nothing_and_its_agent_settles_it_in_the_copy() {
     let it = Copies::new(&[]);
