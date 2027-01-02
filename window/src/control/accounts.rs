@@ -1,7 +1,6 @@
 //! Which of several sign-ins an agent uses: a small clear glass at what was pressed, over the settings too. A press on
 //! another one changes it, and nothing else ever does.
 
-use nova_desk::signed::What;
 use nova_desk::{
     Desk, HERE, Reach, Show,
     accounts::{Other, Row},
@@ -331,14 +330,11 @@ fn sign_out(at: usize, agent: String, it: Account) -> MenuItem {
 /// Of several accounts only this one goes. On the other computers it is the one that the person calls the same.
 pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, id: &str, command: &str) {
     nova.shut_over();
-    let d = &nova.desk;
+    let (d, what) = (&nova.desk, nova.desk.account_at(at, agent, id));
     let one = d.accounts(at, agent).filter(|it| it.several()).and_then(|it| it.get(id)).map(|it| it.name.clone());
     let all = d.agents_at(at).unwrap_or_default();
     let label = all.iter().find(|it| it.name == agent).map_or(agent.to_owned(), |it| it.label.clone());
-    let (what, name, line) = match one {
-        Some(name) => (What::Account(agent.into(), name.clone()), name, label),
-        None => (What::Agent(agent.into()), label, String::new()),
-    };
+    let (name, line) = one.map_or((label.clone(), String::new()), |name| (name, label));
     let it = Out { at, what, sign: marks::agent(agent), name, line, always: false };
     let command = command.to_owned();
     out::asks(nova, it, move |n, said| {

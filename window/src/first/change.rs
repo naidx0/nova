@@ -136,7 +136,7 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     let (sign, reaches) = (marks::agent(agent), known::reaches(agent));
     let it = Out {
         at,
-        what: What::Agent(agent.into()),
+        what: nova.desk.account_at(at, agent, ""),
         sign,
         name: label,
         line: reaches.map_or(String::new(), |it| format!("Also {it}")),

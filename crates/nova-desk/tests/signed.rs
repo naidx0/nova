@@ -631,14 +631,15 @@ fn a_sign_out_at_one_computer_counts_where_somebody_is_in_as_well() {
         it.all[at].write(rows(std::slice::from_ref(one)), vec![]);
     }
     it.rest();
-    let account = |name: &str| What::Account("claude".into(), name.into());
+    let account = |id: &str| it.app.desk.account_at(MAC, "claude", id);
+    let (work, home) = (account(""), account("2"));
     let plan = |id: &str| What::Plan("omp".into(), id.into());
     for (what, others, of) in [
         (site("shop.example"), &[STUDIO][..], Some(OutOf::Site("shop.example".into()))),
         (What::Agent("codex".into()), &[STUDIO], Some(OutOf::Account("codex".into()))),
         // By what the person calls it, wherever it stands in the list there.
-        (account("Home"), &[STUDIO], Some(OutOf::Account("claude".into()))),
-        (account("Work"), &[], None),
+        (home, &[STUDIO], Some(OutOf::Account("claude".into()))),
+        (work, &[], None),
         (plan("openai-codex"), &[STUDIO], Some(OutOf::Plan("omp".into(), "openai-codex".into()))),
         (plan("anthropic"), &[], None),
         // Its program has no command for all of it.

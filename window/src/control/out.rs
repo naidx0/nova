@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use nova_desk::signed::{What, own};
+use nova_desk::signed::What;
 
 use crate::float::{Ask, Yes};
 use crate::nova::Nova;
@@ -53,7 +53,7 @@ pub fn asks(nova: &mut Nova, it: Out, does: impl Fn(&mut Nova, Said) + 'static) 
         only(nova);
         return None;
     }
-    let on = if others.is_empty() { vec![at] } else { own(d) };
+    let on = d.asks_on(&what, at);
     let aside = (!others.is_empty()).then(|| {
         let does = move |n: &mut Nova| {
             n.shut_over();

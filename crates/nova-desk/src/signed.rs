@@ -299,6 +299,17 @@ impl Desk {
         }
     }
 
+    /// The account of an agent that a press at that computer is about.
+    pub fn account_at(&self, h: usize, agent: &str, id: &str) -> What {
+        let one = self.accounts(h, agent).filter(|it| it.several()).and_then(|it| it.get(id));
+        one.map_or_else(|| What::Agent(agent.into()), |it| What::Account(agent.into(), it.name.clone()))
+    }
+
+    /// Of which computers the question speaks when it is pressed at this one.
+    pub fn asks_on(&self, what: &What, at: usize) -> Vec<usize> {
+        if self.in_too(what, at).is_empty() { vec![at] } else { own(self) }
+    }
+
     /// The other computers on which somebody is in there as well, or which did not say that nobody is.
     pub fn in_too(&self, what: &What, at: usize) -> Vec<usize> {
         let all = signs(self);
