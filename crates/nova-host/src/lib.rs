@@ -42,6 +42,7 @@ mod leave;
 mod left;
 mod library;
 pub mod load;
+mod log;
 mod logs;
 mod loops;
 mod made;
@@ -874,24 +875,38 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     // An accept can already have taken a connection when another door or a worker wakes up.
     let (give, mut windows) = mpsc::channel(8);
     if let Some(mut other) = other {
+        other.logs_to(Arc::new(log::says));
         let give = give.clone();
         running.spawn(async move {
-            while let Ok(stream) = other.admit().await {
-                if give.send((stream, false)).await.is_err() {
-                    break;
+            let why = loop {
+                match other.admit().await {
+                    Ok(stream) => {
+                        if give.send((stream, false)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(why) => break why,
                 }
-            }
+            };
+            log::says(&format!("Other computers can't connect until Nova restarts: {why}."));
         });
     }
     running.spawn(async move {
+        let mut well = true;
         loop {
             match door.admit().await {
                 Ok(stream) => {
+                    well = true;
                     if give.send((stream, true)).await.is_err() {
                         break;
                     }
                 }
-                Err(_) => sleep(Duration::from_millis(100)).await,
+                Err(why) => {
+                    if std::mem::take(&mut well) {
+                        log::says(&format!("Nova's windows can't connect right now: {why}."));
+                    }
+                    sleep(Duration::from_millis(100)).await;
+                }
             }
         }
     });

@@ -148,6 +148,9 @@ pub struct Net {
     book: MemoryLookup,
 }
 
+/// The version of each second address. Nobody moves so often.
+const SECOND: u8 = 200;
+
 fn address(node: u8, version: u8) -> CustomAddr {
     CustomAddr::from_parts(KIND, &[node, version])
 }
@@ -312,6 +315,17 @@ impl Net {
         self.book.set_endpoint_info(EndpointAddr::from_parts(node.id, [TransportAddr::Custom(addr)]));
     }
 
+    /// This one can be reached on a second direct way as well, as with two kinds of addresses or a VPN.
+    #[cfg(test)]
+    #[cfg(feature = "relay-test")]
+    pub fn two_ways(&self, at: u8) {
+        let state = self.state();
+        let node = &state.nodes[&at];
+        let all = vec![node.addrs.get()[0].clone(), address(at, SECOND)];
+        let _ = node.addrs.set(all.clone());
+        self.book.set_endpoint_info(EndpointAddr::from_parts(node.id, all.into_iter().map(TransportAddr::Custom)));
+    }
+
     pub fn builder(&self, at: u8, id: EndpointId) -> iroh::endpoint::Builder {
         let port = self.port(at, id);
         Endpoint::builder(presets::Minimal)
@@ -342,6 +356,12 @@ struct Port {
 impl Port {
     fn addr(&self) -> CustomAddr {
         self.addrs.get()[0].clone()
+    }
+
+    /// Where this one is on the way that leads to `other`.
+    fn beside(&self, other: &CustomAddr) -> CustomAddr {
+        let all = self.addrs.get();
+        all.iter().find(|it| it.data()[1] == other.data()[1]).unwrap_or(&all[0]).clone()
     }
 
     fn packet(&self, to: &CustomAddr, data: &[u8]) {
@@ -375,7 +395,7 @@ impl Port {
             count.small += 1;
         }
         let Some(target) = nodes.get(&to.data()[0]) else { return };
-        if *cut || relay && day.relay.is_none() || target.addrs.get()[0] != *to {
+        if *cut || relay && day.relay.is_none() || !target.addrs.get().contains(to) {
             count.dropped += 1;
             return;
         }
@@ -416,12 +436,12 @@ impl Port {
                 return;
             };
             count.peak = count.peak.max(SLOTS - send.capacity());
-            let packet = Packet { from: self.addr(), data: data.into() };
+            let packet = Packet { from: self.beside(to), data: data.into() };
             let (net, sent, dst) = (self.net.clone(), *epoch, to.clone());
             tokio::spawn(async move {
                 tokio::time::sleep_until(due + Duration::from_millis(i * 3)).await;
                 let mut state = net.state();
-                if state.epoch == sent && state.nodes[&dst.data()[0]].addrs.get()[0] == dst {
+                if state.epoch == sent && state.nodes[&dst.data()[0]].addrs.get().contains(&dst) {
                     #[cfg(test)]
                     let packet = state.in_transit(packet);
                     #[cfg(test)]
@@ -485,7 +505,8 @@ impl CustomEndpoint for Port {
             return Poll::Ready(Err(io::ErrorKind::InvalidData.into()));
         }
         buf[0][..n].copy_from_slice(&packet.data);
-        info[0] = RecvInfo::new(packet.from, Some(self.addr()));
+        let here = self.beside(&packet.from);
+        info[0] = RecvInfo::new(packet.from, Some(here));
         meta[0].len = n;
         meta[0].stride = n;
         Poll::Ready(Ok(1))
