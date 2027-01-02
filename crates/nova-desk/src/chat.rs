@@ -2091,19 +2091,17 @@ impl Chat {
 
     /// The rows of the talks with other sessions that begin here. One that has none is seen whole once it was gone to.
     pub(crate) fn talks_at(&self, item: &Item, open: bool) -> Option<Is<'_>> {
-        let one = |other: ThingId, places: &[u64]| {
-            let items: Vec<_> = places.iter().filter_map(|n| self.at(*n)).collect();
-            Talk::of(other, &items, open, |it| self.items.iter().rev().any(|i| hops::answers(i).any(|to| to == it)))
+        let one = |other: ThingId, letters: &[(u64, ItemId)]| {
+            let items: Vec<_> = letters.iter().filter_map(|(n, id)| Some((self.at(*n)?, *id))).collect();
+            let called = self.talks.called.get(&other).map_or("", |it| it);
+            Talk::of(other, &items, called, open, |it| self.items.iter().rev().any(|i| hops::answers(i).any(|to| to == it)))
         };
         let all: Vec<_> = match self.talks.rows.get(&item.n) {
-            Some(all) => all.iter().filter_map(|(other, places)| one(*other, places)).collect(),
+            Some(all) => all.iter().filter_map(|(other, letters)| one(*other, letters)).collect(),
             None if self.talks.told.contains_key(&item.n) => {
-                let mut had = HashSet::new();
-                hops::others(item)
-                    .into_iter()
-                    .filter(|it| had.insert(*it))
-                    .filter_map(|other| one(other, &[item.n]))
-                    .collect()
+                let (names, mut had) = (hops::names_of(item), HashSet::new());
+                let of = |other| names.iter().filter(|it| it.0 == other).map(|it| (item.n, it.1)).collect::<Vec<_>>();
+                names.iter().filter(|it| had.insert(it.0)).filter_map(|it| one(it.0, &of(it.0))).collect()
             }
             None => return None,
         };
@@ -2136,14 +2134,15 @@ impl Chat {
             if turn().next().is_some() {
                 let helps = (n..=end).filter_map(|n| self.at(n)).filter(|i| starts(i));
                 let helps = helps.filter_map(|i| if let Body::Did(did) = &i.body { did.thing } else { None }).collect();
-                talks.read(turn(), &helps);
+                let apart = |a: u64, b: u64| (a + 1..b).filter_map(|n| self.at(n)).any(|i| !self.goes_along(i));
+                talks.read(turn(), &helps, apart);
             }
             n = end + 1;
         }
         self.talks = talks;
         let is = |n: &u64| dirty.binary_search(n).is_ok();
         let rows = self.talks.rows.range(first..=last);
-        let other = rows.filter(|(_, all)| all.iter().any(|it| it.1.iter().any(is))).map(|it| *it.0).collect();
+        let other = rows.filter(|(_, all)| all.iter().any(|it| it.1.iter().any(|it| is(&it.0)))).map(|it| *it.0).collect();
         Some((first, last, other))
     }
 
@@ -4671,7 +4670,7 @@ mod tests {
 
     /// The same one twice in a turn, before and behind words, and once more in the next.
     #[test]
-    fn the_same_session_has_a_row_of_its_own_name_in_each_turn() {
+    fn the_same_session_has_a_row_of_its_own_name_wherever_it_wrote() {
         let mut chat = Chat::new(ThingId(id(0)), false);
         let ends = || Body::Ended(Ended::default());
         let words = |text: &str| Body::Words { text: text.into(), done: true };
@@ -4692,7 +4691,7 @@ mod tests {
         stands_once(&mut chat, (1..).zip(all).map(|(n, body)| item(n, 1, run(n), body)).collect());
         let names = names_of(&chat);
         let whose: Vec<_> = names.iter().flat_map(|it| &it.1).map(|it| it.0.as_u128() - 1).collect();
-        assert_eq!(whose, [950, 951, 950], "{names:?}");
+        assert_eq!(whose, [950, 950, 951, 950], "where each came: {names:?}");
     }
 
     /// Two that were put to work here answer in one go, and the first of them two questions. Whoever goes to that message sees

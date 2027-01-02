@@ -2189,9 +2189,9 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
         [(902, Sent::Waiting, "Not delivered yet", json!(id)), (903, Sent::TakenBack, "Canceled", Value::Null)]
     {
         phone.desk.hear("web", Down::Items { thing, rev, items: vec![late(rev, sent)], older: None, anew: false });
-        // In the row of all that this one wrote in the turn.
+        // In a row where it came.
         let rows = phone.screen()["rows"].as_array().unwrap().clone();
-        let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
+        let row = rows.iter().rfind(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
         assert_eq!((&row["passed"][0]["stands"], &row["passed"][0]["cancels"]), (&json!(stands), &cancels), "{row}");
         // The press on it is heard only as long as there is one.
         assert_eq!(phone.takes(&json!({"action":"take_back","thread":thread,"item":id})), !cancels.is_null());
@@ -2212,7 +2212,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
         .collect();
     phone.desk.hear("web", Down::Items { thing, rev: 904, items: two.into(), older: None, anew: false });
     let rows = phone.screen()["rows"].as_array().unwrap().clone();
-    let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
+    let row = rows.iter().rfind(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
     assert_eq!((&row["passed"][0]["late"], &row["passed"][0]["cancels"]), (&json!(each), &Value::Null), "{row}");
     // One message with what two came back with is two rows in one, and opens into the words of both.
     let who = [(ThingId::new(), "Yes, up."), (ThingId::new(), "Not found")];
