@@ -72,7 +72,7 @@ pub fn allowed(what: Right) -> bool {
 /// Why the system would not even ask, in one sentence.
 pub fn cannot_ask(what: Right) -> Option<&'static str> {
     (what == Right::Listen && !says_why())
-        .then_some("This copy of Nova was made without the words that your Mac needs to ask you.")
+        .then_some("This copy of Nova can't ask for this permission. Download Nova again.")
 }
 
 /// Whether a Nova that starts now may do it. A program that runs hears of a yes for the screen only when it starts again.

@@ -211,7 +211,7 @@ const PLACES: [(&str, When, &str, Offered); 23] = [
     }),
     ("own_first", When::Never, "whoever has the default has the name of that model in the box", nowhere),
     ("slashes", When::Never, "what it lists is what stands there", nowhere),
-    ("names", When::Rests, "Suggest a new name", |s, _, _| in_menu(s, "Suggest a new name")),
+    ("names", When::Rests, "Rename automatically", |s, _, _| in_menu(s, "Rename automatically")),
     ("accounts", When::Rests, "Add another account", |s, _, agent| s.window.nova.desk.accounts(0, agent).is_some()),
     ("signs_out", When::Rests, "Sign out", |s, _, agent| known::signs_out(info(&s.window.nova.desk, agent)).is_some()),
 ];

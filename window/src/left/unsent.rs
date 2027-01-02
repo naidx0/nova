@@ -34,7 +34,7 @@ pub fn of(nova: &Nova, id: ThingId) -> Option<Unsent> {
             return (Icon::Inbox, gives::what(nova, &[it]));
         }
         if given::is_picture(path) {
-            return (Icon::Image, "picture");
+            return (Icon::Image, "image");
         }
         let sign = given::of(nova, path);
         let named = path.strip_prefix(NAMED).and_then(|it| it.parse().ok()).map(ThingId);

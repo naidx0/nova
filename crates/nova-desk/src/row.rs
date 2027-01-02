@@ -666,7 +666,7 @@ pub(crate) fn chose(answer: &Answer, choices: &[Choice], always: Option<&str>, a
     };
     match answer {
         Answer::Allow => "Allowed".into(),
-        Answer::AllowAlways if always == Some(words::ALLOW_THEIRS) => "Always allowed, by the app's own rules".into(),
+        Answer::AllowAlways if always == Some(words::ALLOW_THEIRS) => "Always allowed, by the agent's own rules".into(),
         Answer::AllowAlways if always == Some(words::ALLOW_LASTING) => "Always allowed, in every session".into(),
         Answer::AllowAlways => "Always allowed here".into(),
         Answer::Deny if allows => words::NOT_ALLOWED.into(),

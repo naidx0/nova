@@ -196,7 +196,7 @@ impl Book {
         if let Err(mut why) = it.writes(&undo.files, true, true, &Blobs::new()) {
             if why.words == CHANGED {
                 // It stays: the bytes are still there when the file is as it was.
-                why.words = "This changed again since, so it can't be undone here.".into();
+                why.words = "This has changed since then, so it can't be undone here.".into();
             }
             return Err(why);
         }

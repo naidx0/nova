@@ -93,7 +93,7 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
     let asks = w.runs("rm -r builds/2026");
     let question = w.chooses(&["No refund", "As a voucher"]);
     let failed = w.trouble("Tests failed", "2 of 48, both about the opening hours", None);
-    let limit = w.trouble("Your plan limit reached", "This session stands still.", Some(w.app.now + 3_600_000));
+    let limit = w.trouble("Plan limit reached", "This session stands still.", Some(w.app.now + 3_600_000));
     let says =
         |it: &Notice| (it.tells, it.who.clone(), it.place.clone(), it.what.clone(), it.more.clone(), answers(it));
     let is = |tells, who: &str, what: &str, more: &str, answers: &str| {
@@ -206,7 +206,7 @@ fn a_limit_that_asks_counts_at_the_head_of_the_list_as_it_does_in_the_inbox() {
             |it: &nova_desk::Left| if let nova_desk::Left::Default { asks, .. } = it { Some(*asks) } else { None };
         w.app.desk.left().iter().find_map(asks).unwrap() as usize
     };
-    w.trouble("Your plan limit reached", "This session stands still.", Some(w.app.now + 3_600_000));
+    w.trouble("Plan limit reached", "This session stands still.", Some(w.app.now + 3_600_000));
     assert_eq!((head(&w), w.app.desk.needs_me()), (1, 1));
 }
 

@@ -510,10 +510,10 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     };
     assert_eq!(lines(&world, 0), ("Sunday 10 to 16".into(), vec![]));
     let (says, acts) = lines(&world, 1);
-    assert!(says.starts_with("Plan resets at "), "{says}");
+    assert!(says.starts_with("Limit resets at "), "{says}");
     assert!(acts.is_empty(), "it would only meet the limit again: {acts:?}");
     let doing = world.app.desk.doing(home).unwrap();
-    assert!(doing.heard().ends_with("waiting for the plan to reset"), "{}", doing.heard());
+    assert!(doing.heard().ends_with("waiting for the plan limit to reset"), "{}", doing.heard());
 
     world.all[0].change(home, |it| it.limit = limit(now - 1));
     world.rest();
@@ -528,7 +528,7 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     world.all[0].change(home, waits);
     world.rest();
     assert_eq!(lines(&world, 0), ("Sunday 10 to 16".into(), vec![]));
-    assert!(lines(&world, 1).0.starts_with("Plan resets at "));
+    assert!(lines(&world, 1).0.starts_with("Limit resets at "));
 }
 
 /// With the next message it was only a line over the box. Put aside it waits there, and opened again it is whole.

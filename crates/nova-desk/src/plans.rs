@@ -131,7 +131,7 @@ impl Far {
             Self::Waits => "needs you",
             Self::Done => "done",
             Self::Stopped => "stopped",
-            Self::Limit => "waiting for the plan to reset",
+            Self::Limit => "waiting for the plan limit to reset",
         }
     }
 }
@@ -163,8 +163,8 @@ fn old_says(step: &Step) -> Option<(String, &'static str)> {
     let old = step.old.as_ref().filter(|_| step.then != Some(Then::Again))?;
     let (how, again) = match step.state {
         State::Todo => return None,
-        State::Works | State::Waits => ("Working", "Redo"),
-        State::Done => ("Done", "Redo"),
+        State::Works | State::Waits => ("Working", "Run again"),
+        State::Done => ("Done", "Run again"),
         State::Stopped(_) => ("Tried", "Retry"),
     };
     Some((format!("{how} with the earlier text: {}", called(old)), again))

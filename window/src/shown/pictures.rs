@@ -151,7 +151,7 @@ fn opens(doc: &mut Document, button: NodeId) {
     let path = named(doc, button);
     open(doc, move |n| {
         if !files::open(n, thing, &path, false) {
-            n.tell("This picture is no longer available.");
+            n.tell("This image is no longer available.");
         }
     });
 }
@@ -280,7 +280,7 @@ pub fn is_there(nova: &mut Nova, wants: Wants, bytes: Vec<u8>) {
         let seen = kind(&bytes).and_then(|end| Seen::of(&bytes, end, u32::MAX).ok());
         let is = match seen {
             Some(it) => Is::There(Box::new(it.fitting(wants.dots.map(|it| it as f32)))),
-            None => Is::Not("Can't read this picture"),
+            None => Is::Not("Can't read this image"),
         };
         post.send(move |n| came(n, wants, is));
     });

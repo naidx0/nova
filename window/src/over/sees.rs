@@ -40,7 +40,7 @@ pub fn along(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let title = match (shut, off) {
         (true, _) => "Optional. Click to see which permission is missing.",
         (_, true) => "Not shared with Nova",
-        _ => "Shared when you send. Click to leave it out.",
+        _ => "Shared when you send. Click to not share it.",
     };
     ui!(retain doc, at =>
         <div class="along-place">

@@ -266,7 +266,7 @@ fn keep(dots: Bitmap, folder: &Path) -> io::Result<PathBuf> {
     let large = dots.width.max(dots.height) > SIDE;
     let dots = if large { stencil_image::fit(dots, SIDE).unpremultiply() } else { dots };
     std::fs::create_dir_all(folder)?;
-    let path = folder.join(chrono::Local::now().format("Picture %Y-%m-%d %H.%M.%S%.3f.png").to_string());
+    let path = folder.join(chrono::Local::now().format("Image %Y-%m-%d %H.%M.%S%.3f.png").to_string());
     stencil_image::write_png(&path, dots.width, dots.height, &dots.pixels)?;
     Ok(path)
 }

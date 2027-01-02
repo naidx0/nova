@@ -1180,7 +1180,7 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     both(&mut a, &mut b, "both", |_, b| b.text().contains("From Desk: soup and 1 new password"));
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("Also passwords".into(), "Import 1".into()));
+    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("Include passwords".into(), "Import 1".into()));
     b.press("#yes-along");
     b.press("#yes");
     both(&mut a, &mut b, "the soup", |_, b| b.text().contains("Imported soup"));
