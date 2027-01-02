@@ -47,6 +47,11 @@ impl Desk {
         Some(id)
     }
 
+    /// Its computer still makes it. Asked for now it would have nothing of it, and then tell the line alone.
+    pub(crate) fn is_forked_now(&self, id: ThingId) -> bool {
+        self.slips.get(&id.0).is_some_and(|it| it.acts.iter().any(|it| !it.done && matches!(it.act, Act::Fork { .. })))
+    }
+
     /// Its computer said no: what stood there for it goes again.
     pub(crate) fn no_fork(&mut self, id: ThingId, from: ThingId) {
         let was = self.front() == View::Thing(id);

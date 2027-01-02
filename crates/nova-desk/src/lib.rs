@@ -4874,7 +4874,7 @@ impl Desk {
                 self.chats.len() - 1
             });
             let chat = &self.chats[i];
-            let open = self.answers(h) && !chat.open && chat.trouble.is_none();
+            let open = self.answers(h) && !chat.open && chat.trouble.is_none() && !self.is_forked_now(thing);
             let new = !chat.loaded();
             if open {
                 self.open_chat(h, thing);
