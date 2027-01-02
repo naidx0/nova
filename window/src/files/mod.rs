@@ -47,8 +47,8 @@ use crate::{pages, panes};
 use read::{Reader, Reading, Stamps};
 
 pub use card::{
-    arrived, asking, came_from_afar, card, changed, has_small, is_due, lets_go, looks, not_yet_from_afar,
-    row_height, sized, small_in, stand, stands_open, words_in,
+    arrived, asking, came_from_afar, card, changed, has_small, is_due, lets_go, looks, not_yet_from_afar, row_height,
+    sized, small_in, stand, stands_open, words_in,
 };
 pub use picture::{Near, Stage};
 pub use read::{Drawn, Got, Seen, Tiny};
