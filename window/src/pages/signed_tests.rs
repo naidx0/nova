@@ -8,7 +8,8 @@ use nova_desk::signed::{How, What, signs};
 use nova_model::{Ms, SignedSite};
 use nova_pages::Agents;
 
-use super::{seen, signed};
+use super::signed::Browser;
+use super::{seen, signed, web};
 use crate::devices::tests::{TurnsOff, joined, screen_and_engine};
 use crate::nova::now;
 use crate::over::tests::two_large;
@@ -315,6 +316,68 @@ fn who_signed_out_at_the_site_itself_can_do_so_on_all_computers_from_its_page() 
     says(&mut laptop, News::Loaded { ok: true });
     laptop.run(300.0);
     assert_eq!((laptop.all(".page-sign").len(), laptop.all(ALL).len()), (1, 0));
+}
+
+/// Found by two readers, 2 January: a site counted as left before the browser had taken anything away. Who closed Nova in between
+/// was still in there, and nobody was left to see to it.
+#[test]
+fn a_site_is_left_only_when_the_browser_says_so_also_after_nova_was_closed() {
+    for pressed in [false, true] {
+        let mut s = Screen::new();
+        signs_in(&mut s, &[SHOP, BANK]);
+        s.until("both are in the list", |s| [SHOP, BANK].iter().all(|it| how(s, it) == [How::In]));
+        web(&mut s.window.nova).signed.browser = Browser::Silent;
+        if pressed {
+            signed::signs_out(&mut s.window.nova, SHOP)
+        } else {
+            out_of(&mut s, &what(SHOP))
+        }
+        rests(&mut s);
+        let says = (how(&s, SHOP), known(&s, SHOP).unwrap().on, waits(&s));
+        assert_eq!(says, (vec![How::Leaves], true, true), "pressed here: {pressed}");
+        assert_eq!(signed::open_to(&s.window.nova), [(BANK.to_owned(), Agents::Ask)], "no agent goes there meanwhile");
+        let mut s = s.again();
+        s.until("one is out", |s| how(s, SHOP).is_empty() && !waits(s));
+        assert!(!known(&s, SHOP).unwrap().on);
+        assert_eq!((left(&s), how(&s, BANK)), (vec![SHOP.to_owned()], vec![How::In]));
+        let mut s = s.again();
+        rests(&mut s);
+        assert_eq!((left(&s).len(), how(&s, SHOP).len(), waits(&s)), (0, 0, false), "once is enough");
+    }
+}
+
+/// The engine of the browser can say no. It is tried again, and until then nobody hears that one is out.
+#[test]
+fn what_the_browser_could_not_take_away_is_tried_again() {
+    let mut s = Screen::new();
+    signs_in(&mut s, &[SHOP]);
+    s.until("it is in the list", |s| how(s, SHOP) == [How::In]);
+    web(&mut s.window.nova).signed.browser = Browser::Fails;
+    out_of(&mut s, &what(SHOP));
+    rests(&mut s);
+    assert_eq!((how(&s, SHOP), waits(&s)), (vec![How::Leaves], true));
+    web(&mut s.window.nova).signed.browser = Browser::Does;
+    rests(&mut s);
+    assert_eq!(left(&s).len(), 0, "not in each picture");
+    s.run(31_000.0);
+    s.until("one is out", |s| how(s, SHOP).is_empty() && !waits(s));
+    assert_eq!(left(&s), [SHOP]);
+}
+
+/// Whoever is in again before the browser was done stays, and nothing of it is taken away later.
+#[test]
+fn who_signs_in_again_before_the_browser_was_done_stays() {
+    let mut s = Screen::new();
+    signs_in(&mut s, &[SHOP]);
+    s.until("it is in the list", |s| how(s, SHOP) == [How::In]);
+    web(&mut s.window.nova).signed.browser = Browser::Silent;
+    signed::signs_out(&mut s.window.nova, SHOP);
+    rests(&mut s);
+    signs_in(&mut s, &[SHOP]);
+    s.until("one is in again", |s| how(s, SHOP) == [How::In] && !waits(s));
+    let mut s = s.again();
+    rests(&mut s);
+    assert_eq!((how(&s, SHOP), left(&s).len(), waits(&s)), (vec![How::In], 0, false));
 }
 
 #[test]
