@@ -71,6 +71,29 @@ fn a_fork_opens_at_the_right_of_the_first_one_which_does_not_change() {
     assert!(it.app.desk.forked_at(first, line).is_none());
 }
 
+/// The other computer has all that was said and the folder, so it makes the fork and keeps it.
+#[test]
+fn a_session_of_another_computer_is_forked_there() {
+    let mut mini = Engine::new("Mini", 8);
+    mini.calm = true;
+    let space = mini.space("Shop");
+    let first = mini.thread(space, "Order form");
+    mini.change(first, |it| {
+        it.kind = Kind::Thread { pick: Some(Pick { agent: "codex".into(), model: None, effort: None }) };
+    });
+    mini.add(first, Body::Words { text: "I know it".into(), done: true });
+    let (mut app, mut hosts, mut rng) = (App::here(2, 1), [Engine::new("Desk", 7), mini], Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    app.desk.go(View::Thing(first));
+    app.settle(&mut hosts, &mut rng);
+    let new = app.desk.fork(first).unwrap();
+    app.settle(&mut hosts, &mut rng);
+    let has = |host: &Engine, id: ThingId| host.file.rows.contains_key(&id.0);
+    assert!(has(&hosts[1], new) && !has(&hosts[0], new));
+    assert_eq!(app.desk.front(), View::Thing(new));
+    assert_eq!(app.desk.host_of(new.0), app.desk.host_of(first.0));
+}
+
 /// Who pressed it in the list stays in no empty tab, and hears why.
 #[test]
 fn a_fork_that_its_computer_refuses_leaves_no_tab() {
