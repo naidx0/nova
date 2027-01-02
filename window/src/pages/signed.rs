@@ -1396,19 +1396,21 @@ pub(super) fn signs_in_for(nova: &mut Nova, who: For, (origin, name): (&str, Str
         return goes(nova, Ok(()));
     }
     // Whoever said yes may sit elsewhere, and hears where somebody has to go.
-    if let Some(here) = nova.desk.computers().into_iter().find(|it| it.road == Some(HERE)) {
-        let tells = OnItsWay { page: thing, opens: Some(format!("{HELLO} on {}", here.name)), signed_in: false };
-        nova.ask(
-            thing,
-            Up::Paged { id: Uuid::new_v4(), answer: PageAnswer { tells: Some(tells), ..Default::default() } },
-        );
-    }
+    says_where(nova, thing);
     if seen(nova).signed.hello_asks {
         // It has its question on the screen already, and one yes is enough.
         web(nova).signed.after_hello.push(Box::new(goes));
     } else {
         says_hello(nova, NOT_FILLED, false, goes);
     }
+}
+
+/// Its passwords are locked, and the talk says at which computer they are opened.
+pub(super) fn says_where(nova: &mut Nova, page: ThingId) {
+    let all = nova.desk.computers();
+    let Some(here) = all.into_iter().find(|it| it.road == Some(HERE)).map(|it| it.name.to_owned()) else { return };
+    let tells = Some(OnItsWay { page, opens: Some(format!("{HELLO} on {here}")), signed_in: false });
+    nova.ask(page, Up::Paged { id: Uuid::new_v4(), answer: PageAnswer { tells, ..Default::default() } });
 }
 
 /// So long as this one can. Then it hears that it goes on.

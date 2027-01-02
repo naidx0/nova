@@ -2148,6 +2148,15 @@ fn pictures_of_a_sign_in_for_an_agent() {
             s.until("it goes on", |s| s.text().contains("Both can go out today"));
             s.run(2_500.0);
             s.still(&format!("vault-5-signed-in-{look}-{wide}"));
+
+            // Their passwords are locked, and the yes came from a phone perhaps.
+            let (mut s, _) = wants_to_sign_in(wide);
+            s.window.nova.act(|d| d.set("frame", look));
+            web(&mut s.window.nova).signed.hello_stands = Some(vec![]);
+            s.press_with(s.all(".question-answers .act")[0], stencil_ui::PointerButton::Primary);
+            s.until("where to go", |s| s.text().contains(&format!("Waiting for {HELLO} on ")));
+            s.run(2_500.0);
+            s.still(&format!("vault-5-locked-{look}-{wide}"));
         }
     }
 }

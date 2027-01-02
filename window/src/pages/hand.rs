@@ -76,6 +76,9 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
                 let wants_in = signed::wants_in(nova, page).ok();
                 Some(PageAnswer { text: "Stopped here to sign in.".into(), wants_in, ..Default::default() })
             }
+            _ if signs.is_some() && seen(nova).signed.hello_stands.is_some() => {
+                return signed::says_where(nova, page);
+            }
             _ if signs.is_some() => {
                 Some(PageAnswer { ok: true, text: "You are signed in.".into(), signed_in: true, ..Default::default() })
             }
