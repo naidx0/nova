@@ -58,13 +58,14 @@ pub fn draw(
     all: &[Talk],
     open: bool,
 ) -> NodeId {
+    let alone = all.iter().map(|it| it.many).sum::<usize>() == 1;
     ui!(retain doc, node =>
         <div class="work hops" class:just={all.iter().any(|it| now() - it.newest.at < JUST)}>
             for it in all, key = it.other.0 {
                 <div class="hop-pair">
                     <div class="work-head">
                         <button class="work-line" data-tab-thing={it.other.to_string()} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
-                            {|doc: &mut Document, at| one(doc, at, nova, it)}
+                            {|doc: &mut Document, at| one(doc, at, nova, it, open)}
                         </button>
                         // Each of several has its own beside its words.
                         if let [late] = &it.late[..] { {|doc: &mut Document, at| cancel(doc, at, late)} }
@@ -83,7 +84,8 @@ pub fn draw(
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="gave hop-whole"><div class="gave-out scrolls">
                 for (it, whole, several) in all.iter().flat_map(|of| of.all.iter().map(move |it| (&it.0, whole(nova, it), of.late.len() > 1))), key = (it.id, it.answer) {
                     <div class="hop-one">
-                        <p class="hop-by"><span class="fades">{if it.from == thing { "This session" } else { nova.desk.name_then(it.from, it.name) }}</span>{|doc: &mut Document, at| hour(doc, at, it.at)}if several && it.cancels() { {|doc: &mut Document, at| cancel(doc, at, it)} }</p>
+                        // One alone has its name and its hour in the line over it.
+                        if !alone { <p class="hop-by"><span class="fades">{if it.from == thing { "This session" } else { nova.desk.name_then(it.from, it.name) }}</span>{|doc: &mut Document, at| hour(doc, at, it.at)}if several && it.cancels() { {|doc: &mut Document, at| cancel(doc, at, it)} }</p> }
                         {|doc: &mut Document, at| crate::plans::reads(doc, at, whole)}
                     </div>
                 }
@@ -131,8 +133,8 @@ pub fn stands(nova: &Nova, it: &Talk) -> &'static str {
 }
 
 /// Its sign, its name, the newest from it or what was said to it, and how that stands. One that comes right behind takes the place
-/// of the last: that goes up.
-fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk) -> NodeId {
+/// of the last: that goes up. Open, its words stand under it and not here as well.
+fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk, open: bool) -> NodeId {
     let says = it.asked.as_ref().unwrap_or(&it.newest);
     let (agent, name) = (nova.desk.provider(it.other), nova.desk.name_then(it.other, it.newest.name));
     let stands = stands(nova, it);
@@ -141,7 +143,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk) -> NodeId {
             <span class="hop-who">{|doc: &mut Document, at| signs::named(doc, at, agent, Stands::Named, &crew::named_of(nova, it.other))}</span>
             <span class="hop-names fades">{if it.asked.is_some() { format!("To {name}") } else { name.to_owned() }}</span>
             <span class="hop-line">
-                for (id, says) in [((says.id, says.answer), &*says.line)], key = id { <span class="hop-says fades" exit={ExitTransition::class("bye")}>{says}</span> }
+                for (id, says) in Some(((says.id, says.answer), &*says.line)).filter(|_| !open), key = id { <span class="hop-says fades" exit={ExitTransition::class("bye")}>{says}</span> }
             </span>
             if it.asked.is_none() && it.many > 1 { <span class="hop-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &words::messages(it.many))}</span> }
             <span class="hop-when digits" class:hop-never={says.is == Arrived::Never}>

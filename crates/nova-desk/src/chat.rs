@@ -2094,7 +2094,9 @@ impl Chat {
         let one = |other: ThingId, letters: &[(u64, ItemId)]| {
             let items: Vec<_> = letters.iter().filter_map(|(n, id)| Some((self.at(*n)?, *id))).collect();
             let called = self.talks.called.get(&other).map_or("", |it| it);
-            Talk::of(other, &items, called, open, |it| self.items.iter().rev().any(|i| hops::answers(i).any(|to| to == it)))
+            Talk::of(other, &items, called, open, |it| {
+                self.items.iter().rev().any(|i| hops::answers(i).any(|to| to == it))
+            })
         };
         let all: Vec<_> = match self.talks.rows.get(&item.n) {
             Some(all) => all.iter().filter_map(|(other, letters)| one(*other, letters)).collect(),
@@ -2142,7 +2144,8 @@ impl Chat {
         self.talks = talks;
         let is = |n: &u64| dirty.binary_search(n).is_ok();
         let rows = self.talks.rows.range(first..=last);
-        let other = rows.filter(|(_, all)| all.iter().any(|it| it.1.iter().any(|it| is(&it.0)))).map(|it| *it.0).collect();
+        let other =
+            rows.filter(|(_, all)| all.iter().any(|it| it.1.iter().any(|it| is(&it.0)))).map(|it| *it.0).collect();
         Some((first, last, other))
     }
 
@@ -3388,8 +3391,9 @@ impl Chat {
             // One that was opened later shows all of them.
             // Thoughts alone have no line that counts them.
             let thinks = || opened.is_some() && lines.iter().all(|it| !is(&it.1, &|i| !crate::story::is_thought(i)));
-            let whole =
-                !goes_on && !self.is_open(past) && (opened.is_some_and(|end| parts_of[&end] == 1) || headed && (by_hand || !read) || thinks());
+            let whole = !goes_on
+                && !self.is_open(past)
+                && (opened.is_some_and(|end| parts_of[&end] == 1) || headed && (by_hand || !read) || thinks());
             let sight = in_sight.entry(first).or_default();
             // A thought and what it looks at have the place of the newest line, and the next step takes that. So does who was sent.
             let quiet = |places: &std::ops::Range<u64>| {
@@ -3412,7 +3416,9 @@ impl Chat {
             // What came after the newest of them waits for its place, and nobody sees it until then: in the line that counts it would stand
             // over those that are older, and come down from there.
             let newest = sight.last.iter().map(|it| it.0).max();
-            let waits = |it: &&(usize, std::ops::Range<u64>)| goes_on && !quiet(&it.1) && newest.is_some_and(|n| it.1.start > n);
+            let waits = |it: &&(usize, std::ops::Range<u64>)| {
+                goes_on && !quiet(&it.1) && newest.is_some_and(|n| it.1.start > n)
+            };
             let unseen = lines.iter().find(waits).map_or(u64::MAX, |it| it.1.start);
             let mut lines = lines;
             let mut waiting = vec![];
@@ -3543,8 +3549,10 @@ impl Chat {
             let of = kind(lines[last].1.start);
             let same = |n: u64| of.zip(kind(n)).is_some_and(|(a, b)| words::is_same(a, b));
             // What stands between two of them, as a thought or who helps, parts them.
-            let next = |at: usize| slots[lines[at].0 + 1..].iter().take_while(|it| it.inside > 2).count() + lines[at].0 + 1;
-            let many = (0..last).rev().take_while(|at| same(lines[*at].1.start) && next(*at) == lines[*at + 1].0).count();
+            let next =
+                |at: usize| slots[lines[at].0 + 1..].iter().take_while(|it| it.inside > 2).count() + lines[at].0 + 1;
+            let many =
+                (0..last).rev().take_while(|at| same(lines[*at].1.start) && next(*at) == lines[*at + 1].0).count();
             let from = last - many;
             end = from;
             if many + 1 < BUNCH {
@@ -5184,15 +5192,28 @@ mod tests {
                     let any = |n: u64| {
                         let body = match n {
                             _ if n == steps && opened => Body::Ended(Ended::default()),
-                            _ if n > 1 && n % (steps / parts) == 2 => Body::Words { text: format!("**Part {n}**"), done: true },
-                            _ => Body::Call(nova_model::Call { target: format!("{n}.ts"), state: CallState::Done, ..Default::default() }),
+                            _ if n > 1 && n % (steps / parts) == 2 => {
+                                Body::Words { text: format!("**Part {n}**"), done: true }
+                            }
+                            _ => Body::Call(nova_model::Call {
+                                target: format!("{n}.ts"),
+                                state: CallState::Done,
+                                ..Default::default()
+                            }),
                         };
                         item(n, 1, Some(1), body)
                     };
                     let mut chat = Chat::new(ThingId(id(0)), false);
-                    chat.begin([item(1, 1, Some(1), said(Sent::Taken))].into_iter().chain((2..=steps).map(any)).collect());
+                    chat.begin(
+                        [item(1, 1, Some(1), said(Sent::Taken))].into_iter().chain((2..=steps).map(any)).collect(),
+                    );
                     if opened {
-                        let line = chat.slots.iter().map(|it| it.id).find(|it| it.part == Part::Fold).expect("a line of the turn");
+                        let line = chat
+                            .slots
+                            .iter()
+                            .map(|it| it.id)
+                            .find(|it| it.part == Part::Fold)
+                            .expect("a line of the turn");
                         LOOKED.set(0);
                         chat.unfold(line);
                     } else {

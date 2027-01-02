@@ -4597,7 +4597,9 @@ async fn how_long_words_are_on_their_way() {
         all.sort_by(f64::total_cmp);
         format!("{:.0} ms, worst {:.0}", all[all.len() / 2], all[all.len() - 1])
     };
-    let has = |w: &desk::Window, text: &str| w.all(search).any(|it| matches!(&it.body, Body::Said(said) if said.text.contains(text)));
+    let has = |w: &desk::Window, text: &str| {
+        w.all(search).any(|it| matches!(&it.body, Body::Said(said) if said.text.contains(text)))
+    };
     let reads = |w: &desk::Window, text: &str| w.words(search).iter().any(|it| it.contains(text));
     for busy in [true, false] {
         if busy {
@@ -4628,7 +4630,12 @@ async fn how_long_words_are_on_their_way() {
             p.w.until("it went on", |w| !w.busy(boss)).await;
             told.push(begun.elapsed().as_secs_f64() * 1000.0);
         }
-        println!("busy {busy}, agent: stands {}, read {}, its turn ends {}", middle(stands), middle(read), middle(told));
+        println!(
+            "busy {busy}, agent: stands {}, read {}, its turn ends {}",
+            middle(stands),
+            middle(read),
+            middle(told)
+        );
         if busy {
             p.w.act(Act::Stop { thing: search }).await;
             p.w.until("it stopped", |w| !w.busy(search)).await;
@@ -4647,7 +4654,12 @@ async fn how_long_words_are_on_their_way() {
             }
             p.w.until("its answer", |w| reads(w, &word)).await;
             let begun = Instant::now();
-            let came = |w: &desk::Window| w.all(boss).any(|it| matches!(&it.body, Body::Said(said) if !said.answers.is_empty() && said.text.contains(&word)) || matches!(&it.body, Body::Words { text, .. } if text.contains(&word)));
+            let came = |w: &desk::Window| {
+                w.all(boss).any(|it| {
+                    matches!(&it.body, Body::Said(said) if !said.answers.is_empty() && said.text.contains(&word))
+                        || matches!(&it.body, Body::Words { text, .. } if text.contains(&word))
+                })
+            };
             p.w.until("it came", came).await;
             back.push(begun.elapsed().as_secs_f64() * 1000.0);
             p.w.until("both rest", |w| !w.busy(boss) && !w.busy(search)).await;

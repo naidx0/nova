@@ -553,7 +553,8 @@
     .told-under .hops .hop-names { max-width: 40%; }
     .job .hop-all span { display: none; }
     /* Beside "Cancel" one knows that it waits, and its words need the room. */
-    .hop-ago, .hops .work-line:has(+ .hop-all) .hop-when { display: none; }
+    .hop-ago, .hops .work-line:has(+ .hop-all) .hop-when, .hop-when:not(:empty) + .hop-at { display: none; }
+    .hop-when .clock { min-width: 0; }
     .trace-row { height: 50px; }
     .trace-row .hop { display: grid; grid-template-columns: 15px 1fr auto; gap: 0 10px; }
     .trace-row .hop-names { grid-column: 2 / 4; max-width: none; }

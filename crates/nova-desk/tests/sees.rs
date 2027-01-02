@@ -1731,7 +1731,14 @@ fn a_message_of_another_session_stands_where_it_came() {
         })
     };
     let words = |text: &str| Body::Words { text: text.into(), done: true };
-    for body in [words("I begin."), said("The first"), words("I go on."), said("The second"), said("The third"), words("Still at it.")] {
+    for body in [
+        words("I begin."),
+        said("The first"),
+        words("I go on."),
+        said("The second"),
+        said("The third"),
+        words("Still at it."),
+    ] {
         w.all[0].add(a, body);
     }
     w.rest();
@@ -2441,9 +2448,8 @@ fn a_question_that_was_answered_in_a_later_turn_does_not_say_that_it_waits() {
     }
     w.says("I wait for it.");
     w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
-    let waits = |w: &Works| {
-        w.0.rows(w.1).iter().any(|it| matches!(it, Is::Passed { all, .. } if all[0].waits.is_some()))
-    };
+    let waits =
+        |w: &Works| w.0.rows(w.1).iter().any(|it| matches!(it, Is::Passed { all, .. } if all[0].waits.is_some()));
     let version = |w: &Works| {
         let desk = &w.0.app.desk;
         let rows = (0..).map_while(|at| desk.row(w.1, at)).filter(|it| matches!(it.is, Is::Passed { .. }));

@@ -926,8 +926,7 @@ impl Talk {
         {
             return Some((it.0, it.2));
         }
-        let steps =
-            |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads");
+        let steps = |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads");
         if let Some(gone) = all.iter().position(|it| !stands(it)).filter(|gone| all[*gone..].iter().all(steps)) {
             all.truncate(gone);
         }

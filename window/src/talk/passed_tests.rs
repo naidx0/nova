@@ -484,7 +484,11 @@ fn what_comes_from_another_session_is_in_sight_at_once() {
         s.run(1_500.0);
         s.wheel(".talk-scroll", 1_000_000.0);
         s.run(600.0);
-        comes(&mut s, n, if of_agent { from(other, "The newest word of it") } else { from_me("The newest word of it") });
+        comes(
+            &mut s,
+            n,
+            if of_agent { from(other, "The newest word of it") } else { from_me("The newest word of it") },
+        );
         s.run(500.0);
         let page = s.one(".talk-scroll");
         let page = s.rect(page);
@@ -513,7 +517,12 @@ fn a_message_opens_in_its_place_and_shuts_again() {
     s.press_with(line, PointerButton::Primary);
     s.run(400.0);
     assert_eq!((thing(&s), s.rect(s.one(".row-hops .work-line"))), (here, was), "one stays, and so does its line");
-    let parts = [".md h2, .md .titled", ".md li", "pre"].map(|it| s.all(&format!(".row-hops .gave .answer {it}")).len());
+    let says = s.says(".row-hops");
+    for once in ["The till is right, and the receipt is not.", "Old receipts"] {
+        assert_eq!(says.matches(once).count(), 1, "{once}: {says}");
+    }
+    let parts =
+        [".md h2, .md .titled", ".md li", "pre"].map(|it| s.all(&format!(".row-hops .gave .answer {it}")).len());
     assert!(parts[0] == 1 && parts[1] == 2 && parts[2] >= 1, "{parts:?}: {}", s.says(".row-hops"));
     s.press(".row-hops .work-line");
     s.run(600.0);
@@ -559,6 +568,99 @@ fn what_was_sent_has_its_answer_under_it() {
     s.run(400.0);
     assert!(s.says(".row-hops .gave").contains("All twelve of them."), "{}", s.says(".row-hops"));
     assert!(s.all(".hop-back").is_empty(), "it is not said twice");
+}
+
+/// `NOVA_PICTURES=<folder>`: one that came, shut and open, one that was sent, and the same with its answer.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_message_that_came_and_of_one_that_was_sent() {
+    let mut s = crate::six::with("codex");
+    let mut other = thing(&s);
+    for (agent, name) in [("codex", "Old receipts"), ("claude", "Receipt one cent off")] {
+        s.window.nova.act(|d| d.begin_with(0, agent));
+        s.press("#new-tab");
+        s.say("say Good");
+        s.until("an answer", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+        let it = thing(&s);
+        s.window.nova.act(|d| d.rename(it, name));
+        if agent == "codex" {
+            other = it;
+        }
+    }
+    let (here, id) = (thing(&s), ItemId::new());
+    let reads = |n: usize| call(Tool::Read, ["src/receipt.ts", "src/till.ts", "src/tax.ts"][n], "80 lines");
+    let mine = from_me("The total on the receipt is one cent less than at the till. Can you find out why?");
+    let asks = |waits| {
+        let mut it = step(What::Asked, other, "Old receipts", "Which receipts are a cent short?");
+        if let Body::Did(did) = &mut it {
+            did.said = Some(Sending { id, line: "Which receipts are a cent short?".into(), waits });
+        }
+        it
+    };
+    let mut back = from(
+        here,
+        "ab12 \"Old receipts\" is done. It says:\n\nThose of June.\n\nAll twelve of them, and only where two things have a discount.",
+    );
+    if let Body::Said(said) = &mut back {
+        let (last, why, line) = (None, Some(Why::Done), "Those of June.".into());
+        said.answers = vec![nova_model::Answered { to: id, from: other, last, why, line }];
+    }
+    let begins = |more: Vec<Body>| {
+        [vec![mine.clone(), words("I look where the two totals part."), reads(0), reads(1)], more].concat()
+    };
+    let goes_on = words("I round once at the end now, and run the tests.");
+    let came = begins(vec![words("I wait for what the others know."), from(other, REPORT), goes_on.clone(), reads(2)]);
+    let sent = begins(vec![words("I ask who made the old ones."), asks(true), reads(2)]);
+    let answered = begins(vec![words("I ask who made the old ones."), asks(false), reads(2), back, goes_on]);
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    for (n, (name, all)) in
+        [("came", came.clone()), ("open", came), ("sent", sent), ("answered", answered)].into_iter().enumerate()
+    {
+        puts(&mut s, all, 60 + n as u64);
+        for wide in [1440.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(1_500.0);
+            if name == "open" {
+                s.press(".row-hops .work-line");
+                s.run(600.0);
+            }
+            s.over_nothing();
+            s.run(300.0);
+            s.still(&format!("message-{name}-{wide}"));
+            if name == "open" {
+                s.press(".row-hops .work-line");
+                s.run(600.0);
+            }
+        }
+    }
+}
+
+/// Two others answer each other as fast as they can, and one looks at a third. Their rows at the left stand where they stood, and say
+/// at the end that there is something new. How often their second line changes meanwhile is a matter of the list (#756).
+#[test]
+fn two_that_answer_each_other_quickly_leave_the_list_as_it_stands() {
+    let (mut s, helper, other) = three();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.window.nova.act(|d| d.show_lines(nova_desk::Lines::Two));
+    s.run(600.0);
+    let [a, b] = [helper, other].map(|it| nova_model::tools::short(it.0));
+    const NAMES: [&str; 2] = ["Soundings voice", "Old receipts"];
+    let of = |s: &mut Screen, name| s.rect(crate::calm_tests::row(s, name));
+    let say = serde_json::json!({"to": a, "words": format!("echo {b} {a}")});
+    s.say(&format!("tool say {say}"));
+    s.until("they begin", |s| s.window.nova.desk.thing(other).is_some_and(|it| it.busy()));
+    // Until the ten rounds that they may have are long over.
+    let (stood, begun) = (NAMES.map(|it| of(&mut s, it)), std::time::Instant::now());
+    while begun.elapsed().as_secs_f64() < 3.0 {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        s.run(16.0);
+        assert_eq!(NAMES.map(|it| of(&mut s, it)), stood, "moved after {:?}", begun.elapsed());
+    }
+    for name in NAMES {
+        let row = crate::calm_tests::row(&s, name);
+        let (says, class) = (|it: &str| s.window.ui.has_class(row, it), ["read", "busy"]);
+        assert_eq!(class.map(says), [false, false], "{name} rests, and has something new");
+    }
 }
 
 /// Over the box stands what this session does, and never what another one is called (204).
