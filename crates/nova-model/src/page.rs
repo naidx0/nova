@@ -25,6 +25,19 @@ pub struct PageAsk {
     /// this `person` is false, so a window that knows nothing of it gives no sign-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alone: Option<Alone>,
+    /// The person said yes to `WantsIn`: Nova signs in there, and no program of the agent runs meanwhile. Beside it `want` is
+    /// only to look, so an older window does no harm, and does not say `signed_in` either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signs_in: Option<SignsIn>,
+}
+
+/// As whom Nova signs in for an agent, and where.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignsIn {
+    pub origin: String,
+    pub name: String,
+    /// From now on without a question, for every agent.
+    pub always: bool,
 }
 
 /// How one works on a page while nobody sits there.
@@ -99,13 +112,6 @@ pub enum PageWant {
         /// Files that go into the page come only from below it.
         folder: String,
     },
-    /// The person said yes to `WantsIn`: Nova signs in there as this one, and no program of the agent runs meanwhile.
-    SignIn {
-        origin: String,
-        name: String,
-        /// From now on without a question, for every agent.
-        always: bool,
-    },
 }
 
 /// An agent came to a form to sign in with, and something is kept for that very address.
@@ -158,6 +164,9 @@ pub struct PageAnswer {
     /// It stopped at a form to sign in with, and wants to be signed in there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wants_in: Option<WantsIn>,
+    /// The answer to `SignsIn`: it is signed in there now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_in: bool,
     /// Nobody sits there, so it ended before this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<Undone>,
@@ -263,6 +272,7 @@ mod tests {
             given: vec![],
             person: false,
             alone,
+            signs_in: None,
         };
         assert!(!serde_json::to_string(&ask(None)).unwrap().contains("alone"));
         assert!(!serde_json::to_string(&PageAnswer::default()).unwrap().contains("left"));

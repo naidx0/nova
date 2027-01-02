@@ -2704,6 +2704,7 @@ fn steps_that_come_again_are_not_drawn_twice() {
             given: vec![],
             person: true,
             alone: None,
+            signs_in: None,
         };
         super::agent::asked(&mut s.window.nova, it);
         id
@@ -3192,8 +3193,17 @@ pub(super) fn one_that_just_came(s: &Screen, work: &Path) -> (nova_model::Thing,
     let program = serde_json::json!([{"add": "box", "at": [0, 0], "words": "Pay"}]);
     let want = PageWant::Run { program: serde_json::json!({"do": program}).to_string(), folder: String::new() };
     let id = uuid::Uuid::now_v7();
-    let ask =
-        PageAsk { id, page: it.id, by: ThingId::new(), limit: 1_000, want, given: vec![], person: true, alone: None };
+    let ask = PageAsk {
+        id,
+        page: it.id,
+        by: ThingId::new(),
+        limit: 1_000,
+        want,
+        given: vec![],
+        person: true,
+        alone: None,
+        signs_in: None,
+    };
     (it, ask, file)
 }
 
@@ -3755,6 +3765,7 @@ fn no_picture_goes_through_all_of_a_drawing_but_for_its_one_copy() {
                 given: vec![],
                 person: true,
                 alone: None,
+                signs_in: None,
             };
             super::agent::asked(&mut s.window.nova, ask);
         }

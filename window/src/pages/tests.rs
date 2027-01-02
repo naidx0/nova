@@ -1935,7 +1935,8 @@ fn an_agent_beside_others_or_alone_is_nobody_also_where_all_may() {
         let id = uuid::Uuid::new_v4();
         let want = PageWant::Look;
         let alone = run.map(|person| nova_model::Alone { person, ..Default::default() });
-        let ask = PageAsk { id, page: agent, by: thread, limit: 1_000, want, given: vec![], person, alone };
+        let ask =
+            PageAsk { id, page: agent, by: thread, limit: 1_000, want, given: vec![], person, alone, signs_in: None };
         s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
         let answer = |s: &Screen| {
             s.window.nova.asked.iter().find_map(|up| match up {
@@ -3850,6 +3851,7 @@ fn a_page_that_i_gave_away_is_not_read_where_i_went_on() {
             given: given.to_vec(),
             person: true,
             alone: None,
+            signs_in: None,
         };
         s.window.nova.hear(crate::nova::HERE, vec![nova_model::Down::Page(ask)]);
         let answer = |s: &Screen| {
@@ -4083,10 +4085,11 @@ fn one_press_signs_in_and_says_what_came_of_it() {
 
 /// The engine says that the person said yes, and hears what came of it.
 fn signs_in_for(s: &mut Screen, (by, page): (ThingId, ThingId), always: bool) -> nova_model::PageAnswer {
-    use nova_model::{Down, PageAsk, PageWant, Up};
+    use nova_model::{Down, PageAsk, PageWant, SignsIn, Up};
     let id = uuid::Uuid::new_v4();
-    let want = PageWant::SignIn { origin: DOOR.into(), name: "ada".into(), always };
-    let ask = PageAsk { id, page, by, limit: 1_000, want, given: vec![], person: true, alone: None };
+    let signs_in = Some(SignsIn { origin: DOOR.into(), name: "ada".into(), always });
+    let want = PageWant::Look;
+    let ask = PageAsk { id, page, by, limit: 1_000, want, given: vec![], person: true, alone: None, signs_in };
     s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
     let answer = |s: &Screen| {
         s.window.nova.asked.iter().find_map(|up| match up {
@@ -7452,6 +7455,7 @@ fn the_pages_of_an_agent_at_work_come_one_after_the_other_and_the_one_it_asks_fo
         given: vec![],
         person: false,
         alone: None,
+        signs_in: None,
     };
     s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
     assert_eq!(begun(&s).last(), Some(&wants.0.as_u128()));

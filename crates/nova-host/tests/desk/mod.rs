@@ -461,7 +461,7 @@ impl Window {
             let file = self.things.get(&ask.page).and_then(|it| it.kind.file());
             let steps = match &ask.want {
                 PageWant::Run { program, .. } => serde_json::from_str::<serde_json::Value>(program).ok(),
-                PageWant::Look | PageWant::SignIn { .. } => None,
+                PageWant::Look => None,
             };
             let text = match (steps.filter(|it| it["do"].is_array()), &file) {
                 (Some(steps), Some(file)) => {

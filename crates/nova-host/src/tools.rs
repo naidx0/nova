@@ -20,8 +20,8 @@ use nova_model::{
     Act, Along, Answer, Answered, Ask, AskId, AskKind, AskState, Body, CallState, CallerId, Choice, Copied, Copying,
     Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, HostId, How, Item, ItemId, Kind, Lies, Made,
     Mark, Memory, ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Ran, Rights, Routine,
-    RoutineId, Row, Said, Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants,
-    Way, What, Who, Why, Work, Workspace, WorkspaceId, does,
+    RoutineId, Row, Said, Sending, Sent, ServerId, SignsIn, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want,
+    Wants, Way, What, Who, Why, Work, Workspace, WorkspaceId, does,
     files::{self, FileKind, file_url},
     given_name, place_of,
     plugs::{self, sets},
@@ -2089,7 +2089,7 @@ impl Host {
                 self.its_files(thing, &path)?;
             }
         }
-        let done = self.in_page(thing, proof, ids, page, want.clone()).await;
+        let done = self.in_page(thing, proof, ids, page, (want.clone(), None)).await;
         // Of a run each counts, also one that went wrong: nobody knows how far it came.
         self.write(Keep::Soon, |w| routines::reads(w, thing, &page.name))?;
         let mut done = done?;
@@ -2109,7 +2109,7 @@ impl Host {
                 return Ok(PageAnswer { text: format!("{}\n{THEIRS}", done.text), signed: None, ..done });
             }
             free.push(site);
-            done = self.in_page(thing, proof, ids, page, want.clone()).await?;
+            done = self.in_page(thing, proof, ids, page, (want.clone(), None)).await?;
         }
         // An older window does not know what is free, so there the person is asked.
         let Some(site) = done.signed.clone() else { return Ok(done) };
@@ -2124,7 +2124,7 @@ impl Host {
             }
         };
         if done.text.is_empty() {
-            return self.in_page(thing, proof, ids, page, want).await;
+            return self.in_page(thing, proof, ids, page, (want, None)).await;
         }
         let words = match may {
             SiteMay::No => {
@@ -2243,7 +2243,7 @@ impl Host {
         proof: &str,
         (id, call): (Uuid, Uuid),
         page: &Thing,
-        want: PageWant,
+        (want, signs_in): (PageWant, Option<SignsIn>),
     ) -> Result<PageAnswer> {
         self.core().ends_free();
         // Its words are theirs to give, and with `@` they gave them.
@@ -2348,6 +2348,7 @@ impl Host {
                 given: given.clone().unwrap_or_default(),
                 person,
                 alone: alone.clone(),
+                signs_in: signs_in.clone(),
             };
             crate::say(&w.line, &Down::Page(ask));
             Some(Ok((*window, w.line.clone(), answer)))

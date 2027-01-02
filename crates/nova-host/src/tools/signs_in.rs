@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nova_model::{
-    Answer, AskKind, AskState, Body, Choice, ItemId, Ms, PageAnswer, PageWant, Thing, ThingId, Wants, WantsIn,
+    Answer, AskKind, AskState, Body, Choice, ItemId, Ms, PageAnswer, PageWant, SignsIn, Thing, ThingId, Wants, WantsIn,
 };
 use nova_store::{Keep, Result, Write, now};
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,8 @@ const NOBODY: &str =
     "Nobody sits here who could say yes to a sign-in. Go on without it, and say at the end what it was for.";
 const NO: &str =
     "The person said no, so nobody signed in. Do not ask for it again. What works without a sign-in goes on.";
+/// It looked at the page and passed over the rest.
+const OLDER: &str = "You aren't signed in: the window with this page is an older Nova. Tell the person to update it.";
 const AGAIN: &str = "Call signIn() there once more.";
 
 #[derive(Serialize, Deserialize)]
@@ -87,9 +89,12 @@ impl Host {
             May::Yes { name, always } => (name, always),
             May::Not(words) => return Ok(PageAnswer { text: says(&words), ..Default::default() }),
         };
-        let want = PageWant::SignIn { origin: origin.clone(), name: name.clone(), always };
-        let done = self.in_page(thing, proof, ids, page, want).await?;
-        if done.ok {
+        let signs_in = Some(SignsIn { origin: origin.clone(), name: name.clone(), always });
+        let done = self.in_page(thing, proof, ids, page, (PageWant::Look, signs_in)).await?;
+        if done.ok && !done.signed_in {
+            return Ok(PageAnswer { text: says(OLDER), ..Default::default() });
+        }
+        if done.signed_in {
             let site = nova_model::house_of(&origin);
             let as_whom = if name.trim().is_empty() { String::new() } else { format!(" as {}", name.trim()) };
             let note = Body::Note(format!("Signed in to {site}{as_whom}."));

@@ -144,7 +144,7 @@ fn only(it: &Value) -> Option<(ThingId, Vec<Id>)> {
 pub fn asked(nova: &mut Nova, ask: PageAsk) {
     let PageAsk { id, page, by, want, .. } = ask;
     let (mut steps, look, propose, before, kept) = match want {
-        PageWant::Look | PageWant::SignIn { .. } => (vec![], Value::Bool(true), false, None, None),
+        PageWant::Look => (vec![], Value::Bool(true), false, None, None),
         PageWant::Run { program, .. } => match serde_json::from_str::<Value>(&program) {
             Ok(it) => {
                 let steps: Vec<_> =

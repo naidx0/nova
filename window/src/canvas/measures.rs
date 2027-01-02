@@ -292,6 +292,7 @@ fn how_long_a_picture_takes() {
                         given: vec![],
                         person: true,
                         alone: None,
+                        signs_in: None,
                     };
                     super::agent::asked(&mut s.window.nova, ask);
                 }
@@ -508,7 +509,17 @@ fn how_long_the_window_stands_still() {
             let alone = from.elapsed().as_secs_f64() * 1e3;
             let want = PageWant::Run { program: json!({"do": steps}).to_string(), folder: String::new() };
             let (id, by) = (uuid::Uuid::now_v7(), ThingId::new());
-            let ask = PageAsk { id, page: thing, by, limit: 1_000, want, given: vec![], person: true, alone: None };
+            let ask = PageAsk {
+                id,
+                page: thing,
+                by,
+                limit: 1_000,
+                want,
+                given: vec![],
+                person: true,
+                alone: None,
+                signs_in: None,
+            };
             super::agent::asked(&mut s.window.nova, ask);
             let arrows = |s: &Screen| {
                 let it = view(s);

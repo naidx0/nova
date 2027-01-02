@@ -22,7 +22,7 @@ A program has these helpers. They wait until the thing is there, stands still an
 - `picture()`, `picture(what)` when the words are not enough
 - `log()` what broke since you last looked, the newest first: requests that failed, errors, what was blocked, the console of a page of this computer; `log("all")` every request
 - `answer(true)`, `answer(false)`, `answer(true, "words")` for a question the page puts up
-- `signIn()` on a page that asks for a name or a password: Nova asks the person, signs in by itself, and you hear whether you are signed in, the site said no, or a code is needed. You never get the password, so do not ask for one. The program ends there, and the next one begins signed in
+- `signIn()` on a page that asks for a name or a password: Nova asks the person, signs in by itself, and you hear how it went. You never get the password, so do not ask for one. The program ends there, and the next one begins signed in
 - `yourTurn("why")` asks the person to go on, for a sign-in, a captcha or a security key. The program ends there. Where they are signed in already Nova asks them by itself whether you may use that
 - `look()`, `look({ all: true })`, `pause(seconds)`, `say(...)`
 

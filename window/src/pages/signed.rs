@@ -1317,7 +1317,8 @@ fn hears(came: &Result<SignedIn, Stop>) -> PageAnswer {
             "You aren't signed in. Continue without it, and say at the end what it was for.".into()
         }
     };
-    PageAnswer { ok: *came == Ok(SignedIn::In), text, ..Default::default() }
+    let signed_in = *came == Ok(SignedIn::In);
+    PageAnswer { ok: signed_in, text, signed_in, ..Default::default() }
 }
 
 /// What the person reads of it, at the page where they pressed.
