@@ -89,6 +89,12 @@ impl Control {
         self.looks.subscribe()
     }
 
+    /// Whether this command signs in at GitHub. On Windows the program can stand there with its whole place, in quotes.
+    pub(crate) fn signs_in(&self, command: &str) -> bool {
+        let command = command.replace(".exe\"", "");
+        lock(&self.sources).iter().filter_map(|it| it.sign_in()).any(|it| command.contains(it))
+    }
+
     pub fn was_tried(&self, name: &'static str) {
         self.tried.send_modify(|all| *all.entry(name).or_default() += 1);
     }

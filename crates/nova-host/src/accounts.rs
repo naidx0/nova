@@ -572,14 +572,19 @@ impl Host {
     /// That command is over, and whoever is in there now wants to see what is used of their own plan. Only who is known to be the same
     /// as before keeps the rest: the limit, and the programs that began with that account.
     pub fn signed_in(self: &Arc<Self>, command: &str) {
+        if self.control.signs_in(command) {
+            _ = self.write(Keep::Soon, |w| signed::came_in(w, signed::GITHUB));
+        }
         let Some(key) = self.whose_sign_in(command) else { return };
         let was = {
             let mut core = self.core();
             // A question that has begun can still be answered about the one before.
             core.changed(&key);
-            if let Some((_, plan)) = command.rsplit_once(' ') {
-                _ = core.store.write(Keep::Soon, |w| signed::came_in_to(w, &key, plan));
-            }
+            // Also the same one as before: what was said before this moment is not about them.
+            _ = core.store.write(Keep::Soon, |w| {
+                signed::came_in(w, &key)?;
+                command.rsplit_once(' ').map_or(Ok(()), |(_, plan)| signed::came_in_to(w, &key, plan))
+            });
             core.plan_of(&key)
         };
         let host = self.clone();
@@ -589,7 +594,6 @@ impl Host {
                 let same = who.zip(was).is_some_and(|(who, was)| was.same(who) == Some(true));
                 if !same {
                     host.another_is_in(core, &key);
-                    _ = core.store.write(Keep::Soon, |w| signed::came_in(w, &key));
                 }
                 match who {
                     Some(who) => _ = core.plan_is_of(&key, who),
