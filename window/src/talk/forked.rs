@@ -40,17 +40,15 @@ fn opens(nova: &mut Nova, from: ThingId) {
 /// Under the word for its folder.
 pub fn folder(nova: &mut Nova, thing: ThingId, place: String) {
     let Some(now) = nova.desk.in_copy(thing) else { return projects::choose(nova, thing, place) };
+    if !nova.desk.picks_folder(thing) {
+        return nova.tell("This session works in a separate copy.");
+    }
     let one = |name: &str, hint: &str, on: bool| {
         choice(name, now == on, move |n| n.act_then_type(|d| d.works_in_copy(thing, on))).title(hint)
     };
     let all = vec![
         one("Separate copy", "Changes stay out of the project until you apply them", true),
         one("Same folder", "Works on the same files as the first session", false),
-        MenuItem::separator(),
-        item(Icon::Folder, "Another project", {
-            let place = place.clone();
-            move |n| projects::choose(n, thing, place.clone())
-        }),
     ];
     nova.menu(Under::Below(place), "Folder", all);
 }

@@ -348,10 +348,13 @@ impl Area for Deletes {
         else {
             return;
         };
+        let project = nova.desk.project(it.workspace).map_or("the project", |it| it.reads);
+        let (says, applies) = words::deletes(it, project);
         ui!(retain doc, self.at =>
             <div class="deletes">
-                <p>{format!("This permanently deletes {} and all its messages. Your files are kept.", it.name)}</p>
+                <p>{says}</p>
                 <div class="answers two">
+                    if applies { <button id="delete-applies" class="act pill" on:click={press(move |n| { n.act(|d| d.take_copy(id, true)); n.shut(); })}>"Apply changes"</button> }
                     <button id="delete-yes" class="act pill main" on:click={press(move |n| { n.act(|d| d.delete(id)); n.shut(); })}>"Delete"</button>
                     <button id="delete-no" class="act pill" on:click={press(Nova::shut)}>"Cancel"</button>
                 </div>

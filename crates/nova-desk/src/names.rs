@@ -453,7 +453,11 @@ impl Desk {
     pub fn act_of(&self, thing: ThingId, text: &str) -> Option<Wish> {
         let (name, rest) =
             text.trim().strip_prefix('/').map(|it| it.split_once(char::is_whitespace).unwrap_or((it, "")))?;
-        let (.., does) = ACTS.iter().find(|it| it.0 == name && self.can(thing, &it.2))?;
+        let (.., does) = ACTS.iter().find(|it| it.0 == name)?;
+        if !self.can(thing, does) {
+            let why = || self.why_no_fork(thing).map(Wish::NoFork);
+            return if matches!(does, Act::Fork) && rest.trim().is_empty() { why() } else { None };
+        }
         let to = Some(rest.trim().to_owned()).filter(|it| !it.is_empty());
         let here = |deed, place: Option<Place>| {
             // Beside nothing: an empty half.

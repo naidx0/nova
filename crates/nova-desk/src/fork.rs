@@ -6,8 +6,30 @@ use nova_model::{Act, Body, Copied, Forked, ItemId, Kind, Thing, ThingId};
 impl Desk {
     /// Whether another one can begin with what was said here. Whether something was finished in it yet, its computer knows.
     pub fn can_fork(&self, id: ThingId) -> bool {
-        let is = |it: &Thing| matches!(it.kind, Kind::Thread { pick: Some(_) }) && !it.inside && it.on.is_none();
-        self.thing(id).is_some_and(is) && !self.is_nova(id) && !self.is_guest(id) && !self.is_left(id)
+        let is = |it: &Thing| matches!(it.kind, Kind::Thread { pick: Some(_) });
+        self.thing(id).is_some_and(is) && !self.is_nova(id) && !self.is_guest(id) && self.why_no_fork(id).is_none()
+    }
+
+    /// What its computer would say, for whoever types the word for it.
+    pub(crate) fn why_no_fork(&self, id: ThingId) -> Option<&'static str> {
+        let it = self.thing(id).filter(|_| !self.is_nova(id) && !self.is_guest(id))?;
+        if it.inside {
+            return Some(Forked::INSIDE);
+        }
+        if it.on.is_some() || it.cloud || self.is_left(id) {
+            return Some(Forked::FAR);
+        }
+        let (mut at, mut depth) = (Some(it), 0);
+        while let Some(it) = at.filter(|_| depth < 8) {
+            if it.routine.is_some() {
+                return Some(Forked::ALONE);
+            }
+            if it.caller.is_some() {
+                return Some(Forked::CALLED);
+            }
+            (at, depth) = (it.from.and_then(|from| self.thing(from)), depth + 1);
+        }
+        None
     }
 
     /// Whether what stands for itself over its box is what waits in its copy, and no goal.
@@ -51,8 +73,14 @@ impl Desk {
         (project && it.forked.as_ref()?.fresh).then_some(it.copy.is_some())
     }
 
+    /// Whether there is a choice: the folder of the first one is that of the project, and nothing lies in the copy alone.
+    pub fn picks_folder(&self, thing: ThingId) -> bool {
+        let Some(it) = self.thing(thing).filter(|_| self.in_copy(thing).is_some()) else { return false };
+        it.forked.as_ref().is_some_and(|it| !it.apart) && it.copy.as_ref().is_none_or(|it| !it.waits() && !it.moves())
+    }
+
     pub fn works_in_copy(&mut self, thing: ThingId, on: bool) {
-        if self.in_copy(thing).is_some_and(|now| now != on) {
+        if self.picks_folder(thing) && self.in_copy(thing) != Some(on) {
             self.act(thing.0, Act::InCopy { thing, on });
         }
     }

@@ -2049,11 +2049,12 @@ impl Desk {
             let early = |s: &Sending| !known && s.needs_pick();
             let elsewhere = |id: &WorkspaceId| self.rows.get(&id.0).is_none_or(|r| r.h != h);
             let homeless = |s: &Sending| matches!(&s.act, Act::Make { workspace, .. } if elsewhere(workspace));
-            // What its agent may do is settled before it hears anything more: an older engine says no to that.
+            // What its agent may do is settled before it hears anything more: an older engine says no to that. And its computer
+            // lays down a fork beside everything else, so what is said in it waits until it is there.
             let mut asked = false;
             let mut settled = |s: &Sending| {
                 let before = asked;
-                asked |= !s.done && matches!(s.act, Act::RightsHere { .. });
+                asked |= !s.done && matches!(s.act, Act::RightsHere { .. } | Act::Fork { .. });
                 !before
             };
             let due_now = slip.acts.iter_mut().take_while(|s| !early(s) && !homeless(s)).take_while(|s| settled(s));
@@ -2164,6 +2165,7 @@ impl Desk {
         let held = self.chats.iter().find(|c| c.thing == thing).zip(item).and_then(|(c, i)| c.item(i));
         let makes = matches!(slip.acts[at].act, Act::Make { .. } | Act::MakeWorkspace { .. } | Act::Fork { .. });
         let lets = matches!(slip.acts[at].act, Act::RightsHere { .. });
+        let forks = matches!(slip.acts[at].act, Act::Fork { .. });
         // One that came too late says nothing: what was chosen after it counts.
         let strict = lets && matches!(&outcome, Outcome::No(no) if no.code != NoCode::Late);
         let late = matches!(&outcome, Outcome::No(no) if no.code == NoCode::Late);
@@ -2347,7 +2349,7 @@ impl Desk {
         self.overlay(about);
         self.touch(thing, item);
         self.show(Show::Box(thing));
-        if lets {
+        if lets || forks {
             self.keep_slip(about, true);
             self.hand_over(h);
         }
