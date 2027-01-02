@@ -19,7 +19,7 @@ use crate::float::Under;
 use crate::nova::Nova;
 use crate::over::rights::{self, ALLOWS};
 use crate::pages::IMPORTED;
-use crate::press::{along, choice, hand, press, taken, typing};
+use crate::press::{along_with, choice, hand, press, taken, typing};
 use crate::rove::{several, several_drawn};
 use crate::setup::OFF;
 use crate::signs::boxed::{AT_HEADS, Of, boxed};
@@ -339,8 +339,9 @@ fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
 /// How much tint the glass has: what one pulls is a piece of it, over colours, so one sees there what one gets.
 fn slide(doc: &mut Document, at: NodeId, id: &str, name: &str, is: u16) -> NodeId {
     let sets = |n: &mut Nova, to: u16| _ = n.act(|d| d.set(GLASS, &to.to_string()));
-    let pulls =
-        move |doc: &mut Document, ev: &mut Event| along(doc, ev, move |n, to| sets(n, (to * 100.0).round() as u16));
+    let pulls = move |doc: &mut Document, ev: &mut Event| {
+        along_with(doc, ev, Some(".glass-knob"), move |n, to| sets(n, (to * 100.0).round() as u16));
+    };
     let node = ui!(retain doc, at =>
         <div id={format!("{id}-slide")} class="glass-slide" role="slider" tabindex="0" aria-label={name} aria-valuemin="0" aria-valuemax="100" aria-valuenow={is.to_string()} aria-valuetext={format!("{is}% tinted")}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)} on:pointermove={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)} on:lostpointercapture={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)}

@@ -235,6 +235,12 @@ impl Setting {
         if self.head.ends_with(" shows") { format!("{} {}", self.head, self.name) } else { self.name.into() }
     }
 
+    /// All that it can be, for an agent.
+    fn can_be(&self) -> String {
+        let all = self.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ");
+        if self.key == GLASS { all + ", or 0% to 100% tinted" } else { all }
+    }
+
     /// The words of a choice.
     pub fn says<'a>(&'a self, to: &'a str) -> &'a str {
         self.all.iter().find(|it| it.0 == to).map_or(to, |it| &it.1)
@@ -535,10 +541,7 @@ impl Desk {
         let all = self.settings();
         let says = |text| PageAnswer { ok: true, text, ..PageAnswer::default() };
         let Some(key) = key else {
-            let line = |it: &Setting| {
-                let all: Vec<_> = it.all.iter().map(|it| it.1.as_str()).collect();
-                format!("{}: {} = {} ({})", it.key, it.whole(), it.says(&it.now), all.join(", "))
-            };
+            let line = |it: &Setting| format!("{}: {} = {} ({})", it.key, it.whole(), it.says(&it.now), it.can_be());
             return Ok(says(all.iter().map(line).collect::<Vec<_>>().join("\n")));
         };
         let Some(it) = all.iter().find(|it| it.key.eq_ignore_ascii_case(key) || it.name.eq_ignore_ascii_case(key))
@@ -563,19 +566,13 @@ impl Desk {
             let fits = known.is_some()
                 || it.key == SEARCH && to.contains("%s") && words::address(&to.replace("%s", "")).is_some();
             if !fits {
-                return Err(format!(
-                    "It can be: {}.",
-                    it.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ")
-                ));
+                return Err(format!("It can be: {}.", it.can_be()));
             }
             let text = "Nothing changed yet. Only the person decides this: a button for it stands in your talk now. Say so in one sentence.";
             return Ok(PageAnswer { set: set(known.map_or(to, |it| &it.0).into(), true), ..says(text.into()) });
         }
         if !self.set(it.key, known.map_or(to, |it| &it.0)) {
-            return Err(format!(
-                "It can be: {}.",
-                it.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ")
-            ));
+            return Err(format!("It can be: {}.", it.can_be()));
         }
         let now = self.setting(it.key).map_or(String::new(), |it| it.now);
         let text = format!(

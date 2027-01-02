@@ -415,7 +415,8 @@
 .glass-row { flex: none; display: flex; align-items: center; gap: 10px; }
 .glass-slide { position: relative; width: 148px; height: 32px; border-radius: var(--r-pill); background: linear-gradient(105deg, var(--bundle-4), var(--bundle-3) 26%, var(--bundle-2) 46%, var(--bundle-1) 62%, var(--bundle-0) 82%, var(--words)); }
 .glass-way { position: absolute; left: 2px; right: 42px; top: 2px; bottom: 2px; transform: translateX(calc(var(--at) * 100%)); }
-.glass-knob.glass-knob { position: absolute; left: 0; top: 0; width: 40px; height: 28px; border-radius: var(--r-pill); box-shadow: inset 0 0 0 1.5px var(--words); }
+/* Under it lie the colours of its way and never a page, so it is clear glass also where a page is open. */
+.glass-knob.glass-knob { position: absolute; left: 0; top: 0; width: 40px; height: 28px; border-radius: var(--r-pill); box-shadow: inset 0 0 0 1.5px var(--words); --pop-fill: var(--clear-fill); }
 .settings-about.glass-none { display: none; }
 @media (prefers-reduced-transparency: reduce) { .settings-about.glass-none { display: block; } }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }

@@ -195,22 +195,32 @@ pub fn ends(doc: &mut Document, ev: &mut Event, does: impl FnOnce(&mut Nova, Opt
     hand(doc, move |nova| does(nova, text));
 }
 
-/// The hand has a track.
-struct Pulls;
+/// The hand has a track, and what goes along it so far from its middle.
+struct Pulls(f32);
 
 /// In `on:pointerdown`, `on:pointermove` and `on:lostpointercapture` of a track: how far along it the hand is, from 0 to 1,
 /// for as long as it holds.
 pub fn along(doc: &mut Document, ev: &mut Event, does: impl FnOnce(&mut Nova, f32) + 'static) {
+    along_with(doc, ev, None, does);
+}
+
+/// The same with a piece that one pulls: how far its middle is on its way. Taken beside its middle it stays so under the hand.
+pub fn along_with(doc: &mut Document, ev: &mut Event, knob: Option<&str>, does: impl FnOnce(&mut Nova, f32) + 'static) {
     let track = ev.current;
+    let r = doc.rect(track).raw();
+    // As it is drawn: everything can be larger.
+    let knob = knob.and_then(|it| drawn_in(doc, track, it)).map(|it| doc.rect(it).raw());
     if ev.kind == EventKind::PointerDown && ev.button == PointerButton::Primary {
         doc.set_pointer_capture(track);
-        doc.set_state(track, Pulls);
+        let on = knob.filter(|it| (it.x..=it.x + it.w).contains(&ev.x));
+        doc.set_state(track, Pulls(on.map_or(0.0, |it| ev.x - it.x - it.w / 2.0)));
     } else if ev.kind == EventKind::LostPointerCapture {
         doc.take_state::<Pulls>(track);
     }
-    if doc.state::<Pulls>(track).is_some() {
-        let r = doc.rect(track).raw();
-        let to = ((ev.x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+    if let Some(Pulls(beside)) = doc.state::<Pulls>(track) {
+        // The same air is round it on every side, so its middle begins that and one half of it behind the end.
+        let end = knob.map_or(0.0, |it| (r.h - it.h + it.w) / 2.0);
+        let to = ((ev.x - beside - r.x - end) / (r.w - 2.0 * end).max(1.0)).clamp(0.0, 1.0);
         soon(doc, move |nova| does(nova, to));
     }
 }

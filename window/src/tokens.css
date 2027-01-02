@@ -119,16 +119,18 @@
   --writes-edge: inset 0 0 0 var(--thin) rgb(255 255 255 / 11%);
   /* Round a picture of a page or a program, in every look: seen on a black page, and no frame on a white one. */
   --shot-edge: inset 0 0 0 var(--thin) rgb(255 255 255 / 18%);
-  /* Over a page of the browser, which is no part of the picture that the kit blurs. */
-  --over-web: color-mix(in srgb, var(--solid) 90%, transparent); --card-fill: var(--clear-fill);
+  /* Over a page of the browser, which is no part of the picture that the kit blurs. At 0% of tint it has `--web-least`: so much
+     that words are read over any page, and so light that it is no darker than a card beside the page. */
+  --web-ink: color-mix(in srgb, var(--raised) 97%, white); --web-least: color-mix(in srgb, var(--web-ink) 90%, transparent);
+  --over-web: color-mix(in srgb, var(--tinted) var(--tint), var(--web-least)); --card-fill: var(--clear-fill);
   /* The ground of a question. In a talk there is only the page behind it, so there it blurs nothing. At the box the talk is, and
      what one allows is read before all else: a colour comes through and never a shape. */
   --question-fill: color-mix(in srgb, var(--question) 62%, transparent); --question-filter: blur(24px) saturate(1.6) brightness(0.42);
 }
 /* WebKit draws below the window, so the system blurs that page and it needs its own tint. */
-:root.clear { --over-web: color-mix(in srgb, var(--solid) 70%, transparent); }
+:root.clear { --web-least: color-mix(in srgb, var(--web-ink) 74%, transparent); }
 @media (prefers-reduced-transparency: reduce) {
-  :root, :root.clear { --clear-fill: var(--solid); --opens-fill: var(--solid); --question-fill: var(--solid); --deep-fill: var(--solid); --over-web: var(--solid); --clear-filter: none; --opens-filter: none; --question-filter: none; --deep-filter: none; }
+  :root, :root.clear { --clear-fill: var(--solid); --opens-fill: var(--solid); --question-fill: var(--solid); --deep-fill: var(--solid); --web-least: var(--solid); --over-web: var(--solid); --clear-filter: none; --opens-filter: none; --question-filter: none; --deep-filter: none; }
 }
 
 /* The names under which the kit asks for the same things. */
