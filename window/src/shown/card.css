@@ -59,7 +59,7 @@ button.ask-line:hover { background: var(--under); }
 .ask-one { flex: none; display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 32px; padding: 6px 14px 6px 10px; border-radius: 16px; background: var(--under); color: var(--words); text-align: left; overflow-wrap: anywhere; }
 .ask-one:hover { background: var(--soft-on); }
 .ask-one b { min-width: 0; color: inherit; font: inherit; }
-.ask-tick { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--words3); font: var(--count); font-style: normal; }
+.ask-tick { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--words2); font: var(--count); font-style: normal; }
 .ask-tick .ico { width: 12px; height: 12px; }
 /* A price stays whole, and a sentence breaks between its words. */
 .ask-note { flex: none; max-width: 50%; color: var(--words3); overflow-wrap: break-word; }
