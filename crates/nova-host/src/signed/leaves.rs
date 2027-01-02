@@ -35,6 +35,11 @@ pub(crate) fn is_in(w: &mut Write, key: &str, is: bool) -> Result<()> {
     }
 }
 
+/// Whether somebody is, as far as anybody said. Nothing was said before the first look.
+pub(crate) fn was_in(w: &Write, key: &str) -> Result<bool> {
+    Ok(w.kept::<Since>(SINCE, health::key(SINCE, key))?.is_none_or(|it| it.is))
+}
+
 /// Somebody signed in to it just now, perhaps in the place of somebody else.
 pub(crate) fn came_in(w: &mut Write, key: &str) -> Result<()> {
     let it = Since { is: true, at: w.now };
@@ -193,7 +198,8 @@ impl Host {
             return Went::Waits;
         }
         let is_in = |info: &AgentInfo| signed_in_to(&info.models).any(|it| it == plan);
-        let info = self.look(&*agent, crate::By::Passing).await;
+        // One that was silent before is asked once more. In passing what it said before that would count, each time.
+        let info = self.look(&*agent, crate::By::Nova).await;
         if info.silent() {
             return Went::Failed;
         }

@@ -6,7 +6,7 @@
 
 mod leaves;
 
-pub(crate) use leaves::{GITHUB, came_in, came_in_to, is_in, leaves, plans, plans_in};
+pub(crate) use leaves::{GITHUB, came_in, came_in_to, is_in, leaves, plans, plans_in, was_in};
 
 use crate::{Core, Host, failed, servers};
 use nova_model::{

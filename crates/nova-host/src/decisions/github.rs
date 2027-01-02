@@ -211,6 +211,10 @@ impl<G: Gh> Source for GitHub<G> {
                 "Its program gh works, but does not reach GitHub. Whether you are signed in it cannot say.",
             );
         }
+        // With one account that ran out all of it is an error, and the others are still in.
+        if said.out.lines().chain(said.err.lines()).any(|it| it.contains("ogged in to ")) {
+            return say(Is::Good, "Its program gh says that you are signed in. Another account there ran out.");
+        }
         say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.")
     }
 
