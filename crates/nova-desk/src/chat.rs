@@ -1853,8 +1853,10 @@ impl Chat {
             Body::Said(said) => {
                 said.by == Who::Agent(self.thing) && (self.nova || self.before(item.n).next().is_some())
             }
-            // Between two turns it stands alone.
-            Body::Compacted(_) => self.before(item.n).next().is_some(),
+            // Between two turns it stands alone, also where there is more than one, or one that failed.
+            Body::Compacted(_) => self
+                .before(item.n)
+                .any(|i| !matches!(i.body, Body::Note(_) | Body::Compacted(_) | Body::Shared(_) | Body::Speaks(_))),
             _ => is_work(item),
         }
     }
