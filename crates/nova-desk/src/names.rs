@@ -75,6 +75,8 @@ pub enum Wish {
     Words,
     Shorten,
     Fork,
+    /// It cannot be, and this is why.
+    NoFork(&'static str),
     /// The plate in Nova's box, with these words behind it.
     Routine(String),
 }

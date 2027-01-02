@@ -2,7 +2,7 @@
 
 use crate::world::{App, Engine, Rng};
 use nova_desk::{Fact, Is, Show, View, Wish};
-use nova_model::{Body, Kind, Pick, Row, ThingId};
+use nova_model::{Act, Body, Caller, CallerId, Kind, Pick, RoutineId, Row, Thing, ThingId};
 
 struct Shop {
     app: App,
@@ -94,6 +94,23 @@ fn a_session_of_another_computer_is_forked_there() {
     assert_eq!(app.desk.host_of(new.0), app.desk.host_of(first.0));
 }
 
+/// Its computer reads a long talk beside everything else, so a message right behind would come before the fork is there.
+#[test]
+fn what_is_said_in_a_fork_waits_until_that_is_there() {
+    let mut it = Shop::new();
+    let new = it.app.desk.fork(it.first).unwrap();
+    it.app.desk.typed(new, "Try it with two columns");
+    it.app.desk.send(new, None);
+    it.app.act(&mut it.hosts);
+    let went = |it: &Shop, what: fn(&Act) -> bool| {
+        it.app.ups.iter().any(|up| matches!(up, nova_model::Up::Do(it) if what(&it.act)))
+    };
+    assert!(went(&it, |act| matches!(act, Act::Fork { .. })));
+    assert!(!went(&it, |act| matches!(act, Act::Say { .. })), "it is refused there");
+    it.settle();
+    assert!(went(&it, |act| matches!(act, Act::Say { .. })));
+}
+
 /// Who pressed it in the list stays in no empty tab, and hears why.
 #[test]
 fn a_fork_that_its_computer_refuses_leaves_no_tab() {
@@ -110,10 +127,30 @@ fn a_fork_that_its_computer_refuses_leaves_no_tab() {
 fn the_box_knows_the_word_for_it_and_what_has_no_talk_cannot_be_forked() {
     let mut it = Shop::new();
     assert!(matches!(it.app.desk.act_of(it.first, "/fork"), Some(Wish::Fork)));
-    it.hosts[0].change(it.first, |it| it.inside = true);
-    it.settle();
-    assert!(!it.app.desk.can_fork(it.first) && it.app.desk.act_of(it.first, "/fork").is_none());
-    assert!(it.app.desk.fork(it.first).is_none());
+    // It is not offered where it cannot be, and who types it all the same hears why.
+    let caller = Caller { id: CallerId::new(), name: "Editor".into() };
+    let held: [(&dyn Fn(&mut Thing), &str); 3] = [
+        (&|it| it.inside = true, "inside another agent"),
+        (&|it| it.routine = Some(RoutineId::new()), "runs automatically"),
+        (&|it| it.caller = Some(caller.clone()), "Another app"),
+    ];
+    let was = it.app.desk.thing(it.first).unwrap().clone();
+    for (change, why) in held {
+        it.hosts[0].change(it.first, |it| change(it));
+        it.settle();
+        assert!(!it.app.desk.can_fork(it.first) && it.app.desk.fork(it.first).is_none());
+        let says = it.app.desk.act_of(it.first, "/fork");
+        assert!(matches!(&says, Some(Wish::NoFork(it)) if it.contains(why)), "{says:?}");
+        // So is a helper of it.
+        it.hosts[0].change(it.other, |row| row.from = Some(it.first));
+        it.settle();
+        assert_eq!(it.app.desk.can_fork(it.other), why.starts_with("inside"), "{why}");
+        it.hosts[0].change(it.other, |row| row.from = None);
+        it.hosts[0].change(it.first, |it| {
+            (it.inside, it.routine, it.caller) = (was.inside, was.routine, was.caller.clone());
+        });
+        it.settle();
+    }
     let empty = it.app.desk.new_tab(nova_desk::Strip::Agent);
     assert!(!it.app.desk.can_fork(empty) && it.app.desk.act_of(empty, "/fork").is_none());
 }
