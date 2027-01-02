@@ -298,7 +298,7 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
     }
     let says = if own(it) { nova.desk.searches().0 } else { it.says(&it.now).to_owned() };
     ui!(retain doc, at =>
-        <div class="settings-line"><span>{name}if key == GLASS { <span class="settings-about glass-none">"This screen shows no glass"</span> }</span>
+        <div class="settings-line"><span>{name}if key == GLASS { <span class="settings-about glass-for">"For menus and pop-ups, not the chat box"</span><span class="settings-about glass-none">"This screen shows no glass"</span> }</span>
             if it.way == Way::Several {
                 {|doc: &mut Document, at| {
                     let all = it.all.iter().enumerate().map(|(n, (to, says))| (format!("{id}-{to}"), says.clone(), n));
@@ -336,7 +336,7 @@ fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
     ui!(retain doc, at => <span class={format!("look-of {look}")} aria-hidden="true"><i><i></i></i></span>)
 }
 
-/// How much tint the glass has: what one pulls is a piece of it, over colours, so one sees there what one gets.
+/// How much tint the glass has: what one pulls is a piece of it, over stripes, so one sees there what one gets.
 fn slide(doc: &mut Document, at: NodeId, id: &str, name: &str, is: u16) -> NodeId {
     let sets = |n: &mut Nova, to: u16| _ = n.act(|d| d.set(GLASS, &to.to_string()));
     let pulls = move |doc: &mut Document, ev: &mut Event| {

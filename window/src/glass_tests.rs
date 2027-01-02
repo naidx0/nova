@@ -1171,6 +1171,14 @@ fn pictures_of_how_the_glass_is_set() {
             s.key(Key::Escape, Modifiers::default());
             s.run(400.0);
         }
+        for tint in ["0", "tinted", "100"] {
+            s.window.nova.act(|d| _ = d.set("glass", tint));
+            s.general();
+            s.run(600.0);
+            s.still(&format!("glass-{name}-settings-at-{tint}"));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        }
         let row = s.one(".answer");
         for over in ["white", "picture"] {
             if over == "picture" {
