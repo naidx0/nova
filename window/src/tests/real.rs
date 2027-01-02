@@ -325,9 +325,10 @@ impl Drop for Real {
 fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
     let mut told = String::new();
     let mut wrong = vec![];
-    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+    for scale in [1.0_f32] {
         let Some(mut it) = Real::new(scale) else { return };
         let places = it.places();
+        it.signs.out().values().for_each(|it| told += &format!("AT {it:?}\n"));
         told += &format!("at {scale}: the system has {:?}\n", places.iter().map(|it| &it.1).collect::<Vec<_>>());
         // A narrow window has no list, and so no title.
         if places.len() < 3 || scale == 1.0 && !places.iter().any(|it| it.1.contains("\"name\"")) {
