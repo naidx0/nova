@@ -797,11 +797,8 @@ impl Inner {
             self.finish(page, End::Cut);
             self.gives_back(page);
         } else {
-            // From here on it stands where the agent leads it, and is as large as the agent has it: a picture of what one saw
-            // last that is still on its way would be of that.
+            // From here on it stands where the agent leads it.
             page.left_at.take();
-            #[cfg(windows)]
-            page.looks.set(page.looks.get() + 1);
         }
         if before != holder {
             self.held(page, holder);
@@ -1273,7 +1270,7 @@ pub struct Page {
     last: RefCell<Option<(String, Vec<u8>, Instant)>>,
     /// How often that was asked for.
     #[cfg(windows)]
-    looks: Cell<u32>,
+    pub looks: Cell<u32>,
     /// Whether that was asked for since it woke.
     #[cfg(target_os = "macos")]
     looked: Cell<bool>,

@@ -1077,8 +1077,10 @@ impl Page {
         if on {
             self.no_wishes();
         }
-        // As large as an agent counts on, and not as somebody left it.
+        // As large as an agent counts on, and not as somebody left it. A picture of what they saw that is still on its way would
+        // be of that.
         if on && !self.placed() {
+            self.looks.set(self.looks.get() + 1);
             self.sit();
         }
         self.fire("", "Page.setInterceptFileChooserDialog", &json!({ "enabled": on }));
