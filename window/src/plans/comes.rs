@@ -89,9 +89,9 @@ pub fn turn(nova: &mut Nova) {
     keep(nova);
 }
 
-/// The talk draws the box, and has to hear that one was put off.
+/// The talk draws the box, and has to hear that one was put off, or that the pointer rests on its line.
 pub fn changed(news: &News) -> bool {
-    news.own::<Dismissed>()
+    news.own::<Dismissed>() || news.own::<super::near::Rests>()
 }
 
 pub fn offered(nova: &Nova, it: &Plan) -> bool {

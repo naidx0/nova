@@ -1079,6 +1079,95 @@ fn the_panels_stand_in_rows_what_was_given_most_first_and_widest() {
     assert_eq!((of("svg"), of(".digits"), of("[style*=color]")), (0, 0, 0));
 }
 
+/// "It just looks super dense": a panel says what matters most and leaves room around it. All of it is one press away.
+#[test]
+fn a_panel_says_a_few_sentences_and_all_of_them_when_it_is_open() {
+    let mut s = Screen::new();
+    drawn_then(&mut s, 0);
+    let says = |s: &Screen| -> Vec<usize> {
+        let all = s.all(".panel-place").into_iter();
+        all.map(|it| s.window.ui.query_all_in(it, ".panel-says > span").unwrap().len()).collect()
+    };
+    assert_eq!(says(&s), [4, 4, 2, 2, 2, 1, 1, 1, 1]);
+    // None of them is cut off by the end of its panel.
+    for place in s.all(".panel-place") {
+        let [_, y, _, high] = s.rect(place);
+        for it in s.window.ui.query_all_in(place, ".panel-says > span").unwrap() {
+            let [_, top, _, its] = s.rect(it);
+            assert!(top + its <= y + high, "{}", s.window.ui.text_content(it));
+        }
+    }
+    super::memory::panel(&mut s, "Tea shop");
+    assert_eq!(s.all(".knows-says").len(), 9);
+}
+
+/// Nine projects with four sentences each, of so many letters.
+fn long(studio: &mut Studio, letters: impl Fn(usize) -> usize) {
+    for project in 0..9 {
+        for n in 0..4 {
+            let text = format!("Number {n} of {project} says that {}", "the tea is packed in tins and ".repeat(10));
+            of(studio, &format!("Project {project}"), text[..letters(project)].trim_end());
+        }
+    }
+}
+
+/// A sentence has up to 300 letters. However long they are, each on a panel ends over the part that fades, in every row.
+#[test]
+fn long_sentences_end_before_the_end_of_their_panel() {
+    const FADES: f32 = 28.0;
+    let mut wrong = vec![];
+    for letters in [120, 300] {
+        let mut s = Screen::new();
+        let mut studio = Studio::new(&s);
+        long(&mut studio, |_| letters);
+        studio.comes(&mut s);
+        memory(&mut s);
+        s.until("nine panels", |s| s.all(".panel-place").len() == 9);
+        for wide in [1440.0, 900.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(400.0);
+            let mut many = vec![];
+            for (n, place) in s.all(".panel-place").into_iter().enumerate() {
+                let [_, y, _, high] = s.rect(place);
+                let all = s.window.ui.query_all_in(place, ".panel-says > span").unwrap();
+                many.push(all.len());
+                // Under the words of the last one lies only its own room.
+                let [_, top, _, its] = s.rect(*all.last().unwrap());
+                let over = top + its - 10.0 - (y + high - FADES);
+                if over > 0.0 {
+                    wrong.push(format!("{letters} letters at {wide}, panel {n}: {over} too low"));
+                }
+            }
+            if many != [4, 4, 2, 2, 2, 1, 1, 1, 1] {
+                wrong.push(format!("{letters} letters at {wide}: {many:?} sentences"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The same long ones, to be looked at. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "takes pictures into NOVA_PICTURES"]
+fn pictures_of_long_sentences_on_panels() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    long(&mut studio, |project| [120, 300][project % 2]);
+    studio.comes(&mut s);
+    memory(&mut s);
+    for look in ["night", "black", "dusk"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for (wide, high) in [(1440.0, 900.0), (900.0, 900.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.shots(&format!("long-{look}"), &[(wide, high)], 400.0);
+        }
+    }
+    let mut s = Screen::new();
+    memory(&mut s);
+    s.shots("nothing-yet", &[(1440.0, 900.0), (480.0, 800.0)], 400.0);
+}
+
 /// "Seen as Picture, Words, Use": how one looks at it is kept, and all waves have one measure.
 #[test]
 fn use_says_how_often_sessions_were_given_it_and_how_it_is_seen_is_kept() {

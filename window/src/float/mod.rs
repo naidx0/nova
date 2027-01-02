@@ -835,7 +835,7 @@ impl Area for Float {
                             <span>{&it.says}</span>
                             <button class="act page-way" on:click={press(|n| n.act(|d| d.bring_back_tidied()))}>"Reopen"</button>
                             if it.never {
-                                <button class="act page-way" title="Never close tabs automatically" aria-label="Never close tabs automatically" on:click={press(|n| n.act(|d| d.never_tidy()))}>"Never"</button>
+                                <button class="act page-way" title="Never settle sessions or close tabs" aria-label="Never settle sessions or close tabs" on:click={press(|n| n.act(|d| d.never_tidy()))}>"Never"</button>
                             }
                             <button class="icon" title="Close" aria-label="Close" on:click={press(|n| n.act(|d| d.heard_of_tidied()))}><i:x/></button>
                         </p>

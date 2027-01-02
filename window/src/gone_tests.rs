@@ -11,7 +11,7 @@ use crate::looks_tests::wears;
 use crate::tests::Screen;
 
 const ROAD: &str = "ssh:studio";
-const SAYS: &str = "Studio is offline, last seen 5 min ago. Messages send when it's back online";
+const SAYS: &str = "Studio is offline, last seen 5 min ago. Messages will be sent when it's back online";
 
 fn mac(id: HostId) -> Host {
     let (name, system) = ("Mac Studio".into(), "macos".into());
@@ -209,7 +209,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     let once = |lacks: &mut Lacks, s: &Screen| {
         lacks.so(
             "one line",
-            s.each(".talk-relay") == ["Studio is offlineMessages send when it's back online"],
+            s.each(".talk-relay") == ["Studio is offlineMessages will be sent when it's back online"],
             s.each(".talk-relay"),
         );
         lacks.so("with its sign", s.all(".talk-relay .gone-mark").len() == 1, s.all(".talk-relay .gone-mark"));
@@ -250,7 +250,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     s.press("#new-tab");
     s.run(400.0);
     let foot = s.each(".foot-away");
-    lacks.so("the foot", foot == ["Mac Studio is offline. Messages send when it's back online"], foot);
+    lacks.so("the foot", foot == ["Mac Studio is offline. Messages will be sent when it's back online"], foot);
     s.window.nova.act(|d| d.go(View::Thing(rests)));
     s.run(400.0);
 
@@ -290,8 +290,8 @@ fn a_helper_that_is_looked_at_says_it_once_as_well() {
     s.run(400.0);
     let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
     let (line, foot) = (
-        "Studio is offlineMessages send when it's back online",
-        "Mac Studio is offline. Messages send when it's back online",
+        "Studio is offlineMessages will be sent when it's back online",
+        "Mac Studio is offline. Messages will be sent when it's back online",
     );
     // No talk of that computer is in sight in the list.
     assert_eq!(says(&s), (vec![], vec![foot.to_owned()]), "in the list: {}", s.text());
@@ -348,7 +348,7 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
     s.run(400.0);
     assert!(s.text().contains("Which jars?") && s.all(".talk-relay").is_empty(), "{}", s.text());
-    assert_eq!(s.each(".foot-away"), ["Mac Studio is offline. Messages send when it's back online"]);
+    assert_eq!(s.each(".foot-away"), ["Mac Studio is offline. Messages will be sent when it's back online"]);
 }
 
 /// In the list it is that sign, with one line at the end of the row and with two and three where the computer stands else. With

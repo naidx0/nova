@@ -155,10 +155,27 @@ pub(super) fn fitted(new: usize, lost: usize) -> String {
     if lost == 0 { new } else { format!("{new}, {lost} couldn't be saved") }
 }
 
-/// The key store has only so much room for one site. What did not fit is still where it came from.
-pub(super) fn not_all(nova: &mut Nova, lost: usize) {
-    let lost = count(lost, "passwords");
-    nova.tell(format!("{lost} couldn't be saved on this computer. The file wasn't moved."));
+/// What was not replaced, because a recovery code may open it.
+pub(super) fn coded_says(many: usize) -> String {
+    let need = if many == 1 { "needs" } else { "need" };
+    format!("{} you saved before {need} your recovery code", count(many, "passwords"))
+}
+
+/// The key store has only so much room for one site, and of some that were here before nobody knows whether they open. What
+/// is not here for sure is still where it came from. Gives whether there is any.
+pub(super) fn not_all(nova: &mut Nova, took: &nova_pages::Took) -> bool {
+    let says = |many: usize| count(many, "passwords");
+    let why = match (took.lost, took.coded.len(), took.unsure) {
+        (0, 0, 0) => return false,
+        (0, 0, unsure) => format!("{} you saved before can't be checked now", says(unsure)),
+        (0, coded, _) => {
+            nova.tell(format!("{}. Enter it, then import the file again.", coded_says(coded)));
+            return true;
+        }
+        (lost, ..) => format!("{} couldn't be saved", says(lost)),
+    };
+    nova.tell(format!("{why}. Keep the file, and import it again later."));
+    true
 }
 
 /// Nothing of it is kept before the person says so.
@@ -196,20 +213,22 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
         pages(nova, it.pages);
         return yes.ends(nova, Ok(()));
     };
-    let many = all.len();
-    signed::seals(nova, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
+    let marked = it.pages;
+    signed::opens(nova, move |n, opened| match opened {
         Err(why) => yes.ends(n, Err(why)),
-        Ok((new, lost)) => {
-            signed::doors(n, &new);
-            set_up::came(n, many - lost, None);
-            pages(n, it.pages);
-            if lost > 0 {
-                not_all(n, lost);
-            } else if let Some(file) = file.filter(|_| yes.along) {
-                throws(n, &file);
+        Ok(()) => signed::takes_in(n, all, move |n, took| match took {
+            Err(why) => yes.ends(n, Err(why)),
+            Ok(took) => {
+                set_up::came(n, took.new.len(), None);
+                pages(n, marked);
+                if !not_all(n, &took)
+                    && let Some(file) = file.filter(|_| yes.along)
+                {
+                    throws(n, &file);
+                }
+                yes.ends(n, Ok(()));
             }
-            yes.ends(n, Ok(()));
-        }
+        }),
     });
 }
 

@@ -93,40 +93,41 @@ pub(super) fn remove(store: &impl Keys, name: &str) -> Result<()> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use std::{cell::RefCell, collections::BTreeMap};
+    use std::{collections::BTreeMap, sync::Mutex};
     use zeroize::Zeroizing;
 
     type Rows = BTreeMap<String, Vec<u8>>;
     #[derive(Default)]
     struct Tiny {
-        rows: RefCell<Rows>,
+        rows: Mutex<Rows>,
         // Each image is the complete store just after that one write, as on a sudden exit.
-        cuts: RefCell<Vec<Rows>>,
+        cuts: Mutex<Vec<Rows>>,
     }
 
     impl Tiny {
         fn after(rows: Rows) -> Self {
-            Self { rows: RefCell::new(rows), ..Self::default() }
+            Self { rows: Mutex::new(rows), ..Self::default() }
         }
         fn changed(&self) {
-            self.cuts.borrow_mut().push(self.rows.borrow().clone());
+            let rows = self.rows.lock().unwrap().clone();
+            self.cuts.lock().unwrap().push(rows);
         }
     }
 
     impl Keys for Tiny {
         fn read(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
-            Ok(self.rows.borrow().get(name).cloned().map(Zeroizing::new))
+            Ok(self.rows.lock().unwrap().get(name).cloned().map(Zeroizing::new))
         }
         fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
             if bytes.len() > 2560 {
                 return Err(NO_STORE.into());
             }
-            self.rows.borrow_mut().insert(name.into(), bytes.to_vec());
+            self.rows.lock().unwrap().insert(name.into(), bytes.to_vec());
             self.changed();
             Ok(())
         }
         fn remove(&self, name: &str) -> Result<()> {
-            self.rows.borrow_mut().remove(name);
+            self.rows.lock().unwrap().remove(name);
             self.changed();
             Ok(())
         }
@@ -140,50 +141,50 @@ mod tests {
         assert!(tiny.write("plain", &[0; 2560]).is_ok());
         assert!(tiny.write("plain", &[0; 2561]).is_err());
         tiny.remove("plain").unwrap();
-        tiny.cuts.borrow_mut().clear();
+        tiny.cuts.lock().unwrap().clear();
         let before = "o".repeat(6000);
         let after = "é🍐".repeat(3000);
         put(&tiny, ACCOUNT, &before).unwrap();
         assert!(get(&tiny, ACCOUNT).unwrap().as_ref() == Some(&before));
-        for rows in tiny.cuts.take() {
+        for rows in std::mem::take(&mut *tiny.cuts.lock().unwrap()) {
             let back = Tiny::after(rows);
             let value = get(&back, ACCOUNT).unwrap();
             assert!(value.is_none() || value.as_ref() == Some(&before));
             remove(&back, ACCOUNT).unwrap();
-            assert!(back.rows.borrow().is_empty());
+            assert!(back.rows.lock().unwrap().is_empty());
         }
         put(&tiny, ACCOUNT, &after).unwrap();
         let mut changed = false;
-        for rows in tiny.cuts.take() {
+        for rows in std::mem::take(&mut *tiny.cuts.lock().unwrap()) {
             let back = Tiny::after(rows);
             let value = get(&back, ACCOUNT).unwrap().unwrap();
             changed |= value == after;
             let expected = if changed { &after } else { &before };
             assert!(&value == expected, "only the last complete grant can be read");
-            assert_eq!(back.rows.borrow().len(), 1 + expected.len().div_ceil(2560));
+            assert_eq!(back.rows.lock().unwrap().len(), 1 + expected.len().div_ceil(2560));
             remove(&back, ACCOUNT).unwrap();
-            assert!(back.rows.borrow().is_empty());
+            assert!(back.rows.lock().unwrap().is_empty());
         }
         assert!(changed);
         assert!(get(&tiny, ACCOUNT).unwrap().as_ref() == Some(&after));
         put(&tiny, ACCOUNT, "small").unwrap();
         assert_eq!(get(&tiny, ACCOUNT).unwrap().as_deref(), Some("small"));
         remove(&tiny, ACCOUNT).unwrap();
-        assert!(tiny.rows.borrow().is_empty());
+        assert!(tiny.rows.lock().unwrap().is_empty());
     }
 
     #[test]
     fn a_missing_part_is_no_sign_in() {
         let tiny = Tiny::default();
         put(&tiny, ACCOUNT, &"x".repeat(6000)).unwrap();
-        let parts: Vec<_> = tiny.rows.borrow().keys().filter(|name| name.as_str() != ACCOUNT).cloned().collect();
+        let parts: Vec<_> = tiny.rows.lock().unwrap().keys().filter(|name| name.as_str() != ACCOUNT).cloned().collect();
         assert_eq!(parts.len(), 3);
         for lost in parts {
-            let copy = Tiny::after(tiny.rows.borrow().clone());
+            let copy = Tiny::after(tiny.rows.lock().unwrap().clone());
             copy.remove(&lost).unwrap();
             assert!(get(&copy, ACCOUNT).unwrap().is_none());
             remove(&copy, ACCOUNT).unwrap();
-            assert!(copy.rows.borrow().is_empty());
+            assert!(copy.rows.lock().unwrap().is_empty());
         }
     }
 
@@ -243,7 +244,7 @@ mod tests {
             servers.put_words(&format!("{id}/TOKEN"), "made up").unwrap();
         }
         store("nova.road.v1").put_words(&slot.to_string(), "made up").unwrap();
-        for name in ["https://a.example", "http://b.example", "lock"] {
+        for name in ["https://a.example", "https://a.example 2", "http://b.example", "lock", "vault", "vault 2"] {
             store(&sites).put_words(name, "made up").unwrap();
         }
         assert_eq!(servers.names(&format!("{mine}/")).unwrap().len(), 5);
@@ -262,6 +263,6 @@ mod tests {
             }
         }
         assert_eq!(store("nova.road.v1").words(&slot.to_string()).unwrap(), None);
-        assert!(["https://", "http://", "lock"].iter().all(|it| store(&sites).names(it).unwrap().is_empty()));
+        assert!(["https://", "http://", "lock", "vault"].iter().all(|it| store(&sites).names(it).unwrap().is_empty()));
     }
 }

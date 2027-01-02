@@ -597,7 +597,7 @@ fn works_with(thing: &Thing) -> Option<String> {
 }
 
 const ONLY_READS: &str =
-    "The person lets you only read. They change that in the settings, under What agents may do. Say what you would do.";
+    "The person lets you only read. They change that in the settings, under Agent permissions. Say what you would do.";
 
 // The slot stays with the worker on early return and with its result until joined or discarded.
 type FileLookup = JoinHandle<(Vec<String>, SemaphorePermit<'static>)>;
@@ -3279,7 +3279,7 @@ impl Host {
                 name: old.map(|it| it.name).unwrap_or_default(),
             };
             let id = it.id;
-            const OFF: &str = " On pages as you is off again: the words are new, so the person turns it on.";
+            const OFF: &str = " \"Use your sign-ins on websites\" is off again: the words are new, so the person turns it on.";
             let off = if old_as_you && !it.as_you { OFF } else { "" };
             did_set(w, &me, What::Routine, Some(ThingId(id.0)), &format!("{how}, {}: {}", it.when.words(), it.what), Some(set))?;
             Ok(format!(
@@ -4010,7 +4010,7 @@ impl Host {
         item: ItemId,
     ) -> std::result::Result<nova_model::FilePiece, No> {
         use base64::{Engine, engine::general_purpose::STANDARD};
-        let gone = || no(NoCode::Missing, "The picture is not there any more.");
+        let gone = || no(NoCode::Missing, "This image is no longer available.");
         let kept = self.write(Keep::Soon, |w| {
             Ok(w.item(item)?.filter(|it| it.thing == thing).and_then(|it| match it.body {
                 Body::Call(call) => call.picture,

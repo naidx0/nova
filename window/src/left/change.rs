@@ -87,7 +87,7 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
     let its = [
         named.then(|| item(Icon::Pencil, "Rename", move |n| name(n, Named::Session(id))).keys("F2")),
         (named && talks && it.name != nova_model::NEW && nova.desk.finds_a_name(id)).then(|| {
-            item(Icon::RefreshCw, "Suggest a new name", move |n| {
+            item(Icon::RefreshCw, "Rename automatically", move |n| {
                 n.act(|d| d.name_anew(id));
                 n.tell("Finding a new name.");
             })

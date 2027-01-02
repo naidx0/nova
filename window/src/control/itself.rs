@@ -36,7 +36,7 @@ const RUNS: usize = 5;
 const ITSELF: &str = "Routines";
 const SMALLEST: &str = "Smallest capable model";
 /// Under the switch, so that nobody finds out later what a run does there.
-const ONLY_READS: &str = "It can only read there. Posting, sending and buying is left to you.";
+const ONLY_READS: &str = "It can only read there. Posting, sending and buying are left to you.";
 const TABS: [(&str, &str, bool); 2] = [("nova-activity", "Activity", false), ("nova-library", "Library", true)];
 const RULES: &str = "What Nova decides automatically";
 const KNOWS: &str = "Memory";

@@ -1252,7 +1252,7 @@ fn what_a_letter_is_worth_is_put_right_where_it_stands() {
     s.press_with(at, PointerButton::Primary);
     s.until("all", |s| s.all(".mail-one").len() == 3);
     presses(&mut s, ".mail-row:has(.mail-one) [data-does=\"more\"]");
-    s.choose("Always important from Shop");
+    s.choose("Messages from Shop are always important");
     s.press("#came-inbox");
     s.until("it is there now", |s| s.each(".mail-one .mail-title") == ["Half the price", "Plums"]);
 }

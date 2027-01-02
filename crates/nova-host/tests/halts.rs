@@ -393,7 +393,7 @@ async fn a_stop_for_a_step_names_the_try_that_one_saw() {
     w.until("the step ended", |w| matches!(w.plans[&id].steps[0].state, State::Stopped(_))).await;
     w.ok(does(DoPlan::Again { thing, step, times: 0 })).await;
     w.until("it works again", |w| w.plans[&id].steps[0].state == State::Works).await;
-    let again = "This was restarted since, so it keeps running.";
+    let again = "This has restarted since then, so it keeps running.";
     assert_eq!(says(&w.act(one).await), again);
     assert!(w.plans[&id].steps[0].then.is_none(), "the new try goes on");
     let now = press(&w, Some(step));

@@ -1438,7 +1438,7 @@ async fn what_goes_wrong_is_said_with_the_name_that_a_person_knows() {
         w.ok(Act::Rights(Rights::Asks)).await;
         w.say_to(thing, "say Hello again", &name).await;
         w.ended(thing, 2).await;
-        let instead = "Choose another agent, or allow everything in Settings.";
+        let instead = "Choose another agent, or set Agent permissions to Bypass in Settings.";
         let expect = [
             Why::Failed(format!("{label} closed before it was ready.")),
             Why::Failed(format!("{label} can't be set to ask before commands. {instead}")),

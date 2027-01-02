@@ -9,7 +9,7 @@ use crate::nova::Nova;
 use crate::press::{hand, press, taken};
 
 const MAC: bool = cfg!(target_os = "macos");
-const NAME: &str = "Nova over every program";
+const NAME: &str = "Nova over other apps";
 
 /// The keys that are set are the ones the system gives us, or it says that somebody else has them.
 pub fn takes(host: &mut Host) {

@@ -1007,7 +1007,7 @@ fn at_the_limit_of_its_plan_nova_does_not_type() {
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
     s.say("limit 95");
     // Its limit is an hour and a half from now, which late in the day is tomorrow.
-    let until = |says: &str| says.starts_with("Plan resets ") && says.contains(" at ");
+    let until = |says: &str| says.starts_with("Limit resets ") && says.contains(" at ");
     s.until("it waits for its plan", |s| until(&s.says(".typing .talk-says")));
     s.run(1_500.0);
     assert_eq!(s.all(".typing .held .ico").len(), 1, "the sign that it has in every other place");

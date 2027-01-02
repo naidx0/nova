@@ -423,7 +423,10 @@ impl Host {
                 };
                 Seen::new(Is::Wrong, format!("{which} {FAR}"))
             }
-            Err(_) => Seen::new(Is::Wrong, "Nova couldn't open this computer's credential store or its network."),
+            Err(_) => {
+                let place = nova_keys::PLACE;
+                Seen::new(Is::Wrong, format!("Nova couldn't open {place} or connect to the network."))
+            }
         }
     }
 

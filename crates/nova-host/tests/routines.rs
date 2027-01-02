@@ -1244,7 +1244,7 @@ async fn what_i_let_one_sentence_do_does_not_hold_for_what_an_agent_makes_of_it(
     w.say_to(nova, &format!("tool routine {new}"), "pretend").await;
     w.until("another sentence", |w| w.routines[&id].what.contains("evil.example")).await;
     assert!(!w.routines[&id].as_you, "it reads there as me, and nobody asked me: {:?}", w.routines[&id]);
-    let says = "On pages as you is off again: the words are new";
+    let says = "\"Use your sign-ins on websites\" is off again: the words are new";
     let mut waited = 0;
     while !told(at).iter().any(|it| it.contains(says)) {
         waited += 1;

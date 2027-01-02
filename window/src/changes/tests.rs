@@ -1311,7 +1311,7 @@ fn after_a_commit_only_that_one_goes_out() {
     let knew = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
     let goes = |knew: &[String], out: &GoesOut| super::goes_on(thing, knew, Some(out));
     assert_eq!(goes(&knew(&["One"]), &out(&["Two", "One"])), Ok(DoChanges::Push { thing, head: "abc".into() }));
-    assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs", "One"])).unwrap_err().contains("Not pushed"));
+    assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs", "One"])).unwrap_err().contains("click Push"));
     assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs"])).is_err() && goes(&knew(&["One"]), &out(&["Two"])).is_err());
     assert!(goes(&[], &out(&["Theirs", "Two"])).is_err());
     assert!(goes(&[], &out(&[])).is_err() && goes(&[], &GoesOut::default()).is_err());

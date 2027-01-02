@@ -396,7 +396,7 @@ fn installed(nova: &mut Nova) {
         if in_front {
             return control::connected::asks_what(nova, &agent);
         }
-        let words = format!("{} needs a plan or model", known::known(&agent).map_or(&*agent, |it| it.label));
+        let words = format!("{} needs an account or model", known::known(&agent).map_or(&*agent, |it| it.label));
         return nova.tell_with(words, "Choose", move |n| control::connected::asks_what(n, &agent));
     }
     let it = &mut nova.my::<Minute>().signs[at];

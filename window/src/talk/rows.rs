@@ -2485,8 +2485,8 @@ mod tests {
         super::say(&mut doc, node, "One more **word**", Some(""));
         assert_eq!(doc.text_content(at), "One more word");
         assert_eq!(doc.query_all_in(at, "strong").unwrap().len(), 1);
-        super::say(&mut doc, node, "Full size", None);
-        assert_eq!(doc.text_content(at), "Full size");
+        super::say(&mut doc, node, "Maximize pane", None);
+        assert_eq!(doc.text_content(at), "Maximize pane");
     }
 
     #[test]

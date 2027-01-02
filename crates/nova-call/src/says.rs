@@ -38,8 +38,8 @@ fn how(state: &str, by_the_clock: Option<String>) -> String {
 
 fn state(state: State) -> &'static str {
     match state {
-        State::Works => "works",
-        State::Asks => "asks you",
+        State::Works => "working",
+        State::Asks => "needs you",
         State::Done => "done",
         State::Failed => "failed",
         State::Stopped => "stopped",
@@ -105,7 +105,7 @@ impl Says {
         if self.json {
             self.out(&json!({ "kind": "asks", "name": name, "code": code }).to_string());
         } else {
-            self.beside(&format!("{} asks in Nova. If its settings show {code} too, say yes there. Or in a terminal: nova door yes {code}",
+            self.beside(&format!("{} wants to connect to Nova. If Nova shows {code} too, allow it there. Or in a terminal: nova door yes {code}",
                 line(name)
             ));
         }
@@ -120,7 +120,7 @@ impl Says {
         if self.json {
             self.out(&all.to_string());
         } else {
-            self.beside(&format!("Nova knows it as {} now.", line(name)));
+            self.beside(&format!("Connected as {}.", line(name)));
             if let Some(key) = key {
                 self.out(key);
             }
@@ -133,18 +133,23 @@ impl Says {
         }
         let is = match (&door.broken, door.open) {
             (Some(why), _) => plain(why),
-            (None, true) => "Open to other programs.".into(),
-            (None, false) => "Closed to other programs. `nova door open` opens it.".into(),
+            (None, true) => "Open. Other programs can connect.".into(),
+            (None, false) => "Closed. Other programs can't connect. To allow them: nova door open".into(),
         };
         self.out(&is);
         for it in &door.programs {
             let last =
-                it.last.as_ref().map_or("Did nothing yet".into(), |(at, what)| format!("{}, {}", line(what), ago(*at)));
-            let here = if it.here { "  here now" } else { "" };
+                it.last.as_ref().map_or("No activity yet".into(), |(at, what)| format!("{}, {}", line(what), ago(*at)));
+            let here = if it.here { "  connected" } else { "" };
             self.out(&format!("{}  may {}  since {}  {last}{here}", line(&it.name), word_of(it.may), ago(it.since)));
         }
         for it in &door.asks {
-            self.out(&format!("{} asks and shows {}: nova door yes {}", line(&it.name), it.code, it.code));
+            self.out(&format!(
+                "{} wants to connect and shows {}. To allow it: nova door yes {}",
+                line(&it.name),
+                it.code,
+                it.code
+            ));
         }
     }
 
@@ -185,7 +190,7 @@ impl Says {
         if let Told::Asks { text, open: true, .. } = &told
             && !self.json
         {
-            self.beside(&format!("It asks, and only you can answer in Nova: {}", line(text)));
+            self.beside(&format!("Needs your answer in Nova: {}", line(text)));
             return;
         }
         if hears != Hears::All {
@@ -220,8 +225,8 @@ impl Says {
             self.out(&answer);
         }
         match it.state {
-            State::Failed => self.beside(&format!("It failed: {}", line(&it.line))),
-            State::Stopped => self.beside("It was stopped."),
+            State::Failed => self.beside(&format!("Failed: {}", line(&it.line))),
+            State::Stopped => self.beside("Stopped."),
             _ => {}
         }
     }

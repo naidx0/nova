@@ -236,7 +236,7 @@ async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
 /// How the row of one stands that waits for its plan.
 fn stands_until(w: &Window, thing: ThingId, until: Ms) -> bool {
     let it = w.thing(thing);
-    it.waits && it.limit == Some(AtLimit { until: Some(until) }) && it.line == "Waiting for the plan to reset"
+    it.waits && it.limit == Some(AtLimit { until: Some(until) }) && it.line == "Waiting for the plan limit to reset"
 }
 
 /// The next message of a session meets the limit of its plan, and nothing came of it.
