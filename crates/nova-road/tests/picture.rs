@@ -149,7 +149,7 @@ fn a_piece_of_an_answer_makes_no_step_anew() {
     // The turn before is open, and so are the lines in it.
     for _ in 0..3 {
         let shut =
-            |is: &Is| matches!(is, Is::Fold { open, .. } | Is::Chapter { open, .. } | Is::Quiet { open, .. } if !open);
+            |is: &Is| matches!(is, Is::Fold { open, .. } | Is::Head { open, .. } | Is::Quiet { open, .. } if !open);
         let all: Vec<_> = phone.desk.talk(thing).filter(|it| shut(&it.is)).map(|it| it.id).collect();
         all.into_iter().for_each(|row| phone.desk.unfold(thing, row));
     }
@@ -484,7 +484,7 @@ fn what_a_step_said_comes_in_several_answers_and_after_one_that_failed() {
     let space = w.all[0].spaces()[0];
     let t = w.all[0].thread(space, "Long");
     let out = |n: usize| (0..60).map(|line| format!("run {n} line {line}\n")).collect::<String>();
-    // Six times the same, so one row stands for all of them.
+    // Six times the same. Each has a row of its own, in the words that it had while it ran (182, #755).
     for n in 0..200 {
         let target = if n < 6 { "cargo test".into() } else { format!("part {n}") };
         let call = Call {
@@ -507,30 +507,36 @@ fn what_a_step_said_comes_in_several_answers_and_after_one_that_failed() {
         all.into_iter().find(|it| it["thing"].as_str().is_some_and(|it| it.contains(says)))
     };
     // Everything that stands for others is opened until the steps are there.
-    while row(&w, "cargo test").is_none() || row(&w, "part 8").is_none() {
+    while row(&w, "Run tests").is_none() || row(&w, "part 8").is_none() {
         let shut = |it: &nova_desk::Row| match it.is {
-            Is::Fold { open, .. } | Is::Chapter { open, .. } | Is::Rest { open, .. } | Is::Quiet { open, .. } => !open,
+            Is::Fold { open, .. } | Is::Head { open, .. } | Is::Rest { open, .. } | Is::Quiet { open, .. } => !open,
             _ => false,
         };
         let id = w.app.desk.talk(t).find(shut).expect("something to open").id;
         w.app.desk.unfold(t, id);
         w.rest();
     }
-    let id = |w: &Seen, says: &str| {
-        let of = |it: &nova_desk::Row| matches!(&it.is, Is::Work(it) if it.thing.contains(says));
-        w.app.desk.talk(t).find(of).expect("the step").id
+    let ids = |w: &Seen, says: &str| -> Vec<_> {
+        let of = |it: &nova_desk::Row| matches!(&it.is, Is::Live { it, .. } if it.words().contains(says));
+        w.app.desk.talk(t).filter(of).map(|it| it.id).collect()
     };
     // One item in each answer, as when what they said is long.
     w.all[0].page = 1;
-    let several = id(&w, "cargo test");
-    w.app.desk.unfold(t, several);
+    let several = ids(&w, "Run tests");
+    assert_eq!(several.len(), 6);
+    several.into_iter().for_each(|one| w.app.desk.unfold(t, one));
     w.rest();
-    let is = row(&w, "cargo test").unwrap();
-    let said = is["out"].as_str().unwrap();
-    assert!(is["comes"].is_null() && (0..6).all(|n| said.contains(&format!("run {n} line 0\n"))), "{is}");
+    let (view, _) = tab::with_saved(&w.app.desk, &mut tab::Pictures::default(), &mut vec![]);
+    let view = view.whole();
+    let all: Vec<_> = view["rows"].as_array().unwrap().iter().filter(|it| it["thing"] == "Run tests").collect();
+    assert_eq!(all.len(), 6);
+    for (n, is) in all.into_iter().enumerate() {
+        let said = is["out"].as_str().unwrap();
+        assert!(is["comes"].is_null() && said.contains(&format!("run {n} line 0\n")), "{is}");
+    }
 
     w.all[0].refuses = true;
-    let one = id(&w, "part 8");
+    let one = ids(&w, "part 8")[0];
     w.app.desk.unfold(t, one);
     w.app.ups.clear();
     w.rest();

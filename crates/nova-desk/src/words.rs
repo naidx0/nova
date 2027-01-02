@@ -638,13 +638,14 @@ pub const STARTING: &str = "Starting";
 pub const LOOKS: &str = "Looking at the project";
 /// It has answered, and says of this moment neither what it thinks nor what it does.
 pub const AT_WORK: &str = "Working";
-/// The same from a computer with a Nova before 0.0.15.
-const AT_WORK_BEFORE: &str = "At work";
-/// Over the steps of the work that goes on.
-pub const WORKING: &str = "Working";
+/// The same from a computer with a Nova before 0.0.15. `Chat::now` says it too, and nobody reads it: over the box "Working" stands for
+/// a step, and who has none in hand thinks.
+pub(crate) const AT_WORK_BEFORE: &str = "At work";
 pub const SHORTENS: &str = "Compacting memory";
 pub const COMPACTED: &str = "Memory compacted";
 pub const WRITES: &str = "Writing";
+/// To another session, whose name stands in the talk.
+pub const SENDS: &str = "Sending a message";
 pub const THOUGHT: &str = "Thought";
 pub const HEARD: &str = "Reply from";
 pub const FAILED: &str = "failed";
@@ -702,9 +703,10 @@ fn searched(target: &str) -> String {
     searched_in("the code", target)
 }
 
+/// "for round(" is a word of the code as its agent wrote it. What only a program reads has other signs.
 pub(crate) fn searched_in(place: &str, target: &str) -> String {
     let what = target.trim();
-    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | ':' | '/' | '(' | ')');
     if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
         format!("{place} for {what}")
     } else {
@@ -777,8 +779,16 @@ pub fn named(did: &Did) -> String {
     }
 }
 
+/// The same in a line for several steps: of a page the name of its site, for the whole address is in its own line.
+fn in_short_of(did: &Did) -> String {
+    match without_scheme(did.called()) {
+        Some(bare) => bare.split(['/', '?', '#']).next().unwrap_or(bare).into(),
+        None => named(did),
+    }
+}
+
 /// An address as one says it: "example.com/prices".
-fn without_scheme(name: &str) -> Option<&str> {
+pub(crate) fn without_scheme(name: &str) -> Option<&str> {
     let at = ["https://", "http://"].iter().find(|it| name.starts_with(**it))?;
     let bare = name[at.len()..].trim_end_matches('/');
     Some(bare.strip_prefix("www.").unwrap_or(bare)).filter(|it| !it.is_empty())
@@ -803,6 +813,33 @@ pub(crate) fn deed(did: &Did) -> &'static str {
         What::Looked => "Couldn't view",
         What::Drew => "Couldn't draw on",
         What::Showed => "Couldn't show",
+        _ => did.verb(),
+    }
+}
+
+/// The verb of its line, which is the same before it and after, and also when it came to nothing. What only ever stands there once
+/// it is done keeps the word for that.
+pub(crate) fn does(did: &Did) -> &'static str {
+    match (did.what, did.drew.as_ref().map(|it| it.did)) {
+        (What::Looked, _) => "Look at",
+        (What::Found | What::Lacked, _) => "Look for",
+        (What::Read, _) => "Read",
+        (What::Ran | What::Errand, _) => "Work on",
+        (What::Drew, None) => "Draw on",
+        (What::Drew, Some(Drawn::Added)) => "Draw",
+        (What::Drew, Some(Drawn::Changed)) | (What::Changed, _) => "Change",
+        (What::Drew, Some(Drawn::Removed)) | (What::Removed, _) => "Remove",
+        (What::Drew, Some(Drawn::Shown)) | (What::Showed, _) => "Show",
+        (What::Told, _) => "Tell",
+        (What::TookOver, _) => "Take over",
+        (What::Asked, _) => "Ask",
+        (What::Stopped, _) => "Stop",
+        (What::Started, _) => "Start",
+        (What::Opened, _) => "Open",
+        (What::Took, _) => "Take",
+        (What::Plan, _) => "Plan",
+        (What::Closed, _) => "Close",
+        (What::Set, _) => "Set",
         _ => did.verb(),
     }
 }
@@ -846,7 +883,7 @@ pub(crate) fn opened(all: &[&Did]) -> String {
     let well: Vec<_> = all.iter().copied().filter(|it| it.no.is_none()).collect();
     let of = if well.is_empty() { all } else { &well };
     let mut names: Vec<String> = vec![];
-    for name in of.iter().map(|it| named(it)) {
+    for name in of.iter().map(|it| in_short_of(it)) {
         if !names.contains(&name) {
             names.push(name);
         }
@@ -857,24 +894,6 @@ pub(crate) fn opened(all: &[&Did]) -> String {
         names.push(format!("{more} more"));
     }
     of.first().map_or_else(String::new, |it| format!("{} {}", deed(it), and(names)))
-}
-
-/// What runs now, the newest last: "Editing 3 files", or the newest of them.
-pub fn runs(calls: &[&Call]) -> Option<String> {
-    let last = calls.last()?;
-    let same: Vec<_> = calls.iter().copied().filter(|call| is_same(&call.tool, &last.tool)).collect();
-    Some(if same.len() > 1 {
-        format!("{} {}", verb(&last.tool, CallState::Running), many_of(&last.tool, &same))
-    } else {
-        line(last)
-    })
-}
-
-/// One step while it is at it, in the words that its line in the talk has.
-pub fn step(call: &Call) -> String {
-    let own = matches!(call.tool, Tool::Other(_) | Tool::Agent);
-    let now = if own { None } else { crate::deeds::says(call) };
-    now.map_or_else(|| line(&Call { state: CallState::Running, ..call.clone() }), |it| it[0].clone())
 }
 
 /// Several of a kind behind their verb: "6 files".
@@ -928,7 +947,7 @@ fn of_a_deed(all: &[&Did]) -> String {
         return format!("looked for {GONE}{times}");
     }
     let all = &there[..];
-    let mut names: Vec<_> = all.iter().map(|it| named(it)).collect();
+    let mut names: Vec<_> = all.iter().map(|it| in_short_of(it)).collect();
     names.dedup();
     let more = match (names.len(), all.len()) {
         (1, 1) => String::new(),
@@ -1804,7 +1823,7 @@ pub fn lines(added: u32, removed: u32) -> String {
 
 /// What stands under a turn that is over, or in Nova's own talk in the place of all it did before.
 pub fn worked(took: Ms) -> String {
-    format!("Done in {}", counts(took.max(1_000)))
+    format!("Worked for {}", counts(took.max(1_000)))
 }
 
 /// Behind the files of a plan, of those beside them: Nova cannot tell whose they are.
@@ -1818,12 +1837,12 @@ pub fn through(it: &nova_model::Through) -> String {
     format!("{} in {}{helpers}", many(it.steps as usize, "step", "steps"), counts(it.took.max(1_000)))
 }
 
-/// The same however it ended. `fails`: the last run of its tests did.
-pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
-    let after = |says: &str| format!("{says} after {}", counts(took.max(1_000)));
+/// The same however it ended. `fails`: the last run of its tests did. `took`: nothing where another line says it already.
+pub fn outcome(why: &Why, took: Option<Ms>, fails: bool) -> Option<(End, String)> {
+    let after = |says: &str| took.map_or_else(|| says.into(), |it| format!("{says} after {}", counts(it.max(1_000))));
     Some(match why {
         Why::Done if fails => (End::Wrong, after("Ended")),
-        Why::Done => (End::Done, worked(took)),
+        Why::Done => (End::Done, took.map_or_else(|| DONE.into(), |it| format!("{DONE} in {}", counts(it.max(1_000))))),
         Why::Stopped => (End::Stopped, after("Stopped")),
         Why::CutOff => (End::Stopped, after("Interrupted")),
         Why::Failed(_) => (End::Failed, after("Failed")),
@@ -1842,8 +1861,9 @@ pub fn before(times: u32) -> Option<String> {
 }
 
 /// The same of one that did a step of a plan and said that it could not.
-pub fn gave_up(took: Ms) -> (End, String) {
-    (End::Failed, format!("Stopped after {}", counts(took.max(1_000))))
+pub fn gave_up(took: Option<Ms>) -> (End, String) {
+    let after = took.map(|it| format!(" after {}", counts(it.max(1_000)))).unwrap_or_default();
+    (End::Failed, format!("Stopped{after}"))
 }
 
 /// What came of one time that something happened by itself.

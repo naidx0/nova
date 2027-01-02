@@ -43,6 +43,7 @@ impl Works {
     fn add(&mut self, body: Body) -> Item {
         let Self(w, t, run) = self;
         w.all[0].now += 1_000;
+        w.app.now += 1_000;
         let item = w.all[0].item(*t, *run, body);
         w.all[0].write(vec![], vec![item]);
         w.rest();
@@ -102,9 +103,8 @@ impl Works {
                     format!("[{sign}{shut}] {says} | {}", came.trim())
                 }
                 Is::Live { it, .. } => {
-                    let step = if row.id.part == Part::Step { ". " } else { "" };
                     let end = format!("{}{}{}", it.wrong, it.came, lines(it.changes));
-                    format!("{step}{}{} | {}", it.words(), if it.runs { "..." } else { "" }, end.trim())
+                    format!("{}{} | {}", it.words(), if it.runs { "..." } else { "" }, end.trim())
                 }
                 Is::Thinks { text, .. } => format!("({text})"),
                 Is::Quiet { says, figure, wrong, open, .. } => {
@@ -116,9 +116,6 @@ impl Works {
                 }
                 Is::Fold { about, failed, open, .. } => {
                     format!("= {about}{} | {failed}", if open { ", open" } else { "" })
-                }
-                Is::Chapter { name, figure, open, .. } => {
-                    format!("[{}] {name} | {figure}", if open { "open" } else { "shut" })
                 }
                 other => format!("{other:?}"),
             };
@@ -147,7 +144,7 @@ fn what_somebody_opened_in_the_turn_before_stays_open_when_the_next_one_ends() {
     w.press("Read pay.rs");
     w.says("Both round.");
     w.over(Why::Done);
-    let open = ["[over] I look at it. | 1 file read", ". Read pay.rs", "\"Both round.\""];
+    let open = ["[over] I look at it.", ". Read pay.rs", "\"Both round.\""];
     assert_eq!(w.sees(), open, "it is open by hand, and stands");
     w.says("I test it.");
     w.does(ran("npm test"));
@@ -156,6 +153,44 @@ fn what_somebody_opened_in_the_turn_before_stays_open_when_the_next_one_ends() {
     let sees = w.sees();
     assert_eq!(sees[sees.len() - 2..], ["= Ran tests", "\"It works.\""], "{sees:#?}");
     assert_eq!(sees[..3], open, "nobody shut it: {sees:#?}");
+}
+
+/// How long a turn took is said once. Its line "Worked for 9 s" says it, and where there is none because a step is open by hand the line of
+/// its end does, as before 0.0.15 (LEAD, 2 January, #755).
+#[test]
+fn how_long_it_took_is_said_also_while_a_step_is_open_by_hand() {
+    for why in [Why::Done, Why::Stopped, Why::Failed("The network is gone.".into())] {
+        let mut w = Works::new();
+        w.reads();
+        w.says("I look at it.");
+        w.does(read("src/pay.rs"));
+        w.press("Read pay.rs");
+        w.says("Both round.");
+        w.over(why.clone());
+        let says = |w: &Works| {
+            let (desk, t) = (&w.0.app.desk, w.1);
+            let of = |at: usize| {
+                let over = match desk.row(t, at).unwrap().is {
+                    Is::Over(end, _) => Some(end.says.clone()),
+                    Is::Fold { took, .. } => Some(words::worked(took)),
+                    _ => None,
+                };
+                let told = desk.told(t, at).map(|it| match it.end {
+                    Some(end) => end.says,
+                    // A plain answer has it beside the copy.
+                    None if !it.says_took => words::counts(it.took),
+                    None => String::new(),
+                });
+                [over, told]
+            };
+            (0..desk.rows(t)).flat_map(of).flatten().filter(|it| it.contains("9 s")).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&w).len(), 1, "{why:?}, open: {:?} {:?}", says(&w), w.sees());
+        w.press("Read pay.rs");
+        w.0.app.desk.hand_at(w.1, Hand::Away);
+        w.folds();
+        assert_eq!(says(&w), ["Worked for 9 s"], "{why:?}, shut: {:?}", w.sees());
+    }
 }
 
 /// "What one opened by hand stays open, also when a message is sent from this window" (LEAD of 31 December, #743). Who leaves the
@@ -183,7 +218,7 @@ fn what_is_open_stays_when_one_sends_and_not_when_one_leaves() {
     // It is the same for a turn that ended a moment ago.
     w.says("I test it.");
     w.does(ran("npm test"));
-    w.press("Ran tests");
+    w.press("Run tests");
     w.says("It works.");
     w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
     w.0.app.desk.go(View::Control);
@@ -229,6 +264,9 @@ fn the_line_that_counts_stays_open_when_the_next_part_begins() {
         }
         w.does(ran("npm test"));
         w.does(read("src/till.rs"));
+        for file in ["src/tax.rs", "src/vat.rs"] {
+            w.does(read(file));
+        }
         w.press("Read 2 files, ran 1 command");
         let is =
             |w: &Works| w.sees().iter().any(|it| it.contains("Read ") && it.contains(" files, ran 1 command, open"));
@@ -306,6 +344,7 @@ fn the_line_that_counts_stays_whichever_step_in_it_is_opened() {
         // One step is read already, and then the line before it is opened.
         w.press("Read pay.rs");
         w.does(ran("npm run three"));
+        w.does(ran("npm run last"));
         w.press("Ran ");
         w.does(read("src/till.rs"));
         w.does(read("src/tax.rs"));
@@ -314,7 +353,7 @@ fn the_line_that_counts_stays_whichever_step_in_it_is_opened() {
         w.add(said("And now the next thing."));
         w.does(ran("npm run four"));
         let open = w.sees();
-        assert!(open[0].starts_with("Ran 3 commands") && open[0].ends_with(", open"), "{open:#?}");
+        assert!(open[0].starts_with("Ran 4 commands") && open[0].ends_with(", open"), "{open:#?}");
         // Who presses it has the pointer there.
         let at = open.iter().position(|it| it.contains(step)).unwrap();
         let hand = w.0.app.desk.row(w.1, at).unwrap().id;
@@ -361,10 +400,12 @@ fn a_line_with_one_step_alone_opens_that_step_with_one_press() {
         let mut w = Works::new();
         w.reads();
         w.does(Call { out: "46 passed".into(), ..ran("npm test") });
+        w.does(read("src/a.rs"));
+        w.does(read("src/b.rs"));
         w.runs(read("src/till.rs"));
         let was = w.sees();
         let at =
-            |w: &Works| w.sees().iter().position(|it| it.contains("npm test") || it.contains("Ran tests")).unwrap();
+            |w: &Works| w.sees().iter().position(|it| it.contains("npm test") || it.contains("Run tests")).unwrap();
         let line = at(&w);
         let press = |w: &mut Works| {
             let id = w.0.app.desk.row(w.1, line).unwrap().id;
@@ -426,7 +467,9 @@ fn a_line_with_one_step_alone_says_which_step_takes_its_place() {
     let first = w.does(read("src/first.ts"));
     w.press("Read first.ts");
     let second = w.does(ran("npm run shop"));
-    w.does(read("src/last.ts"));
+    for file in ["src/a.ts", "src/b.ts", "src/last.ts"] {
+        w.does(read(file));
+    }
     let row = |w: &Works, says: &str| {
         let at = w.sees().iter().position(|it| it.contains(says)).unwrap_or_else(|| panic!("{says}: {:#?}", w.sees()));
         w.0.app.desk.row(w.1, at).unwrap().id

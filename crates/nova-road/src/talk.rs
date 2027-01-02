@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{AtBox, Desk, Is, Line, Row, RowId, View, sources, words};
+use nova_desk::{AtBox, Desk, Is, Line, Row, RowId, View, WayTo, sources, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -48,8 +48,8 @@ fn stays(row: &Row) -> bool {
         // Of pictures the page has only their names and files.
         Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
         // All that these say was put together when they got their number.
-        Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
-        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
+        Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Thinks { .. } => true,
+        Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
         Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
         Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) | Is::Over(..) => false,
     }
@@ -153,15 +153,9 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let older = desk.trace(desk.work_of(thread)).is_some_and(|it| it.many_among(&job.among).1);
             json!({"job":job.name, "sign":sign, "asks":job.asks > 0, "result":job.says(), "wrong":job.ends.failed > 0, "follows":job.messages, "among":json!({"who":job.among.who, "older":older}), "crew":super::crew(desk, thread, job.crew)})
         }
-        // What it did, and what came of that or how long it took. In Nova's own talk only that.
-        Is::Fold { took, about, failed, open } if desk.nova() != Some(thread) && !about.is_empty() => {
-            let took = words::took(took).unwrap_or_default();
-            let result = [failed, &*took].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
-            json!({"fold":about, "result":result, "wrong":!failed.is_empty(), "open":open})
-        }
-        Is::Fold { took, open, .. } => json!({"fold":words::worked(took), "open":open}),
-        Is::Chapter { name, wrong, figure, changes, open, .. } => {
-            json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
+        // How long it worked, and what failed in that. What it did stands in the line once it is open.
+        Is::Fold { took, failed, open, .. } => {
+            json!({"fold":words::worked(took), "result":failed, "wrong":!failed.is_empty(), "open":open})
         }
         // What it says before it begins is the line of what it did then, and opens into that.
         Is::Head { says, works, wrong, figure, changes, open } => {
@@ -178,32 +172,26 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Thinks { text, open, .. } => {
             json!({"line":nova_model::plain_line(&text), "open":open, "whole":open.then_some(text)})
         }
-        Is::Service { name, says, figure, open, .. } => {
-            json!({"line":format!("{name} {says}"), "result":figure, "open":open})
-        }
-        Is::Change { path, out, changes, open } => {
-            // One reads it from its beginning.
-            let out = out.trim_end();
-            json!({"line":words::short_path(path), "lines":(changes.added, changes.removed), "open":open, "changed":true, "bare":out.is_empty(),
-                "out":open.then(|| &out[..out.floor_char_boundary(OUT)]), "more":open && out.len() > OUT})
-        }
         Is::Quiet { says, figure, wrong, open, .. } => {
             json!({"line":says, "result":figure, "wrong":wrong, "folds":true, "open":open})
         }
         Is::Live { it, .. } if it.runs => {
             json!({"now":[{"says":format!("{} {}", it.who, it.words()).trim(), "wrong":it.wrong}]})
         }
-        // Several steps in one line, which opens into them.
-        Is::Live { it, .. } if it.many > 1 => {
-            json!({"line":it.words(), "result":it.came, "lines":it.changes.map(|it| (it.added, it.removed)), "folds":true, "open":it.shows})
-        }
         // Over, it opens as each other step does.
         Is::Live { it, .. } => {
             let open = it.open.as_ref();
+            // What was read in another session, or said to it, leads there.
+            let thread = match it.leads {
+                Some(WayTo::To(View::Thing(to), _)) if open.is_none() => Some(to).filter(|to| is_talk(desk, to)),
+                _ => None,
+            };
             let out = open.map(|it| &it.out[it.out.ceil_char_boundary(it.out.len().saturating_sub(OUT))..]);
             json!({"verb":it.who, "thing":it.words(), "lines":it.changes.map(|it| (it.added, it.removed)),
-                "result":if it.wrong.is_empty() { &it.came } else { &it.wrong }, "wrong":it.broken, "open":open.is_some(),
-                "whole":open.map(|it| &it.whole).filter(|whole| !whole.is_empty()), "out":out, "changed":it.changes.is_some()})
+                "result":if it.wrong.is_empty() { &it.came } else { &it.wrong }, "wrong":it.broken, "open":open.is_some(), "thread":thread,
+                "whole":open.map(|it| &it.whole).filter(|whole| !whole.is_empty()), "out":out, "changed":it.changes.is_some(),
+                // Why it failed, until one sees all of it.
+                "last":Some(it.last.join("\n")).filter(|last| !last.is_empty() && open.is_none())})
         }
         // Of those who helped it says how many failed.
         Is::Rest { about, open, .. } => {
@@ -263,12 +251,16 @@ fn pages(read: &nova_model::sources::Read, open: bool) -> Value {
     json!({"pages":sources::says(read), "open":open, "all":all, "rest":sources::rest(read).filter(|_| open), "not":not})
 }
 
+/// A session that is here. A phone shows no other page that a step could lead to.
+fn is_talk(desk: &Desk, id: &ThingId) -> bool {
+    desk.thing(*id).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }))
+}
+
 fn work(desk: &Desk, it: &Line) -> Value {
     let out = if it.out.is_empty() { it.result } else { &it.out }.trim_end();
-    let there = |id: &ThingId| desk.thing(*id).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
     json!({"verb":it.verb, "thing":it.thing, "times":(it.times > 1).then(|| words::many(it.times, "time", "times")),
         "lines":it.changes.map(|it| (it.added, it.removed)), "result":it.came(), "wrong":it.wrong.is_some(),
-        "thread":it.to.and_then(View::thing).filter(there), "open":it.open, "live":it.live, "bare":it.is_bare() || it.leads.is_some(),
+        "thread":it.to.and_then(View::thing).filter(|to| is_talk(desk, to)), "open":it.open, "live":it.live, "bare":it.is_bare() || it.leads.is_some(),
         "whole":Some(it.whole.trim()).filter(|whole| it.open && !whole.is_empty() && *whole != it.thing),
         "out":it.open.then(|| &out[out.ceil_char_boundary(out.len().saturating_sub(OUT))..]),
         "changed":it.changes.is_some(), "last":Some(it.last.join("\n")).filter(|it| !it.is_empty())})

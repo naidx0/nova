@@ -233,17 +233,19 @@ fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
             puts(&mut s, all.clone(), 50 + n as u64)
         }
         s.run(900.0);
+        // Those that came faster than one can read have waited for their places.
+        crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
+        s.run(300.0);
         // What is done is folded, and what one opened stays open (99, #743).
-        while let Some(it) = s.all(":is(.told-chapter, .told-head, .told-quiet)[aria-expanded=\"false\"]").first() {
+        while let Some(it) = s.all(":is(.told-chapter, .told-quiet)[aria-expanded=\"false\"]").first() {
             s.window.ui.click(*it);
             s.run(300.0);
         }
         assert_eq!(raw(&s, &all), [""; 0], "after {n} steps");
-        // Each call has its row, or is said in one with those of its kind (LEAD, 30 December, #730): none is missing, none twice.
+        // Each call has its row: none is missing, none twice (#755, number 182).
         let calls = all.iter().filter(|it| matches!(it, Body::Call(_))).count();
         let rows = s.window.nova.desk.talk(thing(&s));
-        let said: usize =
-            rows.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it.many) } else { None }).sum();
+        let said = rows.filter(|it| matches!(it.is, nova_desk::Is::Live { .. })).count();
         assert_eq!(said, calls, "after {n} steps: {:?} {}", s.each(".told-what"), s.text());
     }
     // Its steps begin where the sign before what it said does, at the edge of the words (decided 64).
@@ -255,24 +257,21 @@ fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
     let mut s = Screen::new();
     over(&mut s);
     super::tests::opens_work(&mut s);
-    assert!(!s.all(".told-step").is_empty());
+    assert!(!s.all(".told-now .told-command").is_empty());
 }
 
-/// Which services a stretch used is to be seen without opening it.
+/// Which service a step used stands before its words, as it did while the step ran (#755, number 182). Until 0.0.14 the head of an opened
+/// turn had their signs while it was shut, which nobody saw while the turn went on.
 #[test]
-fn a_chapter_that_is_shut_shows_the_signs_of_the_services_it_used() {
+fn a_step_in_an_opened_turn_has_the_sign_of_its_service() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(860.0, 4_000.0, 1.0);
     over(&mut s);
-    s.press(".took");
-    s.run(400.0);
-    let first = s.all(".told-head")[0];
-    if s.window.ui.has_class(first, "open") {
-        assert!(s.all(".told-signs").is_empty(), "open its lines have them");
-        s.press_with(first, PointerButton::Primary);
-        s.run(400.0);
+    super::tests::opens_work(&mut s);
+    let who = s.each(".told-now .told-who");
+    for name in ["Linear", "Gmail"] {
+        assert!(who.iter().any(|it| it == name), "{name}: {who:?}");
     }
-    assert_eq!(s.all(".told-signs .ico").len(), 2, "Linear and Gmail, and of no other chapter any");
 }
 
 #[test]
@@ -331,11 +330,10 @@ fn a_turn_that_failed_is_red_when_it_is_shut_and_has_one_cross() {
     let (wrong, says) = (s.one(".row-fold .told-wrong"), s.one(".took"));
     assert_ne!(red(&s, wrong), red(&s, says));
     super::tests::opens_work(&mut s);
-    let crosses = s.all(".talk-row:not(.row-fold) .told-cross").len();
-    assert_eq!((crosses, s.all(".told-step.wrong").len()), (1, 1), "{}", s.text());
-    assert!(s.each(".told-head, .told-quiet").iter().all(|it| !it.contains("failed")), "{}", s.text());
-    assert_eq!(s.each(".told-step.wrong .told-result"), ["2 failed, 9 passed"], "{}", s.text());
-    assert_eq!(s.all(".told-head.wrong").len(), 1, "a search without a result did not fail");
+    let crosses = s.all(".told-now .told-cross").len();
+    assert_eq!((crosses, s.each(".told-now .told-wrong")), (1, vec!["2 failed".to_owned()]), "{}", s.text());
+    assert!(s.each(".told-chapter, .told-quiet").iter().all(|it| !it.contains("failed")), "{}", s.text());
+    assert_eq!(s.all(".told-chapter.wrong").len(), 1, "a search without a result did not fail");
 }
 
 /// A turn of many kinds of steps, with whole addresses in the one line that it becomes.
@@ -430,10 +428,10 @@ fn the_figures_of_an_opened_turn_end_at_one_edge() {
             all.map(|it| it[0] + it[2]).collect()
         };
         // What came of a part stands beside it as long as it is shut (99, #743).
-        let heads = ends(&mut s, ".told-head .told-figure");
+        let heads = ends(&mut s, ".told-chapter .told-figure");
         super::tests::opens_parts(&mut s);
-        let lines = ends(&mut s, ".told-quiet .told-figure");
-        for it in s.all(".told-head[aria-expanded=\"true\"]") {
+        let lines = ends(&mut s, ".told-now .told-figure");
+        for it in s.all(".told-chapter[aria-expanded=\"true\"]") {
             s.window.ui.click(it);
             s.run(100.0);
         }
@@ -497,6 +495,6 @@ fn what_the_head_says_its_only_step_does_not_say_once_more() {
     let end = || Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
     hears(&mut s, vec![words("I run all tests:"), ran("npm test", "212 passed"), words("They are green."), end()]);
     super::tests::opens_work(&mut s);
-    assert!(s.text().contains("Ran tests"), "{}", s.text());
+    assert!(s.text().contains("Run tests"), "{}", s.text());
     assert_eq!(s.text().matches("212 passed").count(), 1, "{}", s.text());
 }

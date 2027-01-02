@@ -31,11 +31,6 @@ pub fn short(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
     counts(doc, at, since, words::clock)
 }
 
-/// The same for a step, and nothing until it is worth to be said.
-pub fn step(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
-    counts(doc, at, since, |ms| if ms < nova_desk::CLOCK { String::new() } else { words::clock(ms) })
-}
-
 /// Beside a question between agents.
 pub fn waits(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
     counts(doc, at, since, words::no_answer)
@@ -49,14 +44,15 @@ pub fn until(doc: &mut Document, at: NodeId, then: Ms, says: impl Fn(Ms) -> Stri
     node
 }
 
-/// What stands there with the next second.
-struct Held(Rc<RefCell<String>>);
+/// What stands there with the next second, or after as many as this.
+struct Held(Rc<RefCell<String>>, Ms);
 
-/// Other words for what `holds` made: nothing is drawn for them before the next second.
+/// Other words for what `holds` made: nothing is drawn for them before their time.
 pub fn held(doc: &mut Document, node: NodeId, words: &str) {
     let Some(it) = doc.state::<Held>(node).filter(|it| *it.0.borrow() != words) else { return };
     words.clone_into(&mut it.0.borrow_mut());
-    let next = (wall(doc) / 1_000 + 1) * 1_000;
+    let each = it.1;
+    let next = (wall(doc) / each + 1) * each;
     if let Some(it) = doc.state_mut::<Since>(node) {
         it.next = next;
     }
@@ -64,8 +60,8 @@ pub fn held(doc: &mut Document, node: NodeId, words: &str) {
 }
 
 /// Words that come as often as a program says something, and stand there anew only with the next second: mostly the clock beside
-/// them needs that picture anyway. `now`: they stand there at once.
-pub fn holds(doc: &mut Document, at: NodeId, words: &str, now: bool) -> NodeId {
+/// them needs that picture anyway. `each`: so long they stand, in whole seconds. `now`: they stand there at once.
+pub fn holds(doc: &mut Document, at: NodeId, words: &str, each: Ms, now: bool) -> NodeId {
     let node = ui!(retain doc, at => <pre></pre>);
     if doc.state::<Held>(node).is_some() && !now {
         held(doc, node, words);
@@ -73,7 +69,7 @@ pub fn holds(doc: &mut Document, at: NodeId, words: &str, now: bool) -> NodeId {
     }
     let held = Rc::new(RefCell::new(words.to_owned()));
     let (says, wall) = (held.clone(), wall(doc));
-    doc.set_state(node, Held(held));
+    doc.set_state(node, Held(held, each));
     beats_with(doc, node, wall, Rc::new(move |_| says.borrow().clone()), wall);
     node
 }

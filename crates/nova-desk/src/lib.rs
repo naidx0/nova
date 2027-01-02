@@ -92,9 +92,9 @@ pub mod sources;
 mod steers;
 pub mod steps;
 mod story;
-pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
+pub use deeds::{Now, Opened, Uses, WayTo};
+pub use story::CARD;
 pub use story::{BLOCK, Tally};
-pub use story::{CARD, CLOCK};
 pub mod panels;
 mod swap;
 pub mod table;
@@ -3723,6 +3723,10 @@ impl Desk {
         }
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
             chat.unfold(row);
+            // For who reads further up the line over the box names the step that runs, and not when it is open.
+            if chat.is_above() && row.part == Part::Live {
+                self.show(Show::Thing(thing));
+            }
         }
     }
 
@@ -3777,8 +3781,10 @@ impl Desk {
 
     /// Where somebody is in this talk now: nothing folds under a hand, and it does when that is gone.
     pub fn hand_at(&mut self, thing: ThingId, hand: Hand) {
-        if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
-            chat.hand(hand);
+        let chat = self.chats.iter_mut().find(|c| c.thing == thing);
+        // Who went up does not see the step that runs, and the line over the box names it.
+        if chat.is_some_and(|it| it.hand(hand)) {
+            self.show(Show::Thing(thing));
         }
     }
 
@@ -4180,7 +4186,7 @@ impl Desk {
             read,
             model,
             newest: chat.last_end() == Some(end.id),
-            says_took: !done || ended.is_some(),
+            says_took: !done || ended.is_some() || plain && chat.folds_away(end.n),
             end: ended,
         })
     }
@@ -4307,9 +4313,14 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
+    /// This row is a step of the part that goes on: so many lines of that part stand over it. And where its turn begins.
+    pub fn goes_on_under(&self, thing: ThingId, row: usize) -> Option<(usize, u64)> {
+        self.chat(thing)?.goes_on_under(row)
+    }
+
     /// Whether the turn that did this is over.
     pub fn is_of_past(&self, thing: ThingId, item: ItemId) -> bool {
-        self.chat(thing).is_some_and(|it| it.item(item).is_some_and(|item| it.turn_of(item.n).is_some()))
+        self.chat(thing).is_some_and(|it| it.item(item).is_some_and(|item| it.is_over(item.n)))
     }
 
     /// The end of its last turn is still on its way here. Nothing comes from a computer that is away.
@@ -4359,12 +4370,17 @@ impl Desk {
             })
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
         // It has answered, and nothing says what it does. What it does then is to think.
-        let words = if words == words::AT_WORK && !self.is_nova(thing) { words::THINKING.into() } else { words };
+        let nova = self.is_nova(thing);
+        let words = match &*words {
+            words::AT_WORK_BEFORE if nova => words::AT_WORK.into(),
+            words::AT_WORK_BEFORE => words::THINKING.into(),
+            _ => words,
+        };
         // What the list says last can be of a call that has ended.
         Some(match line {
             // Of these nothing stands in the talk.
             line if line == words::LOOKS && [words::WAITS, words::THINKING].contains(&&*words) => (since, line),
-            line if line == words::THINKING && words::says_nothing(&words) => (since, line),
+            line if line == words::THINKING && (words == words::WAITS || nova && words::says_nothing(&words)) => (since, line),
             // What its last step was for stays between two of them, and not once it is known that it thinks.
             line if line == words::THINKING && !chat.has_in_hand() => (since, line),
             // The last step has ended, and what that was for says nothing of it.
@@ -4384,7 +4400,7 @@ impl Desk {
     pub fn heard(&self, thing: ThingId) -> Option<Ms> {
         let (since, says) = self.at_work(thing)?;
         let said = match &self.commands(thing)[..] {
-            [] if words::is_its_own(&says) => self.thing(thing)?.did,
+            [] if words::is_its_own(&says) && (says != words::AT_WORK || self.is_nova(thing)) => self.thing(thing)?.did,
             all => all.iter().filter_map(|it| it.said).max(),
         };
         said.filter(|at| at - since >= 60_000)
@@ -4418,7 +4434,7 @@ impl Desk {
 
     fn waits_for_all(&self, thing: ThingId, chat: &Chat) -> Vec<Helper> {
         let rests = self.around(thing).now.is_none() && chat.sent().is_none();
-        if chat.now().map_or(!rests, |(_, says)| !chat.only_asks() && (!words::says_nothing(&says) || chat.goes_on())) {
+        if chat.now().map_or(!rests, |(_, says)| !chat.only_asks() && (![words::WAITS, words::AT_WORK_BEFORE].contains(&&*says) || chat.goes_on())) {
             return vec![];
         }
         let mut all = self.helping(thing);
@@ -4883,7 +4899,7 @@ impl Desk {
             // Who reads further up finds it as they left it. What is over folds where they read the end.
             if !near[..front].contains(&thing) && self.chats[at].reads_where().is_none() {
                 self.chats[at].left();
-                self.chats[at].hand(Hand::Away);
+                _ = self.chats[at].hand(Hand::Away);
             }
             if let Some((_, position)) = order.get_mut(&thing) {
                 *position = Some(at);
