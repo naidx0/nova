@@ -204,3 +204,68 @@ fn a_step_stands_for_a_second_also_when_many_come_at_once() {
         assert!(it.steps.values().any(last), "the newest one is in sight");
     }
 }
+
+/// "Who opens it finds what stood there: the same heads with the same words, the same sign, the same figure, and in each the same
+/// lines of steps. Nothing is worded anew" (LEAD, 1 January, #755). What it did is the hint of "Worked for 27 s".
+#[test]
+fn who_opens_the_turn_finds_what_stood_there_while_it_went_on() {
+    let mut s = narrow();
+    // All of it has room above the box, or a press would meet that.
+    s.window.ui.set_viewport(860.0, 1_800.0, 1.0);
+    let mut reel = chapters(&mut s);
+    reel.presses.clear();
+    let (thing, over) = (reel.thing.id, reel.all.iter().find(|it| it.1 == "turn ends").unwrap().0);
+    let heads = |s: &mut Screen| {
+        let all = s.all(".told-chapter").into_iter();
+        let of = |it| {
+            let ui = &s.window.ui;
+            let part =
+                |what| ui.query_all_in(it, what).unwrap().iter().map(|it| ui.text_content(*it)).collect::<String>();
+            let sign = [".told-over", ".told-cross"].map(|it_is| !ui.query_all_in(it, it_is).unwrap().is_empty());
+            (part(".told-name"), (sign, part(".told-figure")))
+        };
+        all.map(of).collect::<Vec<_>>()
+    };
+    let steps = |s: &Screen| {
+        let desk = &s.window.nova.desk;
+        let all = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
+        let all = all.filter_map(|row| match row.is {
+            Is::Live { it, .. } if !it.runs => {
+                Some((it.id, format!("{:?} {} {} {} {:?}", it.sign, it.says, it.came, it.wrong, it.changes)))
+            }
+            _ => None,
+        });
+        all.collect::<Vec<_>>()
+    };
+    let (mut had, mut stood) = (HashMap::new(), HashMap::new());
+    plays_and_presses(&mut s, reel, |s, at| {
+        if at < over {
+            had.extend(heads(s));
+            stood.extend(steps(s));
+        }
+    });
+    assert!(had.len() == 3 && stood.len() > 10, "{had:#?} {stood:#?}");
+
+    let took = s.one(".took");
+    assert_eq!(s.window.ui.text_content(took), "Worked for 27 s");
+    let hint = s.window.ui.attr(took, "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(hint.as_deref(), Some("Ran the tests 3 times, built it and 9 more steps"));
+    s.press_with(took, PointerButton::Primary);
+    s.run(1_000.0);
+    // The last one was still at it when the turn ended.
+    for (name, is) in heads(&mut s).into_iter().take(2) {
+        assert_eq!(had.get(&name), Some(&is), "the head {name}");
+    }
+    assert_eq!(heads(&mut s).len(), 3);
+    // One head after the other, and what is one line in it.
+    while let Some(shut) =
+        s.all(".told-chapter[aria-expanded=false], .told-quiet[aria-expanded=false]").first().copied()
+    {
+        s.press_with(shut, PointerButton::Primary);
+        s.run(1_000.0);
+    }
+    let now: HashMap<_, _> = steps(&s).into_iter().collect();
+    for (id, was) in &stood {
+        assert_eq!(now.get(id), Some(was), "a step says something else, or is not there");
+    }
+}
