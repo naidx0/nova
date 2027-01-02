@@ -531,17 +531,51 @@ fn one_that_somebody_left_for_a_while_is_where_it_was() {
         w.wait(Duration::from_secs(1));
         assert_eq!(top().as_deref(), Some(&*was), "it slept: {sleeps}");
     }
-    // An agent has one in the size that it counts on, from the first thing that it does there.
+}
+
+/// From the first thing that it does there, and however long ago somebody left it.
+#[cfg_attr(windows, test)]
+fn an_agent_has_one_that_somebody_left_in_the_size_that_it_counts_on() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    w.pages.away_after(Duration::from_secs(600));
+    let (_room, place) = pane(&w, 420, 500);
     let page = w.open_as(Profile::Mine, "/paces");
+    let says =
+        r#"press("Say"); const was = read("css=#out"); pause(0.3); press("Say"); return was + "\n" + read("css=#out")"#;
+    for left in ["just now", "a second ago", "and it sleeps"] {
+        w.pages.place(page, place);
+        w.wait(Duration::from_secs(1));
+        w.clear();
+        w.pages.place(page, None);
+        match left {
+            "just now" => {}
+            "a second ago" => w.wait(Duration::from_secs(1)),
+            _ => w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true))),
+        }
+        let said = w.does(page, says);
+        let (was, is) = said.split_once('\n').expect("before and since");
+        assert!(was.contains(",420,500") && is.ends_with(",1280,800") && !is.contains('|'), "left {left}: {said}");
+        w.pages.give_back(page);
+    }
+}
+
+/// An agent takes it while the picture of what one saw is still on its way.
+#[cfg_attr(windows, test)]
+fn what_one_saw_of_it_last_is_not_as_large_as_an_agent_has_it() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let (_room, place) = pane(&w, 420, 500);
+    let page = w.open_as(Profile::Mine, "/keeps");
     w.pages.place(page, place);
     w.wait(Duration::from_secs(1));
     w.pages.place(page, None);
-    w.wait(Duration::from_secs(1));
-    let says =
-        r#"press("Say"); const was = read("css=#out"); pause(0.3); press("Say"); return was + "\n" + read("css=#out")"#;
-    let said = w.does(page, says);
-    let (was, is) = said.split_once('\n').expect("before and since");
-    assert!(was.contains(",420,500") && is.ends_with(",1280,800") && !is.contains('|'), "{said}");
+    w.does(page, "");
+    w.pages.give_back(page);
+    three(&w);
+    goes(&w, page, "a page that an agent took");
+    let last = w.pages.last(page).map(|it| size_of(&it));
+    assert!(last.is_none_or(|(wide, high)| wide * 500 == high * 420), "{last:?}");
 }
 
 /// The way there and back belongs to the tab, and not to the program that drew it.
@@ -795,6 +829,14 @@ pub const ALL: &[(&str, fn())] = &[
     ),
     ("in_a_narrow_pane_it_is_where_it_was", in_a_narrow_pane_it_is_where_it_was),
     ("one_that_somebody_left_for_a_while_is_where_it_was", one_that_somebody_left_for_a_while_is_where_it_was),
+    (
+        "an_agent_has_one_that_somebody_left_in_the_size_that_it_counts_on",
+        an_agent_has_one_that_somebody_left_in_the_size_that_it_counts_on,
+    ),
+    (
+        "what_one_saw_of_it_last_is_not_as_large_as_an_agent_has_it",
+        what_one_saw_of_it_last_is_not_as_large_as_an_agent_has_it,
+    ),
     ("back_and_forth_go_on_as_before", back_and_forth_go_on_as_before),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
