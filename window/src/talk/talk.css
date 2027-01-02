@@ -644,11 +644,11 @@
 .read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
 .row-lists .told { --told: auto; opacity: 1; }
 /* It lies in the room under its answer, and has the same under itself: opened it moves nothing over it. */
-.read-all { --site: 150px; max-height: 360px; margin: 7px -12px calc(16px - var(--lifts, 0px)); padding: 0 12px; }
+.read-all { --site: 150px; max-height: 360px; margin: 6px -12px calc(17px - var(--lifts, 0px)); padding: 0 12px; }
 .row-stays + .row-read, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest) + .row-read { --lifts: 22px; }
 :is(.row-stays, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest)) + .row-read > * { position: relative; top: -22px; }
 /* The newest answer has its line 6 lower than the others. */
-.row-newest + .row-read .read-all { margin-top: 11px; }
+.row-newest + .row-read .read-all { margin-top: 12px; }
 /* One grid for every row: number, sign, words, site. Lines of one source are 18 from each other. Between two sources is 12 and
    before what is no source 24, the distances of the whole talk (decided 64). A site ends where the words may end. */
 .act.bare.read-line, .read-line { display: flex; align-items: flex-start; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: auto; min-height: 30px; margin: 0; padding: 6px 0; border-radius: 0; font: var(--work); color: var(--words2); text-align: left; white-space: normal; }

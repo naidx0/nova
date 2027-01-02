@@ -1108,7 +1108,7 @@ fn stands(around: &Around, row: &Row) -> Option<(Whose, [i32; 2])> {
         Is::Work(it) if row.inside == nova_desk::BLOCK && (it.tool.is_some() || it.thought) => (Ground, [0; 2]),
         Is::Live { .. } => (Its, [6; 2]),
         Is::Work(_) | Is::Rest { .. } => (Its, [5; 2]),
-        Is::Job { .. } => (Its, [5, 6]),
+        Is::Job { .. } => (Its, [5; 2]),
         Is::Passed { .. } => (Its, [5; 2]),
         Is::Head { .. } => (Its, [6; 2]),
         Is::Fold { .. } => (Its, [4; 2]),

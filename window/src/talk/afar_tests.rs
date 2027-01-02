@@ -474,6 +474,9 @@ fn each_picture_it_reads_is_asked_for_once_and_stands_under_its_step() {
     let mut a = of(1, false, false);
     a.reads(2);
     a.s.run(300.0);
+    // Those that came at once wait for a second until they have their place.
+    crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
+    a.s.run(300.0);
     // The last three stand there and the others are in the line that counts, which opens into them (#755, number 182).
     assert_eq!(a.s.each(".told-now:not(.bye)").len(), 3, "{}", a.s.text());
     a.s.press(".told-quiet");

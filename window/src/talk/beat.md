@@ -151,8 +151,8 @@
 | Those who help: helpers working, done Nova | 0 | 12 | 11.5 |  |
 | Under it, 1 | 0 | 11.5 | 11 |  |
 | Under it, 2 | 0 | 11 | 11 |  |
-| Under it, 3 | 0 | 11 | 10.5 |  |
-| Words of the agent: They are at it. | 0 | 10.5 |  |  |
+| Under it, 3 | 0 | 11 | 11.5 |  |
+| Words of the agent: They are at it. | 0 | 11.5 |  |  |
 | Line over the box | 0 |  |  |  |
 
 ## In a room, while a helper of its own works
