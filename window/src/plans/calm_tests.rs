@@ -1,12 +1,13 @@
 //! A long plan as one has it all day: sixty steps with long names, of which fifty are done. In its line over the box, under the
 //! pointer, and opened.
 
+use nova_desk::View;
 use nova_model::{
     StepId, ThingId,
     plans::{DoPlan, Set, State},
 };
 use serde_json::{Value, json};
-use stencil_ui::{InputEvent, NodeId, PointerButton::Primary};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton::Primary};
 
 use crate::nova::box_id;
 use crate::tests::Screen;
@@ -120,6 +121,15 @@ fn writes_in(s: &mut Screen, home: ThingId, at: usize) -> (StepId, NodeId) {
     (id, field)
 }
 
+/// The glass of this step. The press brings its page to the front as well.
+fn opens_glass(s: &mut Screen, id: StepId) {
+    s.over(s.one(&format!(".plan .pl-step[data-step=\"{id}\"]")));
+    s.run(400.0);
+    s.press(&format!("#who-{id}"));
+    s.run(400.0);
+    assert_eq!(s.all(".plan-glass").len(), 1);
+}
+
 fn rows(s: &Screen, within: &str) -> Vec<String> {
     s.each(&format!("{within} .plan-of-list"))
 }
@@ -222,6 +232,21 @@ fn who_stops_typing_gets_the_small_list_and_it_stays() {
     s.types("f");
     s.run(300.0);
     assert!(s.all(NEAR).is_empty(), "who writes on is done with it");
+}
+
+/// One goes elsewhere by key while the pointer lies there. Who comes back did not point at anything.
+#[test]
+fn the_small_list_is_gone_when_one_comes_back_to_its_talk() {
+    let (mut s, home) = own(50, 60);
+    rests_on(&mut s, &format!("#doing-{home}"), 500.0);
+    assert_eq!(s.all(NEAR).len(), 1);
+    s.window.nova.act(|d| d.go(View::Control));
+    s.run(600.0);
+    assert!(s.all(".talk-scroll").is_empty(), "the talk is not there");
+    s.window.nova.act(|d| d.go(View::Thing(home)));
+    s.run(600.0);
+    assert!(!s.all(&format!("#doing-{home}")).is_empty(), "its line is there again");
+    assert!(s.all(NEAR).is_empty(), "nobody points at it");
 }
 
 #[test]
@@ -399,10 +424,9 @@ fn a_step_that_was_done_keeps_the_keys_while_one_writes_in_it() {
     assert_eq!(s.all(".plan .rolled .pl-step").len(), 2);
 }
 
-/// An agent's list of four, opened. Once `looked` is there it puts one before them, and is no further than it was.
-fn grows(side: bool) -> (Screen, ThingId) {
-    let all = names(4).join(", ");
-    let (mut s, home) = begins(ASKS[0], format!("plan {all}\nhold looked\nplan Look first, {all}\nwait"));
+/// An agent's list of four, opened. Once `looked` is there it is this one.
+fn changes(side: bool, then: &str) -> (Screen, ThingId) {
+    let (mut s, home) = begins(ASKS[0], format!("plan {}\nhold looked\nplan {then}\nwait", names(4).join(", ")));
     s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty());
     if !side {
         s.no_side();
@@ -410,6 +434,11 @@ fn grows(side: bool) -> (Screen, ThingId) {
     s.press(&format!("#doing-{home}"));
     leaves(&mut s, 600.0);
     (s, home)
+}
+
+/// It puts one before them, and is no further than it was.
+fn grows(side: bool) -> (Screen, ThingId) {
+    changes(side, &format!("Look first, {}", names(4).join(", ")))
 }
 
 fn has_grown(s: &mut Screen, home: ThingId) {
@@ -441,6 +470,84 @@ fn a_step_that_shows_its_words_is_still_that_one_when_the_list_changes() {
     s.window.nova.my::<super::Plans>();
     s.run(100.0);
     assert!(s.all(whole).is_empty(), "{:?}", s.each(whole));
+}
+
+/// One goes through the list by key, and the step that one is at ends: its row goes to the others, or under the line that says
+/// how many they are.
+#[test]
+fn a_row_that_goes_to_what_is_done_keeps_the_keyboard() {
+    for (side, open) in [(true, false), (true, true), (false, false), (false, true)] {
+        let at = if side { ".plan" } else { ".plan-glass" };
+        let [a, b, c, d] = <[String; 4]>::try_from(names(4)).unwrap();
+        let (mut s, home) = changes(side, &format!("+{a}, +{b}, {c}, {d}"));
+        let done = format!("#done-{home}");
+        if open {
+            s.press(&done);
+            s.run(500.0);
+        }
+        s.window.ui.focus(s.one(&format!("{at} .plan-of-list.now")));
+        std::fs::write(s.folder().join("looked"), "").unwrap();
+        s.until("it goes on", |s| s.window.nova.desk.list_of(home).is_some_and(|it| it.done() == 2));
+        s.run(600.0);
+        let has = s.window.ui.focused().map(|it| s.window.ui.text_content(it)).unwrap_or_default();
+        let now = if open { "Move the rounding" } else { "2 done" };
+        assert!(has.starts_with(now), "{has:?} at {at}, {open}");
+        if !side {
+            s.key(Key::Down, Modifiers::default());
+            let next = s.window.ui.focused().map(|it| s.window.ui.text_content(it)).unwrap_or_default();
+            assert!(next.contains("Tell the kitchen"), "the next one: {next:?}");
+        }
+    }
+}
+
+/// What is done is folded, and the step ends whose glass is open: the glass stays. Once it closes, the keyboard is at the line in
+/// which the step stands now.
+#[test]
+fn the_glass_of_a_step_stays_when_that_step_ends() {
+    let (mut s, home) = novas(3, 8);
+    s.press(&format!("#doing-{home}"));
+    leaves(&mut s, 600.0);
+    let id = s.window.nova.desk.plan(home).unwrap().steps[4].id;
+    opens_glass(&mut s, id);
+    std::fs::write(s.folder().join("printed"), "").unwrap();
+    s.until("it is done", |s| s.window.nova.desk.plan(home).unwrap().step(id).unwrap().state == State::Done);
+    s.run(600.0);
+    assert_eq!((s.all(".plan-glass").len(), s.all(".plan .pl-step").len()), (1, 5), "it stays, and so does its row");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(600.0);
+    assert_eq!((s.all(".plan-glass").len(), s.all(".plan .pl-step").len()), (0, 4));
+    let done = s.one(&format!("#done-{home}"));
+    assert_eq!(s.window.ui.focused(), Some(done));
+}
+
+#[test]
+fn a_step_that_one_marks_as_done_by_key_leaves_the_keyboard_at_what_is_done() {
+    let (mut s, home) = novas(3, 8);
+    s.press(&format!("#doing-{home}"));
+    leaves(&mut s, 600.0);
+    let id = s.window.nova.desk.plan(home).unwrap().steps[6].id;
+    opens_glass(&mut s, id);
+    s.window.ui.focus(s.one("#mark-done"));
+    s.key(Key::Enter, Modifiers::default());
+    s.run(600.0);
+    assert_eq!((s.all(".plan-glass").len(), s.all(".plan .pl-step").len()), (0, 4));
+    let done = s.one(&format!("#done-{home}"));
+    assert_eq!(s.window.ui.focused(), Some(done));
+}
+
+/// No glass is open: the keyboard is at a button in the row that goes.
+#[test]
+fn a_button_of_a_step_that_ends_leaves_the_keyboard_at_what_is_done() {
+    let (mut s, home) = novas(3, 8);
+    s.press(&format!("#doing-{home}"));
+    leaves(&mut s, 600.0);
+    let id = s.window.nova.desk.plan(home).unwrap().steps[4].id;
+    s.window.ui.focus(s.one(&format!("#who-{id}")));
+    std::fs::write(s.folder().join("printed"), "").unwrap();
+    s.until("it is done", |s| s.window.nova.desk.plan(home).unwrap().step(id).unwrap().state == State::Done);
+    s.run(600.0);
+    let done = s.one(&format!("#done-{home}"));
+    assert_eq!(s.window.ui.focused(), Some(done));
 }
 
 /// The line with nobody there, the small list, and the opened plan, in each of these looks. A test may take five minutes, so
