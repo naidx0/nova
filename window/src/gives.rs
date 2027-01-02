@@ -361,6 +361,13 @@ fn is_there(nova: &Nova, thing: ThingId) -> bool {
 /// What stands in the window already in the hand: a tab, a pane, a line of the list. Where it is given and moves nowhere.
 /// Nothing where it gets another place, or stays where it is.
 pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Option<Over> {
+    // It is there only for what can be in one.
+    if let Below::Place(id, _, r) = at
+        && id == left::NEW
+        && left::can_begin(nova, Some(hold))
+    {
+        return Some(Over::new(nova, To::Place(id.clone()), "Move to new group", *r, was));
+    }
     // A group of tabs stays in its row.
     let it = moving::view(nova, hold).filter(|_| !matches!(hold, Hold::Bundle(_)))?.thing()?;
     // An empty new tab is nothing yet that somebody could have.
@@ -441,6 +448,16 @@ pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
             if let Some((thing, began)) = begins(nova, group.clone()) {
                 chips(nova, thing, it, true, began, plate);
             }
+        }
+        To::Place(id) if id == left::NEW => {
+            // It can be gone since the hand was there.
+            if !left::can_begin(nova, Some(hold)) {
+                if !is_there(nova, it) {
+                    nova.tell(GONE);
+                }
+                return false;
+            }
+            left::change::begin(nova, Some(it));
         }
         To::Beside(..) | To::Tab | To::List | To::No | To::Place(_) => return false,
     }
