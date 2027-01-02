@@ -12,8 +12,8 @@ use crate::{
 };
 use nova_model::health::{Amount, Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Fill, ModelInfo, Parts, Pick, Proven, Rights, Slash,
-    Spent, Step, StepState, Tool, Wants, Why, model_name,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Compacted, Fill, ModelInfo, Parts, Pick, Proven, Rights,
+    Slash, Spent, Step, StepState, Tool, Wants, Why, model_name,
 };
 use serde_json::{Value, json};
 use std::{
@@ -658,8 +658,8 @@ struct Speaks {
     plan_asked: Arc<Mutex<PlanAsked>>,
     /// Its memory is made shorter now because we asked, and whether it was.
     shortens: Option<bool>,
-    /// It was just now, and what came of it is said next.
-    sums: bool,
+    /// It did not say how small its memory got: that is in the answer after so many.
+    measures: Option<u8>,
     /// What goes out once it has the model for it.
     held: Option<(String, Vec<PathBuf>)>,
     /// How often it was asked for a model.
@@ -890,6 +890,15 @@ impl Speak for Speaks {
         if self.is_named(&line) && !init && line["type"] != "result" {
             desk.began();
         }
+        if !helper
+            && ["user", "assistant", "stream_event", "result"].contains(&text(&line["type"]))
+            && let Some(mut it) = desk.compacted.take()
+        {
+            if line["isSynthetic"] == true {
+                it.says = summary(&words::whole(&line["message"]["content"])).into();
+            }
+            desk.shortened(it);
+        }
         match text(&line["type"]) {
             "control_response" => self.answered(&line["response"], desk),
             "control_request" => self.asked(line, desk),
@@ -966,8 +975,11 @@ impl Speak for Speaks {
             }
             "system" if line["subtype"] == "compact_boundary" && !helper => {
                 self.shortens = self.shortens.map(|_| true);
-                self.sums = true;
-                desk.shortened();
+                let sizes = &line["compact_metadata"];
+                let [was, now] = ["pre_tokens", "post_tokens"].map(|it| sizes[it].as_u64());
+                desk.compacted = Some(Compacted { was, now, says: String::new() });
+                // One that it was asked for before may be of before.
+                self.measures = now.is_none().then_some(self.asked.into());
                 self.ask_fill(desk);
             }
             "rate_limit_event" if line["rate_limit_info"]["status"] == "rejected" => {
@@ -983,10 +995,6 @@ impl Speak for Speaks {
                     desk.runs();
                     desk.steered(&self.steers.remove(at).1, true);
                 }
-                // The first thing after it, in the place of the person: what all of it came to.
-                if std::mem::take(&mut self.sums) && line["isSynthetic"] == true {
-                    desk.sums_up(summed(&words::whole(&line["message"]["content"])));
-                }
                 let result = line["tool_use_result"].take();
                 for block in list(&line["message"]["content"]) {
                     if block["type"] == "tool_result" {
@@ -999,6 +1007,17 @@ impl Speak for Speaks {
             _ => {}
         }
     }
+}
+
+/// What it says to itself of the talk so far, without what stands around it for the program.
+fn summary(says: &str) -> &str {
+    let says = says.split_once("\nSummary:\n").map_or("", |it| it.1);
+    let ends = [
+        "\n\nIf you need specific details from before",
+        "\n\nThe messages after this summary",
+        "\nPlease continue the conversation from where",
+    ];
+    ends.iter().fold(says, |says, end| says.split_once(end).map_or(says, |it| it.0)).trim()
 }
 
 /// Which of both it wants, and how the person is asked.
@@ -1093,7 +1112,19 @@ impl Speaks {
         } else if id == FILL {
             self.asked = false;
             self.mute = response["subtype"] != "success";
+            let measures = self.measures.take();
+            self.measures = measures.and_then(|more| more.checked_sub(1));
             if let Some(fill) = fill(&response["response"]) {
+                if measures == Some(0) {
+                    match &mut desk.compacted {
+                        Some(it) => {
+                            if it.was.is_none_or(|was| fill.used < was) {
+                                it.now = Some(fill.used);
+                            }
+                        }
+                        None => desk.measured(fill.used),
+                    }
+                }
                 desk.fill(fill);
             }
             if std::mem::take(&mut self.again) || self.mute {
@@ -1669,17 +1700,6 @@ const TELLS: &str = "SendMessage";
 /// Since 2.1.358 what it says to the person between two steps has the form of a thought, and its line names those that are none.
 fn is_said(line: &Value, at: usize) -> bool {
     list(&line["narration_block_indexes"]).iter().any(|it| it.as_u64() == Some(at as u64))
-}
-
-/// What it noted of the talk, without what it says to itself around that: where its file lies, and how to go on.
-fn summed(words: &str) -> &str {
-    let words = match words.split_once('\n') {
-        Some((first, rest)) if first.starts_with("This session is being continued from a previous") => rest,
-        _ => words,
-    };
-    let ends = ["\nIf you need specific details from before", "\nPlease continue the conversation from where"];
-    let end = ends.iter().filter_map(|it| words.rfind(it)).min().unwrap_or(words.len());
-    words[..end].trim()
 }
 
 /// Told as a plan or a question, or of no interest to the person.

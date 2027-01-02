@@ -390,6 +390,9 @@ fn one_of_several_can_go_alone() {
     let air = Other::there(&mut s, 2, "MacBook Air", "0.0.1");
     s.run(48.0);
     let first = s.all(".update-only")[0];
+    // The page is longer on a Mac: at its end this line is under the head of it.
+    s.window.ui.scroll_into_view(first, ScrollBlock::Center);
+    s.run(350.0);
     s.press_with(first, stencil_ui::PointerButton::Primary);
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
     s.until("that it is asked", |s| lines(s) == ["Mac miniConnecting"]);

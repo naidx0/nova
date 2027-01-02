@@ -392,6 +392,8 @@ impl Guest {
                     it.plan = None;
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
+                // That is from before the invitation, too.
+                Body::Compacted(it) => it.says.clear(),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this.".into());
                 }
@@ -546,7 +548,7 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, stays, renews,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, heads, board, unnamed, stays, renews,
             browser, differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
             elsewhere,
             task,
@@ -563,7 +565,7 @@ mod tests {
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows, lacks), (false, None, None));
         assert_eq!((on, elsewhere), (None, None), "which computers the owner has is theirs");
-        assert_eq!((lasting, nick, face, tidy, panels, board), (vec![], None, None, None, None, None));
+        assert_eq!((lasting, nick, face, tidy, panels, heads, board), (vec![], None, None, None, None, None, None));
         assert_eq!((differs, before), (vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
@@ -769,6 +771,19 @@ mod tests {
             let Body::Said(said) = &items[0].body else { panic!("{items:?}") };
             assert_eq!(said.text, says);
         }
+    }
+
+    /// What an agent still knows is from before the invitation too.
+    #[test]
+    fn guest_sees_that_a_memory_was_compacted_but_not_what_is_in_it() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let item = serde_json::json!({"id": ItemId::new(), "thing": thing, "n": 2, "rev": 1, "at": 0, "run": null,
+            "body": {"note": nova_model::SHORTENED},
+            "compacted": {"was": 182_000, "now": 24_000, "says": "The key lies in /home/me/secret"}});
+        let (_, items) = guest.items(vec![serde_json::from_value(item).unwrap()]);
+        let seen = serde_json::to_value(&items[0]).unwrap();
+        assert_eq!(seen["compacted"], serde_json::json!({"was": 182_000, "now": 24_000}));
     }
 
     #[test]

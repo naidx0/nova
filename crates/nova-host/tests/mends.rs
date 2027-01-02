@@ -367,7 +367,7 @@ async fn a_room_is_made_shorter_and_never_begins_fresh_by_itself() {
     let (house, mut owner) = house::House::new().await;
     let thing = house.thread;
     let (_, mut ada) = house.guest(&mut owner, May::Write, See::All, "Ada").await;
-    assert_eq!(owner.says(thing, "@agent\nfull 62\nshorten\nsay One").await, Outcome::Ok);
+    assert_eq!(owner.says(thing, "@agent\nfull 62\nshorten All of it, in short\nsay One").await, Outcome::Ok);
     ada.until_said("One").await;
     let starts = || house.log().lines().filter(|it| it.starts_with("start ")).count();
     let before = starts();
@@ -377,8 +377,14 @@ async fn a_room_is_made_shorter_and_never_begins_fresh_by_itself() {
     };
     owner.until("it asks", fails).await;
     assert_eq!(starts(), before, "{}", house.log());
-    assert!(!ada.all().contains("All of it, in short"), "a guest never gets what its program noted");
-    assert!(!owner.all().contains("All of it, in short"), "nor does it stand anywhere else");
+    let noted = |s: &house::Seat| {
+        let says = |it: &Item| matches!(&it.body, Body::Compacted(it) if it.says == "All of it, in short");
+        s.items().iter().any(says)
+    };
+    assert!(
+        noted(&owner) && !noted(&ada),
+        "whose session it is can open what its program noted, a guest never gets it"
+    );
 }
 
 /// What its program noted before somebody came is not for the one who is asked there now.

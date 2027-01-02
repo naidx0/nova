@@ -3,11 +3,12 @@ use crate::{
     AskId, Did, ItemId, Ms, Needs, Pick, Rev, RunId, ThingId, Would,
     rooms::{Person, Shared},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_json::Value;
 
 /// One thing in a thread. It keeps its place for life and is replaced whole when it changes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Written")]
 pub struct Item {
     pub id: ItemId,
     pub thing: ThingId,
@@ -22,7 +23,51 @@ pub struct Item {
     /// Nothing also when an older version wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands: Option<u64>,
+    #[serde(flatten, serialize_with = "written")]
     pub body: Body,
+}
+
+/// An item as it is kept and sent.
+#[derive(Deserialize)]
+struct Written {
+    id: ItemId,
+    thing: ThingId,
+    n: u64,
+    rev: Rev,
+    at: Ms,
+    run: Option<RunId>,
+    #[serde(default)]
+    stands: Option<u64>,
+    body: Body,
+    #[serde(default)]
+    compacted: Option<Compacted>,
+}
+
+/// An older Nova knows a memory that was compacted only as a sentence. It reads that, and passes over what stands beside it.
+fn written<S: Serializer>(body: &Body, to: S) -> Result<S::Ok, S::Error> {
+    let mut all = to.serialize_map(None)?;
+    if let Body::Compacted(it) = body {
+        all.serialize_entry("body", &Body::Note(SHORTENED.into()))?;
+        if *it != Compacted::default() {
+            all.serialize_entry("compacted", it)?;
+        }
+    } else {
+        all.serialize_entry("body", body)?;
+    }
+    all.end()
+}
+
+impl From<Written> for Item {
+    fn from(it: Written) -> Self {
+        let Written { id, thing, n, rev, at, run, stands, body, compacted } = it;
+        let body = match body {
+            Body::Note(text) if text == SHORTENED || text.starts_with(SUMMED) => {
+                Body::Compacted(compacted.unwrap_or_default())
+            }
+            body => body,
+        };
+        Self { id, thing, n, rev, at, run, stands, body }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +95,9 @@ pub enum Body {
     /// From here on somebody else speaks than before. It stands before the first that this one said or did.
     Speaks(Pick),
     Shared(Shared),
+    /// Its program made the memory of the agent smaller. See `written`.
+    #[serde(skip)]
+    Compacted(Compacted),
     /// Made by a later version. It is shown as one line that says so, and kept as it is.
     #[serde(untagged)]
     Unknown(Value),
@@ -139,8 +187,27 @@ impl Said {
     }
 }
 
-/// A note in the talk of an agent whose program made its memory shorter by itself.
+/// What is known of a memory that was compacted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Compacted {
+    /// So many tokens were in it before, and after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<u64>,
+    /// What the agent still knows, as Markdown. Empty when its program does not say it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub says: String,
+}
+
+/// How a talk of before says that a memory was compacted, and how an older window still hears it.
 pub const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
+
+/// The same of a program that did not look how full it was after that.
+const SUMMED: &str = "Earlier messages are summed up now.";
+
+/// The line of a session whose memory is being compacted, as an older window knows it. A newer one has its own words.
+pub const SHORTENS: &str = "Shortening its memory";
 
 /// The engine adds it to the answers of helpers that worked in copies. It is for the agent, and none of them said it.
 pub const IN_COPIES: &str =

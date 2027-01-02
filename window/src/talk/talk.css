@@ -275,6 +275,9 @@
 /* It is the last in its line, but for what stands at the right edge. */
 .work-line .arrow { flex: none; order: 1; }
 .in-story .work-line .arrow { order: 0; }
+/* Across the talk, and how much smaller it got ends it. */
+.compacted .work-line { width: 100%; }
+.compacted .work-line .thing { flex: none; order: 2; margin: 0 0 0 auto; padding: 0; font: var(--second); font-variant-numeric: tabular-nums; color: var(--words3); mask-image: none; }
 /* A turn that is over and was opened: its chapters, and in one that is opened its steps a shade quieter. */
 .in-story .work-line { width: 100%; }
 .in-story :is(.work, .work-head) > .work-line { width: 100%; }

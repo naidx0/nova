@@ -32,7 +32,8 @@ pub use limits::{Key, who};
 pub use logs::{Are, GROK, Logs, Memo, Reads, Rows, Said, Talk, grok, grok_counts, priced_as};
 use nova_model::health::{Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, Can, Fill, ModelInfo, Ms, Pick, Plan, Reason, Rights, Slash, Spent, Wants, Why,
+    AgentInfo, Answer, AskKind, Call, Can, Compacted, Fill, ModelInfo, Ms, Pick, Plan, Reason, Rights, Slash, Spent,
+    Wants, Why,
 };
 pub use omp::Omp;
 pub use reads::Read;
@@ -462,8 +463,6 @@ pub enum Event {
     /// Why the request failed that ends this turn, where the program or its provider says so. Only right before that end, which
     /// has the words for it.
     Refused(Reason),
-    /// What its memory holds now of all that was said before, in its own words. Not every program says it.
-    Summary(String),
     /// `text` is the question, `why` its reason. It waits until answered or the turn ends.
     Ask {
         key: String,
@@ -491,9 +490,9 @@ pub enum Event {
     /// It begins to make its memory shorter in the middle of its work, or is through with that, however it went.
     Shortens(bool),
     /// It made its memory shorter, by itself or because it was told to. At any time.
-    Shortened,
-    /// The same, and this one, by its name, did not look how full it is now.
-    Summed(String),
+    Shortened(Compacted),
+    /// So much is left in its memory since it made that shorter last, from a program that says so only when it is asked.
+    Measured(u64),
     /// Whether somebody is signed in, and the models as they are before anybody chose one, from a program that says so only
     /// in a talk (`Agent::opens`). No models: it named none here. No status: a model list alone proves no sign-in.
     Who {

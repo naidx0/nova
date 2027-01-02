@@ -496,7 +496,7 @@ fn it_waits_for_the_model_only_until_something_came_back() {
         }
         w.rest();
         let says = w.app.desk.at_work(t).map(|it| it.1).unwrap_or_default();
-        if says != "Shortening its memory" {
+        if says != "Compacting memory" {
             wrong.push(format!("it shortens, turn over {ended}: {says:?}"));
         }
     }
@@ -1768,6 +1768,41 @@ fn an_answer_ends_its_question_and_stands_whole_and_what_waits_can_be_cancelled_
     assert_eq!(row(&w, d), None);
 }
 
+/// What happened to its memory while it rested is no work of the turn that comes, however often that was.
+#[test]
+fn a_memory_compacted_more_than_once_between_two_turns_is_no_work_of_the_next() {
+    let compacted = || Body::Compacted(Default::default());
+    let failed = Body::Note("Couldn't compact memory: There is too little in it.".into());
+    for between in [vec![compacted(), compacted()], vec![failed, compacted()]] {
+        let mut w = World::new(1);
+        let t = w.thread(0, "Orders");
+        let turn = |text: &str| {
+            let (by, text, sent) = (Who::Me, text.into(), Sent::Taken);
+            let (files, answers, chosen) = (vec![], vec![], vec![]);
+            [
+                Body::Said(Said { by, text, files, pick: None, sent, answers, left_out: false, chosen }),
+                call(Tool::Read, "a.ts", None),
+                Body::Words { text: "Good.".into(), done: true },
+                Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }),
+            ]
+        };
+        for body in turn("Look at it.").into_iter().chain(between).chain(turn("And the export.")) {
+            w.all[0].add(t, body);
+        }
+        w.rest();
+        w.app.desk.stand(t, u64::MAX);
+        w.act();
+        let rows = w.rows(t);
+        let said = rows.iter().rposition(|it| matches!(it, Is::Said(_))).unwrap();
+        let (before, after) = rows.split_at(said);
+        let folds = |rows: &[Is]| rows.iter().filter(|it| matches!(it, Is::Fold { .. })).count();
+        assert_eq!((folds(before), folds(after)), (1, 1), "{rows:?}");
+        let compacted = before.iter().filter(|it| matches!(it, Is::Work(it) if it.is_compacted())).count();
+        let notes = before.iter().filter(|it| matches!(it, Is::End(it) if it.contains("Couldn't compact"))).count();
+        assert_eq!(compacted + notes, 2, "{rows:?}");
+    }
+}
+
 /// Two hundred messages in an hour, while it works: they are one row, no piece of work begins with one, and each is found.
 #[test]
 fn whatever_another_session_writes_the_work_goes_on_as_one() {
@@ -1796,7 +1831,7 @@ fn whatever_another_session_writes_the_work_goes_on_as_one() {
             let id = w.all[0].add(a, said(by, n));
             w.all[0].add(a, step(20 + n));
             if n % 60 == 7 {
-                w.all[0].add(a, Body::Note(SHORTENED.into()));
+                w.all[0].add(a, Body::Compacted(Default::default()));
             }
             w.rest();
             (by, id)
@@ -6056,14 +6091,73 @@ fn a_new_tab_stands_where_somebody_can_answer_when_nobody_can_here() {
     assert_eq!(w.app.desk.host_for(t), 0);
 }
 
+/// Told by a person at their desktop: a new tab stood on the MacBook, because a session of that was in front.
+#[test]
+fn a_new_tab_is_on_the_computer_where_one_sits_whatever_is_in_front() {
+    let mut w = World { app: App::here(2, 1), ..World::new(2) };
+    w.all.iter_mut().for_each(|it| it.agents = agents());
+    w.rest();
+    let far = w.thread(1, "On the MacBook");
+    let page = ThingId(w.all[1].id());
+    let (space, now) = (w.all[1].spaces()[0], w.all[1].now);
+    let site = Kind::Page { url: "https://example.org".into(), profile: Profile::Mine };
+    w.all[1].put(Thing::new(page, space, site, "Example".into(), now));
+    w.rest();
+    for front in [far, page] {
+        for strip in [Strip::Agent, Strip::Browser] {
+            let d = &mut w.app.desk;
+            d.go(View::Thing(front));
+            assert_eq!(d.host_of(front.0), Some(1));
+            let new = d.new_tab(strip);
+            assert_eq!(d.host_for(new), 0, "{strip:?}");
+            assert_eq!(d.project_of(new).and_then(|it| d.host_of(it.0)).unwrap_or(0), 0, "{strip:?}: its project too");
+        }
+    }
+    // Whoever wants the other one says so, for this one and not for the next.
+    let d = &mut w.app.desk;
+    let there = d.new_tab(Strip::Agent);
+    d.choose_computer(there, 1);
+    assert_eq!(d.host_for(there), 1);
+    let here = d.new_tab(Strip::Agent);
+    assert_eq!(d.host_for(here), 0);
+    d.typed(here, "Make it faster");
+    d.send(here, None);
+    w.rest();
+    assert!(w.all[0].file.items.contains_key(&here) && !w.all[1].file.items.contains_key(&here));
+}
+
+/// What one gives to a new session has to be read there, so that one begins where it lies.
+#[test]
+fn a_new_session_with_something_begins_where_that_lies() {
+    let mut w = World { app: App::here(2, 1), ..World::new(2) };
+    w.rest();
+    let (here, far) = (w.thread(0, "Here"), w.thread(1, "On the MacBook"));
+    for front in [here, far] {
+        w.app.desk.go(View::Thing(front));
+        for it in [here, far] {
+            assert!(w.app.desk.begins_beside(it, None), "{it} with {front} in front");
+        }
+    }
+    // What the Nova there opened for itself is in no project.
+    let (nova, page) = (w.all[1].make_nova(), ThingId(w.all[1].id()));
+    let (site, now) = (Kind::Page { url: "https://example.org".into(), profile: Profile::Mine }, w.all[1].now);
+    w.all[1].put(Thing::new(page, WorkspaceId(nova.0), site, "Example".into(), now));
+    w.rest();
+    assert_eq!(w.app.desk.project_of(page), None);
+    assert!(w.app.desk.begins_beside(page, None), "it is there all the same");
+    let (near, there) = (w.all[0].spaces()[0], w.all[1].spaces()[0]);
+    assert!(!w.app.desk.begins_beside(far, Some(near)) && !w.app.desk.begins_beside(here, Some(there)));
+}
+
 /// The other computer was used last and its lid closes. A new tab still stood on it, and what one wrote there waited for it.
+/// Since 194 a new one is where the person sits from the start, and only who chose the other one waits for it.
 #[test]
 fn a_new_tab_is_on_a_computer_that_is_on_and_goes_back_when_nothing_was_written() {
     // What the person does in the tab before the other one is away, what meanwhile, and where it is then and after.
     for (case, by_hand, meanwhile, then, after) in [
-        ("empty", false, &[][..], 0, 1),
+        ("empty", false, &[][..], 0, 0),
         ("with words", false, &["In the meantime"][..], 0, 0),
-        ("emptied again", false, &["No", ""][..], 0, 1),
+        ("emptied again", false, &["No", ""][..], 0, 0),
         ("chosen by hand", true, &[][..], 1, 1),
         ("chosen by hand, with words", true, &["When it is back"][..], 1, 1),
     ] {
@@ -6078,7 +6172,7 @@ fn a_new_tab_is_on_a_computer_that_is_on_and_goes_back_when_nothing_was_written(
         w.rest();
         let d = &mut w.app.desk;
         let t = d.new_tab(Strip::Agent);
-        assert_eq!(d.host_for(t), 1, "{case}: on the one that was used last, as ever");
+        assert_eq!(d.host_for(t), 0, "{case}: where one sits, not on the one that was used last");
         if by_hand {
             d.choose_computer(t, 1);
         }
@@ -8217,20 +8311,30 @@ fn a_new_thread_goes_to_the_computer_that_has_its_workspace() {
 }
 
 #[test]
-fn a_new_thread_goes_where_i_came_from_also_when_another_computer_comes_first() {
-    let mut w = World::new(2);
-    w.thread(1, "Uploads");
-    let new = w.app.desk.new_tab(Strip::Agent);
-    w.act();
-    w.app.flush();
-    // Only the tabs are left, and the first computer is not the one.
-    w.app.disk.retain(|name, _| name == "places");
-    w.app.die();
-    w.app.desk.typed(new, "at once");
-    w.app.desk.send(new, None);
-    w.rest();
-    assert_eq!((w.all[0].things().len(), w.all[1].things().len()), (0, 2));
-    assert_eq!(said(&w.rows(new)[0]).0, "at once");
+fn a_new_thread_goes_into_the_project_i_came_from_and_never_to_another_computer() {
+    // Since 194 the computer where one sits comes first. Of it the project is another one than the usual.
+    for from in [0, 1] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        w.rest();
+        let usual = w.all[0].spaces()[0];
+        let shop = w.all[0].space("Shop");
+        let (near, far) = (w.all[0].thread(shop, "Cart"), w.all[1].spaces()[0]);
+        let far = w.all[1].thread(far, "Uploads");
+        w.rest();
+        w.app.desk.go(View::Thing([near, far][from]));
+        let new = w.app.desk.new_tab(Strip::Agent);
+        w.act();
+        w.app.flush();
+        // Only the tabs are left.
+        w.app.disk.retain(|name, _| name == "places");
+        w.app.die();
+        w.app.desk.typed(new, "at once");
+        w.app.desk.send(new, None);
+        w.rest();
+        assert_eq!((w.all[0].things().len(), w.all[1].things().len()), (2, 1), "from {from}");
+        assert_eq!(w.app.desk.thing(new).unwrap().workspace, [shop, usual][from], "from {from}");
+        assert_eq!(said(&w.rows(new)[0]).0, "at once");
+    }
 }
 
 #[test]
@@ -15364,7 +15468,8 @@ fn two(room: bool) -> (World, ThingId) {
 
 #[test]
 fn a_room_of_somebody_else_is_no_place_to_start_something() {
-    let (mut w, _) = guest();
+    let (mut w, theirs) = guest();
+    assert!(!w.app.desk.begins_beside(theirs, None), "also not with what is in it");
     let desk = &mut w.app.desk;
     assert_eq!(desk.computers().iter().map(|c| c.room).collect::<Vec<_>>(), [false, true]);
     assert_eq!(desk.projects().iter().map(|p| p.computer).collect::<Vec<_>>(), [Some("PC 0")]);
@@ -20105,4 +20210,111 @@ fn two_questions_answered_in_one_message_do_not_say_it_twice() {
     // Each step looks whether a row changed and nobody was told.
     w.rest();
     assert_eq!(answers(&w), [Some(String::new()), Some(String::new())], "the message below says both");
+}
+
+#[test]
+fn where_one_sits_giving_a_remote_page_without_workspaces_keeps_its_host() {
+    let mut w = World { app: App::here(2, 1), ..World::new(2) };
+    let spaces = w.all[1].spaces();
+    for space in spaces {
+        w.all[1].file.rows.remove(&space.0);
+    }
+    let (nova, page) = (w.all[1].make_nova(), ThingId(w.all[1].id()));
+    let site = Kind::Page { url: "https://example.org".into(), profile: Profile::Mine };
+    let now = w.all[1].now;
+    w.all[1].put(Thing::new(page, WorkspaceId(nova.0), site, "Example".into(), now));
+    w.app = App::here(2, 1);
+    w.rest();
+    assert!(w.all[1].spaces().is_empty());
+    let d = &mut w.app.desk;
+    assert_eq!(d.project_of(page), None);
+    let place = d.place_to_give(page, None);
+    let new = d.new_tab(Strip::Agent);
+    d.begins_at(new, place);
+    assert_eq!(d.host_for(new), 1);
+    assert!(d.begins_beside(page, None));
+    assert!(d.chip_of(new, page).is_some());
+}
+
+#[test]
+fn where_one_sits_switching_new_page_and_new_agent_keeps_the_chosen_project() {
+    for first in [Strip::Agent, Strip::Browser] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        w.rest();
+        let project = w.all[1].spaces()[0];
+        let d = &mut w.app.desk;
+        let mut new = d.new_tab(first);
+        d.choose_project(new, project);
+        for strip in [if first == Strip::Agent { Strip::Browser } else { Strip::Agent }, first] {
+            let old = d.tab().unwrap().id;
+            new = d.new_draft(new, strip);
+            d.close_tab(old);
+            assert_eq!(d.project_of(new), Some(project));
+            assert_eq!(d.host_for(new), 1);
+        }
+    }
+}
+
+#[test]
+fn where_one_sits_phone_web_uses_the_active_host_after_an_away_host() {
+    let mut d = Desk::open([], 0, [0; 16]);
+    d.link("old");
+    d.hear("old", Down::Bye { words: "Offline".into() });
+    d.link("web");
+    let mut engine = Engine::new("Phone host", 12);
+    let nova = engine.make_nova();
+    d.hear("web", Down::Welcome { protocol: PROTOCOL, host: engine.me.clone(), start: engine.start, nova });
+    for out in d.take() {
+        if let Out::Say { road, up: Up::Get { id, get: Get::Older { count: 0, .. } } } = out {
+            d.hear(&road, Down::Got { id, got: Err(No { code: NoCode::Failed, words: "No thread".into() }) });
+        }
+    }
+    assert_eq!(d.computer_at("old").unwrap().reach, Reach::Away);
+    assert_eq!(d.computer_at("web").unwrap().reach, Reach::Here);
+    for strip in [Strip::Agent, Strip::Browser] {
+        let new = d.new_tab(strip);
+        assert_eq!(d.host_for(new), 1);
+        d.stays_here(new);
+        assert_eq!(d.road_of(new), Some("web"));
+    }
+}
+
+#[test]
+fn where_one_sits_giving_a_page_defers_a_workspace_until_sending_even_while_away() {
+    for away in [false, true] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        for space in w.all[1].spaces() {
+            w.all[1].file.rows.remove(&space.0);
+        }
+        let (nova, page) = (w.all[1].make_nova(), ThingId(w.all[1].id()));
+        let site = Kind::Page { url: "https://example.org".into(), profile: Profile::Mine };
+        let now = w.all[1].now;
+        w.all[1].put(Thing::new(page, WorkspaceId(nova.0), site, "Example".into(), now));
+        w.app = App::here(2, 1);
+        w.rest();
+        if away {
+            w.away(1);
+        }
+        let d = &mut w.app.desk;
+        let place = d.place_to_give(page, None);
+        let new = d.new_tab(Strip::Agent);
+        d.begins_at(new, place);
+        assert_eq!(d.host_for(new), 1, "away: {away}");
+        assert_eq!(d.project_of(new), None, "no workspace before sending");
+        assert!(d.chip_of(new, page).is_some());
+    }
+}
+
+#[test]
+fn where_one_sits_an_unrelated_new_tab_of_another_kind_stays_local() {
+    for first in [Strip::Agent, Strip::Browser] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        w.rest();
+        let project = w.all[1].spaces()[0];
+        let d = &mut w.app.desk;
+        let draft = d.new_tab(first);
+        d.choose_project(draft, project);
+        let next = d.new_tab(if first == Strip::Agent { Strip::Browser } else { Strip::Agent });
+        assert_eq!(d.host_for(next), 0);
+    }
 }

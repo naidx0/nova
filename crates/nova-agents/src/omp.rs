@@ -13,8 +13,8 @@ use crate::{
 use base64::Engine;
 use nova_model::health::Used as Limits;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, ModelInfo, Phase, Pick, Plan, Rights, Slash,
-    Spent, Tool, Wants, Why, files,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Compacted, ModelInfo, Phase, Pick, Plan, Rights,
+    Slash, Spent, Tool, Wants, Why, files,
 };
 use serde_json::{Value, json};
 use std::{
@@ -492,7 +492,7 @@ const TAKE_BACK: &str = "back:";
 const TO_HELPER: &str = "to-helper:";
 const STOP: &str = "stop";
 const SHORTEN: &str = "shorten";
-const FILL: &str = "fill";
+const FILL: &str = "fill:";
 
 /// A line larger than this is not put together again.
 const LARGE: usize = 64 << 20;
@@ -508,6 +508,8 @@ struct Speaks {
     held: Option<Value>,
     /// How often it was asked for a model.
     models: u64,
+    /// How often it was asked how full its memory got after compacting.
+    fills: u64,
     /// Each steer that was not taken yet: its key and its words.
     steers: Vec<(String, String)>,
     /// Pieces of one long line: its name, and what is there of it.
@@ -747,8 +749,7 @@ impl Speak for Speaks {
                 desk.again(words::no_answer(None, text(&line["errorMessage"])), line["delayMs"].as_f64(), nth);
             }
             "auto_compaction_end" if line["result"].is_object() && line["aborted"] != true => {
-                desk.sums_up(text(&line["result"]["summary"]));
-                self.shortened(desk);
+                self.shortened(&line["result"], desk)
             }
             "auto_compaction_end" => desk.shortens(false),
             "todo_updated" => plan(&line["phases"], desk),
@@ -821,12 +822,16 @@ impl Speaks {
         let error = || Why::Failed(text(&line["error"]).into());
         match id {
             SHORTEN if good => {
-                desk.sums_up(text(&data["summary"]));
-                self.shortened(desk);
+                self.shortened(data, desk);
                 desk.ended(None, Why::Done);
             }
             SHORTEN => desk.ended(None, error()),
-            FILL => desk.memory(in_mind(data)),
+            _ if id.strip_prefix(FILL).is_some_and(|n| n == self.fills.to_string()) => {
+                let known = in_mind(data);
+                known.into_iter().for_each(|(used, _)| desk.measured(used));
+                desk.memory(known);
+            }
+            _ if id.starts_with(FILL) => {}
             OPEN if good => {
                 desk.memory(in_mind(data));
                 self.window = data["model"]["contextWindow"].as_u64();
@@ -916,9 +921,14 @@ impl Speaks {
     }
 
     /// How full its memory is after that, it says only when asked.
-    fn shortened(&mut self, desk: &mut Desk) {
-        desk.shortened();
-        desk.send(json!({"id": FILL, "type": "get_state"}));
+    fn shortened(&mut self, came: &Value, desk: &mut Desk) {
+        desk.shortened(Compacted {
+            was: came["tokensBefore"].as_u64(),
+            now: None,
+            says: text(&came["summary"]).into(),
+        });
+        self.fills += 1;
+        desk.send(json!({"id": format!("{FILL}{}", self.fills), "type": "get_state"}));
     }
 
     /// A message of the person got into the talk: the prompt, or a steer.
@@ -1639,5 +1649,21 @@ mod tests {
         speaks.answer(request, Answer::Deny, &mut desk);
         assert_eq!(desk.sent()[0], cancel(&"q".into()));
         assert_eq!(desk.sent()[1]["value"], "Deny");
+    }
+
+    #[test]
+    fn an_older_compaction_lookup_does_not_overwrite_a_newer_compaction() {
+        let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::default()));
+        speaks.shortened(&json!({"tokensBefore": 180_000, "summary": "first"}), &mut desk);
+        let first = desk.sent().last().unwrap()["id"].as_str().unwrap().to_owned();
+        speaks.shortened(&json!({"tokensBefore": 100_000, "summary": "second"}), &mut desk);
+        let second = desk.sent().last().unwrap()["id"].as_str().unwrap().to_owned();
+        assert_ne!(first, second);
+        let reply = |id: &str, used: u64| json!({"type": "response", "id": id, "success": true, "data": {"contextUsage": {"tokens": used, "contextWindow": 200_000}}});
+        speaks.answered(&reply(&first, 18_000), &mut desk);
+        speaks.answered(&reply(&second, 10_000), &mut desk);
+        let measured: Vec<_> =
+            desk.told().iter().filter_map(|e| if let Event::Measured(u) = e { Some(*u) } else { None }).collect();
+        assert_eq!(measured, [10_000]);
     }
 }

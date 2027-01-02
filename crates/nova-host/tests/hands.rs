@@ -135,9 +135,10 @@ async fn a_picture_that_was_given_before_is_told_by_its_path() {
     assert_eq!(w.notes(thing), [GOT], "one line, once");
 }
 
-/// What the program of the last agent made of the talk is the best there is of its middle. It stands nowhere else.
+/// What the program of the last agent made of the talk is the best there is of its middle. Only the
+/// line of its memory has it too.
 #[tokio::test]
-async fn what_the_last_agent_noted_goes_on_to_the_next_one_and_is_seen_by_nobody() {
+async fn what_the_last_agent_noted_goes_on_to_the_next_one() {
     let (folder, _host, mut w) = desk().await;
     let thing = long(&mut w).await;
     w.say(thing, "full 62\nshorten The boss wants it to round to five\nsay Shorter").await;
@@ -154,10 +155,11 @@ async fn what_the_last_agent_noted_goes_on_to_the_next_one_and_is_seen_by_nobody
     let (first, noted) = (about.find("The till has to round up"), about.find("The boss wants it to round to five"));
     assert!(first.is_some() && noted > first, "{first:?} {noted:?}");
     let seen = w.all(thing).any(|it| match &it.body {
-        Body::Said(_) => false,
+        // The line of its memory has it for who opens that.
+        Body::Said(_) | Body::Compacted(_) => false,
         body => format!("{body:?}").contains("round to five"),
     });
-    assert!(!seen, "it is for agents");
+    assert!(!seen, "it stands nowhere else");
 }
 
 /// Its program lost its session, or something that it heard was taken back: then it is told of all that was said, not only of

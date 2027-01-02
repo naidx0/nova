@@ -24,7 +24,7 @@
 //! `behind`, `run`, `ran`, `read`, `say`, and at the end `done` or `fail` with what it reports),
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
-//! `answers <model>` (from now on that one does), `full <percent> <tokens>` (so full is its memory now, and so many it holds; the second can be left out), `shorten <words>` (makes it a tenth of that, and these are what it knows of all of it then, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log; what stands in `shortens-not` there keeps it from that),
+//! `answers <model>` (from now on that one does), `full <percent> <tokens>` (so full is its memory now, and so many it holds; the second can be left out), `shorten <words>` (makes it a tenth of that and says these words of it, as it does without words when it is told to, and is at it for as long as there is a file `shortens-long` beside the log; `unseen` behind it: it does not look how full it is then; `late`: it says that only at the step `measured`),
 //! `packs <percent>` (so full it is from now on each time that it made its memory shorter), `grows <percent>` (so much more of
 //! it is full, and at 80% it makes it shorter at the end of its turn),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
@@ -98,8 +98,8 @@ use crate::{
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
 use nova_model::health::Span;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Reason,
-    Rights, Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Compacted, Fill, ModelInfo, Parts, Phase, Plan,
+    Reason, Rights, Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
 };
 use serde_json::{Value, json};
 use std::{
@@ -1542,17 +1542,19 @@ impl Talk {
                         let until = nova_store::now() + (count.parse().unwrap_or(1.0) * 60_000.0) as i64;
                         return Err(End::Ended(Why::Limit { until: Some(until) }));
                     }
-                    self.used = self.packs.map_or(self.used / 10, |it| self.all * it / 100).max(LEAST);
-                    self.long = false;
-                    if rest == "unseen" {
-                        self.used *= 10;
-                        self.tell(Event::Summed("Made up".into())).await?;
-                    } else {
-                        let sum = if rest.is_empty() { "All of it, in short." } else { rest };
-                        self.tell(Event::Summary(sum.into())).await?;
-                        self.tell(Event::Shortened).await?;
+                    // One that does not look how full it is says the number of before.
+                    if rest != "unseen" {
+                        self.used = self.packs.map_or(self.used / 10, |it| self.all * it / 100).max(LEAST);
                     }
-                    self.fill().await?;
+                    self.long = false;
+                    let says =
+                        if ["unseen", "late"].contains(&rest) { String::new() } else { rest.replace("\\n", "\n") };
+                    self.tell(Event::Shortened(Compacted { says, ..Compacted::default() })).await?;
+                    match rest {
+                        "late" => {}
+                        "unseen" => self.fill().await?,
+                        _ => self.measured().await?,
+                    }
                 }
                 "grows" => {
                     self.used += self.all * count as u64 / 100;
@@ -1561,6 +1563,7 @@ impl Talk {
                     }
                 }
                 "packs" => self.packs = Some(count),
+                "measured" => self.measured().await?,
                 "fail" => return Err(self.fails(rest).await),
                 "refuse" => {
                     let (until, words) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -1601,6 +1604,11 @@ impl Talk {
         self.fill().await?;
         let spent = Spent { input: Some(1200), output: Some(80), memory: Some((self.used, ALL)), ..Spent::default() };
         self.tell(Event::Spent(spent)).await
+    }
+
+    async fn measured(&self) -> Result<(), End> {
+        self.tell(Event::Measured(self.used)).await?;
+        self.fill().await
     }
 
     async fn fill(&self) -> Result<(), End> {

@@ -361,6 +361,19 @@ fn is_there(nova: &Nova, thing: ThingId) -> bool {
 /// What stands in the window already in the hand: a tab, a pane, a line of the list. Where it is given and moves nowhere.
 /// Nothing where it gets another place, or stays where it is.
 pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Option<Over> {
+    // It is there only for what can be in one.
+    if let Below::Place(id, _, r) = at
+        && id == left::NEW
+        && left::can_begin(nova, Some(hold))
+    {
+        return Some(Over::new(nova, To::Place(id.clone()), "Move to new group", *r, was));
+    }
+    if let Below::Fold(r) = at
+        && matches!(hold, Hold::Bundle(_))
+        && left::can_begin(nova, Some(hold))
+    {
+        return Some(is_over(nova, To::List, HOLD_STILL.into(), *r, "lands gives-light over-row", was));
+    }
     // A group of tabs stays in its row.
     let it = moving::view(nova, hold).filter(|_| !matches!(hold, Hold::Bundle(_)))?.thing()?;
     // An empty new tab is nothing yet that somebody could have.
@@ -419,6 +432,21 @@ pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Opt
 
 /// It was let go there. False when nobody takes it: then it is as if it had not been taken.
 pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
+    if let To::Place(id) = to
+        && id == left::NEW
+    {
+        let all = left::to_group(nova, hold);
+        if all.is_empty() {
+            if let Some(it) = moving::view(nova, hold).and_then(View::thing)
+                && !is_there(nova, it)
+            {
+                nova.tell(GONE);
+            }
+            return false;
+        }
+        left::change::begin_with(nova, &all);
+        return true;
+    }
     let Some(it) = moving::view(nova, hold).and_then(View::thing) else { return false };
     if let To::Box(thing) | To::Line(thing) = to
         && !is_there(nova, *thing)
@@ -438,7 +466,10 @@ pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
                 nova.tell(ELSEWHERE);
                 return false;
             }
-            if let Some((thing, began)) = begins(nova, group.clone()) {
+            let named = project_of(nova, group.as_deref());
+            let place = nova.desk.place_to_give(it, named);
+            if let Some((thing, began)) = begins_in(nova, None, group.clone().filter(|_| named.is_none())) {
+                nova.act(|d| d.begins_at(thing, place));
                 chips(nova, thing, it, true, began, plate);
             }
         }

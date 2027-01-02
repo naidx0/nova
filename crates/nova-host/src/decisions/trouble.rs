@@ -694,8 +694,12 @@ fn by_itself(w: &Write, nova: ThingId, it: &Stopped, until: i64, used: &[Used]) 
         return Ok(Then::Asks);
     }
     let newest = w.newest(it.thing, 0, 200)?;
-    let came =
-        |body: &Body| !matches!(body, Body::Said(_) | Body::Note(_) | Body::Speaks(_) | Body::Ended(_) | Body::Did(_));
+    let came = |body: &Body| {
+        !matches!(
+            body,
+            Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Speaks(_) | Body::Ended(_) | Body::Did(_)
+        )
+    };
     if newest.iter().any(|item| item.run == it.run && matches!(&item.body, Body::Ended(it) if it.pays)) {
         return Ok(Then::Asks);
     }

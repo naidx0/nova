@@ -642,8 +642,8 @@ pub const AT_WORK: &str = "Working";
 const AT_WORK_BEFORE: &str = "At work";
 /// Over the steps of the work that goes on.
 pub const WORKING: &str = "Working";
-/// As the engine says it.
-pub const SHORTENS: &str = "Shortening its memory";
+pub const SHORTENS: &str = "Compacting memory";
+pub const COMPACTED: &str = "Memory compacted";
 pub const WRITES: &str = "Writing";
 pub const THOUGHT: &str = "Thought";
 pub const HEARD: &str = "Reply from";
@@ -966,8 +966,10 @@ pub fn activity<'a>(items: impl Iterator<Item = &'a Item>, counts: bool) -> Stri
     // Whether it is a call, and which of them.
     let mut order: Vec<(bool, usize)> = vec![];
     let (mut refused, mut kept): (Vec<&Call>, Vec<&Call>) = (vec![], vec![]);
+    let mut alone = THOUGHT;
     for item in items {
         match &item.body {
+            Body::Compacted(_) => alone = COMPACTED,
             // What it did in its place says the rest.
             Body::Call(it) if it.is_in_nova() => kept.push(it),
             Body::Call(it) if it.is_refused() => refused.push(it),
@@ -1001,7 +1003,7 @@ pub fn activity<'a>(items: impl Iterator<Item = &'a Item>, counts: bool) -> Stri
         .map(|(call, at)| if *call { of_a_kind(calls[*at].0, &calls[*at].1, counts) } else { of_a_deed(&deeds[*at].1) })
         .collect();
     parts.extend((!refused.is_empty()).then(|| format!("{} not allowed", refused.len())));
-    if parts.is_empty() { THOUGHT.into() } else { capital(&parts.join(", ")) }
+    if parts.is_empty() { alone.into() } else { capital(&parts.join(", ")) }
 }
 
 /// What a program calls the plan, for the person: "max" is "Max".
@@ -1949,6 +1951,14 @@ pub fn used(wrote: Option<u64>, read: Option<u64>) -> Option<String> {
         (Some(wrote), Some(read)) => Some(format!("{wrote} tokens written, {read} read")),
         (Some(wrote), None) => Some(format!("{wrote} tokens written")),
         (None, read) => read.map(|read| format!("{read} tokens read")),
+    }
+}
+
+/// "182k to 24k tokens": as much of it as its program says.
+pub fn compacted(it: &nova_model::Compacted) -> String {
+    match (it.was, it.now) {
+        (Some(was), Some(now)) => format!("{} to {} tokens", tokens(was), tokens(now)),
+        _ => String::new(),
     }
 }
 

@@ -310,7 +310,7 @@ fn as_i_put_them_they_stand_on_all_my_computers() {
         w.app.now += 1_000;
         let (at, name) = (w.app.now, format!("newer on {newer}"));
         let nova = w.all[newer].me.id;
-        let panels = Sorted { by: SortedBy::Hand, hand: vec![name.clone()], at };
+        let panels = Sorted { by: SortedBy::Hand, hand: vec![name.clone()], at, rev: 0 };
         w.all[newer].change(nova_model::ThingId(nova.0), |it| it.panels = Some(panels));
         w.rest();
         assert_eq!([0, 1].map(|at| hand(kept(&w, at))), [vec![name.clone()], vec![name]]);

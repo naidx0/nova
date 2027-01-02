@@ -83,7 +83,7 @@ pub const BROKE: &str = "Nova ran into a problem. Send it again.";
 pub const BROKEN: &str = "Nova ran into a problem.";
 /// The turn begins once Nova has noted how the folder is, and that takes long.
 pub const LOOKS: &str = "Looking at the project";
-pub const SHORTENS: &str = "Shortening its memory";
+pub use nova_model::SHORTENS;
 
 /// It has no memory of the session any more, and was told what was said.
 pub fn fresh(label: &str) -> String {
@@ -424,7 +424,10 @@ fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>, mut room: usize) 
     for item in items {
         let itself = by_itself(&item);
         let ends = |it: &str| [LEFT_NOW, LEFT_LONG, WITH_IT].iter().any(|begin| it.starts_with(begin));
-        let noted = matches!(&item.body, Body::Note(it) if !ends(it));
+        let noted = match &item.body {
+            Body::Note(it) => !ends(it),
+            it => matches!(it, Body::Compacted(_)),
+        };
         let part = match item.body {
             Body::Said(Said { by, text, files, sent: Sent::Taken, left_out: false, .. }) => match by {
                 Who::Me => format!("Person: {text}{}{}", crate::tools::along(&files), attached(&files)),
@@ -459,6 +462,7 @@ fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>, mut room: usize) 
             }
             Body::Ask(ask) => format!("Agent asked the person: {} ({})", ask.for_agents(), crate::tools::asked(&ask)),
             Body::Note(text) => format!("Nova: {text}"),
+            Body::Compacted(_) => format!("Nova: {}", nova_model::SHORTENED),
             _ if itself.is_some() => itself.unwrap_or_default(),
             _ => continue,
         };
@@ -504,6 +508,7 @@ pub fn text_size(body: &Body) -> usize {
         Body::Plan(plan) => plan_size(plan),
         Body::Ask(ask) => ask.text.len() + ask.why.len() + format!("{:?}", ask.kind).len(),
         Body::Note(text) => text.len(),
+        Body::Compacted(it) => it.says.len(),
         Body::Did(did) => did.name.len() + did.no.as_ref().map_or(0, String::len),
         Body::Shared(it) => it.name.len(),
         Body::Speaks(_) => 0,
