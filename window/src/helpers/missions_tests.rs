@@ -401,6 +401,12 @@ fn no_mission_lies_over_another() {
             if opens {
                 presses(&mut s, ".helpers-of", 1);
             }
+            let ends: Vec<_> =
+                s.all(".helpers-of .pile-more").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
+            assert!(
+                ends.iter().all(|it| (it - ends[0]).abs() < 0.5),
+                "{wide}: the numbers stand below each other: {ends:?}"
+            );
             let mut from = 0.0;
             for it in s.all(".helpers-mission") {
                 let [_, y, _, h] = s.rect(it);
@@ -445,6 +451,7 @@ fn pictures_of_the_missions() {
         }
     }
     wears(&mut s, Ground::Dusk);
+    let mut tips = stencil_kit::TooltipLayer::default();
     for (wide, high) in SIZES {
         s.still_at(&format!("list-dusk-{wide}"), wide, high);
         if !s.all(".helpers-only").is_empty() {
@@ -457,10 +464,11 @@ fn pictures_of_the_missions() {
         }
         s.over(s.part(s.all(".helpers-line")[1], ".who"));
         s.run(1_500.0);
-        stencil_kit::TooltipLayer::default().sync(&mut s.window.ui);
+        tips.sync(&mut s.window.ui);
         s.still(&format!("under-the-pointer-{wide}"));
         leaves(&mut s);
-        s.run(400.0);
+        tips.sync(&mut s.window.ui);
+        s.run(600.0);
     }
     s.window.nova.act_then_type(|d| d.shut_tool(View::Helpers(of)));
     for (wide, high) in SIZES {
