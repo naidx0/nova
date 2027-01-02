@@ -73,7 +73,7 @@ impl Host {
             self.comes(call, DoHere { id, deed: Deed::Show, place: None, what: Some(it.id), on: None, to: None })
                 .await?;
         }
-        self.row(call, Did { shown: true, ..step(What::Opened, Some(it.id), it.name.clone()) })?;
+        self.row(call, Did { shown: !read, ..step(What::Opened, Some(it.id), it.name.clone()) })?;
         Ok(told(&format!("{} \"{}\"", short(it.id.0), plain(&it.name)), asked))
     }
 

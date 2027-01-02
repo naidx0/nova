@@ -985,7 +985,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let all = sources::list(read);
             all.iter().map(|it| it.address.to_owned()).chain(sources::rest(read)).collect::<Vec<_>>().join("\n")
         }
-        Is::Made(it) => it.made.iter().map(|it| plugs::called(it)).collect::<Vec<_>>().join("\n"),
+        Is::Made(it) => it.came().map(plugs::called).collect::<Vec<_>>().join("\n"),
         Is::Files(_) if let Some(it) = nova.desk.proof_at(thing, row.id) => super::proof::says(it),
         Is::Files(all) => {
             all.iter().map(|it| some(&[plugs::called(&it.path), &changed_lines(it)])).collect::<Vec<_>>().join("\n")

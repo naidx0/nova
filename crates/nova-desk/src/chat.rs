@@ -1583,14 +1583,14 @@ impl Chat {
     /// The turns that something came out of, in order.
     fn makers(&self) -> impl DoubleEndedIterator<Item = (&Item, &Ended)> {
         self.items.iter().filter_map(|it| {
-            if let Body::Ended(ended) = &it.body { (!ended.made.is_empty()).then_some((it, ended)) } else { None }
+            if let Body::Ended(ended) = &it.body { ended.came().next().map(|_| (it, ended)) } else { None }
         })
     }
 
     /// How many turns before and after this one made the same thing.
     pub fn made_around(&self, item: ItemId, url: &str) -> (usize, usize) {
         let Some(n) = self.item(item).map(|it| it.n) else { return (0, 0) };
-        let same = self.makers().filter(|(it, ended)| it.n != n && ended.made.iter().any(|it| one_thing(it, url)));
+        let same = self.makers().filter(|(it, ended)| it.n != n && ended.came().any(|it| one_thing(it, url)));
         same.fold((0, 0), |(before, after), (it, _)| if it.n < n { (before + 1, after) } else { (before, after + 1) })
     }
 
@@ -1600,14 +1600,11 @@ impl Chat {
         for url in dirty
             .iter()
             .filter_map(|n| self.at(*n))
-            .filter_map(|it| if let Body::Ended(it) = &it.body { Some(&it.made) } else { None })
+            .filter_map(|it| if let Body::Ended(it) = &it.body { Some(it.came()) } else { None })
             .flatten()
         {
-            let mut its = self
-                .makers()
-                .rev()
-                .filter(|(_, ended)| ended.made.iter().any(|it| one_thing(it, url)))
-                .map(|(it, _)| it.n);
+            let mut its =
+                self.makers().rev().filter(|(_, ended)| ended.came().any(|it| one_thing(it, url))).map(|(it, _)| it.n);
             let last = its.next().filter(|n| dirty.binary_search(n).is_ok());
             all.extend(last.and_then(|_| its.next()).filter(|n| dirty.binary_search(n).is_err()));
         }
@@ -2682,7 +2679,7 @@ impl Chat {
                 let files = self.files(item);
                 let proof = self.proof(item, &files).map(Box::new);
                 let is_work = proof.is_some();
-                if !ended.made.is_empty() {
+                if ended.came().next().is_some() {
                     new.push(slot(n, END, item.id, Part::Made, same(n)));
                 }
                 if (ended.why != Why::Done || ended.gave_up.is_some())
@@ -3783,7 +3780,7 @@ impl Chat {
                 Some(end)
                     .filter(bare)
                     .filter(|it| !says(it))
-                    .filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
+                    .filter(|it| !matches!(&it.body, Body::Ended(it) if it.came().next().is_some()))?
             }
             _ => return None,
         };
@@ -3825,13 +3822,8 @@ impl Chat {
             |i: &&Item| matches!(&i.body, Body::Call(call) if call.tool == Tool::Write && call.changes.is_some());
         let mut shown = self.answer_at(end.n, str::to_owned).map_or_else(Vec::new, |it| words::pictures_in(&it));
         if let Body::Ended(it) = &end.body {
-            shown.extend(it.made.iter().cloned());
+            shown.extend(it.came().map(str::to_owned));
         }
-        // An answer often writes only the end of the path.
-        let ends = |path: &str, to: &str| {
-            let (path, to) = (files::names(path), files::names(to));
-            to.clone().next().is_some() && to.zip(path).all(|(a, b)| a.eq_ignore_ascii_case(b))
-        };
         let (mut all, mut paths) = (vec![], HashSet::new());
         for item in self.before(end.n).take_while(|i| !wrote(i)).filter(|i| i.run == end.run) {
             let Some(shot) = crate::row::seen(item) else { continue };
@@ -3847,7 +3839,7 @@ impl Chat {
             };
             // Looked at once more, it is the newer one that counts.
             let new = shot.path.is_empty() || paths.insert(shot.path);
-            if open && new && !shown.iter().any(|it| ends(shot.path, it)) {
+            if open && new && !shown.iter().any(|it| crate::made::leads(shot.path, it)) {
                 all.push(item.n);
             }
         }

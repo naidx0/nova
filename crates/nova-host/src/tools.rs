@@ -2993,7 +2993,7 @@ impl Host {
                     w,
                     &me,
                     ItemId::new(),
-                    Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
+                    Did { shown: !reads && !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
                 )?;
                 let gone = self.makes_room(w, needed, thing, it.id)?;
                 return Ok((it, true, gone));
@@ -3015,7 +3015,7 @@ impl Host {
                 w,
                 &me,
                 ItemId::new(),
-                Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
+                Did { shown: !reads && !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
             )?;
             if wake {
                 crate::commands::begin(w, thing, id, turn, true)?;

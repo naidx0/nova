@@ -3561,12 +3561,13 @@ impl Worker {
                 _ = all.reads_more(&engine, &mut work, thing, run, at);
                 let numbers = engine.finds().and_then(|it| measured(&it, thing, run, at, &so_far)).unwrap_or_default();
                 all.looks(&folder);
-                let (made, sites, code) = made::all(&told, &folder, t.at);
+                let (made, mut sites, code) = made::all(&told, &folder, t.at);
+                let shown = made::shown(&told, &made, &mut sites, &folder);
                 let seen = made.iter().chain(&code).filter_map(|url| library::look(url)).collect();
-                (all, made, sites, seen, work, numbers)
+                (all, made, sites, shown, seen, work, numbers)
             };
-            if let Ok((all, made, sites, all_seen, work, numbers)) = spawn_blocking(looks).await {
-                (ended.made, ended.sites, seen, ended.numbers) = (made, sites, all_seen, numbers);
+            if let Ok((all, made, sites, shown, all_seen, work, numbers)) = spawn_blocking(looks).await {
+                (ended.made, ended.sites, ended.shown, seen, ended.numbers) = (made, sites, shown, all_seen, numbers);
                 rows = Some(all);
                 self.work = work;
             }

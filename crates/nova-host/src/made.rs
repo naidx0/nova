@@ -22,8 +22,8 @@ const OWN: [&str; 9] = ["node_modules", "target", "cache", ".cache", "caches", "
 /// What a turn says of itself.
 #[derive(Default)]
 pub struct Told {
-    /// What the agent opened, the first one first.
-    pub opened: Vec<String>,
+    /// What the agent opened for the person, the last one first.
+    pub shown: Vec<String>,
     /// Its last words.
     pub words: String,
     /// It changed files.
@@ -41,11 +41,12 @@ pub fn told(w: &Write, items: Vec<Item>, run: RunId) -> Result<Told> {
             Body::Did(did) => {
                 ends = true;
                 if did.what == What::Opened
+                    && did.shown
                     && let Some(Kind::Page { url, .. }) =
                         did.thing.map_or(Ok(None), |id| w.thing(id))?.map(|it| it.kind)
                     && (url.starts_with("file:") || files::local(&url).is_some())
                 {
-                    told.opened.push(files::local(&url).unwrap_or(url));
+                    told.shown.push(files::local(&url).unwrap_or(url));
                 }
             }
             Body::Call(call) => {
@@ -58,8 +59,23 @@ pub fn told(w: &Write, items: Vec<Item>, run: RunId) -> Result<Told> {
             _ => {}
         }
     }
-    told.opened.reverse();
     Ok(told)
+}
+
+/// Of what the agent showed the last one that is still there: a file, whatever it is and however old, or a site that shows a page.
+pub fn shown(told: &Told, made: &[String], sites: &mut Vec<Site>, folder: &Path) -> Option<String> {
+    told.shown.iter().find_map(|url| {
+        if let Some(it) = made.iter().find(|it| files::one_thing(it, url)) {
+            return Some(it.clone());
+        }
+        match files::file_path(url) {
+            Some(path) => files::there(&files::within(folder, &path)?).map(|it| it.0),
+            None => {
+                sites.push(Site { port: files::door(url)?, name: site::ask(url, SOON)? });
+                Some(url.clone())
+            }
+        }
+    })
 }
 
 /// The addresses of all of it, each thing once: sites of this computer that show a page now, then files that have something
@@ -82,7 +98,7 @@ pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Ve
             code.push(url);
         }
     };
-    told.opened.iter().for_each(|it| add(it));
+    told.shown.iter().for_each(|it| add(it));
     // The parts of Markdown that a name stands in. One in backticks or in a link can have spaces.
     for part in told.words.split(['\n', '`', '(', ')', '[', ']', '<', '>', '"', '*', '|']) {
         for name in std::iter::once(part).chain(part.split_whitespace()) {
@@ -141,7 +157,7 @@ mod tests {
         }
         let words = "I wrote [the report](out/report.md), **out/report.md**, and `my cup.glb`. See chart.svg, old.md, gone.pdf and pay.ts. \
              The log is logs/run.html. Not https://example.com/a.html.";
-        let told = |opened: &[String]| Told { opened: opened.to_vec(), words: words.into(), ..Told::default() };
+        let told = |shown: &[String]| Told { shown: shown.to_vec(), words: words.into(), ..Told::default() };
         let (it, _, code) = all(&told(&[]), &folder, 2_000_000);
         let short: Vec<_> = it.iter().map(|it| it.rsplit('/').next().unwrap()).collect();
         assert_eq!(short, ["report.md", "my%20cup.glb", "chart.svg"], "{it:?}");

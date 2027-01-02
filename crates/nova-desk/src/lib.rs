@@ -4117,7 +4117,7 @@ impl Desk {
         let Some(Body::Ended(ended)) = self.chat(thing).and_then(|it| it.item(end)).map(|it| &it.body) else {
             return vec![];
         };
-        ended.made.iter().filter_map(|it| nova_model::files::file_path(it)).collect()
+        ended.came().filter_map(nova_model::files::file_path).collect()
     }
 
     /// The whole answer that ends with this item, as its agent wrote it.

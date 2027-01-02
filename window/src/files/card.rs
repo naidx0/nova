@@ -67,7 +67,7 @@ pub fn looks(nova: &Nova, thing: ThingId, item: ItemId, ended: &Ended) -> u64 {
     let (mine, mut hash) = (nova.see::<Things>(), DefaultHasher::new());
     mine.all.contains(&item).hash(&mut hash);
     kept::of(nova, thing).map(|it| &it.url).hash(&mut hash);
-    ended.made.iter().for_each(|it| (mine.gone.contains(it), mine.facts.get(it)).hash(&mut hash));
+    ended.came().for_each(|it| (mine.gone.contains(it), mine.facts.get(it)).hash(&mut hash));
     hash.finish()
 }
 
@@ -162,7 +162,7 @@ fn quiet(url: &str) -> bool {
 pub fn row_height(ended: &Ended) -> f32 {
     let mut pictures = 0;
     let mut names = false;
-    for url in &ended.made {
+    for url in ended.came() {
         if quiet(url) {
             names = true;
         } else {

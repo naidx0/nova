@@ -368,6 +368,10 @@ impl Guest {
                     it.read = None;
                     // They come from what a command printed, with the command.
                     it.numbers.clear();
+                    // What the owner was shown can be any file of theirs, and any site that runs.
+                    let made = &it.made;
+                    it.shown.take_if(|it| !made.contains(it));
+                    it.sites.retain(|site| made.iter().any(|it| nova_model::files::door(it) == Some(site.port)));
                     // It names the files of steps from before they came. Each step says for itself what it did.
                     it.plan = None;
                 }
