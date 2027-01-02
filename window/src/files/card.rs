@@ -820,14 +820,12 @@ fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
             let cut = is_result(id) && size.w >= w / 1.5 && size.h * w >= size.w * h * 0.99;
             let shot = ui!(retain doc, at => <span class="made-shot" class:made-on-light={seen.on_light} class:made-fades={library && !has_faded(id) || cut}></span>);
             let near = match &seen.is {
-                // All of a picture is there, and a drawing as large as it can be.
-                Drawn::Lines(_) if is_result(id) => x.min(y).max(1.0),
                 _ if is_result(id) => 1.0,
                 _ if x.max(y) < x.min(y) * 1.4 => x.max(y) / x.min(y).min(1.0),
                 _ => 1.0,
             };
             let mut stage = Stage::new(doc, shot, seen, near);
-            stage.upper = library || cut;
+            (stage.upper, stage.card) = (library || cut, is_result(id));
             doc.set_painted(shot, stage);
         }
         Some(Got::Words(text)) => {

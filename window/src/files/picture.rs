@@ -132,6 +132,8 @@ pub struct Stage {
     pub is_tiny: bool,
     /// Its upper part fills the room, as in a card of the Library.
     pub upper: bool,
+    /// In the card of a result: a drawing is as large as there is room, and what fills nearly all of it begins at its top.
+    pub card: bool,
 }
 
 const MOST: f32 = 16.0;
@@ -151,13 +153,15 @@ impl Stage {
             zooms: false,
             is_tiny: matches!(seen.tiny, Tiny::Is),
             upper: false,
+            card: false,
         }
     }
 
     /// In points for one of its dots, when it is whole: never larger than on a screen with fine dots.
     fn whole(&self, room: Rect) -> f32 {
         let size = self.size;
-        (room.w / size.w.max(1.0)).min(room.h / size.h.max(1.0)).min(1.0)
+        let most = if self.card && self.lines.is_some() { f32::MAX } else { 1.0 };
+        (room.w / size.w.max(1.0)).min(room.h / size.h.max(1.0)).min(most)
     }
 
     /// How large its upper part is there. Nothing for one so small that one would only see its dots.
@@ -176,6 +180,9 @@ impl Stage {
         }
         let by = self.whole(room) * self.near;
         let (w, h) = (w * by, h * by);
+        if self.card && w >= room.w - 1.0 && h >= room.h * 0.75 {
+            return Rect::new(room.x, room.y, w, h);
+        }
         Rect::new(room.x + (room.w - w) / 2.0 + self.pulled.x, room.y + (room.h - h) / 2.0 + self.pulled.y, w, h)
     }
 }
