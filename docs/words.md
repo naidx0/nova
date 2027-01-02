@@ -76,3 +76,6 @@ What only an agent reads follows none of this: the tools, the prompts, the prete
 | Something that runs at set times | routine | what happens by itself |
 
 Session, helper, settle, "needs you", Inbox, Library and Memory are the owner's own words and stay.
+
+`crates/nova-desk/tests/never.rs` reads the sources and is red when one of the words on the right comes back into something a person reads.
+What an agent reads, what is stored or sent and what a person types is named there, each with its why.
