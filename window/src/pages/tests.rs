@@ -3167,6 +3167,61 @@ fn the_passwords_of_every_manager_come_into_the_key_store_and_nowhere_else() {
     }
 }
 
+/// The store waits before it takes a password.
+#[derive(Default)]
+struct Waits(super::signed::Memory, std::sync::atomic::AtomicBool);
+impl Keys for Waits {
+    fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        self.0.read(of)
+    }
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+        while self.1.load(SeqCst) && of != "vault" {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.0.write(of, bytes)
+    }
+    fn remove(&self, of: &str) -> Result<(), String> {
+        self.0.remove(of)
+    }
+}
+
+/// Nova can end while they come. Where they are for is on the disk before the first of them, and the window goes on.
+#[test]
+fn where_passwords_are_for_is_known_before_they_come() {
+    let mut s = Screen::new();
+    page(&mut s);
+    let keys = std::sync::Arc::new(Waits::default());
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
+    s.press("#connections");
+    let file = brings(&mut s, "url,username,password\nhttps://a.example/,ada,word\nhttps://b.example/,ada,word\n");
+    keys.1.store(true, SeqCst);
+    s.press("#yes");
+    let list = s.window.nova.data.join("window").join(nova_desk::DOORS);
+    s.until("the sites are there", |_| std::fs::read_to_string(&list).is_ok_and(|it| it.contains("a.example")));
+    s.run(300.0);
+    assert!(keys.read("https://a.example").unwrap().is_none() && file.exists());
+    // Somebody looks how they lie meanwhile, and takes none off the list for that.
+    super::signed::empty(&mut s.window.nova, vec!["https://a.example".into()]);
+    assert_eq!(super::signed::kept_doors(&s.window.nova), ["https://a.example", "https://b.example"]);
+    keys.1.store(false, SeqCst);
+    s.until("they came", |_| !file.exists());
+    assert_eq!(super::signed::logins(&mut s.window.nova).names("https://b.example").unwrap(), ["ada"]);
+}
+
+/// An import that was cut left one in the store and on no list. The next one lists it, and counts only what is new.
+#[test]
+fn what_an_import_left_behind_is_listed_by_the_next_one() {
+    let mut s = Screen::new();
+    page(&mut s);
+    let all = super::signed::logins(&mut s.window.nova);
+    all.keep("https://a.example", "ada", Secret::new("word".into())).unwrap();
+    s.press("#connections");
+    let file = brings(&mut s, "url,username,password\nhttps://a.example/,ada,word\nhttps://b.example/,ada,word\n");
+    says_yes(&mut s);
+    s.until("they came", |_| !file.exists());
+    assert_eq!(super::signed::kept_doors(&s.window.nova), ["https://a.example", "https://b.example"]);
+}
+
 /// Without the lock of the key store nothing came, no page either, and the file is where it was.
 #[test]
 fn what_cannot_be_kept_is_said_in_the_same_place_and_nothing_came() {
@@ -3581,7 +3636,7 @@ fn how_long_the_window_is_busy_with_what_comes_over() {
             secret: Secret::new(format!("word-{n}")),
         };
         let logins = std::cell::Cell::new((0..500).map(one).collect::<Vec<_>>());
-        let kept = timed(&mut || assert_eq!(all.keep_all(logins.take()).unwrap().0.len(), 500));
+        let kept = timed(&mut || assert_eq!(all.keep_all(logins.take(), false).unwrap().new.len(), 500));
         println!("10,000 addresses {came:.1} ms, 500 passwords {kept:.1} ms");
     }
 }
@@ -3975,7 +4030,11 @@ fn one_press_signs_in_and_says_what_came_of_it() {
     hello(&mut s, [me()]);
     for (came, says) in [
         (Ok(SignedIn::In), "Signed in to shop.example as ada."),
+        (Ok(SignedIn::Sent), "Sent. Look at the page."),
         (Ok(SignedIn::Refused), "shop.example didn't accept this password."),
+        (Ok(SignedIn::Unknown), "shop.example doesn't know ada."),
+        (Err(Stop::Press), "Filled in. Press Sign in yourself."),
+        (Err(Stop::Silent), "No answer so far. Look at the page."),
         (Ok(SignedIn::Code), "shop.example asks for a code. Enter it to finish signing in."),
         (Err(Stop::Robot), "The site wants to check that you're not a robot. Finish it yourself."),
         (
@@ -3989,13 +4048,24 @@ fn one_press_signs_in_and_says_what_came_of_it() {
         assert_eq!(s.window.nova.note(), Some(says));
         assert!(s.all(".page-sign").is_empty());
     }
-    assert_eq!((after(&s), did(&s, "write ").len()), ((1, 5), 0));
+    assert_eq!((after(&s), did(&s, "write ").len()), ((1, 9), 0));
     // What Nova knows of it is written there, and nothing is sent.
     web(&mut s.window.nova).signed.came.push_back(Err(Stop::More));
     s.window.nova.untell();
     forms(&mut s, &["ada"]);
     s.press(".page-sign .page-way");
     assert_eq!((did(&s, "write ").len(), s.window.nova.note()), (1, None));
+    // Where it goes to somebody else they are asked, and it is only written.
+    for (answer, written) in [("#yes-no", 1), ("#yes", 2)] {
+        web(&mut s.window.nova).signed.came.push_back(Err(Stop::Goes("https://auth.example".into())));
+        forms(&mut s, &["ada"]);
+        s.press(".page-sign .page-way");
+        assert_eq!(s.says(".yes-title"), "This form goes to auth.example.");
+        assert_eq!(did(&s, "write ").len(), 1);
+        s.press(answer);
+        s.run(600.0);
+        assert_eq!((did(&s, "write ").len(), s.all("#yes").len()), (written, 0));
+    }
 }
 
 /// The engine says that the person said yes, and hears what came of it.
@@ -4034,7 +4104,10 @@ fn an_agent_hears_one_of_three_things_of_a_sign_in() {
     let may = |s: &Screen, by| super::signed::may_be(&s.window.nova, by, "shop.example");
     for (came, ok, hears) in [
         (Ok(SignedIn::Refused), false, "said no"),
+        (Ok(SignedIn::Unknown), false, "said no"),
         (Ok(SignedIn::Code), false, "A code is needed"),
+        (Err(Stop::Press), false, "only the person can do"),
+        (Err(Stop::Goes("https://other.example".into())), false, "only the person can do"),
         (Err(Stop::Robot), false, "only the person can do"),
         (Err(Stop::Elsewhere("https://other.example".into())), false, "only the person can do"),
         (Err(Stop::Locked("first-word".into())), false, "Nobody signed in"),
@@ -4050,7 +4123,7 @@ fn an_agent_hears_one_of_three_things_of_a_sign_in() {
         assert_eq!(may(&s, it.0), if ok { Agents::May } else { Agents::Ask });
     }
     assert_eq!(may(&s, ThingId::new()), Agents::Ask);
-    assert_eq!(did(&s, "fill ada at https://shop.example for ").len(), 7);
+    assert_eq!(did(&s, "fill ada at https://shop.example for ").len(), 10);
     let all = &seen(&s.window.nova).signed.all;
     assert!(all.iter().any(|it| it.site == "shop.example" && it.signed), "the person is signed in there");
 }
@@ -4067,6 +4140,24 @@ fn the_yes_for_an_agent_counts_once_i_entered_the_code() {
     assert_eq!(may(&s, it.0), Agents::Ask);
     let signed = News::Signed { address: format!("{DOOR}/home"), door: None, marks: vec!["sid".into()] };
     says(&mut s, signed);
+    assert_eq!((may(&s, it.0), may(&s, ThingId::new())), (Agents::May, Agents::Ask));
+}
+
+/// Nobody can tell whether it worked: the person looks first, and then the agent goes on with the yes that it got before.
+#[test]
+fn what_was_sent_for_an_agent_is_looked_at_by_me_first() {
+    use nova_pages::SignedIn;
+    let mut s = Screen::new();
+    let it = at_the_door(&mut s);
+    // The form is gone, as the page says it before that.
+    says(&mut s, News::Signed { address: format!("{DOOR}/home"), door: Some(DOOR.into()), marks: vec![] });
+    web(&mut s.window.nova).signed.came.push_back(Ok(SignedIn::Sent));
+    let answer = signs_in_for(&mut s, it, false);
+    assert!(
+        !answer.ok && answer.text.contains("nobody can tell") && answer.text.contains("End your turn"),
+        "{answer:?}"
+    );
+    let may = |s: &Screen, by| super::signed::may_be(&s.window.nova, by, "shop.example");
     assert_eq!((may(&s, it.0), may(&s, ThingId::new())), (Agents::May, Agents::Ask));
 }
 
@@ -4441,6 +4532,8 @@ fn another_hello_is_said_and_the_new_password_is_kept_with_it() {
     let before = Logins::new(keys.clone());
     before.opens(b"what Hello signed before", &[]).unwrap();
     before.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    // Nova was started anew since then.
+    nova_pages::closes();
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);

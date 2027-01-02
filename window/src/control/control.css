@@ -319,8 +319,10 @@
 .site-adds { margin-bottom: 12px; }
 .site-says { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0; }
 .site-says > p { flex: 1 1 240px; }
-.site-says > .act.bare { flex: none; background: var(--under); color: var(--words); }
-.site-says > .act.bare:hover { background: var(--soft-on); }
+.site-ways { display: flex; flex-wrap: wrap; gap: 8px; }
+.site-ways > .act.bare { flex: none; background: var(--under); color: var(--words); }
+.site-ways > .act.bare:hover { background: var(--soft-on); }
+.site-quiet { display: flex; margin: 8px 0 12px -10px; }
 .plug-mark.all-on .ico { width: 12px; height: 12px; margin: 3px; color: var(--words3); }
 .plug-what { flex: 1; min-width: 0; }
 .plug-what b { display: block; font: var(--row-still); }
@@ -431,7 +433,8 @@
 /* Where it has no room beside the words it stands under them, over the buttons of the lines. */
 .update-over > #update-all { margin-left: auto; }
 .update-others { margin-bottom: 4px; }
-.update-one { flex-wrap: nowrap; }
+/* Its sign hangs left of the edge where all words of the page begin. */
+.update-one { flex-wrap: nowrap; margin-left: -30px; }
 .update-sign { flex: none; color: var(--words2); }
 .settings-line > .update-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .update-this { margin-left: 10px; font: var(--interface); color: var(--words3); }

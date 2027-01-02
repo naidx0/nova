@@ -154,6 +154,10 @@ pub struct Signed {
     has_hello: Has,
     /// What came out when it was asked last.
     opened: Opened,
+    /// So many times passwords come in now from elsewhere.
+    comes: usize,
+    /// The question which password is right, that stands between the person and a sign-in, and about whom it is.
+    first: Option<(u64, String, String)>,
     /// What is kept at the site that is open is sealed, as it was read last.
     sealed: bool,
     /// What Hello says in a test, one after the other, and how often it was asked.
@@ -179,6 +183,8 @@ pub(super) enum Has {
     #[default]
     Unknown,
     None,
+    /// The system did not say, so there can be one.
+    Silent,
     /// One that signs in a way that nothing can be sealed with.
     Unfit,
     One,
@@ -205,7 +211,12 @@ impl Signed {
     /// no "there is none": the next one who needs to know asks again.
     #[cfg_attr(any(test, not(any(windows, target_os = "macos"))), allow(dead_code))]
     pub(super) fn has(&mut self, one: Option<bool>) {
-        let Some(one) = one else { return };
+        let Some(one) = one else {
+            if self.has_hello == Has::Unknown {
+                self.has_hello = Has::Silent;
+            }
+            return;
+        };
         if self.has_hello != Has::Unfit || !one {
             self.has_hello = if one { Has::One } else { Has::None };
         }
@@ -213,6 +224,11 @@ impl Signed {
 
     pub(super) fn has_hello(&self) -> Has {
         self.has_hello
+    }
+
+    /// Hello has its question on the screen.
+    pub(super) fn asks(&self) -> bool {
+        self.hello_asks
     }
 
     pub(super) fn opened(&self) -> Opened {
@@ -233,7 +249,8 @@ impl Signed {
     fn settles(&mut self, all: &Logins, doors: impl IntoIterator<Item = String>) -> bool {
         let mut went = false;
         for door in doors {
-            if all.names(&door).is_ok_and(|names| names.is_empty()) {
+            // What comes in now is on the list before it is there.
+            if self.comes == 0 && all.names(&door).is_ok_and(|names| names.is_empty()) {
                 self.all.iter_mut().for_each(|it| it.doors.retain(|its| *its != door));
                 went |= self.kept.remove(&door);
             } else {
@@ -343,7 +360,7 @@ pub(super) fn holds(nova: &mut Nova, then: impl FnOnce(&mut Nova, Option<bool>) 
     let says = move |n: &mut Nova, there: Option<bool>| {
         // It signed since this was asked, perhaps with a new one.
         let there = if seen(n).locks.signs == signs { there } else { Some(true) };
-        logins(n).locks(there == Some(true));
+        logins(n).locks(there);
         web(n).locks.holds = there;
         then(n, there);
     };
@@ -353,7 +370,7 @@ pub(super) fn holds(nova: &mut Nova, then: impl FnOnce(&mut Nova, Option<bool>) 
         says(nova, there);
     }
     #[cfg(all(feature = "harness", not(test)))]
-    says(nova, Some(pretends(false).is_some_and(|it| it != "none")));
+    says(nova, pretends(false).filter(|it| it != "none").map(|_| true));
     #[cfg(not(any(test, feature = "harness")))]
     {
         #[cfg(any(windows, target_os = "macos"))]
@@ -365,7 +382,7 @@ pub(super) fn holds(nova: &mut Nova, then: impl FnOnce(&mut Nova, Option<bool>) 
             let post = nova.post();
             return logins(nova).hello_holds(move |there| post.send(move |n: &mut Nova| says(n, there)));
         }
-        says(nova, Some(false));
+        says(nova, None);
     }
 }
 
@@ -389,7 +406,7 @@ pub(super) fn looks_for_hello(nova: &mut Nova) {
         web(nova).signed.has(Some(pretends(false).is_some_and(|it| it != "none")));
     }
     #[cfg(all(any(windows, target_os = "macos"), not(any(test, feature = "harness"))))]
-    if !nova.pretend && matches!(seen(nova).signed.has_hello, Has::Unknown | Has::None) {
+    if !nova.pretend && seen(nova).signed.has_hello != Has::Unfit {
         let post = nova.post();
         nova_pages::hello_there(move |is| post.send(move |n: &mut Nova| web(n).signed.has(is)));
     }
@@ -445,7 +462,7 @@ pub(super) fn says_hello(
             Hello::Signed(it) => {
                 signed.has_hello = Has::One;
                 let doors: Vec<_> = signed.kept.iter().cloned().collect();
-                match all.opens(&it, &doors) {
+                match all.opens_since(&it, &doors, closed) {
                     Ok(opened) => {
                         (signed.opened, opens) = (opened, true);
                         let locks = &mut web(n).locks;
@@ -467,6 +484,62 @@ pub(super) fn says_hello(
             locks::looks(n);
             locks::asks_lately(n);
         }
+    });
+}
+
+/// What it was opened for is done. Where the system does not say when the person goes it closes with that.
+pub(super) fn was_used(nova: &mut Nova) {
+    if seen(nova).signed.comes == 0 {
+        logins(nova).was_used();
+    }
+}
+
+/// So that what comes in can be compared with what is here. Goes on without Hello where there is none.
+pub(super) fn opens(nova: &mut Nova, then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static) {
+    let signed = &seen(nova).signed;
+    let (asks, unfit) = (signed.hello_asks, signed.has_hello == Has::Unfit);
+    if logins(nova).is_open() || unfit {
+        then(nova, Ok(()));
+    } else if asks {
+        then(nova, Err(NOT_KEPT.into()));
+    } else {
+        says_hello(nova, NOT_KEPT, false, then);
+    }
+}
+
+/// Passwords from elsewhere go into the key store, on a thread of its own. Where they are for is on the disk before them: when
+/// Nova ends midway none lies there that nobody finds.
+pub(super) fn takes_in(
+    nova: &mut Nova,
+    all: Vec<nova_pages::others::Login>,
+    then: impl FnOnce(&mut Nova, Result<nova_pages::Took, String>) + Send + 'static,
+) {
+    let names: Vec<_> = all.iter().map(|it| (it.origin.clone(), it.name.clone())).collect();
+    web(nova).signed.comes += 1;
+    doors(nova, &names);
+    let kept = serde_json::to_vec(&seen(nova).signed.kept).unwrap_or_default();
+    let ends = move |n: &mut Nova, took: Result<nova_pages::Took, String>| {
+        let logins = logins(n);
+        let signed = &mut web(n).signed;
+        signed.comes -= 1;
+        match &took {
+            Ok(it) if it.lost == 0 => {}
+            _ => _ = signed.settles(&logins, names.iter().map(|it| it.0.clone())),
+        }
+        let here = took.as_ref().map_or(vec![], |it| it.new.iter().chain(&it.here).cloned().collect());
+        doors(n, &here);
+        then(n, took);
+        was_used(n);
+    };
+    nova.keep_now(DOORS, kept, move |n, written| {
+        if !written {
+            return ends(n, Err("The disk of this computer takes nothing now, so nothing came.".into()));
+        }
+        let (logins, post) = (logins(n), n.post());
+        std::thread::spawn(move || {
+            let took = logins.keep_all(all, false);
+            post.send(move |n: &mut Nova| ends(n, took));
+        });
     });
 }
 
@@ -990,13 +1063,63 @@ pub fn sign_in(
     name: &str,
     then: impl FnOnce(&mut Nova, Result<SignedIn, Stop>) + Send + 'static,
 ) {
-    let (all, name) = (logins(nova), name.to_owned());
-    // Without Hello nothing is sealed, unless it was there once.
+    let (all, name, at) = (logins(nova), name.to_owned(), door_of(nova, thing));
+    let goes = move |n: &mut Nova| {
+        // The page went somewhere else while Hello asked.
+        if at != door_of(n, thing) {
+            return;
+        }
+        let offer = all.lately().into_iter().find(|it| Some(&it.origin) == at.as_ref() && it.name == name);
+        match offer {
+            Some(offer) => asks_first(n, thing, offer, then),
+            None => enters(n, thing, &name, then),
+        }
+    };
+    once_open(nova, goes);
+}
+
+/// Without Hello nothing is sealed, unless it was there once.
+fn once_open(nova: &mut Nova, then: impl FnOnce(&mut Nova) + Send + 'static) {
+    let all = logins(nova);
     if all.is_open() || seen(nova).signed.nothing_seals() && !all.can_seal() {
-        enters(nova, thing, &name, then);
+        then(nova);
     } else {
-        after_hello(nova, move |n| enters(n, thing, &name, then));
+        after_hello(nova, then);
     }
+}
+
+/// The very address of the form that stands there.
+fn door_of(nova: &Nova, thing: ThingId) -> Option<String> {
+    let page = page(nova, thing)?;
+    let at = page.form.as_ref().map_or(&page.address, |it| &it.origin);
+    let (scheme, rest) = at.split_once("://")?;
+    Some(format!("{scheme}://{}", rest.split(['/', '?', '#']).next()?))
+}
+
+/// They typed another password there while all was closed. Which one is right is their word, and that one is sent. Without an
+/// answer none is.
+fn asks_first(
+    nova: &mut Nova,
+    thing: ThingId,
+    offer: Offer,
+    then: impl FnOnce(&mut Nova, Result<SignedIn, Stop>) + Send + 'static,
+) {
+    let (door, name) = (offer.origin.clone(), offer.name.clone());
+    let goes = {
+        let name = name.clone();
+        move |n: &mut Nova| {
+            web(n).signed.first = None;
+            sign_in(n, thing, &name, then);
+        }
+    };
+    let id = nova.yes_or_no(locks::asks_which(offer, Some(Box::new(goes))));
+    web(nova).signed.first = Some((id, door, name));
+}
+
+/// That question stands there now.
+pub(super) fn asks_it(nova: &Nova, offer: &Offer) -> bool {
+    let first = seen(nova).signed.first.as_ref();
+    first.is_some_and(|(id, door, name)| *door == offer.origin && *name == offer.name && nova.asks_or_does(*id))
 }
 
 fn enters(
@@ -1144,13 +1267,17 @@ fn came_for(
             }
             return;
         }
-        Ok(SignedIn::Code) | Err(Stop::Robot | Stop::More | Stop::Elsewhere(_)) => {
+        // It counts as signed in by now, and the person looks at it before this agent does.
+        Ok(SignedIn::Sent) if !always => said(nova, by, site, SiteMay::Once),
+        Ok(SignedIn::Code) | Err(Stop::Robot | Stop::More | Stop::Elsewhere(_) | Stop::Goes(_) | Stop::Press) => {
             if let Some(page) = page_mut(nova, thing).filter(|_| !always) {
                 page.agreed = Some((by, site.to_owned()));
             }
         }
-        Ok(SignedIn::Refused) => says_came(nova, thing, known::site(origin), name, came.clone()),
-        Err(_) => {}
+        Ok(SignedIn::Refused | SignedIn::Unknown) => {
+            says_came(nova, thing, known::site(origin), name, came.clone());
+        }
+        Ok(SignedIn::Sent) | Err(_) => {}
     }
     web(nova).signed.failed.insert(origin.into());
 }
@@ -1163,13 +1290,14 @@ fn hears(came: &Result<SignedIn, Stop>) -> PageAnswer {
              before you go on."
                 .into()
         }
-        Ok(SignedIn::Refused) => {
+        Ok(SignedIn::Refused | SignedIn::Unknown) => {
             "The site said no to the sign-in. Nova does not try it again by itself, and you do not either. If the work needs \
              it, hand the person this page once: yourTurn(\"why\")."
                 .into()
         }
         Ok(SignedIn::Code) => format!("A code is needed. {THEIRS_NOW}"),
-        Err(Stop::Robot | Stop::More | Stop::Elsewhere(_)) => {
+        Ok(SignedIn::Sent) => format!("It was sent, and nobody can tell whether the site took it. {THEIRS_NOW}"),
+        Err(Stop::Robot | Stop::More | Stop::Elsewhere(_) | Stop::Goes(_) | Stop::Press) => {
             format!("Nobody is signed in yet: the site wants something that only the person can do. {THEIRS_NOW}")
         }
         Err(Stop::NoForm) => "Nobody signed in: the form is not there any more. Look at the page again.".into(),
@@ -1188,28 +1316,57 @@ fn says_came(nova: &mut Nova, thing: ThingId, site: &str, name: &str, came: Resu
         match came {
             Ok(SignedIn::In) if name.is_empty() => format!("Signed in to {site}."),
             Ok(SignedIn::In) => format!("Signed in to {site} as {name}."),
+            Ok(SignedIn::Sent) => "Sent. Look at the page.".into(),
             Ok(SignedIn::Refused) => format!("{site} didn't accept this password."),
+            Ok(SignedIn::Unknown) => {
+                format!("{site} doesn't know {}.", if name.is_empty() { "this name" } else { name })
+            }
             Ok(SignedIn::Code) => format!("{site} asks for a code. Enter it to finish signing in."),
             // They know it, for they did it.
             Err(Stop::Closed) => return,
             // What Nova knows of it is written there, and the rest is theirs.
             Err(Stop::More) => return fills_in(nova, thing, name),
+            Err(Stop::Goes(to)) if !to.is_empty() => return asks_anyway(nova, thing, name, &to),
             Err(Stop::Locked(why)) => locks::far(nova).map_or(why, Into::into),
             Err(why) => why.to_string(),
         },
     );
 }
 
+/// What is sent there goes to somebody else, and only the person can know whether that is theirs.
+fn asks_anyway(nova: &mut Nova, thing: ThingId, name: &str, to: &str) {
+    let (name, at) = (name.to_owned(), door_of(nova, thing));
+    nova.yes_or_no(crate::float::Ask {
+        sign: Icon::Key,
+        title: format!("This form goes to {}.", said_site(to)),
+        line: "Fill in anyway? Nova doesn't send it.".into(),
+        yes: "Fill in",
+        does: Box::new(move |n, yes| {
+            if at == door_of(n, thing) {
+                fills_in(n, thing, &name);
+            }
+            yes.leaves(n);
+        }),
+        ..crate::float::Ask::default()
+    });
+}
+
 /// Only writes it there. What is sent, and when, is the person's.
 fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
-    #[cfg(test)]
-    web(nova).did(thing, format_args!("write {name}"));
-    let post = nova.post();
-    seen(nova).with(thing, |pages, id| {
-        pages.fill(id, name, move |done| {
-            if let Err(why) = done {
-                post.send(move |n: &mut Nova| n.tell(why));
-            }
+    let (name, at) = (name.to_owned(), door_of(nova, thing));
+    once_open(nova, move |nova| {
+        if at != door_of(nova, thing) {
+            return;
+        }
+        #[cfg(test)]
+        web(nova).did(thing, format_args!("write {name}"));
+        let post = nova.post();
+        seen(nova).with(thing, |pages, id| {
+            pages.fill(id, &name, move |done| {
+                if let Err(why) = done {
+                    post.send(move |n: &mut Nova| n.tell(why));
+                }
+            });
         });
     });
 }
@@ -1358,6 +1515,14 @@ pub(super) fn went(nova: &mut Nova, doors: Vec<String>) {
     reads_open(nova);
     changed(nova);
     locks::looks(nova);
+}
+
+/// At these nothing lies.
+pub(super) fn empty(nova: &mut Nova, doors: Vec<String>) {
+    let all = logins(nova);
+    if !doors.is_empty() && web(nova).signed.settles(&all, doors) {
+        changed(nova);
+    }
 }
 
 /// The list came in front.

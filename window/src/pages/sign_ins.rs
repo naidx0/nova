@@ -213,12 +213,15 @@ fn goes_in(nova: &mut Nova, from: &'static str, it: SignIns) {
 
 /// `left`: so many did not open.
 fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, left: usize) {
-    // A Mac has one file for all, so there none is left out.
-    let kept = if logins.is_empty() { Ok((vec![], 0)) } else { signed::logins(nova).keep_all(logins) };
-    let (new, lost) = kept.map_or_else(|why| (vec![], Some(why)), |(new, _)| (new, None));
-    if !new.is_empty() {
-        signed::doors(nova, &new);
+    if logins.is_empty() {
+        return all_came(nova, from, took, Ok(nova_pages::Took::default()), left);
     }
+    signed::takes_in(nova, logins, move |n, kept| all_came(n, from, took, kept, left));
+}
+
+fn all_came(nova: &mut Nova, from: &'static str, took: Took, kept: Result<nova_pages::Took, String>, left: usize) {
+    // A Mac has one file for all, so there none is left out.
+    let (new, lost) = kept.map_or_else(|why| (vec![], Some(why)), |it| (it.new, None));
     let passwords = new.len();
     // Of the others nothing says whether one is signed in there. They came all the same.
     let (signs, others): (Vec<_>, Vec<_>) = took.sites.into_iter().partition(|it| !it.marks.is_empty());

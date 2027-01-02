@@ -111,7 +111,8 @@ pub struct Lends {
     /// How each looked, and since when.
     seen: Vec<(NodeId, Looks, f64)>,
     pub out: HashMap<NodeId, Looks>,
-    /// Those that are ours again with this picture, and that it has elsewhere or nowhere in sight.
+    /// Those that are ours again with this picture, and that it has elsewhere or nowhere in sight, or that set off with it: the
+    /// one behind it has them elsewhere.
     pub moved: HashSet<NodeId>,
     /// Somebody would see it when this picture comes late.
     pub hand: bool,
@@ -134,8 +135,12 @@ impl Lends {
         self.hand = crate::pace::busy(doc);
         self.moved.clear();
         for (node, was) in was.iter().filter(|it| !self.out.contains_key(it.0)) {
-            let elsewhere = |it: &NativeLayer| it.rect.is_none_or(|it| in_dots(doc, it)[..2] != was.at[..2]);
-            if self.layers.iter().find(|it| it.node == *node).is_some_and(elsewhere) {
+            let moves = match self.layers.iter().find(|it| it.node == *node) {
+                Some(it) => it.moving || it.rect.is_none_or(|it| in_dots(doc, it)[..2] != was.at[..2]),
+                // It has no light any more, as one that asks something and goes to the top of the list with that.
+                None => crate::glide::under_way(doc),
+            };
+            if moves {
                 self.moved.insert(*node);
             }
             if doc.take_state::<Lent>(*node).is_some() {

@@ -34,6 +34,16 @@ pub const ALL: &[(&str, fn())] = &[
         one_press_fills_in_either_of_two_and_nothing_for_another_site,
     ),
     ("nova_signs_in_and_says_what_came_of_it", nova_signs_in_and_says_what_came_of_it),
+    ("only_a_no_of_the_site_takes_the_password_out_again", only_a_no_of_the_site_takes_the_password_out_again),
+    (
+        "nova_presses_only_what_signs_in_and_never_into_an_address",
+        nova_presses_only_what_signs_in_and_never_into_an_address,
+    ),
+    ("a_name_that_the_site_does_not_know_is_said", a_name_that_the_site_does_not_know_is_said),
+    (
+        "nothing_is_written_on_a_page_that_an_agent_took_meanwhile",
+        nothing_is_written_on_a_page_that_an_agent_took_meanwhile,
+    ),
     ("a_name_and_then_a_password_is_one_step", a_name_and_then_a_password_is_one_step),
     ("at_a_code_nova_stops", at_a_code_nova_stops),
     (
@@ -42,6 +52,10 @@ pub const ALL: &[(&str, fn())] = &[
     ),
     ("a_second_page_elsewhere_gets_no_password", a_second_page_elsewhere_gets_no_password),
     ("what_stops_a_sign_in_for_an_agent_is_the_persons", what_stops_a_sign_in_for_an_agent_is_the_persons),
+    (
+        "what_nova_cannot_tell_of_a_sign_in_for_an_agent_the_person_looks_at",
+        what_nova_cannot_tell_of_a_sign_in_for_an_agent_the_person_looks_at,
+    ),
     ("a_yes_to_a_sign_in_is_for_one_agent_at_one_address", a_yes_to_a_sign_in_is_for_one_agent_at_one_address),
     (
         "nova_writes_no_password_for_another_address_or_another_form",
@@ -410,15 +424,81 @@ fn nova_signs_in_and_says_what_came_of_it() {
     h.w.wait(Duration::from_secs(4));
     assert!(h.at(page, "/door?wrong"));
     assert_eq!(h.w.site.asked().iter().filter(|it| it.contains("an-old-one")).count(), 1, "it tries once");
-    // The form of this one stays whatever is sent, and then nothing stands in it.
-    let (page, came) = h.enters("/stays-told", "ada");
-    assert_eq!(came, Ok(SignedIn::Refused));
-    assert!(h.form(page).is_some());
-    let titles = |it: &str| h.w.heard(page, |n| matches!(n, News::Title(t) if t == it));
-    assert!(titles("letters 10"), "it stood there");
-    h.w.until("it to go", || {
-        h.last(page, |n| if let News::Title(t) = n { Some(t.clone()) } else { None }).as_deref() == Some("letters 0")
-    });
+}
+
+/// The form of these stays whatever is sent. Where the site says no nothing stands in it any more, and where it says nothing
+/// what was written stays, and the person can go on from there.
+#[cfg_attr(windows, test)]
+fn only_a_no_of_the_site_takes_the_password_out_again() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let letters = |page: PageId, many: usize| {
+        h.w.until("so many letters", || {
+            h.last(page, |n| if let News::Title(t) = n { Some(t.clone()) } else { None })
+                == Some(format!("letters {many}"))
+        });
+    };
+    for (path, came, many) in [
+        ("/forms?wrong", Ok(SignedIn::Refused), 0),
+        ("/forms?words", Ok(SignedIn::Refused), 0),
+        ("/forms?quiet", Err(Stop::Silent), PASS.len()),
+        ("/forms?robot", Err(Stop::Robot), PASS.len()),
+    ] {
+        let (page, said) = h.enters(path, "ada");
+        assert_eq!(said, came, "{path}");
+        letters(page, many);
+        assert!(h.form(page).is_some_and(|it| it.names == ["ada"]), "{path}: it can be tried again");
+    }
+}
+
+/// A form can have any button, and a site can forget to say how it is sent.
+#[cfg_attr(windows, test)]
+fn nova_presses_only_what_signs_in_and_never_into_an_address() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let sent = || h.w.site.asked().iter().filter(|it| it.contains(PASS)).count();
+    for path in ["/forms?get", "/forms?goes", "/forms?with", "/forms?off", "/forms?wants"] {
+        let (page, said) = h.enters(path, "ada");
+        assert_eq!(said, Err(Stop::Press), "{path}");
+        h.w.wait(Duration::from_millis(500));
+        assert_eq!(sent(), 0, "{path}");
+        assert!(h.at(page, path) && h.form(page).is_some(), "{path}: it is written there, and the rest is theirs");
+    }
+    for (n, path) in ["/forms?script", "/forms?post", "/forms?part"].into_iter().enumerate() {
+        // It went, and nothing says that they are signed in now.
+        assert_eq!(h.enters(path, "ada").1, Ok(SignedIn::Sent), "{path}");
+        assert_eq!(sent(), n + 1, "{path}");
+    }
+    // Who is signed in there is asked for the password for something else, too.
+    h.w.pages.sites(vec![(h.site(), true)]);
+    assert_eq!(h.enters("/forms?post", "ada").1, Err(Stop::Press));
+    assert_eq!(sent(), 3);
+}
+
+#[cfg_attr(windows, test)]
+fn a_name_that_the_site_does_not_know_is_said() {
+    let (_data, h) = here();
+    h.keeps("bob");
+    assert_eq!(h.enters("/names", "bob").1, Ok(SignedIn::Unknown));
+    h.keeps("ada");
+    assert_eq!(h.enters("/names", "ada").1, Ok(SignedIn::In));
+}
+
+/// An agent takes the page over after the name was sent.
+#[cfg_attr(windows, test)]
+fn nothing_is_written_on_a_page_that_an_agent_took_meanwhile() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let page = h.w.open_as(Profile::Mine, "/names");
+    h.w.looks(page);
+    h.w.until("the form", || h.form(page).is_some());
+    let said: Rc<RefCell<Option<Result<SignedIn, Stop>>>> = Rc::default();
+    let into = said.clone();
+    h.w.pages.sign_in(page, "ada", move |it| *into.borrow_mut() = Some(it));
+    let (_, read, _) = h.w.asks(page, r#"try { waitFor("what never comes", 5) } catch (e) {} return look()"#);
+    h.w.until("what came of it", || said.borrow().is_some());
+    assert_eq!(said.take(), Some(Err(Stop::Closed)));
+    assert!(!leaks(&read) && !h.w.site.asked().iter().any(|it| it.contains(PASS)), "{read}");
 }
 
 /// Without another page, as many a site has it.
@@ -427,7 +507,8 @@ fn a_name_and_then_a_password_is_one_step() {
     let (_data, h) = here();
     h.keeps("bob");
     for path in ["/steps", "/steps#away"] {
-        assert_eq!(h.enters(path, "bob").1, Ok(SignedIn::In), "{path}");
+        // It keeps nothing by which one could say that they are signed in.
+        assert_eq!(h.enters(path, "bob").1, Ok(SignedIn::Sent), "{path}");
     }
     h.logins.keep(&h.origin(), "bob", Secret::new("an-old-one".into())).expect("kept");
     for path in ["/steps", "/steps#away"] {
@@ -526,7 +607,7 @@ fn what_stops_a_sign_in_for_an_agent_is_the_persons() {
     assert_eq!(h.w.run(page, "return read()").end, End::Taken);
 
     h.logins.keep(&h.origin(), "ada", Secret::new("an-old-one".into())).expect("kept");
-    for path in ["/door", "/stays-told"] {
+    for path in ["/door", "/forms?wrong"] {
         let page = h.w.open_as(ACCOUNT, path);
         assert_eq!(h.w.run(page, "signIn()").end, End::SignIn);
         let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
@@ -537,6 +618,27 @@ fn what_stops_a_sign_in_for_an_agent_is_the_persons() {
         assert!(!all.contains("an-old-one") && !all.contains("(hidden)"), "{path}: {all}");
     }
     assert_eq!(h.w.site.asked().iter().filter(|it| it.contains("an-old-one")).count(), 1, "it tries once");
+}
+
+/// Where Nova does not know the button or cannot tell what came of it the person goes on, and nothing of it stands there when
+/// the agent has the page again.
+#[cfg_attr(windows, test)]
+fn what_nova_cannot_tell_of_a_sign_in_for_an_agent_the_person_looks_at() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    for (path, came) in [("/forms?get", Err(Stop::Press)), ("/forms?post", Ok(SignedIn::Sent))] {
+        let page = h.w.open_as(ACCOUNT, path);
+        assert_eq!(h.w.run(page, "signIn()").end, End::SignIn, "{path}");
+        let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
+        assert_eq!(h.came(&said), came, "{path}");
+        assert!(h.w.heard(page, |n| matches!(n, News::YourTurn { .. })), "{path}");
+        assert_eq!(h.w.run(page, "return read()").end, End::Taken, "{path}");
+        if came.is_err() {
+            let title = || h.last(page, |n| if let News::Title(t) = n { Some(t.clone()) } else { None });
+            h.w.until("nothing to be written there", || title().as_deref() == Some("letters 0"));
+        }
+    }
+    assert_eq!(h.w.site.asked().iter().filter(|it| it.contains(PASS)).count(), 1);
 }
 
 #[cfg_attr(windows, test)]
@@ -570,7 +672,9 @@ fn nova_writes_no_password_for_another_address_or_another_form() {
     let (_data, h) = here();
     h.keeps("ada");
     let other = format!("http://localhost:{}", h.w.site.port);
-    assert_eq!(h.enters("/tricks", "ada").1, Err(Stop::Elsewhere(other.clone())));
+    for path in ["/tricks", "/forms-elsewhere"] {
+        assert_eq!(h.enters(path, "ada").1, Err(Stop::Goes(other.clone())), "{path}");
+    }
     let (page, came) = h.enters("/door-of-two", "ada");
     assert_eq!(came, Err(Stop::Elsewhere(other)));
     h.w.until("the other address", || h.at(page, "localhost"));

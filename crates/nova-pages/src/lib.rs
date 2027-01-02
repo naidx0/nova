@@ -58,7 +58,8 @@ pub use nova_model::{Alone, Undone, origin_of, site_of};
 pub use rests::{Free, Memory, alone};
 pub use shut::{Shut, Small, Told, shut_in};
 pub use signs::{
-    Agents, Code, Counts, Form, HELLO, Hello, Logins, Offer, Opened, Secret, SignedIn, Stop, closes, closings,
+    Agents, Code, Counts, Form, HELLO, Hello, Logins, ONLY_LOCKED, Offer, Opened, Secret, SignedIn, Stop, Took, closes,
+    closings,
 };
 pub use starts::{Start, scheme};
 pub use times::{Load, Spent};

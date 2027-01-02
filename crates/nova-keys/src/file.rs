@@ -48,6 +48,27 @@ impl Drop for All {
     }
 }
 
+impl All {
+    /// What lay there before is wiped.
+    fn takes(&mut self, of: &str, it: Option<String>) -> bool {
+        let before = match it {
+            Some(it) => self.0.insert(of.into(), it),
+            None => self.0.remove(of),
+        };
+        before.map(|mut it| it.zeroize()).is_some()
+    }
+
+    /// Made long enough at once: what grows is copied, and nobody wipes the place where it lay before. Nothing in a secret has
+    /// to be written in another way here, for it is base64.
+    fn bytes(&self) -> Option<Zeroizing<Vec<u8>>> {
+        let most = self.0.iter().map(|(of, it)| of.len() * 6 + it.len() + 6).sum::<usize>() + 2;
+        let mut bytes = Zeroizing::new(Vec::with_capacity(most));
+        serde_json::to_writer(&mut *bytes, self).ok()?;
+        debug_assert!(bytes.len() <= most);
+        Some(bytes)
+    }
+}
+
 impl SystemKeys {
     /// `name`: of ours is what stands between its points, as in `nova.sites.v1`.
     pub fn new(name: &str, folder: &Path) -> Self {
@@ -118,10 +139,7 @@ impl SystemKeys {
         of: &str,
         it: Option<Zeroizing<Vec<u8>>>,
     ) -> Result<(), String> {
-        match &it {
-            Some(bytes) => all.0.insert(of.into(), BASE64.encode(bytes)),
-            None => all.0.remove(of),
-        };
+        all.takes(of, it.as_ref().map(|it| BASE64.encode(it)));
         self.put(since, all).ok_or(NO_ANSWER)?;
         if it.is_some() {
             older::forget(&self.name, of);
@@ -156,8 +174,7 @@ impl SystemKeys {
             since.key = Some((from, its));
         }
         let (from, its) = since.key.as_ref()?;
-        let words = Zeroizing::new(serde_json::to_vec(all).ok()?);
-        let sealed = its.lock().seal(&words, OF)?;
+        let sealed = its.lock().seal(&all.bytes()?, OF)?;
         let bytes = serde_json::to_vec(&(BASE64.encode(from), BASE64.encode(sealed))).ok()?;
         // Whole or not at all, whatever happens to Nova meanwhile.
         let new = self.file.with_extension("new");
@@ -186,14 +203,16 @@ impl Keys for SystemKeys {
     fn write_all(&self, new: &[(String, Zeroizing<Vec<u8>>)]) -> Result<Vec<usize>, String> {
         let mut since = self.since();
         let mut all = self.all(&mut since)?;
-        all.0.extend(new.iter().map(|(of, bytes)| (of.clone(), BASE64.encode(bytes))));
+        for (of, bytes) in new {
+            all.takes(of, Some(BASE64.encode(bytes)));
+        }
         self.put(&mut since, &all).map(|()| vec![]).ok_or_else(|| NO_ROOM.into())
     }
 
     fn remove(&self, of: &str) -> Result<(), String> {
         let mut since = self.since();
         let mut all = self.all(&mut since)?;
-        if all.0.remove(of).is_none() { Ok(()) } else { self.put(&mut since, &all).ok_or_else(|| NO_ANSWER.into()) }
+        if !all.takes(of, None) { Ok(()) } else { self.put(&mut since, &all).ok_or_else(|| NO_ANSWER.into()) }
     }
 }
 

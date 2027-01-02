@@ -130,7 +130,7 @@ mod tests {
 
     fn with_all() -> Logins {
         let all = Logins::new(Arc::new(Memory::default()));
-        all.keep_all(ALL.iter().map(|(origin, name, words)| one(origin, name, words)).collect()).unwrap();
+        all.keep_all(ALL.iter().map(|(origin, name, words)| one(origin, name, words)).collect(), false).unwrap();
         all
     }
 
@@ -216,7 +216,7 @@ mod tests {
         let keys = Arc::new(Memory::default());
         let shut = Logins::new(keys.clone());
         shut.opens(b"what Hello signed", &[]).unwrap();
-        shut.keep_all(vec![one("https://bread.example", "ada", "made-up-1")]).unwrap();
+        shut.keep_all(vec![one("https://bread.example", "ada", "made-up-1")], false).unwrap();
         assert!(Logins::new(keys).gives(Asking::new().unwrap().wish(), &picked(&[0])).is_err());
         assert!(shut.gives(Asking::new().unwrap().wish(), &picked(&[0])).is_ok());
     }
@@ -256,7 +256,7 @@ mod tests {
         here.keep("https://bread.example", "ada", Secret::new("my-own".into())).unwrap();
         let asks = Asking::new().unwrap();
         let (sealed, _) = with_all().gives(asks.wish(), &picked(&[0, 1, 2])).unwrap();
-        let (new, _) = here.keep_all(asks.opens(&sealed).unwrap()).unwrap();
+        let new = here.keep_all(asks.opens(&sealed).unwrap(), false).unwrap().new;
         assert_eq!(new.len(), 2);
         assert_eq!(here.secret("https://bread.example", "ada").unwrap().unwrap().words(), "my-own");
     }

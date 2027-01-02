@@ -726,6 +726,22 @@ impl Nova {
         }
     }
 
+    /// The same at once, and `then` hears whether the disk took it.
+    pub fn keep_now(&self, name: &str, bytes: Vec<u8>, then: impl FnOnce(&mut Self, bool) + Send + 'static) {
+        let (post, then) = (self.post(), std::sync::Mutex::new(Some(then)));
+        let told = move |done| {
+            // The disk goes on trying, and says so each time.
+            let then = then.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+            if let Some(then) = then {
+                post.send(move |n: &mut Self| then(n, done));
+            }
+        };
+        match &self.disk {
+            Some(disk) => disk.now(name.into(), Some(bytes), told),
+            None => told(false),
+        }
+    }
+
     /// To the shell of this one. When the engine has it already, that need not wait for the disk.
     pub fn tell_terminal(&mut self, thing: ThingId, up: TerminalUp, known: bool) {
         let Some(road) = self.road_for(thing).map(String::from) else { return };

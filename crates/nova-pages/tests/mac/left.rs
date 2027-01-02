@@ -28,7 +28,7 @@ fn closes(long: Duration, says: impl Fn()) -> bool {
 }
 
 fn what_was_opened_closes_when_the_mac_says_that_the_person_goes() {
-    hears_them_go();
+    assert!(hears_them_go());
     let (long, short) = (Duration::from_secs(20), Duration::from_secs(1));
     let tells = |name: &'static str| {
         move || {

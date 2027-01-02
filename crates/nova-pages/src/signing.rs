@@ -108,7 +108,7 @@ impl Pages {
         };
         // What an agent reads later is without it, whatever the site does with it.
         page.hides(&secret);
-        let ask = format!("nova.fill({}, {}, {})", json!(origin), json!(name), json!(secret.words()));
+        let ask = secret.goes_into(&format!("nova.fill({}, {}, ", json!(origin), json!(name)));
         page.corner(&ask, move |said| {
             done(match said.as_str() {
                 Some("done") => Ok(()),
@@ -325,6 +325,7 @@ impl Page {
     /// A new document: nobody knows yet whether a form stands in it.
     pub fn no_form(&self) {
         let had = self.signing.borrow_mut().form.take();
+        self.signing.borrow_mut().trying.iter_mut().for_each(|it| it.changed = true);
         if had.is_some_and(|form| form > 0) {
             self.tell(News::SignIn(None));
         }
@@ -458,6 +459,9 @@ impl Page {
             }
             return;
         }
+        if let (Some(enters), Some(turn)) = (what["enters"].as_str(), what["turn"].as_u64()) {
+            return self.enters_says(enters, turn);
+        }
         if what["fetched"] == true {
             if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {
                 self.fetched();
@@ -531,14 +535,18 @@ impl Page {
                 }
             });
         }
-        let names = |origin: &str| self.up.upgrade()?.logins.borrow().as_ref()?.offered(origin).ok();
-        self.tell(News::SignIn(
-            origin
-                .filter(|_| matches!(form, 1 | 2))
-                .map(|origin| Form { names: names(&origin).unwrap_or_default(), origin }),
-        ));
+        self.says_form();
         self.waits_for_site();
         self.enters_on(raw, new);
+    }
+
+    /// The form that stands there, and who can be filled in, or that none does.
+    pub fn says_form(&self) {
+        let form = self.signing.borrow().form;
+        let origin = origin_of(&self.shared.board().address).filter(|_| matches!(form, Some(1 | 2)));
+        let names = |origin: &str| self.up.upgrade()?.logins.borrow().as_ref()?.offered(origin).ok();
+        let form = origin.map(|origin| Form { names: names(&origin).unwrap_or_default(), origin });
+        self.tell(News::SignIn(form));
     }
 
     /// After something was sent: when the form stays away the site took it.
@@ -567,9 +575,10 @@ impl Page {
         self.cookies(&address, move |all| {
             if let Some(page) = page.upgrade() {
                 let marks = page.signing.borrow().marks(&all, now());
+                let any = !marks.is_empty();
                 page.tell(News::Signed { address: at, door: Some(sent.origin.clone()), marks });
                 page.offers(sent);
-                page.enters_done();
+                page.enters_done(any);
             }
         });
     }

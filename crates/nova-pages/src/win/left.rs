@@ -1,12 +1,15 @@
 //! Windows says when the person goes: to windows only, so this is one that nobody sees, on a thread of its own. It hears also
 //! while the window of Nova has something else to do.
 
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PBT_APMSUSPEND, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG, PBT_APMSUSPEND, RegisterClassW,
     WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT,
     WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
 };
@@ -14,20 +17,49 @@ use windows::core::{PCWSTR, w};
 
 const NAME: PCWSTR = w!("nova-left");
 
-/// From now on what was opened closes when the person goes.
-pub fn hears() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| _ = std::thread::Builder::new().name("left".into()).spawn(listens));
+/// So long it takes at most to begin with that.
+const BEGINS: Duration = Duration::from_secs(5);
+
+/// From now on what was opened closes when the person goes. `false`: nobody would say it, and the next one tries again.
+pub fn hears() -> bool {
+    static LISTENS: AtomicBool = AtomicBool::new(false);
+    begins(&LISTENS, listens)
 }
 
-fn listens() {
+/// `listens` says that it does, and goes on with it for as long as the program runs.
+fn begins(on: &'static AtomicBool, listens: fn(&dyn Fn())) -> bool {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    if on.load(Ordering::SeqCst) {
+        return true;
+    }
+    let (says, hears) = channel();
+    let thread = std::thread::Builder::new().name("left".into()).spawn(move || {
+        listens(&|| {
+            on.store(true, Ordering::SeqCst);
+            _ = says.send(());
+        });
+        // Nobody says it any more. What is open would stay so.
+        if on.swap(false, Ordering::SeqCst) {
+            crate::closes();
+        }
+    });
+    // Where it does not begin it also lets go of `says`, and nobody waits.
+    thread.is_ok() && hears.recv_timeout(BEGINS).is_ok()
+}
+
+fn listens(says: &dyn Fn()) {
     // SAFETY: a class and a window of this thread, and the name lives as long as the program.
     unsafe {
         let class = WNDCLASSW { lpfnWndProc: Some(heard), lpszClassName: NAME, ..Default::default() };
         RegisterClassW(&class);
         let made = CreateWindowExW(Default::default(), NAME, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None);
         let Ok(window) = made else { return };
-        _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+        if WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION).is_err() {
+            _ = DestroyWindow(window);
+            return;
+        }
+        says();
         let mut said = MSG::default();
         while GetMessageW(&mut said, None, 0, 0).0 > 0 {
             DispatchMessageW(&said);
@@ -67,8 +99,27 @@ mod tests {
     use super::*;
     use crate::closings;
 
+    #[test]
+    fn who_could_not_listen_tries_again_and_says_so() {
+        static LISTENS: AtomicBool = AtomicBool::new(false);
+        static TRIES: AtomicBool = AtomicBool::new(false);
+        let second = |says: &dyn Fn()| {
+            if TRIES.swap(true, Ordering::SeqCst) {
+                says();
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        };
+        assert!(!begins(&LISTENS, second), "nobody would say it");
+        assert!(begins(&LISTENS, second) && begins(&LISTENS, |_| panic!("it does already")));
+        let (before, ends) = (closings(), Instant::now() + Duration::from_secs(20));
+        while closings() == before {
+            assert!(Instant::now() < ends, "it ended, and what was open stays so");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn window() -> HWND {
-        hears();
+        assert!(hears());
         let ends = Instant::now() + Duration::from_secs(20);
         loop {
             // SAFETY: the name ends with a zero.

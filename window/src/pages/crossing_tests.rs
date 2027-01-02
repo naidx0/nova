@@ -40,7 +40,7 @@ fn saves(s: &mut Screen, all: &[(&str, &str, &str)]) {
         secret: Secret::new((*words).into()),
     };
     let n = &mut s.window.nova;
-    let (new, _) = signed::logins(n).keep_all(all.iter().map(new).collect()).unwrap();
+    let new = signed::logins(n).keep_all(all.iter().map(new).collect(), false).unwrap().new;
     signed::doors(n, &new);
 }
 
@@ -90,9 +90,17 @@ fn two_of(has: impl FnOnce(&mut Screen)) -> (Screen, Screen) {
 
 /// The press at the Laptop, and the question at the Desk.
 fn asks(a: &mut Screen, b: &mut Screen) {
+    can_lock(b);
     b.press(LINE);
     both(a, b, "the question", |a, _| !a.all("#yes-picks").is_empty());
     a.run(400.0);
+}
+
+/// Nothing comes to a computer that cannot lock it, so the Laptop has a Hello, where a test says nothing else of it.
+fn can_lock(s: &mut Screen) {
+    if !signed::logins(&mut s.window.nova).can_seal() && web(&mut s.window.nova).signed.hello.0.is_empty() {
+        hello(s, [opens()]);
+    }
 }
 
 fn hello(s: &mut Screen, says: impl IntoIterator<Item = Hello>) {
@@ -713,6 +721,7 @@ fn what_the_other_window_brought_meanwhile_is_not_asked_for_again() {
     b.press(LINE);
     b.run(64.0);
     visits(&mut a, &mut other);
+    can_lock(&mut other);
     other.press("#over-0");
     both(&mut a, &mut other, "the question", |a, _| !a.all("#yes-picks").is_empty());
     a.run(400.0);
@@ -780,6 +789,7 @@ fn of_an_older_nova_one_hears_how_many_it_has() {
     b.window.nova.hear(HERE, vec![Down::Got { id, got: Ok(Got::Passwords(GotPasswords::Count(7))) }]);
     b.run(300.0);
     assert!(b.says(".shop-over").contains("From Desk: 7 passwords"), "{}", b.says(".shop"));
+    can_lock(&mut b);
     b.press("#over-0");
     b.run(300.0);
     let Some((_, AskPasswords::Bring { wish, .. })) = said(&b).pop() else { panic!("{:?}", said(&b)) };
@@ -1012,6 +1022,7 @@ fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
     // It was well when they were counted, and is not when they are to go.
     *keys.1.lock().unwrap() = opens;
+    can_lock(&mut b);
     b.press(LINE);
     both(&mut a, &mut b, "how it ended", |_, b| b.says(LINE).contains("Try again"));
     wrong(&b);
@@ -1055,7 +1066,7 @@ fn every_window_asks_for_all_that_any_window_kept() {
     web(&mut other.window.nova).signed.logins = Some(keys.clone());
     let new =
         |it: &(&str, &str, &str)| Login { origin: it.0.into(), name: it.1.into(), secret: Secret::new(it.2.into()) };
-    keys.keep_all(ALL[3..].iter().map(new).collect()).unwrap();
+    keys.keep_all(ALL[3..].iter().map(new).collect(), false).unwrap();
     saves(&mut one, &ALL[..2]);
     saves(&mut other, &ALL[2..3]);
     hear_each_other(&mut one, &mut other);
@@ -1174,6 +1185,18 @@ fn nothing_is_kept_while_the_system_does_not_say_whether_it_can_seal() {
     }
 }
 
+/// What comes from another computer never lies open here, and that is said before anybody there is asked.
+#[test]
+fn nothing_comes_to_a_computer_that_cannot_lock_it() {
+    let (_a, mut b) = two();
+    hello(&mut b, [Hello::NotThere]);
+    b.press(LINE);
+    b.run(300.0);
+    assert!(b.says(LINE).contains("can't lock it"), "{}", b.says(LINE));
+    assert_eq!(brings(&b), 0);
+    assert!(nothing(&mut b));
+}
+
 /// Another window may know of some, and that is where the person may sit. So it is no no, and nobody sees a question here.
 #[test]
 fn a_window_that_knows_of_no_password_answers_for_nobody() {
@@ -1281,6 +1304,7 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     });
     both(&mut a, &mut b, "all of it", |_, b| b.says(OFFERS).contains("stock and 4 passwords"));
     assert_eq!(b.all("[id^=set-over-]").len(), 1);
+    can_lock(&mut b);
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
     both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
@@ -1323,6 +1347,7 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
         cookbook::put(&a.window.nova.data, "stock", "Count what is left.");
     });
     both(&mut a, &mut b, "all of it", |_, b| b.says(OFFERS).contains("stock and 4 passwords"));
+    can_lock(&mut b);
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
     both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
@@ -1360,6 +1385,7 @@ fn a_computer_that_has_not_said_how_many_it_has_stands_there_once() {
 fn three_presses_bring_the_passwords_and_sign_in_to_all() {
     let (mut a, mut b, makers) = new_computer();
     assert_eq!(b.says("#over-0"), "Bring over");
+    can_lock(&mut b);
     b.press("#over-0");
     both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
     a.run(400.0);
@@ -1414,6 +1440,7 @@ fn pictures_of_passwords_from_another_computer() {
     b.adds("#setup-here");
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("184 passwords"));
     b.shots("bring-2-sheet", &SIZES, 400.0);
+    can_lock(&mut b);
     b.press(LINE);
     both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
     b.shots("bring-3-waits", &SIZES, 400.0);
@@ -1453,7 +1480,8 @@ fn pictures_of_passwords_that_could_not_be_read() {
 #[test]
 #[ignore = "a film"]
 fn film_of_the_three_presses() {
-    let (a, b, makers) = new_computer();
+    let (a, mut b, makers) = new_computer();
+    can_lock(&mut b);
     let mut a = Film::of("three-presses-there", a, "night", (720, 800), 2);
     let mut b = Film::of("three-presses-here", b, "night", (720, 800), 2);
     fn rolls(a: &mut Film, b: &mut Film, ms: f64) {
