@@ -1739,6 +1739,7 @@ pub fn chance(c: &mut Engine, rng: &mut Rng) {
                 Body::Did(_)
                 | Body::Ended(_)
                 | Body::Note(_)
+                | Body::Compacted(_)
                 | Body::Shared(_)
                 | Body::Speaks(_)
                 | Body::Showed(_)

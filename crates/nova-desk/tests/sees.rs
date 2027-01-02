@@ -496,7 +496,7 @@ fn it_waits_for_the_model_only_until_something_came_back() {
         }
         w.rest();
         let says = w.app.desk.at_work(t).map(|it| it.1).unwrap_or_default();
-        if says != "Shortening its memory" {
+        if says != "Compacting memory" {
             wrong.push(format!("it shortens, turn over {ended}: {says:?}"));
         }
     }
@@ -1768,6 +1768,41 @@ fn an_answer_ends_its_question_and_stands_whole_and_what_waits_can_be_cancelled_
     assert_eq!(row(&w, d), None);
 }
 
+/// What happened to its memory while it rested is no work of the turn that comes, however often that was.
+#[test]
+fn a_memory_compacted_more_than_once_between_two_turns_is_no_work_of_the_next() {
+    let compacted = || Body::Compacted(Default::default());
+    let failed = Body::Note("Couldn't compact memory: There is too little in it.".into());
+    for between in [vec![compacted(), compacted()], vec![failed, compacted()]] {
+        let mut w = World::new(1);
+        let t = w.thread(0, "Orders");
+        let turn = |text: &str| {
+            let (by, text, sent) = (Who::Me, text.into(), Sent::Taken);
+            let (files, answers, chosen) = (vec![], vec![], vec![]);
+            [
+                Body::Said(Said { by, text, files, pick: None, sent, answers, left_out: false, chosen }),
+                call(Tool::Read, "a.ts", None),
+                Body::Words { text: "Good.".into(), done: true },
+                Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }),
+            ]
+        };
+        for body in turn("Look at it.").into_iter().chain(between).chain(turn("And the export.")) {
+            w.all[0].add(t, body);
+        }
+        w.rest();
+        w.app.desk.stand(t, u64::MAX);
+        w.act();
+        let rows = w.rows(t);
+        let said = rows.iter().rposition(|it| matches!(it, Is::Said(_))).unwrap();
+        let (before, after) = rows.split_at(said);
+        let folds = |rows: &[Is]| rows.iter().filter(|it| matches!(it, Is::Fold { .. })).count();
+        assert_eq!((folds(before), folds(after)), (1, 1), "{rows:?}");
+        let compacted = before.iter().filter(|it| matches!(it, Is::Work(it) if it.is_compacted())).count();
+        let notes = before.iter().filter(|it| matches!(it, Is::End(it) if it.contains("Couldn't compact"))).count();
+        assert_eq!(compacted + notes, 2, "{rows:?}");
+    }
+}
+
 /// Two hundred messages in an hour, while it works: they are one row, no piece of work begins with one, and each is found.
 #[test]
 fn whatever_another_session_writes_the_work_goes_on_as_one() {
@@ -1796,7 +1831,7 @@ fn whatever_another_session_writes_the_work_goes_on_as_one() {
             let id = w.all[0].add(a, said(by, n));
             w.all[0].add(a, step(20 + n));
             if n % 60 == 7 {
-                w.all[0].add(a, Body::Note(SHORTENED.into()));
+                w.all[0].add(a, Body::Compacted(Default::default()));
             }
             w.rest();
             (by, id)

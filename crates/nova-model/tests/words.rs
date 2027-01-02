@@ -232,6 +232,23 @@ fn what_a_later_version_adds_keeps_its_place_and_is_not_lost() {
     }
 }
 
+/// An older one reads the sentence and passes over what stands beside it. What it wrote itself reads as the same thing.
+#[test]
+fn a_memory_that_was_compacted_is_written_so_that_an_older_one_reads_it() {
+    let note = format!(r#"{{"note":"{}"}}"#, nova_model::SHORTENED);
+    let plain = item(&note);
+    let more = plain.replace(&note, &format!(r#"{note},"compacted":{{"was":182000,"now":24000,"says":"One"}}"#));
+    let of_grok =
+        item(r#"{"note":"Earlier messages are summed up now. Grok Build gives the new size with its next answer."}"#);
+    let read = |it: &str| serde_json::from_str::<Item>(it).unwrap();
+    for it in [&plain, &more] {
+        let value: serde_json::Value = serde_json::from_str(it).unwrap();
+        assert_eq!(serde_json::to_value(read(it)).unwrap(), value);
+    }
+    assert_eq!(read(&of_grok), read(&plain), "one thing, whichever program it was");
+    assert!(!matches!(read(&plain).body, Body::Note(_)), "nobody compares sentences to know it");
+}
+
 #[test]
 fn only_a_real_answer_fits_a_question() {
     let choice = |many, free| {

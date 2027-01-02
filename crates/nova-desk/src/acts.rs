@@ -1355,7 +1355,7 @@ impl Desk {
         self.agents(thing).is_some_and(can)
     }
 
-    /// Whether a press on "Shorten now" would do something: its agent can, it rests, and something is in its memory.
+    /// Whether a press on "Compact memory" would do something: its agent can, it rests, and something is in its memory.
     pub fn can_shorten(&self, thing: ThingId) -> bool {
         self.shortens(thing) && self.thing(thing).is_some_and(|it| !it.busy())
     }

@@ -2030,6 +2030,7 @@ fn picture(nova: &Nova, it: &Line) -> Option<Icon> {
             nova_model::used::used(name).service.map_or(Icon::Plug, crate::control::connect::mark_of)
         }
         None if it.thought => return None,
+        None if it.is_compacted() => Icon::Smaller,
         None if matches!(it.to, Some(View::Plan(_))) => Icon::Plan,
         None if it.sorted.is_some() => Icon::Inbox,
         None if let Some(lead) = it.leads.and_then(Lead::read) => match lead.place() {
@@ -2119,6 +2120,8 @@ fn work(
     let file = matches!(it.tool, Some(Tool::Read | Tool::Write)).then_some(it.whole);
     let wrote = file.filter(|_| it.tool == Some(&Tool::Write)).map(str::to_owned);
     let bare = it.is_bare();
+    // Words of the agent, and nothing that a tool gave.
+    let reads = it.thought || it.is_compacted();
     let leads = there::of(nova, thing, it);
     let is_shot = matches!(leads, Some(Leads::Shot(_)));
     let led = leads.is_some();
@@ -2136,7 +2139,7 @@ fn work(
     let cleared = brings(nova, it);
     let more: Vec<_> = page.or(place).into_iter().chain(it.took.as_deref()).collect();
     let at = ui!(retain doc, node =>
-        <div class="work">
+        <div class="work" class:compacted={it.is_compacted()}>
             <div class="work-head">
                 <button class="work-line" disabled={bare && !led} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
                     on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
@@ -2168,7 +2171,7 @@ fn work(
                 <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{line}</pre> }</div>
             }
             if !bare && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
-                <div class="gave" class:thought={it.thought} class:to-agent={told}>
+                <div class="gave" class:thought={reads} class:to-agent={told}>
                     if let Some(path) = wrote.clone() { {|doc: &mut Document, at| there::file(doc, at, thing, path)} }
                     else if let Some(about) = about { <pre class="gave-of">{about}</pre> }
                     if let Some(lacks) = lacks(nova, thing, id).filter(|_| it.open) { <p class="gave-none">{lacks}</p> }
@@ -2176,12 +2179,12 @@ fn work(
                         <div class="gave-out scrolls">
                             for (i, line) in came.lines().enumerate(), key = i { <pre class={part(line)}>{line}</pre> }
                         </div>
-                    } else if it.thought {
+                    } else if reads {
                         {|doc: &mut Document, at| thinks::says(doc, at, nova, thing, came, None)}
                     } else {
                         if !came.trim().is_empty() { <pre class="gave-out scrolls">{came}</pre> }
                     }
-                    if came.trim().is_empty() && !it.thought && !it.live && it.wrong.is_none() { <p class="gave-none">"No output"</p> }
+                    if came.trim().is_empty() && !reads && !it.live && it.wrong.is_none() { <p class="gave-none">"No output"</p> }
                 </div>
             ))} }
         </div>

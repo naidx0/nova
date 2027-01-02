@@ -1680,9 +1680,9 @@ fn what_fills_the_context_opens_over_its_number() {
         s.key(stencil_ui::Key::Escape, Default::default());
         s.run(300.0);
     }
-    // Its talk no longer says that the agent made its memory shorter, so it stands here.
+    // It stands here as well as in its talk.
     let run = Some(nova_model::RunId::new());
-    let body = nova_model::Body::Note(nova_model::SHORTENED.into());
+    let body = nova_model::Body::Compacted(Default::default());
     let at = crate::nova::now() - 5 * 60_000;
     let note = nova_model::Item { id: nova_model::ItemId::new(), thing, n: 1, rev: 90, at, run, stands: None, body };
     let down = nova_model::Down::Items { thing, rev: 90, items: vec![note], older: Some(false), anew: true };
