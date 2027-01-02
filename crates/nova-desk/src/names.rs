@@ -525,11 +525,15 @@ impl Desk {
         (h, project)
     }
 
-    /// Begin where `place_to_give` said before the new tab was there, making a project on that computer if needed.
+    /// Begin where `place_to_give` said before the new tab was there. A first project waits for the first message.
     pub fn begins_at(&mut self, new: ThingId, (h, project): (usize, Option<WorkspaceId>)) {
         match project {
             Some(project) => self.choose_project(new, project),
-            None => self.choose_computer(new, h),
+            None => {
+                self.slip(new).h = h;
+                self.soon(new);
+                self.show(crate::Show::Box(new));
+            }
         }
     }
 

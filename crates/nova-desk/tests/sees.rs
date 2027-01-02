@@ -20159,7 +20159,7 @@ fn where_one_sits_switching_new_page_and_new_agent_keeps_the_chosen_project() {
         d.choose_project(new, project);
         for strip in [if first == Strip::Agent { Strip::Browser } else { Strip::Agent }, first] {
             let old = d.tab().unwrap().id;
-            new = d.new_tab(strip);
+            new = d.new_draft(new, strip);
             d.close_tab(old);
             assert_eq!(d.project_of(new), Some(project));
             assert_eq!(d.host_for(new), 1);

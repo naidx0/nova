@@ -2968,12 +2968,7 @@ impl Desk {
         self.stale = true;
         let thing = ThingId(self.luck.id(self.now));
         let here = |it: &WorkspaceId| self.host_of(it.0) == Some(self.home());
-        // Page and Agent replace a blank draft. Its chosen project belongs to that draft, also on another computer.
-        let chosen = self
-            .tab()
-            .filter(|tab| tab.strip != strip && self.is_blank(tab))
-            .and_then(|tab| if let View::New(it) = tab.front() { self.project_chosen(it) } else { None });
-        let project = chosen.or_else(|| self.front().thing().and_then(|t| self.project_of(t)).filter(here));
+        let project = self.front().thing().and_then(|t| self.project_of(t)).filter(here);
         let group = self.group_here();
         // An empty one goes when it is left, so a second press moves nothing in the row.
         if self.places.here().is_some_and(|it| it.strip == strip && it.group == group && self.is_blank(it)) {
@@ -2982,10 +2977,19 @@ impl Desk {
             self.places.open(View::New(thing), strip, project, false);
             self.places.stood_in(group);
         }
-        if let Some(project) = chosen {
-            self.choose_project(thing, project);
-        }
         thing
+    }
+
+    /// Replace a draft with one of another kind, keeping the project or computer chosen for that draft.
+    pub fn new_draft(&mut self, from: ThingId, strip: Strip) -> ThingId {
+        let (project, h) = (self.project_chosen(from), self.host_of(from.0));
+        let new = self.new_tab(strip);
+        if let Some(project) = project {
+            self.choose_project(new, project);
+        } else if let Some(h) = h {
+            self.begins_at(new, (h, None));
+        }
+        new
     }
 
     /// The project a thread is in or, on an empty page, would be made in: what was chosen there, that of the first
