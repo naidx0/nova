@@ -71,6 +71,8 @@ struct Sheet {
     new: Place,
     /// Where one writes.
     at: Option<u32>,
+    /// That step stood with what is done when one began.
+    past: bool,
 }
 
 #[derive(Default)]
@@ -252,19 +254,27 @@ fn unfold(nova: &mut Nova, step: StepId) {
     }
 }
 
-/// It stands with what is done, in one line that one can open. Not where there is still something to decide, nor the one that
-/// somebody writes in or has in the hand.
+/// It stands with what is done, in one line that one can open. Not where there is still something to decide. The one that
+/// somebody writes in or has in the hand stays where it was: its row would take the keyboard along.
 fn is_past(nova: &Nova, it: &Plan, step: &Step) -> bool {
     let plans = nova.see::<Plans>();
-    let held = || {
-        plans.held.is_some_and(|held| held.step == step.id)
-            || matches!(plans.at(it.thing), Some(Field::Step(at) | Field::Done(at)) if at == step.id)
-    };
+    if let Some(held) = plans.held.filter(|held| held.step == step.id) {
+        return held.past;
+    }
+    if matches!(plans.at(it.thing), Some(Field::Step(at) | Field::Done(at)) if at == step.id) {
+        return plans.pages.get(&it.thing).is_some_and(|page| page.past);
+    }
     step.state == State::Done
         && step.wishes.is_empty()
         && step.old.is_none()
         // With the last step those that one sees there stay where they are.
-        && (plans.done.contains(&it.thing) || !it.over() && !held())
+        && (plans.done.contains(&it.thing) || !it.over())
+}
+
+/// One sees it there, because what is done is open.
+fn stands_past(nova: &Nova, thing: ThingId, step: StepId) -> bool {
+    nova.see::<Plans>().done.contains(&thing)
+        && nova.desk.plan(thing).is_some_and(|it| it.step(step).is_some_and(|step| is_past(nova, it, step)))
 }
 
 /// Every place of the page from the top to the end, as it is read: what is done comes first, when one opened that.
@@ -453,14 +463,16 @@ fn focus_is(nova: &mut Nova, thing: ThingId, key: Option<u32>) {
     let Some(page) = nova.see::<Plans>().pages.get(&thing) else { return };
     let was = page.at.filter(|was| Some(*was) != key);
     if page.at != key {
+        let to = key.and_then(|key| nova.see::<Plans>().field(thing, key));
+        let past = matches!(to, Some(Field::Step(step) | Field::Done(step)) if stands_past(nova, thing, step));
         if let Some(page) = nova.my::<Plans>().pages.get_mut(&thing) {
-            page.at = key;
+            (page.at, page.past) = (key, past);
         }
         if key.is_some() {
             nova.my::<Plans>().back = None;
         }
         // It stays open when one leaves it: what one presses next must not move away under the pointer.
-        if let Some(Field::Step(step) | Field::Done(step)) = key.and_then(|key| nova.see::<Plans>().field(thing, key)) {
+        if let Some(Field::Step(step) | Field::Done(step)) = to {
             nova.my::<Plans>().open.insert(step);
         }
     }
