@@ -176,6 +176,20 @@ pub struct Signed {
     /// The sites at which the browser signed one out.
     #[cfg(test)]
     pub left: Vec<String>,
+    /// What becomes of that in a test.
+    #[cfg(test)]
+    pub browser: Browser,
+}
+
+/// A browser in a test that is told to sign one out.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Browser {
+    #[default]
+    Does,
+    Fails,
+    /// It has no page yet, or is not done.
+    Silent,
 }
 
 /// Whether this computer has Windows Hello.
@@ -1231,7 +1245,9 @@ fn sign_out(nova: &mut Nova, sites: &[String]) {
         all.push(it.address.clone());
     }
     #[cfg(test)]
-    signed.left.extend_from_slice(sites);
+    if signed.browser == Browser::Does {
+        signed.left.extend_from_slice(sites);
+    }
     changed(nova);
     // Nobody may have opened a page since Nova started.
     super::start(nova);
