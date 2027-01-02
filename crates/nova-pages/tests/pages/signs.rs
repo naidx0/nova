@@ -555,6 +555,7 @@ fn an_agent_signs_in_and_gets_no_password_whatever_it_tries() {
             "return log(\"all\")",
             "try { waitFor(\"tiger\", 0.3); return \"found it\" } catch (e) { return String(e) }",
             "try { hover(\"css=[title^=tig]\"); return \"found it\" } catch (e) { return String(e) }",
+            "return readAll(\"[href*=tig]\").length ? \"found it\" : \"none\"",
         ] {
             let (_, said, pictures) = h.w.asks(page, program);
             assert_eq!(pictures, 0);

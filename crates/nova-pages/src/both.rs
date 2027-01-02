@@ -837,7 +837,8 @@ impl Inner {
         if page.busy() {
             return done(refuse(End::Failed, "A program is still running on this page."));
         }
-        if page.signing.borrow().trying.is_some() {
+        // Where the person signs in themselves and an agent comes, that ends with it.
+        if page.signing.borrow().trying.as_ref().is_some_and(|it| it.by.is_some()) {
             return done(refuse(End::Failed, "Nova signs in on this page now. Wait until you hear what came of it."));
         }
         page.by.set(Some(ask.by));

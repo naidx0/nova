@@ -873,9 +873,10 @@ impl Hand {
     fn by_css(&self, path: &str) -> Step<Held> {
         let frames = frames(&self.line)?;
         let mut found = Vec::new();
+        let secrets = json!(self.line.shared.board().secrets);
         for (at, frame) in frames.iter().enumerate() {
             let params = json!({
-                "expression": format!("nova.css({})", json!(path)), "contextId": frame.context, "objectGroup": "nova",
+                "expression": format!("nova.css({}, {secrets})", json!(path)), "contextId": frame.context, "objectGroup": "nova",
             });
             let list = self.line.call(&frame.session, "Runtime.evaluate", params)?;
             if !list["exceptionDetails"].is_null() {
@@ -1531,7 +1532,8 @@ impl Hand {
         let frames = frames(&self.line)?;
         let (mut all, seen) = (Vec::new(), self.shown());
         for frame in &frames {
-            let things = format!("nova.css({}).slice(0, 5000)", json!(path));
+            let secrets = json!(self.line.shared.board().secrets);
+            let things = format!("nova.css({}, {secrets}).slice(0, 5000)", json!(path));
             let ask = format!("nova.follows({things}, {seen}).map((el) => nova.value(el).trim())");
             let list = evaluate(&self.line, &frame.session, frame.context, &ask)
                 .map_err(|no| if no == No::Over { no } else { No::Why(format!("\"{path}\" is not a CSS path.")) })?;

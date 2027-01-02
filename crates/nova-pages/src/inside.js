@@ -1063,13 +1063,16 @@
         ["aria-label", "title", "alt", "value", "placeholder"].some((name) => it.hasAttribute(name) && plain(it.getAttribute(name)) === want);
       return !everywhere("*").some((it) => !el?.contains(it) && !SILENT.test(it.localName) && says(it));
     },
-    // A path can ask how the value of a field begins, so the secret ones have none meanwhile.
-    css(path) {
-      secrets();
+    // A path can ask how the value of a field begins, so the secret ones have none meanwhile. Where a site wrote one into any
+    // other attribute a path that asks for an attribute finds nothing: else it could be found letter by letter.
+    css(path, more) {
+      secrets(more);
       const held = [...secret.keys()].filter((el) => el.hasAttribute("value")).map((el) => [el, el.getAttribute("value")]);
       for (const [el] of held) el.removeAttribute("value");
       try {
-        return [...document.querySelectorAll(path)];
+        const found = [...document.querySelectorAll(path)], all = path.includes("[") ? known().filter((s) => s.length >= 4) : [];
+        const tells = (el) => [...el.attributes].some((it) => all.some((s) => it.value.includes(s)));
+        return all.length && [...document.querySelectorAll("*")].some(tells) ? [] : found;
       } finally {
         for (const [el, value] of held) el.setAttribute("value", value);
       }
