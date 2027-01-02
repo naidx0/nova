@@ -1473,14 +1473,18 @@ pub(super) mod tests {
             if says.trim().is_empty() || w < 4.0 || h < 4.0 || !inside || hidden {
                 continue;
             }
-            let mut all = HashMap::<[u8; 3], usize>::new();
+            let mut all = HashMap::<[u8; 3], (u32, [u32; 3])>::new();
             for (x, y) in (y as u32..(y + h) as u32)
                 .step_by(2)
                 .flat_map(|y| (x as u32..(x + w) as u32).step_by(2).map(move |x| (x, y)))
             {
-                *all.entry(on_screen(image, x, y, page).map(|it| it / 4 * 4)).or_default() += 1;
+                let dot = on_screen(image, x, y, page);
+                let (many, sum) = all.entry(dot.map(|it| it / 4)).or_default();
+                *many += 1;
+                sum.iter_mut().zip(dot).for_each(|(sum, it)| *sum += u32::from(it));
             }
-            let ground = all.into_iter().max_by_key(|it| it.1).unwrap().0;
+            let (many, sum) = all.into_values().max_by_key(|it| it.0).unwrap();
+            let ground = sum.map(|it| (it / many) as u8);
             let [r, g, b, there] = doc.node(node).style().computed.color(Property::Color).to_rgba8().0;
             let ink = std::array::from_fn(|n| {
                 let (ink, there) = (u32::from([r, g, b][n]), u32::from(there));
