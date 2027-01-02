@@ -84,7 +84,9 @@ impl SelectionSerializer for Copies {
         MarkdownCopy.before_is_marker(doc, before)
     }
     fn one_line(&self, doc: &Document, node: NodeId) -> bool {
-        doc.node(node).tag() == Some(Tag::Tr) && doc.node(node).style().computed.is(Property::Display, Keyword::Grid)
+        doc.node(node).tag() == Some(Tag::Tr)
+            && (doc.node(node).style().computed.is(Property::Display, Keyword::Grid)
+                || doc.node(node).style().computed.is(Property::Display, Keyword::Flex))
             || MarkdownCopy.one_line(doc, node)
     }
 }
