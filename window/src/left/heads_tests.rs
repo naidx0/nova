@@ -790,7 +790,7 @@ fn a_session_that_is_gone_begins_no_group() {
             s.until("it is gone", |s| s.window.nova.desk.thing(all[0]).is_none());
             s.run(200.0);
             assert!(s.all(NEW).is_empty(), "there is nothing to begin it with");
-            assert!(s.all(".gives-to").is_empty(), "and nobody says so");
+            assert_eq!(s.says(".gives-to"), "", "and nobody says so");
         }
         lets_go(&mut s, to);
         assert_eq!(s.window.nova.desk.own_groups(), [""; 0], "at once {at_once}");
