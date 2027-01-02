@@ -202,13 +202,13 @@ fn pictures() {
     let before = picture(&mut s, "open");
     s.press("[id^=more-]");
     s.run(320.0);
-    // The window's --over-web is 70% ink. Below it the system makes 169 of a white page.
+    // The window's --over-web is 74% ink, and a little more where the glass is Clear. Below it the system makes 169 of a white page.
     // Between its edge and its lines, where nothing is lit.
     let [x, y, _, high] = s.rect(s.one(".pop"));
     let at = |image: &stencil_ui::gfx::Image| image.pixel((x * 2.0) as u32 + 5, (y + high / 2.0) as u32 * 2).0;
     let menu = at(&picture(&mut s, "menu"));
-    // The kit gives a picture with the colour as the sheet says it. The frame itself has it times its 70%, which is 27.
-    assert_eq!(menu, [38, 38, 38, 179]);
+    // The kit gives a picture with the colour as the sheet says it. The frame itself has it times its 75%, which is 32.
+    assert_eq!(menu, [43, 43, 43, 192]);
     let ink = u32::from(menu[3]);
     assert!(menu[..3].iter().all(|&c| (u32::from(c) * ink + 169 * (255 - ink)) / 255 < 80));
     s.key(Key::Escape, Modifiers::default());

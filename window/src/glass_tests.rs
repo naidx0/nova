@@ -598,7 +598,8 @@ fn beside_a_web_page_the_glass_is_as_it_was_set_too() {
             let ends = through(&mut s, "glass", &["black".into(), "white".into()]);
             (own, ends[1].0[1].saturating_sub(ends[0].0[1]))
         });
-        let less = all.windows(2).all(|it| it[0].0 < it[1].0 && it[0].1 > it[1].1);
+        // At nine tenths so little comes through that two steps can be the same light of 255.
+        let less = all.windows(2).all(|it| it[0].0 < it[1].0 && it[0].1 >= it[1].1);
         if !less || all[0].0 < 0.69 || all[4].0 < 0.999 || all[4].1 > 1 {
             wrong.push(format!("{system}, {look:?}: of its own, and what comes through: {all:?}"));
         }
