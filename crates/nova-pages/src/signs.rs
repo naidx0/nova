@@ -428,11 +428,19 @@ impl Logins {
     /// Asks the person, for what `opens` wants. `then` is called on another thread.
     #[cfg(any(windows, target_os = "macos"))]
     pub fn asks(&self, then: impl FnOnce(Hello) + Send + 'static) {
-        crate::hears_them_go();
         #[cfg(windows)]
-        crate::win::hello_signs(then);
+        {
+            let it = self.clone();
+            std::thread::spawn(move || {
+                it.hears(crate::hears_them_go());
+                crate::win::hello_signs(then);
+            });
+        }
         #[cfg(target_os = "macos")]
-        crate::mac::hello_signs(self.0.keys.clone(), then);
+        {
+            self.hears(crate::hears_them_go());
+            crate::mac::hello_signs(self.0.keys.clone(), then);
+        }
     }
 
     /// Whether what opens the lock is still on this computer. Asks nobody. None: nobody knows. `then` is called on another
@@ -2527,6 +2535,18 @@ mod tests {
         assert!(!all.is_open());
         all.opens_since(b"signed by one", &[], closings()).unwrap();
         assert!(all.is_open());
+    }
+
+    #[test]
+    fn where_the_system_does_not_say_when_the_person_goes_it_is_open_for_one_use() {
+        let all = Logins::new(Arc::new(Tiny::default()));
+        for (hears, stays) in [(false, false), (true, true), (false, false)] {
+            all.hears(hears);
+            all.opens(b"signed by one", &[]).unwrap();
+            assert!(all.is_open(), "what it was opened for");
+            all.was_used();
+            assert_eq!(all.is_open(), stays);
+        }
     }
 
     /// The person said yes to two of them while it was open. The computer locks before that is done.
