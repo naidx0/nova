@@ -541,3 +541,178 @@ fn a_light_goes_over_letters_and_is_cut_out_by_them() {
         w.lives(100);
     }
 }
+
+/// What the kit shows in a window: pictures in a tree of the system below that of the signs. Of each Windows hears which parts
+/// are new.
+struct Below {
+    chain: windows::Win32::Graphics::Dxgi::IDXGISwapChain1,
+    _tree: (IDCompositionDevice, IDCompositionTarget, IDCompositionVisual),
+}
+
+impl Below {
+    fn new(w: &World, alpha: windows::Win32::Graphics::Dxgi::Common::DXGI_ALPHA_MODE) -> Self {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+        use windows::Win32::Graphics::Dxgi::*;
+        // SAFETY: fresh objects for the window of this test.
+        unsafe {
+            let card: IDXGIDevice = w.gpu.cast().unwrap();
+            let makes: IDXGIFactory2 = card.GetAdapter().unwrap().GetParent().unwrap();
+            let about = DXGI_SWAP_CHAIN_DESC1 {
+                Width: SIZE[0] as u32,
+                Height: SIZE[1] as u32,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                AlphaMode: alpha,
+                ..Default::default()
+            };
+            let chain = makes.CreateSwapChainForComposition(&w.gpu, &about, None).unwrap();
+            let device: IDCompositionDevice = DCompositionCreateDevice(&card).unwrap();
+            let target = device.CreateTargetForHwnd(w.window, false).unwrap();
+            let visual = device.CreateVisual().unwrap();
+            visual.SetContent(&chain).unwrap();
+            target.SetRoot(&visual).unwrap();
+            device.Commit().unwrap();
+            Self { chain, _tree: (device, target, visual) }
+        }
+    }
+
+    /// One that is nothing but ground, and Windows hears that it is new there. Without any part: everywhere.
+    fn goes_out(&self, w: &World, parts: &[Room]) {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Dxgi::*;
+        let rect = |it: &Room| RECT { left: it.left, top: it.top, right: it.right, bottom: it.bottom };
+        let mut parts: Vec<RECT> = parts.iter().map(rect).collect();
+        let news = DXGI_PRESENT_PARAMETERS {
+            DirtyRectsCount: parts.len() as u32,
+            pDirtyRects: parts.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: a picture as large as the buffer, and parts that outlive the call.
+        unsafe {
+            let to: ID3D11Texture2D = self.chain.GetBuffer(0).unwrap();
+            w.gpu.GetImmediateContext().unwrap().CopyResource(&to, &w.picture(|_, _| [GROUND; 3]));
+            self.chain.Present1(1, DXGI_PRESENT(0), &raw const news).ok().unwrap();
+        }
+    }
+}
+
+/// A title as it stands in the list, 161 wide and 18 high, with a light of 288 that is over it in 2 of 23 seconds.
+fn title(w: &World, at: Room, began: f64) -> (Plays, impl Fn(f64) -> Vec<[f64; 3]>) {
+    let (wide, high) = (at.wide() as usize, at.high() as usize);
+    let covers = move |x: usize, y: usize| {
+        if (x / 5 + y / 4).is_multiple_of(2) { ((x * 37 + y * 11) % 200 + 56) as u8 } else { 0 }
+    };
+    let letters: Vec<_> = (0..high).flat_map(|y| (0..wide).flat_map(move |x| [covers(x, y); 4])).collect();
+    let letters = Still { wide, high, dots: letters };
+    let calm = [0.97, 0.97, 0.97, 1.0];
+    // Darker at both sides, and lighter in its middle.
+    let steps = [(0.0, 247.0), (72.0, 163.0), (116.0, 255.0), (172.0, 255.0), (216.0, 163.0), (288.0, 247.0)];
+    let shade = move |x: f64| {
+        let at = steps.windows(2).find(|it| x <= it[1].0).unwrap_or(&steps[4..6]);
+        at[0].1 + (at[1].1 - at[0].1) * (x - at[0].0) / (at[1].0 - at[0].0)
+    };
+    let row = (0..288).flat_map(|x| {
+        let it = shade(f64::from(x) + 0.5).round() as u8;
+        [it, it, it, 255]
+    });
+    let lights = Still { wide: 288, high: 1, dots: row.collect() };
+    let sign = Plays::new(&w.over).unwrap();
+    assert!(sign.shines(&letters, calm, &lights, at, [-288.0, 6348.0], began, 23.0));
+    let is = move |t: f64| {
+        let far = -288.0 + 276.0 * t.rem_euclid(23.0);
+        let row: Vec<_> = (0..wide)
+            .map(|x| {
+                let x = x as f64 - far;
+                if (0.0..288.0).contains(&x) { shade(x + 0.5) / 255.0 } else { 0.97 }
+            })
+            .collect();
+        let dots = (0..high).flat_map(|y| (0..wide).map(move |x| (x, y)));
+        dots.map(|(x, y)| {
+            let cover = f64::from(covers(x, y)) / 255.0;
+            over([row[x] * cover, row[x] * cover, row[x] * cover, cover])
+        })
+        .collect::<Vec<_>>()
+    };
+    (sign, is)
+}
+
+/// Pictures go out under a title, and Windows hears that they are new here and there. The title is on the screen all the same,
+/// and the light goes on over it.
+#[test]
+fn a_title_stays_whatever_is_new_in_the_picture_under_it() {
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED};
+    let Some(w) = world() else { return };
+    let at = room(36, 163, 161, 18);
+    let far = |n: i32| room(300 + 4 * n, 10 + 9 * n, 12, 12);
+    let parts: [(&str, Option<Vec<Room>>); 11] = [
+        ("no picture", None),
+        ("all of it", Some(vec![])),
+        ("its place", Some(vec![at])),
+        ("a dot more", Some(vec![room(35, 162, 163, 20)])),
+        ("what hangs below", Some(vec![room(36, 183, 161, 18)])),
+        ("the line under it", Some(vec![room(30, 184, 200, 16)])),
+        ("its upper half", Some(vec![room(36, 163, 161, 9)])),
+        ("its left half", Some(vec![room(36, 163, 80, 18)])),
+        ("its row", Some(vec![room(8, 156, 260, 50)])),
+        ("far away", Some(vec![far(0)])),
+        ("many far away", Some((0..12).map(far).collect())),
+    ];
+    let mut wrong = vec![];
+    for (kind, alpha) in [("solid", DXGI_ALPHA_MODE_IGNORE), ("with alpha", DXGI_ALPHA_MODE_PREMULTIPLIED)] {
+        let below = Below::new(&w, alpha);
+        below.goes_out(&w, &[]);
+        for beside in [false, true] {
+            let all: Vec<_> = (0..9).map(|n| some(13, 13, n)).collect();
+            let times: Vec<_> = (0..=9).map(|n| f64::from(n) * 0.04).collect();
+            let arc = beside.then(|| {
+                let it = Plays::new(&w.over).unwrap();
+                assert!(it.turns(&all, &times, room(14, 166, 13, 13), 0.0, 1.0));
+                it
+            });
+            if let Some(it) = &arc {
+                w.shows(&[it]);
+            }
+            for (what, parts) in &parts {
+                // The light is at its beginning.
+                let began = now(w.beats);
+                let (sign, is) = title(&w, at, began);
+                w.shows(&[&sign]);
+                let goes_on = |ms: u64| {
+                    for _ in 0..ms / 30 {
+                        if let Some(parts) = parts {
+                            below.goes_out(&w, parts);
+                        }
+                        w.lives(30);
+                    }
+                };
+                let mut told = vec![];
+                for (when, ms) in [
+                    ("under way", 500),
+                    ("under way", 200),
+                    ("under way", 200),
+                    ("under way", 200),
+                    ("at rest", 900),
+                    ("at rest", 300),
+                ] {
+                    goes_on(ms);
+                    let (worst, late) = fits(&w, at, began, 1, &is);
+                    told.push((when, worst.round(), late[0].round()));
+                    if worst > 8.0 {
+                        wrong.push(format!("{kind}, beside {beside}, {what}, {when}: {worst:.0} off"));
+                    }
+                }
+                println!("{kind}, beside {beside}, {what}: {told:?}");
+                w.takes(vec![sign]);
+                w.lives(60);
+            }
+            if let Some(it) = arc {
+                w.takes(vec![it]);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
