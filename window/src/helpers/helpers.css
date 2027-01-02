@@ -15,6 +15,7 @@
 .helpers-of > .arrow { flex: none; display: grid; transition: transform var(--unrolls) var(--lands); }
 .helpers-of[aria-expanded="true"] > .arrow { transform: rotate(90deg); }
 .helpers-of-name { flex: 1; font: var(--name); color: var(--words); }
+.helpers-more { margin-left: 7px; }
 .helpers-when { flex: none; min-width: 64px; text-align: right; white-space: nowrap; }
 .helpers-table { padding-bottom: 6px; }
 .helpers-pills { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 0 6px; }
@@ -24,7 +25,7 @@
 /* Each column begins at one place in all lines. How wide a name and a computer are is counted in `how::wide`. */
 .helpers-line, .helpers-cols { display: grid; align-items: center; gap: 12px; width: 100%; padding: 0 10px; font: var(--interface); color: var(--words3); text-align: left;
   grid-template-columns: 20px var(--line-name) minmax(0, 1fr) 62px; }
-.helpers-table { --line-name: clamp(40px, var(--names) * .01em + 6px, 40%); --line-on: calc(max(var(--nicks) * .01em, 62px) + 26px); }
+.helpers-table { --line-name: clamp(56px, var(--names) * .01em + 6px, 40%); --line-on: calc(max(var(--nicks) * .01em, 62px) + 26px); }
 .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) var(--line-on) minmax(0, 1fr) 62px; }
 .helpers-cols { height: 28px; }
 .helpers-cols > span { min-width: 0; overflow: hidden; font: var(--second); white-space: nowrap; }
@@ -34,12 +35,12 @@
 .helpers-row { position: relative; border-radius: 10px; content-visibility: auto; contain-intrinsic-height: 38px; }
 .helpers-line { height: 38px; border-radius: 10px; }
 .helpers-line:hover, .helpers-row:has(.helpers-starts):hover .helpers-line { background: var(--soft); }
-.helpers-line .helper-sign, .helpers-line .who { width: 20px; height: 20px; }
+.helpers-line > :first-child, .helpers-line .who { width: 20px; height: 20px; }
 .helpers-name { font: var(--name); color: var(--words); }
 .helpers-on { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .helpers-on > .ico { flex: none; width: 16px; height: 16px; }
 .helpers-word { min-width: 0; }
-.helpers-line .helper-time { text-align: right; white-space: nowrap; }
+.helpers-line > :last-child { text-align: right; white-space: nowrap; }
 .helpers-line.calls-you .helpers-word { color: var(--ask-words); }
 .helpers-line.broke .helpers-word { color: var(--stopped); }
 /* A narrow list has the sign of each computer, and the pills over it say which one that is. */
@@ -52,7 +53,7 @@
 .helpers-starts { position: absolute; display: flex; align-items: center; top: 0; right: 0; height: 38px; padding: 0 10px 0 24px; border-radius: 10px; background: linear-gradient(var(--soft), var(--soft)), var(--kind); opacity: 0; pointer-events: none; }
 .helpers-row:hover > .helpers-starts, .helpers-starts:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 @container pane (max-width: 640px) { .helpers-row:has(.helpers-starts):hover .helpers-waits { visibility: hidden; } }
-.act.bare.helpers-stop { margin: 4px 0 0 32px; }
+.act.bare.helpers-stop { width: max-content; margin: 4px 0 0 32px; }
 .helpers-none { margin: 0; padding: 8px 10px; font: var(--interface); color: var(--words3); }
 .helpers-passed { flex: 0 1 auto; font: var(--second); color: var(--words3); }
 

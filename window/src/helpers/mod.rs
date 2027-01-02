@@ -433,7 +433,7 @@ fn head(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission, 
                 {|doc: &mut Document, at| {
                     let (seen, more) = signs::split(it.lines.len());
                     let ones: Vec<_> = it.lines[..seen].iter().map(|it| crew::one(&it.it)).collect();
-                    signs::together(doc, at, ["helpers-pile", "", "", ""], &ones, more)
+                    signs::together(doc, at, ["helpers-pile", "", "", "helpers-more"], &ones, more)
                 }}
             }
             <span class="helpers-when digits">if it.goes_on { {|doc: &mut Document, at| clock::short(doc, at, it.began)} } else { <span>{&day}</span> }</span>

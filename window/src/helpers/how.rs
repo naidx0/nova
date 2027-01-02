@@ -30,10 +30,10 @@ pub fn briefly(d: &Desk, id: ThingId) -> String {
     let ended = it.and_then(|it| Some(format!("Ended {}", d.at_the_wall(it.since + it.took?))));
     let all = first.into_iter().chain(runs[before..].iter().map(says)).chain(more).chain(ended);
     let says: String = all.map(|it| format!("\n{it}")).collect();
-    // What no run says yet: with which model it is to run, and where.
-    let model = if runs.is_empty() { d.runs_as(id) } else { String::new() };
+    // What no run says: the model that its sign names, and where it is now.
     let on = d.where_it_ran(id).map(|it| it.says).unwrap_or_default();
-    let more: Vec<_> = [model, on].into_iter().filter(|it| !says.to_lowercase().contains(&it.to_lowercase())).collect();
+    let more: Vec<_> =
+        [d.runs_as(id), on].into_iter().filter(|it| !says.to_lowercase().contains(&it.to_lowercase())).collect();
     if more.is_empty() { says } else { format!("\n{}{says}", more.join(", ")) }
 }
 
