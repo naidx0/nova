@@ -19,6 +19,9 @@ const NAMED: &str = "[data-place]";
 const SHAPE: &str = "data-shape";
 /// So near the ends of the page it scrolls, and so far in each picture.
 const END: (f32, f32) = (48.0, 12.0);
+/// In a list that folds: what stands over all of them and stays, and the line that is none of them and goes along.
+const OVER: &str = ".line.holds:not(.bye)";
+const ALONG: &str = ".line.heads:not(.bye):not(:has([data-place])) > *";
 /// It is in the hand, and over all others.
 const HELD: &str = "in-the-hand";
 /// It has no ground of its own, and the others go by under it.
@@ -45,6 +48,8 @@ struct Up {
     off: HashMap<NodeId, Vec2>,
     /// Where it would stand now.
     to: usize,
+    /// How far the hand took all of them along, beyond the first or the last place.
+    along: f32,
     scroll: AutoScroll,
     /// How high on the screen it was let go, somewhere else among them.
     let_go: Option<f32>,
@@ -153,27 +158,44 @@ impl Sorts {
         let (first, last) = (all[0].2, all[all.len() - 1].2);
         if self.folds.is_some() {
             // Under the hand also where no other one is, as far as one sees.
-            lies = Vec2::new(all[held].2.x, lies.y.clamp(down.y, down.y + (r.h - last.h).max(0.0)));
+            let over = doc.query_all_in(among, OVER).unwrap_or_default().pop();
+            let ends = over.map_or(0.0, |it| doc.offset_in(it, among).y + doc.box_size(it).h);
+            let top = down.y.max(ends);
+            lies = Vec2::new(all[held].2.x, lies.y.clamp(top, top.max(down.y + r.h - last.h)));
         }
+        let was_along = up.along;
+        if self.folds.is_some() {
+            // Nothing is empty between the hand and the others: it is never further than the first or the last place.
+            up.along = up.along.clamp(lies.y - last.y, lies.y - first.y);
+        }
+        let (along, more) = (Vec2::new(0.0, up.along), Vec2::new(0.0, up.along - was_along));
         let its = middle(all[held].2) + lies - corner(all[held].2);
-        let far = |it: &(NodeId, String, Rect)| (middle(it.2) - its).length();
+        let far = |it: &(NodeId, String, Rect)| (middle(it.2) + along - its).length();
         up.to = (0..all.len()).min_by(|a, b| far(&all[*a]).total_cmp(&far(&all[*b]))).unwrap_or(held);
         for (n, (node, _, place)) in all.iter().enumerate() {
             let stands = match n {
                 _ if n == held => lies,
-                _ if n > held && n <= up.to => corner(all[n - 1].2),
-                _ if n < held && n >= up.to => corner(all[n + 1].2),
-                _ => corner(*place),
+                _ if n > held && n <= up.to => corner(all[n - 1].2) + along,
+                _ if n < held && n >= up.to => corner(all[n + 1].2) + along,
+                _ => corner(*place) + along,
             };
             let (now, was) = (stands - corner(*place), up.off.get(node).copied().unwrap_or(Vec2::ZERO));
             if now == was && up.off.contains_key(node) {
                 continue;
             }
             painted(doc, *node, &format!("transform: translate({}px, {}px)", now.x / zoom, now.y / zoom));
-            if n != held && now != was && !calm {
-                glide::goes(doc, *node, was - now, SLIDES);
+            // With the hand they go as it does. Only into another place they glide.
+            let by = was + more - now;
+            if n != held && by.length() > 0.5 && !calm {
+                glide::goes(doc, *node, by, SLIDES);
             }
             up.off.insert(*node, now);
+        }
+        if more != Vec2::ZERO {
+            for node in doc.query_all_in(among, ALONG).unwrap_or_default() {
+                painted(doc, node, &format!("transform: translate(0, {}px)", along.y / zoom));
+                up.off.insert(node, along);
+            }
         }
         doc.add_class(all[held].0, HELD);
         if self.folds.is_some() {
@@ -183,7 +205,11 @@ impl Sorts {
             let r = doc.rect(page).raw();
             let speed = edge_speed(at.y, r.y, r.h, zoom, END.0, END.1);
             // Behind the last one there is nothing to come to.
-            let ended = if speed < 0.0 { first.y >= down.y } else { last.y + last.h * 2.0 <= down.y + r.h };
+            let ended = if speed < 0.0 {
+                first.y + up.along.max(0.0) >= down.y
+            } else {
+                last.y + up.along.min(0.0) + last.h * 2.0 <= down.y + r.h
+            };
             let speed = if self.folds.is_some() && ended { 0.0 } else { speed };
             up.scroll.update(doc, page, speed, move |doc| {
                 let speed = doc.state_mut::<Up>(among).map(|it| it.scroll.tick());
