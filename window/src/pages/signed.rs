@@ -1186,7 +1186,7 @@ pub(super) fn wants_in(nova: &mut Nova, thing: ThingId) -> Result<WantsIn, &'sta
         && !all.failed.contains(&origin)
         // Hello would ask somebody who may not sit there.
         && all.logins.as_ref().is_some_and(Logins::is_open);
-    Ok(WantsIn { origin, names, free })
+    Ok(WantsIn { origin, names, free, opens: None })
 }
 
 /// The person said yes, and no program runs on that page. `then` has what the agent hears.

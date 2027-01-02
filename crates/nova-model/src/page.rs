@@ -124,6 +124,9 @@ pub struct WantsIn {
     /// The person said "Always here", so nobody is asked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free: bool,
+    /// The passwords are locked there now, and this opens them: "Windows Hello on Desk".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
 }
 
 /// What the person says to it. Where several can sign in the first two are the names in place of them.
@@ -167,6 +170,10 @@ pub struct PageAnswer {
     /// The answer to `SignsIn`: it is signed in there now.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed_in: bool,
+    /// The same, but nobody knows yet: the person has to do something there first. It goes on, and the next answer of this
+    /// page says what came of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signs_in_still: bool,
     /// Nobody sits there, so it ended before this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<Undone>,

@@ -17,7 +17,7 @@ use super::{Host, routines, run};
 const ASKED: &str = "signs-in";
 /// What the person said to it, by the same id, until the agent has used it.
 const SAID: &str = "signs-in-said";
-/// So long an answer counts that the agent did not use. "Always here" is for the window to know, so that one stays until then.
+/// So long a yes counts that the agent did not use, whichever it is.
 const LASTS: Ms = 60 * 60 * 1000;
 /// With more of them the person goes to the page and picks there.
 const FEW: usize = 4;
@@ -28,6 +28,8 @@ const NO: &str =
     "The person said no, so nobody signed in. Do not ask for it again. What works without a sign-in goes on.";
 /// It looked at the page and passed over the rest.
 const OLDER: &str = "You aren't signed in: the window with this page is an older Nova. Tell the person to update it.";
+/// A sign-in that goes on, by the page, until somebody heard what came of it.
+const GOES: &str = "signs-in-goes";
 const AGAIN: &str = "Call signIn() there once more.";
 
 #[derive(Serialize, Deserialize)]
@@ -35,6 +37,16 @@ struct Asked {
     thing: ThingId,
     origin: String,
     names: Vec<String>,
+    /// Whom the question named, without the account.
+    #[serde(default)]
+    agent: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Goes {
+    site: String,
+    /// The line in the talk that says what it waits for. Later the same one says what came of it.
+    note: Option<ItemId>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -45,6 +57,8 @@ struct Said {
     name: Option<String>,
     always: bool,
     at: Ms,
+    #[serde(default)]
+    agent: String,
 }
 
 enum May {
@@ -67,8 +81,8 @@ pub fn answered(w: &mut Write, id: ItemId, answer: &Answer) -> Result<String> {
         (names, at) => (at.and_then(|at| names.get(at)).cloned(), false),
     };
     let says = if name.is_some() { format!("Yes. {AGAIN}") } else { "No".into() };
-    let Asked { thing, origin, .. } = it;
-    w.keep(SAID, id.0, Some(&Said { thing, origin, name, always, at: now() }))?;
+    let Asked { thing, origin, agent, .. } = it;
+    w.keep(SAID, id.0, Some(&Said { thing, origin, name, always, at: now(), agent }))?;
     Ok(says)
 }
 
@@ -84,30 +98,60 @@ impl Host {
         so_far: String,
     ) -> Result<PageAnswer> {
         let says = |words: &str| format!("{so_far}\n{words}").trim().to_owned();
-        let origin = wants.origin.clone();
+        let (origin, opens) = (wants.origin.clone(), wants.opens.clone());
         let (name, always) = match self.may_sign_in(thing, wants).await? {
             May::Yes { name, always } => (name, always),
             May::Not(words) => return Ok(PageAnswer { text: says(&words), ..Default::default() }),
         };
-        let signs_in = Some(SignsIn { origin: origin.clone(), name: name.clone(), always });
-        let done = self.in_page(thing, proof, ids, page, (PageWant::Look, signs_in)).await?;
+        self.write(Keep::Disk, |w| {
+            let site = nova_model::house_of(&origin).to_owned();
+            let note = match opens {
+                Some(opens) => {
+                    let (id, run) = (ItemId::new(), run(w, thing)?);
+                    w.add(thing, id, run, Body::Note(format!("Waiting for {opens}.")))?;
+                    Some(id)
+                }
+                None => None,
+            };
+            w.keep(GOES, page.id.0, Some(&Goes { site, note }))
+        })?;
+        let signs_in = Some(SignsIn { origin, name, always });
+        let done = self.in_page(thing, proof, ids, page, (PageWant::Look, signs_in)).await;
+        self.came_of_it(thing, page.id, done.as_ref().ok())?;
+        let done = done?;
         if done.ok && !done.signed_in {
             return Ok(PageAnswer { text: says(OLDER), ..Default::default() });
-        }
-        if done.signed_in {
-            let site = nova_model::house_of(&origin);
-            let as_whom = if name.trim().is_empty() { String::new() } else { format!(" as {}", name.trim()) };
-            let note = Body::Note(format!("Signed in to {site}{as_whom}."));
-            self.write(Keep::Disk, |w| {
-                let run = run(w, thing)?;
-                w.add(thing, ItemId::new(), run, note)
-            })?;
         }
         Ok(PageAnswer { text: says(&done.text), ..done })
     }
 
+    /// What the window said of this page last. When a sign-in went on there it is in the talk now what came of it. As whom is
+    /// not: others can read that talk, now or later.
+    pub(super) fn came_of_it(self: &Arc<Self>, thing: ThingId, page: ThingId, done: Option<&PageAnswer>) -> Result<()> {
+        if done.is_some_and(|it| it.signs_in_still) {
+            return Ok(());
+        }
+        self.write(Keep::Disk, |w| {
+            let Some(Goes { site, note }) = w.kept::<Goes>(GOES, page.0)? else { return Ok(()) };
+            w.keep::<Goes>(GOES, page.0, None)?;
+            let is = done.is_some_and(|it| it.signed_in);
+            let says = Body::Note(format!("{} in to {site}.", if is { "Signed" } else { "Not signed" }));
+            match note.map_or(Ok(None), |id| w.item(id))? {
+                Some(mut item) => {
+                    item.body = says;
+                    w.put_item(item).map(|_| ())
+                }
+                None if is => {
+                    let run = run(w, thing)?;
+                    w.add(thing, ItemId::new(), run, says).map(|_| ())
+                }
+                None => Ok(()),
+            }
+        })
+    }
+
     async fn may_sign_in(self: &Arc<Self>, thing: ThingId, wants: WantsIn) -> Result<May> {
-        let WantsIn { origin, mut names, free } = wants;
+        let WantsIn { origin, mut names, free, .. } = wants;
         names.truncate(FEW);
         let id = Uuid::now_v7();
         enum Now {
@@ -115,18 +159,20 @@ impl Host {
             Asks,
         }
         let agent = self.write(Keep::Soon, |w| w.turn(thing))?.map(|it| it.agent).unwrap_or_default();
+        let named = nova_model::of_account(&agent).0.to_owned();
         let now_is = self.write(Keep::Disk, |w| {
             if !Self::has_person(w, thing)? || routines::alone(w, thing)? || names.is_empty() {
                 return Ok(Now::Is(May::Not(NOBODY.into())));
             }
             if let (true, [name]) = (free, &names[..]) {
-                return Ok(Now::Is(May::Yes { name: name.clone(), always: true }));
+                // The window knows that it is for always. Said once more it would undo what they took back meanwhile.
+                return Ok(Now::Is(May::Yes { name: name.clone(), always: false }));
             }
-            if let Some(it) = said(w, thing, &origin)? {
+            if let Some(it) = said(w, thing, &origin, &named)? {
                 return Ok(Now::Is(it));
             }
             for (id, it) in w.all_kept::<Asked>(ASKED)? {
-                if (it.thing, &it.origin) != (thing, &origin) {
+                if (it.thing, &it.origin, &it.agent) != (thing, &origin, &named) {
                     continue;
                 }
                 match w.item(ItemId(id))?.map(|it| it.body) {
@@ -138,7 +184,8 @@ impl Host {
                     Some(_) => w.keep::<Asked>(ASKED, id, None)?,
                 }
             }
-            w.keep(ASKED, id, Some(&Asked { thing, origin: origin.clone(), names: names.clone() }))?;
+            let it = Asked { thing, origin: origin.clone(), names: names.clone(), agent: named.clone() };
+            w.keep(ASKED, id, Some(&it))?;
             Ok(Now::Asks)
         })?;
         if let Now::Is(it) = now_is {
@@ -159,21 +206,27 @@ impl Host {
                 return Err(why);
             }
         };
-        let it = self.write(Keep::Disk, |w| said(w, thing, &origin))?;
+        let it = self.write(Keep::Disk, |w| said(w, thing, &origin, &named))?;
         Ok(it.unwrap_or_else(|| May::Not(held.words())))
     }
 }
 
-/// What the person said of this thread at this address and was not used yet. A yes is used now, and a no counts on.
-fn said(w: &mut Write, thing: ThingId, origin: &str) -> Result<Option<May>> {
+/// What the person said of this thread at this address and was not used yet. A yes is for the agent that the question named,
+/// and it is used now. A no is for each that works here, and counts until they write something new.
+fn said(w: &mut Write, thing: ThingId, origin: &str, agent: &str) -> Result<Option<May>> {
     let mut found = None;
     for (id, it) in w.all_kept::<Said>(SAID)? {
-        let over = !it.always && now() - it.at > LASTS;
-        let of = w.thing(it.thing)?;
-        // After a no they can think of something else, and then they say so.
-        let over = over || it.name.is_none() && of.as_ref().is_some_and(|of| of.spoke.is_some_and(|at| at > it.at));
-        let its = (it.thing, &*it.origin) == (thing, origin);
-        if over || its && it.name.is_some() || of.is_none() {
+        let Some(of) = w.thing(it.thing)? else {
+            w.keep::<Said>(SAID, id, None)?;
+            continue;
+        };
+        let over = match it.name {
+            Some(_) => now() - it.at > LASTS,
+            None => of.spoke.is_some_and(|at| at > it.at),
+        };
+        let its = (it.thing, &*it.origin) == (thing, origin)
+            && (it.name.is_none() || it.agent == nova_model::of_account(agent).0);
+        if over || its && it.name.is_some() {
             w.keep::<Said>(SAID, id, None)?;
         }
         if its && !over {
@@ -184,4 +237,75 @@ fn said(w: &mut Write, thing: ThingId, origin: &str) -> Result<Option<May>> {
         Some(name) => May::Yes { name, always: it.always },
         None => May::Not(NO.into()),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::atomic::Ordering::Relaxed;
+
+    use super::*;
+    use nova_model::{Kind, WorkspaceId};
+    use nova_store::{AHEAD, Store};
+
+    const SHOP: &str = "https://shop.example";
+    const HOUR: Ms = 60 * 60 * 1000;
+
+    fn place() -> (tempfile::TempDir, Store, ThingId) {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let thing = ThingId::new();
+        let it = Thing::new(thing, WorkspaceId::new(), Kind::Room, "Clerk".into(), now());
+        store.write(Keep::Soon, |w| w.put_thing(it)).unwrap();
+        (folder, store, thing)
+    }
+
+    fn answers(store: &mut Store, thing: ThingId, agent: &str, answer: &Answer) {
+        let id = ItemId::new();
+        let asked = Asked { thing, origin: SHOP.into(), names: vec!["ada".into()], agent: agent.into() };
+        store
+            .write(Keep::Soon, |w| {
+                w.keep(ASKED, id.0, Some(&asked))?;
+                answered(w, id, answer)
+            })
+            .unwrap();
+    }
+
+    fn says(store: &mut Store, thing: ThingId, agent: &str) -> Option<bool> {
+        let may = store.write(Keep::Soon, |w| said(w, thing, SHOP, agent)).unwrap().0;
+        may.map(|it| matches!(it, May::Yes { .. }))
+    }
+
+    #[test]
+    fn a_yes_that_nobody_used_is_over_after_an_hour_and_a_no_is_not() {
+        for (picked, then) in [(0, None), (1, None), (2, Some(false))] {
+            let (_folder, mut store, thing) = place();
+            answers(&mut store, thing, "claude", &Answer::Picked(vec![picked]));
+            AHEAD.fetch_add(2 * HOUR, Relaxed);
+            assert_eq!(says(&mut store, thing, "claude"), then, "{picked}");
+        }
+    }
+
+    #[test]
+    fn a_no_is_over_when_the_person_writes_something_new() {
+        let (_folder, mut store, thing) = place();
+        answers(&mut store, thing, "claude", &Answer::Picked(vec![2]));
+        assert_eq!(says(&mut store, thing, "claude"), Some(false));
+        store.write(Keep::Soon, |w| w.change_thing(thing, |it| it.spoke = Some(now() + 1))).unwrap();
+        assert_eq!(says(&mut store, thing, "claude"), None);
+    }
+
+    /// The question named one of them. With another account it is the same one.
+    #[test]
+    fn a_yes_is_for_the_agent_that_the_question_named() {
+        let (_folder, mut store, thing) = place();
+        answers(&mut store, thing, "claude", &Answer::Picked(vec![0]));
+        assert_eq!(says(&mut store, thing, "codex"), None);
+        assert_eq!(says(&mut store, thing, "claude@2"), Some(true));
+        assert_eq!(says(&mut store, thing, "claude"), None, "it is used up");
+        // A no is for whoever works there.
+        answers(&mut store, thing, "claude", &Answer::Deny);
+        assert_eq!(says(&mut store, thing, "codex"), Some(false));
+    }
 }

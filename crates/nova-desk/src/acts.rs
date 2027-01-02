@@ -1381,13 +1381,18 @@ impl Desk {
     /// offers, they are a no, and then what to do instead.
     pub fn answer_in_words(&mut self, thing: ThingId, ask: AskId, words: &str) {
         let all = self.questions(thing);
-        let Some((free, means)) = all.iter().find(|q| q.id == ask).map(|q| (q.free, q.means(words))) else { return };
+        let Some(q) = all.iter().find(|q| q.id == ask) else { return };
+        let (free, means, signs_in) = (q.free, q.means(words), q.signs_in);
         if let Some(answer) = means {
             return self.act(thing.0, Act::Answer { ask, answer });
         }
         let answer = if free { Answer::Words(words.into()) } else { Answer::Deny };
+        // That no holds until they write something new, and this is none.
+        if signs_in {
+            self.say(thing, words);
+        }
         self.act(thing.0, Act::Answer { ask, answer });
-        if !free {
+        if !free && !signs_in {
             self.say(thing, words);
         }
     }
