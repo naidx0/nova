@@ -293,12 +293,13 @@ impl Swarm {
         all.works.insert(thing);
     }
 
-    /// A person wants it to begin now. One that stands in no line has begun, or soon does.
+    /// A person wants it to begin now. One that stands in no line has begun, or soon does. Those behind it move up.
     pub fn begins(&self, thing: ThingId) {
         let mut all = self.all();
         if all.steps_out(thing) {
             all.works.insert(thing);
             all.room.takes();
+            self.moves.notify_one();
         }
     }
 
