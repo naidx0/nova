@@ -176,6 +176,96 @@ async fn a_stop_while_it_makes_room_leaves_the_message_to_the_person() {
     w.wait(300).await;
     assert_eq!((w.words(thing), w.sent(item)), (vec!["One"], Some(Sent::NotSent)));
     assert_eq!((times(folder.path(), "refused "), times(folder.path(), "start ")), (1, 1));
+    // It was not made shorter, so that is still the thing to do.
+    fs::remove_file(folder.path().join("shortens-long")).unwrap();
+    w.ok(Act::SendAgain { item }).await;
+    w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
+    let notes = vec!["Couldn't compact memory: you stopped it", SHORTENED];
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (notes, 1));
+}
+
+/// Nobody knows then whether it is too long: what keeps it from that now is over in a while, and its memory is still there.
+#[tokio::test]
+async fn what_passes_keeps_it_from_making_room_and_takes_no_memory() {
+    for why in
+        ["Unable to connect to API", "API error (status 529) Overloaded", "401 OAuth token has expired", "limit 60"]
+    {
+        let (folder, _host, mut w, thing) = desk(Engine::start).await;
+        fs::write(folder.path().join("shortens-not"), why).unwrap();
+        let item = w.say(thing, "refuse shorter prompt is too long\nsay Two").await;
+        w.until("it tried", |_| times(folder.path(), "say shorten") == 1).await;
+        w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
+        w.wait(300).await;
+        assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1), "{why}: it has its memory");
+        assert_eq!(times(folder.path(), "refused "), 1, "{why}: nobody asks for the same again");
+        match w.ends(thing).last() {
+            Some(Why::Limit { until: Some(_) }) => assert!(why.starts_with("limit"), "{why}"),
+            Some(Why::Failed(words)) => assert!(!words.contains("too long"), "{why}: {words}"),
+            other => panic!("{why}: {other:?}"),
+        }
+        fs::remove_file(folder.path().join("shortens-not")).unwrap();
+        w.ok(Act::SendAgain { item }).await;
+        w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
+        assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![SHORTENED], 1), "{why}");
+    }
+}
+
+/// One that says that there is nothing to make shorter will never do it.
+#[tokio::test]
+async fn one_that_cannot_make_room_begins_fresh() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    fs::write(folder.path().join("shortens-not"), "Not enough messages to compact.").unwrap();
+    w.say(thing, "refuse anew prompt is too long\nsay Two").await;
+    w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![FRESH], 2));
+}
+
+/// By now another account is signed in, and that one is told nothing of this session. Without its memory it could only say so.
+#[tokio::test]
+async fn nothing_begins_fresh_by_itself_when_another_account_would_be_told_of_it() {
+    for (now, refuses) in [("kim", "400 tool_result without its tool_use"), ("", "prompt is too long")] {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir(folder.path().join("accounts")).unwrap();
+        fs::write(folder.path().join("whose"), "ada").unwrap();
+        let _host = Engine::start(folder.path());
+        let mut w = Window::open(folder.path());
+        let thing = w.thread().await;
+        w.look_at(thing).await;
+        w.say(thing, "full 62\nsay One").await;
+        w.ended(thing, 1).await;
+        w.wait(200).await;
+        fs::write(folder.path().join("whose"), now).unwrap();
+        fs::write(folder.path().join("shortens-not"), "Not enough messages to compact.").unwrap();
+        w.say(thing, &format!("refuse ever {refuses}")).await;
+        w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
+        w.wait(300).await;
+        assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1), "{refuses}");
+        let Some(Why::Failed(words)) = w.ends(thing).pop() else { panic!("{:?}", w.ends(thing)) };
+        assert!(!words.contains("account"), "{words}");
+        assert_eq!(open(&w)[0].choices[0].label, "Retry");
+    }
+}
+
+/// The person put another one before it, or wants that one now. What its agent had begun with goes first all the same.
+#[tokio::test]
+async fn what_goes_again_stands_before_all_that_wait() {
+    for now in [false, true] {
+        let (folder, _host, mut w, thing) = desk(Engine::start).await;
+        let long = folder.path().join("shortens-long");
+        fs::write(&long, "").unwrap();
+        let first = w.say(thing, "ran make => ok\nrefuse shorter prompt is too long\nsay Two").await;
+        w.until("it makes room", |_| times(folder.path(), "say shorten") == 1).await;
+        let other = w.say(thing, "say Three").await;
+        if now {
+            w.ok(Act::SendNow { item: other }).await;
+        } else {
+            w.ok(Act::Waiting { thing, does: DoWaiting::Order { items: vec![other, first] } }).await;
+        }
+        fs::remove_file(&long).unwrap();
+        w.until("both answers", |w| w.words(thing).len() == 3 && !w.busy(thing)).await;
+        assert_eq!((w.words(thing), w.notes(thing)), (vec!["One", "Two", "Three"], vec![SHORTENED]), "now: {now}");
+        assert_eq!(did(&w, thing, "make"), 1, "now: {now}");
+    }
 }
 
 #[tokio::test]
@@ -282,4 +372,88 @@ async fn a_room_is_made_shorter_and_never_begins_fresh_by_itself() {
     assert_eq!(starts(), before, "{}", house.log());
     assert!(!ada.all().contains("All of it, in short"), "a guest never gets what its program noted");
     assert!(!owner.all().contains("All of it, in short"), "nor does it stand anywhere else");
+}
+
+/// What its program noted before somebody came is not for the one who is asked there now.
+#[tokio::test]
+async fn what_was_noted_before_a_guest_came_is_told_to_nobody_in_the_room() {
+    use nova_model::rooms::{May, See};
+    let (house, mut owner) = house::House::new().await;
+    let thing = house.thread;
+    let long = "word ".repeat(1_500);
+    for n in 0..3 {
+        assert_eq!(owner.says(thing, &format!("say First {n} {long}")).await, Outcome::Ok);
+        owner
+            .until("the answer", |s| {
+                s.talk().iter().any(|it| it.0.is_none() && it.1.starts_with(&format!("First {n}")))
+            })
+            .await;
+        owner.until_over().await;
+    }
+    assert_eq!(owner.says(thing, "full 62\nshorten The boss wants five\nsay One").await, Outcome::Ok);
+    owner.until_said("One").await;
+    owner.until_over().await;
+    for n in 0..8 {
+        assert_eq!(owner.says(thing, &format!("say Then {n} {long}")).await, Outcome::Ok);
+        owner
+            .until("the answer", |s| s.talk().iter().any(|it| it.0.is_none() && it.1.starts_with(&format!("Then {n}"))))
+            .await;
+        owner.until_over().await;
+    }
+    let (_, mut ada) = house.guest(&mut owner, May::Write, See::All, "Ada").await;
+    assert_eq!(owner.says(thing, "@agent\nsay Two").await, Outcome::Ok);
+    ada.until_said("Two").await;
+    let log = house.log();
+    let told = &log[log.rfind("start ").unwrap()..];
+    assert!(told.contains("Here are its first message"), "a new one was told of it: {told}");
+    assert!(!told.contains("what the last agent noted"), "{told}");
+}
+
+/// Whose account it is, what it pays for and until when is the owner's.
+#[tokio::test]
+async fn a_guest_reads_one_neutral_line_when_the_account_is_the_reason() {
+    use nova_model::rooms::{May, See};
+    let (house, mut owner) = house::House::new().await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Write, See::All, "Ada").await;
+    for does in [
+        "fail 401 OAuth token has expired",
+        "fail There's an issue with the selected model (big)",
+        "fail This session was started with one, and this run would send its history using another.",
+        "limit 60",
+    ] {
+        assert_eq!(owner.says(thing, &format!("@agent\n{does}")).await, Outcome::Ok);
+        let ends = |s: &house::Seat| -> Vec<Why> {
+            s.items()
+                .into_iter()
+                .filter_map(|it| if let Body::Ended(it) = it.body { Some(it.why) } else { None })
+                .collect()
+        };
+        let before = ends(&ada).len();
+        ada.until(does, |s| ends(s).len() > before || ends(s).last().is_some_and(|it| *it != Why::Done)).await;
+        let why = ends(&ada).pop().unwrap();
+        assert_eq!(why, Why::Failed("The agent couldn't continue.".into()), "{does}");
+        owner.until("its end", |s| ends(s).last().is_some_and(|it| *it != why)).await;
+    }
+    assert_eq!(owner.says(thing, "@agent\nfail It broke in the middle").await, Outcome::Ok);
+    ada.until("the last one", |s| s.all().contains("It broke in the middle")).await;
+}
+
+/// The one in the message would be refused anew too, so only the person can help. One from before goes with the history.
+#[tokio::test]
+async fn a_picture_that_is_refused_begins_fresh_only_when_it_lies_further_back() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    let file = folder.path().join("receipt.png");
+    fs::write(&file, "no picture").unwrap();
+    let (_, mut act) = desk::say(thing, "refuse ever 400 Could not process image");
+    if let Act::Say { files, .. } = &mut act {
+        files.push(file.to_string_lossy().into());
+    }
+    w.ok(act).await;
+    let it = asks(&mut w, "Pretend couldn't read this file").await;
+    assert_eq!(it.choices[0].label, "Retry");
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1));
+    w.say(thing, "refuse anew 400 Could not process image\nsay Two").await;
+    w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
+    assert_eq!(w.notes(thing), [FRESH]);
 }

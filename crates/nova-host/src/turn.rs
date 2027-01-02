@@ -673,9 +673,7 @@ fn end_turn(
         }
     }
     let (why, reason) = (ended.why.clone(), ended.reason);
-    if why == Why::Done {
-        mends::went_well(w, thing)?;
-    }
+    mends::over(w, thing, None, why == Why::Done)?;
     let last = w.add(thing, ItemId::new(), Some(turn.run), Body::Ended(ended.clone()))?.n;
     let (resume, _) = w.talk(thing, &turn.agent)?;
     w.set_talk(thing, &turn.agent, resume.as_deref(), last)?;
@@ -3755,7 +3753,8 @@ impl Worker {
         let prompt = who.as_ref().zip(t.message).map(|(pick, (id, run))| (id, run, pick));
         let failed = who.as_ref().zip(handed).filter(|_| !t.speaks && ended.goes_on.is_none());
         let plans = host.core().plans.clone();
-        let shortens = host.core().can.get(of_account(&t.agent).0).is_some_and(|can| can.shorten);
+        let shorten = host.core().can.get(of_account(&t.agent).0).is_some_and(|can| can.shorten);
+        let can = mends::Can { shorten, tell: true };
         let ends = |w: &mut Write| {
             let mut ended = ended.clone();
             // The one thing that helps, if there is one, and then the same message goes once more.
@@ -3763,7 +3762,7 @@ impl Worker {
                 && let Some((id, run, pick)) = prompt.filter(|it| it.1 == t.run)
                 && !stopping(w, run)?
                 && let Some(item) = w.item(id)?
-                && let Some(mend) = mends::next(w, &item, t.done, reason, shortens)?
+                && let Some(mend) = mends::next(w, &item, t.done, reason, can)?
                 && waits_anew(w, id)?
             {
                 let says = self.thing != host.nova;

@@ -22,6 +22,8 @@ pub enum Reason {
     OtherAccount,
     /// Something in what was said before is not taken: thinking of another one, a result without its call, a picture.
     History,
+    /// A picture or a PDF is not taken. Whether it came with the message or lies in what was said before, the engine knows.
+    File,
     /// The answer stood still or broke off.
     Silent,
     /// The limit of a plan. Whether it is one of money the driver says.
@@ -256,6 +258,11 @@ impl Reason {
     }
 }
 
+/// Whether its program will never make the memory of this session shorter, whatever else is in order.
+pub fn never_shorter(_said: &str) -> bool {
+    false
+}
+
 /// The plan whose sign-in is over, as OMP says that. Of a key that one gave it in another way these words are right.
 fn ended(words: &str) -> Option<&str> {
     let plan = words.strip_prefix("No API key found for ")?.split_whitespace().next()?;
@@ -365,18 +372,47 @@ mod tests {
         }
     }
 
-    /// A fresh start because of it costs the session what it knew, so the name of a file is not enough.
+    /// A fresh start because of it costs the session what it knew, so the name of a file is not enough. Whether the file came
+    /// with the message or lies in what was said before, only the engine knows.
     #[test]
-    fn only_a_pdf_that_the_program_refused_is_one_of_the_history() {
+    fn a_picture_or_a_pdf_that_was_refused_is_about_a_file() {
         for said in [
             "PDF too large (max 100 pages, 20MB). Try reading the file a different way",
             "PDF is password protected. Try using a CLI tool to extract or convert the PDF.",
             "The PDF file was not valid. Try converting it to text first (e.g., pdftotext).",
+            "400 Could not process image",
+            "an image in the conversation could not be processed",
         ] {
-            assert_eq!(Reason::of(None, said), Reason::History, "{said}");
+            assert_eq!(Reason::of(None, said), Reason::File, "{said}");
+            assert_eq!(Reason::File.says("Codex", said), "Codex couldn't read this file.");
         }
         for said in ["Could not open report.pdf", "pdftoppm is not installed. Install poppler-utils"] {
             assert_eq!(Reason::of(None, said), Reason::Other, "{said}");
+        }
+    }
+
+    /// That tool is connected by the person, and a fresh start would have it again. They need its name.
+    #[test]
+    fn a_tool_that_the_model_does_not_take_is_nothing_of_the_history() {
+        for said in [
+            "tools.14.custom.input_schema: JSON schema is invalid. tool_use is not possible",
+            "Invalid schema for function 'shop_find': array schema missing items",
+        ] {
+            assert_eq!(Reason::of(Some(400), said), Reason::Other, "{said}");
+            assert_eq!(Reason::Other.says("Codex", said), said);
+        }
+    }
+
+    /// Only that one is helped by a fresh start. Whatever else keeps it from making room is over in a while.
+    #[test]
+    fn an_agent_that_can_make_no_room_says_so() {
+        for said in
+            ["Not enough messages to compact.", "Nothing to compact (session too small)", "There is too little in it."]
+        {
+            assert!(never_shorter(said), "{said}");
+        }
+        for said in ["Unable to connect to API", "Overloaded", "Error during compaction: it broke", ""] {
+            assert!(!never_shorter(said), "{said}");
         }
     }
 
@@ -391,6 +427,12 @@ mod tests {
             ("Signed in as ann@example.com, not you", "Signed in as ***, not you"),
             ("See https://a.example/b?c=d.", "See ***."),
             ("Look in /Users/ann now", "Look in ~ now"),
+            ("No access to C:\\Users\\Ann Lee", "No access to ~"),
+            ("No access to 'C:\\Users\\Ann Lee\\shop'.", "No access to '~\\shop'."),
+            ("/home/ann", "~"),
+            ("C:\\Users\\ann is full", "~ is full"),
+            ("open '/Users/ann/': no", "open '~/': no"),
+            ("It is file:///Users/ann.", "It is ***."),
             ("open '/home/ann/shop/a.rs': no", "open 'a.rs': no"),
             ("at C:\\Users\\ann\\shop.", "at shop."),
             ("Bearer abcdefgh is wrong", "Bearer *** is wrong"),

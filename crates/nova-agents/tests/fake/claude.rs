@@ -229,7 +229,7 @@ impl Claude {
             "compact_metadata": {"trigger": trigger, "pre_tokens": USED, "post_tokens": SHORT}}));
         send(
             json!({"type": "user", "isSynthetic": true, "parent_tool_use_id": null, "uuid": "sum", "session_id": "s1",
-            "message": {"role": "user", "content": "They said hello."}}),
+            "message": {"role": "user", "content": SUMMED}}),
         );
     }
 
@@ -822,3 +822,9 @@ impl Fake for Claude {
         )
     }
 }
+
+/// As it says that since 2.1: the words around it are for itself alone.
+const SUMMED: &str = "This session is being continued from a previous conversation that ran out of context. The summary below \
+                      covers the earlier portion of the conversation.\n\nThey said hello.\n\nIf you need specific details \
+                      from before compaction (like exact code snippets, error messages, or content you generated), read the \
+                      full transcript at: /home/somebody/.claude/projects/shop/s1.jsonl";

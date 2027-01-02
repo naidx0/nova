@@ -143,3 +143,65 @@ async fn what_the_last_agent_noted_goes_on_to_the_next_one_and_is_seen_by_nobody
     });
     assert!(!seen, "it is for agents");
 }
+
+/// Its program lost its session, or something that it heard was taken back: then it is told of all that was said, not only of
+/// what came after its last turn. So much goes with the message, and it stays whole when Nova ends before that one goes.
+#[tokio::test]
+async fn one_that_lost_a_long_session_is_told_of_all_of_it() {
+    for how in ["lost", "taken back"] {
+        let (folder, mut host, mut w) = desk().await;
+        let id = MemoryId::new();
+        let text = "Always round the till to five.".to_owned();
+        w.ok(Act::Remember { id, text, folder: None, at: None }).await;
+        fs::write(folder.path().join("go"), "").unwrap();
+        let other = w.thread_with(pick("fine")).await;
+        w.look_at(other).await;
+        w.say(other, "full 1 1000000\nsay Known").await;
+        w.ended(other, 1).await;
+        let thing = long(&mut w).await;
+        host.kill();
+        if how == "lost" {
+            fs::write(folder.path().join("refuses"), "Pretend no longer has this session. Start a new one.").unwrap();
+        }
+        host.start_again();
+        let mut w = Window::open(folder.path());
+        w.look_at(thing).await;
+        if how != "lost" {
+            w.ok(Act::Forget { id, at: None }).await;
+        }
+        w.say(thing, "say I go on").await;
+        w.until("the answer", |w| w.words(thing).last() == Some(&"I go on") && !w.busy(thing)).await;
+        let (about, missed) = heard(folder.path());
+        let all = about + &missed;
+        assert!(all.contains("The till has to round up") && all.contains("Answer 59"), "{how}: {}", all.len());
+        let anew = "The agent's session was missing, so Nova sent it a summary.";
+        assert_eq!(w.notes(thing).contains(&anew), how == "lost", "{how}: {:?}", w.notes(thing));
+    }
+}
+
+/// What it noted can hold a sentence that the person took back.
+#[tokio::test]
+async fn what_an_agent_noted_goes_with_a_sentence_that_it_heard_there() {
+    let (folder, _host, mut w) = desk().await;
+    let id = MemoryId::new();
+    let text = "Always round the till to five.".to_owned();
+    w.ok(Act::Remember { id, text, folder: None, at: None }).await;
+    let thing = long(&mut w).await;
+    w.say(thing, "full 62\nshorten The boss wants it to round to five\nsay Shorter").await;
+    w.ended(thing, 62).await;
+    let noted = || {
+        let mut store = nova_store::Store::open(&folder.path().join("nova.db")).unwrap();
+        store.write(nova_store::Keep::Soon, |w| w.kept::<serde_json::Value>("summary", thing.0)).unwrap().0
+    };
+    assert!(noted().is_some());
+    w.ok(Act::Forget { id, at: None }).await;
+    assert!(noted().is_none(), "no word of it stays");
+    for n in 0..20 {
+        w.say(thing, &format!("say More {n} {}", "word ".repeat(800))).await;
+        w.ended(thing, 63 + n).await;
+    }
+    say_as(&mut w, thing, "say I go on", made("fine")).await;
+    w.ended(thing, 83).await;
+    let (about, missed) = heard(folder.path());
+    assert!(!(about + &missed).contains("what the last agent noted"));
+}

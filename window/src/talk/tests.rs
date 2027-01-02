@@ -10904,6 +10904,11 @@ fn a_request_that_failed_is_one_plain_line_or_mended_with_a_quiet_one() {
         s.until(button, |s| s.each(".goes-on button").first().is_some_and(|it| it == button));
         assert!(s.says(".talk").contains(says) && !s.says(".ended").contains("example"), "{}", s.says(".talk"));
         s.run(600.0);
+        // The reason and what helps belong together, and do not touch.
+        let (why, ways) = (*s.all(".ended").last().unwrap(), s.all(".goes-on button")[0]);
+        let (why, ways) = (s.rect(why), s.rect(ways));
+        let between = ways[1] - (why[1] + why[3]);
+        assert!((between - 12.0).abs() < 0.6, "{button}: {between}");
         s.shots(&button.replace(' ', "-").to_lowercase(), &[(860.0, 700.0), (1440.0, 900.0)], 400.0);
     }
 }

@@ -24,7 +24,7 @@
 //! `behind`, `run`, `ran`, `read`, `say`, and at the end `done` or `fail` with what it reports),
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
-//! `answers <model>` (from now on that one does), `full <percent> <tokens>` (so full is its memory now, and so many it holds; the second can be left out), `shorten <words>` (makes it a tenth of that, and these are what it knows of all of it then, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log),
+//! `answers <model>` (from now on that one does), `full <percent> <tokens>` (so full is its memory now, and so many it holds; the second can be left out), `shorten <words>` (makes it a tenth of that, and these are what it knows of all of it then, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log; what stands in `shortens-not` there keeps it from that),
 //! `packs <percent>` (so full it is from now on each time that it made its memory shorter), `grows <percent>` (so much more of
 //! it is full, and at 80% it makes it shorter at the end of its turn),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
@@ -1536,6 +1536,12 @@ impl Talk {
                         self.rest(Some(20)).await?;
                     }
                     self.tell(Event::Shortens(false)).await?;
+                    // What keeps it from that: the words of `fail`, or `limit` and its minutes.
+                    if let Ok(why) = fs::read_to_string(self.log.0.with_file_name("shortens-not")) {
+                        let Some(count) = why.strip_prefix("limit ") else { return Err(self.fails(&why).await) };
+                        let until = nova_store::now() + count.parse().unwrap_or(1) * 60_000;
+                        return Err(End::Ended(Why::Limit { until: Some(until) }));
+                    }
                     self.used = self.packs.map_or(self.used / 10, |it| self.all * it / 100).max(LEAST);
                     self.long = false;
                     if rest == "unseen" {
