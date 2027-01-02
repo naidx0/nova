@@ -644,6 +644,8 @@ pub(crate) const AT_WORK_BEFORE: &str = "At work";
 /// As the engine says it.
 pub const SHORTENS: &str = "Shortening its memory";
 pub const WRITES: &str = "Writing";
+/// To another session, whose name stands in the talk.
+pub const SENDS: &str = "Sending a message";
 pub const THOUGHT: &str = "Thought";
 pub const HEARD: &str = "Reply from";
 pub const FAILED: &str = "failed";
@@ -777,6 +779,14 @@ pub fn named(did: &Did) -> String {
     }
 }
 
+/// The same in a line for several steps: of a page the name of its site, for the whole address is in its own line.
+fn in_short_of(did: &Did) -> String {
+    match without_scheme(did.called()) {
+        Some(bare) => bare.split(['/', '?', '#']).next().unwrap_or(bare).into(),
+        None => named(did),
+    }
+}
+
 /// An address as one says it: "example.com/prices".
 pub(crate) fn without_scheme(name: &str) -> Option<&str> {
     let at = ["https://", "http://"].iter().find(|it| name.starts_with(**it))?;
@@ -873,7 +883,7 @@ pub(crate) fn opened(all: &[&Did]) -> String {
     let well: Vec<_> = all.iter().copied().filter(|it| it.no.is_none()).collect();
     let of = if well.is_empty() { all } else { &well };
     let mut names: Vec<String> = vec![];
-    for name in of.iter().map(|it| named(it)) {
+    for name in of.iter().map(|it| in_short_of(it)) {
         if !names.contains(&name) {
             names.push(name);
         }
@@ -937,7 +947,7 @@ fn of_a_deed(all: &[&Did]) -> String {
         return format!("looked for {GONE}{times}");
     }
     let all = &there[..];
-    let mut names: Vec<_> = all.iter().map(|it| named(it)).collect();
+    let mut names: Vec<_> = all.iter().map(|it| in_short_of(it)).collect();
     names.dedup();
     let more = match (names.len(), all.len()) {
         (1, 1) => String::new(),

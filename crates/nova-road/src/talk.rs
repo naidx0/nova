@@ -49,7 +49,7 @@ fn stays(row: &Row) -> bool {
         Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
         // All that these say was put together when they got their number.
         Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Thinks { .. } => true,
-        Is::Chapter | Is::Service | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
+        Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
         Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
         Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) | Is::Over(..) => false,
     }
@@ -172,7 +172,6 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Thinks { text, open, .. } => {
             json!({"line":nova_model::plain_line(&text), "open":open, "whole":open.then_some(text)})
         }
-        Is::Chapter | Is::Service => json!({}),
         Is::Quiet { says, figure, wrong, open, .. } => {
             json!({"line":says, "result":figure, "wrong":wrong, "folds":true, "open":open})
         }

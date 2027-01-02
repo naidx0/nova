@@ -3228,7 +3228,8 @@ impl Chat {
         let over = steps.len().saturating_sub(LAST);
         let runs = steps[..over].iter().filter(|it| it.1);
         let wanted: Vec<u64> = runs.chain(&steps[over..]).map(|it| it.0).collect();
-        last.retain(|it| wanted.contains(&it.0) || now - it.1 < STANDS);
+        // A clock that was set back would hold them until it has caught up.
+        last.retain(|it| wanted.contains(&it.0) || (0..STANDS).contains(&(now - it.1)));
         let new = wanted.iter().filter(|n| last.iter().all(|it| it.0 != **n)).copied().collect::<Vec<_>>();
         let free = wanted.len().saturating_sub(last.len());
         last.extend(new.into_iter().take(free).map(|n| (n, since)));
@@ -3741,6 +3742,10 @@ impl Chat {
                 (since(), says(newest.1))
             }
             (Body::Call(call), None) => (last.at + call.took.unwrap_or(0), idle.into()),
+            // Never the name of another session, which its line in the talk has (#753, number 204).
+            (Body::Did(did), None) if self.reads_above && matches!(did.what, What::Told | What::Asked) => {
+                (since(), words::SENDS.into())
+            }
             (Body::Did(did), None) if did.no.is_none() && !starts(last) => (since(), words::AT_WORK.into()),
             (Body::Thought { took, .. }, None) => (last.at + took.unwrap_or(0), idle.into()),
             _ => (last.at, idle.into()),

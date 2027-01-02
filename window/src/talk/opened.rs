@@ -127,13 +127,10 @@ pub fn says_high(many: usize) -> f32 {
 }
 
 /// This step goes into the line above, or did with others: all over it stays where it is.
-pub fn joins(doc: &mut Document, _gone: &[NodeId]) {
+pub fn joins(doc: &mut Document) {
     let (root, now) = (doc.root(), doc.now);
     doc.set_state(root, GoesOn(now, None));
 }
-
-/// Nothing comes up by the line that went: each step has a line of its own.
-pub fn joined(_doc: &mut Document, _list: NodeId, _by: f32) {}
 
 /// It came just now, and not with the talk.
 fn comes(doc: &mut Document, node: NodeId, came: bool) {

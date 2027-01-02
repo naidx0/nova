@@ -86,9 +86,6 @@ pub enum Is<'a> {
         changes: Option<Changes>,
         open: bool,
     },
-    /// Nobody makes these two any more: an opened turn has the rows that stood there. One line in `talk/mod.rs` still names them.
-    Chapter,
-    Service,
     /// What it thought, all of it. `live`: more of it comes.
     Thinks {
         text: Cow<'a, str>,

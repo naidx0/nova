@@ -993,7 +993,6 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             some(&[name, figure, &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed))])
         }
         Is::Thinks { text, .. } => text.to_string(),
-        Is::Chapter | Is::Service => String::new(),
         Is::Quiet { says, figure, .. } => some(&[says, figure]),
         Is::Saw(all) => all.iter().map(|it| crate::files::shot_called(nova, it)).collect::<Vec<_>>().join("\n"),
         Is::Read { open: false, .. } => String::new(),
@@ -1094,7 +1093,6 @@ fn stands(around: &Around, row: &Row) -> Option<(Whose, [i32; 2])> {
         Is::Head { .. } => (Its, [6; 2]),
         Is::Fold { .. } => (Its, [4; 2]),
         // What it thinks stands where its next step comes, and that moves nothing.
-        Is::Chapter | Is::Service => return None,
         Is::Quiet { .. } | Is::Thinks { .. } => (Its, [6; 2]),
         Is::Files(_) => (Under, [0, 5]),
         Is::Made(_) | Is::Saw(_) => (Under, [0; 2]),
@@ -1283,7 +1281,7 @@ fn kind(is: &Is) -> &'static str {
         Is::Live { .. } => "row-live",
         Is::Head { .. } => "row-heads",
         Is::Thinks { .. } => "row-thinks",
-        Is::Chapter | Is::Service | Is::Quiet { .. } => "row-quiet",
+        Is::Quiet { .. } => "row-quiet",
         Is::Read { .. } => "row-read",
         Is::Made(_) => "row-made",
         Is::Saw(_) => "row-saw",
@@ -1342,7 +1340,6 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends)
         }
         Is::Thinks { text, open, live } => _ = opened::thinks(doc, node, nova, (thing, id), &text, [open, live]),
-        Is::Chapter | Is::Service => {}
         Is::Quiet { says, figure, wrong, open, .. } => {
             _ = opened::quiet(doc, node, (thing, id), [says, figure], wrong, open)
         }
