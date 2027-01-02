@@ -348,8 +348,12 @@ impl Page {
         if !sits {
             under.addSubview(view);
         }
-        let (wide, high) = self.out_of_sight();
-        let away = CGRect { origin: CGPoint::ZERO, size: CGSize { width: wide.into(), height: high.into() } };
+        // One that somebody left keeps its size. In another one it may be shorter, and that cuts how far it was scrolled.
+        let (wide, high) = self.sat.get().filter(|_| self.is_persons() && !self.lent()).unwrap_or_else(|| {
+            let (wide, high) = self.out_of_sight();
+            (wide.into(), high.into())
+        });
+        let away = CGRect { origin: CGPoint::ZERO, size: CGSize { width: wide, height: high } };
         view.setFrame(room.map_or(away, NSView::bounds));
         view.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
