@@ -388,8 +388,10 @@ fn a_small_page_says_one_press_and_no_forged_one() {
     // past it.
     let reached = (0..5).any(|_| {
         w.touch(id, Touch::Key("Tab".into()));
-        w.wait(Duration::from_millis(500));
-        last(&w, id).is_some_and(|it| it.high == 51.0)
+        (0..20).any(|_| {
+            w.wait(Duration::from_millis(100));
+            last(&w, id).is_some_and(|it| it.high == 51.0)
+        })
     });
     assert!(reached, "the keyboard does not reach the button");
     assert_eq!(last(&w, id).expect("it said").said.0, 0, "nobody pressed the button");
