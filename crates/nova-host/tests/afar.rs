@@ -2081,7 +2081,7 @@ async fn does_at_last(seat: &mut Seat, act: Act) {
         loop {
             match seat.act(act.clone()).await {
                 Outcome::Ok => return,
-                Outcome::No(why) if why.words.contains("is away") => {
+                Outcome::No(why) if why.words.contains("is offline") => {
                     tokio::time::sleep(Duration::from_millis(30)).await
                 }
                 Outcome::No(why) => panic!("{act:?}: {}", why.words),
