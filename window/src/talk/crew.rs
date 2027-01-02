@@ -796,8 +796,14 @@ fn stands(it: &Helper) -> Stands {
 
 pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     if let Some(took) = it.took {
+        let done = it.fares(now()) == Fares::Done;
         let node =
-            clock::tells(doc, at, it.since + took, |ms| if ms < 60_000 { "Done".into() } else { words::passed(ms) });
+            clock::tells(
+                doc,
+                at,
+                it.since + took,
+                move |ms| if done && ms < 60_000 { "Done".into() } else { words::passed(ms) },
+            );
         doc.add_class(node, "digits");
         doc.add_class(node, "clock");
         node

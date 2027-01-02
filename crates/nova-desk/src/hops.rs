@@ -304,6 +304,8 @@ pub struct Job {
     took: Ms,
     /// The agents that they run in, each once. How many they are its name says.
     pub signs: Vec<String>,
+    /// Agent, helper name and model, also while the finished block is folded.
+    pub models: Vec<(String, String, String)>,
     /// It shows who helps: while one is at work, or when a person opened it.
     pub open: bool,
     /// In the order in which they were sent. None when it is only its head.
@@ -530,6 +532,8 @@ impl Desk {
         let (asks, ends) = (stand.needs, stand.ends);
         let works = ends.all - ends.over;
         let signs = signs(things.iter().map(|it| self.provider(it.id).to_owned()));
+        let models =
+            things.iter().map(|it| (self.provider(it.id).to_owned(), it.name.clone(), self.runs_as(it.id))).collect();
         // In the order in which they were sent: they stand in the middle of a talk, and nobody changes place there.
         let open = open || works > 0 || asks > 0 || who.len() == 1;
         let crew: Vec<Helper> = if open { who.iter().filter_map(|it| self.helper(*it)).collect() } else { vec![] };
@@ -560,7 +564,7 @@ impl Desk {
         });
         let lines = open.then(|| self.of_block(thing, row)).flatten().map(|all| self.lines_of(thing, row, &all));
         let lines = lines.unwrap_or_default();
-        Job { name, ends, asks, stand, took, signs, open, crew, lines, messages, among }
+        Job { name, ends, asks, stand, took, signs, models, open, crew, lines, messages, among }
     }
 
     /// The same in Nova's own talk, where each is a task: it stays what it was when its session is at something else by now.
@@ -577,6 +581,7 @@ impl Desk {
             Some(self.lines_of(chat.thing, row, &self.of_block(chat.thing, row)?))
         });
         let signs = signs(crew.iter().map(|it| it.agent.clone()));
+        let models = crew.iter().map(|it| (it.agent.clone(), it.does.clone(), it.model.clone())).collect();
         let open = open || crew.len() == 1;
         Job {
             name,
@@ -585,6 +590,7 @@ impl Desk {
             stand,
             took: end - began,
             signs,
+            models,
             open,
             crew: if open { crew } else { vec![] },
             lines: lines.unwrap_or_default(),

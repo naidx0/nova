@@ -686,7 +686,7 @@ fn pictures_of_helper_hover_details() {
             s.run(400.0);
         }
         let mut tips = stencil_kit::TooltipLayer::default();
-        for (name, at) in [("header", s.part(head, ".job-name")), ("provider", s.one(".job-head .pile-one"))] {
+        for (name, at) in [("header", s.part(head, ".job-name")), ("provider", s.all(".job-head .pile-one")[0])] {
             hover_text(&mut s, at);
             tips.sync(&mut s.window.ui);
             s.still(&format!("helper-{name}-hover-{wide}"));

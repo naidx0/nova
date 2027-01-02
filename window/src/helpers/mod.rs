@@ -463,12 +463,22 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
     let (id, places) = (it.id, it.places());
     // Nobody is there any more, so nobody can be chosen.
     let only = only.filter(|only| places.len() > 1 && places.iter().any(|it| place_key(it.0) == **only));
-    let lines: Vec<_> = it
+    let all: Vec<_> = it
         .lines
+        .iter()
+        .cloned()
+        .map(|mut line| {
+            if let Some(on) = &mut line.on {
+                on.nick = place_label(on, &places);
+            }
+            line
+        })
+        .collect();
+    let lines: Vec<_> = all
         .iter()
         .filter(|it| only.is_none_or(|only| it.on.as_ref().is_some_and(|on| place_key(on) == *only)))
         .collect();
-    let columns = how::columns(it.lines.iter().map(|it| (&*it.it.does, it.on.as_ref())));
+    let columns = how::columns(all.iter().map(|it| (&*it.it.does, it.on.as_ref())));
     // One alone has the way in its own talk.
     let stops: Vec<_> = lines.iter().map(|it| it.to).filter(|it| nova.desk.can_stop(*it)).collect();
     let stop_all = only
