@@ -1745,3 +1745,57 @@ fn a_bar_within_a_name_is_a_bar_in_numbers_and_steps_too() {
     assert!(said.contains("Orders | all") && said.contains("Photos | all"), "{said}");
     assert!(said.contains("3.1 GB, 212 files") && !said.contains('\\'), "{said}");
 }
+
+/// Prose columns keep the kit's record layout, including the guess in a detail cell.
+#[test]
+fn table_prose_records_keep_advice_without_grid_tracks() {
+    let long = "A sentence with enough words to be read as a detail. ".repeat(5);
+    let text = format!(
+        "| Name | Reason | Detail |\n|---|---|---|\n| Alpha | * {long} | {long} |\n| Beta | short | short |\n| Gamma | short | short |\n"
+    );
+    let mut s = answer(&text);
+    s.run(200.0);
+    assert_eq!(s.all(".answer .md-recs").len(), 1);
+    assert_eq!(s.all(".answer dd.advice > em").len(), 1);
+    assert!(s.all(".answer .tbl.even").is_empty(), "records own their column sizes");
+    assert!(s.says(".answer dd.advice").contains(&long));
+    s.in_all_looks("table-prose-advice");
+}
+
+/// Sorting stays available in the stacked view, and labels stay with their cells.
+#[test]
+fn table_sort_survives_stacking_and_return_to_wide() {
+    let name = "unbrokenname".repeat(8);
+    let text = format!(
+        "| Name | Detail | Count |\n|---|---|---|\n| C | {name} | 2 |\n| A | {name} | 3 |\n| B | {name} | 1 |\n"
+    );
+    let mut s = answer(&text);
+    let table = s.one(".answer .tbl");
+    let resize = |s: &mut Screen, width: usize| {
+        s.window.ui.set_style(table, &format!("width: {width}px; max-width: {width}px"));
+        s.run(300.0);
+    };
+    resize(&mut s, 700);
+    assert!(s.window.ui.has_class(table, "broad"));
+    let head = s.all(".answer th")[2];
+    s.press_with(head, PointerButton::Primary);
+    assert_eq!(first(&s), ["A", "C", "B"]);
+    resize(&mut s, 480);
+    assert!(s.window.ui.has_class(table, "stacks"));
+    assert!(!s.window.ui.has_class(table, "broad"));
+    assert!(s.rect(head)[3] > 0.0, "the sort header is visible and usable");
+    for cell in s.all(".answer td[data-head]") {
+        assert!(s.window.ui.attr(cell, "data-head").unwrap().text().is_some_and(|it| it == "Detail" || it == "Count"));
+    }
+    assert_eq!(s.all(".answer td[data-head]").len(), 6);
+    let row = s.one(".answer tbody tr");
+    assert!(s.rect(row)[2] <= 481.0, "stacked rows fit their container");
+    s.shot("table-sort-narrow");
+    s.press_with(head, PointerButton::Primary);
+    assert_eq!(first(&s), ["B", "C", "A"]);
+    assert_eq!(s.window.ui.attr(head, "aria-sort").unwrap().text().unwrap(), "ascending");
+    resize(&mut s, 700);
+    assert!(s.window.ui.has_class(table, "broad"));
+    assert_eq!(first(&s), ["B", "C", "A"]);
+    s.shot("table-sort-wide");
+}

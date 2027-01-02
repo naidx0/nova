@@ -2902,4 +2902,41 @@ mod tests {
             ["Today at 9:00", "Tomorrow at 0:00", "Sunday at 8:00", "24 January at 8:00"]
         );
     }
+    #[test]
+    fn words_table_stars_leave_names_globs_and_code_alone() {
+        for cell in ["*.rs", "*args", "*foo", "*Check `*.rs`", "**bold**", "*italic*"] {
+            let text = format!("| Name | Value |\n|---|---|\n| item | {cell} |\n");
+            assert_eq!(starred(&text), text, "{cell}");
+        }
+        for cell in ["* Advice", "* Check `*.rs`", "* **Best** choice"] {
+            let text = format!("| {cell} |\n");
+            let rest = cell.strip_prefix("* ").unwrap();
+            assert_eq!(starred(&text), format!("| *{rest}* |\n"));
+        }
+    }
+
+    #[test]
+    fn words_table_fences_keep_their_character_and_opening_length() {
+        for (open, inner, close) in [
+            ("````markdown", "```", "````"),
+            ("~~~~~", "~~~~", "~~~~~"),
+            ("```", "~~~", "```"),
+            ("~~~~", "````", "~~~~"),
+            ("````", "```` trailing", "````"),
+        ] {
+            let code = format!("{open}\n{inner}\n| * Advice | hidden |\n{close}\n");
+            assert_eq!(starred(&code), code);
+            assert!(columns(&code).is_empty(), "{code}");
+            let text = format!("{code}| * Advice | visible |\n");
+            assert_eq!(starred(&text), format!("{code}| *Advice* | visible |\n"));
+            assert_eq!(columns(&text).len(), 1);
+        }
+    }
+
+    #[test]
+    fn words_table_names_do_not_reserve_an_advice_dot() {
+        assert_eq!(columns("| *args |"), columns("| xargs |"));
+        assert_eq!(columns("| *.rs |"), columns("| x.rs |"));
+        assert!(columns("| * Advice |")[0][0][0] > columns("| Advice |")[0][0][0]);
+    }
 }
