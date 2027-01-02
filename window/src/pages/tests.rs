@@ -2763,10 +2763,10 @@ fn nothing_is_filled_in_when_it_was_switched_off_while_hello_asked() {
     says(&mut s, News::Address(format!("{DOOR}/in")));
     forms_at(&mut s, DOOR);
     super::fills::leaves_out(&mut s.window.nova, "shop.example");
-    super::signed::fills_in(&mut s.window.nova, thing, "ada");
+    super::signed::sign_in(&mut s.window.nova, thing, "ada", |_, _| {});
     assert!(did(&s, "fill ").is_empty());
     says(&mut s, News::Address("https://other.example/in".into()));
-    super::signed::fills_in(&mut s.window.nova, thing, "ada");
+    super::signed::sign_in(&mut s.window.nova, thing, "ada", |_, _| {});
     assert_eq!(did(&s, "fill ").len(), 1, "elsewhere it is");
 }
 
@@ -3904,6 +3904,40 @@ fn hello_is_asked_at_the_first_filling_in_and_not_again() {
     forms(&mut s, &["ada", "bob"]);
     s.press(ada);
     assert_eq!(after(&s), (2, 2));
+}
+
+/// One press signs in, and one reads what came of it. What is a code, another address or a form for more is the person's.
+#[test]
+fn one_press_signs_in_and_says_what_came_of_it() {
+    use nova_pages::{SignedIn, Stop};
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    hello(&mut s, [me()]);
+    for (came, says) in [
+        (Ok(SignedIn::In), "Signed in to shop.example as ada."),
+        (Ok(SignedIn::Refused), "shop.example didn't accept this password."),
+        (Ok(SignedIn::Code), "shop.example asks for a code. Enter it to finish signing in."),
+        (Err(Stop::Robot), "The site wants to check that you're not a robot. Finish it yourself."),
+        (
+            Err(Stop::Elsewhere("https://other.example".into())),
+            "The site asks at another address, https://other.example. Nothing was filled in there.",
+        ),
+    ] {
+        web(&mut s.window.nova).signed.came.push_back(came);
+        forms(&mut s, &["ada"]);
+        s.press(".page-sign .page-way");
+        assert_eq!(s.window.nova.note(), Some(says));
+        assert!(s.all(".page-sign").is_empty());
+    }
+    assert_eq!((after(&s), did(&s, "write ").len()), ((1, 5), 0));
+    // What Nova knows of it is written there, and nothing is sent.
+    web(&mut s.window.nova).signed.came.push_back(Err(Stop::More));
+    s.window.nova.untell();
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    assert_eq!((did(&s, "write ").len(), s.window.nova.note()), (1, None));
 }
 
 /// Its store takes everything but the lock with which passwords are sealed.

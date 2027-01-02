@@ -232,11 +232,12 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 14] = [
+const TIMERS: [Timer; 15] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
     Timer::Taken,
+    Timer::Enters,
     Timer::Fetched,
     Timer::Whole,
     Timer::Kept,

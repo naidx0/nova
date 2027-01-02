@@ -1119,6 +1119,19 @@ impl std::fmt::Display for Stop {
     }
 }
 
+/// A sign-in that is on its way.
+pub struct Trying {
+    /// The very address it is for.
+    pub origin: String,
+    pub name: String,
+    pub secret: Secret,
+    /// What was sent last: the password, or only the name. None: nothing yet.
+    pub sent: Option<bool>,
+    pub began: Instant,
+    pub step: Instant,
+    pub done: Box<dyn FnOnce(Result<SignedIn, Stop>)>,
+}
+
 /// What a page knows of signing in there.
 #[derive(Default)]
 pub struct Signing {
@@ -1133,6 +1146,7 @@ pub struct Signing {
     pub offered: Option<Sent>,
     /// The cookies that were there while the form stood, each with a sign of its value.
     pub before: Vec<(String, u64)>,
+    pub trying: Option<Trying>,
     signs: RandomState,
 }
 

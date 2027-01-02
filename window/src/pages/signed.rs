@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use nova_desk::{DOORS, SignIns, Strip, View};
 use nova_model::{Kind, Profile, SiteMay, ThingId};
 use nova_pages::{
-    Agents, Code, Form, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, Start, hello, scheme, site_of,
+    Agents, Code, Form, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, SignedIn, Start, Stop, hello, scheme,
+    site_of,
 };
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
@@ -156,6 +157,9 @@ pub struct Signed {
     /// Its question stays on the screen until the test answers it.
     #[cfg(test)]
     pub hello_stands: Option<Vec<Box<dyn FnOnce(&mut Nova, Hello) + Send>>>,
+    /// What comes of the next sign-ins that Nova makes in a test.
+    #[cfg(test)]
+    pub came: std::collections::VecDeque<Result<SignedIn, Stop>>,
     /// Whether the key of Hello is still there in a test. Nothing said: it is.
     #[cfg(test)]
     pub hello_holds: Option<Option<bool>>,
@@ -957,33 +961,89 @@ fn answers(nova: &mut Nova, thing: ThingId, yes: bool) {
     nova.focus_box();
 }
 
-/// The first one after the person came asks Windows Hello.
+/// Their press on a name signs in with it.
 fn fills(nova: &mut Nova, thing: ThingId, name: &str) {
+    // Where the site leads afterwards can be another one.
+    let at = page(nova, thing).map(|it| it.form.as_ref().map_or(&it.address, |form| &form.origin));
+    let site = at.map(|at| known::site(at).to_owned()).unwrap_or_default();
+    let of = name.to_owned();
+    sign_in(nova, thing, name, move |n, came| says_came(n, thing, &site, &of, came));
+}
+
+/// Nova signs in on this page with what is kept for its very address, once: see `nova_pages::Pages::sign_in`. The first one
+/// after the person came asks Windows Hello. `then` hears what came of it, and nothing where the page goes before or the
+/// person said no to Hello, which is said to them.
+pub fn sign_in(
+    nova: &mut Nova,
+    thing: ThingId,
+    name: &str,
+    then: impl FnOnce(&mut Nova, Result<SignedIn, Stop>) + Send + 'static,
+) {
     let (all, name) = (logins(nova), name.to_owned());
     // Without Hello nothing is sealed, unless it was there once.
     if all.is_open() || seen(nova).signed.nothing_seals() && !all.can_seal() {
-        fills_in(nova, thing, &name);
+        enters(nova, thing, &name, then);
     } else {
-        after_hello(nova, move |n| fills_in(n, thing, &name));
+        after_hello(nova, move |n| enters(n, thing, &name, then));
     }
 }
 
-pub(super) fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
+fn enters(
+    nova: &mut Nova,
+    thing: ThingId,
+    name: &str,
+    then: impl FnOnce(&mut Nova, Result<SignedIn, Stop>) + Send + 'static,
+) {
     // They can have switched it off while Hello asked.
     if !page(nova, thing).is_some_and(|it| fills::may(nova, &it.address)) {
         return;
     }
     #[cfg(test)]
-    web(nova).did(thing, format_args!("fill {name}"));
+    {
+        web(nova).did(thing, format_args!("fill {name}"));
+        if let Some(came) = web(nova).signed.came.pop_front() {
+            hush(nova, thing);
+            return then(nova, came);
+        }
+    }
+    let post = nova.post();
+    seen(nova).with(thing, |pages, id| {
+        pages.sign_in(id, name, move |came| post.send(move |n: &mut Nova| then(n, came)));
+    });
+    hush(nova, thing);
+}
+
+/// What the person reads of it, at the page where they pressed.
+fn says_came(nova: &mut Nova, thing: ThingId, site: &str, name: &str, came: Result<SignedIn, Stop>) {
+    nova.tell_at(
+        thing,
+        match came {
+            Ok(SignedIn::In) if name.is_empty() => format!("Signed in to {site}."),
+            Ok(SignedIn::In) => format!("Signed in to {site} as {name}."),
+            Ok(SignedIn::Refused) => format!("{site} didn't accept this password."),
+            Ok(SignedIn::Code) => format!("{site} asks for a code. Enter it to finish signing in."),
+            // They know it, for they did it.
+            Err(Stop::Closed) => return,
+            // What Nova knows of it is written there, and the rest is theirs.
+            Err(Stop::More) => return fills_in(nova, thing, name),
+            Err(Stop::Locked(why)) => locks::far(nova).map_or(why, Into::into),
+            Err(why) => why.to_string(),
+        },
+    );
+}
+
+/// Only writes it there. What is sent, and when, is the person's.
+fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
+    #[cfg(test)]
+    web(nova).did(thing, format_args!("write {name}"));
     let post = nova.post();
     seen(nova).with(thing, |pages, id| {
         pages.fill(id, name, move |done| {
             if let Err(why) = done {
-                post.send(move |n: &mut Nova| n.tell(locks::far(n).map_or(why, Into::into)));
+                post.send(move |n: &mut Nova| n.tell(why));
             }
         });
     });
-    hush(nova, thing);
 }
 
 /// Not now: until the next form.

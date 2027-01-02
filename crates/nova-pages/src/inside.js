@@ -250,6 +250,23 @@
     return all.find((el) => /username/.test(el.autocomplete || "")) ||
       (pass && (all.find((el) => el.type === "email") || all.filter((el) => el.compareDocumentPosition(pass) & 4).at(-1)));
   };
+  // What sends the form: its own button, or the next one where no form is around it that says "sign in" or "next".
+  const ENTERS = /^(sign|log) ?(in|on)\b|^(next|continue|submit|enter|anmelden|einloggen|weiter|connexion|se connecter|suivant|continuer|iniciar sesi|acceder|entrar|siguiente|continuar|accedi|avanti|inloggen|volgende|zaloguj|dalej|logga in)/i;
+  const sender = (at) => {
+    const after = (el) => at.compareDocumentPosition(el) & 4;
+    const all = at.form ? [...at.form.elements].filter((el) => /^(submit|image)$/.test(el.type) && /^(button|input)$/.test(el.localName) && isSeen(el))
+      : [...document.querySelectorAll("button, input[type=submit], [role=button]")].filter((el) => !el.form && isSeen(el) && ENTERS.test((el.innerText || el.value || el.getAttribute("aria-label") || "").trim()));
+    return all.find(after) ?? all[0] ?? null;
+  };
+  const goal = (at) => {
+    if (!at.form) return "";
+    const own = sender(at), to = own?.getAttribute("formaction") ?? at.form.getAttribute("action");
+    if (/^\s*javascript:/i.test(to ?? "")) return "";
+    try { return to === null ? location.href : new URL(to, document.baseURI).href; } catch { return "about:blank"; }
+  };
+  // One of those that ask whether a person is there, as large as one sees them.
+  const isRobot = () => [...document.querySelectorAll("iframe")].some((el) =>
+    /recaptcha\/(api2|enterprise)\/bframe|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs|funcaptcha|captcha-delivery/.test(el.src) && isSeen(el) && el.getBoundingClientRect().height > 50);
   // The engine of Windows gives us the way to say it a moment after the document began. Until then it all waits here, in its
   // order.
   const unsaid = [];
@@ -1065,6 +1082,46 @@
       (pass || first).focus();
       return "done";
     },
+    // Where the form goes that one signs in with here. Nothing is written yet. `to` is empty where the site sends it by a
+    // script of its own, and that one is no stranger to what stands in its fields.
+    door(origin) {
+      if (window !== top || location.origin !== origin) return { why: "elsewhere" };
+      const all = fields().filter(asksWords), at = all[0] ?? whose();
+      if (!at) return { why: "none" };
+      // Who chooses a new password or writes one twice does more than sign in.
+      if (all.length > 1 || /new-password/.test(at.autocomplete || "")) return { why: "more" };
+      return { words: !!all.length, to: goal(at) };
+    },
+    // Writes them there and sends it. What was looked at before is looked at again, here and when it goes.
+    enters(origin, to, name, words) {
+      const door = nova.door(origin);
+      if (door.why) return door.why;
+      if (door.to !== to) return "elsewhere";
+      const pass = fields().find(asksWords), first = whose(pass), at = pass || first;
+      if (first && !first.readOnly && first.value !== name) nova.set(first, name);
+      if (pass) {
+        nova.set(pass, words);
+        secret.set(pass, words);
+        persons.add(pass);
+        hide();
+      }
+      const end = performance.now() + 2000;
+      // Many a site lets its button go only after it saw what was written.
+      const send = () => {
+        if (!at.isConnected || location.origin !== origin || goal(at) !== to || pass && pass.value !== words) return;
+        const button = sender(at);
+        if (button?.disabled && performance.now() < end) return setTimeout(send, 50);
+        if (button && !button.disabled) button.click();
+        else if (at.form) at.form.requestSubmit();
+        else for (const type of ["keydown", "keypress", "keyup"]) {
+          at.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true }));
+        }
+      };
+      setTimeout(send, 50);
+      return pass ? "words" : "name";
+    },
+    // What stands in the way after that.
+    asks: () => fields().some(isCode) ? "code" : isRobot() ? "robot" : fields().some(asksWords) ? "words" : "",
     text: () => [document.body?.innerText ?? "", ...[...unfolded].filter((it) => it.isConnected).map(plain)].join("\n").trimEnd(),
     unfolded: (el) => [...unfolded].filter((it) => el.contains(it)).map((it) => "\n" + plain(it)).join(""),
     // Where a press on it leads, for who does not press: an address, or words that lie folded there.

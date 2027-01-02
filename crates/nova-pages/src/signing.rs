@@ -507,6 +507,7 @@ impl Page {
             return;
         }
         // A code is good for once and nothing to keep.
+        let raw = form;
         let form = if form == 4 { 0 } else { form };
         let new = self.signing.borrow_mut().form.replace(form) != Some(2);
         let address = self.shared.board().address.clone();
@@ -537,6 +538,7 @@ impl Page {
                 .map(|origin| Form { names: names(&origin).unwrap_or_default(), origin }),
         ));
         self.waits_for_site();
+        self.enters_on(raw, new);
     }
 
     /// After something was sent: when the form stays away the site took it.
@@ -567,6 +569,7 @@ impl Page {
                 let marks = page.signing.borrow().marks(&all, now());
                 page.tell(News::Signed { address: at, door: Some(sent.origin.clone()), marks });
                 page.offers(sent);
+                page.enters_done();
             }
         });
     }
