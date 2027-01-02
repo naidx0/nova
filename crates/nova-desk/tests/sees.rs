@@ -10247,7 +10247,7 @@ fn a_helper_of_a_session_that_cannot_be_seen_now_is_no_session_of_its_own() {
     }
     hears_only(&mut w, 1);
     let name = w.app.desk.nick(0);
-    let line = |under: &[ThingId]| Some((format!("Helpers for sessions on {name}"), 3, 1, under.to_vec()));
+    let line = |under: &[ThingId]| Some((format!("Helpers for {name}"), 3, 1, under.to_vec()));
     let is_so = |w: &World, when: &str| {
         assert_eq!(helpers_line(w), line(&[asks]), "{when}");
         let alone = [works, asks, deep, done].map(|it| stands_alone(w, it));
