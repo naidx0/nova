@@ -58,27 +58,28 @@ def measured(exe, at):
 
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ask.add_argument("before")
+    ask.add_argument("before", help="one commit, or several with a comma between")
     ask.add_argument("--rounds", type=int, default=5)
     ask = ask.parse_args()
     room = pathlib.Path(tempfile.mkdtemp())
-    both = [built(ask.before, room), built(None, room)]
+    befores = ask.before.split(",")
+    both = [*(built(it, room) for it in befores), built(None, room)]
     times = [collections.defaultdict(list) for _ in both]
     for n in range(ask.rounds):
         # Who begins changes.
         for at in sorted(range(len(both)), reverse=n % 2 == 1):
             for key, ms in measured(*both[at]).items(): times[at][key].append(ms)
     print(f"\n{sys.platform}, {os.cpu_count()} processors, milliseconds, the median of {ask.rounds} rounds by turns (the fastest and the slowest)\n")
-    print(f"| Folder | | | {ask.before[:8]} | here | |\n|---|---|---|---:|---:|---|")
+    print(f"| Folder | | | {' | '.join(it[:8] for it in befores)} | here | |\n|---|---|---|{'---:|' * len(both)}---|")
     late = 0
-    for key in times[1]:
-        was, now = (statistics.median(all[key]) for all in times)
+    for key in times[-1]:
+        was, *_, now = (statistics.median(all[key]) for all in times)
         slow = now > was * 1.1 and now - was > PICTURE
         late += slow
         said = [f"{statistics.median(all[key]):.1f} ({min(all[key]):.1f} to {max(all[key]):.1f})" for all in times]
         print(f"| {' | '.join(key)} | {' | '.join(said)} | {'later' if slow else ''} |")
-    print(f"\n{late} of {len(times[1])} are later than before.")
-    run("git", "worktree", "remove", "--force", room / f"at-{ask.before[:8]}", cwd=ROOT)
+    print(f"\n{late} of {len(times[-1])} are later than before.")
+    for it in befores: run("git", "worktree", "remove", "--force", room / f"at-{it[:8]}", cwd=ROOT)
     shutil.rmtree(room, ignore_errors=True)
     sys.exit(late > 0)
 
