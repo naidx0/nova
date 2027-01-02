@@ -482,6 +482,33 @@ fn the_edge_of_who_helps_has_the_colour_of_its_row() {
     assert_eq!(colour(&s, edge, ink), colour(&s, row, ground), "under the pointer");
 }
 
+/// In a narrow window the list lies over the talk, on glass. There the colour of the edge is what one sees of that glass, or each icon
+/// would have a pale line round it.
+#[test]
+fn the_edge_of_who_helps_is_not_seen_on_the_list_over_a_talk() {
+    for look in ["night", "black", "dusk"] {
+        let (mut s, of, _) = with(&SAME);
+        let other = s.window.nova.desk.all_agents().into_iter().find(|it| *it != of).unwrap();
+        s.window.nova.act(|d| {
+            _ = d.set("frame", look);
+            d.go(View::Thing(other));
+        });
+        s.window.ui.set_viewport(480.0, 800.0, 2.0);
+        s.over_nothing();
+        s.run(600.0);
+        s.press("#fold");
+        s.over_nothing();
+        s.run(700.0);
+        let first = s.all(".left.over .crew .pile-one")[0];
+        let edge = s.window.ui.query_all_in(first, ".who-edge").unwrap()[0];
+        let colour = s.window.ui.node(edge).style().computed.color(stencil_ui::css::Property::Color).to_rgba8().rgb().0;
+        let ([x, y, _, h], image) = (s.rect(first), s.image());
+        let ground = image.pixels[(y + h / 2.0) as usize * 2 * image.width as usize + (x - 8.0) as usize * 2].0;
+        let far = colour.iter().zip(ground).map(|(a, b)| a.abs_diff(b)).max().unwrap();
+        assert!(far <= 3, "{look}: {colour:?} on {ground:?}");
+    }
+}
+
 /// So a list of ten that are over is not ten green marks.
 #[test]
 fn what_is_done_is_green_until_one_has_seen_it() {
