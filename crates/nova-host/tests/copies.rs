@@ -986,3 +986,21 @@ async fn a_fork_of_one_in_a_copy_begins_with_what_that_one_changed() {
     shop.w.until("it is there", |w| w.thing(new).copy.as_ref().is_some_and(|it| !it.there())).await;
     assert_eq!(shop.pay(), charges("stripe(cart)"));
 }
+
+/// The copy is made from the press on, and who is quick chooses while that goes on. What they chose counts.
+#[tokio::test]
+async fn who_chooses_the_same_folder_while_the_copy_is_made_gets_it() {
+    let mut shop = Shop::open().await;
+    (0..3_000).for_each(|n| fs::write(shop.at(&format!("{n}.md")), "more\n").unwrap());
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    let new = shop.forks(shop.home, false).await;
+    // It is on its way.
+    let at = shop.copy(new);
+    shop.w.until("it is being made", |_| at.exists()).await;
+    shop.w.ok(Act::InCopy { thing: new, on: false }).await;
+    shop.w.until("it goes", |_| !at.exists()).await;
+    shop.w.wait(300).await;
+    assert!(shop.w.thing(new).copy.is_none() && !at.exists());
+    assert!(shop.line(new).contains("in the same folder"), "{}", shop.line(new));
+}

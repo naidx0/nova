@@ -1,7 +1,7 @@
 //! Another session with all that was said in one: where it stands, where the keyboard is, and what the first one has of it.
 
 use crate::world::{App, Engine, Rng};
-use nova_desk::{Fact, Is, View, Wish};
+use nova_desk::{Fact, Is, Show, View, Wish};
 use nova_model::{Body, Kind, Pick, Row, ThingId};
 
 struct Shop {
@@ -115,4 +115,17 @@ fn under_the_box_of_a_fork_stands_in_what_it_works() {
     it.app.desk.send(new, None);
     assert_eq!(it.app.desk.in_copy(new), None, "it has begun");
     assert_eq!(it.app.desk.thing(new).unwrap().name, "Build it");
+}
+
+/// The line can be in the talk before anybody knows of the row whose it is, and it is drawn by both.
+#[test]
+fn the_line_is_drawn_anew_when_its_row_changes() {
+    let mut it = Shop::new();
+    let new = it.app.desk.fork(it.first).unwrap();
+    it.settle();
+    it.app.shows.clear();
+    it.hosts[0].change(new, |it| it.forked.as_mut().unwrap().left = "Only the messages come along.".into());
+    it.settle();
+    let drawn = it.app.shows.iter().any(|it| matches!(it, Show::Rows { thing, .. } if *thing == new));
+    assert!(drawn, "{:?}", it.app.shows);
 }

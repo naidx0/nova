@@ -25,6 +25,8 @@ pub mod folders;
 mod folds_read_tests;
 #[cfg(test)]
 mod folds_tests;
+#[cfg(test)]
+mod forked_tests;
 pub mod given;
 #[cfg(test)]
 mod given_tests;

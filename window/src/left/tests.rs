@@ -1844,7 +1844,7 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
     assert_eq!(
         groups,
         [
-            vec!["RenameF2", "Find a better name", "Pin on top", "Copy a link"],
+            vec!["RenameF2", "Find a better name", "Pin on top", "Copy a link", "Fork"],
             // Its tab is one of two, so it can go into a window of its own.
             vec!["Give to\u{2026}", "Move to its own window", "Open beside", "Put in a group", "Lines per session"],
             vec![nova_desk::words::SETTLE, "Delete"]

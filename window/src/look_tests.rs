@@ -3317,3 +3317,86 @@ fn who_worked_for_nova() {
         it.shot("2-both-are-done");
     });
 }
+
+/// 197: another session begins with all that was said in one. Before, its menu and its box had nothing for that.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_session_that_is_forked() {
+    let asked = "The total on the receipt is one cent less than at the till. Find out why.";
+    let more = "Try it with whole cents instead.";
+    let plays = json!({
+        asked: "called Receipt one cent off\nread src/till.ts, src/receipt.ts\nsay The receipt rounds every line and adds then. \
+            The till adds first and rounds once.\\n\\nSo a receipt of three lines can be **one cent** lower. I can change it in one \
+            place, and both ask it.",
+        more: "called Count in whole cents\nedit src/till.ts round(sum(lines)) => sum(lines.map(cents)) / 100\nran npm test => 46 passed\n\
+            say Both count in whole cents now, and nothing is rounded twice.",
+    });
+    let makes = || {
+        let mut s = starts(|data| std::fs::write(data.join("plays.json"), plays.to_string()).unwrap());
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        let at = s.folder().join("Shop");
+        std::fs::create_dir_all(at.join("src")).unwrap();
+        std::fs::write(at.join("src/till.ts"), "export const total = lines => round(sum(lines))\n").unwrap();
+        std::fs::write(at.join("src/receipt.ts"), "export const total = lines => sum(lines.map(round))\n").unwrap();
+        let own = ["-c", "user.name=Kim", "-c", "user.email=kim@example.com"];
+        for args in [&["init", "-q", "-b", "main"][..], &["add", "."], &["commit", "-qm", "First"]] {
+            assert!(Command::new("git").args(own).args(args).current_dir(&at).status().unwrap().success());
+        }
+        let first = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| {
+            let project = d.make_project(0, "Shop", Some(at.display().to_string()));
+            d.choose_project(first, project);
+        });
+        s.say(asked);
+        s.until("an answer", |s| s.says(".answer").contains("one place") && !s.window.nova.desk.paper(first).works);
+        s
+    };
+    each("197-fork", makes, |it| {
+        let first = it.s.window.nova.here().unwrap();
+        it.shot("1-before");
+        let tab = it.s.one(".tab.on");
+        it.s.press_with(tab, PointerButton::Secondary);
+        it.shot("2-menu");
+        let line = it.s.all(".pop:not(.closing) .mi");
+        let line = line.into_iter().find(|one| it.s.window.ui.text_content(*one).trim() == "Fork");
+        it.escape();
+        it.s.types("/fo");
+        it.shot("3-typed");
+        it.s.window.nova.act(|d| d.typed(first, ""));
+        it.s.run(300.0);
+        if line.is_none() {
+            return;
+        }
+        it.s.say("/fork");
+        it.s.until("the other one", |s| s.window.nova.here().is_some_and(|it| it != first));
+        let new = it.s.window.nova.here().unwrap();
+        it.s.until("its line", |s| !s.all(".forked-from").is_empty());
+        it.shot("4-forked");
+        if it.tells(&[".forked-from"]) {
+            it.shot("5-what-was-left-out");
+        }
+        it.leaves();
+        it.listed("6-list");
+        if it.press(&[&format!("#says-folder-{new}")]) {
+            it.shot("7-folder");
+            let same = it.s.all(".pop:not(.closing) .mi");
+            let same = same.into_iter().find(|one| it.s.window.ui.text_content(*one).trim() == "Same folder").unwrap();
+            it.s.press_with(same, PointerButton::Primary);
+            it.s.until("the same folder", |s| s.says(".forked-from").contains("same folder"));
+            it.shot("8-same-folder");
+            it.s.window.nova.act(|d| d.works_in_copy(new, true));
+            it.s.until("its copy", |s| {
+                s.window.nova.desk.thing(new).is_some_and(|it| it.copy.as_ref().is_some_and(|it| it.there()))
+            });
+        }
+        it.s.say(more);
+        it.s.until("its answer", |s| {
+            s.says(".answer").contains("rounded twice") && !s.window.nova.desk.paper(new).works
+        });
+        it.s.run(1_500.0);
+        it.shot("9-went-on");
+        if it.press(&[".crew-switch"]) {
+            it.shot("10-its-changes");
+        }
+    });
+}
