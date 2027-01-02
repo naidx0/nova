@@ -1772,11 +1772,12 @@ fn table_sort_survives_stacking_and_return_to_wide() {
     let mut s = answer(&text);
     let table = s.one(".answer .tbl");
     let resize = |s: &mut Screen, width: usize| {
-        s.window.ui.set_style(table, &format!("width: {width}px; max-width: {width}px"));
+        s.window.ui.style(table).set(Property::Width, width as f32).set(Property::MaxWidth, width as f32);
         s.run(300.0);
     };
     resize(&mut s, 700);
     assert!(s.window.ui.has_class(table, "broad"));
+    assert!(s.window.ui.max_scroll(table).x > 0.5, "the real wide columns scroll");
     let head = s.all(".answer th")[2];
     s.window.ui.focus(head);
     s.key(Key::Enter, PLAIN);
@@ -1817,7 +1818,7 @@ fn table_stacked_headers_copy_as_one_row() {
     let long = "unbrokenname".repeat(8);
     let mut s = answer(&format!("Copy:\n\n| Name | Detail | Count |\n|---|---|---|\n| Jam | {long} | 3 |\n"));
     let table = s.one(".answer .tbl");
-    s.window.ui.set_style(table, "width: 480px; max-width: 480px");
+    s.window.ui.style(table).set(Property::Width, 480.0).set(Property::MaxWidth, 480.0);
     s.run(300.0);
     assert!(s.window.ui.has_class(table, "stacks"));
     s.press(".answer p");
