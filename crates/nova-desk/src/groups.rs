@@ -154,6 +154,11 @@ const END: usize = 12;
 /// The network is of no use to most.
 pub(crate) const ASKED_FOR: [Fact; 1] = [Fact::Network];
 
+/// What is settled stands in no group, unless it asks.
+fn is_here(t: &Thing) -> bool {
+    !t.settled || t.mark == Mark::Asks
+}
+
 impl Desk {
     pub fn left(&self) -> &[Left] {
         &self.groups.lines
@@ -276,6 +281,18 @@ impl Desk {
     pub fn group_of(&self, id: ThingId) -> Option<usize> {
         let name = self.thing(id)?.group.as_deref()?;
         self.groups.all.iter().position(|g| g.name == name)
+    }
+
+    /// Whether it gets a line of its own in a group, also where one does not see it now because its group is closed.
+    pub fn can_group(&self, id: ThingId) -> bool {
+        self.thing(id).is_some_and(|it| {
+            it.is_thread() && is_here(it) && !self.unlisted(id) && !self.under_its_boss(it, true) && !self.by_itself(it)
+        })
+    }
+
+    /// Whether it stands at the session that it helps. `own`: the person gave it a place, which a worker of Nova keeps.
+    fn under_its_boss(&self, t: &Thing, own: bool) -> bool {
+        t.is_thread() && t.from.is_some_and(|f| self.thing(f).is_some_and(is_here) && !(self.is_nova(f) && own))
     }
 
     /// A new group with nothing in it, open, and the name that it got: `name`, or that with a number.
@@ -496,11 +513,7 @@ impl Desk {
 
     pub(crate) fn regroup(&mut self) {
         let open = self.remember_sections();
-        let here = |id: ThingId| self.thing(id).is_some_and(|t| !t.settled || t.mark == Mark::Asks);
-        // A Nova worker the person pinned or put in a group keeps that place.
-        let helps = |t: &Thing| {
-            t.is_thread() && t.from.is_some_and(|f| here(f) && !(self.is_nova(f) && (t.pinned || t.group.is_some())))
-        };
+        let helps = |t: &Thing| self.under_its_boss(t, t.pinned || t.group.is_some());
         // Whose helper it is a computer has not said yet. It has a line of its own once that session is known to be gone.
         let said = self.each_said();
         let nobodys = |t: &Thing| {
@@ -510,7 +523,7 @@ impl Desk {
         let mut waits: HashSet<ThingId> = HashSet::new();
         let mut all: Vec<Stands<'_>> = vec![];
         for thing in self.rows.awake() {
-            if !here(thing.id) || self.unlisted(thing.id) || self.settled_with(thing).is_some() {
+            if !is_here(thing) || self.unlisted(thing.id) || self.settled_with(thing).is_some() {
                 continue;
             }
             // Of a computer that is away each keeps the place it had: else a line that breaks for a moment moves the whole list.

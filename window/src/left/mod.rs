@@ -227,13 +227,10 @@ fn takes(doc: &mut Document, ev: &Event) {
 /// Where a session is let go for a new group that begins with it.
 pub const NEW: &str = "new-group";
 
-/// Whether what is in the hand is a session of the person that stands in the list.
-fn can_begin(nova: &Nova, hold: Option<Hold>) -> bool {
+/// Whether what is in the hand is a session of the person that can stand in a group. It can go while one holds it.
+pub fn can_begin(nova: &Nova, hold: Option<Hold>) -> bool {
     let thing = hold.and_then(|it| moving::view(nova, it)).and_then(View::thing);
-    thing.is_some_and(|it| {
-        let talks = nova.desk.thing(it).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }) && !it.inside);
-        talks && !change::guest(nova, it) && change::is_listed(nova, it)
-    })
+    thing.is_some_and(|it| nova.desk.can_group(it) && !change::guest(nova, it))
 }
 
 /// It comes over the window, or goes again.
@@ -385,10 +382,8 @@ impl Area for Left {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let turned = std::mem::replace(&mut self.slim, slim(nova)) != slim(nova);
         let hand = moving::in_hand(nova);
-        let taken = self.hand.0 != hand;
-        if taken {
-            self.hand = (hand, can_begin(nova, hand));
-        }
+        let hand = (hand, can_begin(nova, hand));
+        let taken = std::mem::replace(&mut self.hand, hand) != hand;
         let about = |show: &Show| match show {
             Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control => true,
             // Something was laid into the box of one that is not before the eyes. A new tab has no row, whatever one types there.

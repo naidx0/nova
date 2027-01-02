@@ -988,7 +988,13 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
 
 fn turns(nova: &mut Nova) -> Option<f64> {
     if let Some(it) = nova.see::<Mine>().0.as_ref() {
-        let over = it.room.clone()?;
+        let (over, hold) = (it.room.clone()?, it.hold);
+        // It is gone since the hand came there, and its place with it.
+        if matches!(&over.to, gives::To::Place(id) if id == left::NEW) && !left::can_begin(nova, Some(hold)) {
+            nova.my::<Mine>().0.as_mut()?.room = None;
+            nova.later(|doc, _| over_again(doc));
+            return None;
+        }
         if let Err(at) = gives::opens(nova, &over, true) {
             return Some(at).filter(|at| *at < f64::MAX);
         }

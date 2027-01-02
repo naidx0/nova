@@ -420,3 +420,27 @@ fn default_has_its_place_also_behind_more_groups_than_there_is_room_for() {
     assert_eq!((hand.len(), hand.last().map(String::as_str)), (2_000, Some("")));
     assert!(heads(&w).iter().position(|it| it == "Default") > Some(1_900));
 }
+
+/// Whatever is closed or cut off in the list: only what would have no line in a group begins none.
+#[test]
+fn what_can_be_in_a_group_does_not_depend_on_what_one_sees() {
+    let mut w = world(1);
+    let [plain, closed, pinned, settled, boss, helper, worker, inside] =
+        ["plain", "closed", "pinned", "settled", "boss", "helper", "worker", "inside"].map(|it| w.thread(0, it));
+    let nova = w.app.desk.nova().unwrap();
+    w.app.desk.put_in_group(closed, Some("Taxes"));
+    w.app.desk.pin(pinned, true);
+    w.app.desk.settle(settled, true);
+    w.all[0].change(helper, |it| it.from = Some(boss));
+    w.all[0].change(worker, |it| it.from = Some(nova));
+    w.all[0].change(inside, |it| it.inside = true);
+    w.rest();
+    if w.app.desk.is_unfolded(Some("Taxes")) {
+        w.app.desk.fold_group("Taxes");
+    }
+    w.rest();
+    assert!(!w.app.desk.left().iter().any(|it| *it == Left::In(closed)), "nobody sees it");
+    let can = |id| w.app.desk.can_group(id);
+    assert_eq!([plain, closed, pinned, boss, worker].map(can), [true; 5]);
+    assert_eq!([settled, helper, inside, nova, ThingId::new()].map(can), [false; 5]);
+}

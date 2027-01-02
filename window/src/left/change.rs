@@ -210,7 +210,13 @@ fn into(nova: &mut Nova, id: ThingId, at: Under) {
 pub fn begin(nova: &mut Nova, with: Option<ThingId>) {
     let group = nova.act(|d| {
         let name = d.make_group(words::NEW_GROUP);
-        with.into_iter().for_each(|id| d.put_in_group(id, Some(&name)));
+        if let Some(id) = with {
+            // What is pinned stands in no group.
+            if d.thing(id).is_some_and(|it| it.pinned) {
+                d.pin(id, false);
+            }
+            d.put_in_group(id, Some(&name));
+        }
         name
     });
     name(nova, Named::Group(group));
