@@ -463,21 +463,17 @@ fn pictures_of_a_day() {
                 "front.svg",
                 "cup.svg",
                 "names.md",
-                "sign.svg",
-                "start.html",
                 "leaf.svg",
-                "evening.svg",
-                "to the supplier.md",
-                "letters.md",
                 "how we open.md",
+                "evening.svg",
                 "Visitors since spring",
-                "guests.csv",
+                "to the supplier.md",
             ],
         ),
-        ("What sold in autumn", "codex", &["autumn.md", "november.csv", "Cups by day", "december.csv", "prices.csv"]),
-        ("The new counter", "antigravity", &["offer.pdf"]),
-        ("Trip to Oslo", "grok", &["Hotels in Oslo", "oslo.pdf"]),
-        ("The till", "opencode", &["way of an order.canvas.stx", "till.html"]),
+        ("What sold in autumn", "codex", &["autumn.md", "november.csv", "Cups by day", "prices.csv"]),
+        ("The new counter", "antigravity", &["sign.svg"]),
+        ("Trip to Oslo", "grok", &["Hotels in Oslo", "guests.csv"]),
+        ("The till", "opencode", &["way of an order.canvas.stx", "december.csv"]),
     ];
     let road = s.window.nova.road_for(maker).unwrap().to_owned();
     let like = s.window.nova.desk.thing(maker).unwrap().clone();
@@ -524,16 +520,21 @@ fn pictures_of_a_day() {
                     picks(s, by);
                 }
             };
+            // What one points at is lit, and has a button on it.
+            let aside = |s: &mut Screen| {
+                let it = s.one("#find-made");
+                s.over(it);
+            };
             click(&mut s, "Front of the shop");
-            s.over_nothing();
+            aside(&mut s);
             shoots(&mut s, "2-open");
             s.press(".stack-close");
             s.run(300.0);
             groups(&mut s, "Kind");
-            s.over_nothing();
+            aside(&mut s);
             shoots(&mut s, "3-by-kind");
             groups(&mut s, "Project");
-            s.over_nothing();
+            aside(&mut s);
             shoots(&mut s, "4-by-project");
             s.press(button);
             s.run(300.0);
@@ -541,7 +542,7 @@ fn pictures_of_a_day() {
             key(&mut s, Key::Escape);
             s.run(300.0);
             groups(&mut s, "Session");
-            s.over_nothing();
+            aside(&mut s);
             s.run(300.0);
             letter(&mut s, 'j');
             s.run(300.0);

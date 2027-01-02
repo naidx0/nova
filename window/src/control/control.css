@@ -547,7 +547,7 @@
 /* What belongs together lies in a stack: behind its newest the edges of two more at most, plain fills in the room over it. */
 .stack { z-index: 0; }
 .stack-under { position: absolute; z-index: -1; top: -6px; left: 4%; right: 4%; height: 40px; border-radius: var(--r-row); background: linear-gradient(color-mix(in srgb, var(--raised) 88%, var(--words)) 4.5px, transparent 4.5px); }
-.stack-under.far { top: -11px; left: 9%; right: 9%; background: linear-gradient(color-mix(in srgb, var(--raised) 94%, var(--words)) 3.5px, transparent 3.5px); }
+.stack-far { top: -11px; left: 9%; right: 9%; background: linear-gradient(color-mix(in srgb, var(--raised) 94%, var(--words)) 3.5px, transparent 3.5px); }
 /* One that is open has a line in its place. So high is `LINE` in library.rs. */
 .stack-line { display: flex; align-items: center; gap: 10px; height: 46px; padding-bottom: 14px; }
 .stack-who { flex: none; display: grid; }

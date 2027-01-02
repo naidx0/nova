@@ -1170,7 +1170,7 @@ fn stack(doc: &mut Document, at: NodeId, nova: &Nova, seen: &Seen, heap: &Heap, 
     let node = ui!(retain doc, at =>
         <div class="piece made-upper stack">
             <button ref={&mut button} class="piece-one" data-piece={it.id.0.to_string()} title={&heap.name} aria-expanded="false" on:click={press(move |n| opens_stack(n, Some(key), false))}>
-                if heap.all.len() > 2 { <span class="stack-under far"></span> }
+                if heap.all.len() > 2 { <span class="stack-under stack-far"></span> }
                 <span class="stack-under"></span>
                 <span class="made-picture"><span class="made-none"><b>{&top}</b><span>{kind}</span></span><span ref={&mut room} id={&id} class="made-small"></span></span>
                 <span class="piece-name fades">{&heap.name}</span>
