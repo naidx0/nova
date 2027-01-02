@@ -344,7 +344,7 @@ impl Desk {
             Body::Did(did) if did.what == nova_model::What::Plan && did.no.is_none() => Some(true),
             _ => None,
         });
-        (last == Some(true) || self.keeps_plan(it)).then_some(it)
+        (last == Some(true) || self.keeps_plan(it) && !self.thing(thing)?.settled).then_some(it)
     }
 
     /// The list that the agent keeps for itself, when there is one in what is open here.

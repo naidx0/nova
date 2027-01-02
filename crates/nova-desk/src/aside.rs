@@ -102,22 +102,25 @@ impl Desk {
         self.fills_card(thing, item, AT_BOX, is);
     }
 
-    /// The newest card of an answer that was put aside once and waits still.
+    /// The newest card of an answer that was put aside once and waits still: nobody answered it, its agent did not ask the same
+    /// anew, and its session is not settled.
     pub(crate) fn card_aside<'a>(&self, thing: ThingId, chat: &'a Chat) -> Option<(ItemId, usize, &'a str)> {
+        self.thing(thing).filter(|it| !it.settled)?;
         let all = self.slips.get(&thing.0).into_iter().flat_map(|it| it.cards.iter().rev());
         let all = all.filter(|it| it.1 == AT_BOX).filter_map(|it| {
             let nth = serde_json::from_str::<Kept>(&it.2).ok()?.card?;
             let item = chat.item(it.0)?;
             let Body::Words { text, done: true } = &item.body else { return None };
             let form = parts::forms(text).nth(nth)?;
-            let hears = |it: &nova_model::Item| match &it.body {
+            let over = |it: &nova_model::Item| match &it.body {
+                Body::Words { text, done: true } => parts::forms(text).any(|it| it.is_anew(&form)),
                 Body::Said(said) if matches!(said.by, Who::Me | Who::Person(_)) => {
                     let counts = !said.left_out && said.sent != Sent::TakenBack;
                     counts && Back::read(&said.text).is_some_and(|it| !it.not_now && form.hears(&it))
                 }
                 _ => false,
             };
-            (!chat.after(it.0).any(hears)).then_some((item.n, (it.0, nth, &**text)))
+            (!chat.after(it.0).any(over)).then_some((item.n, (it.0, nth, &**text)))
         });
         all.max_by_key(|it| it.0).map(|it| it.1)
     }
