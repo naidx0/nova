@@ -52,6 +52,7 @@ pub mod meant;
 pub mod moves;
 pub mod relay;
 mod repo;
+mod signs_in;
 
 /// Ten rounds there and back without a person.
 const HOPS: u32 = 20;
@@ -2061,7 +2062,11 @@ impl Host {
         page: &Thing,
         want: PageWant,
     ) -> Result<PageAnswer> {
-        self.on_page_as(thing, proof, ids, page, want).await
+        let mut done = self.on_page_as(thing, proof, ids, page, want).await?;
+        match done.wants_in.take() {
+            Some(wants) => self.signs_in_there(thing, proof, ids, page, wants, done.text).await,
+            None => Ok(done),
+        }
     }
 
     /// The same, as whom it may be there: where the person is signed in they are asked first, and what was not begun is begun
@@ -4310,6 +4315,7 @@ pub fn answered(
             asked = crate::again::asked(&asked, target);
             says.into()
         }
+        _ if ask.wants == Wants::SignsIn => signs_in::answered(w, id, answer)?,
         (Answer::Words(words), _) => words.trim().to_owned(),
         (Answer::Picked(picked), AskKind::Choice { options, .. }) => {
             let label = |at: &u32| options.get(*at as usize).map(|o| o.label.clone());

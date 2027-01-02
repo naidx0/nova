@@ -60,8 +60,31 @@ impl Pages {
         name: &str,
         done: impl FnOnce(Result<SignedIn, Stop>) + 'static,
     ) {
-        let _ = (id, by, origin, name);
-        done(Err(Stop::NoForm));
+        let its = |page: &Rc<Page>| {
+            let holder = page.shared.board().holder;
+            page.profile != Profile::Mine
+                && page.who() == Some(by)
+                && !page.busy()
+                && page.signing.borrow().trying.is_none()
+                && (holder == Holder::Nobody || holder == Holder::Agent(by))
+        };
+        let Some(page) = self.0.page(id).filter(its) else { return done(Err(Stop::Closed)) };
+        let address = page.at();
+        // They said yes to the very address that they read.
+        if origin_of(&address).as_deref() != Some(origin) {
+            return done(Err(Stop::Elsewhere(origin_of(&address).unwrap_or_default())));
+        }
+        let secret = match self.0.kept_for(origin, name) {
+            Ok(secret) => secret,
+            Err(why) => return done(Err(why)),
+        };
+        // No page of an agent shows it, whatever the site does with it.
+        self.0.pages.borrow().iter().filter(|it| it.profile != Profile::Mine).for_each(|it| it.hides(&secret));
+        page.tries(Trying::new(origin.into(), name, secret, Some(by), done));
+        page.theirs.set(true);
+        page.moving.set(true);
+        self.0.jobs.push(Job::Elsewhere { page: id, address });
+        page.enters_soon();
     }
 
     /// Whoever asked for it does not wait any more.

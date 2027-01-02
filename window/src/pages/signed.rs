@@ -1077,8 +1077,27 @@ pub(super) fn signs_in_for(
         });
         let_agents(nova, &site, true);
     }
-    let _ = (thing, by, name);
-    then(nova, hears(&Err(Stop::Closed)));
+    let origin = origin.to_owned();
+    let goes = move |n: &mut Nova, opened: Result<(), String>| {
+        if let Err(why) = opened {
+            n.tell(why);
+            return then(n, hears(&Err(Stop::Closed)));
+        }
+        let of = (origin.clone(), name.clone());
+        enters_for(n, thing, by, &of, move |n, came| {
+            came_for(n, (thing, by), &site, &origin, &name, always, &came);
+            then(n, hears(&came));
+        });
+    };
+    let all = logins(nova);
+    if all.is_open() || seen(nova).signed.nothing_seals() && !all.can_seal() {
+        goes(nova, Ok(()));
+    } else if seen(nova).signed.hello_asks {
+        // It has its question on the screen for something else.
+        goes(nova, Err(NOT_FILLED.into()));
+    } else {
+        says_hello(nova, NOT_FILLED, false, goes);
+    }
 }
 
 fn enters_for(

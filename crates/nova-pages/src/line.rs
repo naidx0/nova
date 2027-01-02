@@ -353,8 +353,52 @@ impl Board {
                 text = text.replace(secret.as_str(), "(hidden)");
             }
         }
+        for secret in &self.secrets {
+            if let Some(whole) = without_spread(&text, secret) {
+                text = whole;
+            }
+        }
         text
     }
+}
+
+/// A site can write the letters of a secret apart: each in a box of its own, with a line or a dash in between. None: it does
+/// not stand there like that.
+fn without_spread(text: &str, secret: &str) -> Option<String> {
+    /// A shorter one stands by chance in the words of any page.
+    const LEAST: usize = 6;
+    const BETWEEN: usize = 6;
+    let secret: Vec<_> = secret.chars().collect();
+    if secret.len() < LEAST {
+        return None;
+    }
+    let all: Vec<_> = text.char_indices().collect();
+    let end_of = |from: usize| {
+        let (mut at, mut apart) = (from, 0);
+        for &letter in &secret {
+            while all.get(at)?.1 != letter {
+                if all[at].1.is_alphanumeric() || apart == BETWEEN {
+                    return None;
+                }
+                (at, apart) = (at + 1, apart + 1);
+            }
+            (at, apart) = (at + 1, 0);
+        }
+        Some(at)
+    };
+    let (mut out, mut at, mut kept) = (String::new(), 0, 0);
+    while at < all.len() {
+        let end = if all[at].1 == secret[0] { end_of(at) } else { None };
+        let Some(end) = end else {
+            at += 1;
+            continue;
+        };
+        out.push_str(&text[kept..all[at].0]);
+        out.push_str("(hidden)");
+        kept = all.get(end).map_or(text.len(), |it| it.0);
+        at = end;
+    }
+    (kept > 0).then(|| out + &text[kept..])
 }
 
 pub struct Shared {

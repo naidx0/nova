@@ -37,7 +37,39 @@ impl Secret {
     /// As a site can write it, in its page or in an address. Whoever reads one of them knows it. Of a short one only itself
     /// and what an address makes of it: the rest stands by chance in the words of any page.
     pub(crate) fn forms(&self) -> Vec<String> {
-        vec![self.words().to_owned()]
+        const LEAST: usize = 6;
+        let words = self.words();
+        let in_address = |lower: bool| -> String {
+            words
+                .bytes()
+                .map(|b| match b {
+                    b if b.is_ascii_alphanumeric() || b"-_.~!*'()".contains(&b) => (b as char).to_string(),
+                    b if lower => format!("%{b:02x}"),
+                    b => format!("%{b:02X}"),
+                })
+                .collect()
+        };
+        let mut all = vec![words.to_owned(), in_address(false), in_address(true)];
+        if words.chars().count() >= LEAST {
+            let html = words.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            all.extend([html.replace('"', "&quot;").replace('\'', "&#39;"), html]);
+            all.push(words.chars().rev().collect());
+            let hex: String = words.bytes().map(|b| format!("{b:02x}")).collect();
+            all.extend([hex.to_uppercase(), hex]);
+            let whole = BASE64.encode(words);
+            all.extend([whole.replace('+', "-").replace('/', "_"), whole]);
+            // Behind other words it begins at any of three places, and only what is its own there is always the same.
+            for before in 0..3 {
+                let bytes = [&b"\0\0"[..before], words.as_bytes()].concat();
+                let whole = BASE64.encode(&bytes);
+                let (from, to) = ([0, 2, 3][before], bytes.len() * 4 / 3);
+                let its = whole[from..to].to_owned();
+                all.extend([its.replace('+', "-").replace('/', "_"), its]);
+            }
+        }
+        all.sort();
+        all.dedup();
+        all
     }
 
     /// For whoever puts it into the key store.
