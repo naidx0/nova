@@ -209,6 +209,62 @@ fn who_helps_has_the_icon_of_its_provider() {
     }
 }
 
+/// Every way to stand once for each maker, as large as in a row, and the piles of them.
+#[test]
+#[ignore = "pictures to look at"]
+fn who_helps_in_every_state() {
+    use crate::signs::{self, tests::EACH};
+    each("55-icons", Screen::new, |it| {
+        let doc = &mut it.s.window.ui;
+        let all = doc.create(stencil_ui::Tag::Div);
+        let place = "position: fixed; left: 20px; top: 60px; width: 420px; z-index: 999; padding: 16px; display: grid; \
+                     grid-template-columns: repeat(11, 16px); gap: 14px 20px; background: var(--page)";
+        doc.set_style(all, place);
+        let body = doc.body();
+        doc.append(body, all);
+        for agent in ["claude", "codex", "antigravity", "grok", "omp", "devin", "opencode", "cursor", "copilot", "mine"]
+        {
+            for stands in EACH {
+                let cell = doc.create(stencil_ui::Tag::Div);
+                doc.append(all, cell);
+                signs::helps(doc, cell, agent, stands);
+            }
+        }
+        it.shot("every-state");
+    });
+}
+
+/// The row of a session with one, two, three and five who help: at rest, under the pointer and chosen.
+#[test]
+#[ignore = "pictures to look at"]
+fn who_helps_in_the_row_of_a_session() {
+    let works_all = |all: &[One]| all.iter().map(|one| (one.0, one.1, works as Is)).collect::<Vec<_>>();
+    for (name, all) in [("row-1", &TWO[1..]), ("row-2", &TWO[..]), ("row-3", &FIVE[1..4]), ("row-5", &FIVE[..])] {
+        let all = works_all(all);
+        let of = std::cell::Cell::new(None);
+        let makes = || {
+            let (s, thing, _) = with(&all);
+            of.set(Some(thing));
+            s
+        };
+        each("55-icons", makes, |it| {
+            let shot =
+                |it: &mut Look, moment: String| if it.wide < 700.0 { it.listed(&moment) } else { it.shot(&moment) };
+            shot(it, format!("{name}-chosen"));
+            let others = it.s.window.nova.desk.all_agents();
+            let other = others.into_iter().find(|it| Some(*it) != of.get()).unwrap();
+            it.s.window.nova.act(|d| d.go(View::Thing(other)));
+            shot(it, format!("{name}-rests"));
+            if it.wide < 700.0 {
+                return;
+            }
+            let row = it.s.window.ui.closest(it.s.all(".crew .pile-one")[0], ".session").unwrap();
+            it.s.over(row);
+            it.shot(&format!("{name}-over"));
+        });
+    }
+}
+
 /// One that helps has two that help it.
 #[test]
 #[ignore = "pictures to look at"]
@@ -300,10 +356,12 @@ fn sign(s: &Screen, line: NodeId) -> String {
     let marks = [
         (".needs", "asks"),
         (".sign-done", "done"),
+        (".sign-seen", "seen"),
         (".sign-wrong", "failed"),
         (".sign-stopped", "stopped"),
-        (".seen > .held", "seen"),
         (".held", "waits"),
+        (".sleeps", "asleep"),
+        (".runs", "works"),
     ];
     let mark = marks.iter().find(|it| !all(it.0).is_empty()).map_or("", |it| it.1);
     format!("{} {mark}", agent.as_deref().unwrap_or("nobody")).trim().to_owned()
@@ -322,14 +380,14 @@ fn signs(s: &Screen, lines: &str, name: &str) -> HashMap<String, String> {
 fn each_that_helps_has_the_icon_of_its_provider_in_every_place() {
     let (mut s, of, who) = with(&STATES);
     let says = [
-        "claude",
+        "claude works",
         "codex asks",
         "grok failed",
         "antigravity stopped",
         "omp done",
         "devin waits",
         "claude waits",
-        "mine",
+        "mine works",
     ];
     let wants: HashMap<_, _> = STATES.iter().zip(says).map(|(one, says)| (one.0.to_owned(), says.to_owned())).collect();
     assert_eq!(signs(&s, ".row-job .helper", ".helper-name > .fades"), wants, "in the talk");
@@ -353,16 +411,15 @@ fn three_of_one_provider_lie_one_over_the_other_and_of_five_there_are_two_and_a_
         let all: Vec<One> = all.iter().map(|one| (one.0, one.1, works as Is)).collect();
         let (mut s, ..) = with(&all);
         for (place, one, number) in [
-            ("in the list", ".crew > .pile-one", ".crew-more"),
+            ("in the list", ".crew .pile-one", ".crew-more"),
             ("over the box", ".stack-signs > .pile-one", ".stack-more"),
         ] {
             let mut lies: Vec<_> = s.all(one).into_iter().map(|it| (s.rect(it), it)).collect();
             lies.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
             assert_eq!(lies.len(), many, "{place}");
-            assert!(
-                lies.iter().all(|(it, _)| [it[2], it[3]] == [18.0, 18.0]),
-                "{place} each on its round ground: {lies:?}"
-            );
+            assert!(lies.iter().all(|(it, _)| [it[2], it[3]] == [14.0, 14.0]), "{place}: {lies:?}");
+            let what = |it: NodeId, what: &str| s.window.ui.query_all_in(it, what).unwrap().len();
+            assert!(lies.iter().all(|it| what(it.1, ".who-is") == 1 && what(it.1, ".who > .who-edge") == 1), "{place}");
             for two in lies.windows(2) {
                 let [(left, first), (right, _)] = two else { unreachable!() };
                 assert_eq!(right[0] - left[0], 12.0, "{place} a third of it is covered: {lies:?}");
@@ -370,7 +427,7 @@ fn three_of_one_provider_lie_one_over_the_other_and_of_five_there_are_two_and_a_
                 let over = s
                     .window
                     .ui
-                    .hit_test(right[0] + 2.0, right[1] + 9.0)
+                    .hit_test(right[0] + 1.0, right[1] + 7.0)
                     .and_then(|it| s.window.ui.closest(it, ".pile-one"));
                 assert!(over == Some(*first), "{place} the first lies on top");
             }
@@ -379,6 +436,50 @@ fn three_of_one_provider_lie_one_over_the_other_and_of_five_there_are_two_and_a_
             }
         }
     }
+}
+
+/// "See color while running, always in color", and nothing round it: no hexagon, no circle and no ground.
+#[test]
+fn who_helps_has_the_colour_of_its_maker_in_every_state_and_nothing_round_it() {
+    let (mut s, of, _) = with(&STATES);
+    crate::helpers::sees(&mut s.window.nova, of);
+    s.run(600.0);
+    for line in s.all(".helpers-line") {
+        let all = |what: &str| s.window.ui.query_all_in(line, what).unwrap();
+        let [who, is] = [all(".who")[0], all(".who-is")[0]];
+        let agent = s.window.ui.attr(who, "data-agent").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+        let look = |it: NodeId| s.window.ui.node(it).style().computed.clone();
+        let ink = look(is).color(stencil_ui::css::Property::Color).to_rgba8();
+        let want = match &*agent {
+            "claude" => [0xd9, 0x77, 0x57],
+            "codex" => [0xc4, 0xce, 0xde],
+            "antigravity" => [0x5c, 0x8c, 0xff],
+            "grok" => [0xd6, 0xd6, 0xd6],
+            _ => continue,
+        };
+        assert_eq!(ink.rgb().0, want, "{agent}");
+        for part in [who, s.window.ui.parent(who).unwrap()] {
+            let ground = look(part).color(stencil_ui::css::Property::BackgroundColor);
+            assert_eq!(ground.a(), 0.0, "{agent} stands on a ground");
+        }
+    }
+}
+
+/// The edge that parts two of them has the colour of the row, also of the chosen one.
+#[test]
+fn the_edge_of_who_helps_has_the_colour_of_its_row() {
+    let (mut s, of, _) = with(&SAME);
+    let row = s.window.ui.closest(s.all(".crew .pile-one")[0], ".session").unwrap();
+    let colour = |s: &Screen, it: NodeId, what| s.window.ui.node(it).style().computed.color(what).to_rgba8().rgb().0;
+    let (ink, ground) = (stencil_ui::css::Property::Color, stencil_ui::css::Property::BackgroundColor);
+    let edge = s.window.ui.query_all_in(row, ".who-edge").unwrap()[0];
+    assert_eq!(colour(&s, edge, ink), colour(&s, row, ground), "chosen");
+    let other = s.window.nova.desk.all_agents().into_iter().find(|it| *it != of).unwrap();
+    s.window.nova.act(|d| d.go(View::Thing(other)));
+    s.over(row);
+    s.run(600.0);
+    let edge = s.window.ui.query_all_in(row, ".who-edge").unwrap()[0];
+    assert_eq!(colour(&s, edge, ink), colour(&s, row, ground), "under the pointer");
 }
 
 /// So a list of ten that are over is not ten green marks.

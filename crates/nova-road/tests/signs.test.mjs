@@ -85,10 +85,13 @@ test("a sign that is made anew has the light that all the others have at that mo
 
 test("who helps has the icon of whoever makes its agent, and how it stands at its foot", async () => {
     const {who} = (await kit(0)).kit, looks = (...of) => { const it = who(...of); return [it.innerHTML, it.className, it.its?.[0].className] }
-    assert.deepEqual(looks("claude", "working"), ["claude", "who", undefined])
-    assert.deepEqual(looks("claude", "asks"), ["claude", "who", "cell asks"])
-    assert.deepEqual(looks("claude", "stopped"), ["claude", "who", "cell error"])
-    assert.deepEqual(looks("claude", "halted"), ["claude", "who rests", undefined])
+    assert.equal(who("claude", "working").its[0].dataset.busy, "ring", "the arc that whoever works has")
+    assert.deepEqual(looks("claude", "asleep"), ["claude", "who", "foot asleep"])
+    assert.deepEqual(looks("claude", "seen"), ["claude", "who", "foot done seen"])
+    assert.deepEqual(looks("claude", ""), ["claude", "who", undefined])
+    assert.deepEqual(looks("claude", "asks"), ["claude", "who", "foot asks"])
+    assert.deepEqual(looks("claude", "stopped"), ["claude", "who", "foot wrong"])
+    assert.deepEqual(looks("claude", "halted"), ["claude", "who", "foot stopped"])
     for (const none of ["mine", "", undefined, "constructor"]) assert.equal(looks(none, "fresh")[0], "other", "a quiet sign of its own")
 })
 

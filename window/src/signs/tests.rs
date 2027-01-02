@@ -1549,17 +1549,61 @@ fn round_of(doc: &mut Document) -> Vec<u32> {
     drawn
 }
 
-/// The icon of who helps stands still, as the words beside it have the light. So twenty at work cost not one picture, nor does one
-/// that is done by now, with less motion and without.
+/// The arc at the foot of each goes by one clock. So twenty at work cost the pictures of one, with less motion few, and those that
+/// are done none.
 #[test]
-fn twenty_who_help_ask_for_no_picture() {
-    for works in [true, false] {
-        assert_eq!(round_of(&mut helpers_at_work(20, works, false)), [0; 0], "at work: {works}");
-        let mut calm = helpers_at_work(20, works, false);
-        calm.reduced_motion = true;
-        assert_eq!(round_of(&mut calm), [0; 0], "with less motion, at work: {works}");
+fn twenty_who_help_cost_the_pictures_of_one() {
+    for less in [false, true] {
+        let costs = |many, works| {
+            let mut doc = helpers_at_work(many, works, false);
+            doc.reduced_motion = less;
+            round_of(&mut doc)
+        };
+        let one = costs(1, true);
+        assert!(!one.is_empty(), "it stands still");
+        assert_eq!(costs(20, true), one, "less motion: {less}");
+        assert_eq!(costs(20, false), [0; 0], "done, less motion: {less}");
     }
 }
+
+/// Each way to stand has a small sign of its own and words for it. Only whoever has nothing to say about itself has none.
+#[test]
+fn each_way_to_stand_has_a_small_sign_and_words() {
+    let mut doc = helpers_at_work(0, false, false);
+    let mut all = std::collections::BTreeSet::new();
+    for stands in EACH {
+        let row = doc.create(stencil_ui::Tag::Div);
+        let it = helps(&mut doc, row, "claude", stands);
+        let icon = |root| stencil_icons::IconHandle { root }.current(&doc).map_or("arc", stencil_icons::IconSet::name);
+        let small: Vec<_> = doc.query_all_in(it, ".who-mark > *").unwrap().into_iter().map(icon).collect();
+        match stands {
+            Stands::Named => assert!(small.is_empty() && stands.says().is_empty()),
+            Stands::Rests => assert!(small.is_empty() && !stands.says().is_empty()),
+            _ => {
+                assert_eq!(small.len(), 1, "{stands:?}");
+                let title = doc.attr(it, "title").and_then(|it| Some(it.text()?.into_owned()));
+                assert_eq!(title.as_deref(), Some(stands.says()), "under the pointer");
+                all.insert((small[0], stands.says()));
+            }
+        }
+    }
+    assert_eq!(all.len(), EACH.len() - 2, "{all:?}");
+}
+
+/// Every way in which one that helps can stand.
+pub const EACH: [Stands; 11] = [
+    Stands::Named,
+    Stands::Works,
+    Stands::Rests,
+    Stands::Waits,
+    Stands::Limit,
+    Stands::Asks,
+    Stands::Done,
+    Stands::Seen,
+    Stands::Failed,
+    Stands::Stopped,
+    Stands::Asleep,
+];
 
 /// What one sees change is the mark that comes, once, and nobody sees that of one that comes with it.
 #[test]

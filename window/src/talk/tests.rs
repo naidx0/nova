@@ -3723,7 +3723,7 @@ fn who_helps_stands_in_one_pile_wherever_it_is_said() {
         s.run(500.0);
         assert_eq!((s.all(".talk-now .waits-one").len(), s.each(".stack-more")), (2, vec!["+10".to_owned()]), "{then}");
         let at: Vec<_> = s.all(".talk-now .waits-one").into_iter().map(|it| s.rect(it)).collect();
-        assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 12.0 && it[0][2] == 18.0), "{at:?}");
+        assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 12.0 && it[0][2] == 14.0), "{at:?}");
     }
 }
 
@@ -3780,9 +3780,9 @@ fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
             let working = s.rect(s.one(".talk-runs .glyph"));
             for face in &faces {
                 let badge = s.rect(*face);
-                // An icon of 14 with its ground around it, on one line with what runs.
+                // On one line with what runs.
                 let middle = |it: [f32; 4]| it[1] + it[3] / 2.0;
-                assert_eq!((&badge[2..], middle(badge)), (&[18.0, 18.0][..], middle(working)));
+                assert_eq!((&badge[2..], middle(badge)), (&[14.0, 14.0][..], middle(working)));
             }
             // Three at most, and of more than three two (decided 118).
             assert_eq!(faces.len(), if count > 3 { 2 } else { count });
@@ -3988,8 +3988,8 @@ fn one_that_helps_is_one_line_and_a_folder_is_no_name() {
     assert_eq!(parts(&mut s, "/home/ada/dev/wt-contracts", 701), "2 helpers");
 }
 
-/// Whom the session waits for costs no more pictures than any work does, and with less movement only those of the time that goes
-/// on: their icons stand still.
+/// Whom the session waits for costs no more pictures than any work does, and with less movement eight a second for all of them:
+/// there it was none, and all of them looked as if they had stopped.
 #[test]
 fn waiting_for_many_costs_no_more_than_work() {
     let gpu = crate::tests::gpu();
@@ -4023,7 +4023,10 @@ fn waiting_for_many_costs_no_more_than_work() {
         assert!(waits <= alone, "{waits} for {many} and {alone} for work");
         s.window.ui.set_reduced_motion(true);
         let calm = costs(&mut s);
-        assert!(calm <= 5, "with less movement the time goes on, and nothing else: {calm}");
+        assert!(
+            (36..=44).contains(&calm),
+            "with less movement they get brighter and darker, and the time goes on: {calm}"
+        );
     }
 }
 
@@ -7608,7 +7611,7 @@ fn asks(all: &[&str]) -> String {
 }
 
 /// Who needs the person has the blue question everywhere, on the line of a helper too, there at the foot of its icon. Who works has
-/// the icon alone.
+/// an arc there.
 #[test]
 fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
     let start = |name: &str, words: &str| format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n");
@@ -7625,14 +7628,14 @@ fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
     assert_eq!(
         (
             s.all(".crew-glass .calls-you .who > .needs").len(),
-            s.all(".crew-glass .who > .who-mark").len(),
+            s.all(".crew-glass .who > .runs").len(),
             s.all(".crew-glass .who").len()
         ),
-        (1, 1, 3)
+        (1, 2, 3)
     );
     assert!(s.says(".crew-glass .calls-you").contains("Needs you"));
     s.run(600.0);
-    let looks = s.rect(s.all(".crew-glass .who")[0]).map(|v| v as usize * 2);
+    let looks = s.rect(s.all(".crew-glass .who.works")[0]).map(|v| v as usize * 2);
     let mut seen = std::collections::BTreeSet::new();
     for _ in 0..12 {
         let (image, [x, y, w, h]) = (s.image(), looks);
@@ -7645,8 +7648,8 @@ fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
         s.run(210.0);
     }
     assert!(seen.iter().all(|it| it.iter().any(|v| *v > 100)), "the icons are seen");
-    // A light went over the cell of each that is at work. The icon of a maker is as they drew it: the light is in the words.
-    assert_eq!(seen.len(), 1, "they stand still");
+    // Until 28 December they stood still: "let those guys move". Now an arc goes round at the foot of each that is at work.
+    assert!(seen.len() > 1, "the arc goes round");
 }
 
 /// A helper that broke says so with its sign and its reason, and the ones that are well do not.

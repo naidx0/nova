@@ -777,15 +777,15 @@ fn a_step_is_one_row_until_it_has_something_to_say() {
     };
     let one = high(&mut shop);
     assert!(one.iter().all(|it| *it == one[0]), "{one:?}");
-    // The icon of whoever will do it, dimmed: nobody is at it yet.
+    // The icon of whoever will do it, without a sign at its foot: nobody is at it yet.
     let sign = |shop: &Shop| {
         shop.s
             .all(".pl-step .who")
             .into_iter()
-            .map(|it| ["rests", "works"].into_iter().find(|is| shop.s.window.ui.has_class(it, is)))
+            .map(|it| ["who-named", "works"].into_iter().find(|is| shop.s.window.ui.has_class(it, is)))
             .collect::<Vec<_>>()
     };
-    assert_eq!(sign(&shop), [Some("rests")]);
+    assert_eq!(sign(&shop), [Some("who-named")]);
     let whose = |shop: &Shop, of: &str| {
         let agent = shop.s.window.ui.attr(shop.s.one(of), "data-agent").and_then(|it| Some(it.text()?.into_owned()));
         agent.expect("an agent")
@@ -1497,14 +1497,14 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
             .all(".pl-step .pl-sign .who")
             .into_iter()
             .map(|it| {
-                ["rests", "works", "asks", "done", "failed"]
+                ["who-named", "works", "asks", "done", "failed"]
                     .into_iter()
                     .find(|is| shop.s.window.ui.has_class(it, is))
                     .unwrap()
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(signs(&shop), ["rests"; 4]);
+    assert_eq!(signs(&shop), ["who-named"; 4]);
     let icons = shop.s.all(".pl-step .pl-sign .who > .who-is").into_iter().map(|it| shop.s.rect(it)[2]);
     assert_eq!(icons.collect::<Vec<_>>(), [16.0; 4], "nobody has them yet, and one sees who will");
     let who = shop.s.one(&format!("#who-{}", shop.ids()[0]));
@@ -1515,7 +1515,7 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
     );
     shop.press("#start-plan");
     shop.until("each is somewhere else", |it| it.steps[1].state == State::Waits && it.steps[2].state == State::Done);
-    assert_eq!(signs(&shop), ["works", "asks", "done", "rests"]);
+    assert_eq!(signs(&shop), ["works", "asks", "done", "who-named"]);
     let under = shop.s.one(&format!("#under-{}", shop.ids()[0]));
     let ui = &shop.s.window.ui;
     let parts: Vec<_> =
