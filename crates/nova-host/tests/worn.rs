@@ -83,3 +83,19 @@ async fn while_something_runs_behind_it_stays_as_it_is() {
     w.ended(thing, 14).await;
     assert_eq!(starts(folder.path()), before);
 }
+
+/// Forty turns that each need an eighth of the memory, in a program that is still two fifths full after it compacted. Before
+/// there was a fresh start it compacted nine times.
+#[tokio::test]
+async fn a_long_session_compacts_less_often() {
+    let (_folder, _host, mut w, thing) = desk().await;
+    for n in 1..=40 {
+        w.say(thing, &format!("packs 40\nsay Turn {n}\ngrows 12")).await;
+        w.ended(thing, n).await;
+    }
+    let notes = w.notes(thing);
+    let times = |note: &str| notes.iter().filter(|it| **it == note).count();
+    println!("compacted {} times, began fresh {} times", times(SHORTENED), times(FRESH));
+    assert_eq!(w.words(thing).len(), 40, "each is answered once");
+    assert!(times(SHORTENED) <= 7 && times(FRESH) <= 3, "{notes:?}");
+}

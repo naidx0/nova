@@ -25,7 +25,8 @@
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
 //! `answers <model>` (from now on that one does), `full <percent> <tokens>` (so full is its memory now, and so many it holds; the second can be left out), `shorten <words>` (makes it a tenth of that, and these are what it knows of all of it then, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log),
-//! `packs <percent>` (so full it is from now on each time that it made its memory shorter),
+//! `packs <percent>` (so full it is from now on each time that it made its memory shorter), `grows <percent>` (so much more of
+//! it is full, and at 80% it makes it shorter at the end of its turn),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
 //! that long, the nth time of m; all of it can be left out).
 //!
@@ -1159,6 +1160,7 @@ impl Talk {
             let me = step.unwrap_or(&self.me).to_owned();
             let goes_on =
                 text.starts_with(DONE) || text.starts_with("What you waited for") || text.starts_with("You asked: ");
+            let again = text.contains(BEGAN);
             let mut text = if text.starts_with(CLASH) {
                 fs::read_to_string(self.log.0.with_file_name("settles")).unwrap_or("say I left it".into())
             } else if let Some((_, more)) = text.split_once(GOES_ON) {
@@ -1185,7 +1187,8 @@ impl Talk {
                 self.log.note(&began);
             }
             // It remembers what it did, or reads it in what it was told.
-            if let Some(more) = text.strip_prefix(BEGAN) {
+            if again {
+                let more = text.strip_prefix(BEGAN).unwrap_or(&text);
                 let from = more.find("\nrefuse ").map_or(more, |at| &more[at..]);
                 text = from.trim_start().into();
             }
@@ -1543,6 +1546,12 @@ impl Talk {
                         self.tell(Event::Shortened).await?;
                     }
                     self.fill().await?;
+                }
+                "grows" => {
+                    self.used += self.all * count as u64 / 100;
+                    if self.used * 5 >= self.all * 4 {
+                        lines.push_back("shorten".into());
+                    }
                 }
                 "packs" => self.packs = Some(count),
                 "fail" => return Err(self.fails(rest).await),

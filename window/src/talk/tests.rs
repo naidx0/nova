@@ -10941,6 +10941,30 @@ fn what_went_wrong_has_its_way_on_where_it_is_read() {
     s.until("it is taken", |s| s.all(".goes-on button").is_empty());
 }
 
+/// What Nova did by itself is one quiet line, and what it cannot mend one plain line with its button. `NOVA_PICTURES` keeps it.
+#[test]
+fn a_request_that_failed_is_one_plain_line_or_mended_with_a_quiet_one() {
+    let mut s = Screen::new();
+    s.say("full 62\nsay I added the receipt");
+    s.until("the first answer", |s| s.says(".talk").contains("I added the receipt"));
+    s.say("ran make => ok\nrefuse anew prompt is too long\nsay It rounds up now");
+    s.until("the second answer", |s| s.says(".talk").contains("It rounds up now"));
+    assert!(s.says(".talk").contains("Pretend started fresh with a summary."), "{}", s.says(".talk"));
+    assert!(s.all(".goes-on button").is_empty(), "nobody has to help");
+    s.run(600.0);
+    s.shots("mended", &[(860.0, 700.0), (1440.0, 900.0)], 400.0);
+    for (fails, says, button) in [
+        ("401 OAuth token has expired for somebody@example.com", "Your Pretend sign-in expired.", "Sign in"),
+        ("It broke at https://api.example.com/v1", "It broke at ***", "Retry"),
+    ] {
+        s.say(&format!("fail {fails}"));
+        s.until(button, |s| s.each(".goes-on button") == [button]);
+        assert!(s.says(".talk").contains(says) && !s.says(".ended").contains("example"), "{}", s.says(".talk"));
+        s.run(600.0);
+        s.shots(&button.replace(' ', "-").to_lowercase(), &[(860.0, 700.0), (1440.0, 900.0)], 400.0);
+    }
+}
+
 /// The button leads to what helps, and the choice there is the last press.
 #[test]
 fn a_model_one_does_not_have_and_a_folder_that_is_gone_are_two_presses_from_going_on() {

@@ -107,9 +107,11 @@ async fn an_answer_that_broke_off_is_asked_for_once_more_when_nothing_was_change
 #[tokio::test]
 async fn an_answer_that_broke_off_after_a_tool_of_nova_is_not_asked_for_again() {
     let (_folder, _host, mut w, thing) = desk(Engine::start).await;
-    let helper = serde_json::json!({"name": "Helper", "words": "say Helped"});
+    let helper = serde_json::json!({"name": "Helper", "words": "wait"});
     w.say(thing, &format!("tool start {helper}\nrefuse again stream disconnected before completion\nsay Two")).await;
-    asks(&mut w, "The response broke off").await;
+    w.until("the end of the turn", |w| w.ends(thing).len() > 1).await;
+    w.wait(500).await;
+    assert_eq!((w.ends(thing).len(), w.notes(thing)), (2, vec![]), "nothing was asked again");
     assert_eq!(w.things.values().filter(|it| it.name == "Helper").count(), 1);
 }
 

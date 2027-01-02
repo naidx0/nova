@@ -1730,6 +1730,18 @@ mod tests {
     use super::*;
     use crate::Event;
 
+    #[test]
+    fn what_it_reads_of_a_session_at_each_start_is_the_file_of_that_one() {
+        let home = tempfile::tempdir().unwrap();
+        for (folder, name, size) in [("-work-shop", "s-1", 900), ("-work-shop", "s-2", 20), ("-work", "s-3", 7)] {
+            let at = home.path().join("projects").join(folder);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join(format!("{name}.jsonl")), vec![b' '; size]).unwrap();
+        }
+        let it = Claude::new("claude").at(home.path()).unwrap();
+        assert_eq!(["s-1", "s-3", "s-4"].map(|name| it.weighs(name)), [Some(900), Some(7), None]);
+    }
+
     /// Seen of 2.1.358: with a line for its model before it, the report stood under the helper's own last words once more.
     #[test]
     fn a_helpers_report_is_what_the_helper_said() {

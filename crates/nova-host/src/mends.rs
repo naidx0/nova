@@ -180,3 +180,15 @@ pub fn fills(w: &mut Write, thing: ThingId, agent: &str, fill: &Fill) -> Result<
     let full = fill.used * FULL > fill.shortens_at.unwrap_or(fill.all);
     w.keep(WEAR, thing.0, Some(&Wear { full: if full { it.full + 1 } else { 0 }, looks: false, ..it }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_of_the_three_numbers_makes_it_worn_by_itself() {
+        let of = |times, full| Wear { times, full, ..Wear::default() };
+        assert!(!of(TIMES - 1, IN_A_ROW - 1).is_out(Some(WEIGHS)) && !of(0, 0).is_out(None));
+        assert!(of(TIMES, 0).is_out(None) && of(2, IN_A_ROW).is_out(None) && of(0, 0).is_out(Some(WEIGHS + 1)));
+    }
+}
