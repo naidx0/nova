@@ -18,8 +18,8 @@ use crate::{
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
-    Answer, Ask, AskId, AskKind, AskState, AtLimit, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER,
-    Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent,
+    Answer, Ask, AskId, AskKind, AskState, AtLimit, Background, Body, Call, CallState, Compacted, Copying, Ended, Fill,
+    HELPER, Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, Said, Sent,
     Soon, Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account,
     proof::{self, Measured},
     says_nothing,
@@ -153,6 +153,10 @@ pub struct Worker {
     over: bool,
     /// Messages waited for their plan as the turn began that runs now, so its end says nothing of them.
     stood: bool,
+    /// Its memory was compacted there, and how small it got its program did not say yet.
+    compacted: Option<ItemId>,
+    /// Whether the stored fill reflects a reading received since the last compaction.
+    fill_fresh: bool,
     /// What was done for the answer to the question that it is at.
     work: sources::Work,
 }
@@ -645,6 +649,7 @@ fn end_turn(
             | Body::Plan(_)
             | Body::Ended(_)
             | Body::Note(_)
+            | Body::Compacted(_)
             | Body::Shared(_)
             | Body::Speaks(_)
             | Body::Unknown(_) => {
@@ -1079,7 +1084,9 @@ fn waits_again(
     let Some(mut item) = w.item(item)?.filter(|it| it.run == Some(run)) else { return Ok(AtPlan::Ends) };
     let newest = w.newest(item.thing, 0, 100)?;
     let came = |it: &Item| {
-        it.run == Some(run) && it.id != item.id && !matches!(it.body, Body::Note(_) | Body::Speaks(_) | Body::Ended(_))
+        it.run == Some(run)
+            && it.id != item.id
+            && !matches!(it.body, Body::Note(_) | Body::Compacted(_) | Body::Speaks(_) | Body::Ended(_))
     };
     if !can_wait(w, &item)? || newest.iter().any(came) {
         return Ok(AtPlan::Ends);
@@ -1450,6 +1457,18 @@ fn fills(w: &mut Write, thing: ThingId, fill: Fill) -> Result<()> {
     })
 }
 
+/// How small its memory got that time, which its program says only after that.
+fn got_small(w: &mut Write, compacted: Option<ItemId>, used: u64) -> Result<()> {
+    if let Some(mut item) = compacted.map_or(Ok(None), |id| w.item(id))?
+        && let Body::Compacted(it) = &mut item.body
+        && it.was.is_some_and(|was| used < was)
+    {
+        it.now = Some(used);
+        w.put_item(item)?;
+    }
+    Ok(())
+}
+
 /// Which model it really is: the person may have left that to the program. In a room there are many.
 pub fn answers(w: &mut Write, thing: ThingId, who: Pick) -> Result<()> {
     let Some(is) = w.thing(thing)?.filter(Thing::is_thread) else { return Ok(()) };
@@ -1470,22 +1489,26 @@ fn runs_as(live: Option<&Live>, agent: &str) -> Pick {
     Pick { agent: agent.into(), model, effort }
 }
 
-fn summed(name: &str) -> String {
-    format!("Memory compacted. {name} reports the new size with its next reply.")
-}
-
-/// Nova does that by itself all the time, and says nothing of it.
-fn shortened(host: &Arc<Host>, thing: ThingId, note: &str) -> Result<()> {
+/// Where that stands if its size is still to come. Nova does that by itself all the time, and says nothing of it.
+fn shortened(host: &Arc<Host>, thing: ThingId, mut it: Compacted, fresh: bool) -> Result<Option<ItemId>> {
     host.passes.forgets(thing);
     host.write(Keep::Soon, |w| {
         tools::says_again(w, thing)?;
-        w.change_thing(thing, |it| it.fill.iter_mut().for_each(|fill| fill.shortened += 1))?;
+        w.change_thing(thing, |row| {
+            if let Some(fill) = &mut row.fill {
+                fill.shortened += 1;
+                // Its program may have said the new size already. Only a fresh reading may become `was`.
+                it.was = it.was.or(fresh.then_some(fill.used).filter(|was| it.now.is_none_or(|now| now < *was)));
+            }
+        })?;
         memory::forgot(w, thing)?;
         whereabouts::forgot(w, thing)?;
         if thing == host.nova {
-            return own::forgot(w, thing);
+            return own::forgot(w, thing).map(|()| None);
         }
-        w.add(thing, ItemId::new(), None, Body::Note(note.into())).map(drop)
+        let (id, open) = (ItemId::new(), it.now.is_none());
+        w.add(thing, id, None, Body::Compacted(it))?;
+        Ok(open.then_some(id))
     })
 }
 
@@ -1539,6 +1562,8 @@ impl Worker {
                 ahead: false,
                 over: false,
                 stood: false,
+                compacted: None,
+                fill_fresh: true,
                 work: sources::Work::default(),
             },
         )
@@ -1675,6 +1700,7 @@ impl Worker {
 
     /// The same for somebody who waits until it is gone: see `Session::ends`.
     fn lets_go(&mut self) -> Option<Session> {
+        self.compacted = None;
         let gone = self.live.take()?;
         let _ = self.keeps_timers();
         // What it left running has a line of its own, unless there is more to say.
@@ -2329,9 +2355,17 @@ impl Worker {
                     }
                     Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
                     Some(Event::Used(spans, plan)) => live.says_used(&host, self.thing, spans, plan),
-                    Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
-                    Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
-                    Some(Event::Summed(name)) => shortened(&host, self.thing, &summed(&name)).unwrap_or_default(),
+                    Some(Event::Fill(fill)) => {
+                        self.fill_fresh = true;
+                        drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill)));
+                    }
+                    Some(Event::Shortened(it)) => {
+                        let fresh = std::mem::replace(&mut self.fill_fresh, false);
+                        self.compacted = shortened(&host, self.thing, it, fresh).unwrap_or_default();
+                    }
+                    Some(Event::Measured(used)) => {
+                        drop(host.write(Keep::Soon, |w| got_small(w, self.compacted.take(), used)))
+                    }
                     Some(Event::Named(name)) => drop(self.called(&name)),
                     Some(Event::Offers(words)) => drop(host.write(Keep::Soon, |w| offers(w, self.thing, &words))),
                     Some(Event::Gone(_)) | None => self.let_go(),
@@ -3809,7 +3843,10 @@ impl Worker {
                 host.hears_who(thing, &t.agent, signed_in, models, selected.as_deref(), opened)
             }
             Event::Efforts { model, efforts } => host.hears_efforts(&t.agent, &model, efforts),
-            Event::Fill(fill) => host.write(Keep::Soon, |w| fills(w, thing, fill))?,
+            Event::Fill(fill) => {
+                self.fill_fresh = true;
+                host.write(Keep::Soon, |w| fills(w, thing, fill))?;
+            }
             Event::Forbidden(is) => {
                 let agent = is.then(|| of_account(&t.agent).0.to_owned());
                 host.write(Keep::Soon, |w| w.change_thing(thing, |it| it.forbidden = agent))?;
@@ -3820,8 +3857,11 @@ impl Worker {
                 host.write(Keep::Soon, |w| t.mark(w, thing, Work::Think, Some(line.into())))?;
             }
             Event::Shortens(_) => {}
-            Event::Shortened => shortened(&host, thing, SHORTENED)?,
-            Event::Summed(name) => shortened(&host, thing, &summed(&name))?,
+            Event::Shortened(it) => {
+                let fresh = std::mem::replace(&mut self.fill_fresh, false);
+                self.compacted = shortened(&host, thing, it, fresh)?;
+            }
+            Event::Measured(used) => host.write(Keep::Soon, |w| got_small(w, self.compacted.take(), used))?,
             Event::Named(name) => self.called(&name)?,
             Event::Note(words) => {
                 host.write(Keep::Soon, |w| {

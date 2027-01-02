@@ -32,6 +32,8 @@ const TRIES: u8 = 3;
 pub(crate) const ACTIVE: usize = 64;
 /// A system that said it would sleep did so by then, or it stays awake.
 const STAYS: Duration = Duration::from_secs(20);
+/// So long after a line was closed for a call that got no answer, no other one is for a call to the same computer.
+const HELPED: Duration = Duration::from_secs(300);
 
 /// Show the link and the digits separately. Neither is a bearer grant.
 pub struct Invitation {
@@ -210,6 +212,7 @@ pub(crate) struct Access {
     /// Who is there anew, or lost its old lines a moment ago. A call to it that is on its way begins once more.
     pub anew: broadcast::Sender<EndpointId>,
     stands: Mutex<HashMap<EndpointId, Arc<Stand>>>,
+    freed: Mutex<HashMap<EndpointId, Instant>>,
     /// This computer goes, since then by both clocks: one of them stands still while a Mac sleeps.
     left: Mutex<Option<(Instant, SystemTime)>>,
 }
@@ -255,6 +258,7 @@ impl Access {
             broke: Default::default(),
             anew: broadcast::channel(64).0,
             stands: Default::default(),
+            freed: Default::default(),
             left: Default::default(),
         })
     }
@@ -288,6 +292,30 @@ impl Access {
     pub fn astray(&self, id: EndpointId) -> bool {
         let line = locked(&self.book).ok().and_then(|book| book.astray(id));
         line.inspect(|line| self.retire_path(line)).is_some()
+    }
+
+    /// As long as a line to it stands, also one that it opened itself, a call goes only where that one goes. When nothing comes
+    /// back there although the relay reaches both, large packets may be lost on that way, and the small ones of the line go on.
+    /// Or that computer is busy. Then the line is good, and somebody waits for something on it, so this is tried only now and then.
+    pub fn frees(&self, id: EndpointId) {
+        let line = locked(&self.book).ok().and_then(|book| {
+            let mut all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
+            all.find(|line| {
+                let paths = line.paths();
+                line.remote_id() == id
+                    && paths.iter().any(|it| it.is_selected() && !it.is_relay())
+                    && paths.iter().any(|it| it.is_relay())
+            })
+        });
+        let Some(line) = line else { return };
+        {
+            let mut freed = self.freed.lock().unwrap_or_else(|e| e.into_inner());
+            if freed.get(&id).is_some_and(|at| at.elapsed() < HELPED) {
+                return;
+            }
+            freed.insert(id, Instant::now());
+        }
+        self.retire_path(&line);
     }
 
     /// The relay was gone: what went through it is over, and would pin everything new to the way that is gone.

@@ -511,11 +511,35 @@ impl Desk {
         if a.is_some() || b.is_some() { a == b } else { h == there }
     }
 
-    /// Whether a new session in this project, or else in that of the one in front, begins where `it` is.
+    /// Where a new session can read `it`: the chosen project, or a project on its computer. Keep the computer even
+    /// when it has no projects yet. The project of the one in front comes first, then its own.
+    pub fn place_to_give(&self, it: ThingId, project: Option<WorkspaceId>) -> (usize, Option<WorkspaceId>) {
+        let source = self.host_of(it.0).filter(|h| !self.hosts[*h].room());
+        let usual = || {
+            let h = source?;
+            let mut all = [self.front().thing(), Some(it)].into_iter().flatten().filter_map(|it| self.project_of(it));
+            all.find(|it| self.host_of(it.0) == Some(h)).or_else(|| self.usual_space(h))
+        };
+        let project = project.or_else(usual);
+        let h = project.and_then(|it| self.host_of(it.0)).or(source).unwrap_or_else(|| self.home());
+        (h, project)
+    }
+
+    /// Begin where `place_to_give` said before the new tab was there. A first project waits for the first message.
+    pub fn begins_at(&mut self, new: ThingId, (h, project): (usize, Option<WorkspaceId>)) {
+        match project {
+            Some(project) => self.choose_project(new, project),
+            None => {
+                self.slip(new).h = h;
+                self.soon(new);
+                self.show(crate::Show::Box(new));
+            }
+        }
+    }
+
+    /// Whether that session begins where `it` is.
     pub fn begins_beside(&self, it: ThingId, project: Option<WorkspaceId>) -> bool {
-        let project = project.or_else(|| self.project_of(self.front().thing()?));
-        let there = project.and_then(|it| self.host_of(it.0)).unwrap_or_else(|| self.home());
-        self.host_of(it.0) == Some(there)
+        self.host_of(it.0) == Some(self.place_to_give(it, project).0)
     }
 
     /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.

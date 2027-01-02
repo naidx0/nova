@@ -735,6 +735,7 @@ impl Kept {
             }
             Down::Bye { .. }
             | Down::ComesNewest
+            | Down::Swaps
             | Down::Clock(_)
             | Down::Does { .. }
             | Down::Page(_)

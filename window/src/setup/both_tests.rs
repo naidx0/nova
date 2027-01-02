@@ -187,6 +187,12 @@ fn will(s: &Screen) -> String {
     s.window.ui.attr(at, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
 }
 
+/// What is known of one that does not answer, under the pointer.
+fn known(s: &Screen) -> String {
+    let at = s.one(".update-one .update-known");
+    s.window.ui.attr(at, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
+}
+
 /// Nothing goes on at any of them, and nothing is to be pressed.
 fn is_well(s: &Screen) -> bool {
     lines(s).is_empty() && s.all("#update-all").is_empty() && s.all(".update-last").is_empty()
@@ -235,11 +241,12 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     mini.greets(&mut s, &here);
     s.run(48.0);
     assert!(offered(&s).ends_with("Update all"), "{}", offered(&s));
-    // It sleeps, and is known from before.
+    // It sleeps, and is known from before. What it had then is no news of today, and the press is for later.
     mini.sleeps(&mut s);
     s.run(48.0);
     assert_eq!(will(&s), "Updates 1 computer when it's back online and this one last.");
-    assert_eq!(s.says(".update-one:not(.update-mine)"), format!("Mac miniOffline{}Update", super::place::built()));
+    assert_eq!(s.says(".update-one:not(.update-mine)"), "Mac miniOfflineUpdate");
+    assert_eq!(known(&s), format!("Last seen just now, with Nova {}", super::place::built()));
     // The two do not speak the same words any more: it is there all the same.
     s.window.nova.my::<Said>().line = Line::Nothing;
     mini.leaves(&mut s, nova_model::STRANGE);
@@ -282,8 +289,20 @@ fn each_computer_has_one_line_and_two_that_are_older_have_one_press_over_them() 
     mini.sleeps(&mut s);
     s.run(48.0);
     once(&mut s);
-    assert_eq!(s.says(".update-one:has(#update-all)"), "Mac miniOffline0.0.1Update");
+    assert_eq!(s.says(".update-one:has(#update-all)"), "Mac miniOfflineUpdate");
     assert_eq!(will(&s), "Updates 1 computer when it's back online.");
+    // It is back, and nothing of that stays under the pointer.
+    mini.greets(&mut s, "0.0.1");
+    s.run(48.0);
+    let title = |s: &Screen| {
+        let name = s.all(".update-one:not(.update-mine) .update-name > span")[0];
+        assert_eq!(s.window.ui.text_content(name), "Mac mini");
+        s.window.ui.attr(name, "title").and_then(|it| Some(it.text()?.into_owned()))
+    };
+    assert_eq!(title(&s).unwrap_or_default(), "", "{}", s.says(".update-others"));
+    s.run(90_000.0);
+    assert_eq!(title(&s).unwrap_or_default(), "", "it does not count on either");
+    mini.sleeps(&mut s);
     // Two.
     air.greets(&mut s, "0.0.1");
     s.run(48.0);
@@ -325,7 +344,7 @@ fn each_computer_says_its_version_and_the_newest_is_said_once() {
     mini.greets(&mut s, "9.0.0");
     air.sleeps(&mut s);
     s.run(48.0);
-    assert_eq!(have(&s), ["9.0".into(), here.to_string()]);
+    assert_eq!(have(&s), ["9.0", ""]);
     assert_eq!(s.says(".update-stands"), "Latest version: 9.0", "and this one is not called the newest");
     // While it is on its way it still says what it has.
     mini.greets(&mut s, "0.0.1");
@@ -390,6 +409,9 @@ fn one_of_several_can_go_alone() {
     let air = Other::there(&mut s, 2, "MacBook Air", "0.0.1");
     s.run(48.0);
     let first = s.all(".update-only")[0];
+    // The page is longer on a Mac: at its end this line is under the head of it.
+    s.window.ui.scroll_into_view(first, ScrollBlock::Center);
+    s.run(350.0);
     s.press_with(first, stencil_ui::PointerButton::Primary);
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
     s.until("that it is asked", |s| lines(s) == ["Mac miniConnecting"]);

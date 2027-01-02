@@ -184,11 +184,27 @@
 .answer .md .even table:not(.md-recs) :is(th, td) { min-width: 0; padding-right: 0; overflow-wrap: anywhere; }
 .answer .md .even table:not(.md-recs) th { align-self: end; }
 .reads:not(.messenger) .md .broad table tr > :first-child { position: sticky; left: 0; z-index: 1; margin-right: -24px; padding-right: 24px; background: var(--page); }
-.reads:not(.messenger) .md .even:not(.broad) thead { position: sticky; top: 0; z-index: 1; background: var(--page); }
+.reads:not(.messenger) .md .even:not(.broad, .stacks) thead { position: sticky; top: 0; z-index: 1; background: var(--page); }
 /* In a talk it stands below where that goes out, and none of its rows comes out over it. What covers them there ends just over the
    table: the line before it is as near as 6. The ring of a head cell and the arrow behind the last one have their room. */
-.reads:not(.messenger) .talk-scroll .md .even:not(.broad) { clip-path: inset(-4px -14px -8px -8px); }
-.reads:not(.messenger) .talk-scroll .md .even:not(.broad) thead { top: 14px; box-shadow: 0 -14px 0 var(--page); }
+.reads:not(.messenger) .talk-scroll .md .even:not(.broad, .stacks) { clip-path: inset(-4px -14px -8px -8px); }
+.reads:not(.messenger) .talk-scroll .md .even:not(.broad, .stacks) thead { top: 14px; box-shadow: 0 -14px 0 var(--page); }
+/* Where its columns have no room beside each other each row stands by itself: what it is about, and under that its cells, each
+   beside the name of its column. */
+/* The heads are also sort controls, so they stay in reach above stacked rows. */
+.answer .md .stacks table:not(.md-recs) > thead { display: block; }
+.answer .md .stacks :is(table:not(.md-recs), table:not(.md-recs) > *, table:not(.md-recs) tr) { min-width: 0; width: 100%; }
+.answer .md .stacks table:not(.md-recs) > thead tr { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-bottom: 8px; }
+.answer .md .stacks table:not(.md-recs) th { max-width: 100%; }
+.answer .md .stacks table:not(.md-recs) tr { grid-template-columns: minmax(0, 1fr); padding: 9px 0; }
+.answer .md .stacks table:not(.md-recs) tr:first-child { padding-top: 0; }
+.answer .md .stacks table:not(.md-recs) td { display: flow-root; padding: 2px 0 2px 124px; text-align: left !important; }
+.answer .md .stacks table:not(.md-recs) td:first-child { padding-left: 0; font-weight: var(--found); }
+.answer .md .stacks td[data-head]::before { content: attr(data-head); float: left; width: 112px; margin-left: -124px; font: var(--second); line-height: 22px; color: var(--words3); }
+/* Advice or a guess: the colour that a choice has for it, and no star. */
+.answer .md .advice > em { display: block; padding-left: 13px; font-style: normal; color: var(--words); }
+.answer .md th.advice > em { display: inline-block; }
+.answer .md .advice > em::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px -13px; border-radius: 2px; background: var(--ask); }
 /* What goes on at the right, a table or a long command, fades there until one is at its end. */
 .answer .md :is(.even, .code pre, .mfig-body) { scroll-timeline-name: --aside; scroll-timeline-axis: inline; animation: goes-on both; animation-timeline: --aside; }
 @keyframes goes-on { 0%, 99% { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); } 100% { mask-image: none; } }
@@ -275,6 +291,9 @@
 /* It is the last in its line, but for what stands at the right edge. */
 .work-line .arrow { flex: none; order: 1; }
 .in-story .work-line .arrow { order: 0; }
+/* Across the talk, and how much smaller it got ends it. */
+.compacted .work-line { width: 100%; }
+.compacted .work-line .thing { flex: none; order: 2; margin: 0 0 0 auto; padding: 0; font: var(--second); font-variant-numeric: tabular-nums; color: var(--words3); mask-image: none; }
 /* A turn that is over and was opened: its chapters, and in one that is opened its steps a shade quieter. */
 .in-story .work-line { width: 100%; }
 .in-story :is(.work, .work-head) > .work-line { width: 100%; }
@@ -495,7 +514,6 @@
 .job-name { flex: 0 1 auto; min-width: 0; color: var(--words2); }
 .job .job-head { flex: 0 1 auto; width: max-content; gap: 7px; }
 .job .job-head .arrow { flex: none; }
-.job-model { flex: 0 1 auto; min-width: 0; max-width: min(228px, 42vw); margin-right: 0; font: var(--second); color: var(--words2); }
 .job.working .job-name { color: var(--answer); font-weight: var(--found); }
 .job .hop-all { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; color: var(--words3); }
 .job .hop-all .ico { width: 13px; height: 13px; }
@@ -1151,15 +1169,13 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* Each has its place by number, from the end at which the line is held, so that the others close up when one goes. */
 .stack-signs .waits-one { --at: calc(var(--n) * var(--apart)); position: absolute; top: 2px; left: 0; margin: 0; transform: translateX(var(--at)); transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
 .over-sign .stack-signs .waits-one { --at: calc((var(--n) + 1 - var(--of)) * var(--apart)); left: auto; right: 0; }
-@starting-style { .stack-signs .waits-one, .stack-by { opacity: 0; } }
+@starting-style { .stack-signs .waits-one { opacity: 0; } }
 /* Over the open glass their edge is as bright as that, and on a lit button as that one. */
 .over-view.open + .talk-now { --ground: color-mix(in srgb, var(--page) 95%, #fff); }
 .over-sign:is(.on, :hover) { --ground: color-mix(in srgb, var(--page) 91%, #fff); }
 /* Who goes is drawn last, and goes under the others. */
 .stack-signs .waits-one.bye { z-index: 0 !important; opacity: 0; }
 .stack-more { margin-left: 7px; }
-.stack-by { max-width: 160px; margin-left: 8px; color: var(--words3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity var(--changes) var(--lands); }
-.stack-by.bye { opacity: 0; }
 .talk-does.calls-you .talk-says { color: var(--ask-words); }
 /* Who helps, for as long as one watches. */
 .crew-glass { display: flex; flex-direction: column; max-height: var(--half, 50vh); padding: 14px 8px 6px; }

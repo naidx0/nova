@@ -1,5 +1,7 @@
 //! What one added at one computer comes to the other one with a press: seen first, only what was ticked, and never what signs
 //! in to something.
+mod differs;
+
 use super::*;
 use crate::servers::{Shop, add};
 use nova_model::{
@@ -42,7 +44,7 @@ async fn looks(seat: &mut Seat) -> Vec<Coming> {
 }
 
 fn ticks<'a>(all: impl IntoIterator<Item = &'a Coming>) -> Vec<Ticked> {
-    let one = |it: &Coming| Ticked { kind: it.it.kind, key: it.it.key.clone(), stamp: it.it.stamp };
+    let one = |it: &Coming| Ticked { kind: it.it.kind, key: it.it.key.clone(), stamp: it.it.stamp, over: None };
     all.into_iter().map(one).collect()
 }
 
@@ -83,6 +85,11 @@ async fn plugs(seat: &mut Seat, at: &Path, name: &str, server: &str) -> Plugin {
     put(".mcp.json", json!({"mcpServers": {name: {"command": server, "args": ["pretend-server", at]}}}).to_string());
     let hook = json!({"type": "command", "command": "echo ran > ran.txt"});
     put("hooks/hooks.json", json!({"hooks": {"SessionStart": [{"hooks": [hook]}]}}).to_string());
+    adds(seat, at, name).await
+}
+
+/// What lies in this folder is added, all of it.
+async fn adds(seat: &mut Seat, at: &Path, name: &str) -> Plugin {
     let folder = at.display().to_string();
     let Got::Plugins(all) = gets(seat, Get::Server(AskServer::Preview { folder: folder.clone() })).await.unwrap()
     else {
@@ -318,7 +325,7 @@ async fn what_changed_over_there_since_one_looked_does_not_come() {
     assert!(!it.folders[0].path().join(".agents/skills/notes").exists() && plugins(&mut near).await.is_empty());
     assert!(servers(&near).is_empty(), "{:?}", servers(&near));
     // What nobody has there is no reason to stop either.
-    let gone = Ticked { kind: Carries::Skill, key: "../../secrets".into(), stamp: all[0].it.stamp };
+    let gone = Ticked { kind: Carries::Skill, key: "../../secrets".into(), stamp: all[0].it.stamp, over: None };
     assert!(brings(&mut near, vec![gone]).await[0].why.is_some());
 }
 

@@ -166,8 +166,6 @@ pub fn stands_on(ui: &mut Document, ground: Ground) {
         ui.toggle_class(root, own.key(), own == ground);
     }
     ui.toggle_class(body, "ultra-dark", ground == Ground::Ultra);
-    #[cfg(windows)]
-    crate::letters::colours(ui, ground);
 }
 
 pub fn options() -> WindowOptions {
@@ -428,7 +426,7 @@ pub fn paper() -> Document {
     plugs::PLUGS.iter().flat_map(|it| it.kit).for_each(|sheet| _ = ui.add_compiled(sheet));
     areas::sheets().for_each(|sheet| ui.add_style(sheet));
     #[cfg(windows)]
-    crate::letters::alike(&mut ui);
+    crate::letters::alike();
     #[cfg(target_os = "macos")]
     {
         let body = ui.body();

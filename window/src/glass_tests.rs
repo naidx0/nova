@@ -632,8 +632,6 @@ fn solid_box_pictures() {
     if std::env::var_os("NOVA_PICTURES").is_none() {
         return;
     }
-    // On Windows a plain ground is a hair less than whole: `letters`.
-    let full = if cfg!(windows) { 0.997 } else { 1.0 };
     for look in nova_desk::Ground::ALL {
         for width in [1440, 860] {
             let mut s = Screen::new();
@@ -649,7 +647,7 @@ fn solid_box_pictures() {
                 }
                 s.over_nothing();
                 s.run(500.0);
-                assert_eq!(glass(&s, s.all(".box")[0]), (full, false), "{look:?}");
+                assert_eq!(glass(&s, s.all(".box")[0]), (1.0, false), "{look:?}");
                 s.still(&format!("solid-{look:?}-{width}-{scene}"));
             }
         }
@@ -775,8 +773,6 @@ fn each_kind_shows_as_much_over_white_as_over_dark() {
 
 #[test]
 fn each_kind_is_solid_for_who_wants_less_transparency() {
-    // On Windows a plain ground is a hair less than whole: `letters`.
-    let full = if cfg!(windows) { 0.997 } else { 1.0 };
     let mut s = Screen::new();
     s.window.ui.set_reduced_transparency(true);
     s.types("/");
@@ -786,13 +782,13 @@ fn each_kind_is_solid_for_who_wants_less_transparency() {
         s.run(400.0);
         for what in [".names", ".box"] {
             let (fill, blur) = glass(&s, s.all(what)[0]);
-            assert!(fill >= full && !blur, "{look:?}, {what}: {fill}, {blur}");
+            assert!(fill >= 1.0 && !blur, "{look:?}, {what}: {fill}, {blur}");
         }
         for (kind, class) in KINDS {
             let (behind, rows) = sheet_of(&mut s, class);
             s.run(32.0);
             let (fill, blur) = glass(&s, s.window.ui.parent(rows[0]).unwrap());
-            assert!(fill >= full && !blur, "{look:?}, {kind}: {fill}, {blur}");
+            assert!(fill >= 1.0 && !blur, "{look:?}, {kind}: {fill}, {blur}");
             s.window.ui.remove(behind);
         }
     }
@@ -846,8 +842,6 @@ fn all_glass_is_solid_where_nothing_may_blur_and_comes_back() {
         cpu: false,
         cpu_missing: false,
     };
-    // On Windows a plain ground is a hair less than whole: `letters`.
-    let full = if cfg!(windows) { 0.997 } else { 1.0 };
     for why in ["somebody wants it", "no graphics card", "from afar"] {
         let mut s = Screen::new();
         s.say("say The till takes the order once now.\nhold");
@@ -870,7 +864,7 @@ fn all_glass_is_solid_where_nothing_may_blur_and_comes_back() {
                 let (behind, rows) = sheet_of(&mut s, class);
                 s.run(32.0);
                 let (fill, blur) = glass(&s, s.window.ui.parent(rows[0]).unwrap());
-                assert_eq!(fill >= full && !blur, on, "{why}, {on}, {kind}: {fill}, {blur}");
+                assert_eq!(fill >= 1.0 && !blur, on, "{why}, {on}, {kind}: {fill}, {blur}");
                 s.window.ui.remove(behind);
             }
         }

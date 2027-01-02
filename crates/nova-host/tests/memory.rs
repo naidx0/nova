@@ -1,4 +1,4 @@
-//! How full the memory of an agent is, with what, and "Shorten now".
+//! How full the memory of an agent is, with what, and "Compact memory".
 #![allow(clippy::unwrap_used)]
 
 use crate::desk;
@@ -82,12 +82,42 @@ async fn a_press_makes_it_shorter_once_and_the_thread_rests_as_before() {
 }
 
 #[tokio::test]
-async fn one_that_does_not_look_how_full_it_is_now_is_not_said_to_be_shorter() {
+async fn one_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     let (_folder, _host, mut w, thing) = desk().await;
     w.say(thing, "full 90\nshorten unseen\nsay And on").await;
     w.ended(thing, 1).await;
-    let says = "Memory compacted. Made up reports the new size with its next reply.";
-    assert_eq!(w.notes(thing), [says]);
+    assert_eq!(w.notes(thing), [SHORTENED]);
+    let sizes =
+        w.all(thing).find_map(|it| if let Body::Compacted(it) = &it.body { Some((it.was, it.now)) } else { None });
+    assert_eq!(sizes, Some((Some(180_000), None)));
+}
+
+/// How small it got and how full it was, of the only time.
+fn sizes(w: &Window, thing: ThingId) -> (Option<u64>, Option<u64>) {
+    let all =
+        w.all(thing).filter_map(|it| if let Body::Compacted(it) = &it.body { Some((it.was, it.now)) } else { None });
+    let all: Vec<_> = all.collect();
+    assert_eq!(all.len(), 1, "{all:?}");
+    all[0]
+}
+
+/// Oh My Pi says it only when it is asked, and its next step can begin before that answer is there.
+#[tokio::test]
+async fn how_small_it_got_is_said_also_when_a_step_came_before_that() {
+    let (_folder, _host, mut w, thing) = desk().await;
+    w.say(thing, "full 90\nshorten late\nrun npm test\nmeasured\nran npm test").await;
+    w.ended(thing, 1).await;
+    assert_eq!(sizes(&w, thing), (Some(180_000), Some(18_000)));
+}
+
+/// An answer that holds less says nothing of how small the memory got before.
+#[tokio::test]
+async fn what_it_holds_later_is_not_how_small_it_got() {
+    let (_folder, _host, mut w, thing) = desk().await;
+    w.say(thing, "full 90\nshorten unseen\nfull 50").await;
+    w.ended(thing, 1).await;
+    assert_eq!(used(&w, thing), Some(100_000));
+    assert_eq!(sizes(&w, thing), (Some(180_000), None));
 }
 
 #[tokio::test]
@@ -117,6 +147,18 @@ async fn when_it_does_so_by_itself_that_counts_too() {
     let fill = w.thing(thing).fill.unwrap();
     assert_eq!((fill.used, fill.shortened), (16_000, 2));
     assert_eq!(w.notes(thing), [SHORTENED, SHORTENED]);
+}
+
+/// The line in the talk says it with what stands here. Whoever has an older window reads the sentence of before.
+#[tokio::test]
+async fn what_changed_and_what_it_still_knows_stand_with_it() {
+    let (_folder, _host, mut w, thing) = desk().await;
+    w.say(thing, "full 90\nshorten They said hello.\nsay And on\nfull 80\nshorten unseen").await;
+    w.ended(thing, 1).await;
+    let all: Vec<_> = w.all(thing).map(|it| serde_json::to_value(it).unwrap()).collect();
+    let all: Vec<_> = all.iter().filter(|it| it["body"]["note"] == SHORTENED).map(|it| &it["compacted"]).collect();
+    let first = serde_json::json!({"was": 180_000, "now": 18_000, "says": "They said hello."});
+    assert_eq!(all, [&first, &serde_json::json!({"was": 160_000})], "nobody knows how small the second one is");
 }
 
 /// It said "Waiting for the model" as soon as its program was told, and nothing at all when it did so in its work.

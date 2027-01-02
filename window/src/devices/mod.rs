@@ -3,6 +3,7 @@
 //!
 //! The digits are shown or typed, never written down: they go with the list, with Cancel, and when their time is over.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::io;
 use std::time::Duration;
@@ -221,7 +222,10 @@ fn heard(nova: &mut Nova, peers: Vec<Peer>) {
 fn roads(nova: &mut Nova) {
     let Ok(control) = Control::of(&nova.data) else { return };
     let mine: Vec<_> = nova.see::<Devices>().peers.iter().filter(|p| p.outgoing).map(|p| p.id).collect();
-    for road in nova.roads() {
+    // One that another window took away can also be known here only from the disk.
+    let kept: Vec<_> = nova.desk.own_computers().into_iter().filter_map(|it| it.1.road.map(str::to_owned)).collect();
+    let kept = kept.into_iter().filter(|it| it.parse::<EndpointId>().is_ok());
+    for road in nova.roads().into_iter().chain(kept).collect::<BTreeSet<_>>() {
         if road != HERE && !mine.iter().any(|id| id.to_string() == road) {
             nova.unlink(&road);
         }

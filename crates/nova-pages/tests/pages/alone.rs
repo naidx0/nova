@@ -132,7 +132,7 @@ fn a_run_leaves_out_whatever_is_more_than_reading() {
         (r#"type("Search by post", "plums"); key("Enter")"#, "Type into", "Search by post"),
         (r#"choose("Size", "Large")"#, "Select an option in", "Size"),
         (r#"hover("Show more")"#, "Hover over", "Show more"),
-        (r##"drag("css=#card", "css=#place")"##, "Move", "Card"),
+        (r##"drag("css=#card", "css=#place")"##, "Drag", "Card"),
         (r##"upload("css=#words", "a.txt")"##, "Upload a file to", "Words"),
         (r#"key("Enter")"#, "Press", "Enter"),
         (r#"key("Tab")"#, "Press", "Tab"),

@@ -1621,7 +1621,7 @@ fn tokens_are_those_of_the_brand_page() {
         seen += 1;
     }
     assert!(seen > 40, "the page was read: {seen}");
-    // Of two things with one name the later one wins, and `letters.rs` says each colour once more.
+    // Of two things with one name the later one wins.
     for (name, _) in ours.split("--").filter_map(|it| it.split_once(": #")) {
         assert_eq!(ours.matches(&format!("--{name}: ")).count(), 1, "--{name}");
     }
@@ -1866,7 +1866,7 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one aside-line ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
+        given-picture goes helper helpers-line helpers-of hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
         part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plan-of-list plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
@@ -4345,6 +4345,34 @@ fn the_outlines_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     draws(&mut s);
     let holds = s.draws.as_ref().unwrap().1.memory(0).outlines;
     assert!(holds > 0 && holds <= 1 << 19, "{holds} bytes for the signs of three pages");
+}
+
+/// Nothing in its picture lets through what lies behind the window, until a page of the web is open. So Windows needs no last draw
+/// over all of each picture that makes it so, and glass takes nothing out of the page before it lies over it.
+#[test]
+fn a_window_lets_nothing_through_by_itself() {
+    let mut s = Screen::new();
+    let mut lets = vec![];
+    let mut looks = |s: &mut Screen, what| {
+        s.run(600.0);
+        _ = s.draw();
+        if !s.card().frame_timings().opaque {
+            lets.push(what);
+        }
+    };
+    looks(&mut s, "a start");
+    s.say("say The till takes the order once now.");
+    s.until("an answer", |s| s.says(".answer").contains("once now") && s.window.nova.desk.running().is_empty());
+    looks(&mut s, "a talk");
+    s.types("/");
+    looks(&mut s, "the names over the box");
+    s.key(Key::Escape, Modifiers::default());
+    s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+    looks(&mut s, "the search");
+    s.key(Key::Escape, Modifiers::default());
+    s.general();
+    looks(&mut s, "the settings");
+    assert!(lets.is_empty(), "{lets:?} let something through");
 }
 
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.

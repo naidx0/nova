@@ -304,6 +304,8 @@ pub struct Job {
     took: Ms,
     /// The agents that they run in, each once. How many they are its name says.
     pub signs: Vec<String>,
+    /// Agent, helper name and model, also while the finished block is folded.
+    pub models: Vec<(String, String, String)>,
     /// It shows who helps: while one is at work, or when a person opened it.
     pub open: bool,
     /// In the order in which they were sent. None when it is only its head.
@@ -530,6 +532,12 @@ impl Desk {
         let (asks, ends) = (stand.needs, stand.ends);
         let works = ends.all - ends.over;
         let signs = signs(things.iter().map(|it| self.provider(it.id).to_owned()));
+        let mut for_models = things.clone();
+        for_models.sort_by_key(|it| !it.busy());
+        let models = for_models
+            .iter()
+            .map(|it| (self.provider(it.id).to_owned(), it.name.clone(), self.runs_as(it.id)))
+            .collect();
         // In the order in which they were sent: they stand in the middle of a talk, and nobody changes place there.
         let open = open || works > 0 || asks > 0 || who.len() == 1;
         let crew: Vec<Helper> = if open { who.iter().filter_map(|it| self.helper(*it)).collect() } else { vec![] };
@@ -560,7 +568,7 @@ impl Desk {
         });
         let lines = open.then(|| self.of_block(thing, row)).flatten().map(|all| self.lines_of(thing, row, &all));
         let lines = lines.unwrap_or_default();
-        Job { name, ends, asks, stand, took, signs, open, crew, lines, messages, among }
+        Job { name, ends, asks, stand, took, signs, models, open, crew, lines, messages, among }
     }
 
     /// The same in Nova's own talk, where each is a task: it stays what it was when its session is at something else by now.
@@ -577,6 +585,9 @@ impl Desk {
             Some(self.lines_of(chat.thing, row, &self.of_block(chat.thing, row)?))
         });
         let signs = signs(crew.iter().map(|it| it.agent.clone()));
+        let mut for_models: Vec<_> = crew.iter().collect();
+        for_models.sort_by_key(|it| it.took.is_some());
+        let models = for_models.iter().map(|it| (it.agent.clone(), it.does.clone(), it.model.clone())).collect();
         let open = open || crew.len() == 1;
         Job {
             name,
@@ -585,6 +596,7 @@ impl Desk {
             stand,
             took: end - began,
             signs,
+            models,
             open,
             crew: if open { crew } else { vec![] },
             lines: lines.unwrap_or_default(),
@@ -601,7 +613,8 @@ impl Desk {
                 let page = call.helper.and_then(|id| self.helper(id));
                 // One without a page runs within the program of this session.
                 let agent = || self.provider(chat.thing).to_owned();
-                return Some(page.unwrap_or_else(|| Helper { agent: agent(), ..by_call(item, call) }));
+                let model = || self.runs_as(chat.thing);
+                return Some(page.unwrap_or_else(|| Helper { agent: agent(), model: model(), ..by_call(item, call) }));
             }
             Body::Did(did) => did,
             _ => return None,
@@ -635,9 +648,33 @@ impl Desk {
             let later = || chat.gives_again(to, it.0.n);
             if what(&it.1.why) == Fares::Done { t.busy() || later() } else { later() }
         });
-        if other.is_some() {
-            let Helper { thing, does, role, by, agent, on, alone, .. } = it;
-            return Some(as_it_was(Helper { thing, does, role, by, agent, on, alone, ..Helper::default() }));
+        if let Some(other) = other {
+            let end = other.0.at;
+            let ran = t.ran.iter().filter(|ran| ran.at > 0 && ran.at <= end).max_by_key(|ran| ran.at);
+            let (agent, model) = ran.map_or_else(
+                || (String::new(), String::new()),
+                |ran| {
+                    let agent = nova_model::of_account(&ran.pick.agent).0.to_owned();
+                    let model = ran
+                        .model
+                        .as_ref()
+                        .or(ran.pick.model.as_ref())
+                        .map(|model| self.model_called(to, model))
+                        .unwrap_or_default();
+                    (agent, model)
+                },
+            );
+            let Helper { thing, does, role, alone, .. } = it;
+            return Some(as_it_was(Helper {
+                thing,
+                does,
+                role,
+                by: model.clone(),
+                model,
+                agent,
+                alone,
+                ..Helper::default()
+            }));
         }
         it.since = item.at;
         // Of one that nobody waits for it is not known when it was through with this.
@@ -661,7 +698,7 @@ impl Desk {
             for row in &rows {
                 let open = self.is_block_open(thing, *row);
                 let job = self.job(thing, *row, open);
-                (open, &job.name, job.stand, &job.messages).hash(&mut now);
+                (open, &job.name, job.stand, &job.messages, &job.models).hash(&mut now);
                 for it in &job.crew {
                     let waits = it.stands.is_some_and(|it| it.0 == Fares::Waits);
                     (it.thing, it.asked, it.failed, &it.does, &it.line, it.took, it.asks, waits, it.steps)

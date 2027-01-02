@@ -76,6 +76,8 @@ pub struct FrameTimings {
 	/// Of [`Self::canvases`], those that replayed their last plan, patched
 	/// for what they composite or their slots, instead of planning again.
 	pub replayed:        u32,
+	/// Nova: nothing in this frame lets through what lies behind the window.
+	pub opaque:          bool,
 	/// The window did not need a new drawable; the previous frame stays on
 	/// screen ([`Renderer::present`](crate::Renderer::present)).
 	pub unchanged:       bool,

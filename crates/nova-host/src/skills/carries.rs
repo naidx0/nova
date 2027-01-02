@@ -144,6 +144,19 @@ impl Host {
         Some(files.into_iter().map(|(path, body, runs)| carry::packs(path, &body, runs)).collect())
     }
 
+    /// What stands at this place: nothing, or something with its stamp. Without one it cannot be read whole, so it is none that
+    /// went from one computer to another. An error: nobody can tell now.
+    pub(crate) fn skill_at(&self, key: &str) -> Result<Option<Option<Uuid>>, No> {
+        let cannot = || no(NoCode::Failed, "Couldn't read the skills on this computer.");
+        let home = self.home.as_ref().filter(|_| is_key(key)).ok_or_else(cannot)?;
+        let root = home.join(".agents/skills").join(key);
+        match root.symlink_metadata() {
+            Ok(_) => Ok(Some(read(&root).ok().map(|it| stamp(&it.0)))),
+            Err(e) if missing(&e) => Ok(None),
+            Err(_) => Err(cannot()),
+        }
+    }
+
     /// Also what is no skill there, and what one of a plugin is called, is in its way.
     pub(crate) fn skill_beside(self: &Arc<Self>, it: &Carried) -> Result<Beside, No> {
         let Some(home) = self.home.as_ref().filter(|_| is_key(&it.key)) else {

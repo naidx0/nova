@@ -476,7 +476,7 @@ fn a_line_of_the_list_gives_its_place_away_in_one_movement() {
 #[test]
 fn a_line_goes_over_another_on_a_ground_of_its_own() {
     let mut s = six();
-    // On Windows no colour is all there, on purpose (`letters::alike`). As whole as the ground of the window is, and no less.
+    // As whole as the ground of the window is, and no less.
     let whole = s.window.ui.node(s.window.ui.body()).style().computed.color(Property::BackgroundColor).a();
     assert!(whole > 0.99, "the window has a ground: {whole}");
     let unpins: Scene = ("It is not pinned any more", |s| {
@@ -541,7 +541,7 @@ const SLIDES: [(&str, usize, &str); 23] = [
     ("foot/ground.rs", 1, "the cards over the foot: the measure of all this"),
     ("gives.rs", 1, "what was let go over a box is a chip in it: goes"),
     ("glide.rs", 8, "the pieces themselves, and the new words of a line that grew: how clear they are"),
-    ("helpers/mod.rs", 1, "a line of the list takes another place: goes"),
+    ("helpers/mod.rs", 2, "a table, and a line in it, takes another place: goes"),
     ("left/mod.rs", 1, "a line comes, goes or takes another place: slide"),
     ("moving.rs", 2, "what nobody took goes back to its line, its place among the tabs or in the list: goes"),
     ("moving/sorts.rs", 2, "a panel in the hand, and those that make room for it: transform"),

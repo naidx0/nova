@@ -240,6 +240,9 @@ pub enum Down {
     /// The person wants the newest Nova on this computer, and said so at another one of theirs. The window that is open here
     /// gets it and changes over, and says how far it is with `Up::Newest`. An older window passes over this.
     ComesNewest,
+    /// Something took the place of another one on this computer, or came back: `AskCarry::Swaps` says which. Only to the
+    /// windows of this computer. An older one passes over this.
+    Swaps,
     /// `rev` covers everything up to it: ask from there after a break. An answer in several parts has it only in the last;
     /// the others repeat the one that was asked from. `anew`: this is the beginning of all that there
     /// is, and rows that the window had before are void.

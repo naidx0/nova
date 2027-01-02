@@ -8,7 +8,6 @@ use super::opened_tests::{a_turn, failed, puts, whole};
 use super::tests::{hears_in, thing};
 use crate::tests::Screen;
 
-const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
 const PATTERNS: [&str; 3] = [r"apiKey\.resolve|getApiKey|resolveAuth", "getApiKey", r"modelOf\(|\.own\b"];
 
 const LOOKS: [&str; 4] = ["black", "ultra", "night", "dusk"];
@@ -90,7 +89,7 @@ fn busy_turn(helper: ThingId, other: ThingId) -> Vec<Body> {
             all.push(from(other, SAYS[(n / 8 + 2) % 7]));
         }
         if n == 20 || n == 44 {
-            all.push(Body::Note(SHORTENED.into()));
+            all.push(Body::Compacted(Default::default()));
         }
     }
     all
@@ -121,13 +120,13 @@ fn many_messages_of_others_are_one_row_each_and_the_work_goes_on_as_one() {
     let here = thing(&s);
     let all = busy_turn(helper, other);
     let (quiet, _): (Vec<_>, Vec<_>) =
-        all.clone().into_iter().partition(|it| !matches!(it, Body::Said(_) | Body::Note(_)));
+        all.clone().into_iter().partition(|it| !matches!(it, Body::Said(_) | Body::Compacted(_)));
     hears_in(&mut s, here, quiet);
     let had = rows(&s);
     hears_in(&mut s, here, all.clone());
     assert_eq!(rows(&s), had + 1, "one row for the one that has none yet: {}", s.text());
     let says = s.text();
-    assert!(!says.contains("shortened its memory"), "{says}");
+    assert!(!says.contains("shortened its memory") && !says.contains("Memory compacted"), "{says}");
     assert!(!says.contains("resolveAuth") && !says.contains(r"\b"), "a raw pattern: {says}");
     let row = s.says(".row-hops");
     assert!(row.contains("Old receipts") && row.contains("7 messages"), "{row}");

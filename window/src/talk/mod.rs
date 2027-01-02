@@ -122,6 +122,8 @@ mod ask_tests;
 #[cfg(test)]
 mod chapters_tests;
 #[cfg(test)]
+mod compacts_tests;
+#[cfg(test)]
 mod opened_tests;
 #[cfg(test)]
 mod passed_tests;

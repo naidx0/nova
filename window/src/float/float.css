@@ -45,6 +45,9 @@
 .yes-still { margin: 0; }
 .yes-still:hover { background: none; }
 .yes-group-top > .yes-still { padding-left: 36px; }
+/* Where each row has two sides, they have the whole width. */
+.two-sided .yes-group-in { padding-left: 0; }
+.two-sided > .yes-group-top > .yes-still { padding-left: 10px; }
 .yes-ways { display: flex; justify-content: center; gap: 8px; margin-top: 20px; }
 .yes-along + .yes-ways { margin-top: 12px; }
 .yes-done { display: flex; align-items: center; justify-content: center; gap: 8px; font: var(--name); color: var(--words); animation: appears var(--comes) var(--lands); }

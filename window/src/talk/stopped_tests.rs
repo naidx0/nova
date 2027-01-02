@@ -249,14 +249,17 @@ fn one_whose_computer_is_away_says_that_over_the_box() {
     let has = |it: &str| s.window.ui.query_all_in(row, it).unwrap().len();
     assert_eq!((has(".gone"), has(".helper-stop"), has(".step-lit")), (1, 0, 0), "nobody can stop it there");
     assert!(says.contains("Continue here"), "what one can do in the talk can be done here too: {says}");
-    // In a narrow list of them the place of its computer is gone, and then nothing said why its line is pale.
+    // In a narrow list of them its computer has no name, and the words say why its line is pale.
     s.window.nova.act(|d| d.view_beside(of, View::Helpers(of)));
     for wide in [1440.0, 480.0] {
         s.window.ui.set_viewport(wide, 800.0, 2.0);
         s.run(600.0);
         let sign = s.rect(s.one(".helpers-line .gone .gone-is"));
         assert!(sign[2] > 10.0 && sign[0] + sign[2] < wide, "{wide}: {sign:?}");
-        assert!(s.rect(s.one(".helpers-line .helpers-word .gone"))[2] > 30.0, "{wide}");
+        let line = s.window.ui.closest(s.one(".helpers-line .gone"), ".helpers-line").unwrap();
+        let now = s.window.ui.query_all_in(line, ".helpers-word").unwrap()[0];
+        assert_eq!(s.window.ui.text_content(now), "Offline", "{wide}");
+        assert!(s.rect(now)[2] > 60.0, "{wide}");
     }
 }
 

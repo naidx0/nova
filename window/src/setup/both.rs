@@ -17,11 +17,11 @@ use tokio::runtime::{Builder, Runtime};
 
 use super::place::{self, Line, Look};
 use super::{Said, change, checks};
-use crate::marks;
 use crate::nova::{Nova, Post, now};
 use crate::over;
 use crate::press::press;
 use crate::start::Icon;
+use crate::{clock, marks};
 
 /// The person wants it, and nothing is cut off.
 pub(super) const PRESSED: Newest = Newest { begins: true, now: false };
@@ -306,7 +306,8 @@ pub(super) fn newest(nova: &Nova) -> Version {
     all.chain(ready).fold(place::mine(), Version::max)
 }
 
-/// Another computer that is not on the newest that is known.
+/// Another computer that is not on the newest that is known. One that does not answer now is among them by what it had when it did:
+/// what is pressed for it comes once it is back.
 pub(super) struct Behind {
     pub road: String,
     pub here: bool,
@@ -514,8 +515,9 @@ struct One<'a> {
     made: nova_model::computer::Kind,
     mine: bool,
     version: String,
-    /// It is not here, so this is the version that it had when it was last seen.
-    away: bool,
+    /// It does not answer now: what stands there for it, when it was last seen and the version that it had then. That stands
+    /// only under the pointer, as it can have another one by now.
+    away: Option<(&'static str, Ms, String)>,
     strange: bool,
     run: Option<Tells>,
     press: Press,
@@ -533,20 +535,31 @@ enum Press {
     Only,
 }
 
+/// Its name, and under the pointer what is known of one that does not answer.
+fn name(doc: &mut Document, at: NodeId, it: &One) -> NodeId {
+    let node = ui!(retain doc, at => <span class:update-known={it.away.is_some()}>{it.name}</span>);
+    match it.away.clone().filter(|it| it.1 > 0) {
+        Some((_, seen, had)) => clock::names(doc, node, "title", seen, move |ms| words::last_had(ms, &had)),
+        // It is back.
+        None => clock::forgets(doc, node, "title", ""),
+    }
+    node
+}
+
 /// In the settings: a line for each computer, this one first, with the Nova that it has, how it stands there after a press, and
 /// the press where it has an older one.
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let here = nova_desk::connected::here(&nova.desk);
     let (behind, (left, this), all) = (behind(nova), left(nova), over_all(nova).is_some());
     let computers = nova.desk.own_computers();
-    let others = || computers.iter().filter(|it| Some(it.0) != here).map(|it| &it.1);
+    let others = || computers.iter().filter(|it| Some(it.0) != here);
     let (runs, last): (Vec<_>, _) = {
         let both = both();
         let moves = both.runs.iter().any(|it| it.follows.is_some());
         let shown =
             both.runs.iter().filter(|run| moves || !run.is_well() || behind.iter().any(|it| it.road == run.road));
         let tells = shown.filter_map(|run| {
-            let it = others().find(|it| it.road == Some(run.road.as_str()))?;
+            let (_, it) = others().find(|it| it.1.road == Some(run.road.as_str()))?;
             Some((run.road.clone(), tells(&run.stands, it.reach != Reach::Away)))
         });
         (tells.collect(), both.wish.as_ref().is_some_and(|it| it.this))
@@ -559,7 +572,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         made: mine.map(|it| it.made).unwrap_or_default(),
         mine: true,
         version: place::mine().to_string(),
-        away: false,
+        away: None,
         strange: false,
         run: None,
         press: if ready {
@@ -570,15 +583,19 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             Press::None
         },
     };
-    let lines = others().enumerate().map(|(n, it)| {
+    let word = |h| nova.desk.absent(h).map_or("Connecting", |it| it.word());
+    let lines = others().enumerate().map(|(n, (h, it))| {
         let road = it.road.map_or_else(|| n.to_string(), Into::into);
         let older = left.iter().find(|one| one.road == road);
         One {
             name: it.name,
             made: it.made,
             mine: false,
-            version: it.version.map_or_else(|| "Version unknown".into(), short),
-            away: it.reach == Reach::Away && !it.strange,
+            version: match it.version {
+                _ if !it.now => String::new(),
+                had => had.map_or_else(|| "Version unknown".into(), short),
+            },
+            away: (!it.now).then(|| (word(*h), it.seen, it.version.map(short).unwrap_or_default())),
             strange: it.strange,
             run: runs.iter().find(|run| run.0 == road).map(|run| run.1.clone()),
             press: match older {
@@ -598,13 +615,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             for it in lines, key = it.road.clone() {
                 <div class="settings-line update-one" class:update-mine={it.mine} class:update-runs={it.run.is_some()}>
                     <i class="update-sign" aria-hidden="true"><i:{marks::computer(it.made)}/></i>
-                    <span class="update-name">{it.name}if it.mine && many { <span class="update-this">"This computer"</span> }
+                    <span class="update-name">{|doc: &mut Document, at| name(doc, at, &it)}if it.mine && many { <span class="update-this">"This computer"</span> }
                         if it.mine && last { <span class="settings-about update-last">"Updates last"</span> }
                         if let Some(run) = &it.run { <span class="settings-about update-state" title={run.tip.clone()}>{&run.words}</span> }
                         else if it.strange { <span class="settings-about update-then">"Versions don't match"</span> }
-                        else if it.away { <span class="settings-about update-then">"Offline"</span> }
+                        else if let Some((word, ..)) = it.away { <span class="settings-about update-then">{word}</span> }
                     </span>
-                    <span class="update-has digits" title={it.away.then_some("When last online")}>{&it.version}</span>
+                    <span class="update-has digits">{&it.version}</span>
                     <span class="update-act">{|doc: &mut Document, at| {
                         let road = it.road.clone();
                         ui!(retain doc, at => <span>

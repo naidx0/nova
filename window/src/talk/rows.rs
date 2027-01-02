@@ -356,7 +356,8 @@ fn shows(doc: &mut Document, view: &mut MarkdownHandle, text: &str, coming: Opti
     #[cfg(test)]
     tests::READ.set(tests::READ.get() + text.len());
     view.set_streaming(coming.is_some());
-    let shown = words::numbers(text);
+    let starred = words::starred(text);
+    let shown = words::numbers(&starred);
     let shown = shown::charts(&shown);
     // Plain words go on in their line, whatever stands before them, until Markdown could change them. Bound the extra spans on
     // long lines. When it was read, and how far what one sees goes.
@@ -441,7 +442,7 @@ pub fn view() -> MarkdownView {
 /// All of a short text at once.
 pub fn page(doc: &mut Document, at: NodeId, text: &str) {
     let mut view = view().mount(doc, at);
-    view.set_source(doc, &words::numbers(&words::drives(text)));
+    view.set_source(doc, &words::numbers(&words::starred(&words::drives(text))));
     sets(doc, &view, 0, None);
 }
 
@@ -572,6 +573,9 @@ fn code_wide(doc: &mut Document, view: &MarkdownHandle, all: Vec<NodeId>) {
 /// So many milliseconds the words under diagrams wait for them, all of a page at once.
 const LATE: f64 = 300.0;
 
+/// In less room than this a table that does not fit is a list: each row by itself, and before each cell what it is about.
+const STACKS: f32 = 640.0;
+
 /// So many letters a column of a small table has room for, and how wide such a table is at the most.
 const AMPLE: usize = 11;
 const ROOM: f32 = 600.0;
@@ -663,6 +667,10 @@ fn widths(doc: &mut Document, tables: &[NodeId], text: &str) {
     struct Tracks(Vec<[usize; 2]>);
     let all = if tables.is_empty() { vec![] } else { words::columns(text) };
     for (table, columns) in tables.iter().zip(&all).filter(|_| tables.len() <= all.len()) {
+        // The kit's prose records have fewer summary columns and own their widths.
+        if doc.query_all_in(*table, ".md-recs").is_ok_and(|it| !it.is_empty()) {
+            continue;
+        }
         if doc.state::<Tracks>(*table).is_some_and(|it| it.0 == *columns) {
             continue;
         }
@@ -679,7 +687,11 @@ fn widths(doc: &mut Document, tables: &[NodeId], text: &str) {
         }
         doc.add_class(*table, "even");
         let least = least * 15.0 + gaps as f32;
-        doc.observe_size(*table, move |doc, table, room| doc.toggle_class(table, "broad", least > room.w + 0.5));
+        doc.observe_size(*table, move |doc, table, room| {
+            let broad = least > room.w + 0.5;
+            doc.toggle_class(table, "stacks", broad && room.w < STACKS);
+            doc.toggle_class(table, "broad", broad && room.w >= STACKS);
+        });
         doc.style(*table).var("--columns", &tracks).var("--needs", &format!("calc({all}em + {gaps}px)"));
     }
 }
@@ -2025,6 +2037,7 @@ fn picture(nova: &Nova, it: &Line) -> Option<Icon> {
             nova_model::used::used(name).service.map_or(Icon::Plug, crate::control::connect::mark_of)
         }
         None if it.thought => return None,
+        None if it.is_compacted() => Icon::Smaller,
         None if matches!(it.to, Some(View::Plan(_))) => Icon::Plan,
         None if it.sorted.is_some() => Icon::Inbox,
         None if let Some(lead) = it.leads.and_then(Lead::read) => match lead.place() {
@@ -2114,6 +2127,8 @@ fn work(
     let file = matches!(it.tool, Some(Tool::Read | Tool::Write)).then_some(it.whole);
     let wrote = file.filter(|_| it.tool == Some(&Tool::Write)).map(str::to_owned);
     let bare = it.is_bare();
+    // Words of the agent, and nothing that a tool gave.
+    let reads = it.thought || it.is_compacted();
     let leads = there::of(nova, thing, it);
     let is_shot = matches!(leads, Some(Leads::Shot(_)));
     let led = leads.is_some();
@@ -2131,7 +2146,7 @@ fn work(
     let cleared = brings(nova, it);
     let more: Vec<_> = page.or(place).into_iter().chain(it.took.as_deref()).collect();
     let at = ui!(retain doc, node =>
-        <div class="work">
+        <div class="work" class:compacted={it.is_compacted()}>
             <div class="work-head">
                 <button class="work-line" disabled={bare && !led} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
                     on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
@@ -2163,7 +2178,7 @@ fn work(
                 <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{line}</pre> }</div>
             }
             if !bare && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
-                <div class="gave" class:thought={it.thought} class:to-agent={told}>
+                <div class="gave" class:thought={reads} class:to-agent={told}>
                     if let Some(path) = wrote.clone() { {|doc: &mut Document, at| there::file(doc, at, thing, path)} }
                     else if let Some(about) = about { <pre class="gave-of">{about}</pre> }
                     if let Some(lacks) = lacks(nova, thing, id).filter(|_| it.open) { <p class="gave-none">{lacks}</p> }
@@ -2171,12 +2186,12 @@ fn work(
                         <div class="gave-out scrolls">
                             for (i, line) in came.lines().enumerate(), key = i { <pre class={part(line)}>{line}</pre> }
                         </div>
-                    } else if it.thought {
+                    } else if reads {
                         {|doc: &mut Document, at| thinks::says(doc, at, nova, thing, came, None)}
                     } else {
                         if !came.trim().is_empty() { <pre class="gave-out scrolls">{came}</pre> }
                     }
-                    if came.trim().is_empty() && !it.thought && !it.live && it.wrong.is_none() { <p class="gave-none">"No output"</p> }
+                    if came.trim().is_empty() && !reads && !it.live && it.wrong.is_none() { <p class="gave-none">"No output"</p> }
                 </div>
             ))} }
         </div>
@@ -2209,14 +2224,15 @@ fn helped(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: Row
         () if aside || it.result == nova_model::STOPPED => Stands::Stopped,
         () => Stands::Done.told(to.is_some_and(|it| nova.desk.is_unseen(it))),
     };
+    let named = marks::listed(&[&it.thing, &nova.desk.runs_as(to.unwrap_or(thing))]);
     ui!(retain doc, node =>
         <div class="work">
-            <button class="work-line helped" class:broke={broke} aria-expanded={to.is_none().then(|| it.open.to_string())} aria-label={marks::listed(&[&it.thing, &came, it.took.as_deref().unwrap_or("")])}
+            <button class="work-line helped" title={named.clone()} class:broke={broke} aria-expanded={to.is_none().then(|| it.open.to_string())} aria-label={marks::listed(&[&it.thing, &came, it.took.as_deref().unwrap_or("")])}
                 on:click={move |doc: &mut Document, ev: &mut Event| match to {
                     None => unfold(doc, ev, thing, id),
                     Some(to) => open(doc, move |n| crate::helpers::shows(n, thing, to)),
                 }}>
-                <span class="helper-sign">{|doc: &mut Document, at| crate::signs::helps(doc, at, agent, stands)}</span>
+                <span class="helper-sign">{|doc: &mut Document, at| crate::signs::named(doc, at, agent, stands, &named)}</span>
                 <span class="helper-name"><span class="fades">{&it.thing}</span></span>
                 <span class="helper-now fades">{came}</span>
                 <span class="helper-time digits">{it.took.as_deref().unwrap_or("")}</span>

@@ -11,8 +11,8 @@ use crate::{
 };
 use nova_model::health::Span;
 use nova_model::{
-    Answer, AskKind, Call, CallState, Choice, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Spent, Step, Tool,
-    Wants, Why,
+    Answer, AskKind, Call, CallState, Choice, Compacted, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Spent,
+    Step, Tool, Wants, Why,
 };
 use serde_json::Value;
 use std::{
@@ -167,6 +167,8 @@ pub(crate) struct Desk {
     shortens: bool,
     /// The prompt that was handed over last asked for nothing else.
     told_to: bool,
+    /// Its memory was compacted, and the next line of the talk has what it still knows.
+    pub compacted: Option<Compacted>,
     /// The call that started the helper whose request is read now.
     pub asker: Option<String>,
     /// The next question is about another browser, and this is the address there. Empty: it does not say one.
@@ -558,14 +560,13 @@ impl Desk {
         }
     }
 
-    pub fn shortened(&mut self) {
+    pub fn shortened(&mut self, it: Compacted) {
         self.shortens(false);
-        self.events.push(Event::Shortened);
+        self.events.push(Event::Shortened(it));
     }
 
-    pub fn summed(&mut self, name: &str) {
-        self.shortens(false);
-        self.events.push(Event::Summed(name.into()));
+    pub fn measured(&mut self, used: u64) {
+        self.events.push(Event::Measured(used));
     }
 
     pub fn left(&mut self, count: usize, names: Vec<String>) {
@@ -899,6 +900,9 @@ impl Desk {
             return;
         }
         self.gone = true;
+        if let Some(it) = self.compacted.take() {
+            self.shortened(it);
+        }
         self.own_ended(None, Why::CutOff);
         self.ended(None, Why::CutOff);
         // Without a receipt the turn ends with these marked unsure.

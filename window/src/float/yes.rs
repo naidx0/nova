@@ -322,8 +322,9 @@ impl Area for Glass {
         let at = self.at;
         let (ask, works) = (&it.ask, matches!(it.stands, Stands::Works | Stands::Goes));
         let still = matches!(it.stands, Stands::Works | Stands::Done(_));
-        let many = ask.picks.as_ref().map(|it| it.on().len());
-        let (empty, turn) = (ask.writes.is_some() && !it.typed || many == Some(0), it.turn);
+        let none = ask.picks.as_ref().is_some_and(|it| it.on().is_empty());
+        let many = ask.picks.as_ref().map(|it| it.change());
+        let (empty, turn) = (ask.writes.is_some() && !it.typed || none, it.turn);
         let goes = many.filter(|it| *it > 0).map_or_else(|| ask.yes.into(), |many| format!("{} {many}", ask.yes));
         let (done, wrong) = match &it.stands {
             Stands::Done(_) => (true, None),
