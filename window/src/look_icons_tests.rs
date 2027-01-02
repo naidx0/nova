@@ -425,7 +425,7 @@ fn three_of_one_provider_lie_one_over_the_other_and_of_five_there_are_two_and_a_
             assert!(edges.iter().enumerate().all(|(n, it)| *it == usize::from(n + 1 < many)), "{place}: {edges:?}");
             for two in lies.windows(2) {
                 let [(left, first), (right, _)] = two else { unreachable!() };
-                assert_eq!(right[0] - left[0], 12.0, "{place} a third of it is covered: {lies:?}");
+                assert_eq!(right[0] - left[0], 14.0, "{place} only the sign at its foot lies over the next: {lies:?}");
                 // Whoever needs something stands first. So that one is whole, and the mark at its foot too.
                 let over = s
                     .window
