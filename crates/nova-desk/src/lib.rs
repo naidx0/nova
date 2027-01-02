@@ -9,6 +9,7 @@ mod absent;
 pub mod accounts;
 mod acts;
 pub mod adds;
+mod aside;
 pub mod attached;
 mod away;
 mod batches;
@@ -111,12 +112,13 @@ pub mod wrote;
 
 pub use absent::Absent;
 pub use acts::{CameBack, IN_NUMBERS, LineNote};
+pub use aside::AtBox;
 pub use away::Back;
 pub use batches::{Batch, ByBatch, Next};
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
-pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, ink, then};
+pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, then};
 pub use control::{Done, ways};
 pub use does::{BROKE, CanDo, Doable, IMPORT, Where, telling};
 pub use drafts::With;
@@ -204,6 +206,8 @@ const RESTS: Ms = 300_000;
 const COMES: Ms = 60_000;
 /// Nobody looks so much later than it wanted to unless this computer slept.
 const LATE: Ms = 5_000;
+/// So long what is done is new also to whoever looks on.
+const A_MOMENT: Ms = 10_000;
 
 /// What the app does, in this order.
 #[derive(Clone, Debug, PartialEq)]
@@ -521,7 +525,7 @@ impl Host {
     /// The session of one of the person's helpers can still be in what it has not said. Not in a room of somebody else, and
     /// nobody waits for one that lets this window in no more.
     fn may_say(&self) -> bool {
-        let closed = self.reach != Reach::Here && self.trouble == nova_model::CLOSED;
+        let closed = self.reach != Reach::Here && self.trouble == words::CLOSED;
         self.road.is_some() && !self.over && !self.room() && !self.refused() && !closed
     }
 
@@ -1431,6 +1435,7 @@ impl Desk {
         if words == nova_model::COMING {
             return self.comes_again(h);
         }
+        let words = words::of_note(&words).to_owned();
         let host = &mut self.hosts[h];
         match std::mem::replace(&mut host.reach, Reach::Away) {
             // Not let in, and it says why already.
@@ -1778,8 +1783,10 @@ impl Desk {
                     self.show(Show::Box(thing));
                     b.from.into_iter().for_each(|of| self.show(Show::Thing(of)));
                 }
-                if (&a.ran, a.cloud, &a.follows, a.batch) != (&b.ran, b.cloud, &b.follows, b.batch) {
-                    // The list of the helpers says where each of them ran.
+                if (&a.ran, a.cloud, &a.follows, a.batch) != (&b.ran, b.cloud, &b.follows, b.batch)
+                    || looks::agent_of(&a) != looks::agent_of(&b)
+                {
+                    // The list of the helpers says where each of them ran, and the sign of each is the icon of its provider.
                     [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
                 }
                 if a.on != b.on {
@@ -3398,9 +3405,10 @@ impl Desk {
     }
 
     /// The card with questions that waits while its agent works on, in which answer that is, which card of it, and the words of
-    /// that answer. Whether it was answered stands `below` it.
+    /// that answer. Whether it was answered stands `below` it. One that the person put aside waits there until they answer it.
     pub fn loose(&self, thing: ThingId) -> Option<(ItemId, usize, &str)> {
-        self.chat(thing).filter(|_| !self.is_nova(thing))?.loose()
+        let chat = self.chat(thing).filter(|_| !self.is_nova(thing))?;
+        chat.loose().or_else(|| self.card_aside(thing, chat))
     }
 
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while
@@ -3423,7 +3431,7 @@ impl Desk {
         let Some(by) = first.map(|it| it.helper) else { return vec![] };
         let all = all.into_iter().filter(|it| it.helper == by && plain(it));
         let all: Vec<_> = all.map(|it| (row::question(it, false), self.would_take(thing, it))).collect();
-        let filled = |it: &Question<'_>| self.in_cards(thing, ItemId(it.id.0)).next().is_some();
+        let filled = |it: &Question<'_>| self.in_cards(thing, ItemId(it.id.0)).any(|it| it.0 == 0);
         if all.len() > 1 || all.iter().any(|it| filled(&it.0)) { all } else { vec![] }
     }
 
@@ -3805,7 +3813,7 @@ impl Desk {
             // The same sign as in the talk.
             for it in &mut all {
                 if let Some(t) = it.thing.and_then(|id| self.thing(id)) {
-                    (it.who, it.alone) = (self.who(t), t.from != Some(thing));
+                    (it.agent, it.alone) = (self.provider(t.id).to_owned(), t.from != Some(thing));
                 }
             }
             return all;
@@ -3837,10 +3845,12 @@ impl Desk {
         let decided = |t: &Thing| t.stands(Ms::MIN) == Fares::Aside;
         all.retain(|it| it.thing.filter(|id| *id != thing).and_then(|id| self.thing(id)).is_none_or(|t| !decided(t)));
         let asking = self.helpers_asking(thing);
-        for (place, it) in all.iter_mut().enumerate() {
+        let own = self.provider(thing).to_owned();
+        for it in &mut all {
             it.asks |= it.thing.is_some_and(|id| asking.contains(&id));
-            // One without a row of its own has none among all of them.
-            it.who = place;
+            // One without a row of its own runs within the program of this session.
+            it.agent.clone_from(&own);
+            it.fresh = it.took.is_some_and(|took| self.new_for(thing, it.since + took));
             self.filled(it);
             // Also one that works on a computer of its own, which can be away while that of its session is there.
             let gone = || it.thing.and_then(|id| self.absent_from(id));
@@ -3877,6 +3887,7 @@ impl Desk {
             asks: t.mark == Mark::Asks
                 || t.inside && t.busy() && t.from.is_some_and(|from| self.helpers_asking(from).contains(&id)),
             failed: t.mark == Mark::Stopped,
+            fresh: self.is_unseen(id),
             ..Helper::default()
         };
         self.filled(&mut it);
@@ -3936,14 +3947,28 @@ impl Desk {
         ends.then(|| self.chat(t.from?)?.asked(id)).flatten()
     }
 
-    /// Of each that helps its place among those that helped the same session, in the order they were started. It keeps it, also
-    /// after a restart.
-    pub fn places_of_helpers(&self) -> &std::sync::Arc<HashMap<ThingId, usize>> {
-        &self.list.places
+    /// What was through then is new to the person: a moment ago, or whoever it helped is still at it, or nobody looked there
+    /// since.
+    fn new_for(&self, asker: ThingId, then: Ms) -> bool {
+        if self.now - then < A_MOMENT {
+            return true;
+        }
+        let at_it = |t: &&Thing| !t.over() || t.mark == Mark::Fresh || self.helpers(asker) > 0;
+        let Some(t) = self.thing(asker).filter(at_it) else { return false };
+        let began = || t.times.last.last().map(|it| it.from);
+        then >= self.chat(asker).and_then(Chat::wished).or_else(began).unwrap_or(Ms::MAX)
     }
 
-    fn who(&self, it: &Thing) -> usize {
-        self.list.places.get(&it.id).copied().unwrap_or(0)
+    /// One that helped is done, and the person has not seen that yet. What Nova gave away is a session of its own.
+    pub fn is_unseen(&self, id: ThingId) -> bool {
+        let Some((t, from)) = self.thing(id).and_then(|t| Some((t, t.from?))) else { return false };
+        t.fares(Ms::MIN) == Fares::Done
+            && (self.new_for(from, t.touched) || self.is_nova(from) && t.mark == Mark::Fresh)
+    }
+
+    /// The agent that this one runs in, whose icon is its sign where it helps. Nothing where no row says it.
+    pub fn provider(&self, id: ThingId) -> &str {
+        self.thing(id).and_then(|it| self.agent_in(it)).unwrap_or_default()
     }
 
     /// What the agent of this session wrote, with its helpers by their names.
@@ -3957,12 +3982,14 @@ impl Desk {
         all.into_iter().filter_map(|it| self.thing(it)).map(|it| (it.id, &*it.name)).collect()
     }
 
-    fn helper_name(&self, thing: ThingId, id: &str) -> Option<(String, usize)> {
+    fn helper_name(&self, thing: ThingId, id: &str) -> Option<(String, String)> {
         let it = self
             .rows
             .kin(thing)
             .find(|t| t.from == Some(thing) && t.is_thread() && nova_model::tools::is(t.id.0, id))?;
-        Some((it.name.clone(), self.who(it)))
+        // It stands in an address, and what somebody called a program of their own has no icon here anyway.
+        let safe = |it: &char| it.is_ascii_alphanumeric() || *it == '-';
+        Some((it.name.clone(), self.provider(it.id).chars().filter(safe).collect()))
     }
 
     pub fn answer_copy(&self, thing: ThingId, text: &str, live: bool) -> String {
@@ -4005,7 +4032,7 @@ impl Desk {
             (it.steps, it.busy) = (t.steps, matches!(t.mark, Mark::Working { work } if work != Work::Think));
             it.part = hops::part_of(t).unwrap_or_default().into();
             it.on = self.far_from_sender(t);
-            it.who = self.who(t);
+            it.agent = self.provider(t.id).to_owned();
             let stands = t.stands(Ms::MIN);
             it.stands = Some((stands, t.quiet_from()));
             match stands {
@@ -4140,7 +4167,7 @@ impl Desk {
         let (lines, no) = Some(self.lines_to_come(thing, row)).filter(|it| it.0 > 0)?;
         let away = self.comes_when(thing);
         let comes = away.is_none() && !no;
-        let why = away.unwrap_or_else(|| if no { "could not be read" } else { "are on their way" }.into());
+        let why = away.unwrap_or_else(|| if no { "couldn't be loaded" } else { "are loading" }.into());
         Some((format!("{} {why}", words::many(lines, "more line", "more lines")), comes))
     }
 
@@ -4148,7 +4175,7 @@ impl Desk {
     pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
         // While only its line is made anew nobody knows that it is away.
-        (host.reach == Reach::Away).then(|| format!("come when {} is back", host.called()))
+        (host.reach == Reach::Away).then(|| format!("load when {} is back online", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
@@ -4246,12 +4273,17 @@ impl Desk {
             })
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
         // It has answered, and nothing says what it does. What it does then is to think.
-        let words = if words == words::AT_WORK && !self.is_nova(thing) { words::THINKING.into() } else { words };
+        let nova = self.is_nova(thing);
+        let words = match &*words {
+            words::AT_WORK_BEFORE if nova => words::AT_WORK.into(),
+            words::AT_WORK_BEFORE => words::THINKING.into(),
+            _ => words,
+        };
         // What the list says last can be of a call that has ended.
         Some(match line {
             // Of these nothing stands in the talk.
             line if line == words::LOOKS && [words::WAITS, words::THINKING].contains(&&*words) => (since, line),
-            line if line == words::THINKING && words::says_nothing(&words) => (since, line),
+            line if line == words::THINKING && (words == words::WAITS || nova && words::says_nothing(&words)) => (since, line),
             // What its last step was for stays between two of them, and not once it is known that it thinks.
             line if line == words::THINKING && !chat.has_in_hand() => (since, line),
             // The last step has ended, and what that was for says nothing of it.
@@ -4271,7 +4303,7 @@ impl Desk {
     pub fn heard(&self, thing: ThingId) -> Option<Ms> {
         let (since, says) = self.at_work(thing)?;
         let said = match &self.commands(thing)[..] {
-            [] if words::is_its_own(&says) && says != words::WORKING => self.thing(thing)?.did,
+            [] if words::is_its_own(&says) && (says != words::AT_WORK || self.is_nova(thing)) => self.thing(thing)?.did,
             all => all.iter().filter_map(|it| it.said).max(),
         };
         said.filter(|at| at - since >= 60_000)
@@ -4305,7 +4337,7 @@ impl Desk {
 
     fn waits_for_all(&self, thing: ThingId, chat: &Chat) -> Vec<Helper> {
         let rests = self.around(thing).now.is_none() && chat.sent().is_none();
-        if chat.now().map_or(!rests, |(_, says)| !chat.only_asks() && (!words::says_nothing(&says) || chat.goes_on())) {
+        if chat.now().map_or(!rests, |(_, says)| !chat.only_asks() && (![words::WAITS, words::AT_WORK_BEFORE].contains(&&*says) || chat.goes_on())) {
             return vec![];
         }
         let mut all = self.helping(thing);

@@ -17,7 +17,7 @@ pub fn gives(nova: &mut Nova, thing: ThingId, given: Given) {
     let picture = match &given {
         Given::Picture(png) => match keeps(nova, png) {
             Ok(path) => Some(path),
-            Err(_) => return nova.tell("Not kept. Is the disk full?"),
+            Err(_) => return nova.tell("Couldn't save. The disk may be full."),
         },
         _ => None,
     };
@@ -59,7 +59,7 @@ fn beside(nova: &Nova, thing: ThingId) -> Option<ThingId> {
 fn keeps(nova: &Nova, png: &[u8]) -> std::io::Result<String> {
     let folder = nova.data.join("pasted");
     std::fs::create_dir_all(&folder)?;
-    let path = folder.join(chrono::Local::now().format("Picture %Y-%m-%d %H.%M.%S%.3f.png").to_string());
+    let path = folder.join(chrono::Local::now().format("Image %Y-%m-%d %H.%M.%S%.3f.png").to_string());
     std::fs::write(&path, png)?;
     Ok(path.to_string_lossy().into_owned())
 }

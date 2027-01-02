@@ -42,7 +42,7 @@ fn one_computer(doc: &mut Document, at: NodeId, it: &Doors, several: bool, asks_
             }
             if let Some(why) = &it.door.broken { <div class="settings-line"><span class="settings-is">{why}</span></div> }
             if here && open {
-                <div class="settings-line"><span>"A program asks with"<span class="settings-about">{&asks_with}</span></span>
+                <div class="settings-line"><span>"To connect an app, run"<span class="settings-about">{&asks_with}</span></span>
                     <button id="programs-how" class="act" on:click={press({ let asks_with = asks_with.clone(); move |n| { n.copy(asks_with.clone()); n.tell("Copied"); } })}>"Copy"</button></div>
                 for one in it.door.asks.iter(), key = one.id.0 {
                     <div>{|doc: &mut Document, at| who_asks(doc, at, on, one)}</div>
@@ -72,7 +72,7 @@ fn who_asks(doc: &mut Document, at: NodeId, on: usize, it: &Asking) -> NodeId {
     let id = it.id;
     ui!(retain doc, at =>
         <div class="settings-line program-asks"><span>{&it.name}<span class="settings-about">{asks(&it.code)}</span><span class="settings-about">{GETS_NONE}</span></span>
-            <button class="act program-no" on:click={press(move |n| n.act(|d| d.do_door(on, DoDoor::No { id })))}>"No"</button>
+            <button class="act program-no" on:click={press(move |n| n.act(|d| d.do_door(on, DoDoor::No { id })))}>"Don't allow"</button>
             <button class="act program-yes" on:click={press(move |n| { n.act(|d| d.do_door(on, DoDoor::Let { id, may: Rights::Asks })); super::shows_more(n); })}>{LET_IN}</button>
         </div>
     )
@@ -85,7 +85,7 @@ fn program(doc: &mut Document, at: NodeId, of: &Doors, it: &Program, several: bo
     ui!(retain doc, at =>
         <div class="settings-line program-one"><span>{&name}
                 <span class="settings-about">
-                    if it.here { {HERE_NOW} } else { {|doc: &mut Document, at| clock::tells(doc, at, since, |ms| format!("Let in {}", words::passed(ms)))} }
+                    if it.here { {HERE_NOW} } else { {|doc: &mut Document, at| clock::tells(doc, at, since, |ms| format!("Allowed {}", words::passed(ms)))} }
                 </span>
                 <span class="settings-about">
                     if let Some((then, what)) = &it.last {
@@ -94,7 +94,7 @@ fn program(doc: &mut Document, at: NodeId, of: &Doors, it: &Program, several: bo
                 </span>
             </span>
             if of.here {
-                <button id={&under} class="act program-may" aria-haspopup="menu" aria-label={format!("What {} may do: {}", it.name, may(is).name)} on:click={press({ let under = under.clone(); move |n| chooses(n, on, id, is, &under) })}>{may(is).name}<i:{Icon::ChevronDown12} class="caret"/></button>
+                <button id={&under} class="act program-may" aria-haspopup="menu" aria-label={format!("Permissions of {}: {}", it.name, may(is).name)} on:click={press({ let under = under.clone(); move |n| chooses(n, on, id, is, &under) })}>{may(is).name}<i:{Icon::ChevronDown12} class="caret"/></button>
             } else { <span class="settings-is">{may(is).name}</span> }
             <button class="act program-end" on:click={press(move |n| n.act(|d| d.do_door(on, DoDoor::End { id })))}>{TAKE_BACK}</button>
         </div>
@@ -108,5 +108,5 @@ fn chooses(nova: &mut Nova, on: usize, id: CallerId, is: Rights, under: &str) {
             .detail(it.about)
     };
     let all = ways(Some(is)).map(one).collect();
-    nova.menu(Under::Node(under.into()), "What it may do", all);
+    nova.menu(Under::Node(under.into()), "Permissions", all);
 }

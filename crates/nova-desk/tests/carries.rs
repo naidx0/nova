@@ -162,7 +162,7 @@ fn one_line_says_what_is_new_there_and_the_list_says_all_of_it() {
     let mut two = Two::new();
     let now = two.app.now;
     let old = Carried { at: Some(now - 3 * DAY), ..carried(Carries::Skill, "tea") };
-    let own = Carried { stays: Some("A key is in it: run.sh".into()), ..carried(Carries::Skill, "till") };
+    let own = Carried { stays: Some("It contains a key: run.sh".into()), ..carried(Carries::Skill, "till") };
     two.looks(vec![
         missing(carried(Carries::Plugin, "lint")),
         missing(Carried { wants: vec!["TILL_KEY".into()], ..carried(Carries::Service, "till-api") }),
@@ -187,11 +187,11 @@ fn one_line_says_what_is_new_there_and_the_list_says_all_of_it() {
             (Head::Stays, vec!["tea", "till"]),
         ]
     );
-    assert_eq!((Head::More.says(), Head::Stays.says()), ("What agents may do", "Stay there"));
+    assert_eq!((Head::More.says(), Head::Stays.says()), ("Agent permissions", "Not imported"));
     assert_eq!(two.says("till-api"), "Needs its key here");
     assert_eq!(two.says("linear"), "Sign in here afterwards");
     assert_eq!(two.says("receipts"), "Counts.");
-    assert_eq!(two.says("till"), "A key is in it: run.sh");
+    assert_eq!(two.says("till"), "It contains a key: run.sh");
     assert_eq!(two.says("tea"), "Different here");
     assert_eq!(two.says("frame"), "Here: Night. Studio: Ultra black.");
     // Nothing was asked for but the list.
@@ -225,20 +225,20 @@ fn whoever_chooses_reads_what_a_thing_starts_and_reads() {
         missing(Carried { does: all(&["a.sh", "b.sh", "c.sh", "d.sh", "e.sh"]), ..carried(Carries::Skill, "tools") }),
         missing(carried(Carries::Skill, "tea")),
         missing(Carried {
-            does: all(&["It reads and changes every page you open."]),
+            does: all(&["Can read and change all websites you visit."]),
             ..carried(Carries::Extension, "Vimium")
         }),
         missing(setting("frame", "black")),
     ]);
     let does = |key: &str| two.now().lines().iter().find(|it| it.it.key == key).unwrap().does();
     for (key, says) in [
-        ("lint", "Starts echo fetch-the-rules in each new session. Starts npx rules --all for agents."),
-        ("linear", "Calls mcp.linear.example."),
-        ("stock", "Starts stock serve for agents."),
+        ("lint", "Runs echo fetch-the-rules in each new session. Runs npx rules --all for agents."),
+        ("linear", "Connects to mcp.linear.example."),
+        ("stock", "Runs stock serve for agents."),
         ("pack", "Agents can run its bin/pack.sh."),
         ("tools", "Agents can run its 5 programs."),
         ("tea", ""),
-        ("Vimium", "It reads and changes every page you open."),
+        ("Vimium", "Can read and change all websites you visit."),
         ("frame", ""),
     ] {
         assert_eq!(does(key), says, "{key}");
@@ -259,7 +259,7 @@ fn what_is_settled_is_not_offered_again() {
     two.app.desk.carry_leaves(vec![jam]);
     two.rest();
     assert_eq!(two.brought(), [["jam", "soup", "stock"]]);
-    assert_eq!(two.line(), ("jam, soup and stock came over".into(), Some(Next::Back)));
+    assert_eq!(two.line(), ("Imported jam, soup and stock".into(), Some(Next::Back)));
     two.leaves();
     assert_eq!(two.line(), (String::new(), None), "it was seen");
     // The person threw them away here, so they are missing. Nobody offers them, and the one that is new stands alone.
@@ -276,7 +276,7 @@ fn what_is_settled_is_not_offered_again() {
     // Whoever wants one of them all the same finds it in the list, and it comes.
     two.picks(&["salt"]);
     two.rest();
-    assert_eq!(two.line().0, "salt came over");
+    assert_eq!(two.line().0, "Imported salt");
     // A start of the window knows it, and so does the other window of this computer.
     let kept = two.app.disk["settled-carried"].clone();
     two.app.close_and_open(&mut two.all);
@@ -330,7 +330,7 @@ fn what_lets_agents_do_more_comes_only_when_it_is_picked() {
     let now = |two: &Two, key: &str| two.app.desk.setting(key).unwrap().now;
     assert_eq!(now(&two, "visits"), "off");
     two.looks(more().into_iter().chain([missing(setting("size", "125"))]).collect());
-    assert_eq!(two.line(), bring("Size in percent"));
+    assert_eq!(two.line(), bring("Interface size (%)"));
     two.brings();
     assert_eq!((now(&two, "size"), now(&two, "visits")), ("125".into(), "off".into()));
     two.looks(more());
@@ -349,6 +349,21 @@ fn a_setting_that_is_different_says_both() {
     assert_eq!(two.line(), (String::new(), None));
 }
 
+/// How clear the glass is comes as it was pulled there, also between the two that have a name.
+#[test]
+fn how_clear_the_glass_is_comes_along() {
+    for (value, now) in [("tinted", "tinted"), ("40% tinted", "40% tinted")] {
+        let mut two = Two::new();
+        two.looks(vec![missing(setting("glass", value))]);
+        assert_eq!(two.line(), bring("Glass"), "{value}");
+        two.brings();
+        assert_eq!(two.app.desk.setting("glass").unwrap().now, now);
+    }
+    let mut two = Two::new();
+    two.looks(vec![missing(setting("glass", "900"))]);
+    assert_eq!(two.says("glass"), "This Nova has no such setting to bring over");
+}
+
 /// Only what this Nova knows, by its own words. What each computer has for itself never comes.
 #[test]
 fn a_setting_that_this_nova_does_not_know_stays() {
@@ -362,7 +377,7 @@ fn a_setting_that_this_nova_does_not_know_stays() {
         missing(setting("search-with", "https://find.example/?token=abc&q=%s")),
     ]);
     assert_eq!(two.line(), bring("Theme"));
-    assert_eq!(two.says("agents-may"), "This Nova has no such setting to bring over");
+    assert_eq!(two.says("agents-may"), "This version of Nova doesn't have this setting");
     for (way, comes) in [
         ("https://find.example/?q=%s", true),
         ("https://find.example/search/%s", true),
@@ -384,12 +399,12 @@ fn an_extension_comes_only_when_this_computer_can_have_it() {
     let list = || vec![missing(carried(Carries::Extension, "Vimium")), missing(carried(Carries::Extension, "Own"))];
     two.looks(list());
     assert_eq!(two.line(), bring("Vimium"));
-    assert_eq!(two.says("Own"), "This Nova does not offer it. Add it here from its file");
+    assert_eq!(two.says("Own"), "Not offered in this version of Nova. Add it from its file");
     let road = two.app.road(1);
     two.app.desk.carry_from(&road, Fits { extends: false, offers: vec!["Vimium".into()] }, false);
     two.rest();
     assert_eq!(two.line(), (String::new(), None));
-    assert_eq!(two.says("Vimium"), "Extensions do not run on this computer");
+    assert_eq!(two.says("Vimium"), "Extensions don't work on this computer");
 }
 
 /// The one press: all that is new, by the stamp that the person saw. What does not come says why, keeps no other back, and is
@@ -411,7 +426,7 @@ fn one_press_brings_what_is_new_and_nothing_else() {
     let frame = |two: &Two| two.app.desk.setting("frame").unwrap().now;
     assert_eq!(frame(&two), "night");
     assert_eq!(two.brings(), [("Vimium".to_owned(), true)], "the window gets these from their maker");
-    assert_eq!(two.line(), ("lint, tea and Vimium come in".into(), None));
+    assert_eq!(two.line(), ("Importing lint, tea and Vimium".into(), None));
     // A second press while it comes does nothing, and no look throws it away.
     assert_eq!(two.brings(), Vec::<(String, bool)>::new());
     two.looks(vec![]);
@@ -421,14 +436,14 @@ fn one_press_brings_what_is_new_and_nothing_else() {
     let brings: Vec<_> = brings.iter().map(|it| (it.kind, &*it.key, it.stamp)).collect();
     assert_eq!(brings, [(Carries::Plugin, "lint", lint.stamp), (Carries::Skill, "tea", tea.stamp)]);
     assert_eq!((frame(&two), two.app.desk.setting("lines").unwrap().now), ("black".into(), "3".into()));
-    assert_eq!(two.line(), ("Vimium comes in".into(), None), "one is still on its way");
+    assert_eq!(two.line(), ("Importing Vimium".into(), None), "one is still on its way");
     two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, None);
-    let says = "4 came over. tea did not. It changed on Studio since you looked.";
+    let says = "Imported 4 items. Couldn't import tea. It changed on Studio since you looked.";
     assert_eq!(two.line(), (says.into(), Some(Next::Again)));
     let road = two.app.road(1);
     two.all[MAC].carries = Ok(all);
     two.app.desk.carry_from(&road, fits(), true);
-    assert_eq!(two.line(), ("Looking".into(), None));
+    assert_eq!(two.line(), ("Searching".into(), None));
     two.rest();
     assert_eq!(two.line(), bring("tea"));
 }
@@ -444,7 +459,7 @@ fn a_look_that_ends_after_the_press_changes_nothing_of_it() {
     assert_eq!(two.line(), bring("tea"), "what is known stands there until the answer comes");
     two.brings();
     two.rest();
-    assert_eq!(two.line().0, "tea came over");
+    assert_eq!(two.line().0, "Imported tea");
 }
 
 /// Two other computers: each has its own line, and what came from one is no news of the other.
@@ -461,11 +476,11 @@ fn each_computer_has_a_line_of_its_own() {
     assert_eq!((two.line(), says(&two)), (bring("rice and tea"), Some("rice and tea".into())));
     two.brings();
     two.rest();
-    assert_eq!(two.line().0, "tea came, rice comes when Studio is back");
+    assert_eq!(two.line().0, "Imported tea, importing rice when Studio is back online");
     assert_eq!(says(&two).as_deref(), Some("rice"));
     two.app.desk.carry_bring(&third, None);
-    assert_eq!(says(&two).as_deref(), Some("rice comes in"), "the other one waits all the same");
-    assert!(two.line().0.starts_with("tea came"));
+    assert_eq!(says(&two).as_deref(), Some("Importing rice"), "the other one waits all the same");
+    assert!(two.line().0.starts_with("Imported tea"));
 }
 
 /// The Studio goes away in the middle. What is here stays, the rest waits for it, and comes when it is back.
@@ -477,7 +492,7 @@ fn the_rest_waits_for_a_computer_that_went_away_and_comes_when_it_is_back() {
     two.looks(all("tea"));
     two.brings();
     two.rest();
-    assert_eq!(two.line(), ("lint came, tea comes when Studio is back".into(), Some(Next::Cancel)));
+    assert_eq!(two.line(), ("Imported lint, importing tea when Studio is back online".into(), Some(Next::Cancel)));
     assert_eq!(two.brought(), [["lint", "tea"]]);
     let road = two.app.road(1);
 
@@ -486,10 +501,10 @@ fn the_rest_waits_for_a_computer_that_went_away_and_comes_when_it_is_back() {
     two.app.cut(&mut two.all, 1);
     two.app.act(&mut two.all);
     assert!(two.brought().is_empty());
-    assert!(two.line().0.ends_with("when Studio is back"), "{:?}", two.line());
+    assert!(two.line().0.ends_with("when Studio is back online"), "{:?}", two.line());
     two.all[MAC].carry_waits.clear();
     two.rest();
-    assert_eq!(two.line(), ("lint and tea came over".into(), Some(Next::Back)));
+    assert_eq!(two.line(), ("Imported lint and tea".into(), Some(Next::Back)));
     assert_eq!(two.brought(), [["tea"]]);
     assert_eq!(two.app.desk.carried(&road), Some(2), "it is one press");
 
@@ -501,7 +516,7 @@ fn the_rest_waits_for_a_computer_that_went_away_and_comes_when_it_is_back() {
     assert_eq!(two.now().is, Is::Waits);
     two.app.desk.hear(&road, Down::Bye { words: NO_ENTRY.into() });
     two.app.act(&mut two.all);
-    assert_eq!(two.line(), (format!("milk came over. rice did not. {NO_ENTRY}"), Some(Next::Again)));
+    assert_eq!(two.line(), (format!("Imported milk. Couldn't import rice. {NO_ENTRY}"), Some(Next::Again)));
     two.app.cut(&mut two.all, 1);
     two.rest();
 
@@ -531,9 +546,9 @@ fn what_came_is_said_until_somebody_has_read_it() {
     two.brings();
     two.leaves();
     two.rest();
-    let why = || Some("Its maker took Vimium back.".to_owned());
+    let why = || Some("Vimium is no longer available from its developer.".to_owned());
     two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, why());
-    let says = ("tea came over. Vimium did not. Its maker took Vimium back.".to_owned(), Some(Next::Again));
+    let says = ("Imported tea. Vimium is no longer available from its developer.".to_owned(), Some(Next::Again));
     assert_eq!(two.line(), says);
     // They come back to it, and nobody throws it away for a new look.
     two.all[MAC].carries = Ok(vec![vimium()]);
@@ -572,10 +587,13 @@ fn each_that_did_not_come_says_why() {
     let road = two.app.road(1);
     for (why, says) in [
         (
-            ["Its maker took Dark Reader back.", "Vimium did not come: its maker does not answer."],
-            "Dark Reader did not come. Its maker took Dark Reader back. Vimium did not come: its maker does not answer.",
+            [
+                "Dark Reader is no longer available from its developer.",
+                "Vimium did not come: its maker isn't responding.",
+            ],
+            "Dark Reader is no longer available from its developer. Vimium did not come: its maker isn't responding.",
         ),
-        (["It is here already"; 2], "Dark Reader and Vimium did not come. It is here already."),
+        (["Already added"; 2], "Couldn't import Dark Reader and Vimium. Already added."),
     ] {
         let all = ["Dark Reader", "Vimium"];
         two.looks(all.map(|it| missing(carried(Carries::Extension, it))).into());
@@ -587,7 +605,7 @@ fn each_that_did_not_come_says_why() {
     }
     two.looks(vec![missing(carried(Carries::Extension, "Vimium"))]);
     two.brings();
-    let why = "Vimium did not come: its maker does not answer.";
+    let why = "Vimium did not come: its maker isn't responding.";
     two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, Some(why.into()));
     assert_eq!(two.line(), (why.into(), Some(Next::Again)));
 }
@@ -596,7 +614,7 @@ fn each_that_did_not_come_says_why() {
 #[test]
 fn what_goes_wrong_is_said_to_whoever_pressed() {
     let mut two = Two::new();
-    let words = "The other computer gave no answer. It may need the new Nova.";
+    let words = "The other computer didn't respond. It may need a Nova update.";
     let road = two.app.road(1);
     let no = || Err(No { code: NoCode::Failed, words: words.into() });
     two.all[MAC].carries = no();
@@ -619,10 +637,10 @@ fn what_goes_wrong_is_said_to_whoever_pressed() {
     // The engine here goes away in the middle: nobody waits for ever.
     two.brings();
     two.new_engine();
-    assert_eq!(two.line(), ("tea did not come. The connection broke.".into(), Some(Next::Again)));
+    assert_eq!(two.line(), ("Couldn't import tea. Connection lost.".into(), Some(Next::Again)));
     two.app.cut(&mut two.all, MAC);
     two.app.desk.carry_from(&road, fits(), true);
-    assert_eq!(two.line(), ("Nova's engine is not answering".into(), Some(Next::Again)), "there is nobody to ask");
+    assert_eq!(two.line(), ("Nova isn't responding".into(), Some(Next::Again)), "there is nobody to ask");
 }
 
 /// The engine here makes its line anew, as when a new Nova begins. It is asked all the same, and answers when it is back.
@@ -632,7 +650,7 @@ fn a_look_while_the_line_is_made_anew_waits_for_it() {
     let (home, road) = (two.app.road(MAC), two.app.road(1));
     two.app.desk.hear(&home, nova_model::Down::Bye { words: nova_model::COMING.into() });
     two.app.desk.carry_from(&road, fits(), true);
-    assert_eq!(two.line(), ("Looking".into(), None));
+    assert_eq!(two.line(), ("Searching".into(), None));
 }
 
 /// The other computer, or a room of somebody else, is never this one, and an unknown road asks nobody.
@@ -714,12 +732,12 @@ fn one_press_takes_away_again_what_came() {
     assert_eq!((now("frame"), now("lines")), ("night".into(), "1".into()));
     // Only what went is said to be gone, and that once the last of it is.
     let stays = [
-        "Lines per session stays, for you changed it here since.",
-        "signed stays, for you signed in to it here since.",
+        "Lines per session wasn't removed: you changed it here.",
+        "signed wasn't removed: you've signed in to it here.",
     ];
     assert_eq!(two.app.notes, stays);
     two.rest();
-    assert_eq!(two.app.notes, [stays[0], stays[1], "5 are gone again. Studio keeps its own."]);
+    assert_eq!(two.app.notes, [stays[0], stays[1], "5 items were removed here. Still on Studio."]);
     assert_eq!(two.app.desk.carried(&road), None);
     assert_eq!(two.line(), (String::new(), None));
     assert_eq!(two.app.desk.carry_back(&road, &[vimium]), Vec::<Uuid>::new());
@@ -748,7 +766,7 @@ fn a_skill_that_one_changed_since_stays_and_nobody_says_that_it_went() {
     assert_eq!(two.app.ups.iter().filter_map(goes).collect::<Vec<_>>(), came);
     assert_eq!(two.app.notes, Vec::<String>::new(), "nobody knows yet");
     two.rest();
-    let says = ["tea stays, for you changed it here since.", "rice is gone again. Studio keeps its own."];
+    let says = ["tea wasn't deleted because you changed it here.", "rice was removed here. Still on Studio."];
     assert_eq!(two.app.notes, says);
 }
 
@@ -771,7 +789,7 @@ fn what_one_took_back_can_be_chosen_again_once_it_has_gone() {
     }
     two.all[MAC].carries = Ok(vec![tea()]);
     two.rest();
-    assert_eq!(two.app.notes, ["tea is gone again. Studio keeps its own."]);
+    assert_eq!(two.app.notes, ["tea was removed here. Still on Studio."]);
     assert_eq!(two.now().lines().iter().map(|it| &*it.it.key).collect::<Vec<_>>(), ["tea"]);
     assert_eq!(two.line(), (String::new(), None), "and it is no news");
 }
@@ -790,7 +808,7 @@ fn what_one_took_away_oneself_is_not_said_to_go_again() {
     two.rest();
     let removes = |up: &Up| matches!(up, Up::Get { get: Get::Server(AskServer::RemovePlugin { .. }), .. });
     assert!(!two.app.ups.iter().any(removes));
-    assert_eq!(two.app.notes, ["Theme is gone again. Studio keeps its own."]);
+    assert_eq!(two.app.notes, ["Theme was removed here. Still on Studio."]);
 }
 
 /// Two computers have the same one, and the person presses at both. It belongs to the press that brought it.
@@ -809,9 +827,9 @@ fn an_extension_belongs_to_the_press_that_asked_for_it() {
     let line = |two: &Two, road: &str| two.app.desk.carry_line(road).unwrap().words;
     let id = Uuid::now_v7();
     two.app.desk.carry_came(&attic, Carries::Extension, "Vimium", Some(id), None);
-    assert_eq!([line(&two, &attic), line(&two, &studio)], ["Vimium came over", "Vimium comes in"]);
-    two.app.desk.carry_came(&studio, Carries::Extension, "Vimium", None, Some("It is here already".into()));
-    assert_eq!(line(&two, &studio), "Vimium did not come. It is here already.");
+    assert_eq!([line(&two, &attic), line(&two, &studio)], ["Imported Vimium", "Importing Vimium"]);
+    two.app.desk.carry_came(&studio, Carries::Extension, "Vimium", None, Some("Already added".into()));
+    assert_eq!(line(&two, &studio), "Couldn't import Vimium. Already added.");
     assert_eq!(two.app.desk.carried(&studio), None);
     assert_eq!(two.app.desk.carry_back(&attic, &[id]), [id]);
 }
@@ -831,7 +849,7 @@ fn what_changed_while_one_chose_does_not_come_and_one_hears_of_it() {
     two.rest();
     assert_eq!(two.brought(), [["rice"]]);
     assert_eq!(two.app.desk.setting("frame").unwrap().now, "night");
-    let says = "tea and Theme changed on Studio since you looked, so they did not come.";
+    let says = "tea and Theme changed on Studio since you looked and weren't imported.";
     assert_eq!(two.app.notes, [says]);
     // Nothing of it is as they saw it.
     two.app.notes.clear();
@@ -839,7 +857,7 @@ fn what_changed_while_one_chose_does_not_come_and_one_hears_of_it() {
     two.app.desk.carry_bring(&road, Some(&ticks[1..2]));
     two.rest();
     assert_eq!(two.brought(), Vec::<Vec<String>>::new());
-    assert_eq!(two.app.notes, ["tea changed on Studio since you looked, so it did not come."]);
+    assert_eq!(two.app.notes, ["tea changed on Studio since you looked and wasn't imported."]);
 }
 
 /// What came with an older press goes again while the next one is on its way, and that one goes on: it says what came of it, and
@@ -856,10 +874,10 @@ fn an_older_press_is_taken_back_while_the_next_one_is_on_its_way() {
     two.rest();
     brings(&mut two, &[(Carries::Skill, "rice"), (Carries::Extension, "Vimium")]);
     two.app.desk.carry_back(&road, &[]);
-    assert_eq!(two.line(), ("rice and Vimium come in".into(), None));
+    assert_eq!(two.line(), ("Importing rice and Vimium".into(), None));
     two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, None);
     two.rest();
-    assert_eq!(two.line(), ("rice and Vimium came over".into(), Some(Next::Back)));
+    assert_eq!(two.line(), ("Imported rice and Vimium".into(), Some(Next::Back)));
     assert_eq!(two.app.desk.carried(&road), Some(2));
 
     // The same while it waits for the other computer.
@@ -867,7 +885,7 @@ fn an_older_press_is_taken_back_while_the_next_one_is_on_its_way() {
     brings(&mut two, &[(Carries::Skill, "milk")]);
     two.rest();
     two.app.desk.carry_back(&road, &[]);
-    assert_eq!(two.line(), ("milk comes when Studio is back".into(), Some(Next::Cancel)));
+    assert_eq!(two.line(), ("Importing milk when Studio is back online".into(), Some(Next::Cancel)));
 }
 
 /// "Cancel" is about what waits for that computer. An extension comes from its maker meanwhile, and is no secret guest: the line
@@ -880,11 +898,11 @@ fn what_its_maker_sends_comes_also_when_the_rest_is_cancelled() {
     two.looks(vec![missing(carried(Carries::Skill, "rice")), missing(carried(Carries::Extension, "Vimium"))]);
     two.brings();
     two.rest();
-    assert_eq!(two.line(), ("rice comes when Studio is back".into(), Some(Next::Cancel)));
+    assert_eq!(two.line(), ("Importing rice when Studio is back online".into(), Some(Next::Cancel)));
     two.app.desk.carry_shut(&road);
-    assert_eq!(two.line(), ("Vimium comes in".into(), None));
+    assert_eq!(two.line(), ("Importing Vimium".into(), None));
     two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, None);
-    assert_eq!(two.line(), ("Vimium came over".into(), Some(Next::Back)));
+    assert_eq!(two.line(), ("Imported Vimium".into(), Some(Next::Back)));
     assert_eq!(two.app.desk.carried(&road), Some(1));
     two.looks(vec![missing(carried(Carries::Skill, "rice"))]);
     assert_eq!(two.line(), bring("rice"));

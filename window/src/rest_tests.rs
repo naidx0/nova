@@ -399,7 +399,7 @@ fn what_one_left_in_a_talk_is_there_an_hour_later() {
     s.run(300.0);
     s.press(".took");
     s.run(400.0);
-    let step = s.all(".told-does").into_iter().find(|it| s.window.ui.text_content(*it).contains("Run the tests"));
+    let step = s.all(".told-does").into_iter().find(|it| s.window.ui.text_content(*it).contains("Run tests"));
     s.press_with(step.unwrap(), stencil_ui::PointerButton::Primary);
     s.run(500.0);
     let opened = |s: &mut Screen| {
@@ -442,14 +442,14 @@ fn a_step_whose_beginning_cannot_come_says_so() {
     s.run(300.0);
     s.press(".took");
     s.run(400.0);
-    let is = |it: &_| s.window.ui.text_content(*it).contains("Run the tests");
+    let is = |it: &_| s.window.ui.text_content(*it).contains("Run tests");
     let step = s.all(".told-does").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
     s.press_with(step, stencil_ui::PointerButton::Primary);
     s.run(500.0);
     let came = s.says(".told-came");
-    assert!(came.contains("more lines come when Nova's engine is back") && came.contains("ok 79 till/0/0/0"), "{came}");
+    assert!(came.contains("more lines load when Nova is back online") && came.contains("ok 79 till/0/0/0"), "{came}");
     let copied = s.copies_all();
-    assert!(copied.contains("79 more lines come when Nova's engine is back"), "{copied}");
+    assert!(copied.contains("79 more lines load when Nova is back online"), "{copied}");
 }
 
 /// A turn that changed a file in thirty lines, and one that goes on and ran a command last.
@@ -498,7 +498,7 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.run(300.0);
     s.press(".took");
     s.run(500.0);
-    let says = "29 more lines come when Nova's engine is back";
+    let says = "29 more lines load when Nova is back online";
     // What changed in it is one press away (#755, number 182).
     let step = s.all(".told-does").into_iter().find(|it| s.window.ui.text_content(*it).contains("pay.ts")).unwrap();
     s.press_with(step, stencil_ui::PointerButton::Primary);
@@ -517,7 +517,7 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.run(500.0);
     let came = s.each(".told-now.told-open .told-came").pop().unwrap_or_default();
     s.shot("lines-that-come-later");
-    assert!(came.contains("29 more lines come when Nova's engine is back"), "{came}");
+    assert!(came.contains("29 more lines load when Nova is back online"), "{came}");
 }
 
 /// So much one tab may hold that nobody looked at for five minutes.

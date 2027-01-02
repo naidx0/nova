@@ -52,10 +52,10 @@ pub struct CanDo {
 }
 
 /// The name of `Doable::Broke`, in the search and in the settings.
-pub const BROKE: &str = "Tell us what broke on GitHub";
+pub const BROKE: &str = "Report a problem on GitHub";
 
 /// The name of `Doable::Weighs`.
-const WEIGHS: &str = "What Nova keeps in memory";
+const WEIGHS: &str = "Nova's memory use";
 
 /// The name of `Doable::Import`, wherever one can begin with it.
 pub const IMPORT: &str = "Import sessions";
@@ -71,14 +71,14 @@ const TAKEN: [&str; 2] = ["frame", crate::settings::SEARCH];
 
 const PLACES: &[(Where, &str, &str)] = &[
     (Where::Memory, "Memory", "remember remembers knows learned rules facts"),
-    (Where::Library, "Library", "made files reports pictures outputs artifacts"),
+    (Where::Library, "Library", "made files reports pictures images outputs artifacts"),
     (
         Where::Connections,
         "Connections",
         "sign signin login log out logout account accounts github services integrations computers phone devices pair agents skills plugins mcp servers connectors",
     ),
     (Where::Routines, "Routines", "schedule scheduled automations automation cron repeat every daily weekly reminder"),
-    (Where::Keys, "Keys", "shortcuts keyboard hotkeys keybindings"),
+    (Where::Keys, "Shortcuts", "shortcuts keyboard hotkeys keybindings"),
     #[cfg(target_os = "macos")]
     (Where::Mac, "Computers", "this mac permissions privacy screen recording accessibility microphone"),
 ];
@@ -102,11 +102,11 @@ fn others(command: Command) -> &'static str {
         Command::Close => "pane page",
         Command::Settle => "archive done finish delete",
         Command::Control => "notifications waiting needs you home tasks",
-        Command::Inbox => "mail letters over the box side",
+        Command::Inbox => "mail letters beside over the box side",
         Command::Settings => "preferences options configuration setup",
         Command::Waiting => "needs you question asks answer attention jump",
         Command::Usage => "limits plan plans quota cost spend tokens billing",
-        Command::List => "sidebar side bar hide show collapse narrow",
+        Command::List => "sidebar side bar hide show collapse expand narrow",
         Command::Alone => "full screen fullscreen zen focus maximize large hide sidebar",
         Command::Split(Side::Right) => "split beside side by right pane",
         Command::Split(_) => "split under pane",
@@ -123,6 +123,7 @@ fn also(setting: &str) -> &'static str {
         "frame" => {
             "look frame dark darker black ultra light lighter night theme appearance colour color mode background"
         }
+        "glass" => "transparency transparent liquid blur clear tinted tint opaque see through",
         "lines" => "compact density rows sidebar",
         "slim" => "sidebar narrow collapse",
         "number" => "badge dock notifications count unread",
@@ -224,14 +225,13 @@ impl Desk {
             .chain(plain(Doable::CloseAll, "Close all tabs", "everything"))
             .chain({
                 // "github" alone is the service.
-                let fit =
-                    fits("Tell us what broke", "bug issue report feedback problem help wrong crash error support");
+                let fit = fits("Report a problem", "bug issue report feedback problem help wrong crash error support");
                 let can =
                     |fit| (fit, CanDo { does: Doable::Broke, name: BROKE.into(), end: String::new(), is_key: false });
                 fit.map(can)
             })
             .chain(plain(Doable::Weighs, WEIGHS, "ram size large heavy slow what takes uses much"))
-            .chain(plain(Doable::Updates, "Updates of Nova", "version newest check release changelog what is new"))
+            .chain(plain(Doable::Updates, "Nova updates", "version newest check release changelog what is new"))
             .chain(plain(
                 Doable::Import,
                 IMPORT,

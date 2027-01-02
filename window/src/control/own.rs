@@ -14,8 +14,8 @@ const STILL: f64 = 0.8;
 /// How full it is one sees from here on.
 const NEAR: usize = WANTS_LETTERS * 9 / 10;
 const FIELD: &str = "own-words";
-pub const GIVES: &str = "Give it a role";
-pub const KEEPS: &str = "What should I always keep to?";
+pub const GIVES: &str = "Give Nova a role";
+pub const KEEPS: &str = "What should Nova always keep in mind?";
 
 #[derive(Default)]
 pub struct Own {
@@ -71,7 +71,7 @@ fn typed(nova: &mut Nova, id: MemoryId, text: &str) {
     let clock = nova.clock;
     let words: String = text.chars().take(most).collect();
     if words.len() < text.len() {
-        nova.tell(format!("{most} letters at most."));
+        nova.tell(format!("{most} characters at most."));
     }
     change(nova, |page, _| (page.own.writes, page.own.since) = (Some((id, words)), Some(clock)));
 }
@@ -93,7 +93,7 @@ fn undo(nova: &mut Nova, id: MemoryId) {
 }
 
 fn undoes(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: MemoryId) -> NodeId {
-    let what = if id == ROLE { "Undo the role" } else { "Undo the instructions" };
+    let what = if id == ROLE { "Undo role change" } else { "Undo instructions change" };
     ui!(retain doc, at => <div>if page.own.before(&nova.desk, id).is_some() {
         // Before the field loses the keyboard, else the button is gone under the press.
         <button id={if id == ROLE { "undo-role" } else { "undo-wants" }} class="act bare" aria-label={what} on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()} on:click={press(move |n| undo(n, id))}>"Undo"</button>
@@ -140,7 +140,7 @@ pub fn wants(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
 
 /// One line for the role, and a place to write in for the other.
 fn field(doc: &mut Document, at: NodeId, id: MemoryId, words: &str) -> NodeId {
-    let name = if id == ROLE { "Its role, like: keeps the shop running" } else { KEEPS };
+    let name = if id == ROLE { "Nova's role, for example: keeps the shop running" } else { KEEPS };
     let node = ui!(retain doc, at =>
         <textarea id={FIELD} class="types own-field" class:line={id == ROLE} rows="1" placeholder={name} aria-label={if id == ROLE { "Role" } else { "Instructions" }}
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| typed(n, id, &text))}

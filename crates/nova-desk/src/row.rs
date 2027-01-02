@@ -346,7 +346,7 @@ impl Question<'_> {
     pub fn means(&self, text: &str) -> Option<Answer> {
         self.wants.as_ref()?;
         let text = text.trim().to_lowercase().replace('\u{2019}', "'");
-        if self.always.is_some_and(|it| it.to_lowercase() == text) {
+        if self.always.is_some_and(|it| it.to_lowercase() == text || words::always_before(it) == Some(&text)) {
             return Some(Answer::AllowAlways);
         }
         let said: Vec<_> = text.split([' ', '\n', ',', '.', '!']).filter(|it| !it.is_empty()).collect();
@@ -411,7 +411,7 @@ fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {
 /// What the engine told the agent of this thread, for the agent: `49f265 "Its name" is done. It says: ...`, or what is
 /// still open. All of it is there when it is opened.
 fn heard(text: &str) -> Line<'_> {
-    let first = text.lines().next().unwrap_or_default();
+    let first = words::of_note(text.lines().next().unwrap_or_default());
     let named = first.split_once('"').and_then(|(_, rest)| rest.rsplit_once("\" "));
     let (verb, name, how) = match named {
         Some((name, how)) => (words::HEARD, name, how.split_once(". ").map_or(how, |it| it.0).trim_end_matches('.')),
@@ -485,14 +485,14 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             {
                 ""
             } else {
-                call.own_result()
+                words::of_note(call.own_result())
             },
             out: (&*call.out).into(),
             // What it is for has its verb in it.
             verb: if words::purpose(call).is_some() {
                 ""
             } else if call.result == nova_model::NEW_FILE {
-                "Made"
+                "Created"
             } else if call.is_in_nova() {
                 words::KEPT
             } else {
@@ -537,7 +537,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
         }
         Body::Ask(ask) => Is::Ask(question(ask, sending)),
         Body::Ended(ended) => Is::End(words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default()),
-        Body::Note(text) => Is::End(text.clone()),
+        Body::Note(text) => Is::End(words::of_note(text).into()),
         Body::Shared(it) => Is::Shared(it),
         Body::Speaks(who) => Is::Speaks(who),
         Body::Unknown(_) => Is::End(words::NEWER_ITEM.into()),
@@ -641,9 +641,7 @@ pub(crate) fn chose(answer: &Answer, choices: &[Choice], always: Option<&str>, a
     };
     match answer {
         Answer::Allow => "Allowed".into(),
-        Answer::AllowAlways if always == Some(words::ALLOW_THEIRS) => {
-            "Always allowed, by its program's own rules".into()
-        }
+        Answer::AllowAlways if always == Some(words::ALLOW_THEIRS) => "Always allowed, by the agent's own rules".into(),
         Answer::AllowAlways if always == Some(words::ALLOW_LASTING) => "Always allowed, in every session".into(),
         Answer::AllowAlways => "Always allowed here".into(),
         Answer::Deny if allows => words::NOT_ALLOWED.into(),

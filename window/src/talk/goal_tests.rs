@@ -69,6 +69,30 @@ fn limit(s: &mut Screen, which: usize, words: &str) {
     s.run(50.0);
 }
 
+/// What one wrote in the fields of that question was in the window alone: it went with a new start. Put aside it waits with them.
+#[test]
+fn what_one_wrote_for_a_goal_waits_with_its_question() {
+    let (mut s, ..) = begin("", &["hold"]);
+    gives(&mut s);
+    limit(&mut s, 0, "7");
+    let is = |s: &Screen| {
+        [".question .goal-limit", ".question .goal-command"].map(|it| s.window.ui.input_value(s.all(it)[0]).to_owned())
+    };
+    let had = is(&s);
+    assert_eq!(had[0], "7");
+    s.press("[data-does=minimize]");
+    s.run(400.0);
+    assert!(s.all(".question").is_empty());
+    assert_eq!(s.says(".aside-line").trim(), "Is this the right check?");
+    s.press(".aside-line");
+    s.run(600.0);
+    assert_eq!(is(&s), had);
+    let mut s = s.again();
+    s.until("it asks again", |s| !s.all(".goal-command").is_empty());
+    s.run(600.0);
+    assert_eq!(is(&s), had, "after a new start");
+}
+
 #[test]
 fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     let (mut s, it, work) = begin("", &["sleep 900\nedit speed.txt 410", "sleep 900\nedit speed.txt 290"]);
@@ -85,7 +109,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     assert!(s.says(".goal-limits").contains("% of your week."), "{}", s.says(".goal-limits"));
     let why = s.says(".question .why");
     assert!(
-        why.contains("Nobody may change bench. speed.txt may change."),
+        why.contains("No one can change bench. speed.txt can change."),
         "what is below bench is a part of it: {why}"
     );
 
@@ -111,7 +135,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     s.until("its end", |s| s.says(".crew-glass").contains("Reached after 2 turns, 480 to 290"));
     // As for other helpers, the copy is named under the pointer and Undo stays after Take over.
     assert!(
-        s.all(".goal-now").is_empty() && s.says(".crew-glass").contains("1 file changedTake overLookThrow away"),
+        s.all(".goal-now").is_empty() && s.says(".crew-glass").contains("1 file changedApplyReviewDiscard"),
         "{}",
         s.says(".crew-glass")
     );
@@ -123,8 +147,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     s.until("it is in the project", |s| there() && s.says(".helper-acts") == "Undo");
     s.press(".helper-acts .act");
     s.until("it is back in the copy", |s| {
-        fs::read_to_string(work.join("speed.txt")).unwrap() == "480\n"
-            && s.says(".helper-acts") == "Take overLookThrow away"
+        fs::read_to_string(work.join("speed.txt")).unwrap() == "480\n" && s.says(".helper-acts") == "ApplyReviewDiscard"
     });
 }
 
@@ -163,7 +186,7 @@ fn between_two_turns_it_says_that_it_checks() {
     fs::write(s.folder().join("goal"), format!("tool goal {given}\n---\nhold")).unwrap();
     gives(&mut s);
     starts(&mut s);
-    s.until("it says so", |s| s.says(".talk-says").contains("Checks how far it is"));
+    s.until("it says so", |s| s.says(".talk-says").contains("Checking progress"));
     assert!(s.says(".goal-now").contains("0 of 20"), "{}", s.says(".goal-now"));
     s.until("since when", |s| goal(s, it).since.is_some());
     assert!(!s.all(".talk-does .talk-since .clock").is_empty(), "{}", s.says(".box-above"));
@@ -181,11 +204,11 @@ fn a_goal_is_in_the_list_and_needs_words() {
     let mut s = Screen::new();
     s.types("/goa");
     s.run(100.0);
-    assert!(s.text().contains("Work on until a command says that it is reached"), "{}", s.text());
+    assert!(s.text().contains("Keep working until a check passes"), "{}", s.text());
     // Enter takes it from the list, and the second one is for the message.
     s.key(Key::Enter, Modifiers::default());
     s.key(Key::Enter, Modifiers::default());
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("Write it behind /goal")), "{}", s.text());
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Type it after /goal")), "{}", s.text());
 }
 
 #[test]
@@ -227,7 +250,7 @@ fn pictures_of_a_goal() {
     gives(&mut s);
     limit(&mut s, 0, "3");
     starts(&mut s);
-    s.until("the limit", |s| s.says(".question").contains("Turn 3 of 3 is over"));
+    s.until("the limit", |s| s.says(".question").contains("Turn 3 of 3 is done"));
     takes(&mut s, "4-limit");
     s.press(".question .pill:not(.main)");
     s.watch();

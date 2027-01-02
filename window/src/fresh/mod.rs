@@ -92,8 +92,9 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
     }
     // Half a name that begins a site one knows means that site, as in every browser.
     let begins = |hit: &Hit| pages::bare(&hit.address).to_lowercase().starts_with(&typed.to_lowercase());
-    let (sure, other): (Vec<_>, Vec<_>) =
-        pages::fits(nova, thing).into_iter().partition(|it| matches!(it.is, Is::Typed | Is::Named | Is::There(_)) || begins(it));
+    let (sure, other): (Vec<_>, Vec<_>) = pages::fits(nova, thing)
+        .into_iter()
+        .partition(|it| matches!(it.is, Is::Typed | Is::Named | Is::There(_)) || begins(it));
     // A file of the project is meant before a site that would be called so: `README.md`.
     let file = file(nova, thing, typed);
     let sure = sure.into_iter().filter(|it| file.is_none() || it.is != Is::Typed);
@@ -426,10 +427,10 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                 if ideas::there(nova, thing) { {|doc: &mut Document, at| ideas::draw(doc, at)} }
                 if pages::has_sessions(nova) { {|doc: &mut Document, at| going::draw(doc, at, nova, thing)} }
                 if !lately.is_empty() {
-                    <div class="lasts" role="group" aria-label="Go on with"
+                    <div class="lasts lately" role="group" aria-label="Recent"
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, true))}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, false))}>
-                        <h3 class="head">"Go on with"</h3>
+                        <h3 class="head">"Recent"</h3>
                         for id in lately.iter().copied(), key = id.0 { <div>{|doc: &mut Document, at| last(doc, at, nova, thing, id, false, "")}</div> }
                     </div>
                 }
@@ -450,7 +451,7 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                     }
                 </div>
                 if !web && ways.get(meant) == Some(&Way::Ask) {
-                    <p class="begins-behind"><span class="tab-key">{crate::keys::here("Ctrl+Enter")}</span>"begins it and stays here"</p>
+                    <p class="begins-behind"><span class="tab-key">{crate::keys::here("Ctrl+Enter")}</span>"starts it in the background"</p>
                 }
             }
             if web && blank { {|doc: &mut Document, at| bundles::kept(doc, at, nova)} }
@@ -722,7 +723,7 @@ pub fn kinds(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
         _ => None,
     };
     ui!(retain doc, at =>
-        <div class="kinds" role="group" aria-label="A new tab for">
+        <div class="kinds" role="group" aria-label="New tab type">
             for (id, icon, name, does) in all, key = id.clone() {
                 <button id={id.clone()} class="act bare kind" class:on={is_for(&id) == Some(true)} aria-pressed={is_for(&id).map(|it| it.to_string())} on:click={press(move |n| does(n, thing))}><i:{icon}/><span>{name}</span></button>
             }
@@ -748,7 +749,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, way: &Way, k
         Way::Run(command) => (Icon::Terminal, format!("Run {command}"), String::from("in a terminal")),
         Way::Folder(path) => {
             let name = path.file_name().map_or_else(|| path.to_string_lossy(), |it| it.to_string_lossy());
-            (Icon::Folder, format!("Work in {name}"), path.to_string_lossy().into_owned())
+            (Icon::Folder, format!("Open {name}"), path.to_string_lossy().into_owned())
         }
     };
     let does = way.clone();

@@ -178,7 +178,7 @@ fn facts(text: &str) -> usize {
     0
 }
 
-const OUTSIDE: &str = "This picture lies outside of the project.";
+const OUTSIDE: &str = "This image is outside the project.";
 /// No picture stands wider than the words, in points.
 const COLUMN: f32 = 780.0;
 

@@ -32,10 +32,10 @@ pub(crate) fn lacks(all: &[Reach]) -> Option<String> {
         let Reach::Program { command, args } = it else { return None };
         if !own(command) && nova_agents::process::find(Path::new(command)).is_none() {
             let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
-            return Some(format!("{name} is not on this computer"));
+            return Some(format!("{name} isn't installed on this computer"));
         }
         let away = args.iter().filter(|it| !own(it)).filter_map(|it| place(it)).any(|it| !it.exists());
-        away.then(|| "It works in a folder that is not on this computer".into())
+        away.then(|| "It uses a folder that isn't on this computer".into())
     })
 }
 
@@ -46,11 +46,11 @@ impl Host {
         let one = |it: Server| {
             let own = it.reach.is_own();
             let stays = if it.reach.mailbox().is_some() {
-                Some(format!("The password of a mailbox stays on {}. Add it here", self.me.name))
+                Some(format!("Email passwords stay on {}. Add the account here", self.me.name))
             } else if own {
-                Some("Sign in to it on this computer".into())
+                Some("Sign in on this computer".into())
             } else {
-                holds_key(&it).then(|| "A key is in it".into())
+                holds_key(&it).then(|| "It contains a key".into())
             };
             let mut it = Carried {
                 kind: Carries::Service,
@@ -123,7 +123,7 @@ impl Host {
                 made: now,
             };
             if holds_key(&made) {
-                return tools::refuse(NoCode::Invalid, "A key is in it");
+                return tools::refuse(NoCode::Invalid, "It contains a key");
             }
             w.put_server(made)?;
             Ok(true)

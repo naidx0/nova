@@ -93,7 +93,7 @@ const NIGHT: u32 = 4;
 const FAR: u32 = 5;
 /// What a mailbox says within so long is one look.
 const TOGETHER: Duration = Duration::from_millis(300);
-const CLOSED: &str = "Nova may not read your messages yet. Allow it in System Settings, Privacy & Security, Full Disk Access, and start Nova again.";
+const CLOSED: &str = "Nova can't read your messages yet. Allow Full Disk Access in System Settings, Privacy & Security, then restart Nova.";
 
 /// What was deleted of the talks with agents, and which went to another project. It is said in the middle of other work,
 /// which must not wait for the file. So whoever comes to the file next, to read or to write, does it there first.
@@ -211,7 +211,7 @@ fn letters_in(came: &Value) -> Vec<Came> {
 }
 
 fn failed(e: &nova_brain::Error) -> No {
-    no(NoCode::Failed, format!("Nova could not read its inbox: {e}"))
+    no(NoCode::Failed, format!("Couldn't read the Inbox: {e}"))
 }
 
 /// What is about the same, whoever answered or passed it on.
@@ -239,7 +239,7 @@ fn is_other_post(it: &Server) -> bool {
 }
 
 /// GitHub can refuse this question alone. A sign-in that ended and a missing program are said where the cards are.
-const NOT_SAID: &str = "GitHub did not say what is new. Nova asks again soon.";
+const NOT_SAID: &str = "Couldn't get updates from GitHub. Nova will try again soon.";
 
 /// Agents may read what it brings.
 fn is_open(it: &Server) -> bool {
@@ -250,8 +250,8 @@ fn is_open(it: &Server) -> bool {
 fn cut_off(it: &Server) -> &str {
     match &it.works {
         _ if it.mail != Some(true) => "",
-        _ if !it.on => "It is switched off in Connections.",
-        _ if it.login.is_some_and(|it| it != Login::Saved) => "You are signed out there. Sign in again in Connections.",
+        _ if !it.on => "It's turned off in Connections.",
+        _ if it.login.is_some_and(|it| it != Login::Saved) => "You're signed out. Sign in again in Connections.",
         Works::No(why) => why,
         _ => "",
     }
@@ -263,7 +263,7 @@ fn taken_back(it: &Body) -> bool {
 
 impl Inbox {
     pub fn open(folder: &Path) -> Self {
-        let brain = Brain::open(&folder.join("brain.db")).map_err(|e| format!("Nova could not open its inbox: {e}"));
+        let brain = Brain::open(&folder.join("brain.db")).map_err(|e| format!("Couldn't open the Inbox: {e}"));
         Self {
             open: Mutex::new(brain.as_ref().ok().and_then(|it| it.open_to_agents().ok()).unwrap_or_default()),
             brain: Mutex::new(brain),
@@ -390,7 +390,7 @@ impl Inbox {
         if self.moves() == moves {
             Ok(())
         } else {
-            Err(no(NoCode::Failed, "A session changed its project. Try again."))
+            Err(no(NoCode::Failed, "A session moved to another project. Try again."))
         }
     }
 
@@ -581,7 +581,7 @@ impl Host {
             ] {
                 // One that breaks holds up none of the others.
                 let done = catch_unwind(AssertUnwindSafe(|| does(&host)));
-                let wrong = done.unwrap_or_else(|_| Err("Nova could not read it.".into())).err().unwrap_or_default();
+                let wrong = done.unwrap_or_else(|_| Err("Couldn't read it.".into())).err().unwrap_or_default();
                 if !feed.is_empty() {
                     _ = host.inbox.with(|b| b.looked(feed, now(), &wrong));
                 }
@@ -995,7 +995,7 @@ impl Host {
         let Some(folder) = self.inbox.with(|b| b.place(MEETINGS)).map_err(why)? else { return Ok(false) };
         let folder = PathBuf::from(folder);
         let mut files =
-            read::meetings(&folder).map_err(|_| format!("The folder {} cannot be read.", folder.display()))?;
+            read::meetings(&folder).map_err(|_| format!("Couldn't read the folder {}.", folder.display()))?;
         if !always && watch.all.as_ref().is_some_and(|it| it.0 == folder && it.1 == files) {
             return Ok(false);
         }
@@ -1114,7 +1114,7 @@ impl Host {
             keeps(&had)?;
         }
         if let Some(name) = unread {
-            return Err(format!("{name} cannot be read."));
+            return Err(format!("Couldn't read {name}."));
         }
         watch.all = (!waits).then_some((folder, listed));
         Ok(news)
@@ -1132,7 +1132,7 @@ impl Host {
                     | nova_brain::Code::PermissionDenied
                     | nova_brain::Code::AuthorizationForStatementDenied,
                 ) => CLOSED.to_owned(),
-                _ => format!("Your messages could not be read: {e}"),
+                _ => format!("Couldn't read your messages: {e}"),
             })?;
             if to == last {
                 return Ok(());
@@ -1163,7 +1163,7 @@ impl Host {
     ) -> Result<T, No> {
         let host = self.clone();
         let done = spawn_blocking(move || host.inbox.with(does)).await;
-        done.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not read its inbox.")))
+        done.unwrap_or_else(|_| Err(no(NoCode::Failed, "Couldn't read the Inbox.")))
     }
 
     /// `for_agent`: only where agents may read.
@@ -1467,13 +1467,13 @@ impl Host {
     /// What the mailbox that brought this letter says of it.
     async fn asks_of_letter(self: &Arc<Self>, letter: i64, what: &str, mut given: Value) -> Result<Value, No> {
         let failed = |why: String| no(NoCode::Failed, why);
-        let gone = || no(NoCode::Missing, "This letter is not here any more.");
+        let gone = || no(NoCode::Missing, "This email no longer exists.");
         let (feed, ext) = self.files(move |b| b.letter(letter)).await?.ok_or_else(gone)?;
         let all =
             self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()).map_err(|e| failed(e.to_string()))?;
         let it = all.into_iter().find(|it| feed.strip_prefix(MAILS) == Some(&*it.id.to_string()));
         let it = it.filter(|it| it.works == Works::Yes);
-        let it = it.ok_or_else(|| failed("This mailbox cannot be reached now.".into()))?;
+        let it = it.ok_or_else(|| failed("Couldn't connect to this mailbox.".into()))?;
         given["ids"] = json!([ext]);
         let client = self.inbox.calls.client(self, &it).await.map_err(failed)?;
         let came = self.inbox.calls.call(&it, &client, what, &given).await;
@@ -1487,7 +1487,7 @@ impl Host {
 
     /// A card can stand before the first round brought its letter here. Then that is fetched now.
     async fn files_of_card(self: &Arc<Self>, card: DecisionId) -> Result<GotBrain, No> {
-        let missing = || no(NoCode::Missing, "This letter is not here any more.");
+        let missing = || no(NoCode::Missing, "This email no longer exists.");
         let mut fetched = false;
         // Its own letter and not the last one of its talk: each can ask something.
         let letter = loop {
@@ -1515,7 +1515,7 @@ impl Host {
 
     /// It lies beside the other files of Nova for some weeks, and is brought again when somebody wants it after that.
     async fn gives_attached(self: &Arc<Self>, letter: i64, file: Attached) -> Result<GotBrain, No> {
-        let gone = || no(NoCode::Missing, "This letter is not here any more.");
+        let gone = || no(NoCode::Missing, "This email no longer exists.");
         let (feed, ext) = self.files(move |b| b.letter(letter)).await?.ok_or_else(gone)?;
         let mailbox = feed.strip_prefix(MAILS).and_then(|it| Uuid::parse_str(it).ok()).ok_or_else(gone)?;
         // The number of a letter is given again when it went, so its file lies under its mailbox and what it is called there.
@@ -1524,7 +1524,7 @@ impl Host {
         let place = all.join(format!("{}-{part}", Uuid::new_v5(&mailbox, ext.as_bytes()).simple()));
         let to = place.join(crate::given::plain(&file.name));
         if !to.is_file() {
-            let failed = |e: std::io::Error| no(NoCode::Failed, format!("The file could not be kept: {e}"));
+            let failed = |e: std::io::Error| no(NoCode::Failed, format!("Couldn't save the file: {e}"));
             for old in fs::read_dir(&all).into_iter().flatten().flatten() {
                 let age = old.metadata().and_then(|it| it.modified()).ok().and_then(|it| it.elapsed().ok());
                 if age.is_some_and(|it| it > KEPT) {
@@ -1599,7 +1599,10 @@ impl Host {
             if let Some(pick) = &reader
                 && !self.agents.iter().any(|it| it.name() == pick.agent && it.reads().is_some())
             {
-                return Err(no(NoCode::Invalid, "This agent cannot read a letter without its tools."));
+                return Err(no(
+                    NoCode::Invalid,
+                    "This agent can't read emails without using tools. Choose another one.",
+                ));
             }
             let keeps = self.write(Keep::Disk, |w| w.keep(READER, self.nova.0, reader.as_ref()));
             keeps.map_err(|e| no(NoCode::Failed, e.to_string()))?;
@@ -1711,7 +1714,7 @@ impl Host {
                 host.waits_now();
                 match host.takes_back(batch, many > 0) {
                     // Its line was still open to it, and there was nothing left to take back.
-                    Ok(true) if many == 0 => Err(no(NoCode::Missing, "This can no longer be taken back.")),
+                    Ok(true) if many == 0 => Err(no(NoCode::Missing, "This can't be undone anymore.")),
                     _ => Ok(GotBrain::Well),
                 }
             }
@@ -1734,7 +1737,7 @@ impl Host {
                 let card = host.write(Keep::Soon, |w| w.decision(id)).ok().flatten();
                 let pull = card.and_then(|it| host.source(&it.source)?.pull(&it.url?));
                 pull.map(|it| GotBrain::Pull(Box::new(it)))
-                    .ok_or_else(|| no(NoCode::Failed, "GitHub did not show it just now."))
+                    .ok_or_else(|| no(NoCode::Failed, "Couldn't load this from GitHub."))
             }
             AskBrain::Names(words) => host.inbox.with(|b| b.names(&words).map(GotBrain::Names)),
             AskBrain::Letter(_) | AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => {
@@ -1742,7 +1745,7 @@ impl Host {
             }
             AskBrain::Files(_) | AskBrain::CardFiles(_) | AskBrain::Attached { .. } => Ok(GotBrain::Well),
         });
-        let done = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not look into its inbox.")));
+        let done = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Couldn't open the Inbox.")));
         if marks && done.is_ok() {
             // Nobody waits for the mailbox: here it is done already.
             let host = self.clone();
@@ -1771,7 +1774,7 @@ impl Host {
             }
             Ok(plain)
         });
-        let plain = plain.map_err(|e| no(NoCode::Failed, format!("Nova could not read its cards: {e}")))?;
+        let plain = plain.map_err(|e| no(NoCode::Failed, format!("Couldn't read the cards in the Inbox: {e}")))?;
         all.retain(|it| it.card.is_none_or(|id| plain.contains(&id)));
         Ok(all)
     }
@@ -1813,7 +1816,7 @@ impl Host {
                     _ => PathBuf::from(folder),
                 };
                 if !folder.is_absolute() || !folder.is_dir() {
-                    return Err(no(NoCode::Invalid, "This folder is not there."));
+                    return Err(no(NoCode::Invalid, "Can't find this folder."));
                 }
                 self.inbox.with(|b| b.feed(MEETINGS, Kind::Meeting, "Meetings", &folder.to_string_lossy()))?;
                 self.inbox.named.notify_one();
@@ -1823,15 +1826,15 @@ impl Host {
                 let pretend = cfg!(feature = "pretend").then(|| self.folder.join("chat.db"));
                 let file = pretend.or_else(|| Some(self.home.as_ref()?.join("Library/Messages/chat.db")));
                 let Some(file) = file.filter(|_| cfg!(target_os = "macos") || cfg!(feature = "pretend")) else {
-                    return Err(no(NoCode::Invalid, "Messages are only on a Mac."));
+                    return Err(no(NoCode::Invalid, "Messages is only available on a Mac."));
                 };
                 self.inbox.with(|b| b.feed(MESSAGES, Kind::Message, "Messages", &file.to_string_lossy()))?;
             }
             DoFeed::Agents(_) | DoFeed::Asks(_) | DoFeed::On(_) if key.starts_with(MAILS) => {
-                return Err(no(NoCode::Invalid, "This is said at the mailbox, in Connections."));
+                return Err(no(NoCode::Invalid, "Change this for the mailbox in Connections."));
             }
             DoFeed::Agents(_) if key == SLACK => {
-                return Err(no(NoCode::Invalid, "This is said at Slack, in Connections."));
+                return Err(no(NoCode::Invalid, "Change this for Slack in Connections."));
             }
             DoFeed::Agents(may) => self.inbox.with(|b| b.lets_agents(key, may))?,
             DoFeed::Asks(may) => self.inbox.with(|b| b.lets_ask(key, may))?,

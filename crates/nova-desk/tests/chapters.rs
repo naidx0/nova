@@ -201,7 +201,7 @@ fn each_run_of_the_tests_says_what_came_of_it() {
         w.does(call(Tool::Run, "npm test", passed));
     }
     w.does(Call { out: "a.rs\nb.rs\n".into(), ..call(Tool::Run, "git status", "2 lines") });
-    let tests = ["44", "45", "46"].map(|it| format!("Run the tests | {it} passed"));
+    let tests = ["44", "45", "46"].map(|it| format!("Run tests | {it} passed"));
     assert_eq!(w.opened(), [&tests[..], &["Use Git".to_owned()]].concat());
 }
 
@@ -228,7 +228,7 @@ fn a_command_without_words_of_its_own_shows_itself() {
     w.does(ran("npm test"));
     w.does(ran("git status"));
     w.opened();
-    let known = [both(shown, shown), both(shown, shown), both("Run the tests", ""), both("Use Git", "")];
+    let known = [both(shown, shown), both(shown, shown), both("Run tests", ""), both("Use Git", "")];
     assert_eq!(code(&w)[..4], known, "what is known by name keeps its words");
     let why = Call { why: "Look at the prices".into(), ..ran(long) };
     let mut w = Works::new();
@@ -509,7 +509,7 @@ fn what_it_says_before_it_begins_is_the_head_of_what_it_does_then() {
             "[over, shut] I look at how both round. | 2 files read",
             "[over, shut] Now I mend it. | +19 -10",
             "[over] I run the tests.",
-            ". Run the tests | 46 passed",
+            ". Run tests | 46 passed",
             "\"Both round once now.\"",
         ]
     );
@@ -540,7 +540,7 @@ fn of_several_sentences_the_last_one_is_the_head() {
 #[test]
 fn a_test_that_nobody_put_right_is_said_at_the_end() {
     for (then, says) in [
-        ("npm test export", (true, "1 test fails")),
+        ("npm test export", (true, "1 test failed")),
         ("npm test receipt", (false, "2 tests passed")),
         ("npm test", (false, "2 tests passed")),
     ] {
@@ -736,7 +736,7 @@ fn what_is_done_is_one_line_that_counts_and_the_last_three_stand_under_it() {
 #[test]
 fn a_turn_of_two_hundred_steps_is_four_rows_and_weighs_little() {
     let mut w = Works::new();
-    let known = |w: &Works| w.0.app.desk.weighs().iter().find(|it| it.what == "rows of talks").map_or(0, |it| it.bytes);
+    let known = |w: &Works| w.0.app.desk.weighs().iter().find(|it| it.what == "session rows").map_or(0, |it| it.bytes);
     for n in 0..200 {
         w.does(one(n));
     }
@@ -781,11 +781,11 @@ fn a_step_before_a_helper_that_works_is_in_the_line_that_counts() {
     // The last three stay, and the one before them goes in also while somebody works on under all of them (#755, number 182).
     let counts = "Read pay.rs";
     let sees = w.sees();
-    assert!(sees.len() == 5 && sees[0] == counts && sees[4].contains("Sent a helper"), "{sees:#?}");
+    assert!(sees.len() == 5 && sees[0] == counts && sees[4].contains("Started a helper"), "{sees:#?}");
     w.does(changed("src/pay.rs", 1, 1));
     let sees = w.sees();
     assert!(sees.len() == 5 && sees[0] == "Read 1 file, ran 1 command", "{sees:#?}");
-    assert!(sees[4].contains("Sent a helper"), "{sees:#?}");
+    assert!(sees[4].contains("Started a helper"), "{sees:#?}");
     w.ends(&helper, asks(CallState::Done));
     w.does(read("src/till.rs"));
     assert_eq!(w.sees().len(), 4, "{:#?}", w.sees());
@@ -1081,7 +1081,7 @@ fn in_a_part_that_one_opens_three_of_a_kind_in_a_row_are_one_line() {
             ". Changed 3 files +6 -3",
             ". npm run three",
             ". npm run four | exit 2",
-            ". Run the tests | 46 passed",
+            ". Run tests | 46 passed",
             ". npm run five",
             ". Read c.rs",
             ". (Hm.)",

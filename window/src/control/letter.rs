@@ -71,7 +71,7 @@ fn parts(text: &str) -> Vec<&str> {
 fn whom(it: &Says) -> String {
     let all: Vec<_> = it.to.iter().chain(&it.cc).chain(&it.bcc).collect();
     match all.split_first() {
-        None => "Nobody yet".into(),
+        None => "No recipient".into(),
         Some((one, [])) => name_of(one).into(),
         Some((one, rest)) => format!("{} and {} more", name_of(one), rest.len()),
     }
@@ -104,7 +104,7 @@ fn of_card(d: &Desk, card: DecisionId) -> Option<Id> {
 pub fn begins(nova: &mut Nova, how: Begins, of: Option<Id>) -> bool {
     let had = of.and_then(|of| nova.desk.came().of(of)).filter(|_| how != Begins::Forward);
     if had.is_some_and(|it| it.deaf) {
-        nova.tell("Nobody reads an answer to this");
+        nova.tell("Replies to this address aren't read");
         return false;
     }
     // Where only one gets it there are no others.
@@ -158,7 +158,7 @@ pub fn new(nova: &mut Nova) {
     if !begins(nova, Begins::New, None)
         && nova.desk.came().feeds().iter().any(|it| it.kind == nova_model::brain::Kind::Mail)
     {
-        nova.tell("The computer with your mailbox does not answer, or its Nova is too old to write letters");
+        nova.tell("The computer with your mailbox isn't responding, or its Nova is too old to send email");
     }
 }
 
@@ -338,11 +338,11 @@ fn attaches(nova: &mut Nova, id: Uuid, all: Vec<PathBuf>) {
     for path in all {
         let name = path.file_name().map(|it| it.to_string_lossy().into_owned()).unwrap_or_default();
         let Ok(about) = fs::metadata(&path) else {
-            nova.tell(format!("Nova cannot read {name}"));
+            nova.tell(format!("Nova can't read {name}"));
             continue;
         };
         if about.is_dir() {
-            nova.tell(format!("{name} is a folder. Only files go with a letter."));
+            nova.tell(format!("{name} is a folder. You can only attach files."));
             continue;
         }
         if !nova.act(|d| d.letter_holds(id, &name, about.len())) {
@@ -358,7 +358,7 @@ fn attaches(nova: &mut Nova, id: Uuid, all: Vec<PathBuf>) {
             let data = fs::read(&path);
             post.send(move |n: &mut Nova| match data {
                 Ok(data) => n.act(|d| d.give_letter(id, text, Some(data))),
-                Err(_) => n.tell(format!("Nova cannot read {name}")),
+                Err(_) => n.tell(format!("Nova can't read {name}")),
             });
         });
     }
@@ -540,7 +540,7 @@ fn line(
     let text = all.as_ref().map_or_else(|| says.subject.clone(), |all| all.join(", "));
     let last = all.iter().flatten().last().map(String::as_str).unwrap_or_default();
     let taken = takes_now(last, nth);
-    let holds = if it.begins && field != ABOUT { "One moment" } else { "" };
+    let holds = if it.begins && field != ABOUT { "Loading" } else { "" };
     let mut at = NodeId::default();
     let keys = known.clone();
     let node = ui!(retain doc, host => <div class="letter-line">
@@ -589,15 +589,15 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
     let wrong = [&it.wrong, &it.it.wrong].into_iter().find(|it| !it.is_empty());
     let unknown = it.it.stage == Stage::Unknown;
     let wrong = if unknown && it.wrong.is_empty() {
-        Some("Nobody knows whether it went. Look in your mailbox before you send it again.".to_owned())
+        Some("Nova can't tell if this was sent. Check your mailbox before you send it again.".to_owned())
     } else {
         wrong.map(|it| it.trim_end_matches('.').to_owned() + ".")
     };
     let again = it.begins && !it.wrong.is_empty() || !it.it.lacks.is_empty() && !it.it.comes;
     let name = match it.it.begins {
-        Begins::New => "New letter",
-        Begins::Answer => "Your answer",
-        Begins::All => "Your answer to all",
+        Begins::New => "New email",
+        Begins::Answer => "Reply",
+        Begins::All => "Reply all",
         Begins::Forward => "Forward",
     };
     let mut text = NodeId::default();
@@ -607,27 +607,27 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
             if choice { <div class="letter-line"><span class="letter-name-of">"From"</span><button id="letter-from" class="act bare" aria-haspopup="menu" on:click={press(move |n| from(n, id))}><span class="fades">{mailbox}</span><i:chevron-down12/></button></div> }
             <div class="letter-to">
                 <div class="letter-grows">{|doc: &mut Document, at| line(doc, at, nova, page, it, (TO, if along { CC } else { ABOUT }, "To"))}</div>
-                if !along { <button class="act bare" data-does="copies" title="Who else gets it" on:click={press(|n| { change(n, |page, _| page.letter.more = true); n.focus_on(CC, None); })}>"Copies"</button> }
+                if !along { <button class="act bare" data-does="copies" title="Add Cc and Bcc" on:click={press(|n| { change(n, |page, _| page.letter.more = true); n.focus_on(CC, None); })}>"Cc Bcc"</button> }
             </div>
-            if !it.it.elsewhere.is_empty() { <p class="letter-elsewhere" role="note">{format!("The letter came from {}. Its answers go to another address, the one above.", it.it.elsewhere)}</p> }
+            if !it.it.elsewhere.is_empty() { <p class="letter-elsewhere" role="note">{format!("This email came from {}. Replies go to a different address, shown above.", it.it.elsewhere)}</p> }
             if !it.it.note.is_empty() { <p class="letter-elsewhere" role="note">{it.it.note.clone()}</p> }
             if along {
-                <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (CC, BCC, "Copy"))}</div>
-                <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (BCC, ABOUT, "Hidden copy"))}</div>
+                <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (CC, BCC, "Cc"))}</div>
+                <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (BCC, ABOUT, "Bcc"))}</div>
             }
-            <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (ABOUT, TEXT, "About"))}</div>
+            <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (ABOUT, TEXT, "Subject"))}</div>
         </div>
-        <textarea ref={&mut text} id={TEXT} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| stands_in(n, id, TEXT))} class="letter-text" rows="6" placeholder="Your words" aria-label={name}
+        <textarea ref={&mut text} id={TEXT} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| stands_in(n, id, TEXT))} class="letter-text" rows="6" placeholder="Write your message" aria-label={name}
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| n.act(|d| d.type_letter(id, |it| it.text = text)))}
             on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (TEXT, TEXT), &[], None)}></textarea>
         if files { <div class="letter-files">
             for one in it.it.files.iter(), key = one.name.clone() {
-                <span class="letter-file plate"><i:file-text/><span class="fades" title={one.name.clone()}>{&one.name}</span><span class="letter-size digits">{words::file_size(one.size)}</span><button class="icon small" title="Take it out" aria-label={format!("Take {} out", one.name)} on:click={{ let name = one.name.clone(); press(move |n| n.act(|d| d.take_file_out(id, &name))) }}><i:{Icon::X12}/></button></span>
+                <span class="letter-file plate"><i:file-text/><span class="fades" title={one.name.clone()}>{&one.name}</span><span class="letter-size digits">{words::file_size(one.size)}</span><button class="icon small" title="Remove" aria-label={format!("Remove {}", one.name)} on:click={{ let name = one.name.clone(); press(move |n| n.act(|d| d.take_file_out(id, &name))) }}><i:{Icon::X12}/></button></span>
             }
             for (name, size) in gifts.iter(), key = format!("goes-{name}") {
-                <span class="letter-file plate letter-comes"><i:file-text/><span class="fades">{name}</span><span class="letter-size digits">{format!("{}, on its way", words::file_size(*size))}</span></span>
+                <span class="letter-file plate letter-comes"><i:file-text/><span class="fades">{name}</span><span class="letter-size digits">{format!("{}, uploading", words::file_size(*size))}</span></span>
             }
-            if it.it.comes { <span class="letter-file plate letter-comes" role="status"><i:file-text/><span>"Its files are on their way"</span></span> }
+            if it.it.comes { <span class="letter-file plate letter-comes" role="status"><i:file-text/><span>"Loading attachments"</span></span> }
         </div> }
         if let Some(wrong) = wrong { <p class="letter-wrong" role="status"><span>{wrong}</span>if again { <button class="act" data-does="again" on:click={press(move |n| n.act(|d| d.begin_again(id)))}>"Try again"</button> }</p> }
         <div class="letter-acts">
@@ -635,8 +635,8 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
                 on:pointerdown={move |doc: &mut Document, _: &mut Event| { let root = doc.root(); doc.set_state(root, Down(id)); }} on:click={move |doc: &mut Document, ev: &mut Event| presses(doc, ev, id)}>{if unknown { "Send again" } else { "Send" }}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
             <button class="icon" data-does="attach" title="Attach files, up to 25 MB. You can also drop them here." aria-label="Attach files" on:click={press(move |n| chooses(n, id))}><i:{Icon::Paperclip}/></button>
             <span class="letter-grows"></span>
-            <button class="act bare" data-does="leave" title="Not now, Esc. It stays as a draft." on:click={press(move |n| leaves(n, id))}>"Not now"</button>
-            <button class="icon" data-does="throw-letter" title="Throw it away" aria-label="Throw it away" on:click={press(move |n| throws(n, id))}><i:{Icon::Trash}/></button>
+            <button class="act bare" data-does="leave" title="Save draft and close, Esc" on:click={press(move |n| leaves(n, id))}>"Save draft"</button>
+            <button class="icon" data-does="throw-letter" title="Discard draft" aria-label="Discard draft" on:click={press(move |n| throws(n, id))}><i:{Icon::Trash}/></button>
         </div>
     </div>);
     fills(doc, text, it, &says.text, |had| had == says.text);
@@ -655,7 +655,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
 /// One by itself, where a letter would be read.
 pub fn alone(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Letter) -> NodeId {
     ui!(retain doc, at => <div class="letter-alone">
-        <h2 class="mail-head">"New letter"</h2>
+        <h2 class="mail-head">"New email"</h2>
         <div>{|doc: &mut Document, at| draw(doc, at, nova, page, it)}</div>
     </div>)
 }
@@ -664,8 +664,8 @@ pub fn alone(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Lett
 pub fn ways(doc: &mut Document, at: NodeId, it: &One) -> NodeId {
     let of = it.id;
     let all = [
-        (Begins::Answer, "answer", Icon::Pencil, "Answer", "R"),
-        (Begins::All, "answer-all", Icon::Pencil, "Answer all", "A"),
+        (Begins::Answer, "answer", Icon::Pencil, "Reply", "R"),
+        (Begins::All, "answer-all", Icon::Pencil, "Reply all", "A"),
         (Begins::Forward, "forward", Icon::ArrowRight, "Forward", "F"),
     ];
     ui!(retain doc, at => <div class="letter-ways">
@@ -701,11 +701,11 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
 fn one(doc: &mut Document, at: NodeId, page: &Page, it: &Letter) -> NodeId {
     let (id, says) = (it.it.id, &it.it.says);
     let (state, bad) = match it.it.stage {
-        Stage::Unknown => ("Perhaps sent", true),
+        Stage::Unknown => ("May have been sent", true),
         _ if !it.it.wrong.is_empty() && it.it.lacks.is_empty() => ("Not sent", true),
         _ => ("Draft", false),
     };
-    let title = if says.subject.trim().is_empty() { "No title yet" } else { &says.subject };
+    let title = if says.subject.trim().is_empty() { "No subject" } else { &says.subject };
     let begins = says.text.trim().lines().next().unwrap_or_default().to_owned();
     let on = page.open == Some(At::Letter(id)) || page.letter.at == Some(id);
     ui!(retain doc, at => <button class="row letter-row" class:on={on} aria-label={format!("{state} to {}: {title}", whom(says))} on:click={press(move |n| { change(n, |page, d| shows(page, d, id)); n.focus_on(TEXT, None); })}>
@@ -721,17 +721,17 @@ pub fn goes(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let all: Vec<_> = nova.desk.writing().filter(|it| is_going(it)).collect();
     ui!(retain doc, at => <div class="letter-foot">
         for it in all.iter(), key = it.it.id { <div class="glass clear floats centre-picked letter-goes" role="status">
-            <span class="need-was fades">{if it.is_soon() { "Your answer".to_owned() } else { format!("To {}", whom(&it.it.says)) }}</span>
+            <span class="need-was fades">{if it.is_soon() { "Reply".to_owned() } else { format!("To {}", whom(&it.it.says)) }}</span>
             if let Stage::Holds(_) = it.it.stage {
-                <span class="need-chose digits">{|doc: &mut Document, at| clock::until(doc, at, it.until, |ms| format!("Goes in {} s", ((-ms).max(0) + 999) / 1000))}</span>
+                <span class="need-chose digits">{|doc: &mut Document, at| clock::until(doc, at, it.until, |ms| format!("Sending in {} s", ((-ms).max(0) + 999) / 1000))}</span>
                 <button class="act bare need-undo" aria-label="Undo" on:click={{ let id = it.it.id; press(move |n| back(n, id)) }}>"Undo"<kbd>"Z"</kbd></button>
             } else if it.is_soon() {
-                <span class="need-chose">"One moment"</span>
+                <span class="need-chose">"Loading"</span>
                 <button class="act bare need-undo" aria-label="Undo" on:click={{ let id = it.it.id; press(move |n| back(n, id)) }}>"Undo"<kbd>"Z"</kbd></button>
             } else if it.went.is_some() {
                 <span class="need-chose"><i:check/><span>"Sent"</span></span>
             } else {
-                <span class="need-chose">"On its way"</span>
+                <span class="need-chose">"Sending"</span>
             }
         </div> }
     </div>)

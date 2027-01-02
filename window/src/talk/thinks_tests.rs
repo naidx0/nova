@@ -151,7 +151,7 @@ fn thoughts_stream_where_they_came_and_move_nothing() {
     s.run(600.0);
     let all = s.says(".talk-rows");
     let mut at = 0;
-    for next in ["Five.", "The rows come", "orders.ts", "Asking once", "the tests", "The page asked twice"] {
+    for next in ["Five.", "The rows come", "orders.ts", "Asking once", "Ran tests", "The page asked twice"] {
         let from = all[at..].find(next);
         assert!(from.is_some(), "{next} stands where it came: {all}");
         at += from.unwrap();

@@ -47,13 +47,14 @@ fn begins(at: &str) -> (Screen, nova_model::ThingId) {
     super::web(&mut s.window.nova).allows.pretends = Some(100);
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types("Slack");
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
     assert_eq!(
         (s.says(".yes-title"), s.says(".yes-line")),
-        ("Connect Slack?".into(), "Through an app of your own. Nova fills it in".into())
+        ("Connect Slack?".into(), "Uses an app you create. Nova fills in the details".into())
     );
     s.press("#yes");
     s.run(300.0);
@@ -98,7 +99,7 @@ fn an_app_of_my_own_brings_slack_and_i_only_press_create_and_allow() {
     }
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(200.0);
-    for step in ["Sign in at Slack", "press Next, then Create", "Press Allow"] {
+    for step in ["Sign in to Slack", "click Next, then Create", "Click Allow"] {
         assert!(card.contains(step), "{card}");
     }
     says_of(&mut s, page, News::App(APP.into()));
@@ -139,12 +140,13 @@ fn slack_is_offered_wherever_the_others_are_and_opens_nothing_before_the_yes() {
     // Whoever looks for it by its name is asked first, and no page opens.
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types("Slack");
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
     assert_eq!(s.says(".yes-title"), "Connect Slack?");
-    assert!(!s.text().contains("has not approved Nova yet"), "{}", s.text());
+    assert!(!s.text().contains("hasn't approved Nova yet"), "{}", s.text());
     assert!(seen(&s.window.nova).slack.is_none() && s.window.nova.desk.servers().is_empty());
 }
 
@@ -157,6 +159,7 @@ fn a_link_to_slack_asks_before_its_page_opens() {
     s.until("the engine", |s| s.window.nova.desk.nova().is_some());
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types("https://team.slack.com/archives/C1");
     s.key(Key::Enter, Modifiers::default());
@@ -298,7 +301,7 @@ fn i_can_write_the_number_of_my_app_myself() {
     s.types("the-word-that-signs");
     s.key(Key::Enter, Modifiers::default());
     s.run(200.0);
-    assert!(s.says(".note").contains("two numbers with a dot"), "{}", s.says(".note"));
+    assert!(s.says(".note").contains("A Client ID is two numbers separated by a dot"), "{}", s.says(".note"));
     assert!(s.window.nova.desk.servers().is_empty());
     s.window.nova.later(|doc, _| {
         let field = doc.get_element_by_id("slack-number").unwrap();
@@ -341,7 +344,7 @@ fn whatever_the_card_says_neither_it_nor_the_page_changes_its_place() {
     let stood = both(&mut s);
     super::web(&mut s.window.nova).slack.iter_mut().for_each(|it| it.knows(APP));
     says_of(&mut s, page, News::Held(Holder::Nobody));
-    assert!(s.says(".page-makes").contains("your Allow next"), "{}", s.says(".page-makes"));
+    assert!(s.says(".page-makes").contains("Click Allow in Slack next"), "{}", s.says(".page-makes"));
     assert_eq!(both(&mut s), stood);
 }
 
@@ -357,7 +360,7 @@ fn a_form_that_got_lost_is_filled_in_again_and_who_goes_away_connected_nothing()
     says_of(&mut s, page, News::Address(list));
     s.run(100.0);
     assert!(seen(&s.window.nova).slack.as_ref().unwrap().went_again(), "once by itself");
-    assert_eq!(s.says("#slack-again"), "Fill it in again");
+    assert_eq!(s.says("#slack-again"), "Fill in again");
     says_of(&mut s, page, News::Address(slack_form(&at)));
     assert!(s.all("#slack-again").is_empty());
     s.press("#slack-no");
@@ -379,8 +382,8 @@ fn where_an_admin_has_to_allow_it_the_row_waits_and_i_go_on_later() {
     assert!(s.window.ui.scroll_size(site).w <= s.window.ui.rect_now(site).raw().w + 0.6, "whose page it is, whole");
     s.press("#allow-admin");
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.until("the row waits", |s| row(s, id).contains("Waits for your admin"));
-    assert!(!row(&s, id).contains("You closed its page"), "{}", row(&s, id));
+    s.until("the row waits", |s| row(s, id).contains("Waiting for your admin"));
+    assert!(!row(&s, id).contains("Sign-in page closed"), "{}", row(&s, id));
     s.acts(&format!("#server-{id}"));
     let again = asks_for_allow(&mut s);
     assert_eq!(again, id);
@@ -404,6 +407,7 @@ fn pictures_of_slack_through_my_own_app() {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         s.press("#settings");
         s.press("#connections");
+        s.every();
         s.press("#connect");
         s.types("Slack");
         s.key(Key::Enter, Modifiers::default());
@@ -418,7 +422,7 @@ fn pictures_of_slack_through_my_own_app() {
         let id = asks_for_allow(&mut s);
         s.shots(&format!("slack-3-allow-{name}"), &SIZES, 500.0);
         s.press("#allow-admin");
-        s.until("the row waits", |s| row(s, id).contains("Waits for your admin"));
+        s.until("the row waits", |s| row(s, id).contains("Waiting for your admin"));
         s.shots(&format!("slack-4-admin-{name}"), &SIZES, 500.0);
         s.acts(&format!("#server-{id}"));
         asks_for_allow(&mut s);
@@ -442,6 +446,7 @@ fn film_of_the_card_at_slack() {
     s.window.ui.set_viewport(1100.0, 700.0, 1.5);
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types("Slack");
     s.key(Key::Enter, Modifiers::default());

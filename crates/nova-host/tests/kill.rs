@@ -122,7 +122,7 @@ async fn it_goes_on_once_and_rests_when_the_next_engine_ends_in_the_same_turn() 
     w.ended(thing, 2).await;
     w.wait(500).await;
     assert_eq!((w.ends(thing), w.sent(item)), (vec![Why::CutOff; 2], Some(Sent::Taken)));
-    assert_eq!((&w.thing(thing).mark, &*w.thing(thing).line), (&Mark::Stopped, "Cut off in the middle."));
+    assert_eq!((&w.thing(thing).mark, &*w.thing(thing).line), (&Mark::Stopped, "Interrupted."));
     assert_eq!((by_itself(&w, thing).len(), times_told(folder.path(), GOES_ON)), (1, 1));
 
     // Another turn is another matter.
@@ -157,7 +157,7 @@ async fn it_rests_when_the_next_engine_comes_after_an_hour_or_the_person_wanted_
         w.wait(500).await;
         assert_eq!((w.ends(thing), w.busy(thing)), (vec![Why::CutOff], false), "quit: {quit}");
         assert_eq!((by_itself(&w, thing).len(), times_told(folder.path(), "say started")), (0, 1), "quit: {quit}");
-        assert_eq!(&*w.thing(thing).line, "Cut off in the middle.", "quit: {quit}");
+        assert_eq!(&*w.thing(thing).line, "Interrupted.", "quit: {quit}");
     }
 }
 
@@ -405,6 +405,44 @@ async fn killed_at_any_moment_nothing_is_lost_or_sent_twice() {
         }
     }
     println!("{ways:?}");
+}
+
+/// What a window was told is on the disk. So whoever looks for it finds it at once, however far it was on its way into the index:
+/// seven of these go in together.
+#[tokio::test]
+async fn killed_at_any_moment_what_was_told_is_found_at_once() {
+    let (folder, mut host, mut w, _) = desk().await;
+    let mut waited = vec![];
+    for round in 0..12 {
+        let thing = w.thread().await;
+        let steps: String = (0..20).map(|n| format!("\nsay quartz{round}x{n}z {}", "and so on ".repeat(40))).collect();
+        // The session is called like the first line, and a name is found before what was said.
+        w.say(thing, &format!("say Begun{steps}")).await;
+        let told = |w: &Window| {
+            let answer = |it: &Item| match &it.body {
+                Body::Words { text, done: true } if text != "Begun" => {
+                    Some((it.id, text.split(' ').next()?.to_owned()))
+                }
+                _ => None,
+            };
+            w.all(thing).filter_map(answer).collect::<Vec<_>>()
+        };
+        w.until("some answers", |w| told(w).len() > round).await;
+        let told = told(&w);
+        host.kill();
+        waited.push(wait_for_the_index(folder.path()));
+        host.start_again();
+        let mut later = Window::open(folder.path());
+        for (id, word) in told {
+            later.got.clear();
+            later.send(Up::Get { id: 1, get: Get::Find { text: word.clone(), count: 9 } });
+            later.until("an answer", |w| !w.got.is_empty()).await;
+            let Got::Find(found) = &later.got[0] else { panic!("{:?}", later.got) };
+            let found: Vec<_> = found.iter().map(|it| (it.thing, it.item)).collect();
+            assert_eq!(found, [(thing, Some(id))], "{word} of {waited:?}");
+        }
+    }
+    assert!(waited.iter().any(|it| *it > 0), "nothing ever waited");
 }
 
 /// An engine that is killed while it starts a program leaves its lock to that one for a few milliseconds, and Windows

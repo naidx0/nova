@@ -12,7 +12,7 @@ pub fn open(doc: &mut Document, kind: &str, source: &str) {
     let (body, host, mut room) = (doc.body(), doc.create(Tag::Div), NodeId::default());
     doc.append(body, host);
     let over = ui!(retain doc, host =>
-        <div class="seen-large" role="dialog" aria-label="The diagram, large" tabindex="-1">
+        <div class="seen-large" role="dialog" aria-label="Diagram" tabindex="-1">
             <div ref={&mut room} class="large-room answer"></div>
             if matches!(kind,"canvas"|"excalidraw") {
                 <div class="canvas-tools digits" role="group" aria-label="Drawing tools">

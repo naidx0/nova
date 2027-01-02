@@ -60,10 +60,10 @@ const APP: &str = "server-app";
 const AGAIN: Duration = Duration::from_secs(60);
 /// What was not reached is tried again after one round of the mail, then after two more, and at last always after so many.
 const ROUNDS: u32 = 5;
-const BROKE: &str = "Nova could not try it. The log says why.";
+const BROKE: &str = "Couldn't test it. See the log for details.";
 /// Letters of what a tool says about itself, in the list.
 const ABOUT: usize = 200;
-const GONE: &str = "This is not there any more.";
+const GONE: &str = "This no longer exists.";
 
 #[derive(Default)]
 pub(crate) struct Session {
@@ -114,8 +114,8 @@ pub fn forget(folder: &Path, sites: &str) -> std::result::Result<(), String> {
         away(&nova_keys::SystemKeys::new("nova.road.v1", folder), &slot.to_string())?;
     }
     let sites = nova_keys::SystemKeys::new(sites, folder);
-    // The lock of them last: without it nobody opens what is still there.
-    ["https://", "http://", "lock"].into_iter().try_for_each(|begin| away(&sites, begin))
+    // What opens them last: without it nobody opens what is still there.
+    ["https://", "http://", "lock", "vault"].into_iter().try_for_each(|begin| away(&sites, begin))
 }
 
 #[cfg(not(windows))]
@@ -251,7 +251,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
         DoServer::Agents { on, .. } => (it.agents, it.inbox) = (*on, *on),
         DoServer::Thinks { on, .. } => {
             if *on && !it.is_post() {
-                return Err(Error::No(no(NoCode::Invalid, "No letters come from there.")));
+                return Err(Error::No(no(NoCode::Invalid, "This doesn't receive email.")));
             }
             // Those that came before have waited for this word.
             if *on && !it.thinks {
@@ -261,12 +261,12 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
         }
         DoServer::May { may, .. } => {
             if it.reach.mailbox().is_some() {
-                return Err(Error::No(no(NoCode::Invalid, "Letters go out only when you send them.")));
+                return Err(Error::No(no(NoCode::Invalid, "Emails are only sent when you send them.")));
             }
             (it.presses, it.writes) = (*may > May::Reads, *may == May::Agents);
             // The browser asks only for reading now.
             if *may > May::Reads && it.login == Some(Login::Waiting) && !it.apart {
-                sign_in::needed(w, &mut it, "Sign in once more for that.")?;
+                sign_in::needed(w, &mut it, "Sign in again to do that.")?;
             }
         }
         DoServer::Try { .. } => {
@@ -276,7 +276,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
         }
         DoServer::SignOut { .. } => {
             if it.login.is_none() {
-                return Err(Error::No(no(NoCode::Invalid, "You are not signed in.")));
+                return Err(Error::No(no(NoCode::Invalid, "You're not signed in.")));
             }
             sign_in::needed(w, &mut it, &Fault::SignIn.words())?;
             if it.login != Some(Login::Saved) {
@@ -450,7 +450,7 @@ impl Host {
                 .keys(move |keys| {
                     let one = |name: String| {
                         let missing = if mailbox {
-                            "Nova has no password for it any more.".into()
+                            "The password is no longer saved. Enter it again.".into()
                         } else {
                             format!("{name} {}", nova_model::servers::NO_KEY)
                         };
@@ -466,7 +466,7 @@ impl Host {
         let (reach, with) = match &self.starts_as(it) {
             // This program itself, wherever it lies now.
             Reach::Program { args, .. } if let Some((address, own)) = it.reach.starts_mailbox() => {
-                let (me, words) = self.tools.as_ref().ok_or("Nova's own program is not here.")?;
+                let (me, words) = self.tools.as_ref().ok_or("Part of Nova is missing. Reinstall Nova.")?;
                 args[3..].iter().try_for_each(|at| client::reaches(at.rsplit_once(':').map_or(at, |it| it.0)))?;
                 let front = words[..words.len().saturating_sub(1)].iter();
                 let args = front.chain(&own).cloned().collect();
@@ -656,7 +656,7 @@ impl Host {
                 self.opens_server(it.id, &ready, renew, Some(on_loading)).await
             }
             Ok(Err(why)) => Err(Fault::Says(why)),
-            Err(_) => Err(Fault::Says(format!("It did not answer within {}.", span()))),
+            Err(_) => Err(Fault::Says(format!("It didn't respond within {}.", span()))),
         };
         it.rev = rev.load(Ordering::Relaxed);
         _ = self.checked(&it, came.as_ref());
@@ -758,7 +758,7 @@ impl Host {
 pub fn cut(host: &Arc<Host>) {
     _ = host.write(Keep::Disk, |w| {
         for mut it in w.servers()?.into_iter().filter(|it| it.login == Some(Login::Waiting)) {
-            sign_in::needed(w, &mut it, "Sign-in did not finish. Try again.")?;
+            sign_in::needed(w, &mut it, "Sign-in wasn't completed. Try again.")?;
             w.put_server(it)?;
         }
         Ok(())

@@ -14,13 +14,15 @@ pub mod beside;
 mod beside_tests;
 pub mod came;
 pub mod cards;
-pub mod carries;
 #[cfg(test)]
 mod cards_tests;
+pub mod carries;
 #[cfg(test)]
 mod carries_tests;
 pub mod connect;
 pub mod connected;
+#[cfg(test)]
+pub mod glance_tests;
 pub mod goes;
 mod hint;
 pub mod inbox;
@@ -140,7 +142,7 @@ const SETTINGS: &[(List, &str, &str)] = &[
     (List::Agents, "agents", "Agents"),
     (List::Browser, "browser", "Browser"),
     (List::Notifications, "notifications", "Notifications"),
-    (List::Keys, "keys", "Keys"),
+    (List::Keys, "keys", "Shortcuts"),
     (List::Computers, "computers", "Computers"),
 ];
 
@@ -289,14 +291,14 @@ pub struct Page {
     /// The same for what would help them next, and what was found.
     helps: bool,
     next: Vec<&'static nova_desk::services::Service>,
-    /// So many services of the directory have room under all that stands before them. None: nobody measured it yet.
-    room: usize,
     needs: Vec<At>,
-    /// The pointer is at what stands at the right, and what the first page had when it came there.
+    /// The pointer is at the page, and what that had when it came there.
     at_side: bool,
     stands: Option<shop::Stood>,
-    /// What stands beside what one has.
+    /// What the page shows.
     side: shop::Side,
+    /// The next picture of it begins at its top, wherever one was.
+    tops: Cell<bool>,
     /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
     rises: Cell<bool>,
     left_at: Option<At>,
@@ -556,13 +558,20 @@ impl Page {
                 // Until the pointer comes back, for it may ask for something only in a moment.
                 (self.stands, self.at_side) = (None, false);
             }
+            // Not while somebody writes the name of the next one.
+            let free = self.plugs.words.trim().is_empty();
+            if std::mem::take(&mut self.plugs.came) && free && self.side == shop::Side::Add {
+                self.side = Default::default();
+                shop::turns(self);
+                self.tops.set(true);
+            }
             self.needs = shop::needs(d, self);
             let there = shop::places(d, self);
             self.at = self.at.filter(|at| there.contains(at));
             self.open = self.open.filter(|at| shop::is_there(d, self, *at));
             // Nobody looks at a list with nothing in it, while the line that says what went wrong is behind it.
             if self.side == shop::Side::Agents && connected::knows_agents(d) && !shop::adds_agents(d, self) {
-                (self.side, self.plugs.lists) = (Default::default(), false);
+                self.side = Default::default();
             }
         }
         let ends = self.gone.iter().map(|it| it.until).min();
@@ -1021,7 +1030,7 @@ fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T
     }
     if lost {
         came::empties(nova);
-        nova.tell("This letter was not found");
+        nova.tell("This email wasn't found");
     }
     out
 }
@@ -1070,7 +1079,7 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
         // Without words this drops it.
         Field::Rule(id) => nova.act(|d| d.reword_rule(id, text)),
         Field::Nick(_) if text.chars().count() > nova_model::NICK => {
-            return nova.tell(format!("{} letters at most.", nova_model::NICK));
+            return nova.tell(format!("{} characters at most.", nova_model::NICK));
         }
         Field::Nick(at) => nova.act(|d| d.call(at, text)),
         _ if text.is_empty() => {}
@@ -1081,7 +1090,7 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
         }
         Field::Search => {
             if !nova.act(|d| d.search_with(text)) {
-                return nova.tell("Write it with %s where the words go, like example.org/find?q=%s.");
+                return nova.tell("Use %s where the search words go, like example.org/find?q=%s.");
             }
         }
         // It has three fields, see `itself::saves`.
@@ -1091,7 +1100,7 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
             let Some((a_day, minutes)) =
                 numbers.first().copied().zip(numbers.get(1).copied()).filter(|(a, b)| *a > 0 && *b > 0)
             else {
-                return nova.tell("Like: 20 runs a day, 30 minutes each");
+                return nova.tell("For example: 20 runs a day, 30 minutes each");
             };
             nova.act(|d| d.do_routine(DoRoutine::Limit { id, a_day, minutes }));
         }
@@ -2020,6 +2029,8 @@ pub struct Control {
     down: Option<Down>,
     /// Until then what one reads does not move to what was said last.
     quiet: f64,
+    /// Which page of Connections was drawn last, and how far down one was on each.
+    stood: shop::Places,
 }
 
 struct Down {
@@ -2062,7 +2073,7 @@ const AGAIN: f64 = 2.0;
 impl Control {
     fn of(at: NodeId, is: Is) -> Self {
         let (due, due_wall, lines, said, chosen, down) = Default::default();
-        Self { at, is, due, due_wall, lines, said, chosen, down, quiet: 0.0 }
+        Self { at, is, due, due_wall, lines, said, chosen, down, quiet: 0.0, stood: Default::default() }
     }
 
     pub fn settings(at: NodeId) -> Self {
@@ -2167,6 +2178,7 @@ impl Area for Control {
             Is::Settings => return settings(doc, self.at, nova, page),
             Is::Connections => {
                 let was = page.rises.take().then(|| shop::stand(doc)).unwrap_or_default();
+                self.stood.leaves(doc, self.at, page);
                 shop::draw(doc, self.at, nova, page);
                 return shop::rises(doc, &was);
             }
@@ -2238,8 +2250,8 @@ impl Area for Control {
             }
         }
         if self.is == Is::Connections {
+            self.stood.lands(doc, self.at);
             skill_table::fit(doc, self.at, nova);
-            shop::fit(doc, nova);
         }
         if let Some(mut down) = self.down.take() {
             let page = nova.see::<Mine>().0.borrow();
@@ -2362,10 +2374,10 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
             </div>
             </div>
             <div class="set-page">
-                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Head, far) } else { crate::ribbon::lies(doc, at, Words::Head) }}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 && far.1 > 0 { "All set" } else { name }}</h2>
+                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Head, far) } else { crate::ribbon::lies(doc, at, Words::Head) }}</div> }<h2>{if seeks { "Results" } else if now == List::SetUp && left == 0 && far.1 > 0 { "All set" } else { name }}</h2>
                     <button id="settings-close" class="icon" title="Close" aria-label="Close" on:click={press(Nova::shut)}><i:x/></button>
                 </div>
-                for (list, name) in [if seeks { (None, "Found") } else { (Some(now), name) }], key = name {
+                for (list, name) in [if seeks { (None, "Results") } else { (Some(now), name) }], key = name {
                     <div class="centre-scroll scrolls" role="tabpanel" aria-label={name}>
                         <div class="centre-in">{|doc: &mut Document, at| match list {
                             None => settings::found(doc, at, nova, page),

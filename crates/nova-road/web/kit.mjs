@@ -1,5 +1,5 @@
 import {gone, lasts, says} from "./ago.mjs"
-import {CELL, ICONS, INKS, WHO, mark} from "./dots.mjs"
+import {ICONS, MAKERS, mark} from "./dots.mjs"
 import {atwork, later} from "./signs.mjs"
 
 export const el = id => document.getElementById(id)
@@ -14,12 +14,17 @@ export function button(label, tap, cls = "") {
     item.onclick = tap
     return item
 }
-/** The sign of one that helps, the same as in the window. `rests`: dimmed. */
-export function who([place, ink], rests) {
-    const item = node("i", rests ? "who rests" : "who")
+/** The sign of one that helps, the same as in the window: the icon of whoever makes its agent in the colour of that one, and at its
+    foot a small sign that says how it stands. */
+const STANDS = {asks:"asks", fresh:"done", seen:"done seen", stopped:"wrong", halted:"stopped", limit:"limit", waits:"waits", asleep:"asleep"}
+export function who(agent, state) {
+    const item = node("i", "who"), known = Object.hasOwn(MAKERS, agent)
     item.ariaHidden = "true"
-    item.style.color = INKS[ink]
-    item.innerHTML = CELL + WHO[place % WHO.length]
+    if (known) item.dataset.agent = agent
+    // Only the drawings shipped with Nova, as below.
+    item.innerHTML = known ? MAKERS[agent] : MAKERS[""]
+    if (state === "working") item.append(logo(8, "ring"))
+    else if (Object.hasOwn(STANDS, state)) item.append(node("i", "foot " + STANDS[state]))
     return item
 }
 export function icon(name, cls = name) {
@@ -56,7 +61,7 @@ export function clock(item, now) {
         item.textContent = text
     }
 }
-export const WAITS = "What you write goes out when it is back"
+export const WAITS = "Messages will be sent when it's back online"
 /** Which computer is away. A guest has no sign of it: that one is somebody else's. */
 export const absent = view => view.owner && view.reach === "Away" && view.which && {...view.which, silent:view.silent}
 /** The computer that is away, as in the window: its own sign, dimmed, with one small mark, and its short name. */

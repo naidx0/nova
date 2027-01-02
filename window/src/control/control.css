@@ -317,6 +317,12 @@
 .plug-entry > :first-child { flex: none; width: 18px; }
 .plug-mark { flex: none; color: var(--words); }
 .site-adds { margin-bottom: 12px; }
+.site-says { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0; }
+.site-says > p { flex: 1 1 240px; }
+.site-ways { display: flex; flex-wrap: wrap; gap: 8px; }
+.site-ways > .act.bare { flex: none; background: var(--under); color: var(--words); }
+.site-ways > .act.bare:hover { background: var(--soft-on); }
+.site-quiet { display: flex; margin: 8px 0 12px -10px; }
 .plug-mark.all-on .ico { width: 12px; height: 12px; margin: 3px; color: var(--words3); }
 .plug-what { flex: 1; min-width: 0; }
 .plug-what b { display: block; font: var(--row-still); }
@@ -411,6 +417,17 @@
 .settings-none { padding: 10px var(--side, 12px); color: var(--words3); }
 .settings-effort { color: var(--words3); }
 .settings-told { padding-top: 8px; padding-bottom: 8px; }
+/* What one pulls is a piece of what opens, over what is dark and light: so one sees there how clear it is. */
+.glass-row { flex: none; display: flex; align-items: center; gap: 10px; }
+/* Soft stripes where the glass is clear, which go over into one grey where it is solid. All of it is the grey of its sheet. */
+.glass-slide { position: relative; width: 148px; height: 32px; border-radius: var(--r-pill); --way-dark: color-mix(in srgb, var(--solid) 96%, white); --way-light: color-mix(in srgb, var(--solid) 60%, white); --way-solid: color-mix(in srgb, var(--solid) 78%, white);
+  background: linear-gradient(to right, transparent, var(--way-solid)), repeating-linear-gradient(115deg, var(--way-dark), var(--way-light) 10px, var(--way-dark) 20px); }
+.glass-way { position: absolute; left: 2px; right: 42px; top: 2px; bottom: 2px; transform: translateX(calc(var(--at) * 100%)); }
+/* Under it lies its way and never a page, so it is clear glass also where a page is open. It is small, and so is its blur: one
+   sees the stripes through it. Light falls on its upper edge and it lies over its way: without that it looks like a hole. */
+.glass-knob.glass-knob { position: absolute; left: 0; top: 0; width: 40px; height: 28px; border-radius: var(--r-pill); box-shadow: 0 1px 5px rgb(0 0 0 / 50%), inset 0 1.5px 2px rgb(255 255 255 / 65%), inset 0 -1px 2px rgb(255 255 255 / 30%); --pop-fill: var(--clear-fill); --pop-filter: blur(2px) nova-glass(); }
+.settings-about.glass-none { display: none; }
+@media (prefers-reduced-transparency: reduce) { .settings-about.glass-none { display: block; } .settings-about.glass-for { display: none; } .glass-knob.glass-knob { --pop-filter: none; } }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
 .programs .settings-line > span:first-child { overflow-wrap: anywhere; }
 .settings-goes { margin: 0; white-space: pre-wrap; }
@@ -422,9 +439,19 @@
 .settings-caps .settings-cap { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 7px; border: 0; border-radius: 6px; box-shadow: none; background: var(--surface); font: var(--second); color: var(--words2); opacity: 1; }
 
 .right-line { gap: 4px 12px; }
-.update-words { color: var(--words2); }
-.update-ago { margin-left: 8px; }
-.update-under { display: block; }
+/* What is newest, and under it a line for each computer: its sign, its name, its version, and one button. */
+.update-over { padding-top: 8px; padding-bottom: 8px; }
+/* Where it has no room beside the words it stands under them, over the buttons of the lines. */
+.update-over > #update-all { margin-left: auto; }
+.update-others { margin-bottom: 4px; }
+/* Its sign hangs left of the edge where all words of the page begin. */
+.update-one { flex-wrap: nowrap; margin-left: -30px; }
+.update-sign { flex: none; color: var(--words2); }
+.settings-line > .update-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.update-this { margin-left: 10px; font: var(--interface); color: var(--words3); }
+.update-has { flex: none; color: var(--words3); }
+.update-act:not(:has(button)) { display: none; }
+.update-acts .update-act { flex: none; display: flex; justify-content: flex-end; width: 92px; }
 .update-rests { visibility: hidden; }
 .update-turns { display: inline-flex; margin: -3px 6px -3px 0; vertical-align: -4px; }
 .right-line.settings-told { margin-left: -28px; }
@@ -450,7 +477,8 @@
   .card-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .set .centre-scroll { margin: 4px -8px 0 -26px; padding: 0 8px 0 26px; }
   /* Under its words, from one edge to the other. */
-  .settings-size { flex: 1 1 100%; justify-content: space-between; }
+  .settings-size, .glass-row { flex: 1 1 100%; justify-content: space-between; }
+  .glass-slide { flex: 1; }
 }
 /* The answers stand under the words, and there is no keyboard. Those under each other keep their numbers, as in the session. */
 @container pane (max-width: 640px) {
@@ -610,11 +638,13 @@
 .knows-panel { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px 0; border-radius: var(--r-pane); background: linear-gradient(var(--known-high), var(--known-low)); text-align: left; overflow: hidden; content-visibility: auto; }
 .knows-panel.panel-opens:hover, .panel-place.here .knows-panel { background: var(--raised); }
 .panel-name { flex: none; font: var(--name); color: var(--words3); }
-.panel-says { flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 64px), transparent calc(100% - 8px)); }
-.panel-says > span { display: block; padding: 5px 0; font: var(--talk); color: var(--words2); overflow-wrap: anywhere; }
+.panel-says { flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 28px), transparent calc(100% - 8px)); }
+/* Three lines of the first and as many of the rest as end over that. */
+.panel-says > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; padding: 8px 0; font: var(--talk); color: var(--words2); overflow-wrap: anywhere; }
 .panel-says > span.often { color: var(--words); }
-.panel-says > span:first-child { padding-bottom: 8px; text-wrap: balance; font: var(--title); color: var(--words); }
-.row-0 .panel-says > span:first-child { font: var(--hello); }
+.row-1 .panel-says > span { -webkit-line-clamp: 2; }
+.panel-place .panel-says > span:first-child { -webkit-line-clamp: 3; padding-bottom: 10px; text-wrap: balance; font: var(--title); color: var(--words); }
+.panel-place.row-0 .panel-says > span:first-child { font: var(--hello); }
 /* What waits is answered on its panel. All of each sentence is read before the press, so it grows for them. */
 .knows-panel.panel-decides { position: static; min-height: 100%; padding-bottom: 14px; content-visibility: visible; }
 .panel-decides > .panel-opens { flex: none; display: block; width: 100%; text-align: left; border-radius: var(--r-strip); }
@@ -710,7 +740,7 @@
 .memory-bar i { display: block; height: 3px; border-radius: 2px; background: var(--now); }
 @container pane (max-width: 860px) {
   /* Two beside each other, and with an odd number the first one alone. */
-  .panel-place, .panel-place.row-0, .panel-place.row-1 { flex-basis: calc(50% - 6px); min-height: 210px; }
+  .panel-place { flex-basis: calc(50% - 6px); }
   .panel-place:first-child:nth-last-child(odd) { flex-basis: 100%; }
   .panel-both { flex-direction: column; gap: 20px; }
   .panel-both > .knows-page { flex: none; max-width: none; }
@@ -730,7 +760,7 @@
 @container pane (max-width: 520px) {
   .nova-about { padding: 0; }
   .panel-open .first .on-panel .knows-says { font: var(--title); }
-  .panel-place, .panel-place.row-0, .panel-place.row-1 { flex-basis: 100%; }
+  .panel-place { flex-basis: 100%; }
   .panel-asks { flex-wrap: wrap; gap: 4px; }
   .panel-asked { flex-basis: 100%; }
   .panel-ways { margin: 4px 0 0; }
@@ -1237,64 +1267,55 @@
 .panel-asks .knows-lead { color: inherit; overflow-wrap: anywhere; }
 .panel-asks .knows-lead:hover { color: var(--words); }
 
-/* The page Connections. */
-/* The page Connections: what one has at the left, what one could add beside it, both in the middle of the pane. */
-.shop { container: shop / inline-size; height: 100%; }
+/* The page Connections: one list in the middle of the pane, from top to bottom. What is open, and what one could add, stands in its
+   place. */
+.shop { container: shop / inline-size; position: relative; height: 100%; }
 .shop:focus-visible { outline: 0; }
-.shop-all { display: flex; gap: 46px; width: min(1070px, 100% - 88px); height: 100%; margin: 0 auto; }
-.shop-yours { flex: 0 0 304px; min-width: 0; display: flex; flex-direction: column; }
-.shop-list { flex: 1; min-height: 0; padding: 36px 0 18px; }
-.shop-side { flex: 1; min-width: 0; margin-left: -4px; padding: 0 10px 0 14px; }
-.shop-in { padding: 34px 0 14px; }
-.shop-in.whole { padding-bottom: 40px; }
-.shop-halves { display: none; }
-.shop-foot { flex: none; display: flex; align-items: center; min-height: 48px; padding: 0 4px; }
-
-/* What one has is a little quieter than what one could add. */
+.shop-side { height: 100%; }
+.shop-in { width: min(640px, 100% - 40px); margin: 0 auto; padding: 34px 0 40px; }
+.shop-top { display: flex; align-items: center; gap: 4px; min-height: 40px; margin-bottom: 12px; }
+.shop-top h2 { flex: 1; min-width: 0; }
+.shop-top #shop-dots { margin-right: -8px; }
 .shop-sign { flex: none; display: grid; place-items: center; width: 18px; color: var(--words2); }
 .shop-sign .ico { width: 18px; height: 18px; }
 .shop-what { flex: 1; min-width: 0; text-align: left; }
 .shop-what b { display: block; font: var(--interface); color: var(--words); }
 .shop-what span { display: block; font: var(--second); color: var(--words3); }
 
-/* Only when something needs the person. */
-.shop-needs { margin: 0 0 20px -14px; padding: 4px 12px 8px 14px; border-radius: var(--r-sheet); background: var(--raised); }
+/* Only when something needs the person. Its words and its buttons end where those of the lines under it do. */
+.shop-needs { margin: 0 -12px 4px; padding: 4px 12px 8px; border-radius: var(--r-sheet); background: var(--raised); }
 .shop-needs-head { display: flex; align-items: center; min-height: 40px; }
+.shop-needs-head h3 { flex: 1; font: var(--second); color: var(--words3); }
 .shop-first { font: var(--second); color: var(--quiet); padding: 0 0 6px; }
-.shop-needs h2 { flex: 1; }
 .shop-need { display: flex; align-items: center; gap: 10px; min-height: 42px; border-radius: var(--r-row); }
 .shop-need > .act { flex: none; }
+/* A reason of two lines has air to the next one. */
+.shop-needs .shop-need { padding: 3px 0; }
 .shop-needs .shop-what span { color: var(--stopped); }
 .shop-needs .shop-what span.asks { color: var(--ask-words); }
 .shop-needs .shop-what span.good { color: var(--good); }
-/* Without any of them it comes first. */
-.shop-agents { margin-bottom: 26px; }
-.shop-agents h2 { margin-bottom: 10px; }
-/* What works, each only by its sign: its name comes under the pointer. */
-.shop-works { margin-bottom: 20px; }
-.shop-signs { display: flex; flex-wrap: wrap; gap: 2px; margin: 4px 0 0 -9px; }
-.shop-signs > button { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-row); }
-.shop-signs > button:hover { background: var(--raised); }
-.shop-signs .shop-sign, .shop-signs .shop-sign .ico { width: 20px; height: 20px; }
-.shop-next { margin-bottom: 20px; }
+.shop-agents { margin-bottom: 20px; }
+.shop-agents .shop-head { margin: 0 0 4px; }
+.shop-next .shop-head { margin-left: 0; margin-right: 0; }
+.shop-next .shop-need { min-height: 38px; }
 .shop-next .shop-need > .icon { margin-left: -4px; margin-right: -8px; }
-.shop-next .whole-over { margin-top: 0; }
-.shop-in :is(.shop-works, .shop-next) h3 { font: var(--name); }
-.shop-in > .shop-ask { margin-top: 0; }
 /* Its fade hangs over, so that its words end where a number does. */
 .shop-end.fades { margin-right: -14px; }
 .shop-end.good { color: var(--good); }
 .shop-needs .round { margin: 0 0 4px; }
 
+.shop-yours { margin: 0 -12px; }
 .shop-head { margin: 20px 12px 4px; font: var(--second); color: var(--words3); }
-.shop-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 12px; border-radius: var(--r-row); text-align: left; }
+.shop-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 38px; padding: 0 12px; border-radius: var(--r-row); text-align: left; }
 .shop-line:hover { background: var(--kind); }
 :is(.shop-line, .shop-need).here { background: var(--kind); }
-.shop-line.on { background: var(--chosen); }
 .shop-line b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
 .shop-line.off b { color: var(--words3); }
-.shop-line.shop-skills b { font: var(--name); }
-.shop-end { flex: none; max-width: 168px; font: var(--second); color: var(--words3); }
+/* Whose it is, in quiet. In a line it stands at the right, and by what needs the person behind the name. */
+.shop-whose { flex: none; max-width: 70%; font: var(--second); color: var(--words3); }
+.shop-whose.fades { margin-right: -14px; }
+.shop-what b > .shop-whose { display: inline; margin-left: 8px; color: var(--words3); }
+.shop-end { flex: none; max-width: 60%; font: var(--second); color: var(--words3); }
 .shop-end.good { display: flex; align-items: center; gap: 6px; }
 .shop-end.wrong { color: var(--stopped); }
 .shop-end.asks { color: var(--ask-words); }
@@ -1302,24 +1323,22 @@
 .shop-asks p { flex: 1; margin: 0; font: var(--second); color: var(--words3); }
 
 .shop-in h2 { font: var(--hello); letter-spacing: -0.01em; }
-.shop-in .shop-needs h2 { font-weight: var(--found); }
-.shop-in > h3 { margin: 30px 0 6px; font: var(--name); }
-/* The field begins where the words do, and is no wider than one types. */
-.shop-field { margin-top: 12px; }
-.shop-field .plug-field { max-width: 424px; height: 40px; margin: 0; padding: 0 6px 0 12px; border-radius: 14px; background: var(--raised); }
+.shop-adds h3 { margin: 24px 0 4px; font: var(--second); color: var(--words3); }
+/* The field begins where the words do. */
+.shop-field { margin-top: 8px; }
+.shop-field .plug-field { height: 40px; margin: 0; padding: 0 6px 0 12px; border-radius: 14px; background: var(--raised); }
 .shop-field .plug-most, .shop-field .plug-looked { margin-left: 0; margin-right: 0; }
 .shop-field .plug-says { padding-left: 0; }
-.shop-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0 0 -10px; }
-.shop-in > h3 + .shop-grid { margin-top: 0; }
-.shop-one { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; height: 52px; padding: 0 10px; border-radius: var(--r-row); }
-.shop-one:hover { background: var(--raised); }
-.shop-one .shop-sign { width: 24px; }
-.shop-one .shop-sign .ico { width: 24px; height: 24px; }
-.shop-one.plain .shop-sign .ico { width: 20px; height: 20px; }
-.shop-in > .need-quiet { width: max-content; margin: 4px 0 0 -10px; }
+.shop-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.shop-one { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; height: 100%; min-height: 56px; padding: 6px 10px 6px 14px; border-radius: var(--r-row); text-align: left; background: var(--soft); }
+.shop-one:hover { background: var(--soft-on); }
+.shop-more .shop-adds .shop-sign, .shop-more .shop-adds .shop-sign .ico { width: 22px; height: 22px; }
 
-.shop-open { max-width: 604px; margin: 0 auto; padding-top: 34px; }
-.shop-of { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.shop-of { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+/* However far down one is, the way back is at the same place. */
+.shop-open > .shop-of { position: sticky; top: 0; z-index: 2; min-height: 46px; margin-top: -6px; padding-top: 6px; background: var(--page); }
+/* The way back stands before the edge of the words where there is room. */
+.shop-of #shop-shut { margin-left: -8px; }
 .shop-of h2 { flex: 1; min-width: 0; font: var(--title); }
 .shop-of .shop-sign { width: 24px; }
 .shop-of .shop-sign:empty { display: none; }
@@ -1328,38 +1347,12 @@
 .shop-is p { flex: 1; min-width: 0; margin: 0; color: var(--words3); }
 .shop-way { min-height: 56px; }
 
-/* Narrower: a little less of each, and two in a row. */
-@container shop (max-width: 980px) {
-  .shop-all { gap: 26px; width: calc(100% - 28px); }
-  .shop-yours { flex-basis: 290px; }
-  .shop-list { padding-top: 8px; }
-  .shop-in { padding-top: 12px; }
-  .shop-open { padding-top: 6px; }
-  .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container shop (max-width: 740px) {
-  .shop-all { gap: 14px; }
-  .shop-grid { grid-template-columns: minmax(0, 1fr); }
-}
-/* Where both do not fit, one of them, with three words for which. */
-@container shop (max-width: 600px) {
-  .shop-all { flex-direction: column; gap: 0; width: calc(100% - 20px); }
-  .shop-halves { display: flex; align-self: flex-start; margin: 8px 0; padding: 2px; border-radius: 16px; background: var(--soft); }
-  .shop-halves button { height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); }
-  .shop-halves button.on { background: var(--picked); color: var(--words); }
-  .shop-yours { flex: 1; min-height: 0; }
-  .shop-side { display: none; }
-  .adds .shop-yours { display: none; }
-  .adds .shop-side { display: block; flex: 1; min-height: 0; }
-  .shop-in { padding-top: 14px; }
-  .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container shop (max-width: 430px) {
-  .shop-grid { grid-template-columns: minmax(0, 1fr); }
-}
+/* Narrower: a little less around it, and fewer in a row. */
+@container shop (max-width: 740px) { .shop-in { padding-top: 14px; } }
+@container shop (max-width: 560px) { .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* The skills as a table. Their names begin where the head above them does, and the box to choose stands before them. */
-.shop-open.skilled { max-width: none; padding-bottom: 80px; }
+.shop-open.skilled { width: min(1070px, 100% - 56px); padding-bottom: 80px; }
 .skill-find { flex: 0 1 280px; min-width: 0; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 12px; border-radius: 12px; background: var(--raised); color: var(--words3); }
 .skill-find input { flex: 1; min-width: 0; }
 .skill-find .ico { flex: none; width: 14px; height: 14px; }
@@ -1382,11 +1375,8 @@
 .skilled:has(.skill.ticked) .mail-box { opacity: 1; pointer-events: auto; }
 .skill.ticked .mail-box { color: var(--on-white); }
 .skill.ticked .mail-box::before { background: var(--words); box-shadow: none; }
-.shop-all { position: relative; }
-.shop-bar { position: absolute; left: 350px; right: 0; bottom: 16px; display: flex; justify-content: center; pointer-events: none; }
+.shop-bar { position: absolute; left: 0; right: 0; bottom: 16px; display: flex; justify-content: center; pointer-events: none; }
 .shop-bar > * { pointer-events: auto; }
-@container shop (max-width: 980px) { .shop-bar { left: 316px; } }
-@container shop (max-width: 600px) { .shop-bar { left: 0; } }
 
 .shop-more h3 { margin: 18px 0 4px; font: var(--name); }
 .skill-line { display: flex; align-items: center; gap: 12px; min-height: 32px; }
@@ -1400,7 +1390,6 @@
 /* What was put away keeps the height of its row and the place of its name. */
 .skill-rows .skill-went { height: 50px; }
 .skill-rows .need-just { height: 50px; padding: 0 10px 0 36px; }
-.shop-of #shop-shut { margin-right: -8px; }
 .skilled .skills-gone .need-just { margin: 0; padding: 0 0 0 26px; }
 .skilled .skills-gone > p, .skilled .centre-ways:has(#skills-gone) { margin-left: 26px; }
 /* A computer is drawn for 16. */

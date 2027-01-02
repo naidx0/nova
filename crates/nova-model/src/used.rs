@@ -59,7 +59,7 @@ const SEARCH: Verb = ["Search", "Searching", "Searched"];
 const VERBS: &[(&[&str], Verb)] = &[
     (&["search", "find", "query", "lookup"], SEARCH),
     (&["read", "get", "fetch", "list", "view", "retrieve", "describe", "load"], ["Read", "Reading", "Read"]),
-    (&["create", "add", "new", "make", "insert", "generate"], ["Make", "Making", "Made"]),
+    (&["create", "add", "new", "make", "insert", "generate"], ["Create", "Creating", "Created"]),
     (&["update", "edit", "modify", "set", "change", "patch", "rename"], ["Change", "Changing", "Changed"]),
     (&["delete", "remove", "trash"], ["Delete", "Deleting", "Deleted"]),
     (&["send"], ["Send", "Sending", "Sent"]),
@@ -76,7 +76,7 @@ const VERBS: &[(&[&str], Verb)] = &[
     (&["download"], ["Download", "Downloading", "Downloaded"]),
     (&["save", "store"], ["Save", "Saving", "Saved"]),
     (&["draft"], ["Draft", "Drafting", "Drafted"]),
-    (&["label", "tag"], ["Label", "Labelling", "Labelled"]),
+    (&["label", "tag"], ["Label", "Labeling", "Labeled"]),
     (&["comment"], ["Comment on", "Commenting on", "Commented on"]),
     (&["merge"], ["Merge", "Merging", "Merged"]),
     (&["draw"], ["Draw", "Drawing", "Drew"]),
@@ -92,10 +92,10 @@ const MANY: &[&str] =
 
 /// Tools with names that say nothing to a person.
 const OWN: &[(&str, Verb, &str)] = &[
-    ("tool search", ["Look for", "Looking for", "Looked for"], "tools"),
+    ("tool search", ["Search for", "Searching for", "Searched for"], "tools"),
     ("skill", USE, "a skill"),
-    ("todo write", ["Write", "Writing", "Wrote"], "its list"),
-    ("todo", ["Write", "Writing", "Wrote"], "its list"),
+    ("todo write", ["Write", "Writing", "Wrote"], "its task list"),
+    ("todo", ["Write", "Writing", "Wrote"], "its task list"),
     ("notebook edit", ["Change", "Changing", "Changed"], "a notebook"),
 ];
 
@@ -351,10 +351,10 @@ mod tests {
                 "Read file content in Google Drive",
             ),
             ("Claude Code", "claude_ai_ClickUp clickup_get_task", "clickup", "Read a task in ClickUp"),
-            ("Claude Code", "claude_ai_Docusign createEnvelope", "", "Made an envelope in Docusign"),
+            ("Claude Code", "claude_ai_Docusign createEnvelope", "", "Created an envelope in Docusign"),
             ("Claude Code", "linear-server list_issues", "linear", "Read issues in Linear"),
             ("Claude Code, seen", "nova color", "", "Used color in Nova"),
-            ("Claude Code", "ToolSearch", "", "Looked for tools"),
+            ("Claude Code", "ToolSearch", "", "Searched for tools"),
             ("Codex", "codex_apps gmail_search_threads", "gmail", "Searched Gmail"),
             ("Codex", "linear get_issue", "linear", "Read an issue in Linear"),
             ("Codex", "say of robot", "", "Used say in Robot"),
@@ -365,7 +365,7 @@ mod tests {
             ("Grok Build", "gmail__search_threads", "gmail", "Searched Gmail"),
             ("Antigravity", "gmail__search_threads", "gmail", "Searched Gmail"),
             ("Antigravity", "search_threads (gmail MCP Server)", "gmail", "Searched Gmail"),
-            ("Devin", "mcp__notion__notion-create-pages", "notion", "Made pages in Notion"),
+            ("Devin", "mcp__notion__notion-create-pages", "notion", "Created pages in Notion"),
             ("Devin", "mcp__gmail__search_threads", "gmail", "Searched Gmail"),
             ("a line of words, seen", "Read a.txt and b.txt", "", "Read a.txt and b.txt"),
             ("outside of Nova, seen", "Chrome", "", "Used Chrome"),

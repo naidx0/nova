@@ -377,7 +377,7 @@ fn says(items: &[&Item], wrong: &HashSet<ItemId>) -> Says {
         (_, Some(_)) => String::new(),
         _ if steps.is_empty() => String::new(),
         _ if steps.iter().any(|i| has_picture(i)) => {
-            words::many(steps.iter().filter(|i| has_picture(i)).count(), "picture", "pictures")
+            words::many(steps.iter().filter(|i| has_picture(i)).count(), "image", "images")
         }
         _ => words::many(steps.len(), "step", "steps"),
     };

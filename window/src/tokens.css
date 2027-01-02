@@ -19,8 +19,8 @@
   /* What Nova knows: a panel from top to bottom, and one that is open. The field over them. */
   --known-high: #1d1d1d; --known-low: #171717; --known: #1b1b1b; --faint: rgb(255 255 255 / 4.6%);
   --picked: #363636; --hover: #1a1a1a; --now: #cfcfcf; --on-glass: #dcdcdc; --menu: #dedede; --line: #181818; --answer: #ededed; --send: #fafafa;
-  /* Helpers, told apart. None is a pure green, blue or red: these say how something stands. */
-  --helper-0: #f7b733; --helper-1: #a78bfa; --helper-2: #f58fc4; --helper-3: #38c9bd; --helper-4: #fb9551; --helper-5: #c6dc45; --helper-6: #e07be6; --helper-7: #ffe36b; --helper-8: #ffb3a0; --helper-9: #86e6e2;
+  /* The pen in the hand on a canvas. */
+  --pen: #fb9551;
   /* Groups of tabs, told apart: quiet, and none of the colours that say how something stands. */
   --bundle-0: #d6b36a; --bundle-1: #dd8a72; --bundle-2: #d88bab; --bundle-3: #a594dc; --bundle-4: #82a4d2; --bundle-5: #6fb8b0; --bundle-6: #93b56c; --bundle-7: #a9adb3;
   /* Comes with the pointer where something can be pulled. */
@@ -102,8 +102,13 @@
      read and no line of a talk is a shape up to 1.35. More colour needs more blur, and more blur takes longer, so Settings blur
      as much as their colour asks for. */
   --deep-colour: 0.3;
-  --solid: rgb(38 38 38); --question: rgb(48 48 48); --clears: 3.5%;
-  --clear-fill: rgb(255 255 255 / var(--clears)); --clear-filter: blur(8px) nova-glass(); --clear-over: rgb(255 255 255 / 8%); --clear-held: rgb(255 255 255 / 12%);
+  --solid: rgb(38 38 38); --question: rgb(48 48 48);
+  /* How much of what opens and of a pill is tint, from 0% to 100%: the person sets it (`glass` of the desk), and this is "Clear".
+     At 0% it has the fill `--clearest`, which makes it lighter than every ground of its look and lets no more white through than
+     grey words on it can take. Each look has its own, for the grounds of Dusk are lighter. Over white its rows have to be told
+     from each other and leave white words readable: with 8 and 12.5 of 100 there is room for how a system rounds. */
+  --tint: 5%; --clearest: rgb(120 120 120 / 16%); --tinted: color-mix(in srgb, var(--raised) 98%, white);
+  --clear-fill: color-mix(in srgb, var(--tinted) var(--tint), var(--clearest)); --clear-filter: blur(8px) nova-glass(); --clear-over: rgb(255 255 255 / 8%); --clear-held: rgb(255 255 255 / 12.5%);
   --opens-fill: var(--clear-fill); --opens-filter: var(--clear-filter); --opens-over: var(--clear-over); --opens-held: var(--clear-held);
   --deep-fill: color-mix(in srgb, var(--solid) 88%, transparent); --deep-filter: blur(calc(49px + 50px * var(--deep-colour))) saturate(1.6) brightness(var(--deep-colour)); --deep-over: rgb(255 255 255 / 8%); --deep-held: rgb(255 255 255 / 14%);
   /* The box is dark, and one sees a little through it: colours, now and then a hint of words (decided 53). Words are thin, so
@@ -114,16 +119,18 @@
   --writes-edge: inset 0 0 0 var(--thin) rgb(255 255 255 / 11%);
   /* Round a picture of a page or a program, in every look: seen on a black page, and no frame on a white one. */
   --shot-edge: inset 0 0 0 var(--thin) rgb(255 255 255 / 18%);
-  /* Over a page of the browser, which is no part of the picture that the kit blurs. */
-  --over-web: color-mix(in srgb, var(--solid) 90%, transparent); --card-fill: var(--clear-fill);
+  /* Over a page of the browser, which is no part of the picture that the kit blurs. At 0% of tint it has `--web-least`: so much
+     that words are read over any page, and so light that it is no darker than a card beside the page. */
+  --web-ink: color-mix(in srgb, var(--raised) 97%, white); --web-least: color-mix(in srgb, var(--web-ink) 90%, transparent);
+  --over-web: color-mix(in srgb, var(--tinted) var(--tint), var(--web-least)); --card-fill: var(--clear-fill);
   /* The ground of a question. In a talk there is only the page behind it, so there it blurs nothing. At the box the talk is, and
      what one allows is read before all else: a colour comes through and never a shape. */
   --question-fill: color-mix(in srgb, var(--question) 62%, transparent); --question-filter: blur(24px) saturate(1.6) brightness(0.42);
 }
 /* WebKit draws below the window, so the system blurs that page and it needs its own tint. */
-:root.clear { --over-web: color-mix(in srgb, var(--solid) 70%, transparent); }
+:root.clear { --web-least: color-mix(in srgb, var(--web-ink) 74%, transparent); }
 @media (prefers-reduced-transparency: reduce) {
-  :root, :root.clear { --clear-fill: var(--solid); --opens-fill: var(--solid); --question-fill: var(--solid); --deep-fill: var(--solid); --over-web: var(--solid); --clear-filter: none; --opens-filter: none; --question-filter: none; --deep-filter: none; }
+  :root, :root.clear { --clear-fill: var(--solid); --opens-fill: var(--solid); --question-fill: var(--solid); --deep-fill: var(--solid); --web-least: var(--solid); --over-web: var(--solid); --clear-filter: none; --opens-filter: none; --question-filter: none; --deep-filter: none; }
 }
 
 /* The names under which the kit asks for the same things. */

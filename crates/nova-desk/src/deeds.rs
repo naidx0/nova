@@ -150,18 +150,18 @@ pub(crate) fn tested(item: &Item, kept: &Kept) -> Option<(bool, String)> {
     };
     if crate::story::failed(item) {
         let says = match many(words::FAILED).filter(|n| *n > 0) {
-            Some(1) => "1 test fails".into(),
-            Some(n) => format!("{n} tests fail"),
-            None => "The tests fail".into(),
+            Some(1) => "1 test failed".into(),
+            Some(n) => format!("{n} tests failed"),
+            None => "Tests failed".into(),
         };
         return Some((true, says));
     }
     let passed =
-        many("passed").map_or_else(|| "The tests passed".into(), |n| words::many(n, "test passed", "tests passed"));
+        many("passed").map_or_else(|| "Tests passed".into(), |n| words::many(n, "test passed", "tests passed"));
     Some((false, passed))
 }
 
-/// A step in few words, the same from its first moment to its last: "Read till.ts", "Run the tests" (#755, number 182). This is
+/// A step in few words, the same from its first moment to its last: "Read till.ts", "Run tests" (#755, number 182). This is
 /// the one place where they stand. Nothing for who was asked to help, who has a line of their own.
 pub(crate) fn says(call: &Call) -> Option<String> {
     says_of(call, if call.tool == Tool::Run { command::read(&call.target).what } else { For::Other })
@@ -191,13 +191,13 @@ fn says_of(call: &Call, what: For) -> Option<String> {
         Tool::Web => named("a page"),
         Tool::Other(_) => named(""),
         Tool::Run => match what {
-            For::Tests => "Run the tests".into(),
-            For::Build => "Build it".into(),
+            For::Tests => "Run tests".into(),
+            For::Build => "Build the project".into(),
             For::Packages => "Install packages".into(),
             For::Git => "Use Git".into(),
             For::Search => "Search the project".into(),
             For::Script | For::Other => match nova_model::shown_command(&call.target) {
-                itself if itself.is_empty() => "Work in the terminal".into(),
+                itself if itself.is_empty() => "Use the terminal".into(),
                 itself => itself,
             },
         },
@@ -444,8 +444,8 @@ impl<'a> Counts<'a> {
                 let more = if places.is_empty() { String::new() } else { format!("{} and ", places.join(", ")) };
                 format!("looked in {more}{last}")
             }
-            Self::Command(For::Tests) => many("ran the tests", n),
-            Self::Command(For::Build) => many("built it", n),
+            Self::Command(For::Tests) => many("ran tests", n),
+            Self::Command(For::Build) => many("built the project", n),
             Self::Command(For::Packages) => "installed packages".into(),
             Self::Command(For::Git) => many("used Git", n),
             Self::Command(_) => many("searched", n),
@@ -590,9 +590,9 @@ mod tests {
         for (all, says) in [
             (&[("npm test", CallState::Running)][..], "1 step still running"),
             (&[("npm test", CallState::CutOff)], "1 step stopped"),
-            (&[("npm test", CallState::Done), ("npm run build", CallState::CutOff)], "Ran the tests, 1 step stopped"),
+            (&[("npm test", CallState::Done), ("npm run build", CallState::CutOff)], "Ran tests, 1 step stopped"),
             (&[("ls", CallState::Done), ("npm test", CallState::Running)], "1 step still running and 1 more step"),
-            (&[("npm test", CallState::Failed)], "Ran the tests"),
+            (&[("npm test", CallState::Failed)], "Ran tests"),
         ] {
             let all: Vec<_> = all.iter().map(|it| is(it.0, it.1)).collect();
             assert_eq!(quiet(&all.iter().collect::<Vec<_>>(), false).0, says);
@@ -606,10 +606,10 @@ mod tests {
             quiet(&all.iter().collect::<Vec<_>>(), false).0
         };
         for (command, words) in [
-            ("npm test -- receipt 2>&1 | tail -20", "Ran the tests"),
-            ("cd shop && CI=1 npm run test:unit", "Ran the tests"),
-            ("cargo nextest run -p till", "Ran the tests"),
-            ("npm run build", "Built it"),
+            ("npm test -- receipt 2>&1 | tail -20", "Ran tests"),
+            ("cd shop && CI=1 npm run test:unit", "Ran tests"),
+            ("cargo nextest run -p till", "Ran tests"),
+            ("npm run build", "Built the project"),
             ("git diff --stat && git diff src/a.ts", "Used Git"),
             ("rg -n \"npm test\" src", "Searched"),
             ("node scripts/export.mjs --month 11", "1 more step"),
@@ -630,13 +630,13 @@ mod tests {
             // Signs in quotes part nothing.
             ("rg -n \"old|new; rm\" src | sort | head -5", "Searched"),
             ("rg old src | sed -n 1,20p", "Searched"),
-            ("npm test 2>&1 || true", "Ran the tests"),
+            ("npm test 2>&1 || true", "Ran tests"),
         ] {
             assert_eq!(says(&[command]), words, "{command}");
         }
         assert_eq!(
             says(&["npm test", "ls", "npm test", "git add a", "pwd"]),
-            "Ran the tests 2 times, used Git and 2 more steps"
+            "Ran tests 2 times, used Git and 2 more steps"
         );
         // What counts comes first, and at most three parts.
         let many = [
@@ -652,9 +652,9 @@ mod tests {
             "npm test",
             "npm run build",
         ];
-        assert_eq!(says(&many), "Ran the tests, built it and 9 more steps");
+        assert_eq!(says(&many), "Ran tests, built the project and 9 more steps");
         assert_eq!(says(&["ls", "node a.mjs", "pwd", "cat a"]), "4 more steps");
-        assert_eq!(says(&["npm test", "npm run build", "npm test"]), "Ran the tests 2 times, built it");
+        assert_eq!(says(&["npm test", "npm run build", "npm test"]), "Ran tests 2 times, built the project");
     }
 
     /// Of the second reader: what is said is what was done, for each line that is not so one by one.
@@ -662,23 +662,23 @@ mod tests {
     fn reader_a_command_never_says_what_it_did_not_do() {
         let mut wrong = vec![];
         for (command, never) in [
-            ("cargo nextest list", "Ran the tests"),
-            ("cargo test --no-run", "Ran the tests"),
-            ("pytest --collect-only", "Ran the tests"),
-            ("npx playwright test --list", "Ran the tests"),
-            ("npx jest --init", "Ran the tests"),
-            ("npm run test:reset-db", "Ran the tests"),
-            ("npm run build:clean", "Built it"),
-            ("xcodebuild test -scheme Shop", "Built it"),
-            ("xcodebuild -list", "Built it"),
-            ("xcodebuild clean", "Built it"),
-            ("echo '{}' > src/config.json && npm test", "Ran the tests"),
-            ("echo x > .env; npm test", "Ran the tests"),
+            ("cargo nextest list", "Ran tests"),
+            ("cargo test --no-run", "Ran tests"),
+            ("pytest --collect-only", "Ran tests"),
+            ("npx playwright test --list", "Ran tests"),
+            ("npx jest --init", "Ran tests"),
+            ("npm run test:reset-db", "Ran tests"),
+            ("npm run build:clean", "Built the project"),
+            ("xcodebuild test -scheme Shop", "Built the project"),
+            ("xcodebuild -list", "Built the project"),
+            ("xcodebuild clean", "Built the project"),
+            ("echo '{}' > src/config.json && npm test", "Ran tests"),
+            ("echo x > .env; npm test", "Ran tests"),
             ("rg TODO src > TODO.md", "Searched"),
             ("grep -v KEY .env > .env.new", "Searched"),
             ("rg old src | sort > list.txt", "Searched"),
             ("rg -l old | sed -Ei s/a/b/ notes.md", "Searched"),
-            ("npm test -- a &rm -rf dist", "Ran the tests"),
+            ("npm test -- a &rm -rf dist", "Ran tests"),
             ("npm ci --dry-run", "Installed packages"),
         ] {
             let says = quiet(&[&ran(command)], false).0;

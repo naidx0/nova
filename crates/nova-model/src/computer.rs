@@ -255,7 +255,7 @@ mod tests {
             ("Mac Studio (2025)", Some(Kind::Studio)),
             ("iMac (24-inch, 2024)", Some(Kind::Imac)),
             ("Mac Pro (2023)", Some(Kind::Tower)),
-            ("Something new (2031)", None),
+            ("Unknown (2031)", None),
         ] {
             assert_eq!(by_maker(words), is, "{words}");
         }

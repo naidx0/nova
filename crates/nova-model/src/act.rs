@@ -28,9 +28,9 @@ impl Act {
 }
 
 /// For a Stop that comes when the step, the plan or the server that it meant was begun anew.
-pub const BEGAN_SINCE: &str = "This was started again since then, so it goes on.";
+pub const BEGAN_SINCE: &str = "This has restarted since then, so it keeps running.";
 /// For one that comes when the work that it meant is over. The second when something else is at work there by now.
-pub const HAD_ENDED: &str = "It had ended.";
+pub const HAD_ENDED: &str = "It had already finished.";
 pub const HAD_ENDED_GOES_ON: &str = "It had ended. What runs there now goes on.";
 
 /// Something to do, once. The host keeps the id with the answer, so a repeat changes nothing.
@@ -521,7 +521,7 @@ pub struct No {
 }
 
 /// A window that hears this can offer to bring it.
-pub const NO_GIT: &str = "Git is not on this computer, so Nova cannot tell what changed.";
+pub const NO_GIT: &str = "Git isn't installed on this computer, so Nova can't show changes.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

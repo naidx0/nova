@@ -44,10 +44,10 @@ fn says(file: &Path, state: Download) -> String {
     let name = name(file);
     let folder = file.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy();
     match state {
-        Download::Started => format!("{name} is being downloaded."),
-        Download::Comes(part) => format!("{part}% of {name} is here."),
-        Download::Done => format!("{name} is in {folder}."),
-        Download::Stopped => format!("The download of {name} stopped."),
+        Download::Started => format!("Downloading {name}"),
+        Download::Comes(part) => format!("{part}% of {name}"),
+        Download::Done => format!("{name} saved to {folder}"),
+        Download::Stopped => format!("Download stopped: {name}"),
     }
 }
 
@@ -60,7 +60,7 @@ fn all(load: &Load) -> String {
     let folder = load.file.parent();
     let same = load.more.iter().all(|it| it.parent() == folder);
     let lie = folder.and_then(Path::file_name).filter(|_| same).map(|it| format!(" in {}", it.to_string_lossy()));
-    format!("{} and {more} more are{}.", name(&load.file), lie.as_deref().unwrap_or(" here"))
+    format!("{} and {more} more saved{}", name(&load.file), lie.as_deref().unwrap_or(""))
 }
 
 pub fn came(nova: &mut Nova, thing: ThingId, file: PathBuf, state: Download) {
@@ -88,7 +88,7 @@ pub fn came(nova: &mut Nova, thing: ThingId, file: PathBuf, state: Download) {
 pub fn goes_on(nova: &mut Nova, thing: ThingId) {
     let load = page(nova, thing).and_then(|it| it.load.as_ref());
     if let Some(load) = load.filter(|it| comes(it)) {
-        nova.tell(format!("The download of {} goes on.", name(&load.file)));
+        nova.tell(format!("Still downloading {}", name(&load.file)));
     }
 }
 
@@ -132,12 +132,12 @@ fn goes(nova: &mut Nova, thing: ThingId, shows: bool) {
         nova.file(load.file, shows);
     } else if let Some(folder) = folder {
         // As on a disk that is away: it can come back, and the row with the way there stays.
-        nova.tell(format!("The folder {folder} cannot be found now."));
+        nova.tell(format!("Can't find the folder {folder}."));
         if let Some(page) = page_mut(nova, thing) {
             page.load = Some(load);
         }
     } else {
-        nova.tell(format!("{} is not there any more.", name(&load.file)));
+        nova.tell(format!("{} no longer exists.", name(&load.file)));
     }
 }
 
@@ -150,11 +150,11 @@ fn ways(doc: &mut Document, at: NodeId, thing: ThingId, load: &Load, alone: bool
     ui!(retain doc, at =>
         <span class="page-sign-acts">
             if load.state == Download::Done && !load.more.is_empty() {
-                <button class="act page-way main page-does" data-does="show" title="In their folder" on:click={press(move |n| goes(n, thing, true))}>"Show them"</button>
+                <button class="act page-way main page-does" data-does="show" title="Show in folder" on:click={press(move |n| goes(n, thing, true))}>"Show in folder"</button>
             }
             if load.state == Download::Done && load.more.is_empty() {
-                <button class="act page-way" data-does="show" title="In its folder" on:click={press(move |n| goes(n, thing, true))}>"Show it"</button>
-                <button class="act page-way main page-does" data-does="open" on:click={press(move |n| goes(n, thing, false))}>"Open it"</button>
+                <button class="act page-way" data-does="show" title="Show in folder" on:click={press(move |n| goes(n, thing, true))}>"Show in folder"</button>
+                <button class="act page-way main page-does" data-does="open" on:click={press(move |n| goes(n, thing, false))}>"Open"</button>
             }
             if matches!(load.state, Download::Started | Download::Comes(_)) {
                 <button class="act page-way" data-does="stop" on:click={press(move |n| stop(n, thing))}>"Stop"</button>

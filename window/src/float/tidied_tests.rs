@@ -89,10 +89,7 @@ fn what_went_by_itself_is_said_in_one_line_and_one_press_brings_it_back() {
     later(&mut s, 5_000);
     s.run(400.0);
     let says = s.says(LINE);
-    assert!(
-        says.starts_with("Nova settled 2 sessions that you had not used for 12 hours and closed 2 tabs."),
-        "{says}"
-    );
+    assert!(says.starts_with("Nova settled 2 sessions you hadn't used for 12 hours and closed 2 tabs."), "{says}");
     assert!(!has_tab(&s, all[0]) && !has_tab(&s, all[1]) && has_tab(&s, all[2]));
     // Words that go by themselves stand there for a moment, and then the line again.
     s.window.nova.tell("Pushed");
@@ -148,7 +145,7 @@ fn never_and_close_are_one_press_each() {
     let all = three(&mut s);
     went(&mut s, &all[..1]);
     later(&mut s, 5_000);
-    s.press(&format!("{LINE} [aria-label^=Never]"));
+    s.press(&format!("{LINE} [aria-label=\"Never settle sessions or close tabs\"]"));
     s.run(400.0);
     assert_eq!((s.window.nova.desk.closes_tabs_after(), s.window.nova.desk.settles_after()), (0, 0));
     assert!(s.says(LINE).starts_with("Settled 1 session and closed 1 tab"), "{}", s.says(LINE));
@@ -494,7 +491,7 @@ fn pictures_of_the_line_and_the_setting() {
     s.run(600.0);
     for look in Ground::ALL {
         crate::looks_tests::wears(&mut s, look);
-        let row = s.all("*").into_iter().rfind(|it| s.window.ui.text_content(*it) == "Close tabs I have not used for");
+        let row = s.all("*").into_iter().rfind(|it| s.window.ui.text_content(*it) == "Close tabs not used for");
         row.into_iter().for_each(|it| s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center));
         s.still_at(&format!("tidied-setting-{}", look.key()), 1200.0, 760.0);
     }
@@ -601,7 +598,7 @@ fn the_menu_at_the_tabs_has_what_was_closed_and_opens_it_where_it_stood() {
     s.run(300.0);
     let name = |id: ThingId| s.window.nova.desk.thing(id).unwrap().name.clone();
     let lines = s.each(".all-tabs > .all-go");
-    assert_eq!(lines, [format!("{}by itself, 1 min", name(all[0])), format!("{}3 h", name(all[1]))]);
+    assert_eq!(lines, [format!("{}automatically, 1 min", name(all[0])), format!("{}3 h", name(all[1]))]);
     s.press_with(s.all(".all-tabs > .all-go")[1], PointerButton::Primary);
     s.until("it is there", |s| s.window.nova.here() == Some(all[1]));
     let tabs: Vec<_> = s.window.nova.desk.tabs().iter().map(|it| it.main).collect();
@@ -620,7 +617,7 @@ fn what_settled_by_itself_says_so_in_the_list_and_all_of_today_comes_back() {
     s.run(400.0);
     let rows = s.each(".rest .end");
     // What is settled is one line, also with two (decided 88).
-    assert_eq!(rows, ["by itself, today", "by itself, today"]);
+    assert_eq!(rows, ["automatically, today", "automatically, today"]);
     s.window.ui.set_viewport(480.0, 800.0, 1.0);
     s.run(400.0);
     if s.all(".rest .end").is_empty() {
@@ -633,7 +630,7 @@ fn what_settled_by_itself_says_so_in_the_list_and_all_of_today_comes_back() {
     assert_eq!(s.all(".rest .end").len(), 2);
     let heard =
         s.window.ui.attr(s.one(&format!("#side-{}", all[0])), "aria-label").unwrap().text().unwrap().into_owned();
-    assert!(heard.contains("settled by itself"), "{heard}");
+    assert!(heard.contains("settled automatically"), "{heard}");
     s.press("#settled-today");
     s.until("both are back", |s| s.window.nova.desk.settled().is_empty());
     assert_eq!(s.window.nova.desk.front(), View::Thing(all[2]));

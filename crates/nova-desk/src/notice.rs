@@ -108,20 +108,20 @@ fn whole(it: &str) -> bool {
 
 fn may(tool: Option<&Tool>, says: &str) -> String {
     match tool {
-        Some(Tool::Run) => "May I run this?".into(),
-        Some(Tool::Write) => "May I change this?".into(),
-        Some(Tool::Read) => "May I read this?".into(),
-        Some(Tool::Search) => "May I search here?".into(),
-        Some(Tool::Web) => "May I open this address?".into(),
+        Some(Tool::Run) => "Allow this command?".into(),
+        Some(Tool::Write) => "Allow this change?".into(),
+        Some(Tool::Read) => "Allow reading this?".into(),
+        Some(Tool::Search) => "Allow searching here?".into(),
+        Some(Tool::Web) => "Allow opening this address?".into(),
         // A longer question says more, such as that this helper asks nobody, and here one answers it as well.
-        Some(Tool::Agent) if says.len() <= "Start another agent?".len() => "May I start another agent?".into(),
+        Some(Tool::Agent) if says.len() <= "Allow another agent?".len() => "Allow another agent?".into(),
         _ => cut(says, WHAT),
     }
 }
 
 fn source(kind: brain::Kind) -> &'static str {
     match kind {
-        brain::Kind::Mail => "Mail",
+        brain::Kind::Mail => "Email",
         brain::Kind::Message => "Messages",
         brain::Kind::Meeting => "Meetings",
         brain::Kind::Agent | brain::Kind::Service => "",
@@ -177,7 +177,7 @@ pub fn several(all: &[Notice]) -> (String, String) {
     let says = if all.iter().all(|it| it.tells == Tells::Done) {
         format!("{many} are done")
     } else if all.iter().all(|it| it.answers.is_empty()) {
-        format!("{many} things to know")
+        format!("{many} updates")
     } else {
         format!("{many} need you")
     };
@@ -433,7 +433,8 @@ impl Desk {
             };
         }
         // What cannot be taken back wants to be read first.
-        let mild: Vec<_> = card.answers.iter().filter(|it| !final_one(it) && it.words != words::LEAVE_IT).collect();
+        let mild: Vec<_> =
+            card.answers.iter().filter(|it| !final_one(it) && it.words != words::of_choice(words::LEAVE_IT)).collect();
         let fits = |it: &&&Button| it.words.chars().count() <= ANSWER;
         it.answers = match &mild[..] {
             [one, two]

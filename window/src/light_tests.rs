@@ -105,7 +105,7 @@ fn sessions(many: usize) -> Screen {
     let space = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Shop".into(), None, now) };
     let all = (0..many).map(|n| {
         let mark = if n % 50 == 0 { Mark::Working { work: Work::Run } } else { Mark::Seen };
-        let (kind, group) = (Kind::Thread { pick: None }, Some("All of them".into()));
+        let (kind, group) = (Kind::Thread { pick: None }, Some("All helpers".into()));
         let made = now - n as i64 * 60_000;
         Row::Thing(Thing {
             rev: 1,

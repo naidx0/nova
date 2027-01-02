@@ -38,7 +38,7 @@ const LOOKS: Duration = Duration::from_millis(300);
 const LAST: Duration = Duration::from_secs(5);
 
 /// What the window says of a key that an older Nova left in the keychain.
-pub const CLOSED: &str = "An older Nova kept the key of this Mac in the keychain, so your other computers cannot reach it now. Press Show a new link and let the system open it once. If you say no, all of them have to be paired again.";
+pub const CLOSED: &str = "An older version of Nova saved this Mac's key in the keychain, so your other computers can't connect right now. Click Show new link and let macOS open it once. If you don't allow it, you'll have to add all of them again.";
 
 #[derive(Serialize, Deserialize)]
 enum Ask {
@@ -91,7 +91,9 @@ impl Answer {
         match self {
             Self::Refused => Err(refused(())),
             Self::Closed => Err(io::Error::new(io::ErrorKind::ResourceBusy, CLOSED)),
-            Self::Unavailable => Err(io::Error::other("Nova could not reach the device or open its key store.")),
+            Self::Unavailable => {
+                Err(io::Error::other("Couldn't connect to the device, or Nova there couldn't open its keys."))
+            }
             answer => Ok(answer),
         }
     }
@@ -154,7 +156,7 @@ impl Control {
             io::Result::Ok((answer, pipe))
         });
         came.await.map_err(|_| {
-            let words = "Nova got no answer. If this computer asks for a password in another window, answer there and try again.";
+            let words = "No response. If this computer is asking for a password in another window, enter it there and try again.";
             io::Error::new(io::ErrorKind::TimedOut, words)
         })?
     }
@@ -928,7 +930,7 @@ mod tests {
         let id = Identity::open(Arc::new(Temporary::default())).expect("key").id();
         let link = format!("{}{id}.{:032x}", crate::dial::PREFIX, 1);
         let error = Control::of(folder.path()).expect("control").pair(&link, "123456").await.expect_err("refused");
-        assert_eq!(error.to_string(), "Nova could not pair these devices.");
+        assert_eq!(error.to_string(), "Couldn't connect these devices.");
         old.await.expect("done");
     }
 

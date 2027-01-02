@@ -143,7 +143,7 @@ fn words_that_were_typed_stay_when_the_line_breaks_and_an_older_look_does_not_ta
     w.app.now += 1_000;
     w.app.desk.writing_turn();
     let it = w.app.desk.letter(id).unwrap();
-    assert_eq!((&*it.it.says.text, &*it.wrong), ("Page four is right.", "Laptop is away"));
+    assert_eq!((&*it.it.says.text, &*it.wrong), ("Page four is right.", "Laptop is offline"));
     w.rest();
     w.after(6_000);
     let it = w.app.desk.letter(id).unwrap();
@@ -180,12 +180,12 @@ fn a_letter_does_not_say_of_a_computer_that_only_does_not_answer_that_it_is_away
     goes_on(&mut w, 50_000);
     assert_eq!(says(&w), "", "they wait in the link, and it is back in a moment");
     goes_on(&mut w, 20_000);
-    assert_eq!(says(&w), "Laptop is not answering");
+    assert_eq!(says(&w), "Laptop isn't responding");
     w.app.link_anew(&mut w.all, LAPTOP);
     goes_on(&mut w, 50_000);
     assert_eq!(says(&w), "Connecting to Laptop");
     goes_on(&mut w, 20_000);
-    assert_eq!(says(&w), "Laptop is not answering");
+    assert_eq!(says(&w), "Laptop isn't responding");
     w.app.link_anew(&mut w.all, LAPTOP);
     w.rest();
     goes_on(&mut w, 1_000);
@@ -207,19 +207,19 @@ fn a_press_on_send_ends_with_the_line_and_the_words_after_it_are_kept() {
     w.app.cut(&mut w.all, LAPTOP);
     let it = w.app.desk.letter(id).unwrap();
     assert!(it.is_draft() && !it.sends(), "the button is no longer grey");
-    assert!(it.wrong.contains("line to Laptop broke"), "{}", it.wrong);
+    assert!(it.wrong.contains("Lost the connection to Laptop"), "{}", it.wrong);
     w.types(id, "Page five is wrong.");
     w.app.desk.look_at_came();
     w.after(6_000);
     w.app.desk.look_at_came();
     w.after(6_000);
-    let said = w.app.notes.iter().filter(|it| it.contains("The proof") && it.contains("line to Laptop broke"));
+    let said = w.app.notes.iter().filter(|it| it.contains("The proof") && it.contains("Lost the connection to Laptop"));
     assert_eq!(said.count(), 1, "{:?}", w.app.notes);
     // The computer is there again. Nothing went, the new words are there, and it says so.
     let there = &w.all[LAPTOP].wrote.as_ref().unwrap()[0];
     assert_eq!((there.stage, &*there.says.text), (Stage::Draft, "Page five is wrong."));
     let it = w.app.desk.letter(id).unwrap();
-    assert_eq!((&*it.it.says.text, it.wrong.contains("did not go")), ("Page five is wrong.", true), "{}", it.wrong);
+    assert_eq!((&*it.it.says.text, it.wrong.contains("Not sent")), ("Page five is wrong.", true), "{}", it.wrong);
     assert!(w.app.desk.send_letter(id));
     w.rest();
     assert!(matches!(w.app.desk.letter(id).unwrap().it.stage, Stage::Holds(_)));
@@ -243,21 +243,21 @@ fn a_press_that_did_not_arrive_stays_said_when_the_line_breaks_once_more() {
             w.after(6_000);
         }
         let says = |w: &World| w.app.desk.letter(id).unwrap().wrong.clone();
-        assert!(says(&w).contains("did not go"), "{}", says(&w));
+        assert!(says(&w).contains("Not sent"), "{}", says(&w));
         w.app.cut(&mut w.all, LAPTOP);
         w.types(id, "Page five is wrong.");
         w.app.now += 6_000;
         w.app.desk.time(w.app.now);
         w.app.desk.writing_turn();
-        assert!(says(&w).contains("did not go"), "while it is away: {}", says(&w));
+        assert!(says(&w).contains("Not sent"), "while it is away: {}", says(&w));
         if presses {
             assert!(!w.app.desk.send_letter(id));
-            assert_eq!(says(&w), "Laptop is away");
+            assert_eq!(says(&w), "Laptop is offline");
         }
         w.rest();
         w.after(6_000);
         w.after(6_000);
-        assert_eq!(says(&w).contains("did not go"), !presses, "when it is back: {}", says(&w));
+        assert_eq!(says(&w).contains("Not sent"), !presses, "when it is back: {}", says(&w));
         assert_eq!(says(&w).is_empty(), presses);
         assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, "Page five is wrong.", "it is kept there");
         assert!(w.app.desk.send_letter(id));
@@ -466,7 +466,7 @@ fn a_letter_that_went_while_the_line_was_broken_is_not_called_one_that_did_not()
     w.after(100);
     let it = w.app.desk.letter(id).unwrap();
     assert_eq!((it.it.stage, &*it.it.says.text), (Stage::Unknown, "Page four is right."), "{it:?}");
-    assert!(!it.wrong.contains("did not go"), "{}", it.wrong);
+    assert!(!it.wrong.contains("Not sent"), "{}", it.wrong);
     w.after(20_000);
     w.app.desk.look_at_came();
     w.after(20_000);
@@ -497,11 +497,14 @@ fn words_that_were_typed_just_before_a_refused_send_stay() {
     w.rest();
     let it = w.app.desk.letter(id).unwrap();
     assert_eq!((&*it.it.says.text, &*it.it.says.to), ("Page four is right, and five is not.", &["Ada".to_owned()][..]));
-    assert!(it.wrong.contains("Ada is no address"), "{}", it.wrong);
+    assert!(it.wrong.contains("Ada isn't an email address"), "{}", it.wrong);
     w.after(10_000);
     let there = &w.all[LAPTOP].wrote.as_ref().unwrap()[0];
     assert_eq!((&*there.says.text, there.stage), ("Page four is right, and five is not.", Stage::Draft));
-    assert!(w.app.desk.letter(id).unwrap().wrong.contains("Ada is no address"), "it still says why it did not go");
+    assert!(
+        w.app.desk.letter(id).unwrap().wrong.contains("Ada isn't an email address"),
+        "it still says why it did not go"
+    );
 }
 
 /// "Try again" brings the address for its answers, and the box shows that one. What the person changed meanwhile stands.
@@ -556,7 +559,7 @@ fn a_press_on_send_waits_for_the_address() {
         assert_eq!(&*it.it.says.text, "Page four is right.", "{how}: what goes is what stood there");
         let goes = how == "goes";
         assert_eq!((matches!(it.it.stage, Stage::Holds(_)), w.sent()), (goes, usize::from(goes)), "{how}: {it:?}");
-        let said = w.app.notes.iter().any(|it| it.contains("has not gone"));
+        let said = w.app.notes.iter().any(|it| it.contains("Not sent"));
         assert_eq!(said, matches!(how, "says nothing" | "breaks"), "{how}: {:?}", w.app.notes);
     }
 }
@@ -600,7 +603,7 @@ fn words_written_after_a_letter_that_went_are_not_called_sent_and_stay() {
             w.after(6_000);
             let it = w.app.desk.letter(id).unwrap();
             assert_eq!((it.is_draft(), &*it.it.says.text), (true, "Page five is wrong, and six."), "{it:?}");
-            assert!(it.wrong.contains("The first one has gone"), "{}", it.wrong);
+            assert!(it.wrong.contains("The first message was sent"), "{}", it.wrong);
         }
     }
 }

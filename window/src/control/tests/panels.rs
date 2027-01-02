@@ -69,19 +69,19 @@ fn what_waits_for_my_yes_is_decided_on_its_panel() {
     studio.comes(&mut s);
     memory(&mut s);
     let waits = ".of-waits";
-    s.until("both wait", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Forget", "Keep", "Forget"]);
+    s.until("both wait", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Delete", "Keep", "Delete"]);
     s.press(&format!("#panel-asks-{keeps} [data-does=keep]"));
     s.until("one counts now", |s| s.window.nova.desk.memory_of(keeps).is_some_and(|it| it.counts()));
     s.run(200.0);
     assert!(s.all("#panel-back").is_empty(), "nothing opened for it");
-    assert_eq!(s.each(&format!("{waits} .panel-asks button")), ["Keep", "Forget"]);
+    assert_eq!(s.each(&format!("{waits} .panel-asks button")), ["Keep", "Delete"]);
     s.press(&format!("#panel-asks-{goes} [data-does=forget]"));
     s.until("the other is forgotten", |s| s.window.nova.desk.memories().len() == 1);
     s.run(200.0);
     // It was the last one there, and the way back stands where it stood.
     assert!(s.says(waits).contains("Deploy with force"), "{}", s.says(".knows-panels"));
     s.press(&format!("{waits} .need-undo"));
-    s.until("it waits again", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Forget"]);
+    s.until("it waits again", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Delete"]);
     // The head of it still opens all of it.
     s.press(&format!("{waits} .panel-opens"));
     s.until("open", |s| !s.all("#panel-back").is_empty());
@@ -101,7 +101,7 @@ fn an_address_that_was_read_is_only_its_place_until_one_asks() {
     memory(&mut s);
     let (says, place) = (format!("#panel-asks-{id} em"), format!("#panel-asks-{id} .knows-place"));
     s.until("it waits", |s| !s.all(&says).is_empty());
-    assert_eq!(s.says(&says), "Noted yesterday in The till, after it had read harbour.example");
+    assert_eq!(s.says(&says), "Saved yesterday in The till, after reading harbour.example");
     assert_eq!(hint(&s, &place).as_deref(), Some(whole));
     s.press(&place);
     s.run(100.0);
@@ -148,7 +148,7 @@ fn a_panel_is_taken_and_put_somewhere_else() {
     assert_eq!(s.rect(place(&s, &last)), was);
     assert!(s.all("#panel-back").is_empty(), "it was no press");
     s.until("the engine has it", |s| s.window.nova.desk.sorted().is_some_and(|it| it.by == SortedBy::Hand));
-    assert_eq!(s.says("#panels-by"), "Your order");
+    assert_eq!(s.says("#panels-by"), "Custom order");
     // Away and back it stands as it was put.
     let order = s.each(NAMES);
     super::super::itself::inbox(&mut s.window.nova, Only::Library);
@@ -196,7 +196,7 @@ fn what_waits_cannot_be_put_elsewhere_and_nothing_goes_over_it() {
     s.until("all", |s| s.each(NAMES).len() == 4);
     s.run(400.0);
     let order = s.each(NAMES);
-    assert_eq!(order[0], "Waiting for your yes");
+    assert_eq!(order[0], "Waiting for your approval");
     let (waits, last) = (middle(&mut s, &order[0]), middle(&mut s, &order[3]));
     s.carries(waits, last);
     lets_go(&mut s, last);
@@ -218,7 +218,7 @@ fn a_small_button_sorts_them_and_my_own_order_is_kept_beside_it() {
     four(&mut s);
     let ([_, y, _, h], [_, by, ..]) = (s.rect(s.one(".knows-panels")), s.rect(s.one("#panels-by")));
     assert!((y + h..y + h + 30.0).contains(&by), "under the panels");
-    assert_eq!(s.says("#panels-by"), "Used most");
+    assert_eq!(s.says("#panels-by"), "Most used");
     let menu = |s: &mut Screen| {
         s.press("#panels-by");
         s.run(200.0);
@@ -230,14 +230,14 @@ fn a_small_button_sorts_them_and_my_own_order_is_kept_beside_it() {
         s.run(200.0);
     };
     let mine = ["Bakery", "You", "Harbour", "Tea"];
-    assert_eq!(menu(&mut s), ["Used most", "Newest", "Name"]);
+    assert_eq!(menu(&mut s), ["Most used", "Newest", "Name"]);
     to(&mut s, "Name", ["Bakery", "Harbour", "Tea", "You"]);
     s.window.nova.act(|d| d.put_panel(&Known::You, Some(&Known::Project("Harbour".into()))));
     s.until("by hand", |s| s.each(NAMES) == mine);
-    assert_eq!(menu(&mut s), ["Your order", "Used most", "Newest", "Name"]);
+    assert_eq!(menu(&mut s), ["Custom order", "Most used", "Newest", "Name"]);
     to(&mut s, "Name", ["Bakery", "Harbour", "Tea", "You"]);
     menu(&mut s);
-    to(&mut s, "Your order", mine);
+    to(&mut s, "Custom order", mine);
 }
 
 /// "Given 41 times in four weeks, most on Friday", to who cannot see. It said "Used" until the lead: "A screen reader hears
@@ -260,7 +260,7 @@ fn a_panel_and_its_wave_say_in_words_how_often_it_was_given() {
         ..Given::default()
     };
     counted(&mut s, &given);
-    let says = "Given 41 times in four weeks, most on Friday";
+    let says = "Used 41 times in the last four weeks, most on Friday";
     let attr = |s: &Screen, node, what: &str| s.window.ui.attr(node, what).and_then(|it| Some(it.text()?.into_owned()));
     assert_eq!(attr(&s, s.one("#panel-0"), "aria-label").unwrap(), format!("You, 1 sentence. {says}"));
     assert_eq!(s.says(".knows-panels"), "YouShort answers", "and nothing of it on the panel");
@@ -1079,6 +1079,95 @@ fn the_panels_stand_in_rows_what_was_given_most_first_and_widest() {
     assert_eq!((of("svg"), of(".digits"), of("[style*=color]")), (0, 0, 0));
 }
 
+/// "It just looks super dense": a panel says what matters most and leaves room around it. All of it is one press away.
+#[test]
+fn a_panel_says_a_few_sentences_and_all_of_them_when_it_is_open() {
+    let mut s = Screen::new();
+    drawn_then(&mut s, 0);
+    let says = |s: &Screen| -> Vec<usize> {
+        let all = s.all(".panel-place").into_iter();
+        all.map(|it| s.window.ui.query_all_in(it, ".panel-says > span").unwrap().len()).collect()
+    };
+    assert_eq!(says(&s), [4, 4, 2, 2, 2, 1, 1, 1, 1]);
+    // None of them is cut off by the end of its panel.
+    for place in s.all(".panel-place") {
+        let [_, y, _, high] = s.rect(place);
+        for it in s.window.ui.query_all_in(place, ".panel-says > span").unwrap() {
+            let [_, top, _, its] = s.rect(it);
+            assert!(top + its <= y + high, "{}", s.window.ui.text_content(it));
+        }
+    }
+    super::memory::panel(&mut s, "Tea shop");
+    assert_eq!(s.all(".knows-says").len(), 9);
+}
+
+/// Nine projects with four sentences each, of so many letters.
+fn long(studio: &mut Studio, letters: impl Fn(usize) -> usize) {
+    for project in 0..9 {
+        for n in 0..4 {
+            let text = format!("Number {n} of {project} says that {}", "the tea is packed in tins and ".repeat(10));
+            of(studio, &format!("Project {project}"), text[..letters(project)].trim_end());
+        }
+    }
+}
+
+/// A sentence has up to 300 letters. However long they are, each on a panel ends over the part that fades, in every row.
+#[test]
+fn long_sentences_end_before_the_end_of_their_panel() {
+    const FADES: f32 = 28.0;
+    let mut wrong = vec![];
+    for letters in [120, 300] {
+        let mut s = Screen::new();
+        let mut studio = Studio::new(&s);
+        long(&mut studio, |_| letters);
+        studio.comes(&mut s);
+        memory(&mut s);
+        s.until("nine panels", |s| s.all(".panel-place").len() == 9);
+        for wide in [1440.0, 900.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(400.0);
+            let mut many = vec![];
+            for (n, place) in s.all(".panel-place").into_iter().enumerate() {
+                let [_, y, _, high] = s.rect(place);
+                let all = s.window.ui.query_all_in(place, ".panel-says > span").unwrap();
+                many.push(all.len());
+                // Under the words of the last one lies only its own room.
+                let [_, top, _, its] = s.rect(*all.last().unwrap());
+                let over = top + its - 10.0 - (y + high - FADES);
+                if over > 0.0 {
+                    wrong.push(format!("{letters} letters at {wide}, panel {n}: {over} too low"));
+                }
+            }
+            if many != [4, 4, 2, 2, 2, 1, 1, 1, 1] {
+                wrong.push(format!("{letters} letters at {wide}: {many:?} sentences"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The same long ones, to be looked at. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "takes pictures into NOVA_PICTURES"]
+fn pictures_of_long_sentences_on_panels() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    long(&mut studio, |project| [120, 300][project % 2]);
+    studio.comes(&mut s);
+    memory(&mut s);
+    for look in ["night", "black", "dusk"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for (wide, high) in [(1440.0, 900.0), (900.0, 900.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.shots(&format!("long-{look}"), &[(wide, high)], 400.0);
+        }
+    }
+    let mut s = Screen::new();
+    memory(&mut s);
+    s.shots("nothing-yet", &[(1440.0, 900.0), (480.0, 800.0)], 400.0);
+}
+
 /// "Seen as Picture, Words, Use": how one looks at it is kept, and all waves have one measure.
 #[test]
 fn use_says_how_often_sessions_were_given_it_and_how_it_is_seen_is_kept() {
@@ -1109,7 +1198,7 @@ fn use_of_nothing_says_so() {
     four(&mut s);
     s.press("#memory-use");
     s.run(200.0);
-    assert_eq!(s.says(".memory-used"), "No session was given any of it yet.");
+    assert_eq!(s.says(".memory-used"), "Not used in any session yet.");
 }
 
 /// It opens from where the hand pressed it: its ground begins as large as the panel. By key and with less motion it is there.
@@ -1152,7 +1241,7 @@ fn on_its_panel_a_sentence_says_where_it_comes_from_when_it_is_pressed() {
     s.run(400.0);
     let field = s.rect(s.one("#centre-words"));
     assert_eq!((field[0], field[1], field[3]), (was[0], was[1], was[3]), "in its place");
-    assert!(s.says(".knows.open .knows-from").starts_with("From what you said on "), "{}", s.says(".knows.open"));
+    assert!(s.says(".knows.open .knows-from").starts_with("You said this on "), "{}", s.says(".knows.open"));
 }
 
 /// In a narrow window the cards lie over the lower end, and the sentence that the keys are at is never under them.
@@ -1186,7 +1275,7 @@ fn use_says_from_when_it_counts() {
     s.press("#memory-use");
     s.run(200.0);
     let says = s.says(".memory-since");
-    assert!(says.starts_with("Counted since ") && says.ends_with(". Before that nothing was counted."), "{says}");
+    assert!(says.starts_with("Tracked since "), "{says}");
 }
 
 /// Of ten or more nine show. "After the last one that I see" is there, and not behind all.

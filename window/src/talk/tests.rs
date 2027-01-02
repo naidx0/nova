@@ -114,7 +114,7 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
     s.until("its program has it", |s| s.log().contains("has And buy the bread and the milk"));
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it was read", |s| s.says(".talk").contains("And: And buy the bread and the milk"));
-    s.until("it says what it did", |s| arrives(s) == ["Steered"] && waits(s).is_empty());
+    s.until("it says what it did", |s| arrives(s) == ["Added to this turn"] && waits(s).is_empty());
     pictures(&mut s, "4-read");
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
     let all = s.says(".talk");
@@ -155,7 +155,7 @@ fn an_agent_that_has_the_words_is_told_to_leave_them_out() {
     s.key(Key::Enter, Modifiers::default());
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("only the second counts", |s| {
-        arrives(s) == ["Pretend was told to leave it out", "Steered", "Pretend was told to leave it out"]
+        arrives(s) == ["Pretend was told to ignore it", "Added to this turn", "Pretend was told to ignore it"]
     });
     // What was left out waits as a message of its own until its engine has heard that it was emptied.
     s.until("nothing waits", |s| waits(s).is_empty());
@@ -194,7 +194,7 @@ fn before_the_press_the_box_says_that_it_reads_only_when_it_is_done() {
     s.say("say The tea first.\nwait");
     s.until("it works", |s| s.says(".answer").contains("The tea first."));
     s.types("say The milk");
-    s.until("the box says it", |s| s.each(".reads-late") == ["Reads it when it is done"]);
+    s.until("the box says it", |s| s.each(".reads-late") == ["Sends when the agent is done"]);
     for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
         s.still_at(&format!("steer-5-late-typed-{wide}"), wide, high);
     }
@@ -210,7 +210,7 @@ fn before_the_press_the_box_says_that_it_reads_only_when_it_is_done() {
     s.over(line);
     let now = s.one(".waits-now");
     s.press_with(now, PointerButton::Primary);
-    s.until("it was stopped for it", |s| s.says(".talk").contains("The milk") && arrives(s) == ["Steered"]);
+    s.until("it was stopped for it", |s| s.says(".talk").contains("The milk") && arrives(s) == ["Added to this turn"]);
     s.until("and answers", |s| s.each(".answer").last().is_some_and(|it| it.contains("The milk")));
     assert!(!s.says(".talk").contains("Stopped after"), "nobody did");
     for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
@@ -343,7 +343,7 @@ fn a_yes_that_is_typed_allows_and_one_from_before_does_not() {
     for (typed, lit, heard) in [
         ("yes", vec!["Allow"], "Allow"),
         ("ok, do it", vec!["Allow"], "Allow"),
-        ("no", vec!["Do not allow"], "Deny"),
+        ("no", vec!["Don't allow"], "Deny"),
         ("Always allow this", vec!["Always allow this"], "AllowAlways"),
         ("1", vec![], "Deny"),
         ("yes, but keep the newest", vec![], "Deny"),
@@ -398,12 +398,12 @@ fn on_the_way_to_a_no_nothing_ever_says_allow() {
         s.run(50.0);
         lit.push(s.each(".question .lit-one"));
     }
-    assert_eq!(lit.pop().unwrap(), ["Do not allow"]);
+    assert_eq!(lit.pop().unwrap(), ["Don't allow"]);
     assert!(lit.iter().all(Vec::is_empty), "{lit:?}");
 }
 
 /// Each helper asks the same thing. Only the name and the question id differ.
-fn helpers_asking(count: usize) -> Screen {
+pub(super) fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
     for name in ["Till", "Stock"].into_iter().take(count) {
         words.push_str(&format!("tool start {{\"name\":\"{name}\",\"words\":\"free Red, Green, Blue\"}}\n"));
@@ -595,7 +595,7 @@ fn a_note_in_an_answer_has_its_sign_before_its_words() {
     assert!(around[3] < 30.0, "one line: {around:?}");
 }
 
-/// It comes out of the box: it stands on its straight edge, within its round corners, and the field for own words is always there.
+/// It comes out of the box: it stands on its straight edge, no wider than it, and the field for own words is always there.
 #[test]
 fn a_question_is_one_piece_with_the_box_and_own_words_answer_every_one() {
     for (says, words, heard) in [
@@ -607,7 +607,7 @@ fn a_question_is_one_piece_with_the_box_and_own_words_answer_every_one() {
         s.run(400.0);
         let [question, around, field] = [".question", ".box", ".field"].map(|what| s.rect(s.one(what)));
         assert!(
-            question[0] >= around[0] + 22.0 && question[0] + question[2] <= around[0] + around[2] - 22.0,
+            question[0] >= around[0] && question[0] + question[2] <= around[0] + around[2],
             "{question:?} on {around:?}"
         );
         assert!(
@@ -690,7 +690,7 @@ fn the_answers_to_a_question_stand_on_one_line() {
     s.run(300.0);
     line(&mut s, 2);
     // Until 29 December a 1 and Enter allowed it here. No digit does: one is typed by habit.
-    assert_eq!(s.says(".question .pill"), "Allow\nDo not allow");
+    assert_eq!(s.says(".question .pill"), "Allow\nDon't allow");
     s.types("1");
     assert!(s.all(".question .lit-one").is_empty(), "a 1 stands for nothing");
     s.backspace();
@@ -729,7 +729,7 @@ fn no_digit_lets_anybody_use_a_sign_in() {
 /// "Always allow this" holds in one talk, and the menu of that talk is where it is taken back.
 #[test]
 fn what_is_always_allowed_is_taken_back_in_the_menu_of_its_talk() {
-    const NAME: &str = "Take back what is always allowed";
+    const NAME: &str = "Remove from always allowed";
     let mut s = asked("say Hello");
     s.until("it rests", |s| s.says(".answer").contains("Hello") && !s.window.nova.desk.paper(thing(s)).works);
     let more = format!("#more-{}", s.window.nova.desk.tab().unwrap().at);
@@ -772,7 +772,7 @@ fn what_is_always_allowed_is_taken_back_in_the_menu_of_its_talk() {
     s.choose(NAME);
     s.until("it is taken back", |s| !s.window.nova.desk.thing(thing(s)).unwrap().allowed);
     assert!(!offered(&mut s), "there is nothing more to take back");
-    asks(&mut s, Some("Do not allow"), "Heard Deny");
+    asks(&mut s, Some("Don't allow"), "Heard Deny");
 }
 
 /// While one types the button is there to send. From then on it is the square, in the same place, for that is what a press does.
@@ -829,7 +829,7 @@ fn a_step_opens_into_what_came_out_of_it() {
     assert!(s.all(".in-story").is_empty(), "the middle button does not unfold a command");
     s.press(".took");
     s.run(300.0);
-    assert_eq!(s.says(".in-story"), "Run the tests12 passed", "in words, and no command");
+    assert_eq!(s.says(".in-story"), "Run tests12 passed", "in words, and no command");
     assert_eq!(
         s.text().matches(took.trim_start_matches("Worked for ")).count(),
         1,
@@ -873,7 +873,7 @@ fn a_link_to_a_file_that_is_gone_says_so_in_one_line() {
     // Its name is there before its address.
     s.until("a link", |s| !s.all(".answer a:not(.link-comes)").is_empty());
     s.press(".answer a");
-    s.until("a note", |s| s.text().contains("is not there"));
+    s.until("a note", |s| s.text().contains("Can't find "));
     let note = s.says(".note");
     assert!(note.contains("notes.md") && !note.contains(&long), "{note}");
 }
@@ -1174,7 +1174,7 @@ fn session(answer: &str, done: bool) -> [Body; 10] {
     let ask = Ask {
         id: AskId::new(),
         kind,
-        text: "Two people paid twice. What shall I do?".into(),
+        text: "Two people paid twice. What should I do?".into(),
         why: String::new(),
         window: None,
         needs: None,
@@ -1352,7 +1352,7 @@ fn a_step_that_went_wrong_is_quiet_and_says_why_on_a_press() {
         ],
     );
     // Since what was opened says why it did not open, so does what was read.
-    assert_eq!(s.says(".told-does"), "Read something that is not therenot found");
+    assert_eq!(s.says(".told-does"), "Read something that doesn't existnot found");
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
     assert_eq!(s.all(".told-wrong, .told-cross").len(), 0);
@@ -2695,7 +2695,7 @@ fn new_words_fade_in() {
 #[test]
 fn what_a_step_says_stays_where_it_is_when_it_is_done_again() {
     let mut s = talk("ran npm test => 12 passed\nhold\nran npm test => 12 passed\nsay Done");
-    s.until("once", |s| s.says(".told-now:not(.bye)").contains("Run the tests"));
+    s.until("once", |s| s.says(".told-now:not(.bye)").contains("Run tests"));
     s.run(500.0);
     let once = s.rect(s.one(".told-does"));
     std::fs::write(s.folder().join("go"), "").unwrap();
@@ -2703,7 +2703,7 @@ fn what_a_step_says_stays_where_it_is_when_it_is_done_again() {
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
     s.run(500.0);
     // Each of both is a step with what came of it (#755, number 182).
-    let both = vec!["Run the tests12 passed".to_owned(); 2];
+    let both = vec!["Run tests12 passed".to_owned(); 2];
     assert_eq!((s.each(".told-does"), s.all(".told-quiet").len()), (both.clone(), 0));
     assert_eq!(s.rect(s.all(".told-does")[0]), once, "it keeps its place");
     later(&mut s);
@@ -3467,7 +3467,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
     assert!(under >= y + h && seen == 1.0, "it lies on its own line, where nobody can press Cancel: {under}, {seen}");
     let cancel = s.one(".row-hops .hop-all");
     s.press_with(cancel, PointerButton::Primary);
-    s.until("it is cancelled", |s| s.says(".row-hops").contains("Cancelled") && s.all(".row-hops .hop-all").is_empty());
+    s.until("it is cancelled", |s| s.says(".row-hops").contains("Canceled") && s.all(".row-hops .hop-all").is_empty());
     assert_eq!(s.window.nova.desk.paper(busy).text, "");
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(from)));
     s.run(200.0);
@@ -3486,7 +3486,7 @@ fn pictures_of_a_message_that_waits() {
     s.shots("hop-open", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
     let cancel = s.one(".row-hops .hop-all");
     s.press_with(cancel, PointerButton::Primary);
-    s.until("it is cancelled", |s| s.says(".row-hops").contains("Cancelled"));
+    s.until("it is cancelled", |s| s.says(".row-hops").contains("Canceled"));
     s.shots("hop-cancelled", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
 }
 
@@ -3683,24 +3683,28 @@ fn a_finished_helper_ticks_once_and_leaves_the_stack() {
     let mut s = talk(&format!("{}run npm test\nsleep 1500\nhelp h1 done Fine.\nwait", many(3).1));
     s.until("the tick", |s| s.all(".helper-stack .sign-done").len() == 1);
     assert_eq!(s.all(".helper-stack .waits-one").len(), 3);
+    // It comes up to its size.
+    s.run(300.0);
     let tick = s.one(".helper-stack .sign-done");
-    assert_eq!(s.rect(tick)[2..], [16.0, 16.0], "as large as the sign it takes the place of");
+    let (tick, whose) = (s.rect(tick), s.rect(s.one(".helper-stack .who.done")));
+    assert!(tick[2] < 12.0 && whose[2..] == [14.0, 14.0], "{tick:?} at the foot of its icon, {whose:?}");
+    assert!(tick[0] + tick[2] > whose[0] + whose[2] && tick[1] + tick[3] > whose[1] + whose[3], "{tick:?} {whose:?}");
     s.shot("background-done");
     s.until("it goes", |s| s.all(".helper-stack .waits-one").len() == 2);
     assert!(s.all(".helper-stack .sign-done").is_empty() && s.all(".stack-more").is_empty());
 }
 
-/// Whether the session works on or only waits for them, their signs lie over each other in the same way, and there are never
-/// more than three: of more than three there are two and how many more (decided 118).
+/// Whether the session works on or only waits for them, their signs stand side by side in the same way, and there are never
+/// more than three: of more than three there are two and how many more (#755).
 #[test]
-fn who_helps_lies_in_one_stack_wherever_it_is_said() {
+fn who_helps_stands_in_one_pile_wherever_it_is_said() {
     for then in ["wait", "run npm test\nwait"] {
         let mut s = talk(&format!("{}{then}", many(12).1));
         s.until("their signs", |s| s.each(".stack-more") == ["+10"]);
         s.run(500.0);
         assert_eq!((s.all(".talk-now .waits-one").len(), s.each(".stack-more")), (2, vec!["+10".to_owned()]), "{then}");
         let at: Vec<_> = s.all(".talk-now .waits-one").into_iter().map(|it| s.rect(it)).collect();
-        assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 11.0 && it[0][2] == 16.0), "{at:?}");
+        assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 14.0 && it[0][2] == 14.0), "{at:?}");
     }
 }
 
@@ -3748,7 +3752,7 @@ fn pictures_of_the_stack() {
 fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
     for count in [1, 2, 6] {
         let mut s = talk(&format!("{}run npm test\nwait", many(count).1));
-        s.until("the parent works too", |s| runs(s, 1, "Run the tests") && !s.all(".crew-switch").is_empty());
+        s.until("the parent works too", |s| runs(s, 1, "Run tests") && !s.all(".crew-switch").is_empty());
         for width in [1280.0, 480.0] {
             s.window.ui.set_viewport(width, 840.0, 1.0);
             s.run(600.0);
@@ -3757,7 +3761,9 @@ fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
             let working = s.rect(s.one(".talk-runs .glyph"));
             for face in &faces {
                 let badge = s.rect(*face);
-                assert_eq!(&badge[2..], &working[2..]);
+                // On one line with what runs.
+                let middle = |it: [f32; 4]| it[1] + it[3] / 2.0;
+                assert_eq!((&badge[2..], middle(badge)), (&[14.0, 14.0][..], middle(working)));
             }
             // Three at most, and of more than three two (decided 118).
             assert_eq!(faces.len(), if count > 3 { 2 } else { count });
@@ -3767,7 +3773,10 @@ fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
             );
             if count > 1 {
                 let (first, second) = (s.rect(faces[0]), s.rect(faces[1]));
-                assert!(first[0] + first[2] > second[0] && second[0] > first[0] + 6.0, "{first:?} {second:?}");
+                assert_eq!(first[0] + first[2], second[0], "{first:?} {second:?}");
+                // Only the small sign of the first lies over the second.
+                let mark = s.rect(s.window.ui.query_all_in(faces[0], ".who-mark").unwrap()[0]);
+                assert_eq!(mark[0] + mark[2], second[0] + 2.0, "{mark:?} {second:?}");
             }
             let [x, _, w, h] = s.rect(s.one(".crew-switch"));
             let [left, _, width, _] = s.rect(s.one(".box"));
@@ -3820,7 +3829,7 @@ fn helpers_stand_open_while_they_work_and_of_many_the_first() {
             let rows: Vec<_> = s.all(".job .helper").into_iter().map(|it| s.rect(it)).collect();
             assert!(rows.len() == lines && rows.iter().all(|it| it[3] == 30.0), "{wide}: {rows:?}");
             assert!(s.all(".comb, .crew-glass, .over-view.open").is_empty());
-            assert_eq!(s.says(".talk-says"), format!("Waits for {} helpers", count - done));
+            assert_eq!(s.says(".talk-says"), format!("Waiting for {} helpers", count - done));
         }
         assert_eq!(s.each(".job-more"), if count > lines { vec!["12 more"] } else { vec![] });
         if count > lines {
@@ -3847,7 +3856,7 @@ fn helpers_stand_open_while_they_work_and_of_many_the_first() {
 fn helpers_stay_closed_on_return_and_after_a_restart_unless_chosen() {
     let mut s = talk(&format!("{}wait", many(3).1));
     let closed = |s: &mut Screen| {
-        s.until("three helpers", |s| s.says(".talk-says") == "Waits for 3 helpers");
+        s.until("three helpers", |s| s.says(".talk-says") == "Waiting for 3 helpers");
         s.run(600.0);
         // Over the box. In the talk they stand open since 28 December.
         assert!(s.all(".crew-glass, .over-view.open").is_empty(), "{}", s.text());
@@ -3873,7 +3882,7 @@ fn the_block_of_those_who_help_says_what_each_does_now() {
     let (a, who) = job(&mut s, 9, 5);
     assert_eq!(
         (s.all(".row-job").len(), s.says(".job-name"), s.says(".job-done")),
-        (1, "9 helpers".into(), "4 at work, 5 done".into())
+        (1, "9 helpers".into(), "4 working, 5 done".into())
     );
     let says = s.says(".job");
     assert!(["Look at", "No answer yet"].iter().all(|it| !says.contains(it)), "{says}");
@@ -3886,7 +3895,7 @@ fn the_block_of_those_who_help_says_what_each_does_now() {
             && lines[3].contains("Found 2 places"),
         "{lines:?}"
     );
-    assert_eq!((s.all(".job .who").len(), s.all(".job .sign-done").len()), (4, 4));
+    assert_eq!((s.all(".job .who").len(), s.all(".job .sign-done").len()), (8, 4));
     // One takes a step.
     let mut it = s.window.nova.desk.thing(who[6]).unwrap().clone();
     (it.rev, it.line) = (700, "Reading till.ts".into());
@@ -3963,54 +3972,6 @@ fn one_that_helps_is_one_line_and_a_folder_is_no_name() {
     assert_eq!(parts(&mut s, "/home/ada/dev/wt-contracts", 701), "2 helpers");
 }
 
-/// Each that helps has a sign of its own, the same in the talk, over the box and on its page. None is grey, and thirty beside
-/// each other are all different.
-#[test]
-fn each_that_helps_has_a_sign_of_its_own_everywhere() {
-    use std::collections::{BTreeMap, BTreeSet};
-    let ink = |s: &Screen, it: NodeId| {
-        let who = *s
-            .window
-            .ui
-            .query_all_in(it, ".who")
-            .unwrap()
-            .first()
-            .unwrap_or_else(|| panic!("no sign in {}", s.window.ui.text_content(it)));
-        s.window.ui.node(who).style().computed.color(stencil_ui::css::Property::Color).to_rgba8().rgb().0
-    };
-    let named = |s: &Screen, of: &str| -> BTreeMap<String, _> {
-        s.all(of).into_iter().map(|it| (s.window.ui.text_content(it).chars().take(9).collect(), ink(s, it))).collect()
-    };
-    let mut s = Screen::new();
-    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    let (home, who) = job(&mut s, 8, 0);
-    let block = named(&s, ".job .helper");
-    let inks: BTreeSet<_> = block.values().copied().collect();
-    assert!(
-        inks.len() == 8 && inks.iter().all(|it| it.iter().max().unwrap() - it.iter().min().unwrap() > 60),
-        "no two and no grey: {inks:?}"
-    );
-    s.watch();
-    assert_eq!(named(&s, ".crew-glass .helper"), block);
-    let name: String = s.window.nova.desk.thing(who[4]).unwrap().name.chars().take(9).collect();
-    s.window.nova.act(|d| d.view_beside(home, nova_desk::View::Helpers(home)));
-    s.run(300.0);
-    let all = s.all(".helpers-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(&name)).unwrap();
-    assert_eq!(ink(&s, all), block[&name]);
-    // Whoever only knows which one it is draws the same, and somebody that nobody is yet has none.
-    let body = s.window.ui.body();
-    let here = crate::signs::helper(&mut s.window.ui, body, Some(who[4]), nova_desk::Far::Works);
-    let nobody = crate::signs::helper(&mut s.window.ui, body, None, nova_desk::Far::ToCome);
-    s.window.ui.update(s.window.ui.now + 10.0);
-    let colour = |it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color).to_rgba8().rgb().0;
-    assert_eq!((colour(here), block.values().any(|it| *it == colour(nobody))), (block[&name], false));
-    assert_eq!((0..30).map(|it| crate::signs::WHO[it].name()).collect::<BTreeSet<_>>().len(), 30);
-    assert!(
-        (0..60).all(|it| nova_desk::ink(it) != nova_desk::ink(it + crate::signs::WHO.len())),
-        "the second with a drawing has another colour"
-    );
-}
-
 /// Whom the session waits for costs no more pictures than any work does, and with less movement eight a second for all of them:
 /// there it was none, and all of them looked as if they had stopped.
 #[test]
@@ -4041,7 +4002,7 @@ fn waiting_for_many_costs_no_more_than_work() {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 1.0);
         job(&mut s, many, 0);
-        assert_eq!(s.says(".talk-says"), format!("Waits for {many} helpers"));
+        assert_eq!(s.says(".talk-says"), format!("Waiting for {many} helpers"));
         let waits = costs(&mut s);
         assert!(waits <= alone, "{waits} for {many} and {alone} for work");
         s.window.ui.set_reduced_motion(true);
@@ -4149,9 +4110,12 @@ fn a_helper_that_the_agent_names_has_its_sign_and_its_name() {
         "{:?}",
         s.each(".answer")
     );
-    let place = s.window.nova.desk.helper(who[1]).unwrap().who;
     let sign = s.window.ui.query_all_in(s.one(".helper-named"), ".who").unwrap();
-    assert_eq!(sign.len(), 1, "of {place}");
+    assert_eq!(sign.len(), 1);
+    assert_eq!(
+        s.window.ui.attr(sign[0], "data-agent").and_then(|it| Some(it.text()?.into_owned())).as_deref(),
+        Some("pretend")
+    );
     s.press_with(sign[0], PointerButton::Auxiliary);
     s.run(300.0);
     assert_eq!(s.window.nova.here(), Some(home));
@@ -4293,7 +4257,7 @@ fn helper_presses(wide: f32) {
 #[test]
 fn the_line_says_for_whom_the_session_waits() {
     let mut s = talk(&format!("{}wait", many(2).1));
-    s.until("it waits", |s| s.says(".talk-says") == "Waits for 2 helpers");
+    s.until("it waits", |s| s.says(".talk-says") == "Waiting for 2 helpers");
     assert_eq!(
         (s.all(".talk-runs .helper-stack .who").len(), s.all(".over-sign").len(), s.all(".talk-now .clock").len()),
         (2, 0, 1)
@@ -4302,7 +4266,7 @@ fn the_line_says_for_whom_the_session_waits() {
     s.run(300.0);
     assert_eq!(s.all(".crew-glass .helper").len(), 2);
     let mut s = talk("help a asks Explore | Check the prices | x\nwait");
-    s.until("the one by its name", |s| s.says(".talk-says") == "Waits for Check the prices");
+    s.until("the one by its name", |s| s.says(".talk-says") == "Waiting for Check the prices");
 }
 
 /// Its sign left when its page came, and the same sign came again in its place. Two with the same words were one.
@@ -4315,7 +4279,7 @@ fn a_helper_keeps_its_sign_and_its_line_from_its_call_to_its_end() {
         each("begins x"),
         each("behind")
     ));
-    s.until("it waits", |s| s.says(".talk-says") == "Waits for 2 helpers");
+    s.until("it waits", |s| s.says(".talk-says") == "Waiting for 2 helpers");
     s.press(".talk-runs");
     s.run(400.0);
     let id = thing(&s);
@@ -4341,7 +4305,7 @@ fn a_helper_keeps_its_sign_and_its_line_from_its_call_to_its_end() {
 fn the_pointer_on_the_line_shows_who_helps_and_a_press_leads_to_the_talk_of_one() {
     let mut s = talk(&format!("{}wait", many(2).1));
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.until("it waits", |s| s.says(".talk-says") == "Waits for 2 helpers");
+    s.until("it waits", |s| s.says(".talk-says") == "Waiting for 2 helpers");
     s.over_nothing();
     s.run(400.0);
     let there = |s: &Screen| s.all(".over-crew:not(.bye) .crew-glass").len() == 1;
@@ -4681,7 +4645,7 @@ fn the_tests_of_an_answer_that_changed_no_file_stand_in_its_quiet_line() {
     let mut s = talk("ran npm test => ok\nsay All is well.");
     s.until("it rests", |s| !s.all(".told").is_empty() && !s.window.nova.desk.paper(thing(s)).works);
     let says = s.says(".told");
-    assert!(says.starts_with("Done") && says.contains("The tests passed"), "{says}");
+    assert!(says.starts_with("Done") && says.contains("Tests passed"), "{says}");
     assert!(s.all(".proof").is_empty(), "it changed nothing");
 }
 
@@ -5961,7 +5925,7 @@ fn what_it_does_keeps_its_place_also_when_who_helps_was_there_first() {
     let model = s.window.nova.desk.thing(thing(&s)).unwrap().clone();
     for (n, works) in [true, false, true].into_iter().enumerate() {
         // Also when its own turn is over it waits for that one.
-        assert_eq!(s.says(".talk-says"), "Waits for Looks at the tests");
+        assert_eq!(s.says(".talk-says"), "Waiting for Looks at the tests");
         let row = nova_model::Thing {
             rev: (1 << 40) + n as u64,
             mark: if works { Mark::Working { work: Work::Run } } else { Mark::Idle },
@@ -6056,12 +6020,12 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
     assert!(!cards.iter().any(|it| it.contains("Waiting for the model")), "{cards:?}");
     // What its program calls it nobody else knows, so it says that it is at work as the others do (118, #747).
     assert!(
-        cards[2].contains("Read pay.rs") && !cards[2].contains("reviewer") && cards[2].contains("At work"),
+        cards[2].contains("Read pay.rs") && !cards[2].contains("reviewer") && cards[2].contains("Working"),
         "{cards:?}"
     );
     let row = s.all(".helps .helper")[2];
-    assert!(s.window.ui.attr(row, "aria-label").unwrap().text().unwrap().contains("At work"));
-    assert_eq!((s.says(".talk-says").as_str(), s.says(".over-sign")), ("Waits for 3 helpers", "".into()));
+    assert!(s.window.ui.attr(row, "aria-label").unwrap().text().unwrap().contains("Working"));
+    assert_eq!((s.says(".talk-says").as_str(), s.says(".over-sign")), ("Waiting for 3 helpers", "".into()));
     let all: Vec<_> = s.all(".helps").into_iter().map(|it| s.rect(it)).collect();
     assert!(all.iter().all(|it| it[0] == all[0][0] && it[3] == 42.0 && (it[2] - all[0][2]).abs() < 1.0), "{all:?}");
     let ([x, y, w, h], line) = (s.rect(s.one(".crew-glass")), s.rect(s.one(".talk-now")));
@@ -6069,7 +6033,7 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
     assert!(x == paper[0] && w == paper[2] && y + h == line[1], "{:?} over {line:?}", [x, y, w, h]);
     std::fs::write(s.folder().join("go"), "").unwrap();
     assert!(
-        s.says(".helpers-done").starts_with("Sent helpers") && !s.says(".helpers-done").contains("Check the prices"),
+        s.says(".helpers-done").starts_with("Started helpers") && !s.says(".helpers-done").contains("Check the prices"),
         "{}",
         s.says(".helpers-done")
     );
@@ -6095,7 +6059,7 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
         .attr(s.one(".looks-on .field"), "placeholder")
         .and_then(|it| Some(it.text()?.into_owned()))
         .unwrap_or_default();
-    assert_eq!((s.says(".helpers-talk .helpers-head b"), hint.trim()), ("Check the prices".into(), "Say something"));
+    assert_eq!((s.says(".helpers-talk .helpers-head b"), hint.trim()), ("Check the prices".into(), "Add to this task"));
     assert!(
         s.all(".helper-head").is_empty() && s.says(".looks-about").contains("Explore"),
         "{}",
@@ -6123,11 +6087,10 @@ fn words_to_a_helper_go_through_its_session() {
     s.key(Key::Enter, Modifiers::default());
     // Its session stands still until it is done. So the words wait where one wrote them, and can be taken back.
     s.until("they wait", |s| {
-        s.says(".looks-waits").contains("Leave out the tea")
-            && s.says(".looks-waits").contains("Waits until it is done")
+        s.says(".looks-waits").contains("Leave out the tea") && s.says(".looks-waits").contains("Sends when it's done")
     });
     assert_eq!(s.window.nova.desk.paper(helper).text, "");
-    assert!(s.window.nova.note().is_none_or(|it| !it.contains("has your words")), "{:?}", s.window.nova.note());
+    assert!(s.window.nova.note().is_none_or(|it| !it.contains("Sent to")), "{:?}", s.window.nova.note());
     s.run(500.0);
     assert!(s.says(".looks-waits").contains("Leave out the tea"), "they went into a turn that cannot pass them on");
     s.press(".looks-waits .act");
@@ -6149,7 +6112,7 @@ fn words_to_a_helper_behind_its_session_go_at_once() {
     s.until("its session has them", |s| s.each(".row-mine .hop") == ["To Check the pricesLeave out the tea"]);
     // The stand-in says the order again in its answer, so only what stands there as the person's own counts.
     assert!(!s.says(".row-mine").contains("Pass this on"), "{}", s.text());
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("has your words")), "{:?}", s.window.nova.note());
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Sent to")), "{:?}", s.window.nova.note());
     s.until("the stand-in heard the order", |s| s.says(".answer").contains("And: Pass this on"));
     s.until("nothing waits there", |s| s.all(".looks-waits").is_empty());
 }
@@ -6255,7 +6218,7 @@ fn all_who_help_stand_under_each_other_beside_the_talk() {
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
     // See all appears after the second helper and moves as more arrive. Open the list with all nine in place.
     s.until("one failed and seven still working", |s| {
-        s.says(".over-sign.broke") == "1 failed" && s.says(".talk-says") == "Waits for 7 helpers"
+        s.says(".over-sign.broke") == "1 failed" && s.says(".talk-says") == "Waiting for 7 helpers"
     });
     let home = thing(&s);
     s.watch();
@@ -6289,14 +6252,14 @@ fn all_who_help_stand_under_each_other_beside_the_talk() {
     s.until("it has ended", |s| at_work(s).len() == 6);
     assert!(!at_work(&s).contains(&"Look at h0.rs".to_owned()));
     s.until("its page says so", |s| s.says(".helpers-talk .looks-now .helper-now") == "Stopped");
-    assert_eq!(s.each(".looks-now [data-does]"), ["Let it go on"]);
+    assert_eq!(s.each(".looks-now [data-does]"), ["Resume"]);
     // The reason of the failure, and what one can do.
     s.press(".helpers-talk .helpers-back");
     s.run(400.0);
     opens(&mut s, "h2.rs");
     let talk = s.says(".helpers-talk");
     assert!(talk.contains("It ran out of memory."), "{talk}");
-    assert_eq!(s.each(".looks-now [data-does]"), ["Start it again", "Carry on without it"]);
+    assert_eq!(s.each(".looks-now [data-does]"), ["Restart", "Skip"]);
     s.still("failed-its-page");
     // Who failed goes on through its session, which alone can send it again.
     s.press(".helpers-talk .looks-now [data-does=again]");
@@ -6329,8 +6292,8 @@ fn who_failed_within_the_program_can_be_left_out_after_the_next_message() {
         assert!(ways[1][0] + ways[1][2] <= row[0] + row[2] + 0.6, "{wide}: {ways:?} in {row:?}");
     }
     s.press(".looks-now [data-does=without]");
-    s.until("it is decided, on the same page", |s| s.says(".looks-now").contains("Set aside"));
-    assert_eq!(s.each(".looks-now [data-does]"), ["Start it again"]);
+    s.until("it is decided, on the same page", |s| s.says(".looks-now").contains("Dismissed"));
+    assert_eq!(s.each(".looks-now [data-does]"), ["Restart"]);
 }
 
 /// A question of one who helps stands at the box of its session with its name, and there one answers it: by a press or in
@@ -6379,29 +6342,27 @@ fn who_failed_or_was_stopped_waits_for_what_now() {
     let mut s =
         talk(&format!("{}{}say The till is mended.", start("Prices", "fail No answer"), start("Letter", "wait")));
     s.watch();
-    s.until("it failed", |s| {
-        s.says(".crew-glass").contains("Carry on without it") && s.all(".crew-glass .helper-stop").len() == 1
-    });
+    s.until("it failed", |s| s.says(".crew-glass").contains("Skip") && s.all(".crew-glass .helper-stop").len() == 1);
     s.run(300.0);
     let line = |s: &Screen, name: &str| {
         s.all(".crew-glass .helps").into_iter().find(|it| s.window.ui.text_content(*it).contains(name))
     };
     let says = s.window.ui.text_content(line(&s, "Prices").unwrap());
-    assert!(says.contains("No answer") && says.contains("Start it again"), "{says}");
+    assert!(says.contains("No answer") && says.contains("Restart"), "{says}");
     // The pointer on a button says what happens then.
     let then = |s: &Screen, does: &str| {
         let button = s.one(&format!(".crew-glass [data-does={does}]"));
         s.window.ui.attr(button, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
     };
-    assert_eq!(then(&s, "again"), "It gets the same task once more.");
-    assert_eq!(then(&s, "without"), "The others go on. What it was to do is left out.");
+    assert_eq!(then(&s, "again"), "Starts the same task from the beginning.");
+    assert_eq!(then(&s, "without"), "The others continue. This task is skipped.");
     assert_eq!(s.all(".crew-glass .act.main[data-does=again]").len(), 1, "the first is the filled one");
     let [words, buttons] = [".helper-now", ".helper-acts"]
         .map(|it| s.window.ui.query_all_in(line(&s, "Prices").unwrap(), it).unwrap()[0])
         .map(|it| s.rect(it));
     assert!(words[0] + words[2] <= buttons[0] + 0.6, "{words:?} under {buttons:?}");
     s.press(".crew-glass .helper-stop");
-    s.until("it rests", |s| line(s, "Letter").is_some_and(|it| s.window.ui.text_content(it).contains("Let it go on")));
+    s.until("it rests", |s| line(s, "Letter").is_some_and(|it| s.window.ui.text_content(it).contains("Resume")));
     s.run(300.0);
     let letter = line(&s, "Letter").unwrap();
     assert!(
@@ -6467,7 +6428,7 @@ fn who_failed_within_the_program_stays_after_the_turn() {
         assert_eq!(button.len(), 1);
         s.window.ui.text_content(button[0])
     };
-    assert_eq!(["h0.rs", "h2.rs", "h3.rs"].map(action), ["Start it again", "Let it go on", "Start it again"]);
+    assert_eq!(["h0.rs", "h2.rs", "h3.rs"].map(action), ["Restart", "Resume", "Restart"]);
     let says =
         |s: &Screen, name: &str| s.each(".talk-rows .row-work").into_iter().find(|it| it.contains(name)).unwrap();
     let ends = [("h0.rs", "The till is shut."), ("h1.rs", "Fine."), ("h2.rs", "Stopped"), ("h3.rs", "No answer.")];
@@ -6550,23 +6511,23 @@ fn who_was_set_aside_within_the_program_starts_again_from_its_page() {
     opens_parts(&mut s);
     s.press(".helpers-done[aria-expanded=false]");
     s.run(400.0);
-    assert!(s.all(".helped.broke").is_empty() && s.each(".helped .helper-now").contains(&"Set aside".to_owned()));
+    assert!(s.all(".helped.broke").is_empty() && s.each(".helped .helper-now").contains(&"Dismissed".to_owned()));
     assert!(s.all(".told-quiet").is_empty(), "it stands once");
     s.still("set-aside-in-the-talk");
     crate::helpers::sees(&mut s.window.nova, home);
-    s.until("the list says so", |s| s.each(".helpers-word").contains(&"Set aside".to_owned()));
+    s.until("the list says so", |s| s.each(".helpers-word").contains(&"Dismissed".to_owned()));
     assert!(s.all(":is(.helpers .broke, .helpers-list .sign-wrong)").is_empty());
     let id =
         s.window.nova.desk.helpers_of(home).into_iter().find(|it| it.does.contains("h0.rs")).unwrap().thing.unwrap();
     s.window.nova.act(|d| d.look_beside(home, id));
     s.until("its page", |s| s.all(".looks-now [data-does=again]").len() == 1);
-    assert!(s.says(".looks-now").contains("Set aside"), "{}", s.says(".looks-now"));
+    assert!(s.says(".looks-now").contains("Dismissed"), "{}", s.says(".looks-now"));
     // Beside the talk it still opens, and what one presses moves with it.
     s.run(400.0);
     s.still("set-aside-its-page");
     s.press(".looks-now [data-does=again]");
     s.until("its session was told", |s| {
-        s.window.nova.desk.front() == nova_desk::View::Thing(home) && s.text().contains("Try again")
+        s.window.nova.desk.front() == nova_desk::View::Thing(home) && s.text().contains("Start it again")
     });
 }
 
@@ -6664,7 +6625,7 @@ fn what_several_were_told_comes_back_to_their_session() {
     s.until("its session has them", |s| {
         s.each(".row-mine .hop") == ["To Look at h0.rs, Look at h2.rs and 2 moreLeave out the tea"]
     });
-    s.until("it waits", |s| s.each(".row-mine .arrives") == ["Waits for its turnSend nowTake back"]);
+    s.until("it waits", |s| s.each(".row-mine .arrives") == ["QueuedSend nowUndo"]);
     // Copy has what the person wrote.
     use nova_desk::Is;
     let row = s.window.nova.desk.talk(home).find(|it| matches!(&it.is, Is::Said(it) if it.to.is_some())).unwrap();
@@ -6675,7 +6636,7 @@ fn what_several_were_told_comes_back_to_their_session() {
     });
     s.window.nova.act(|d| d.typed(home, "The milk stays"));
     s.press(".row-mine .arrives .act:last-child");
-    s.until("the line says so", |s| s.each(".row-mine .arrives") == ["Taken back"]);
+    s.until("the line says so", |s| s.each(".row-mine .arrives") == ["Canceled"]);
     // The engine says that it was taken back, and then that this is done.
     s.until("its words are in the box", |s| s.window.nova.desk.paper(home).text == "Leave out the tea The milk stays");
     assert_eq!(s.window.nova.desk.front(), nova_desk::View::Thing(home));
@@ -6716,7 +6677,7 @@ fn words_to_a_helper_that_are_taken_back_go_into_its_box() {
     let helper = its(&s).unwrap();
     s.until("it has its row", |s| s.window.nova.desk.thing(helper).is_some());
     s.window.nova.act(|d| d.say(helper, "Leave out the tea"));
-    s.until("it waits", |s| s.each(".row-mine .arrives") == ["Waits for its turnSend nowTake back"]);
+    s.until("it waits", |s| s.each(".row-mine .arrives") == ["QueuedSend nowUndo"]);
     s.press(".row-mine .arrives .act:last-child");
     s.until("it is back in the box of the helper", |s| {
         s.window.nova.desk.paper(helper).text == "Leave out the tea" && !s.all(".looks-on .field").is_empty()
@@ -6811,36 +6772,6 @@ fn who_was_stopped_is_not_counted_as_done() {
     }
 }
 
-/// Both ways in which they could move, 120 pictures a second: `NOVA_PICTURES=<folder>`, run with `--ignored`.
-#[test]
-#[ignore = "a film"]
-fn film_of_helpers_at_work() {
-    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-    std::fs::create_dir_all(&folder).unwrap();
-    let mut s = talk(&format!("{}wait", many(5).1));
-    s.until("all five", |s| s.says(".talk-says") == "Waits for 5 helpers");
-    s.window.ui.set_viewport(860.0, 520.0, 2.0);
-    s.over_nothing();
-    s.window.rate.screen = 120.0;
-    s.run(600.0);
-    for way in ["shines", "turns"] {
-        if way == "turns" {
-            for it in s.all(".gleam") {
-                s.window.ui.painted_mut::<crate::signs::Gleam>(it).unwrap().turns = true;
-            }
-            s.window.ui.add_sheet("turns", ".who:has(> .gleam) > .ico:first-child { opacity: 0 }");
-        }
-        // From the beginning of a round.
-        let before = crate::clock::light(&s.window.ui);
-        s.run(crate::clock::WORDS - before - 100.0);
-        for n in 0..300 {
-            s.pictures.invalidate();
-            s.moment();
-            s.picture(&folder.join(format!("{way}-{n:04}.png")));
-        }
-    }
-}
-
 const ANSWERS: [&str; 2] = ["Prices is right.", "Till is right."];
 
 /// Two that help answer in the same moment, when the test says so. `more`: what the talk does after it began them.
@@ -6905,7 +6836,7 @@ fn the_messages_of_a_block_are_its_own_and_all_of_the_session_are_one_press_away
 fn a_step_of_one_builds_only_that_one() {
     for count in [40, 100] {
         let mut s = talk(&format!("{}hold\nhelp h1 run npm test\nwait", many(count).1));
-        s.until("they are there", |s| s.says(".talk-says") == format!("Waits for {count} helpers"));
+        s.until("they are there", |s| s.says(".talk-says") == format!("Waiting for {count} helpers"));
         // Those at work, all with a line.
         let names = |s: &Screen| s.each(".helpers-name");
         s.watch();
@@ -6974,7 +6905,7 @@ fn helpers_on_a_computer_that_went_away_say_so() {
         "{}",
         s.text()
     );
-    assert_eq!(s.each(".talk-relay b"), ["Tower is away"], "the line says it, also when nobody watches them");
+    assert_eq!(s.each(".talk-relay b"), ["Tower is offline"], "the line says it, also when nobody watches them");
     s.still_at("story-14-away", 1440.0, 900.0);
 }
 
@@ -6983,11 +6914,11 @@ fn helpers_on_a_computer_that_went_away_say_so() {
 #[test]
 fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     let mut s = tower_goes(&[]);
-    s.until("it says so", |s| s.each(".talk-relay b") == ["Tower is away"]);
+    s.until("it says so", |s| s.each(".talk-relay b") == ["Tower is offline"]);
     s.run(300.0);
     assert!(
         s.all(".edge-light, .send.stops, .talk-now .shines").is_empty()
-            && s.says(".talk-relay").contains("What you write goes out when it is back"),
+            && s.says(".talk-relay").contains("Messages will be sent when it's back online"),
         "{}",
         s.text()
     );
@@ -7123,7 +7054,7 @@ fn who_helps_is_watched_in_the_session_where_the_person_chose_it() {
         "One more line of what was found out about the till.\\n\\n".repeat(30),
         many(3).1
     ));
-    s.until("a sign", |s| s.says(".talk-says") == "Waits for 3 helpers" && !s.all(".answer p").is_empty());
+    s.until("a sign", |s| s.says(".talk-says") == "Waiting for 3 helpers" && !s.all(".answer p").is_empty());
     let last = |s: &mut Screen| {
         let it = *s.all(".answer p").last().unwrap();
         s.rect(it)
@@ -7147,7 +7078,9 @@ fn who_helps_is_watched_in_the_session_where_the_person_chose_it() {
     let was = thing(&s);
     s.press("#new-tab");
     s.say(&format!("{}wait", many(2).1));
-    s.until("not in another session", |s| s.says(".talk-says") == "Waits for 2 helpers" && s.all(".helps").is_empty());
+    s.until("not in another session", |s| {
+        s.says(".talk-says") == "Waiting for 2 helpers" && s.all(".helps").is_empty()
+    });
     let mut s = s.again();
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(was)));
     s.until("after a restart", |s| s.all(".helps").len() == 3);
@@ -7173,7 +7106,7 @@ fn what_opens_over_the_box_moves_no_line_of_the_talk_at_any_size() {
         "One more line of what was found out about the till.\\n\\n".repeat(30),
         many(3).1
     ));
-    s.until("a sign", |s| s.says(".talk-says") == "Waits for 3 helpers" && !s.all(".answer p").is_empty());
+    s.until("a sign", |s| s.says(".talk-says") == "Waiting for 3 helpers" && !s.all(".answer p").is_empty());
     let last = |s: &mut Screen| {
         let it = *s.all(".answer p").last().unwrap();
         s.rect(it)[1]
@@ -7205,7 +7138,7 @@ fn the_glass_with_who_helps_moves_no_talk_whatever_height_its_letters_have() {
         "One more line of what was found out about the till.\\n\\n".repeat(30),
         many(3).1
     ));
-    s.until("a sign", |s| s.says(".talk-says") == "Waits for 3 helpers" && !s.all(".answer p").is_empty());
+    s.until("a sign", |s| s.says(".talk-says") == "Waiting for 3 helpers" && !s.all(".answer p").is_empty());
     let mut wrong = vec![];
     for scale in [1.0, 1.5] {
         s.window.ui.set_viewport(1440.0, 900.0, scale);
@@ -7249,7 +7182,7 @@ fn beside_who_asks(s: &mut Screen) {
 fn the_sign_says_that_one_needs_the_person_and_opens_nothing() {
     let start = |name: &str, words: &str| format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n");
     let mut s = asked(&format!("{}hold\n{}wait", many(8).1, start("Asks for the key", "ask rm old.txt")));
-    s.until("eight are at it", |s| s.says(".talk-says") == "Waits for 8 helpers");
+    s.until("eight are at it", |s| s.says(".talk-says") == "Waiting for 8 helpers");
     std::fs::write(s.folder().join("go"), "").unwrap();
     beside_who_asks(&mut s);
     s.until("the sign says it", |s| s.says(".over-sign.calls-you") == "1 needs you");
@@ -7265,7 +7198,7 @@ fn the_sign_says_that_one_needs_the_person_and_opens_nothing() {
 /// Hover is local to the page on screen. A press, on the other hand, belongs to the session.
 fn waiting_helpers() -> Screen {
     let mut s = talk(&format!("{}hold\nhelp h2 fail Shop closed.\nwait", many(3).1));
-    s.until("three at work", |s| s.says(".talk-says") == "Waits for 3 helpers");
+    s.until("three at work", |s| s.says(".talk-says") == "Waiting for 3 helpers");
     s.over_nothing();
     s.run(400.0);
     s
@@ -7297,7 +7230,7 @@ fn helpers_and_plan_open_centered_over_their_own_box() {
             s.shot(&format!("{}-{width}", if plan { "plan" } else { "helpers" }));
             if !plan {
                 let roles = s.each(".crew-glass .helper-now");
-                assert_eq!(roles, ["At work"; 3], "what its program calls a helper nobody else knows");
+                assert_eq!(roles, ["Working"; 3], "what its program calls a helper nobody else knows");
             }
             let [x, y, w, _] = s.rect(s.one(".box"));
             let [a, top, b, h] = s.rect(s.one(panel));
@@ -7441,7 +7374,7 @@ fn a_hover_over_helpers_expands_both_buttons_without_pinning() {
     let mut s = waiting_helpers();
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("two ways to see them", |s| {
-        s.says(".over-sign.broke") == "1 failed" && s.says(".talk-says") == "Waits for 2 helpers"
+        s.says(".over-sign.broke") == "1 failed" && s.says(".talk-says") == "Waiting for 2 helpers"
     });
     s.run(300.0);
     s.over(s.one(".over-sign.crew-switch"));
@@ -7453,22 +7386,22 @@ fn a_hover_over_helpers_expands_both_buttons_without_pinning() {
         let attr = |name: &str| s.window.ui.attr(it, name).unwrap().text().unwrap().into_owned();
         assert_eq!(attr("aria-expanded"), "true");
         assert_eq!(attr("aria-pressed"), "false");
-        assert_eq!(attr("title"), "Keep watching");
+        assert_eq!(attr("title"), "Keep open");
     }
     s.press(".talk-runs");
     s.over_nothing();
     s.run(500.0);
     assert_eq!(s.all(".box-above [aria-pressed=true][aria-expanded=true]").len(), 2);
-    assert_eq!(s.all(".box-above [title='Hide who helps']").len(), 2);
+    assert_eq!(s.all(".box-above [title='Hide helpers']").len(), 2);
     s.press(".crew-switch");
     s.run(500.0);
-    assert_eq!(s.all(".box-above [aria-pressed=false][aria-expanded=false][title='Watch who helps']").len(), 2);
+    assert_eq!(s.all(".box-above [aria-pressed=false][aria-expanded=false][title='Show helpers']").len(), 2);
 }
 
 #[test]
 fn the_box_and_the_foot_of_the_talk_stay_still_when_the_helpers_glass_closes() {
     let mut s = talk(&format!("say {}\n{}wait", "It goes on, and on.\\n\\n".repeat(30), many(3).1));
-    s.until("three at work", |s| s.says(".talk-says") == "Waits for 3 helpers");
+    s.until("three at work", |s| s.says(".talk-says") == "Waiting for 3 helpers");
     s.press(".talk-scroll");
     s.over_nothing();
     s.run(500.0);
@@ -7615,7 +7548,7 @@ fn a_swarm_has_one_field_and_scrolls_inside() {
         "{asked}help h3 done Fine.\nhold\n{}sleep 1500\nsay And on.\nwait",
         done.replace("help h3 done Fine.\n", "")
     ));
-    s.until("how many run", |s| s.says(".talk-says") == "Waits for 14 helpers");
+    s.until("how many run", |s| s.says(".talk-says") == "Waiting for 14 helpers");
     s.watch();
     s.until("the comb", |s| s.all(".helps").len() == 14 && s.says(".crew-sum").starts_with("1 of 15helpers done"));
     s.run(300.0);
@@ -7667,8 +7600,8 @@ fn asks(all: &[&str]) -> String {
         .collect()
 }
 
-/// Who needs the person has the hexagon everywhere, on the line of a helper too, and who works the seven cells. A light
-/// goes over those.
+/// Who needs the person has the blue question everywhere, on the line of a helper too, there at the foot of its icon. Who works has
+/// an arc there.
 #[test]
 fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
     let start = |name: &str, words: &str| format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n");
@@ -7684,15 +7617,15 @@ fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
     s.until("one asks", |s| s.all(".crew-glass .helps").len() == 3 && s.all(".crew-glass .helps.calls-you").len() == 1);
     assert_eq!(
         (
-            s.all(".crew-glass .calls-you .needs .ico").len(),
-            s.all(".crew-glass .calls-you .who").len(),
+            s.all(".crew-glass .calls-you .who > .needs").len(),
+            s.all(".crew-glass .who > .runs").len(),
             s.all(".crew-glass .who").len()
         ),
-        (1, 0, 2)
+        (1, 2, 3)
     );
     assert!(s.says(".crew-glass .calls-you").contains("Needs you"));
     s.run(600.0);
-    let looks = s.rect(s.all(".crew-glass .who")[0]).map(|v| v as usize * 2);
+    let looks = s.rect(s.all(".crew-glass .who.works")[0]).map(|v| v as usize * 2);
     let mut seen = std::collections::BTreeSet::new();
     for _ in 0..12 {
         let (image, [x, y, w, h]) = (s.image(), looks);
@@ -7704,9 +7637,9 @@ fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
         );
         s.run(210.0);
     }
-    assert!(seen.iter().all(|it| it.iter().any(|v| *v > 100)), "the cells are seen");
-    // Until 28 December they stood still. Now a light goes over each that is at work: "let those guys move".
-    assert!(seen.len() > 1, "the light goes over them");
+    assert!(seen.iter().all(|it| it.iter().any(|v| *v > 100)), "the icons are seen");
+    // Until 28 December they stood still: "let those guys move". Now an arc goes round at the foot of each that is at work.
+    assert!(seen.len() > 1, "the arc goes round");
 }
 
 /// A helper that broke says so with its sign and its reason, and the ones that are well do not.
@@ -7917,10 +7850,20 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
         let words: Vec<_> = it.split([' ', ',', '.', ':']).filter(|it| !it.is_empty()).map(str::to_lowercase).collect();
         words.windows(2).map(|it| it.join(" ")).collect::<std::collections::HashSet<_>>()
     };
-    let doing =
-        ["Running", "Reading", "Thinking", "Searching", "Editing", "Changing", "Asking", "Waiting", "Waits", "Writing"];
+    let doing = [
+        "Running",
+        "Reading",
+        "Thinking",
+        "Searching",
+        "Editing",
+        "Changing",
+        "Asking",
+        "Waiting",
+        "Waiting",
+        "Writing",
+    ];
     let (mut saw, mut says) = (std::collections::BTreeSet::new(), String::new());
-    let mut moments = vec!["Use Git", "npm run lint", "Waits for 2 helpers", "Run the tests"];
+    let mut moments = vec!["Use Git", "npm run lint", "Waiting for 2 helpers", "Run tests"];
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !(s.says(".answer").contains("drawn once now") && !s.window.nova.desk.paper(thing(&s)).works) {
         assert!(std::time::Instant::now() < end, "never over: {}", s.text());
@@ -8077,7 +8020,7 @@ fn a_star_puts_a_model_on_top() {
     let (name, star) = (s.window.ui.text_content(last), *s.all(".model-star").last().unwrap());
     s.press_with(star, PointerButton::Primary);
     s.run(100.0);
-    assert_eq!(s.window.ui.text_content(s.all(".models-of")[0]), "Favourites");
+    assert_eq!(s.window.ui.text_content(s.all(".models-of")[0]), "Favorites");
     assert_eq!(s.window.ui.text_content(s.all(".model-one")[0]), name);
 }
 
@@ -8231,7 +8174,7 @@ fn over_the_box_nothing_stays_of_what_is_done() {
 fn a_press_on_what_runs_shows_what_it_prints() {
     let lines: Vec<_> = (1..=60).map(|n| format!("line {n}")).collect();
     let mut s = talk(&format!("run npm test => {}\nhold", lines.join("\\n")));
-    s.until("it runs", |s| runs(s, 1, "Run the tests"));
+    s.until("it runs", |s| runs(s, 1, "Run tests"));
     for key in [false, true] {
         if key {
             let line = s.one(".talk-runs");
@@ -8249,7 +8192,7 @@ fn a_press_on_what_runs_shows_what_it_prints() {
         s.until("it is gone", |s| s.all(".prints").is_empty());
     }
     let mut s = talk("run npm test\nhold");
-    s.until("it runs", |s| runs(s, 1, "Run the tests"));
+    s.until("it runs", |s| runs(s, 1, "Run tests"));
     s.press(".talk-runs");
     s.run(200.0);
     assert!(s.all(".prints").is_empty() && s.all(".talk-runs .arrow").is_empty());
@@ -8260,7 +8203,7 @@ fn a_press_on_what_runs_shows_what_it_prints() {
 #[test]
 fn a_command_in_the_middle_of_a_turn_is_stopped_at_the_end_of_its_line() {
     let mut s = talk("run npm test => 3 of 9\nhold\nsay I go on without it.");
-    s.until("it runs", |s| runs(s, 1, "Run the tests"));
+    s.until("it runs", |s| runs(s, 1, "Run tests"));
     s.run(300.0);
     let (line, stop, square) = (
         s.rect(s.one(".talk-runs")),
@@ -8355,14 +8298,14 @@ fn the_stop_of_a_long_command_stands_free_and_in_one_place() {
 #[test]
 fn of_several_commands_each_has_its_own_stop() {
     let mut s = talk("run npm test\nrun cargo build => Compiling\nhold");
-    s.until("both run", |s| runs(s, 2, "Run the tests"));
+    s.until("both run", |s| runs(s, 2, "Run tests"));
     assert!(s.all(".talk-does .line-stop").is_empty(), "which of them would that be");
     s.press(".talk-runs");
     s.until("both", |s| s.all(".prints-one").len() == 2);
     let first = s.all(".prints-head .line-stop")[0];
     s.press_with(first, PointerButton::Primary);
     s.until("one has ended", |s| s.all(".prints-head .line-stop").len() == 1);
-    s.until("the other runs", |s| runs(s, 1, "Build it"));
+    s.until("the other runs", |s| runs(s, 1, "Build the project"));
     let stop =
         s.window.ui.attr(s.one(".talk-does .line-stop"), "aria-label").and_then(|it| Some(it.text()?.into_owned()));
     assert_eq!(stop.as_deref(), Some("Stop cargo build"));
@@ -8577,7 +8520,7 @@ fn a_step_that_macos_did_not_allow_leads_to_its_settings() {
         d.hear(nova_desk::HERE, Down::Items { thing, rev: 50, items: vec![item], older: Some(false), anew: true })
     });
     s.run(400.0);
-    assert_eq!(s.says(".not-let p"), nova_model::NOT_LET);
+    assert_eq!(s.says(".not-let p"), nova_desk::words::of_note(nova_model::NOT_LET));
     assert!(s.all(".gave-last").is_empty(), "the words of its program say less");
     s.shot("not-let");
     s.window.ui.set_viewport(460.0, 700.0, 1.0);
@@ -8616,7 +8559,7 @@ fn a_command_that_cannot_be_ended_by_itself_offers_to_stop_the_turn() {
     let mut s = talk("say I test it.\nwait");
     s.until("it works", |s| s.says(".answer").contains("I test it."));
     stays(&mut s, crate::nova::now() - 65_000);
-    assert_eq!(s.says(".talk-stays"), "Could not stop itStop the turn");
+    assert_eq!(s.says(".talk-stays"), "Couldn't stop itStop the agent");
     // That it works keeps its room. With less of it the time goes, then the sentence, and the way out stays.
     for (wide, time, why) in [(1440.0, true, true), (640.0, false, true), (400.0, false, false)] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -8676,7 +8619,7 @@ fn a_message_that_waits_says_for_what_and_offers_two_ways() {
     // Its name stands in the tip: it may be as long as a page.
     assert_eq!(waits(&s), ["And the docs / After this step"]);
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert_eq!(tip.as_deref(), Some("Waits for npm test"));
+    assert_eq!(tip.as_deref(), Some("Waiting for npm test"));
     assert!(!s.all(".waits-now").is_empty());
 }
 
@@ -8698,7 +8641,7 @@ fn beside_a_long_command_one_still_reads_what_waits() {
         assert!(note[0] + note[2] <= line[0] + line[2] + 0.5, "{wide}: {note:?} leaves {line:?}");
     }
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert!(tip.as_deref().is_some_and(|it| it.starts_with("Waits for python3 make.py")), "{tip:?}");
+    assert!(tip.as_deref().is_some_and(|it| it.starts_with("Waiting for python3 make.py")), "{tip:?}");
 }
 
 #[test]
@@ -9240,7 +9183,7 @@ fn a_question_behind_the_page_of_a_helper_is_said_on_that_page() {
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it asks", |s| !s.window.nova.desk.questions(id).is_empty());
     s.run(400.0);
-    assert_eq!(s.each(".looks-now .key-leads"), ["1 waits for you"]);
+    assert_eq!(s.each(".looks-now .key-leads"), ["1 waiting for you"]);
     s.shot("behind-a-helper");
     s.press(".looks-now .key-leads");
     s.run(500.0);
@@ -9248,7 +9191,7 @@ fn a_question_behind_the_page_of_a_helper_is_said_on_that_page() {
     assert!(s.all(".looks-on").is_empty(), "the page is over the question still");
 }
 
-/// "2 helpers go on" (#747): one stopped the session, and those it had asked work on for nobody. That is no waiting, and one press
+/// "2 helpers are still running" (#747): one stopped the session, and those it had asked work on for nobody. That is no waiting, and one press
 /// ends them.
 #[test]
 fn who_goes_on_after_a_stop_is_said_and_one_press_ends_them() {
@@ -9260,7 +9203,7 @@ fn who_goes_on_after_a_stop_is_said_and_one_press_ends_them() {
     s.run(400.0);
     assert_eq!(
         (s.says(".talk-says").as_str(), s.each(".talk-now .stops-them")),
-        ("2 helpers go on", vec!["Stop them".into()])
+        ("2 helpers are still running", vec!["Stop them".into()])
     );
     s.shot("helpers-go-on");
     s.press(".talk-now .stops-them");
@@ -9820,7 +9763,7 @@ fn a_link_is_pressed_while_the_answer_ends() {
     s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
     s.run(64.0);
     assert!(
-        s.text().contains("notes.md is not there"),
+        s.text().contains("Can't find gone/notes.md"),
         "the press was lost; the same link: {}",
         s.all(".answer a") == [link]
     );
@@ -10119,7 +10062,7 @@ fn the_first_tab_from_an_empty_box_goes_to_the_first_answer() {
     s.types("1");
     assert_eq!((value(&s).as_str(), s.all(".question").len()), ("1", 1), "a bare number answers nothing");
     s.key(tab, none);
-    assert!(!["Allow", "Do not allow"].contains(&&*at(&s)), "with words in the box Tab stays what it is");
+    assert!(!["Allow", "Don't allow"].contains(&&*at(&s)), "with words in the box Tab stays what it is");
     s.window.nova.focus_box();
     s.run(48.0);
     s.does(InputEvent::Command(EditCommand::DeleteBackward));
@@ -10129,7 +10072,7 @@ fn the_first_tab_from_an_empty_box_goes_to_the_first_answer() {
         s.key(tab, none);
         seen.push(at(&s));
     }
-    assert_eq!(seen[..2], ["Allow", "Do not allow"], "{seen:?}");
+    assert_eq!(seen[..2], ["Allow", "Don't allow"], "{seen:?}");
     assert_eq!(seen[2], "Always allow this", "the yes for more than this once is the last one");
     s.key(tab, none);
     assert_eq!(s.window.ui.focused(), Some(field(&s)), "and back to the box");
@@ -10335,7 +10278,7 @@ fn a_project_is_renamed_and_taken_off_where_it_is_chosen() {
     }
     assert_eq!(s.window.ui.focused(), Some(s.all(".project-more")[0]));
     s.key(Key::Enter, Modifiers::default());
-    s.choose("Remove from the list, keep its sessions");
+    s.choose("Remove from list, keep sessions");
     s.run(400.0);
     assert_eq!(names(&s).iter().map(|it| it.0).collect::<Vec<_>>(), [two]);
     assert_eq!((chosen(&s), s.says("button.word")), (None, other), "none is chosen, and it goes into what is left");
@@ -10642,7 +10585,7 @@ fn one_sees_what_an_agent_has_in_front_of_it_in_one_place() {
     let shows = |s: &Screen| s.window.nova.see::<super::sees::Sees>().shows(t);
     for (n, path) in (1..).zip(&paths) {
         let bytes = std::fs::read(path).unwrap();
-        super::sees::does(&mut s.window.nova, t, format!("Types into {n}"));
+        super::sees::does(&mut s.window.nova, t, format!("Typing into {n}"));
         super::sees::presses(&mut s.window.nova, t, [640.0, 200.0]);
         super::sees::came(&mut s.window.nova, t, Some(size), move || bytes);
         s.until("the picture", |s| shows(s) == Some(n));
@@ -10657,7 +10600,7 @@ fn one_sees_what_an_agent_has_in_front_of_it_in_one_place() {
             stands = place(&mut s);
             assert!(stands[2] > 400.0 && (stands[2] / stands[3] - 1.6).abs() < 0.02, "{stands:?}");
         }
-        assert_eq!((s.says(".sees-does"), place(&mut s)), (format!("Types into {n}"), stands), "nothing moves");
+        assert_eq!((s.says(".sees-does"), place(&mut s)), (format!("Typing into {n}"), stands), "nothing moves");
         assert_eq!(s.says(".talk-says"), "Working", "it is said in one place (#755, number 182)");
         let ring = s.one(".seen-ring");
         let [x, y, w, h] = s.rect(ring);
@@ -10672,7 +10615,7 @@ fn one_sees_what_an_agent_has_in_front_of_it_in_one_place() {
     s.run(400.0);
     let small = place(&mut s);
     assert!(!s.all(".page-room").is_empty() && small[2] < 300.0, "{small:?}");
-    assert_eq!((s.says(".sees-does"), s.all(".seen-ring").len()), ("Types into 2".into(), 1));
+    assert_eq!((s.says(".sees-does"), s.all(".seen-ring").len()), ("Typing into 2".into(), 1));
     // In the background it has a sign over the box, and is not shown large here a second time.
     let was = s.window.nova.desk.thing(page).unwrap().clone();
     let its = nova_model::Thing { from: Some(t), rev: was.rev + 1_000, ..was };
@@ -10832,7 +10775,7 @@ fn pictures_of_what_an_agent_sees() {
     let one = thing(&s);
     looks_at(&mut s, "Orders", &[""]);
     shot(&mut s, "begins");
-    sees(&mut s, one, &paths[0], "Types into Name");
+    sees(&mut s, one, &paths[0], "Typing into Name");
     shot(&mut s, "works");
     shot(&mut s, "presses");
     let mut s = talk("say I look into it.\nwait");
@@ -10849,9 +10792,9 @@ fn pictures_of_what_an_agent_sees() {
     s.run(500.0);
     says_looks(&mut s, one, None, "Order form", &[""]);
     says_looks(&mut s, other, None, "Stock list", &[""]);
-    sees(&mut s, one, &paths[0], "Types into Name");
+    sees(&mut s, one, &paths[0], "Typing into Name");
     sees(&mut s, other, &paths[1], "Presses Save");
-    assert_eq!(s.each(".sees-does"), ["Presses Save", "Types into Name"], "each its own");
+    assert_eq!(s.each(".sees-does"), ["Presses Save", "Typing into Name"], "each its own");
     shot(&mut s, "two");
     let mut s = talk("say I look into it.\nchoose Yes, No\nwait");
     s.until("it asks", |s| !s.all(".question").is_empty());
@@ -10916,7 +10859,7 @@ fn what_went_wrong_has_its_way_on_where_it_is_read() {
     s.say("fail Credit balance is too low");
     s.until("the way on", |s| !s.all(".goes-on button").is_empty());
     assert!(s.says(".ended").contains("Credit balance is too low"));
-    assert_eq!(s.each(".goes-on button"), ["Go on"]);
+    assert_eq!(s.each(".goes-on button"), ["Resume"]);
     let way = s.one(".goes-on button");
     assert!(s.rect(way)[2] < 100.0, "as wide as its words: {:?}", s.rect(way));
     s.press(".goes-on button");
@@ -10929,7 +10872,7 @@ fn a_model_one_does_not_have_and_a_folder_that_is_gone_are_two_presses_from_goin
     let mut s = Screen::new();
     s.say("fail There's an issue with the selected model (fine). It may not exist or you may not have access to it. Run /model to pick a different model.");
     s.until("the way on", |s| s.each(".goes-on button") == ["Choose another model"]);
-    assert_eq!(s.says(".ended"), "Your plan does not open this model, or it is gone.");
+    assert_eq!(s.says(".ended"), "Your plan doesn't include this model, or it's no longer available.");
     s.press(".goes-on button");
     s.until("the models", |s| !s.all(".model-one").is_empty());
     let other = s
@@ -10967,7 +10910,7 @@ fn a_model_one_does_not_have_and_a_folder_that_is_gone_are_two_presses_from_goin
         // The name says which. Where it lay is for the pointer.
         s.until("why", |s| !s.all(".ended").is_empty());
         for it in s.all(".ended") {
-            assert_eq!(s.window.ui.text_content(it), "The folder shop is not there any more.");
+            assert_eq!(s.window.ui.text_content(it), "The folder shop no longer exists.");
             assert!(
                 s.window
                     .ui
@@ -11014,7 +10957,7 @@ fn a_message_that_was_not_sent_has_one_button_for_that() {
         desk.needs()
             .iter()
             .filter_map(|it| desk.card(*it, None))
-            .any(|it| it.answers.iter().any(|it| it.words == "Send it again"))
+            .any(|it| it.answers.iter().any(|it| it.words == "Send again"))
     });
     s.run(300.0);
     s.shots("not-sent", &[(900.0, 700.0), (1440.0, 900.0)], 400.0);
@@ -11050,7 +10993,7 @@ fn the_line_of_the_context_answers_the_pointer_and_shows_where_it_compacts() {
     let mut layer = stencil_kit::TooltipLayer::default();
     assert!(layer.sync(&mut s.window.ui), "it has a hint");
     s.run(400.0);
-    assert_eq!(s.says(".tooltip"), "Context 40%, 80k of 200k, compacts by itself at 80%");
+    assert_eq!(s.says(".tooltip"), "Context 40%, 80k of 200k, compacts automatically at 80%");
 }
 
 /// For now: what the glass over a talk and questions look like.
@@ -11181,7 +11124,7 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
     // In each the lines of its steps, as they stood there while it worked, and three of a kind in a row in one (#755, number 182).
     let steps = s.each(".told-does");
     let of = |it: &str| steps.iter().filter(|says| says.starts_with(it)).count();
-    assert_eq!((of("Edit pay"), of("Run the tests"), of("Search the project")), (5, 15, 5), "{steps:?}");
+    assert_eq!((of("Edit pay"), of("Run tests"), of("Search the project")), (5, 15, 5), "{steps:?}");
     assert_eq!(s.each(".told-quiet"), ["Read 3 files"; 5]);
     assert!(steps.iter().any(|it| it.ends_with("15 passed")), "{steps:?}");
     assert_eq!(s.says(".talk-row:not(.row-mine)").matches("The tests call it twice.").count(), 1);
@@ -11547,7 +11490,7 @@ fn an_opened_turn_shows_its_pictures_and_why_a_command_failed() {
     let chapter = s.all(".told-chapter")[1];
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
-    assert!(s.window.ui.text_content(chapter).ends_with("5 pictures") && tiles(&mut s).is_empty(), "{} {:?}", s.text(), tiles(&mut s));
+    assert!(s.window.ui.text_content(chapter).ends_with("5 images") && tiles(&mut s).is_empty(), "{} {:?}", s.text(), tiles(&mut s));
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
     assert_eq!(tiles(&mut s), three);
@@ -11893,7 +11836,7 @@ fn the_line_says_what_it_does_or_that_it_waits_for_who_helps() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(900.0, 900.0, 1.0);
     hour(&mut s, 0, Some(60));
-    assert_eq!((s.says(".talk-says"), s.all(".crew-glass .helps").len()), ("Waits for 2 helpers".into(), 0));
+    assert_eq!((s.says(".talk-says"), s.all(".crew-glass .helps").len()), ("Waiting for 2 helpers".into(), 0));
     let run =
         Call { tool: Tool::Run, target: "npm test".into(), state: nova_model::CallState::Running, ..Call::default() };
     let new = Item {
@@ -11911,7 +11854,7 @@ fn the_line_says_what_it_does_or_that_it_waits_for_who_helps() {
     });
     s.run(400.0);
     // Its row says what runs now, the line that it works (#755, number 182), and nothing over the box says what it said before that (LEAD, 31 December, #747).
-    assert_eq!(s.each(".told-now:not(.bye) .told-what").last().map(String::as_str), Some("Run the tests"));
+    assert_eq!(s.each(".told-now:not(.bye) .told-what").last().map(String::as_str), Some("Run tests"));
     assert_eq!(s.says(".talk-says"), "Working");
 }
 
@@ -11920,7 +11863,7 @@ fn the_line_says_what_it_does_or_that_it_waits_for_who_helps() {
 #[test]
 fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
     let min = 60_000;
-    for (name, ago, quiet) in [("prints", 1, ""), ("quiet", 6, "Quiet for 6 min")] {
+    for (name, ago, quiet) in [("prints", 1, ""), ("quiet", 6, "No activity for 6 min")] {
         let mut s = talk("say I build it.\nwait");
         s.window.ui.set_viewport(900.0, 700.0, 2.0);
         s.until("words", |s| s.says(".answer").contains("I build it."));
@@ -11959,12 +11902,12 @@ fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
             // For as long as all of it. What runs says its row (#755, number 182).
             ("Working".into(), "1 h".into(), quiet.into())
         );
-        assert_eq!(s.each(".told-now .told-what"), ["npm run import", "Build it"], "each by its name, or as it is");
+        assert_eq!(s.each(".told-now .told-what"), ["npm run import", "Build the project"], "each by its name, or as it is");
         s.still(&format!("command-{name}"));
         s.press("[id^=runs-on-]");
         s.run(300.0);
         // Each such row has two lines: one that is not quiet runs.
-        let stands = if quiet.is_empty() { "Runs" } else { quiet };
+        let stands = if quiet.is_empty() { "Running" } else { quiet };
         assert_eq!((s.says(".going-name"), s.says(".going-says")), ("npm run import".into(), stands.into()));
         s.still(&format!("command-{name}-behind"));
     }

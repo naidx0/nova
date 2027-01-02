@@ -9,7 +9,7 @@ pub const A_DAY: u32 = 20;
 pub const MINUTES: u32 = 30;
 /// What there is to say to somebody whose words have no time in them.
 pub const SAY_WHEN: &str =
-    "Say when, like: every day at 8:00 and 17:00, Mondays at 9:30, every 15 minutes, when a check goes red.";
+    "Enter a time, like: every day at 8:00 and 17:00, Mondays at 9:30, every 15 minutes, when a check fails.";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Routine {
@@ -244,9 +244,9 @@ impl When {
                     }
                 }
             }
-            Self::Red => "when a check goes red".into(),
-            Self::Review => "when somebody asks for a review".into(),
-            Self::Unknown(_) => "at a time that this Nova does not know".into(),
+            Self::Red => "when a check fails".into(),
+            Self::Review => "when someone asks for a review".into(),
+            Self::Unknown(_) => "at a time this version of Nova doesn't support".into(),
         }
     }
 
@@ -385,6 +385,8 @@ fn phrase(words: &[Word]) -> Option<(When, usize)> {
             "somebody asks me for a review",
             "someone asks for a review",
             "someone asks me for a review",
+            "someone requests a review",
+            "somebody requests a review",
             "a review is asked of me",
         ];
         let fits = |these: &[&str]| these.iter().filter_map(|it| all(1, it)).max();
@@ -539,7 +541,7 @@ mod tests {
             ("Every day at 8, 3 things that matter", at(&[], 480), "3 things that matter"),
             ("Every minute say hello", When::Every { minutes: 1 }, "Say hello"),
             ("every 2 hours: look", When::Every { minutes: 120 }, "Look"),
-            ("When a check goes red, find out why", When::Red, "Find out why"),
+            ("When a check fails, find out why", When::Red, "Find out why"),
             ("Tell me when somebody asks me for a review", When::Review, "Tell me"),
         ] {
             assert_eq!(read(said), Some((when, what.to_owned())), "{said}");
@@ -597,6 +599,9 @@ mod tests {
         ] {
             assert_eq!(When::read(&when.words()), Some(when.clone()), "{}", when.words());
         }
+        // The window sends the sentence back, maybe to an engine of 0.0.13, and that one knows these alone.
+        let older = ["when somebody asks for a review", "when someone asks for a review"];
+        assert!(older.contains(&&*When::Review.words()), "{}", When::Review.words());
         assert_eq!(at(&[0, 4], 570).words(), "Mondays and Fridays at 9:30");
         assert_eq!(twice(&[], &[1020, 540]).words(), "every day at 9:00 and 17:00");
         let half = |it: u16| format!("{} {}", it / 60 % 12, if it < 720 { "AM" } else { "PM" });

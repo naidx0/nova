@@ -186,7 +186,7 @@ fn what_was_read_is_a_row_of_small_ones_and_a_press_goes_through_all_of_them() {
     assert!(foot(&s).starts_with("3 of 3"), "it is the last");
     s.press(".file-size .file-back");
     s.until("back", |s| foot(s).starts_with("2 of 3"));
-    s.press("[aria-label=\"The next picture\"]");
+    s.press("[aria-label=\"Next image\"]");
     s.until("and on", |s| foot(s).starts_with("3 of 3"));
     s.run(50.0);
     s.key(Key::Left, NONE);
@@ -195,8 +195,8 @@ fn what_was_read_is_a_row_of_small_ones_and_a_press_goes_through_all_of_them() {
     s.press_with(first, PointerButton::Primary);
     s.until("another small one", |s| foot(s).starts_with("1 of 3"));
     assert_eq!(pages(&s), 1, "in the page that is open");
-    s.press("[aria-label=\"Copy the picture\"]");
-    s.until("it is copied", |s| s.text().contains("Copied the picture"));
+    s.press("[aria-label=\"Copy image\"]");
+    s.until("it is copied", |s| s.text().contains("Image copied"));
     s.run(50.0);
     s.key(Key::Escape, NONE);
     s.until("it is closed", |s| s.all(".file-picture").is_empty());
@@ -231,7 +231,7 @@ fn more_than_fit_are_a_number_and_what_is_gone_is_a_line() {
     };
     s.until("they are there", |s| !s.all(".read-tiny").is_empty());
     assert_eq!((seen(&mut s, ".read-tiny"), s.says(".if-wide-shots")), (8, "+3".into()));
-    assert_eq!(s.says(".read-gone"), "1 picture is gone");
+    assert_eq!(s.says(".read-gone"), "1 image is no longer available");
     s.press(".if-wide-shots");
     s.until("the first that did not fit", |s| s.says(".file-size").starts_with("10 of 12"));
     s.key(Key::Escape, NONE);

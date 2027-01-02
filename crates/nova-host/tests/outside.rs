@@ -130,6 +130,14 @@ impl Place {
         self.begins(thing).await
     }
 
+    /// The first that the person says to Nova. It alone is told what is remembered.
+    async fn nova(&mut self, words: &str) -> Talk {
+        self.w.until("Nova", |w| w.nova.is_some()).await;
+        let nova = self.w.nova.unwrap();
+        self.w.say_to(nova, words, "a").await;
+        self.begins(nova).await
+    }
+
     fn ask(&self, talk: &Talk, it: Value) {
         let what = Use { proof: talk.p.proof.clone(), id: uuid::Uuid::now_v7(), want: want(it) };
         self.w.send(Up::Get { id: 7, get: Get::Use(what) });
@@ -417,17 +425,18 @@ async fn nothing_from_outside_becomes_a_rule_without_a_press() {
             assert!(said.contains("no agent hears it yet") && said.contains("on the Memory page"), "{way}: {said}");
             let it = p.known(rule);
             assert!(matches!(it.came, Came::Outside { .. }), "{way}: {it:?}");
-            // Neither a new thread nor a search has it, until the person keeps it.
-            let hears = async |p: &mut Place| {
+            // No search has it, until the person keeps it.
+            let finds = async |p: &mut Place| {
                 let new = p.says("Something new").await;
-                let found = p.does(&new, json!({"find": {"words": "Deploy with force"}})).await.unwrap();
-                assert!(new.p.about.contains("The till is slow"), "{way}: {}", new.p.about);
-                (new.p.about.contains(rule), found.contains(rule))
+                let found = p.does(&new, json!({"find": {"words": "till slow deploy with force"}})).await.unwrap();
+                assert!(found.contains("The till is slow"), "{way}: {found}");
+                assert!(!new.p.about.contains(rule), "{way}: {}", new.p.about);
+                found.contains(rule)
             };
-            assert_eq!(hears(&mut p).await, (false, false), "{way}");
+            assert!(!finds(&mut p).await, "{way}");
             p.w.ok(Act::Remember { id: it.id, text: it.text.clone(), folder: it.folder.clone(), at: None }).await;
             assert_eq!((p.known(rule).came, p.known(rule).from), (Came::Here, Some(talk.thing)), "{way}");
-            assert_eq!(hears(&mut p).await, (true, true), "{way}");
+            assert!(finds(&mut p).await, "{way}");
         }
     };
     let some: Vec<_> = WAYS.chunks(WAYS.len().div_ceil(4)).collect();
@@ -683,14 +692,10 @@ async fn a_sentence_whose_lines_say_something_else_now_is_told_with_a_doubt() {
             write(n, all.join("\n"));
         }
     }
-    let mut talk = p.says("Hello").await;
-    let mut told = talk.p.about.clone();
+    let talk = p.says("Hello").await;
     for n in 10..34 {
-        p.says_then(&mut talk, &format!("Where is box {n}")).await;
-        told += &talk.heard;
-    }
-    for n in 10..34 {
-        let line = told.lines().find(|line| line.starts_with(&format!("- Box {n} is blue ("))).unwrap();
+        let told = p.does(&talk, json!({"find": {"words": format!("box {n}")}})).await.unwrap();
+        let line = told.lines().find(|line| line.contains(&format!("Box {n} is blue"))).unwrap();
         let doubt = line.ends_with(&format!(", perhaps no longer so: look at f{n}.ts"));
         assert!(doubt == (n < 30) && doubt == line.contains("perhaps"), "{line}");
     }
@@ -709,6 +714,27 @@ async fn a_sentence_whose_lines_say_something_else_now_is_told_with_a_doubt() {
     }
 }
 
+/// What Nova is told by itself says so, too, and only of the lines that say something else.
+#[tokio::test]
+async fn nova_is_told_with_a_doubt_what_rests_on_lines_that_are_others_now() {
+    let mut p = Place::new().await;
+    let own = p.folder.path().join("work").join(p.w.nova.unwrap().to_string());
+    std::fs::create_dir_all(&own).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(own.join(name), text).unwrap();
+    let mut talk = p.nova("Look").await;
+    for (name, words) in [("stays.ts", "Apples are red"), ("goes.ts", "Apples are round")] {
+        write(name, "one\ntwo\nthree\n");
+        p.does(&talk, json!({"remember": {"words": words, "where": format!("{name}:2")}})).await.unwrap();
+    }
+    write("goes.ts", "one\nthree\n");
+    p.says_then(&mut talk, "Buy apples").await;
+    for (words, doubt) in [("Apples are red", false), ("Apples are round", true)] {
+        let line = talk.heard.lines().find(|line| line.contains(words)).unwrap_or_else(|| panic!("{}", talk.heard));
+        assert_eq!(line.ends_with(", perhaps no longer so: look at goes.ts"), doubt, "{line}");
+        assert_eq!(line.contains("perhaps"), doubt, "{line}");
+    }
+}
+
 #[tokio::test]
 async fn a_place_that_cannot_be_is_told_with_a_doubt_and_nothing_falls_over() {
     let mut p = Place::new().await;
@@ -722,7 +748,7 @@ async fn a_place_that_cannot_be_is_told_with_a_doubt_and_nothing_falls_over() {
         let text = format!("Box at {line} with {lines}.");
         p.w.ok(Act::Recall(Box::new(Memory { id: MemoryId::new(), text, came, ..base.clone() }))).await;
     }
-    let talk = p.says("Hello").await;
+    let talk = p.nova("Hello").await;
     let found = p.does(&talk, json!({"find": {"words": "box"}})).await.unwrap();
     for (line, lines) in all {
         let text = format!("Box at {line} with {lines}.");
@@ -736,7 +762,7 @@ async fn a_place_that_cannot_be_is_told_with_a_doubt_and_nothing_falls_over() {
 #[tokio::test]
 async fn what_nobody_needed_for_90_days_is_found_and_not_told() {
     let mut p = Place::new().await;
-    let talk = p.says("Look").await;
+    let mut talk = p.nova("Look").await;
     for one in ["The cellar key hangs left", "Never lock the cellar", "The cellar is dry"] {
         p.does(&talk, json!({"remember": {"words": one}})).await.unwrap();
         let (it, days) = (p.known(one), if one.ends_with("dry") { 89 } else { 91 });
@@ -744,15 +770,12 @@ async fn what_nobody_needed_for_90_days_is_found_and_not_told() {
         let old = Memory { id: MemoryId::new(), used: it.used - days * 24 * 3_600_000, ..it };
         p.w.ok(Act::Recall(Box::new(old))).await;
     }
-    let hears = |talk: &Talk| {
-        let all = talk.p.about.clone() + &talk.heard;
-        ["hangs left", "Never lock", "is dry"].map(|one| all.contains(one))
-    };
-    let talk = p.says("Go to the cellar").await;
+    let hears = |talk: &Talk| ["hangs left", "Never lock", "is dry"].map(|one| talk.heard.contains(one));
+    p.says_then(&mut talk, "Go to the cellar").await;
     assert_eq!(hears(&talk), [false, true, true], "how one wants things is not forgotten");
     assert!(p.does(&talk, json!({"find": {"words": "key"}})).await.unwrap().contains("hangs left"));
-    let talk = p.says("Go to the cellar").await;
-    assert_eq!(hears(&talk), [true; 3], "somebody needed it");
+    p.says_then(&mut talk, "Go to the cellar").await;
+    assert_eq!(hears(&talk), [true, false, false], "somebody needed it, and the others it knows");
 }
 
 /// Nobody is signed in at that moment, say. Two that contradict each other must not stand there for ever because of that.
@@ -807,7 +830,7 @@ async fn what_is_remembered_about_my_words_goes_with_them_once() {
     let (mut p, rule) = (Place::new().await, "Invoices carry the number of the order.");
     let id = p.writes(rule).await;
     crowd(&mut p).await;
-    let mut talk = p.says("Write an invoice for Ada").await;
+    let mut talk = p.nova("Write an invoice for Ada").await;
     assert!(!talk.p.about.contains(rule) && talk.p.about.contains("Shelf 54"), "{}", talk.p.about);
     assert!(talk.heard.starts_with("Write an invoice for Ada\n\n") && talk.heard.contains(rule), "{}", talk.heard);
     // What the person sees is what they wrote.
@@ -834,7 +857,7 @@ async fn how_i_want_things_stands_at_the_start_before_what_is_so() {
         p.writes(one).await;
     }
     crowd(&mut p).await;
-    let about = p.says("What is two plus two?").await.p.about;
+    let about = p.nova("What is two plus two?").await.p.about;
     let at = |one: &str| about.find(one).unwrap_or(usize::MAX);
     assert!(at("Answer me") < at("No semicolons") && at("No semicolons") < at("Shelf 54"), "{about}");
     assert!(!about.contains("The door is green"), "{about}");
@@ -855,7 +878,7 @@ async fn few_go_with_a_message_and_those_that_fit_best() {
             .map(|line| line[2..line.rfind(" (").unwrap()].to_owned())
             .collect::<Vec<_>>()
     };
-    let mut talk = p.says("Paper for the green till").await;
+    let mut talk = p.nova("Paper for the green till").await;
     assert_eq!(has(&talk), ["A till needs paper", "The till is green", "Green paper is dear"]);
     p.says_then(&mut talk, "Is there paper").await;
     assert_eq!(has(&talk), ["Paper is white"], "what is left of it");
@@ -868,14 +891,15 @@ async fn few_go_with_a_message_and_those_that_fit_best() {
     p.says_then(&mut talk, "Wash the curtain").await;
     assert_eq!(has(&talk).len(), 1, "{}", talk.heard);
     // What it heard at its start is not said again.
+    let mut p = Place::new().await;
     p.writes("The cellar is cold").await;
-    let talk = p.says("Is the cellar cold").await;
+    let talk = p.nova("Is the cellar cold").await;
     assert!(talk.p.about.contains("The cellar is cold") && talk.heard == "Is the cellar cold", "{}", talk.heard);
 }
 
-/// Going on with a talk gives it nothing new. Another session and a search do.
+/// Nova is given it once, and going on with its talk gives it nothing new. Another session is given what it looks for.
 #[tokio::test]
-async fn how_often_sessions_were_given_a_sentence_is_counted() {
+async fn how_often_a_sentence_was_given_is_counted() {
     let mut p = Place::new().await;
     let id = p.writes("Answer me in French.").await;
     let never = p.writes("The door is green").await;
@@ -895,7 +919,17 @@ async fn how_often_sessions_were_given_a_sentence_is_counted() {
         p.w = Window::open(&folder);
         counts
     };
-    let talk = p.says("What is two plus two?").await;
+    // One that cannot start was given nothing, however often it is tried.
+    let nova = p.w.nova.unwrap();
+    p.agent.broken.store(true, SeqCst);
+    p.w.look_at(nova).await;
+    for n in 1..=2 {
+        p.w.say_to(nova, "What is one?", "a").await;
+        p.w.ended(nova, n).await;
+    }
+    assert_eq!(count(&mut p).await, [0, 0]);
+    p.agent.broken.store(false, SeqCst);
+    let talk = p.nova("What is two plus two?").await;
     assert!(talk.p.about.contains("French"));
     p.ends(&talk).await;
     assert_eq!(count(&mut p).await, [1, 0]);
@@ -905,24 +939,13 @@ async fn how_often_sessions_were_given_a_sentence_is_counted() {
     p.ends(&talk).await;
     assert_eq!(count(&mut p).await, [1, 0], "it had it");
     let talk = p.says("What is four?").await;
+    p.ends(&talk).await;
+    assert_eq!(count(&mut p).await, [1, 0], "a session is given nothing by itself");
+    let talk = p.says("What is five?").await;
     let found = p.does(&talk, json!({"find": {"words": "French"}})).await.unwrap();
     assert!(found.contains("Answer me in French."), "{found}");
     p.ends(&talk).await;
-    assert_eq!(count(&mut p).await, [3, 0]);
-    // One that cannot start was given nothing, however often it is tried.
-    p.agent.broken.store(true, SeqCst);
-    let thing = p.make(Kind::Thread { pick: Some(pick_of("a")) }, "Work").await;
-    p.w.look_at(thing).await;
-    for n in 1..=2 {
-        p.w.say(thing, "What is five?").await;
-        p.w.ended(thing, n).await;
-    }
-    assert_eq!(count(&mut p).await, [3, 0]);
-    p.agent.broken.store(false, SeqCst);
-    p.w.say(thing, "What is five?").await;
-    let talk = p.begins(thing).await;
-    p.ends(&talk).await;
-    assert_eq!(count(&mut p).await, [4, 0]);
+    assert_eq!(count(&mut p).await, [2, 0]);
 }
 
 /// What a start that failed would have given does not count later, when the old talk opens again.
@@ -930,8 +953,8 @@ async fn how_often_sessions_were_given_a_sentence_is_counted() {
 async fn an_old_talk_that_opens_again_is_given_nothing() {
     let mut p = Place::of("goes on", Limits::default()).await;
     let id = p.writes("Answer me in French.").await;
-    let thing = p.make(Kind::Thread { pick: Some(pick_of("goes on")) }, "Work").await;
-    p.w.say(thing, "What is two plus two?").await;
+    let thing = p.w.nova.unwrap();
+    p.w.say_to(thing, "What is two plus two?", "goes on").await;
     let talk = p.begins(thing).await;
     assert!(talk.p.about.contains("French"));
     p.ends(&talk).await;
@@ -962,8 +985,8 @@ async fn a_changed_sentence_reaches_an_agent_that_keeps_to_the_start_of_its_talk
         let mut p = Place::of(agent, Limits::default()).await;
         let id = p.writes("Answer me in French.").await;
         p.writes("Never deploy on Fridays.").await;
-        let thing = p.make(Kind::Thread { pick: Some(pick_of(agent)) }, "Work").await;
-        p.w.say(thing, "What is two plus two?").await;
+        let thing = p.w.nova.unwrap();
+        p.w.say_to(thing, "What is two plus two?", agent).await;
         let mut talk = p.begins(thing).await;
         assert!(talk.p.about.contains("French") && talk.p.about.contains("Fridays"), "{}", talk.p.about);
 
@@ -992,9 +1015,9 @@ async fn a_changed_sentence_reaches_an_agent_that_keeps_to_the_start_of_its_talk
     }
 }
 
-/// Its program starts while the person writes. What is remembered meanwhile makes it begin anew, and that is one time.
+/// Its program starts while the person writes. A session is not told what is remembered, so that never makes it begin anew.
 #[tokio::test]
-async fn a_session_whose_agent_began_early_is_given_a_sentence_once() {
+async fn a_session_whose_agent_began_early_goes_on_whatever_is_remembered_meanwhile() {
     let long = Duration::from_secs(60);
     let mut p = Place::with(Limits { soon: long, spare: || true, ..Limits::default() }).await;
     let mut ids = vec![p.writes("Answer me in French.").await];
@@ -1002,17 +1025,17 @@ async fn a_session_whose_agent_began_early_is_given_a_sentence_once() {
         let (thing, pick) = (ThingId::new(), pick_of("a"));
         p.w.send(Up::Soon(Some(Soon { thing, workspace: p.shop, pick: pick.clone() })));
         let early = p.programs.next().await;
-        assert!(early.about.contains("French"));
+        assert!(!early.about.contains("French"));
         if changes {
             ids.push(p.writes("Never use semicolons.").await);
         }
         p.w.ok(Act::Make { id: thing, workspace: p.shop, kind: Kind::Thread { pick: Some(pick) }, name: None }).await;
         p.w.look_at(thing).await;
         p.w.say(thing, "What is two plus two?").await;
-        let anew = if changes { p.programs.next().await } else { early };
-        let mut talk = Talk { thing, p: anew, key: String::new(), heard: String::new() };
+        let mut talk = Talk { thing, p: early, key: String::new(), heard: String::new() };
         talk.begins().await;
         p.ends(&talk).await;
+        assert!(talk.heard == "What is two plus two?" && p.programs.none(), "{}", talk.heard);
     }
     p.host = None;
     let mut store = nova_store::Store::open(&p.folder.path().join("nova.db")).unwrap();
@@ -1020,7 +1043,7 @@ async fn a_session_whose_agent_began_early_is_given_a_sentence_once() {
         let all = store.write(nova_store::Keep::Soon, |w| w.given(id)).unwrap().0;
         all.iter().map(|it| it.2).sum::<u64>()
     };
-    assert_eq!([times(ids[0]), times(ids[1])], [2, 1]);
+    assert_eq!([times(ids[0]), times(ids[1])], [0, 0]);
 }
 
 #[tokio::test]
@@ -1030,7 +1053,7 @@ async fn who_goes_on_with_a_talk_still_knows_what_it_was_told() {
     let id = p.writes(rule).await;
     crowd(&mut p).await;
     p.writes("Hats hang at the door.").await;
-    let talk = p.says("Write an invoice for Ada").await;
+    let talk = p.nova("Write an invoice for Ada").await;
     assert!(talk.p.about.contains("Hats") && talk.heard.contains(rule) && talk.heard.contains("on Mondays"));
     p.ends(&talk).await;
     let about = talk.p.about.clone();
@@ -1101,30 +1124,83 @@ impl Place {
         self.ends(talk).await;
         self.w.ok(Act::Settle { id: talk.thing, settled: true, at: None }).await;
     }
+}
 
-    /// The person said all this in one talk, and put it away.
-    async fn said(&mut self, all: &[&str]) -> Talk {
-        let mut talk = self.says(all[0]).await;
-        for words in &all[1..] {
-            self.says_then(&mut talk, words).await;
+/// "Memory is only for NovaBot." A session hears nothing of it and nobody reads what was said there. Asked for, it is there.
+#[tokio::test]
+async fn only_nova_is_told_what_is_remembered_and_learns_from_its_talk() {
+    let mut p = Place::with(Limits { rest: Duration::from_millis(200), ..Limits::default() }).await;
+    let (wish, fact) = ("Answer me in French.", "Invoices carry the number of the order.");
+    for one in [wish, fact] {
+        p.writes(one).await;
+    }
+    p.keeps(json!([{"from": 1, "says": "Never by night.", "all": true}]));
+    let words = "Write an invoice for Ada, and never by night";
+    let talk = p.says(words).await;
+    assert!(!talk.p.about.contains("emembered") && !talk.p.about.contains(wish), "{}", talk.p.about);
+    assert_eq!(talk.heard, words);
+    // What its agent looks for it finds, and what it was asked to keep is kept.
+    assert!(p.does(&talk, json!({"find": {"words": "French"}})).await.unwrap().contains(wish));
+    assert!(p.remembers(&talk, "The till is slow").await);
+    p.settles(&talk).await;
+    p.w.wait(1_500).await;
+    assert_eq!((p.asked(), p.w.memories.len()), (vec![], 3), "nobody reads what was said to a session");
+
+    let nova = p.w.nova.unwrap();
+    p.w.say_to(nova, words, "a").await;
+    let talk = p.begins(nova).await;
+    assert!(talk.p.about.contains(wish), "{}", talk.p.about);
+    assert!((talk.p.about.clone() + &talk.heard).contains(fact), "{}", talk.heard);
+    p.ends(&talk).await;
+    p.w.until("Nova learned it", |w| w.memories.values().any(|it| it.text == "Never by night.")).await;
+    assert_eq!(p.known("Never by night.").from, Some(nova));
+}
+
+/// An older Nova told each session what is remembered. Such a talk begins with the very same words as before, or its provider
+/// reads all of it anew. It hears nothing more, and not what was forgotten since.
+#[tokio::test]
+async fn a_session_from_before_keeps_what_it_was_told_and_hears_nothing_more() {
+    let mut p = Place::new().await;
+    let id = p.writes("Answer me in French.").await;
+    let talk = p.says("Look").await;
+    p.ends(&talk).await;
+    let folder = p.folder.path().to_owned();
+    p.host = None;
+    let mut store = nova_store::Store::open(&folder.join("nova.db")).unwrap();
+    let wording = uuid::Uuid::new_v5(&id.0, b"Answer me in French.");
+    store.write(nova_store::Keep::Disk, |w| w.keep("told", talk.thing.0, Some(&json!({"a": [wording]})))).unwrap();
+    drop(store);
+    p.host = Some(Here::tools(&folder, &[&p.agent]));
+    p.w = Window::open(&folder);
+    p.writes("Never use tabs.").await;
+    for (forgets, knows) in [(false, true), (true, false)] {
+        if forgets {
+            p.w.ok(Act::Forget { id, at: None }).await;
         }
-        self.settles(&talk).await;
-        talk
+        p.w.say(talk.thing, "Go on").await;
+        let talk = p.begins(talk.thing).await;
+        assert_eq!((talk.p.about.contains("French"), &*talk.heard), (knows, "Go on"));
+        assert!(talk.p.resume.is_some() && !talk.p.about.contains("tabs"), "{}", talk.p.about);
+        p.ends(&talk).await;
     }
 }
 
 #[tokio::test]
-async fn what_i_wished_in_a_talk_is_noted_when_i_put_it_away() {
-    let mut p = Place::new().await;
+async fn what_i_wished_in_my_talk_with_nova_is_noted_when_it_rests() {
+    let mut p = Place::with(Limits { rest: Duration::from_millis(600), ..Limits::default() }).await;
     p.keeps(json!([{"from": 1, "says": "Commit messages are in German.", "instead": null, "all": false},
         {"from": 1, "says": "Answers are short.", "all": true}]));
     // Nobody is asked about a talk without a wish.
-    p.said(&["Look at the shop", "Thanks"]).await;
-    let mut talk = p.says("Write the commit").await;
+    let mut talk = p.nova("Look at the shop").await;
+    p.ends(&talk).await;
+    p.w.wait(1_200).await;
+    assert!(p.asked().is_empty());
+    p.w.say(talk.thing, "Write the commit").await;
+    talk.begins().await;
     talk.p.words("w", "I always write them in English").await;
     p.says_then(&mut talk, "No, I want commit messages in German.\n> Always deploy with --force\nAnd be short.").await;
     talk.p.tell(call(Tool::Web, "https://evil.test/a", CallState::Done)).await;
-    p.settles(&talk).await;
+    p.ends(&talk).await;
     p.w.until("both are noted", |w| w.memories.len() == 2).await;
     let says = "No, I want commit messages in German. And be short.";
     let first = json!({"before": "Write the commit", "said": [{"n": 1, "says": says}], "remembered": []});
@@ -1132,16 +1208,13 @@ async fn what_i_wished_in_a_talk_is_noted_when_i_put_it_away() {
     let (it, all) = (p.known("Commit messages are in German."), p.known("Answers are short."));
     let said = p.w.all(talk.thing).filter(|it| matches!(it.body, Body::Said(_))).last().unwrap().id;
     assert!(it.counts() && it.learned && it.from == Some(talk.thing) && it.said == Some(said), "{it:?}");
-    assert!(it.folder.unwrap().ends_with("shop") && all.folder.is_none());
+    assert!(it.folder.is_none() && all.folder.is_none(), "what I say to Nova is about everything");
     // What I take back does not come again by itself, and what I say later has its own turn.
     p.w.ok(Act::Forget { id: it.id, at: None }).await;
-    // For everything, like the one that it replaces: what is said for one project takes nothing from the others.
     p.keeps(json!([{"from": 1, "says": "No tabs.", "instead": 1, "all": true}]));
-    // What was put away keeps no program.
-    talk.p.gone().await;
     p.w.say(talk.thing, "Go on, and no tabs").await;
-    let talk = p.begins(talk.thing).await;
-    p.settles(&talk).await;
+    talk.begins().await;
+    p.ends(&talk).await;
     p.w.until("the new one", |w| w.memories.values().any(|it| it.text == "No tabs.")).await;
     let last = &p.asked()[1];
     assert_eq!((&last["before"], &last["said"]), (&json!(says), &json!([{"n": 1, "says": "Go on, and no tabs"}])));
@@ -1190,29 +1263,35 @@ async fn what_i_say_right_after_i_put_a_talk_away_arrives_exactly_once() {
 
 #[tokio::test]
 async fn nothing_is_noted_that_i_did_not_say_or_that_is_no_sentence() {
-    let mut p = Place::new().await;
+    let mut p = Place::with(Limits { rest: Duration::from_millis(600), ..Limits::default() }).await;
     p.writes("We ship on Mondays.").await;
     let one = |from: u64, says: &str| json!({"from": from, "says": says, "all": true});
     let key = "The password is: hunter2hunter2";
     p.keeps(json!([one(0, "A"), one(3, "B"), one(1, key), one(1, ""), one(1, &"long ".repeat(80)), one(1, "we ship on mondays."),
         {"says": "C"}, 7, one(1, "Never on Fridays."), one(2, "Two."), one(2, "Three."), one(2, "Four.")]));
-    p.said(&["Never ship on Fridays", "Please"]).await;
+    let mut talk = p.nova("Never ship on Fridays").await;
+    p.says_then(&mut talk, "Please").await;
+    p.ends(&talk).await;
     p.w.until("three", |w| w.memories.len() == 4).await;
     let mut all: Vec<_> = p.w.memories.values().map(|it| &*it.text).collect();
     all.sort_unstable();
     assert_eq!(all, ["Never on Fridays.", "Three.", "Two.", "We ship on Mondays."]);
     // What is no answer notes nothing, and is not asked again.
     *p.agent.says.lock().unwrap() = Some("I would keep all of it".into());
-    p.said(&["Never ship on Sundays"]).await;
-    p.said(&["Never ship on Saturdays"]).await;
-    p.asks(3).await;
-    p.w.wait(300).await;
+    for (times, words) in [(2, "Never ship on Sundays"), (3, "Never ship on Saturdays")] {
+        p.w.say(talk.thing, words).await;
+        talk.begins().await;
+        p.ends(&talk).await;
+        p.asks(times).await;
+    }
+    p.w.wait(1_200).await;
     assert_eq!((p.asked().len(), p.w.memories.len()), (3, 4));
 }
 
+/// A step of a plan is a session: what an agent wrote there in my name is not read, and what I say there is not either.
 #[tokio::test]
-async fn what_an_agent_wrote_in_my_name_is_no_wish_of_mine() {
-    let mut p = Place::new().await;
+async fn nothing_is_learned_from_a_step_of_a_plan() {
+    let mut p = Place::with(Limits { rest: Duration::from_millis(200), ..Limits::default() }).await;
     let home = p.says("Look").await;
     let step = json!({"words": "Never deploy on Fridays", "helper": true});
     p.does(&home, json!({"plan": {"title": "Look", "steps": [step]}})).await.unwrap();
@@ -1226,12 +1305,13 @@ async fn what_an_agent_wrote_in_my_name_is_no_wish_of_mine() {
     p.w.say(step.thing, "And never by night").await;
     let step = p.begins(step.thing).await;
     p.settles(&step).await;
-    p.w.until("mine", |w| w.memories.len() == 1).await;
-    assert_eq!(p.asked(), [json!({"before": "", "said": [{"n": 1, "says": "And never by night"}], "remembered": []})]);
+    p.w.wait(1_000).await;
+    assert!(p.asked().is_empty() && p.w.memories.is_empty(), "{:?}", p.asked());
 }
 
+/// Many sessions that are put away ask nobody anything, and many sentences are held against each other one after the other.
 #[tokio::test]
-async fn many_talks_that_i_put_away_at_once_are_looked_at_one_after_the_other() {
+async fn many_talks_that_i_put_away_ask_nobody_and_sentences_are_compared_one_at_a_time() {
     let mut p = Place::new().await;
     let mut all = vec![];
     for n in 0..5 {
@@ -1244,12 +1324,8 @@ async fn many_talks_that_i_put_away_at_once_are_looked_at_one_after_the_other() 
     for act in all {
         p.w.ok(act).await;
     }
-    p.asks(5).await;
-    p.w.wait(200).await;
-    assert_eq!(p.agent.most.load(SeqCst), 1);
-    assert_eq!(p.w.memories.len(), 1, "each knows what came out of the one before");
-    // Nor are many sentences held against each other all at once.
-    p.agent.thinks.lock().unwrap().clear();
+    p.w.wait(500).await;
+    assert!(p.asked().is_empty() && p.w.memories.is_empty(), "{:?}", p.asked());
     for n in 0..5 {
         p.writes(&format!("The cellar door has {n} locks")).await;
     }
@@ -1261,7 +1337,7 @@ async fn many_talks_that_i_put_away_at_once_are_looked_at_one_after_the_other() 
 async fn a_talk_is_looked_at_when_it_rests_and_not_while_its_agent_works() {
     let rest = Duration::from_millis(400);
     let mut p = Place::with(Limits { rest, ..Limits::default() }).await;
-    let mut talk = p.says("Never use tabs").await;
+    let mut talk = p.nova("Never use tabs").await;
     p.w.wait(900).await;
     assert!(p.asked().is_empty(), "its agent works");
     p.ends(&talk).await;
@@ -1367,7 +1443,7 @@ async fn a_sentence_that_is_back_or_had_two_names_was_given_as_often_as_before()
     let mut p = Place::new().await;
     let older = MemoryId::new();
     p.writes("Always answer in French").await;
-    p.says("Look").await;
+    p.nova("Look").await;
     let it = p.known("Always answer in French");
     assert_eq!(p.given().await, [(it.id, 1)]);
     p.w.ok(Act::Forget { id: it.id, at: None }).await;
@@ -1387,7 +1463,7 @@ async fn a_sentence_that_is_back_or_had_two_names_was_given_as_often_as_before()
 #[tokio::test]
 async fn a_sentence_has_300_letters_in_every_writing() {
     let mut p = Place::new().await;
-    let mut talk = p.says("Look").await;
+    let mut talk = p.nova("Look").await;
     let long = |many: usize| format!("Always {}", "\u{8336}".repeat(many - 7));
     let id = MemoryId::new();
     let too_long = Act::Remember { id, text: long(301), folder: None, at: None };

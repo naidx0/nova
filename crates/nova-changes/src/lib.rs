@@ -154,7 +154,7 @@ impl Shelf {
             let repo = if folder.is_dir() {
                 Repo::open(folder, &tools.git, &self.home, self.merges.clone())
             } else {
-                no(NoCode::Missing, format!("The folder {} is not there.", folder.display()))
+                no(NoCode::Missing, format!("Can't find the folder {}.", folder.display()))
             };
             let mut books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
             // One was begun meanwhile, so this may be what lay there before.

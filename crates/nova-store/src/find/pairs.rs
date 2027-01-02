@@ -120,6 +120,7 @@ fn scoped_search_pairs() {
     let folder = tempfile::tempdir().unwrap();
     let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
     let (local, reply) = seed(&mut store, outside, replies);
+    store.indexes(1).unwrap();
     let finder = store.finder().unwrap();
     let expected = [Found { thing: local[0], item: None, around: "Local quartz".into() }];
     let matches: i64 =

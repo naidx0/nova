@@ -69,15 +69,15 @@ fn check(it: &Wrote) -> Result<(), No> {
     let Says { to, cc, bcc, text, .. } = &it.says;
     let mut all = to.iter().chain(cc).chain(bcc).peekable();
     if all.peek().is_none() {
-        return Err(wrong("Say to whom it goes."));
+        return Err(wrong("Add a recipient."));
     }
     if let Some(who) = all.find(|who| !is_address(&address_of(who))) {
-        return Err(wrong(format!("{who} is no address.")));
+        return Err(wrong(format!("{who} isn't an email address.")));
     }
     if text.len() > LONG {
-        return Err(wrong("This is too long for a letter."));
+        return Err(wrong("This email is too long."));
     }
-    if it.comes { Err(late("Its files are still on their way.")) } else { Ok(()) }
+    if it.comes { Err(late("Attachments are still loading.")) } else { Ok(()) }
 }
 
 /// The words of the letter that goes on, under those of the person.
@@ -98,11 +98,10 @@ fn quotes(heads: &Heads, who: &str, about: &str, text: &str) -> String {
 fn lacks_of(came: &Value) -> String {
     let files = match came["nameless"].as_u64().unwrap_or_default() {
         0 => String::new(),
-        1 => "One file without a name is not with it.".into(),
-        n => format!("{n} files without a name are not with it."),
+        1 => "One unnamed file isn't included.".into(),
+        n => format!("{n} unnamed files aren't included."),
     };
-    let words =
-        if came["cut"] == true { "The letter is very long, and only the beginning of its words is here." } else { "" };
+    let words = if came["cut"] == true { "This email is very long. Only the beginning is shown." } else { "" };
     [words, &files].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
@@ -137,7 +136,7 @@ pub async fn sends(host: Arc<Host>) {
                     Stage::Holds(then) if then == at && wait > 0 => it.stage = Stage::Holds(now() + undo),
                     Stage::Holds(then) if then == at => {
                         it.stage = Stage::Draft;
-                        it.wrong = "It did not go in time: this computer was asleep.".into();
+                        it.wrong = "This computer was asleep. The email is back in your drafts.".into();
                     }
                     _ => {}
                 }
@@ -172,13 +171,13 @@ impl Host {
             for mut it in b.wrote()? {
                 let came = std::mem::take(&mut it.comes);
                 if came {
-                    it.wrong = "The files of this letter are not here: Nova ended while they came.".into();
+                    it.wrong = "The attachments are missing because Nova closed while loading them.".into();
                 }
                 match it.stage {
                     Stage::Goes => it.stage = Stage::Unknown,
                     Stage::Holds(at) if at < now() - LATE => {
                         it.stage = Stage::Draft;
-                        it.wrong = "It did not go: Nova was not running then.".into();
+                        it.wrong = "It wasn't sent because Nova wasn't running.".into();
                     }
                     Stage::Sent(_) => {
                         b.drops_letter(&it.id.to_string())?;
@@ -208,7 +207,7 @@ impl Host {
         let all = self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some());
         let all = all.map_err(|e| no(NoCode::Failed, e.to_string()))?;
         let it = all.into_iter().find(|it| feed.strip_prefix(MAILS) == Some(&*it.id.to_string()));
-        it.ok_or_else(|| no(NoCode::Missing, "Its mailbox is not connected any more."))
+        it.ok_or_else(|| no(NoCode::Missing, "Its mailbox is no longer connected."))
     }
 
     async fn calls_mailbox(self: &Arc<Self>, it: &Server, what: &str, given: &Value) -> Result<Value, Fault> {
@@ -225,7 +224,7 @@ impl Host {
                 Some(it) => Some(it.clone()),
                 None => b.writes(&id.to_string())?,
             };
-            let Some(mut it) = had else { return Ok(Err(no(NoCode::Missing, "This letter is not there any more."))) };
+            let Some(mut it) = had else { return Ok(Err(no(NoCode::Missing, "This email no longer exists."))) };
             let was = it.clone();
             let done = does(&mut it);
             if done.is_ok() && it != was {
@@ -248,7 +247,7 @@ impl Host {
             let begun = crate::lock(&host.letters.begun).get(&id).cloned();
             begun.map_or_else(|| host.inbox.with(|b| b.writes(&id.to_string())), |it| Ok(Some(it)))
         });
-        let it = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not keep this letter.")))?;
+        let it = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova couldn't save this email.")))?;
         if says {
             self.letters.held.notify_one();
             self.waits_now();
@@ -257,7 +256,7 @@ impl Host {
     }
 
     fn writes_letter(self: &Arc<Self>, it: DoLetter) -> Result<(), No> {
-        let gone = || late("It has gone already.");
+        let gone = || late("It was already sent.");
         match it {
             DoLetter::Begin { .. } => Ok(()),
             DoLetter::Keep { id, says } => self.changes_letter(id, |it| match it.stage {
@@ -274,7 +273,7 @@ impl Host {
                         it.feed = feed;
                         Ok(())
                     }
-                    _ => Err(late("An answer goes from the mailbox that the letter came to.")),
+                    _ => Err(late("A reply is sent from the mailbox that received the email.")),
                 })
             }
             DoLetter::Send { id, says } => {
@@ -337,20 +336,18 @@ impl Host {
     /// Nova takes a copy: what the person does with theirs afterwards changes nothing of the letter.
     fn takes_file(self: &Arc<Self>, id: Uuid, from: &Path) -> Result<(), No> {
         let called = from.file_name().map(|it| it.to_string_lossy().into_owned()).unwrap_or_default();
-        let cannot = |_| no(NoCode::Failed, format!("Nova cannot read {called}."));
+        let cannot = |_| no(NoCode::Failed, format!("Nova can't read {called}."));
         let about = fs::metadata(from).map_err(cannot)?;
         if !about.is_file() {
-            return Err(wrong(format!("{called} is a folder. Only files go with a letter.")));
+            return Err(wrong(format!("{called} is a folder. You can only attach files.")));
         }
         let folder = self.letter_folder(id);
         let holds = |it: &Wrote| {
             if !matches!(it.stage, Stage::Draft | Stage::Unknown) {
-                return Err(late("It has gone already."));
+                return Err(late("It was already sent."));
             }
             if it.files.iter().map(|it| it.size).sum::<u64>() + about.len() > HEAVY {
-                return Err(wrong(format!(
-                    "{called} makes it larger than 25 MB, and mail takes no more in one letter."
-                )));
+                return Err(wrong(format!("{called} makes this email larger than the 25 MB limit.")));
             }
             Ok(())
         };
@@ -408,7 +405,7 @@ impl Host {
         let mut goes_on = None;
         if let Some(talk) = talk {
             let last = self.inbox.with(|b| b.last_letter(talk, begins != Begins::Forward))?;
-            let last = last.ok_or_else(|| no(NoCode::Missing, "This letter is not there any more."))?;
+            let last = last.ok_or_else(|| no(NoCode::Missing, "This email no longer exists."))?;
             it.feed.clone_from(&last.feed);
             let server = self.mailbox_of(&it.feed)?;
             let heads = self.heads_of(&server, &last.ext).await;
@@ -437,13 +434,11 @@ impl Host {
             }
             if heads.is_none() {
                 let what = match begins {
-                    Begins::Forward => ", so the files of this letter are not here.",
-                    _ if it.says.to.is_empty() => ". Say to whom it goes, or try it again.",
-                    _ => {
-                        ". It goes to the address that the letter came from, also when its answers are to go to another one."
-                    }
+                    Begins::Forward => ", so the attachments are missing.",
+                    _ if it.says.to.is_empty() => ". Add a recipient, or try again.",
+                    _ => ". It will be sent to the sender's address, even if replies should go to a different one.",
                 };
-                it.wrong = format!("Its mailbox does not answer now{what}");
+                it.wrong = format!("The mailbox isn't responding{what}");
             }
         } else {
             self.mailbox_of(&it.feed)?;
@@ -481,7 +476,7 @@ impl Host {
             return Ok(it);
         }
         let heads = self.heads_of(&server, &it.lacks).await;
-        let heads = heads.ok_or_else(|| no(NoCode::Failed, "Its mailbox does not answer now. Try it again."))?;
+        let heads = heads.ok_or_else(|| no(NoCode::Failed, "The mailbox isn't responding. Try again."))?;
         self.changes_letter(it.id, |it| {
             // The press on Send came first: it goes to whom the box showed then.
             if it.lacks.is_empty() {
@@ -533,7 +528,7 @@ impl Host {
                     it.note = lacks_of(&came);
                     it.files.extend(serde_json::from_value::<Vec<Paper>>(came["files"].clone()).unwrap_or_default());
                 }
-                Err(fault) => it.wrong = format!("The files of this letter are not here. {}", fault.words()),
+                Err(fault) => it.wrong = format!("The attachments are missing. {}", fault.words()),
             }
             Ok(())
         });
@@ -559,7 +554,7 @@ impl Host {
         let Some(_works) = self.core().working() else { return false };
         let goes = self.changes_letter(id, |it| {
             if !matches!(it.stage, Stage::Holds(at) if at <= now()) {
-                return Err(late("It was taken back."));
+                return Err(late("Canceled."));
             }
             it.stage = Stage::Goes;
             Ok(it.clone())

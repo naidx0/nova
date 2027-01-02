@@ -57,7 +57,7 @@ impl World {
 
     fn runs(&mut self, it: &str) -> Notice {
         let kind = AskKind::Permission { tool: Tool::Run, target: it.into(), always: false };
-        self.asks("Clean the build folder", "Run this command?", kind)
+        self.asks("Clean the build folder", "Allow this command?", kind)
     }
 
     fn chooses(&mut self, options: &[&str]) -> Notice {
@@ -92,8 +92,8 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
     let mut w = World::new();
     let asks = w.runs("rm -r builds/2026");
     let question = w.chooses(&["No refund", "As a voucher"]);
-    let failed = w.trouble("The tests fail", "2 of 48, both about the opening hours", None);
-    let limit = w.trouble("The plan's limit is reached", "This session stands still.", Some(w.app.now + 3_600_000));
+    let failed = w.trouble("Tests failed", "2 of 48, both about the opening hours", None);
+    let limit = w.trouble("Plan limit reached", "This session stands still.", Some(w.app.now + 3_600_000));
     let says =
         |it: &Notice| (it.tells, it.who.clone(), it.place.clone(), it.what.clone(), it.more.clone(), answers(it));
     let is = |tells, who: &str, what: &str, more: &str, answers: &str| {
@@ -104,14 +104,14 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
         is(
             Tells::Asks,
             "Clean the build folder",
-            "May I run this?",
+            "Allow this command?",
             "rm -r builds/2026",
-            "Allow*, Do not allow, Later"
+            "Allow*, Don't allow, Later"
         )
     );
     // Where a helper asks nobody, one reads that here too.
-    let alone = "Start another agent? It asks nobody before it runs a command.";
-    for (text, says) in [("Start another agent?", "May I start another agent?"), (alone, alone)] {
+    let alone = "Allow another agent? It runs commands without asking.";
+    for (text, says) in [("Allow another agent?", "Allow another agent?"), (alone, alone)] {
         let kind = AskKind::Permission { tool: Tool::Agent, target: "Read the prices".into(), always: false };
         assert_eq!(w.asks("Prices", text, kind).what, says);
     }
@@ -125,7 +125,7 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
         is(
             Tells::Failed,
             "Launch page",
-            "The tests fail",
+            "Tests failed",
             "2 of 48, both about the opening hours",
             "Try again*, Open, Later"
         )
@@ -133,8 +133,8 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
     // It goes on only when somebody says so, and that is why it can be answered.
     assert_eq!((limit.tells, &*limit.more), (Tells::Limit, ""));
     let says = answers(&limit);
-    assert!(says.starts_with("Go on ") && says.contains(" at ") && says.ends_with("*, Open, Later"), "{says}");
-    assert!(limit.what.starts_with("At its limit until "), "{}", limit.what);
+    assert!(says.starts_with("Resume at ") && says.ends_with("*, Open, Later"), "{says}");
+    assert!(limit.what.starts_with("Limit reached until "), "{}", limit.what);
     // What is done.
     let done = w.all[0].thread(w.space, "Round all prices");
     w.all[0].change(done, |t| (t.mark, t.line) = (Mark::Fresh, "All 48 tests pass".into()));
@@ -165,7 +165,7 @@ fn no_command_is_allowed_where_not_all_of_it_can_be_read() {
         ("rm a\rls".into(), false),
     ] {
         let it = w.runs(&runs);
-        let says = if whole { "Allow*, Do not allow, Later" } else { "Open*, Later" };
+        let says = if whole { "Allow*, Don't allow, Later" } else { "Open*, Later" };
         assert_eq!(answers(&it), says, "{runs:?}");
         assert!(it.more.chars().count() <= COMMAND + 1 && (!whole || it.more == runs), "{:?}", it.more);
     }
@@ -202,10 +202,11 @@ fn another_question_has_another_key_and_the_same_one_keeps_it() {
 fn a_limit_that_asks_counts_at_the_head_of_the_list_as_it_does_in_the_inbox() {
     let mut w = World::new();
     let head = |w: &World| {
-        let asks = |it: &nova_desk::Left| if let nova_desk::Left::Default { asks, .. } = it { Some(*asks) } else { None };
+        let asks =
+            |it: &nova_desk::Left| if let nova_desk::Left::Default { asks, .. } = it { Some(*asks) } else { None };
         w.app.desk.left().iter().find_map(asks).unwrap() as usize
     };
-    w.trouble("The plan's limit is reached", "This session stands still.", Some(w.app.now + 3_600_000));
+    w.trouble("Plan limit reached", "This session stands still.", Some(w.app.now + 3_600_000));
     assert_eq!((head(&w), w.app.desk.needs_me()), (1, 1));
 }
 

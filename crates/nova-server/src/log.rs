@@ -44,6 +44,6 @@ pub fn last(nova: &Nova, lines: usize) -> String {
 
 pub fn show(nova: &Nova) -> Said<ExitCode> {
     print!("{}", last(nova, SHOWN));
-    eprintln!("All of it: {}", file(nova).display());
+    eprintln!("Full log: {}", file(nova).display());
     Ok(ExitCode::SUCCESS)
 }

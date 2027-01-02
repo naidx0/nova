@@ -174,7 +174,7 @@
 .part-side.is-after { clip-path: inset(0 0 0 calc(var(--at) * 100%)); }
 .part-side .part-shot { position: absolute; inset: 0; }
 .part-shot.is-on-light { background: var(--words); }
-.part-shot.is-gone::after { content: 'This picture is not there'; position: absolute; inset: 0; display: grid; place-items: center; }
+.part-shot.is-gone::after { content: "Can't find this image"; position: absolute; inset: 0; display: grid; place-items: center; }
 .part-why { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12px; color: var(--words3); font: var(--second); text-align: center; }
 .part-edge { position: absolute; left: calc(var(--at) * 100%); top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--words); pointer-events: none; }
 .part-edge b { position: absolute; left: -14px; top: 50%; width: 30px; height: 30px; margin-top: -15px; display: grid; place-items: center; border-radius: 50%; background: inherit; color: var(--on-white); }

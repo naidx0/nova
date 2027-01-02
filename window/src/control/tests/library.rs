@@ -476,10 +476,10 @@ fn it_says_on_which_computer_it_waits() {
     let (mut s, _) = talk();
     opens(&mut s);
     // The card that invites says so, and what will stand here.
-    let empty = "Nothing made yet";
+    let empty = "Nothing here yet";
     s.until("nothing was made", |s| s.says(".library").starts_with(empty));
     studio(&mut s);
-    s.until("it waits", |s| s.says(".library") == "Looking on Studio");
+    s.until("it waits", |s| s.says(".library") == "Searching Studio");
     says(&mut s, vec![]);
     s.until("it has answered", |s| s.says(".library").starts_with(empty));
 }
@@ -491,7 +491,7 @@ fn the_cards_stay_where_they_are_while_a_computer_has_not_answered() {
     let all = things(&mut s, 9);
     library(&mut s, &all, 9);
     studio(&mut s);
-    s.until("it looks there", |s| s.says(".library-waits") == "Looking on Studio");
+    s.until("it looks there", |s| s.says(".library-waits") == "Searching Studio");
     let cards = |s: &mut Screen| s.all(".piece").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
     let (had, line) = (cards(&mut s), s.one(".library-waits"));
     let line = s.rect(line);
@@ -619,7 +619,7 @@ fn a_menu_counts_only_what_one_can_see() {
     studio(&mut s);
     says(&mut s, all);
     assert!(s.window.nova.desk.library_from().is_some());
-    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document67", "Picture67", "Table66"]);
+    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document67", "Image67", "Table66"]);
 }
 
 /// Of the newest part nothing shows, for all of it is code: the older ones are asked for all the same.
@@ -681,7 +681,9 @@ fn when_all_of_it_is_code_it_says_so() {
     let mut all = things(&mut s, 3);
     all.iter_mut().for_each(|it| it.is = Made::File("file:///shop/low.py".into()));
     knows(&mut s, &all, 3);
-    s.until("it says so", |s| s.says(".library").contains("Only code so far"));
+    s.until("it says so", |s| {
+        s.says(".library").contains("Only code files so far. Choose Code under Kind to see them.")
+    });
     takes(&mut s, "#made-kind", "Code");
     assert_eq!(s.all(".piece").len(), 3);
 }
@@ -700,7 +702,7 @@ fn it_is_narrowed_by_menus_and_the_order_is_kept() {
     for id in ["#made-project", "#made-agent", "#made-when"] {
         assert!(s.all(id).is_empty(), "{id}: one alone chooses nothing");
     }
-    let whole = ["All", "Document3", "Picture3", "Table3"];
+    let whole = ["All", "Document3", "Image3", "Table3"];
     assert_eq!(menu(&mut s, "#made-kind"), whole);
     takes(&mut s, "#made-by", "Name");
     let sorted = names(&s);
@@ -709,7 +711,7 @@ fn it_is_narrowed_by_menus_and_the_order_is_kept() {
     assert_eq!(names(&s), ["prices 2.csv", "prices 5.csv", "prices 8.csv"]);
     assert!(s.says("#made-kind").contains("Table"), "{}", s.says("#made-kind"));
     assert_eq!(menu(&mut s, "#made-kind"), whole, "so many there would be with each");
-    takes(&mut s, "#made-kind", "Picture");
+    takes(&mut s, "#made-kind", "Image");
     assert_eq!(names(&s).len(), 3);
     takes(&mut s, "#made-kind", "All");
     assert_eq!(names(&s), sorted);
@@ -745,7 +747,7 @@ fn a_menu_offers_only_what_is_there_with_what_is_chosen_in_the_others() {
     takes(&mut s, "#made-kind", "Document");
     takes(&mut s, "#made-when", "All");
     assert_eq!(menu(&mut s, "#made-when"), ["All", "Today1", "Earlier2"]);
-    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document3", "Picture3", "Table3"]);
+    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document3", "Image3", "Table3"]);
 }
 
 #[test]
@@ -842,7 +844,7 @@ fn a_card_of_a_computer_that_is_away_says_so_and_opens_no_file_of_this_one() {
             s.press_with(s.all(".piece-one")[1], PointerButton::Primary);
         }
         s.run(300.0);
-        assert!(told(&s).contains("Studio is away"), "{by_name}: {}", told(&s));
+        assert!(told(&s).contains("Studio is offline"), "{by_name}: {}", told(&s));
         assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
     }
 }
@@ -858,7 +860,7 @@ fn a_card_of_a_file_that_is_gone_says_so() {
     s.press_with(s.all(".piece-one")[0], PointerButton::Primary);
     s.run(1_000.0);
     let says = format!("{} {}", told(&s), s.text());
-    assert!(says.contains("is not there") || says.contains("not there any more"), "{says}");
+    assert!(says.contains("Can't find"), "{says}");
 }
 
 /// Broken, empty, of a kind that nobody knows, or with a name without end: each has its sign and the size of the others.
@@ -900,7 +902,7 @@ fn what_cannot_be_drawn_says_its_name_and_kind_and_a_long_name_ends_in_its_card(
             if n < 3 {
                 let small = s.part(card, ".made-small");
                 assert!(s.window.ui.children(small).is_empty(), "{n} has a picture of nothing");
-                let (name, kind) = [("broken.svg", "Picture"), ("empty.pdf", "PDF"), ("broken.png", "Picture")][n];
+                let (name, kind) = [("broken.svg", "Image"), ("empty.pdf", "PDF"), ("broken.png", "Image")][n];
                 let says = s.part(card, ".made-picture .made-none");
                 assert_eq!(s.window.ui.text_content(says), format!("{name}{kind}"));
                 let (says, room) = (s.rect(says), s.part(card, ".made-picture"));
@@ -973,7 +975,7 @@ fn it_says_that_an_older_nova_has_more_than_it_can_show() {
         })
     });
     s.run(300.0);
-    assert_eq!(s.says(".library-lacks"), "There is more on Studio. Update Nova there to see it.");
+    assert_eq!(s.says(".library-lacks"), "There are more files on Studio. Update Nova there to see them.");
     assert!(!s.all(".piece").is_empty(), "the newest stand there as before");
 }
 

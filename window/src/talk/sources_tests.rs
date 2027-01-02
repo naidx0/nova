@@ -6,7 +6,7 @@ use nova_model::{
     sources::{Own, Page, Read, Unread},
 };
 use stencil_ui::css::Property;
-use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, TextPos};
 
 use super::tests::hears;
 use crate::tests::Screen;
@@ -55,7 +55,7 @@ fn read_then() -> Read {
 
 /// So many, with names that no line has room for.
 fn many() -> Read {
-    let long = "How the ferry to the island came to be what it is, told by those who built it and by those who go with it every day of the year";
+    let long = "How the ferry to the island came to be what it is, told by those who built the project and by those who go with it every day of the year";
     let one = |n: u32| {
         let site =
             if n % 3 == 0 { "a-very-long-name-of-a-site-about-boats-and-harbours.example" } else { "harbour.example" };
@@ -220,17 +220,17 @@ fn one_press_shows_which_pages_and_one_more_what_could_not_be_read() {
     let tips: Vec<_> = s.all(".read-one").into_iter().map(|it| title(&s, it)).collect();
     assert_eq!(tips[0], "https://harbour.example/ferry\n14 May 2026\nSame text: https://copies.example/a/ferry");
     assert_eq!(tips[2], "https://boats.example/sunday\non Laptop");
-    assert_eq!(tips[3], "https://sea.example/boats\nOpened by the agent itself");
+    assert_eq!(tips[3], "https://sea.example/boats\nOpened by the agent");
     let now = stands(&mut s);
     assert_eq!(now[..now.len() - 1], was[..was.len() - 1], "it opens under the line, and the words stay");
     assert!(now.last().unwrap()[1] > was.last().unwrap()[1] + 80.0);
     let highs: Vec<_> = s.all(".read-one").into_iter().map(|it| s.rect(it)[3]).collect();
-    assert!(highs.iter().all(|it| *it <= 28.0), "{highs:?}");
-    assert_eq!(s.each(".read-rest"), ["2 could not be read, 2 searches"]);
+    assert!(highs.iter().all(|it| *it <= 30.0), "{highs:?}");
+    assert_eq!(s.each(".read-rest"), ["Couldn't read 2, 2 searches"]);
     assert!(s.all(".read-no").is_empty());
     s.press(".read-rest");
     s.run(600.0);
-    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot there", "club.example/ferryNeeds a sign-in"]);
+    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot found", "club.example/ferrySign-in required"]);
     assert_eq!(s.each(".read-own"), ["ferry island price", "last boat on sundays"]);
     let last = s.all(".read-one")[2];
     s.press_with(last, PointerButton::Primary);
@@ -256,11 +256,10 @@ fn opened_each_page_has_its_number_its_time_and_the_sentence_that_rests_on_it() 
         ["What it costs", "Boats on Sundays", "The ferry to the island", "sea.example/boats"]
     );
     assert_eq!(s.each(".read-one .read-site"), ["town.example", "boats.example", "harbour.example"]);
-    assert_eq!(
-        s.each(".read-one .read-when"),
-        ["1 h ago", "2 days ago", "5 min ago"],
-        "nobody knows when of the last one"
-    );
+    let tips: Vec<_> = s.all(".read-one").into_iter().map(|it| title(&s, it)).collect();
+    let when = ["Read 1 h ago", "Read 2 days ago", "Read 5 min ago"];
+    assert!(tips.iter().zip(when).all(|(tip, when)| tip.contains(when)), "the pointer is told when: {tips:?}");
+    assert!(!tips[3].contains("Read "), "nobody knows when of the last one");
     assert_eq!(
         s.each(".read-one .read-says"),
         [
@@ -272,7 +271,7 @@ fn opened_each_page_has_its_number_its_time_and_the_sentence_that_rests_on_it() 
     // The first one is as far under the line of the answer as one is from the next: from letters to letters.
     let tops: Vec<_> = s.all(".read-one .read-name").into_iter().map(|it| s.rect(it)).collect();
     let middle = |it: [f32; 4]| it[1] + it[3] / 2.0;
-    assert!((middle(tops[0]) - middle(line) - 24.0).abs() <= 1.0, "{line:?} {:?}", tops[0]);
+    assert!((middle(tops[0]) - middle(line) - 30.0).abs() <= 1.0, "{line:?} {:?}", tops[0]);
     let first = s.all(".read-one")[0];
     s.press_with(first, PointerButton::Primary);
     s.until("the page", |s| pages(s).iter().any(|it| it == "https://town.example/prices#adults"));
@@ -290,7 +289,105 @@ fn the_first_line_is_as_far_under_its_row_as_the_others_from_each_other() {
     all.push(s.one(".read-rest"));
     let middles: Vec<_> = all.into_iter().map(|it| s.rect(it)).map(|it| it[1] + it[3] / 2.0).collect();
     let far: Vec<_> = middles.windows(2).map(|it| it[1] - it[0]).collect();
-    assert!(far.len() == 5 && far.iter().all(|it| (it - 24.0).abs() <= 0.6), "{far:?}");
+    let (rest, far) = far.split_last().unwrap();
+    assert!(far.len() == 4 && far.iter().all(|it| (it - 30.0).abs() <= 0.6), "{far:?}");
+    assert!((40.0..=42.0).contains(rest), "what is no source is a group of its own: {rest}");
+}
+
+/// Where the words of each row of the list begin, from the left edge of the answer: its sign, its title, its site.
+fn edges(s: &mut Screen, rows: &str, part: &str) -> Vec<f32> {
+    let left = s.rect(s.one(".row-newest .answer .md"))[0];
+    s.all(&format!("{rows} {part}")).into_iter().map(|it| s.rect(it)[0] - left).collect()
+}
+
+/// Where the last letter of this stands.
+fn words_end(s: &mut Screen, from: NodeId) -> f32 {
+    let text = s.window.ui.children(from).to_vec().into_iter().find(|it| s.window.ui.node(*it).is_text());
+    let text = text.expect("words");
+    let long = s.window.ui.text_content(text).len();
+    let [a, b] = [0, long].map(|at| TextPos::new(&s.window.ui, text, at));
+    s.window.ui.text_rects(a, b).into_iter().map(|it| it.x + it.w).fold(0.0, f32::max)
+}
+
+/// "Spacing of those is a little off": whatever a source has, its sign and its title stand under those of the one before,
+/// and from the last line of one to the first of the next it is always as far.
+#[test]
+fn sources_stand_on_one_grid_however_long_a_title_is() {
+    let mut read = read_then();
+    read.pages[2].title = "What it costs to go to the island and back: ".repeat(4);
+    let mut s = answered(CITED, Some(read));
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        if s.all(".read-one").is_empty() {
+            s.press(".row-newest .read-pages");
+            s.run(600.0);
+        }
+        if s.all(".read-no").is_empty() {
+            s.press(".read-rest");
+            s.run(600.0);
+        }
+        leaves(&mut s);
+        // What stands at the end of a line ends where the words may end (decided 64).
+        let right = s.rect(s.one(".row-newest .answer .md"));
+        let sites: Vec<_> = s.all(".read-line .read-site").into_iter().map(|it| words_end(&mut s, it)).collect();
+        assert!(
+            sites.len() > 4 && sites.iter().all(|it| (it - right[0] - right[2]).abs() < 1.0),
+            "{wide}: {sites:?} {right:?}"
+        );
+        for part in [".read-sign", ".read-name"] {
+            let all = [edges(&mut s, ".read-one", part), edges(&mut s, ".read-no", part)].concat();
+            assert!(all.len() > 4 && all.iter().all(|it| (it - all[0]).abs() < 0.6), "{wide} {part}: {all:?}");
+        }
+        assert!(edges(&mut s, ".read-one", ".read-n")[0].abs() < 0.6, "the numbers begin where the answer does");
+        let own = edges(&mut s, ".read-own", ".read-name");
+        let names = edges(&mut s, ".read-one", ".read-name")[0];
+        assert!(own.len() == 2 && own.iter().all(|it| (it - names).abs() < 0.6), "{own:?}");
+        let long = s.rect(s.all(".read-one .read-name")[0]);
+        assert!((18.0..=54.5).contains(&long[3]) && (wide > 1000.0 || long[3] > 30.0), "{wide}: {long:?}");
+        // From the last words of one to the first of the next.
+        let firsts: Vec<_> = s.all(".read-one .read-name").into_iter().map(|it| s.rect(it)).collect();
+        let words: Vec<_> =
+            s.all(".read-one .read-name, .read-one .read-says").into_iter().map(|it| s.rect(it)).collect();
+        let over = |y: f32| words.iter().map(|it| it[1] + it[3]).filter(|it| *it <= y + 0.1).fold(0.0, f32::max);
+        let gaps: Vec<_> = firsts.iter().skip(1).map(|it| it[1] - over(it[1])).collect();
+        assert!(gaps.iter().all(|it| (it - 12.0).abs() < 0.6), "{wide}: {gaps:?}");
+    }
+}
+
+/// Numbers that the answer does not have say nothing: then the signs begin where the answer does.
+#[test]
+fn sources_have_a_number_only_where_the_answer_has_one() {
+    let mut s = answered(TEXT, Some(read()));
+    s.press(".row-newest .read-pages");
+    s.run(600.0);
+    assert_eq!((s.all(".read-one").len(), s.all(".read-n").len()), (4, 0));
+    assert!(edges(&mut s, ".read-one", ".read-sign").iter().all(|it| it.abs() < 0.6));
+}
+
+/// Two are told from each other without one. From three on the number says which is meant.
+#[test]
+fn two_sources_have_no_number_and_three_have() {
+    for many in [2, 3] {
+        let pages = [1, 2, 3].map(|n| page(n, &format!("https://harbour.example/{n}"), &format!("Ferry {n}"), ""));
+        let read = Read { pages: pages.into_iter().take(many).collect(), stands: true, ..Read::default() };
+        let text = "It leaves every 20 minutes [1](https://harbour.example/1), on Sundays until eight [2](https://harbour.example/2).";
+        let mut s = answered(text, Some(read));
+        s.press(".row-newest .read-pages");
+        s.run(600.0);
+        assert_eq!((s.all(".read-one").len(), s.all(".read-n").len()), (many, if many < 3 { 0 } else { 3 }));
+    }
+}
+
+/// The answer names it, and nobody saw that it was opened.
+#[test]
+fn a_source_that_nobody_opened_says_so() {
+    let pages = vec![page(1, "https://harbour.example/1", "Ferry", "")];
+    let text = "It leaves every 20 minutes [1](https://harbour.example/1), and it costs 4 euros [2](https://town.example/prices).";
+    let mut s = answered(text, Some(Read { pages, stands: true, ..Read::default() }));
+    s.press(".row-newest .read-pages");
+    s.run(600.0);
+    assert_eq!(s.each(".read-one .read-site"), ["harbour.example", "Not opened"]);
 }
 
 /// A word of the answer that leads to the web has the small sign of its site before it, as soon as that is known.
@@ -400,51 +497,19 @@ fn pictures_of_where_an_answer_comes_from() {
     }
 }
 
-/// The same as a person has it, with real pages: `NOVA_SIGNS=<folder>` has the sign of each site as `<site>.png`. They belong
-/// to those sites and never come into the repository.
-#[test]
-#[ignore = "it makes pictures, with the signs of real sites"]
-fn pictures_of_a_real_answer_from_the_web() {
-    let Some(folder) = std::env::var_os("NOVA_SIGNS").map(std::path::PathBuf::from) else { return };
-    let mut s = super::tests::talk("say Good");
-    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
-    let thing = super::tests::thing(&s);
-    let (gov, wiki, dates) = (
-        "https://www.gov.uk/when-do-the-clocks-change",
-        "https://en.wikipedia.org/wiki/Summer_time_in_Europe",
-        "https://www.timeanddate.com/time/change/germany",
-    );
-    let gone = "https://www.rmg.co.uk/stories/time/when-do-clocks-change-spring-forward-fall-back";
-    let own = ["clocks change 2027 Berlin London", "summer time 2027 dates"];
-    let read = Read {
-        pages: vec![
-            page(1, gov, "When do the clocks change?", ""),
-            page(2, wiki, "Summer time in Europe", ""),
-            page(3, dates, "Daylight Saving Time in Germany", ""),
-            Page { no: Some(Unread::NotThere), ..page(4, gone, "Page not found", "") },
-        ],
-        own: Own { many: 2, what: own.map(String::from).into() },
-        stands: true,
-        ..Read::default()
-    };
-    let text = "In 2027 the clocks change on the same two nights in both cities:\n\n\
-        - **28 March**, one hour forward. In Berlin 2:00 becomes 3:00, in London 1:00 becomes 2:00.\n\
-        - **31 October**, one hour back. In Berlin 3:00 becomes 2:00, in London 2:00 becomes 1:00.\n\n\
-        Both change at the same moment, so a call between them stays at its time.";
-    for url in [gov, wiki, dates] {
+/// An answer of a real agent from real pages, with the signs of their sites from `NOVA_SIGNS`: `<site>.png`.
+fn a_person_reads(s: &mut Screen, signs: &std::path::Path, asked: &str, text: &str, read: Read) {
+    let thing = super::tests::thing(s);
+    for url in read.pages.iter().filter(|it| it.no.is_none()).map(|it| &it.address) {
         let site = url.split('/').nth(2).unwrap();
-        let sign = std::fs::read(folder.join(format!("{site}.png"))).unwrap();
+        let sign = std::fs::read(signs.join(format!("{site}.png"))).unwrap();
         crate::pages::was_at(&mut s.window.nova, url, "A page");
         crate::pages::is_signed(&mut s.window.nova, url, &sign);
     }
     crate::nova::WALL.set(Some(60_000));
     let run = Some(RunId::new());
     let ended = Ended { why: Why::Done, took: 34_000, read: Some(read.into()), ..Ended::default() };
-    let all = [
-        asks("When do the clocks change in 2027, here in Berlin and in London?"),
-        Body::Words { text: text.into(), done: true },
-        Body::Ended(ended),
-    ];
+    let all = [asks(asked), Body::Words { text: text.into(), done: true }, Body::Ended(ended)];
     let rev = s.window.nova.desk.thing(thing).unwrap().rev + 1_000;
     let item = |(body, n)| Item { id: ItemId::new(), thing, n, rev, at: crate::nova::now(), run, stands: None, body };
     let items = all.into_iter().zip(1..).map(item).collect();
@@ -474,6 +539,39 @@ fn pictures_of_a_real_answer_from_the_web() {
     let items = Down::Items { thing, rev, items, older: Some(false), anew: true };
     s.window.nova.act(|d| d.hear(nova_desk::HERE, items));
     s.run(400.0);
+}
+
+/// The same as a person has it, with real pages: `NOVA_SIGNS=<folder>` has the sign of each site as `<site>.png`. They belong
+/// to those sites and never come into the repository.
+#[test]
+#[ignore = "it makes pictures, with the signs of real sites"]
+fn pictures_of_a_real_answer_from_the_web() {
+    let Some(folder) = std::env::var_os("NOVA_SIGNS").map(std::path::PathBuf::from) else { return };
+    let mut s = super::tests::talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let (gov, wiki, dates) = (
+        "https://www.gov.uk/when-do-the-clocks-change",
+        "https://en.wikipedia.org/wiki/Summer_time_in_Europe",
+        "https://www.timeanddate.com/time/change/germany",
+    );
+    let gone = "https://www.rmg.co.uk/stories/time/when-do-clocks-change-spring-forward-fall-back";
+    let own = ["clocks change 2027 Berlin London", "summer time 2027 dates"];
+    let read = Read {
+        pages: vec![
+            page(1, gov, "When do the clocks change?", ""),
+            page(2, wiki, "Summer time in Europe", ""),
+            page(3, dates, "Daylight Saving Time in Germany", ""),
+            Page { no: Some(Unread::NotThere), ..page(4, gone, "Page not found", "") },
+        ],
+        own: Own { many: 2, what: own.map(String::from).into() },
+        stands: true,
+        ..Read::default()
+    };
+    let text = "In 2027 the clocks change on the same two nights in both cities:\n\n\
+        - **28 March**, one hour forward. In Berlin 2:00 becomes 3:00, in London 1:00 becomes 2:00.\n\
+        - **31 October**, one hour back. In Berlin 3:00 becomes 2:00, in London 2:00 becomes 1:00.\n\n\
+        Both change at the same moment, so a call between them stays at its time.";
+    a_person_reads(&mut s, &folder, "When do the clocks change in 2027, here in Berlin and in London?", text, read);
     for (name, press) in [("shut", ""), ("open", ".row-newest .read-pages"), ("all", ".read-rest")] {
         if !press.is_empty() {
             s.press(press);
@@ -486,4 +584,62 @@ fn pictures_of_a_real_answer_from_the_web() {
         }
     }
     crate::nova::WALL.set(None);
+}
+
+/// Two sources, fifteen with a title that is three lines long, and one that nobody quotes: shut and open, wide and narrow.
+#[test]
+#[ignore = "it makes pictures, with the signs of real sites"]
+fn pictures_of_sources_on_one_grid() {
+    let Some(folder) = std::env::var_os("NOVA_SIGNS").map(std::path::PathBuf::from) else { return };
+    let all = [
+        ("https://www.gov.uk/when-do-the-clocks-change", "When do the clocks change?"),
+        ("https://en.wikipedia.org/wiki/Summer_time_in_Europe", "Summer time in Europe"),
+        (
+            "https://www.timeanddate.com/time/change/germany",
+            "Daylight Saving Time Changes in Germany: when the clocks go forward and back in Berlin, Hamburg and Munich in every year from 1916 until 2030, with sunrise and sunset on each of these days",
+        ),
+        ("https://www.ptb.de/cms/en/summertime", "Summer time"),
+        ("https://www.bbc.co.uk/news/uk-clocks-change", "Clocks change: why do we do it?"),
+        ("https://www.britannica.com/science/Daylight-Saving-Time", "Daylight Saving Time"),
+        ("https://www.nist.gov/pml/daylight-saving-time-rules", "Daylight Saving Time Rules"),
+        ("https://www.rmg.co.uk/stories/time/clocks-change", "When do the clocks change?"),
+        ("https://www.iana.org/time-zones", "Time Zone Database"),
+        ("https://developer.mozilla.org/docs/Intl", "Intl"),
+        ("https://de.wikipedia.org/wiki/Sommerzeit", "Sommerzeit"),
+        ("https://www.metoffice.gov.uk/weather/clocks-change", "When do the clocks change?"),
+        ("https://www.theguardian.com/clock-changes", "Clock changes"),
+        ("https://www.nationalgeographic.com/daylight-saving", "Why daylight saving time exists"),
+        ("https://www.reuters.com/world/europe/clock-changes", "Europe and its clock changes"),
+    ];
+    let says = [
+        "In 2027 the clocks go forward on **28 March** [1](https://www.gov.uk/when-do-the-clocks-change).",
+        "They go back on **31 October** at the same moment in both cities, so a call between Berlin and London stays at its time [2](https://en.wikipedia.org/wiki/Summer_time_in_Europe).",
+        "In Berlin 2:00 becomes 3:00, in London 1:00 becomes 2:00 [3](https://www.timeanddate.com/time/change/germany).",
+    ];
+    let read = |many: usize| Read {
+        pages: all.iter().take(many).zip(1..).map(|((url, name), n)| page(n, url, name, "")).collect(),
+        stands: true,
+        ..Read::default()
+    };
+    for (name, many, text) in [
+        ("two", 2, says[..2].join("\n\n")),
+        ("fifteen", 15, says.join("\n\n")),
+        ("plain", 4, "On 28 March and on 31 October.".into()),
+    ] {
+        let mut s = super::tests::talk("say Good");
+        s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+        a_person_reads(&mut s, &folder, "When do the clocks change in 2027?", &text, read(many));
+        s.press(".row-newest .read-pages");
+        s.run(600.0);
+        s.over_nothing();
+        for look in [nova_desk::Ground::Black, nova_desk::Ground::Night] {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.shots(
+                &format!("sources-{name}-{}", look.key()),
+                &[(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)],
+                500.0,
+            );
+        }
+        crate::nova::WALL.set(None);
+    }
 }

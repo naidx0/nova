@@ -1,6 +1,7 @@
 //! A talk: its rows, of which only those near the eye exist, over their end the box, and in that a question.
 
 mod activity;
+pub mod aside;
 mod ask;
 pub mod by_page;
 mod chart;
@@ -8,6 +9,10 @@ pub mod compose;
 pub mod crew;
 pub use crew::Watched;
 pub use passed::chosen_blocks;
+#[cfg(test)]
+mod aside_tests;
+#[cfg(test)]
+mod at_end_tests;
 #[cfg(test)]
 mod beat_tests;
 #[cfg(test)]
@@ -127,9 +132,9 @@ mod sources;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
-mod story_tests;
-#[cfg(test)]
 mod stopped_tests;
+#[cfg(test)]
+mod story_tests;
 #[cfg(test)]
 mod stream_tests;
 mod swap;
@@ -390,6 +395,9 @@ pub struct Talk {
     question: NodeId,
     /// So high a card of questions stands over the box.
     card: f32,
+    /// And all that waits there. What waits became its line in this picture, or the other way.
+    asks_high: f32,
+    turned: bool,
     /// The field and what stands behind its caret.
     field: NodeId,
     quiet: NodeId,
@@ -397,6 +405,8 @@ pub struct Talk {
     eye: Rc<Eye>,
     /// The line that was pressed just now, where it stood and how high it was.
     pressed: Option<(NodeId, f32, f32)>,
+    /// It is the last line of the talk, right over the box, and what it opens is the new end.
+    at_end: bool,
     /// The row of the line that was pressed last. It can be drawn anew, and is the same one all the same.
     line_row: Option<RowId>,
     /// Its line stood for one step alone, and that step takes its place: its row is another one, and nothing is known of that yet.
@@ -520,7 +530,7 @@ impl Talk {
                 on:dragleave={|doc: &mut Document, ev: &mut Event| doc.remove_class(ev.current, "talk-takes")}
                 on:drop={move |doc: &mut Document, ev: &mut Event| given::dropped(doc, ev, thing)}>
                 <div ref={&mut fades} class="talk-fades"></div>
-                <div ref={&mut scroll} class="talk-scroll scrolls" role="log" aria-label="Conversation"
+                <div ref={&mut scroll} class="talk-scroll scrolls" role="log" aria-label="Session"
                     on:scroll={move |doc: &mut Document, ev: &mut Event| {
                         let (y, most) = (doc.node(ev.current).scroll.y, doc.max_scroll(ev.current).y);
                         let (was, ends) = (seen.y.get(), most - seen.room.get() - y < 2.0);
@@ -551,7 +561,7 @@ impl Talk {
                 <div ref={&mut back}></div>
                 <div ref={&mut came}></div>
                 <div ref={&mut dock} class="dock"></div>
-                <button ref={&mut to_end} class="glass clear icon to-end" title="To the end" aria-label="To the end" on:click={move |doc: &mut Document, _: &mut Event| {
+                <button ref={&mut to_end} class="glass clear icon to-end" title="Scroll to bottom" aria-label="Scroll to bottom" on:click={move |doc: &mut Document, _: &mut Event| {
                     by_page::to_end(doc, &goes);
                     soon(doc, |n| n.focus_box());
                 }}><i:arrow-down/></button>
@@ -639,14 +649,25 @@ thread_local! {
     pub static ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Where what waits for the person stands at this box.
+fn place_id(thing: ThingId) -> String {
+    format!("at-box-{thing}")
+}
+
 impl Talk {
     /// It came from the talk, or it went and what stands over it comes down onto the box.
-    fn over_card(&mut self, doc: &mut Document, high: f32) {
-        let was = std::mem::replace(&mut self.card, high);
+    /// `all`: so high stands all that waits there. What becomes its line, or comes out of it, takes them along as well.
+    fn over_card(&mut self, doc: &mut Document, high: f32, all: f32) {
+        let (was, had) = (std::mem::replace(&mut self.card, high), std::mem::replace(&mut self.asks_high, all));
         crate::shown::card::lands(doc);
-        if high == 0.0 && was > 0.0 && self.at_once != f64::INFINITY && !crate::pace::at_once(doc) {
+        let by = match () {
+            () if std::mem::take(&mut self.turned) => all - had,
+            () if high == 0.0 => -was,
+            () => 0.0,
+        };
+        if by != 0.0 && self.at_once != f64::INFINITY && !crate::pace::at_once(doc) {
             for node in doc.query_all_in(self.dock, ".over-lines, .box-above").unwrap_or_default() {
-                crate::glide::goes(doc, node, Vec2::new(0.0, -was), crate::glide::SLIDES);
+                crate::glide::goes(doc, node, Vec2::new(0.0, by), crate::glide::SLIDES);
             }
         }
     }
@@ -861,6 +882,13 @@ impl Talk {
             all.truncate(gone);
         }
         all.into_iter().rev().find(stands).map(|it| (it.0, it.2))
+    }
+
+    /// This line is under the last words of the talk, and nothing stands under it.
+    fn is_last(&self, doc: &Document, line: NodeId) -> bool {
+        let row = doc.closest(line, ".told").and_then(|_| doc.closest(line, ".talk-row"));
+        let down = |it| doc.offset_in(it, self.scroll).y;
+        row.is_some_and(|row| down(self.end) - down(row) - doc.box_size(row).h < ONE)
     }
 
     /// The line that was pressed last, in the row that took the place of its own.
@@ -1186,8 +1214,7 @@ impl Area for Talk {
                 })
             });
         let lent = news.own::<crate::windows::Lending>() || news.own::<crate::pages::Web>();
-        let own = news.own::<ask::Mine>()
-            || news.own::<Looks>()
+        let own = news.own::<Looks>()
             || news.own::<sees::Sees>()
             || news.own::<voice::Voice>()
             || crate::fresh::changed(news)
@@ -1238,6 +1265,7 @@ impl Area for Talk {
             }
             let high = doc.rect(line.0).raw().h;
             (self.pressed, self.at_once, self.softly) = (Some((line.0, line.1, high)), nova.clock, nova.clock + SOON);
+            self.at_end = self.is_last(doc, line.0);
             self.line_row = doc.closest(line.0, ".talk-row").and_then(|it| rows::line_of(doc, it)).map(|it| it.0);
             let step = nova.desk.gave_place(thing).filter(|it| self.line_row == Some(it.0));
             self.gave_place = step.is_some();
@@ -1451,7 +1479,10 @@ impl Area for Talk {
         }
         #[cfg(test)]
         DRAWS.set(DRAWS.get() + 1);
-        self.asked.turn(nova, thing);
+        if self.asked.turn(nova, thing) {
+            // Where the talk ended over it, its words stay as they are, and what comes next takes the room that it left.
+            (self.turned, self.leaves) = (true, self.leaves.max(nova.clock + SOON));
+        }
         crate::reach::back(doc, self.back, nova, thing);
         trace::back(doc, self.came, nova, thing);
         let it = compose::draw(doc, self.dock, nova, thing, &self.asked);
@@ -1471,7 +1502,7 @@ impl Area for Talk {
             self.sent_item = nova.desk.said_waiting(thing).iter().map(|it| it.item).max_by_key(|it| it.0);
         }
         if self.glass {
-            let lines = ".question, .left-behind, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
+            let lines = ".question, .aside-line, .left-behind, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
             let line = first(doc, lines).is_some();
             doc.toggle_class(self.at, "talk-ends", line);
         }
@@ -1482,15 +1513,17 @@ impl Area for Talk {
     /// counts it once more, and has the last word.
     fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
         self.ahead = None;
+        let near = crate::plans::near::beat(doc, nova, self.thing);
         let (y, since) = (doc.node(self.scroll).scroll.y, (nova.clock - self.clock).min(0.1));
-        let [end, high] = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova))?;
+        let goes = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova));
+        let Some([end, high]) = goes else { return near };
         let mut speed = self.speed;
         let left = glide((end - y).min(high), &mut speed, since);
         let to = if left > 0.5 { end - left } else { end };
         self.ahead = Some([y, to]);
         self.eye.y.set(to);
         doc.set_scroll(self.scroll, 0.0, to);
-        None
+        near
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
@@ -1609,8 +1642,10 @@ impl Area for Talk {
         // A card that waits there is as the box itself: the talk ends over it, and when it goes nothing of the talk comes down.
         let card = doc.query_all_in(self.question, ".over-card:not(.card-goes)").unwrap_or_default();
         let card = card.first().map_or(0.0, |it| doc.rect(*it).raw().h);
+        // So is the line of what was put aside: it can stand there for long, and nothing that comes is read through it.
+        let card = if self.asked.is_aside() { question } else { card };
+        self.over_card(doc, if self.asked.is_loose() || self.asked.is_aside() { card } else { 0.0 }, question);
         let question = question - card;
-        self.over_card(doc, if self.asked.is_loose() { card } else { 0.0 });
         let [says, line, left] = self.over_box.map(|it| it.filter(|it| doc.is_attached(*it)));
         let alone =
             line.or(left).is_some() && question + card < 1.0 && says.is_none_or(|it| doc.rect(it).raw().h < 1.0);
@@ -1780,7 +1815,18 @@ impl Area for Talk {
             let ends = rect.y + rect.h - dock * part - room - now.h.min(high);
             let hides = open(doc, line) && ends - stood < shows.unwrap_or(ONE * part);
             let least = (ends - shows.unwrap_or(SHOWS * part)).max(rect.y + TOP * part);
-            let y = doc.node(self.scroll).scroll.y + now.y - if hides { stood.min(least) } else { stood };
+            let y = doc.node(self.scroll).scroll.y + now.y;
+            // Under what Nova said last that line is the end of the talk. All that it opens comes up over the box, and where that is
+            // more than half of the page the line stands in the middle: what was said is over it, what was done under it.
+            let middle = rect.y + (rect.h - dock * part - room) / 2.0;
+            let stands = if self.at_end && shows.is_none() && open(doc, line) {
+                stood.min((y - end).max(middle))
+            } else if hides {
+                stood.min(least)
+            } else {
+                stood
+            };
+            let y = y - stands;
             let lacks = y - doc.max_scroll(self.scroll).y;
             if !open(doc, line) {
                 self.shuts = nova.clock + SOON;
@@ -1954,7 +2000,9 @@ impl Area for Talk {
         }
     }
 
-    fn leaves(&mut self, _: &mut Document, nova: &Nova) {
+    fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        let thing = self.thing;
+        soon(doc, move |n| crate::plans::near::gone(n, thing));
         let mut all = nova.see::<Places>().0.borrow_mut();
         match self.back_to.or(self.stands) {
             Some(it) => _ = all.insert(self.thing, it),

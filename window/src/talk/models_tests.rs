@@ -614,7 +614,7 @@ fn pictures_of_how_a_session_begins() {
     s.press(".pane.on [aria-label=More]");
     s.run(400.0);
     s.shot("beside-more");
-    s.choose("New session beside");
+    s.choose("New session to the side");
     s.run(900.0);
     s.shot("beside");
 }
@@ -673,7 +673,7 @@ fn a_model_is_for_its_chat_until_one_press_makes_it_the_one_of_new_chats() {
         s.run(500.0);
         assert!(s.all(".models-new").is_empty(), "{wide}: they begin with it already");
         takes(&mut s, "GPT-6.2 Sol");
-        assert_eq!(s.each(".models-new"), ["Use for new chats"], "{wide}");
+        assert_eq!(s.each(".models-new"), ["Set as default"], "{wide}");
         // It stands on the line of its model, whose name stays whole beside it.
         let (press, name) = (s.one(".models-new"), s.one(".model-row:has(.models-new) .models-name"));
         assert_eq!(s.window.ui.text_content(name), "GPT-6.2 Sol");
@@ -1051,7 +1051,7 @@ fn add_has_the_agents_that_one_cannot_use_yet_each_with_one_press() {
         let all = s.each(".models-other");
         assert!(all.len() == 2, "{wide}: {all:?}");
         assert!(all[0] == "Grok BuildSign in", "{wide}: {all:?}");
-        assert!(all[1] == "Devingoes with a Devin planInstall", "{wide}: {all:?}");
+        assert!(all[1] == "Devinworks with a Devin planInstall", "{wide}: {all:?}");
         for name in ["Grok Build", "Devin"] {
             let it = s.all(".models-other").into_iter().find(|it| s.window.ui.text_content(*it).starts_with(name));
             let it = it.unwrap();
@@ -1159,7 +1159,7 @@ fn opencode_says_that_it_has_no_model_yet_and_tries_again_from_the_list() {
         s.run(500.0);
         let it = s.all(".models-provider").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("OpenCode"));
         let it = it.unwrap_or_else(|| panic!("its line: {:?}", s.each(".models .row")));
-        assert_eq!(s.window.ui.text_content(it), "OpenCodehas no model yetTry againSign in", "{wide}");
+        assert_eq!(s.window.ui.text_content(it), "OpenCodehas no models yetTry againSign in", "{wide}");
         s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
         s.run(200.0);
         s.shot(&format!("models-opencode-no-model-{n}"));

@@ -139,7 +139,7 @@ pub fn has_free(agent: &str) -> bool {
 /// What its maker writes about its free models, so that one knows it before the first word:
 /// https://opencode.ai/docs/zen/#privacy. Which of them do changes all the time.
 pub fn learns(agent: &str) -> &'static str {
-    if has_free(agent) { "Some free models may be trained on what you send" } else { "" }
+    if has_free(agent) { "Some free models may train on what you send" } else { "" }
 }
 
 /// How much its installer loads, where that is so much that one waits for it.
@@ -171,13 +171,13 @@ pub const USES: [Use; 6] = [
     // https://code.claude.com/docs/en/legal-and-compliance.
     Use {
         id: "anthropic",
-        pays: "Not permitted by Anthropic",
+        pays: "Not allowed by Anthropic",
         asks: false,
-        says: "Anthropic does not permit its plans in other programs",
+        says: "Anthropic doesn't allow its plans in other apps",
     },
     Use { id: "xai-oauth", pays: "Your plan", asks: true, says: "" },
     Use { id: "github-copilot", pays: "Your plan", asks: true, says: "" },
-    Use { id: "openrouter", pays: "Pay by use", asks: false, says: "" },
+    Use { id: "openrouter", pays: "Pay as you go", asks: false, says: "" },
     // https://stencil.so/legal/terms, 3.5.
     Use {
         id: "stencil",
@@ -242,7 +242,7 @@ pub fn says_nobody(agent: &str) -> bool {
 
 /// Where else its one sign-in counts, by what its maker says: who changes it here changes it there.
 pub fn reaches(agent: &str) -> Option<&'static str> {
-    (agent == "antigravity").then_some("in the Antigravity app")
+    (agent == "antigravity").then_some("the Antigravity app")
 }
 
 /// Its installer signs in by itself, so what Nova would type there goes into its questions.
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(it.windows, "winget install --id Anomaly.OpenCode --exact --source winget");
         assert!(has_free("opencode") && !takes_others("opencode") && !signs_in_itself("opencode"));
         assert_eq!(under("opencode"), "Free models");
-        assert_eq!(learns("opencode"), "Some free models may be trained on what you send");
+        assert_eq!(learns("opencode"), "Some free models may train on what you send");
         assert!(KNOWN.iter().all(|it| learns(it.agent).is_empty() != has_free(it.agent)));
         let sign_in = "'/My tools/opencode' auth login".into();
         let info = AgentInfo { name: "opencode".into(), sign_in, ..AgentInfo::default() };

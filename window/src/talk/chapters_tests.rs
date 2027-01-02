@@ -34,7 +34,7 @@ fn what_it_says_first_is_the_head_of_its_steps() {
     let head = t.s.one(".told-chapter");
     assert_eq!(t.part(head, ".told-name"), "I look.");
     assert_eq!((t.s.all(".told-sign .glyph").len(), t.s.all(".told-over").len()), (1, 0), "it is at work");
-    let step = t.step("Run the tests");
+    let step = t.step("Run tests");
     let icon = |t: &Told, it| t.s.window.ui.query_all_in(it, ".ico").unwrap()[0];
     let (sign, icon) = (t.s.one(".told-chapter .told-sign"), icon(&t, step));
     let (sign, icon) = (t.s.rect(sign)[0], t.s.rect(icon)[0]);
@@ -77,7 +77,7 @@ fn forty_files_read_are_one_line_that_opens_into_each_of_them() {
     t.does(runs("npm test"));
     t.opens();
     // All of them, the last ones in their own lines as before.
-    let all = (0..40).map(|n| format!("Read part-{n}.ts")).chain(["Run the tests".into()]).collect::<Vec<_>>();
+    let all = (0..40).map(|n| format!("Read part-{n}.ts")).chain(["Run tests".into()]).collect::<Vec<_>>();
     assert!(t.lines().iter().all(|it| all.contains(it)) && t.lines().len() > 12, "{:?}", t.lines());
     let line = t.s.all(".told-does")[0];
     let y = t.high(line);
@@ -126,7 +126,7 @@ fn of_forty_mixed_steps_the_one_that_failed_is_always_said() {
             });
             let (line, stands) = (line.collect::<Vec<_>>(), red.iter().map(|it| &*it.0).collect::<Vec<_>>());
             assert!(
-                stands == ["Run the tests"] && line.is_empty() || stands.is_empty() && line == ["2 failed"],
+                stands == ["Run tests"] && line.is_empty() || stands.is_empty() && line == ["2 failed"],
                 "after step {n}: {red:?} {line:?}"
             );
         }
@@ -162,7 +162,7 @@ fn a_step_that_is_over_goes_into_the_line_above_in_one_movement() {
         assert_eq!(
             (t.lines(), t.s.each(".told-quiet")),
             (
-                ["Read three.ts", "Edit four.ts", "Run the tests"].map(String::from).to_vec(),
+                ["Read three.ts", "Edit four.ts", "Run tests"].map(String::from).to_vec(),
                 vec!["Read 1 file, changed 1 file".into()]
             )
         );
@@ -306,7 +306,7 @@ fn the_time_over_the_box_is_that_of_the_turn_whatever_it_says() {
         t.says(id, n, Body::Call(ran(of, "")), 0);
     }
     let (id, n) = t.does(call(Tool::Agent, "Who else rounds", CallState::Running, ""));
-    stands(&mut t, "Waits for Who else rounds");
+    stands(&mut t, "Waiting for Who else rounds");
     t.says(id, n, Body::Call(call(Tool::Agent, "Who else rounds", CallState::Done, "")), 0);
     t.puts(Body::Words { text: "It is".into(), done: false }, 0);
     stands(&mut t, "Writing");

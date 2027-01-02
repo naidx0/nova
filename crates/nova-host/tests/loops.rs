@@ -226,7 +226,7 @@ async fn a_helper_that_broke_as_it_gave_places_begins_once_and_so_do_the_others(
     assert!(programs.none(), "one was started twice");
 }
 
-const BROKE: &str = "Nova broke here. Send again.";
+const BROKE: &str = "Nova ran into a problem. Send it again.";
 
 /// Nobody had the message yet, so its session begins again by itself. When that breaks too, the person decides.
 #[tokio::test]
@@ -347,7 +347,7 @@ async fn a_memory_that_was_being_shortened_as_nova_broke_is_as_before_and_says_s
     w.ended(thing, 1).await;
     breaks(folder.path(), "turns", 1);
     w.ok(Act::Shorten { thing }).await;
-    let says = "The memory of the agent is as before: Nova broke here.";
+    let says = "Couldn't compact memory: Nova ran into a problem.";
     w.until("it says so", |w| w.notes(thing) == [says] && !w.busy(thing)).await;
     w.say(thing, "say Again").await;
     w.ended(thing, 2).await;
@@ -371,7 +371,7 @@ async fn a_session_that_breaks_while_nothing_can_be_kept_says_so_later() {
     w.wait(8_000).await;
     assert!(w.ends(thing).is_empty());
     other.execute_batch("ROLLBACK").unwrap();
-    let broke = Why::Failed("Nova broke here. Send again.".into());
+    let broke = Why::Failed("Nova ran into a problem. Send it again.".into());
     w.until("it says so", |w| w.ends(thing).first() == Some(&broke) && !w.busy(thing)).await;
     w.say(thing, "say good again").await;
     w.until("it goes on", |w| w.words(thing).last() == Some(&"good again") && !w.busy(thing)).await;
@@ -398,7 +398,7 @@ async fn who_writes_before_nova_could_say_that_it_broke_sees_no_older_state_afte
         other.execute_batch("ROLLBACK").unwrap();
         // The window itself breaks when a row goes back in time.
         let item = w.say(thing, "say on").await;
-        let broke = Why::Failed("Nova broke here. Send again.".into());
+        let broke = Why::Failed("Nova ran into a problem. Send it again.".into());
         w.until("it says so", |w| w.ends(thing).first() == Some(&broke) && !w.busy(thing)).await;
         // On a busy machine it stands at the store in that very moment and says it first. Then this was said to the next turn.
         let is_first = |it: &&nova_model::Item| it.id == item || matches!(it.body, Body::Ended(_));

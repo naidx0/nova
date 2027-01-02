@@ -38,7 +38,7 @@ fn plays(data: &Path) {
             "read src/jars.ts\nedit src/jars.ts export const FIRST = 3;\nsay The jars load the same way now: three at first.",
         ),
         ("And the footer?", "say The footer has no photos."),
-        (SHOW, "say Before and now:\\n\\n```compare\\nwas.png | Before\\nis.png | Now\\n```"),
+        (SHOW, "say Before and after:\\n\\n```compare\\nwas.png | Before\\nis.png | Now\\n```"),
     ];
     let all: Map<_, _> = all.into_iter().map(|(said, does)| (said.to_owned(), json!(does))).collect();
     std::fs::write(data.join("plays.json"), Value::Object(all).to_string()).unwrap();
@@ -231,7 +231,7 @@ fn saves(s: &mut Screen) {
     let new =
         all.map(|origin| Login { origin: origin.into(), name: "ada".into(), secret: Secret::new("made-up".into()) });
     let n = &mut s.window.nova;
-    let (new, _) = signed::logins(n).keep_all(new.collect()).unwrap();
+    let new = signed::logins(n).keep_all(new.collect(), false).unwrap().new;
     signed::doors(n, &new);
 }
 
@@ -446,7 +446,7 @@ fn both(wide: f32) {
     t.b.s.window.nova.focus_box();
     t.b.s.run(64.0);
     t.b.s.say(SHOW);
-    t.both("the pictures", |_, b| b.says(".talk").contains("Before and now:"));
+    t.both("the pictures", |_, b| b.says(".talk").contains("Before and after:"));
     t.goes(2_000.0);
     t.here("a-picture-of-the-desk");
     t.b.press("[id^=\"more-\"], .pane-head .more, [aria-label=\"More\"]");

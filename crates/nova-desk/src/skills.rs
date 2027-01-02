@@ -47,8 +47,8 @@ pub(crate) struct Preview {
 /// Keep the request while the first answer is on its way, including across a reconnection.
 pub(crate) type List = Option<Result<Vec<Skill>, String>>;
 
-const AWAY: &str = "That computer is away";
-const SILENT: &str = "That computer is not answering";
+const AWAY: &str = "That computer is offline";
+const SILENT: &str = "That computer isn't responding";
 
 impl Desk {
     fn no_skills(&self, h: usize) -> Option<&'static str> {
@@ -70,11 +70,11 @@ impl Desk {
     pub fn skill_note(&self, project: WorkspaceId, skill: &Skill) -> Option<&'static str> {
         use nova_model::SkillNotice;
         Some(match skill.notice? {
-            SkillNotice::Unreadable => "Nova cannot read it",
-            SkillNotice::Incomplete => "Only partly read",
+            SkillNotice::Unreadable => "Nova can't read it",
+            SkillNotice::Incomplete => "Only partly loaded",
             // It is about that one program, so whoever does not have it reads nothing of it.
             SkillNotice::Claude if !self.has_agent(project, "claude") => return None,
-            SkillNotice::Claude => "Claude Code always has it",
+            SkillNotice::Claude => "Always available in Claude Code",
         })
     }
     /// Asked only when the person wants a preview. An old answer must not replace a later choice.
@@ -114,7 +114,7 @@ impl Desk {
     pub fn add_skill(&mut self, project: WorkspaceId, choice: SkillLink) {
         let choices = self.skill_links.get(&project).and_then(|p| p.choices.as_ref().ok());
         if !choices.is_some_and(|all| all.contains(&choice)) {
-            return self.say_note("Look at it again first");
+            return self.say_note("Reload it first");
         }
         if !self.skill_adding(project, &choice) {
             self.act(project.0, Act::AddSkill { workspace: project, source: SkillSource::Link(choice) });
@@ -124,7 +124,7 @@ impl Desk {
 
     pub fn keep_skill(&mut self, thing: ThingId, items: Vec<ItemId>, name: String, description: String) {
         let Some(workspace) = self.thing(thing).map(|t| t.workspace) else {
-            return self.say_note("Open this talk first");
+            return self.say_note("Open this session first");
         };
         let source = SkillSource::Talk { thing, items, name, description };
         self.act(workspace.0, Act::AddSkill { workspace, source });

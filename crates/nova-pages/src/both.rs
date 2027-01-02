@@ -71,7 +71,7 @@ const LOOKS_AGAIN: Duration = Duration::from_secs(30);
 /// What an agent hears of a page whose program ended after it did something there.
 const LOST: &str = "The page was loaded again. What you did on it is gone: look again.";
 /// When the engine threw something instead of doing it.
-const STUCK: &str = "The page does not answer. Close it and open it again.";
+const STUCK: &str = "This page isn't responding. Close it and open it again.";
 /// A page that dies more often than this within a minute stays down until someone loads it again.
 const DEATHS: usize = 3;
 
@@ -97,6 +97,8 @@ pub enum Timer {
     Limit,
     /// Whether the site took a sign-in.
     Taken,
+    /// How far a sign-in is that Nova makes.
+    Enters,
     /// What the page fetched since it last said that it did.
     Fetched,
     /// Whether what it loads is whole.
@@ -347,13 +349,7 @@ impl Pages {
 
     /// Whether nobody sees the window. Then the page in front sleeps too, after a while.
     pub fn covered(&self, on: bool) {
-        if self.0.covered.replace(on) == on {
-            return;
-        }
-        let pages = self.0.pages.borrow().clone();
-        safely(|| {
-            pages.iter().filter(|page| page.placed()).for_each(|page| if on { page.rest() } else { page.wake() })
-        });
+        safely(|| self.0.is_covered(on));
     }
 
     /// Whether the person works in this window: it came in front, or lost the keyboard. What stands in it was used until then.
@@ -1038,13 +1034,30 @@ impl Inner {
             self.window_has_keyboard();
         }
         if !self.leaves(&page) {
-            [Timer::Rest, Timer::LongRest, Timer::Gone, Timer::Away, Timer::Taken, Timer::Fetched, Timer::Whole]
-                .into_iter()
-                .for_each(|what| self.stop_timer(id, what));
+            [
+                Timer::Rest,
+                Timer::LongRest,
+                Timer::Gone,
+                Timer::Away,
+                Timer::Taken,
+                Timer::Enters,
+                Timer::Fetched,
+                Timer::Whole,
+            ]
+            .into_iter()
+            .for_each(|what| self.stop_timer(id, what));
             self.pages.borrow_mut().retain(|p| p.id != id);
             page.shut();
         }
         self.gone(id);
+    }
+
+    pub fn is_covered(&self, on: bool) {
+        if self.covered.replace(on) == on {
+            return;
+        }
+        let pages = self.pages.borrow().clone();
+        pages.iter().filter(|page| page.placed()).for_each(|page| if on { page.rest() } else { page.wake() });
     }
 
     /// Whether a quarter of the memory is free.
@@ -1144,6 +1157,7 @@ impl Inner {
             }
             Timer::Limit => self.finish(&page, End::TimeOver),
             Timer::Taken => page.stayed_away(),
+            Timer::Enters => page.enters_still(),
             Timer::Fetched => page.fetched(),
             Timer::Whole => page.load_looks(),
             #[cfg(target_os = "macos")]

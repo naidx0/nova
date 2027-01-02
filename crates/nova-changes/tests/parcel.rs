@@ -710,9 +710,9 @@ fn what_goes_wrong_is_said_without_a_path() {
     let packed = it.packs();
     fs::write(it.file(), "no such file\n").unwrap();
     let no = it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).unwrap_err();
-    assert_eq!(no.words, "Git could not unpack it.");
+    assert_eq!(no.words, "Git couldn't unpack the files.");
     let into = it.w.room.path().join("not there/parcel");
-    assert_eq!(it.here.packs(&it.w.root, None, MOST, &into).unwrap_err().words, "Git could not pack it.");
+    assert_eq!(it.here.packs(&it.w.root, None, MOST, &into).unwrap_err().words, "Git couldn't package the files.");
 }
 
 /// Somebody else made this file. Nothing of it may lie outside of its folder, or among what git runs.

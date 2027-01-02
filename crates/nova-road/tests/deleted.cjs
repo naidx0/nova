@@ -20,7 +20,7 @@ test("an edit survives deletion between redraws and the same worker accepts the 
         if (path === "vault.mjs") return js("export function unlock(){return {}} export function open(){} export function seal(){}")
         if (path === "dots.mjs") {
             const drawings = ["mark","icons"].map(it => readFileSync(join(root, "docs/ideas/third", it + ".js"), "utf8"))
-            return js(drawings.join("\n") + "\nexport {ICONS,mark}; export const CELL='', WHO=[], INKS=[]")
+            return js(drawings.join("\n") + "\nexport {ICONS,mark}; export const MAKERS={'':''}")
         }
         const file = [join(root, "crates/nova-road/web", path), join(root, "assets", path), join(root, "assets/fonts", path),
             ...["own","carbon","material"].map(kit => join(root, "window/icons", kit, path.split("/").pop()))].find(existsSync)
@@ -55,7 +55,7 @@ test("an edit survives deletion between redraws and the same worker accepts the 
     await page.click("#send")
     await hear(1, next)
     const early = [await page.textContent("#title"), await page.inputValue("#draft")]
-    await hear(2, {}, "This changed. Check it again.")
+    await hear(2, {}, "This changed in the meantime. Review it again.")
     assert.equal(await page.evaluate(() => phone.stopped), false)
     assert.deepEqual(early, ["River", "Last line 雨"])
     assert.equal(await page.textContent("#title"), "Harbour")
@@ -69,7 +69,7 @@ test("an edit survives deletion between redraws and the same worker accepts the 
     await hear(2, {current:"one", draft:"Old words"})
     assert.equal(await page.textContent("#title"), "Harbour")
     assert.equal(await page.inputValue("#draft"), "Next message")
-    assert.equal(await page.textContent("#note"), "Your draft from the previous session is in the Inbox.")
+    assert.equal(await page.textContent("#note"), "Your last draft is in the Inbox.")
     if (process.env.NOVA_PICTURES) {
         mkdirSync(process.env.NOVA_PICTURES, {recursive:true})
         await page.screenshot({path:join(process.env.NOVA_PICTURES, "recovered.png")})
@@ -86,7 +86,7 @@ test("an edit survives deletion between redraws and the same worker accepts the 
     const question = {text:"Which tide?", ask:"a", choices:["High", "Low"], notes:["", ""]}
     await hear(5, {rows:{...rows, fresh:[question]}})
     await page.getByRole("button", {name:"Low", exact:true}).click()
-    await hear(6, {current:null, threads:[], rows:{...rows, gone:1}}, "This changed. Check it again.")
+    await hear(6, {current:null, threads:[], rows:{...rows, gone:1}}, "This changed in the meantime. Review it again.")
     assert.equal(await page.isVisible("#list"), true)
     await page.click("#new")
     assert.deepEqual((await sent()).slice(5), [
@@ -100,7 +100,7 @@ test("an edit survives deletion between redraws and the same worker accepts the 
     await page.getByRole("checkbox", {name:"High"}).click()
     await page.getByRole("button", {name:"Answer", exact:true}).click()
     await page.fill("#draft", "At the pier")
-    await hear(8, {current:null, threads:[], rows:{...rows, gone:1}}, "This changed. Check it again.")
+    await hear(8, {current:null, threads:[], rows:{...rows, gone:1}}, "This changed in the meantime. Review it again.")
     assert.deepEqual((await sent()).slice(7), [{action:"picks", serial:8, thread:"room", ask:"b", picks:[0]}])
     const show = page.getByRole("button", {name:"View unsent draft"})
     await show.click()

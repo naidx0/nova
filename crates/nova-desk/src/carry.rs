@@ -13,13 +13,13 @@ use crate::{
     acts::NOWHERE,
     connected::here,
     search::WAYS,
-    settings::{AGENTS_MAY, SEARCH, Setting},
+    settings::{AGENTS_MAY, GLASS, SEARCH, Setting},
     words,
 };
 use nova_model::{
     Get, Got, HostId, Ms, No, Server, ServerId, SkillGoneId, SkillId, begins_large,
     carry::{Arrived, AskCarry, Beside, Carried, Carries, Coming, GotCarry, Ticked},
-    servers::{AskServer, DoServer, Login, NO_KEY, Reach as Way, WANTS_KEY, Works},
+    servers::{AskServer, DoServer, Login, Reach as Way, Works, lacks_key},
     sources::host,
 };
 use serde::{Deserialize, Serialize};
@@ -32,8 +32,8 @@ pub(crate) const PIECE: &str = "carried";
 pub(crate) const SETTLED: &str = "settled-carried";
 /// So many are said by their names, and more only by how many they are.
 const NAMED: usize = 3;
-const BROKE: &str = "The connection broke";
-const MISSED: &str = "It did not come";
+const BROKE: &str = "Connection lost";
+const MISSED: &str = "Import failed";
 /// As long as a skill that was taken away can come back.
 const KEPT: Ms = 30 * 86_400_000;
 /// Nobody has read in less than these seconds what came.
@@ -43,9 +43,10 @@ const AGAIN: Ms = 15_000;
 const VISITS: &str = "visits";
 /// The settings that a window has for itself, beside those of the two lines. What all computers of the person share anyway
 /// is not in here, and not with which agent a session begins: the other computer may not have it.
-const OWN: [&str; 17] = [
+const OWN: [&str; 18] = [
     "size",
     "frame",
+    GLASS,
     "lines",
     "slim",
     "number",
@@ -113,7 +114,7 @@ impl Head {
             Self::Extensions => "Extensions",
             Self::Settings => "Settings",
             Self::More => AGENTS_MAY,
-            Self::Stays => "Stay there",
+            Self::Stays => "Not imported",
         }
     }
 }
@@ -183,7 +184,7 @@ impl Line {
         let mut all = match it.kind {
             Carries::Plugin => {
                 let hooks = it.does.iter().filter_map(|part| part.strip_prefix("SessionStart: "));
-                hooks.map(|words| format!("Starts {words} in each new session.")).collect()
+                hooks.map(|words| format!("Runs {words} in each new session.")).collect()
             }
             Carries::Skill if it.does.is_empty() => vec![],
             Carries::Skill if it.does.len() <= NAMED => {
@@ -194,9 +195,9 @@ impl Line {
         };
         all.extend(it.starts.iter().map(|it| match it {
             Way::Program { command, args } => {
-                format!("Starts {} for agents.", [&[command.clone()], &args[..]].concat().join(" "))
+                format!("Runs {} for agents.", [&[command.clone()], &args[..]].concat().join(" "))
             }
-            Way::Address(address) => format!("Calls {}.", host(address)),
+            Way::Address(address) => format!("Connects to {}.", host(address)),
         }));
         all.join(" ")
     }
@@ -282,16 +283,16 @@ pub enum Next {
 impl Next {
     pub fn says(self) -> &'static str {
         match self {
-            Self::Bring => "Bring over",
+            Self::Bring => "Import",
             Self::Cancel => "Cancel",
-            Self::Back => "Take back",
-            Self::Again => "Look again",
+            Self::Back => "Undo",
+            Self::Again => "Search again",
         }
     }
 }
 
 fn named(all: Vec<String>) -> String {
-    if all.len() <= NAMED { words::and(all) } else { all.len().to_string() }
+    if all.len() <= NAMED { words::and(all) } else { format!("{} items", all.len()) }
 }
 
 fn names(all: &[&Line]) -> String {
@@ -311,8 +312,8 @@ fn what(all: &[&Line]) -> Vec<String> {
     [Head::Plugins, Head::Skills, Head::Extensions, Head::Settings].into_iter().filter_map(of).collect()
 }
 
-/// Each with what it did in place of coming, and why. The same reason is said once for all that have it.
-fn wrong(all: &[&Line], did: &str) -> String {
+/// Each that did not come, and why. The same reason is said once for all that have it.
+fn wrong(all: &[&Line]) -> String {
     let mut whys: Vec<(&str, Vec<&Line>)> = vec![];
     for line in all {
         let why = line.went_wrong().unwrap_or_default().trim_end_matches('.');
@@ -322,12 +323,12 @@ fn wrong(all: &[&Line], did: &str) -> String {
         }
     }
     if whys.len() > NAMED {
-        return format!("{} {did}.", names(all));
+        return format!("Couldn't import {}.", names(all));
     }
     let one = |(why, all): (&str, Vec<&Line>)| match &all[..] {
         // That reason says already whose it is.
         [one] if why.starts_with(&*one.it.name) => format!("{why}."),
-        all => format!("{} {did}. {why}.", names(all)),
+        all => format!("Couldn't import {}. {why}.", names(all)),
     };
     whys.into_iter().map(one).collect::<Vec<_>>().join(" ")
 }
@@ -388,10 +389,10 @@ pub(crate) struct Carry {
 
 /// With it goes what the person gave it here since, and that is nowhere else.
 fn given(it: &Server) -> Option<String> {
-    let lacks = matches!(&it.works, Works::No(why) if why == WANTS_KEY || why.ends_with(NO_KEY));
+    let lacks = matches!(&it.works, Works::No(why) if lacks_key(why));
     let why = match () {
-        () if it.login == Some(Login::Saved) => "you signed in to it here since",
-        () if !it.keys.is_empty() && !lacks => "you gave it a key here since",
+        () if it.login == Some(Login::Saved) => "you've signed in to it here",
+        () if !it.keys.is_empty() && !lacks => "you've added a key for it here",
         () => return None,
     };
     Some(why.into())
@@ -452,11 +453,9 @@ impl Desk {
         let (_, place) = self.own_computers().into_iter().find(|(_, it)| it.road == Some(road))?;
         let (came, left) = (it.of(|it| it.came == Some(Ok(()))), it.of(|it| it.ticked && it.came.is_none()));
         let failed = it.of(|it| it.went_wrong().is_some());
-        let comes =
-            |all: &[&Line], word: &str| format!("{} {word}{}", names(all), if all.len() == 1 { "s" } else { "" });
         let (words, next) = match &it.is {
             Is::Looks | Is::No(_) if !it.pressed => return None,
-            Is::Looks => ("Looking".into(), None),
+            Is::Looks => ("Searching".into(), None),
             Is::No(why) => (why.clone(), Some(Next::Again)),
             // Nobody can bring it now.
             Is::There if place.reach == Reach::Away => return None,
@@ -465,17 +464,20 @@ impl Desk {
                 _ if it.pressed => ("Nothing new".into(), None),
                 _ => return None,
             },
-            Is::Comes => (format!("{} in", comes(&left, "come")), None),
+            Is::Comes => (format!("Importing {}", names(&left)), None),
             Is::Waits => {
-                let rest = format!("{} when {} is back", comes(&it.of(of_engine), "come"), it.from);
-                let words = if came.is_empty() { rest } else { format!("{} came, {rest}", names(&came)) };
+                let rest = format!("{} when {} is back online", names(&it.of(of_engine)), it.from);
+                let words = match came.is_empty() {
+                    true => format!("Importing {rest}"),
+                    false => format!("Imported {}, importing {rest}", names(&came)),
+                };
                 (words, Some(Next::Cancel))
             }
             Is::Came if failed.is_empty() => {
-                (format!("{} came over", names(&came)), self.carried(road).map(|_| Next::Back))
+                (format!("Imported {}", names(&came)), self.carried(road).map(|_| Next::Back))
             }
-            Is::Came if came.is_empty() => (wrong(&failed, "did not come"), Some(Next::Again)),
-            Is::Came => (format!("{} came over. {}", names(&came), wrong(&failed, "did not")), Some(Next::Again)),
+            Is::Came if came.is_empty() => (wrong(&failed), Some(Next::Again)),
+            Is::Came => (format!("Imported {}. {}", names(&came), wrong(&failed)), Some(Next::Again)),
         };
         Some(Says { words, next })
     }
@@ -547,9 +549,9 @@ impl Desk {
         if beside == Beside::Missing && it.kind == Carries::Extension {
             let fits = &self.carry.fits;
             if !fits.extends {
-                beside = Beside::Stays("Extensions do not run on this computer".into());
+                beside = Beside::Stays("Extensions don't work on this computer".into());
             } else if !fits.offers.contains(&it.name) {
-                beside = Beside::Stays("This Nova does not offer it. Add it here from its file".into());
+                beside = Beside::Stays("Not offered in this version of Nova. Add it from its file".into());
             }
         }
         let mut more = false;
@@ -559,10 +561,13 @@ impl Desk {
             if let Some(own) = &own {
                 it.name = own.whole();
             }
-            let known =
-                own.is_some_and(|own| own.all.iter().any(|it| it.0 == to) || own.key == SEARCH && is_plain(&to));
+            let known = own.is_some_and(|own| {
+                own.all.iter().any(|it| it.0 == to)
+                    || own.key == SEARCH && is_plain(&to)
+                    || own.key == GLASS && crate::settings::tint(&to).is_some()
+            });
             if !known && !matches!(beside, Beside::Stays(_)) {
-                beside = Beside::Stays("This Nova has no such setting to bring over".into());
+                beside = Beside::Stays("This version of Nova doesn't have this setting".into());
             }
             more = opens(&it.key, &to);
         }
@@ -706,7 +711,7 @@ impl Desk {
         let of = |kind: Carries| ticked.iter().filter(move |it| it.kind == kind);
         for it in of(Carries::Setting) {
             let (was, to) = (self.setting(&it.key).map(|it| it.now), it.value.clone().unwrap_or_default());
-            let why = (!self.set(&it.key, &to)).then(|| "It could not be set here".into());
+            let why = (!self.set(&it.key, &to)).then(|| "Couldn't change this setting here".into());
             let set = was.zip(self.setting(&it.key).map(|it| it.now));
             self.comes(at, it.kind, &it.key, None, why, set);
         }
@@ -729,8 +734,8 @@ impl Desk {
         };
         let all: Vec<_> = picked.iter().filter(other).map(name).collect();
         if !all.is_empty() {
-            let they = if all.len() == 1 { "it" } else { "they" };
-            let says = format!("{} changed on {} since you looked, so {they} did not come.", named(all), it.from);
+            let were = if all.len() == 1 { "wasn't" } else { "weren't" };
+            let says = format!("{} changed on {} since you looked and {were} imported.", named(all), it.from);
             self.say_note(&says);
         }
     }
@@ -758,7 +763,7 @@ impl Desk {
         let it = &self.carry.there[at];
         let h = self.hosts.iter().position(|host| host.road.as_deref() == Some(&it.road));
         // One that takes this computer no more is not away, and says why.
-        let refuses = h.map_or(Some("That computer is no longer paired with this one".to_owned()), |h| {
+        let refuses = h.map_or(Some("That computer was removed from Nova".to_owned()), |h| {
             self.hosts[h].refused().then(|| nova_model::NO_ENTRY.to_owned())
         });
         if let Some(why) = refuses {
@@ -869,7 +874,7 @@ impl Desk {
                         self.set(&key, &was);
                         None
                     }
-                    None => Some("you changed it here since".into()),
+                    None => Some("you changed it here".into()),
                 },
                 (Carries::Skill, _) => {
                     skills.push((self.takes_skill(home, project, SkillId::Home(key), name.clone(), stamp), name));
@@ -898,7 +903,7 @@ impl Desk {
             }
         }
         for (name, why) in stays {
-            self.say_note(&format!("{name} stays, for {why}."));
+            self.say_note(&format!("{name} wasn't removed: {why}."));
         }
         let from = self.hosts.iter().position(|it| it.road.as_deref() == Some(road));
         let from = from.map(|at| self.nick(at)).unwrap_or_default();
@@ -935,8 +940,8 @@ impl Desk {
         let (whole, rest): (Vec<_>, Vec<_>) = all.partition(|it| it.skills.is_empty());
         self.carry.goes = rest;
         for Goes { from, gone, .. } in whole.into_iter().filter(|it| !it.gone.is_empty()) {
-            let is = if gone.len() == 1 { "is" } else { "are" };
-            self.say_note(&format!("{} {is} gone again. {from} keeps its own.", named(gone)));
+            let is = if gone.len() == 1 { "was" } else { "were" };
+            self.say_note(&format!("{} {is} removed here. Still on {from}.", named(gone)));
         }
     }
 

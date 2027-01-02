@@ -192,7 +192,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             if !it.line.is_empty() { <p class="letter-about-line">{&*it.line}</p> }
             <div class="about-facts">
                 if let Some((key, kind, name)) = &it.source { <p><span class="about-sign">{|doc: &mut Document, at| came::logo(doc, at, key, *kind, name)}</span><span class="about-says">{table::mailbox(nova, name).1}</span></p> }
-                if it.many > 1 { <p>{format!("{} letters", it.many)}</p> }
+                if it.many > 1 { <p>{format!("{} emails", it.many)}</p> }
             </div>
         </div></div> }
     </div>);

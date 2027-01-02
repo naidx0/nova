@@ -82,7 +82,7 @@ impl Files {
 
     fn new_session(&self) -> String {
         match (&self.all.borrow()[..], self.many) {
-            ([one], _) if given::is_picture(&one.to_string_lossy()) => "New session with this picture".into(),
+            ([one], _) if given::is_picture(&one.to_string_lossy()) => "New session with this image".into(),
             ([_], _) => "New session with this file".into(),
             (_, 1) => "New session with this".into(),
             (_, many) => format!("New session with these {many}"),
@@ -167,7 +167,7 @@ impl Taken for Files {
         // Somebody can have deleted it meanwhile. What lies on another computer says that one.
         all.retain(|it| self.far.is_some() || it.exists());
         if all.is_empty() {
-            nova.tell(format!("{} {} not there any more.", self.what(), if self.many == 1 { "is" } else { "are" }));
+            nova.tell(format!("{} no longer {}.", self.what(), if self.many == 1 { "exists" } else { "exist" }));
             return false;
         }
         match to {
@@ -224,7 +224,7 @@ impl Files {
             if !goes && is_settled(nova, thing) {
                 nova.act(|d| d.settle(thing, false));
             }
-            return nova.tell(says(nova, thing).replacen("Give", "Given", 1));
+            return nova.tell(says(nova, thing).replacen("Send", "Sent", 1));
         }
         nova.my::<Plate>().0 = Some(plate).filter(|it| *it != Vec2::ZERO);
         lies_there(nova, thing, had, goes, began);

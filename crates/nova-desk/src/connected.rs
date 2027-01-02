@@ -11,10 +11,10 @@ use crate::{Desk, HERE, Reach, View, brings, words};
 use nova_model::{
     AgentInfo, Beside, Kind, Ms, Server, ServerId,
     health::{Health, Is, Part},
-    servers::{Login, NO_KEY, NO_PROGRAM, NO_REGISTER, NO_SIGN_IN, Reach as NetReach, WANTS_KEY, Works},
+    servers::{Login, Reach as NetReach, Works, no_program, wants_key},
 };
 
-const NO_GH: &str = "its program gh is not on this computer yet";
+const NO_GH: &str = "GitHub CLI (gh) isn't installed";
 /// The white of the pills is on its way for so many seconds, and nothing is built meanwhile.
 const SOON: f64 = 0.3;
 /// After so long a hanging server says what it waits for and when it gives up.
@@ -246,7 +246,7 @@ pub fn checking(d: &Desk) -> bool {
 
 /// The reason is in the words of a program, and says by itself nothing to who did not press.
 fn not_installed(why: &str) -> String {
-    format!("Did not install. {why}")
+    format!("Installation failed. {why}")
 }
 
 impl Connected {
@@ -387,11 +387,11 @@ impl Connected {
                     let about = match signs {
                         Signs::Comes => "Installing",
                         Signs::Browser if agent(d, at).is_some_and(|it| known::signs_in_itself(&it.name)) => {
-                            "Sign in in its terminal"
+                            "Sign in using its terminal"
                         }
-                        Signs::Browser => "Sign in in your browser",
+                        Signs::Browser => "Sign in using your browser",
                     };
-                    return stands(it.title, IDLE, about, Some(("Show it", Does::Terminal)));
+                    return stands(it.title, IDLE, about, Some(("Show", Does::Terminal)));
                 }
                 match why {
                     Some(why) => Stands { bad: true, idle: false, about: not_installed(why), ..it },
@@ -403,13 +403,13 @@ impl Connected {
                 let about = match self.starts {
                     Some(true) => STARTS,
                     Some(false) => "stops when you sign out",
-                    None if several => "this one",
+                    None if several => "this computer",
                     None => "",
                 };
                 let it = asked(d, row).map(|(_, it)| it.is).filter(|is| *is != Is::Good);
                 let (about, does) = match it {
-                    Some(Is::Silent) => ("its disk did not answer", Some(LOOK)),
-                    Some(_) => ("Nova cannot keep its work", Some(LOOK)),
+                    Some(Is::Silent) => ("its disk isn't responding", Some(LOOK)),
+                    Some(_) => ("Nova can't save your data", Some(LOOK)),
                     None => (about, None),
                 };
                 let breaks = breaks(d, row);
@@ -419,20 +419,20 @@ impl Connected {
                 };
                 // A phone does not find a computer where nothing runs.
                 let gone = here(d).is_some_and(|at| d.hosts[at].reach == Reach::Away);
-                let (about, does) = if gone { ("its engine is not answering", Some(LOOK)) } else { (about, does) };
+                let (about, does) = if gone { ("Nova isn't responding", Some(LOOK)) } else { (about, does) };
                 let bad =
                     gone || it.is_some() || breaks.is_some() || self.starts == Some(false) && !self.phones.is_empty();
                 stands(d.computer_at(HERE).map_or(words::THIS_COMPUTER, |it| it.name), (bad, false), about, does)
             }
             Row::Computer(at) => of_computer(d, at, row),
-            Row::Way => stands("The way to your phone", BAD, "the relay cannot be reached", Some(LOOK)),
+            Row::Way => stands("Phone connection", BAD, "can't reach the relay", Some(LOOK)),
             Row::Phone(id) => {
                 let it = phone(d, id);
                 let (is, about) = match it {
-                    Some(it) if it.here => (GOOD, "here".into()),
-                    Some(it) if it.heard > 0 => (GOOD, format!("last heard {}", d.at_the_wall(it.heard))),
+                    Some(it) if it.here => (GOOD, "connected".into()),
+                    Some(it) if it.heard > 0 => (GOOD, format!("last online {}", d.at_the_wall(it.heard))),
                     // Nobody knows yet that it works.
-                    _ => (IDLE, "not heard yet".into()),
+                    _ => (IDLE, "not connected yet".into()),
                 };
                 let called = |id: &Phone| (None, device(phone(d, *id).map_or("", |it| &it.name)));
                 let names = nova_model::computer::apart(&self.phones.iter().map(called).collect::<Vec<_>>());
@@ -443,26 +443,28 @@ impl Connected {
             Row::GitHub => {
                 let why = if let Gets::Failed(why) = &self.gets { not_installed(why) } else { NO_GH.into() };
                 let (is, about, does) = match asked(d, row).map(|(_, it)| it.is) {
-                    None => (IDLE, "asking it", None),
+                    None => (IDLE, "checking", None),
                     Some(Is::Good) => (GOOD, "signed in", None),
                     Some(Is::Missing) if self.gets == Gets::Runs => (IDLE, "Installing", None),
                     Some(Is::SignedOut) if self.gets == Gets::Runs => {
-                        (IDLE, "Sign in in the terminal", Some(("Show it", Does::Terminal)))
+                        (IDLE, "Sign in using the terminal", Some(("Show", Does::Terminal)))
                     }
                     Some(Is::SignedOut) => {
                         (BAD, "not signed in", Some(("Sign in", Does::Run(known::GITHUB_SIGNS_IN.into()))))
                     }
-                    Some(Is::Silent) => (BAD, "did not answer", Some(LOOK)),
+                    Some(Is::Silent) => (BAD, "didn't respond", Some(LOOK)),
                     Some(Is::Missing) => {
                         let does = known::github_installs()
-                            .map_or(("Get it", Does::Page("https://cli.github.com")), |it| ("Install", Does::Run(it)));
+                            .map_or(("Download", Does::Page("https://cli.github.com")), |it| {
+                                ("Install", Does::Run(it))
+                            });
                         (BAD, &*why, Some(does))
                     }
-                    _ => (BAD, "does not say if you are signed in", Some(LOOK)),
+                    _ => (BAD, "can't tell if you're signed in", Some(LOOK)),
                 };
                 stands("GitHub", is, about, does)
             }
-            Row::Offer => stands("Use Nova on your phone", IDLE, "", Some(("Show the code", Does::Code))),
+            Row::Offer => stands("Use Nova on your phone", IDLE, "", Some(("Show code", Does::Code))),
         }
     }
 
@@ -487,7 +489,7 @@ impl Connected {
                 let about = if signs {
                     format!("Signed out on {there}")
                 } else {
-                    at.and_then(|at| d.absent(at)).map_or_else(|| format!("{there} is away"), |it| it.says())
+                    at.and_then(|at| d.absent(at)).map_or_else(|| format!("{there} is offline"), |it| it.says())
                 };
                 return stands(title, IDLE, about, local);
             }
@@ -497,11 +499,11 @@ impl Connected {
                 return stands(title, IDLE, allows(d, it), Some(("Cancel", Does::CancelSignIn(it.id))));
             }
             if d.taste.slack_waits && it.reach.is_slack() {
-                return stands(title, IDLE, "Waits for your admin", Some(("Sign in", Does::SignIn(it.id))));
+                return stands(title, IDLE, "Waiting for your admin", Some(("Sign in", Does::SignIn(it.id))));
             }
             let expired = it.login == Some(Login::Expired);
             let about = match expired {
-                _ if d.has_shut_allow(it.id) => "You closed its page",
+                _ if d.has_shut_allow(it.id) => "Sign-in page closed",
                 true => "Sign-in expired",
                 false => "Not signed in",
             };
@@ -514,31 +516,31 @@ impl Connected {
                 about
             };
             if wants_key(about) {
-                return stands(title, BAD, about, Some(("Give it a key", Does::Key(it.id))));
+                return stands(title, BAD, about, Some(("Add key", Does::Key(it.id))));
             }
             let button = if expired { "Sign in again" } else { "Sign in" };
             return stands(title, BAD, about, Some((button, Does::SignIn(it.id))));
         }
         if it.wants_more() {
-            return stands(title, IDLE, "Reads. Sign in for more", Some(("Sign in", Does::SignIn(it.id))));
+            return stands(title, IDLE, "Read-only. Sign in for more", Some(("Sign in", Does::SignIn(it.id))));
         }
         // Nothing there says that it only reads, so nothing of it can be used before its switch is on.
         if it.on && it.works == Works::Yes && mailbox.is_none() && it.usable() == 0 && !it.tools.is_empty() {
-            let does = Some(("Allow that", Does::Agents(it.id)));
-            return stands(title, IDLE, "All of it can change things", does);
+            let does = Some(("Allow", Does::Agents(it.id)));
+            return stands(title, IDLE, "All its tools can make changes", does);
         }
         let count = it.usable();
         let count = if count == 1 { "1 tool".into() } else { format!("{count} tools") };
         let comes = if mailbox.is_some() { it.mail == Some(true) } else { brings::comes(it) };
         let good = match (mailbox, comes) {
-            (Some(_), true) if it.agents => "new mail comes to the Inbox, agents may read it".into(),
-            (Some(_), true) => "new mail comes to the Inbox".into(),
-            (Some(_), false) if it.agents => "agents may read it".into(),
-            (Some(_), false) => "nothing uses it".into(),
-            (None, true) if !it.is_open() => "news in the Inbox, no agent reads it".into(),
-            (None, false) if !it.is_open() => "nothing uses it".into(),
-            (None, true) => format!("{count} for every agent, news in the Inbox"),
-            (None, false) => format!("{count} for every agent"),
+            (Some(_), true) if it.agents => "new emails go to the Inbox, agents can read them".into(),
+            (Some(_), true) => "new emails go to the Inbox".into(),
+            (Some(_), false) if it.agents => "agents can read it".into(),
+            (Some(_), false) => "not used".into(),
+            (None, true) if !it.is_open() => "updates in the Inbox, agents can't read it".into(),
+            (None, false) if !it.is_open() => "not used".into(),
+            (None, true) => format!("{count} for all agents, updates in the Inbox"),
+            (None, false) => format!("{count} for all agents"),
         };
         let (good, lacks) = brings::row(d, it).filter(|_| mailbox.is_none()).unwrap_or((good, false));
         let silent = it.works != Works::Yes && asked(d, row).is_some_and(|(_, it)| it.is == Is::Silent);
@@ -549,11 +551,11 @@ impl Connected {
             }
             let left = ((until - d.now()).max(0) + 999) / 1_000;
             let gives_up = if left == 0 {
-                "giving up now".into()
+                "last try".into()
             } else if left >= 120 {
-                format!("gives up in {} min", (left + 59) / 60)
+                format!("{} min left", (left + 59) / 60)
             } else {
-                format!("gives up in {left} s")
+                format!("{left} s left")
             };
             if it.loading {
                 return Some(format!("loading, {gives_up}"));
@@ -565,16 +567,16 @@ impl Connected {
             } else {
                 "the server"
             };
-            Some(format!("waiting for {waits} to answer, {gives_up}"))
+            Some(format!("connecting to {waits}, {gives_up}"))
         };
         let (is, about) = match &it.works {
             _ if !it.on => (IDLE, "off".into()),
-            _ if silent => (BAD, "did not answer".into()),
+            _ if silent => (BAD, "didn't respond".into()),
             Works::Trying if let Some(words) = trying_long(it) => (IDLE, words),
             // What it could do before stands until it says something else.
-            Works::Trying if it.tools.is_empty() => (IDLE, "trying it".into()),
+            Works::Trying if it.tools.is_empty() => (IDLE, "connecting".into()),
             Works::No(why) => (BAD, why.clone()),
-            Works::Yes if self.adds.no_mail(d, it) => (IDLE, "works, but Nova finds no mail in it".into()),
+            Works::Yes if self.adds.no_mail(d, it) => (IDLE, "connected, but Nova found no email in it".into()),
             Works::Trying | Works::Yes if lacks => {
                 return stands(title, BAD, good, (!brings::changed(it)).then_some(("Try again", Does::Look)));
             }
@@ -583,9 +585,9 @@ impl Connected {
         // A password that was not taken is not taken the next time either.
         let password = mailbox.filter(|_| about.contains("password"));
         let does = is.0.then(|| match password {
-            Some(address) => ("Connect again", Does::Password(address.into())),
-            None if mailbox.is_none() && wants_key(&about) => ("Give it a key", Does::Key(it.id)),
-            None => runs_with(&about).map_or(("Connect again", Does::Look), |(words, page)| (words, Does::Page(page))),
+            Some(address) => ("Reconnect", Does::Password(address.into())),
+            None if mailbox.is_none() && wants_key(&about) => ("Add key", Does::Key(it.id)),
+            None => runs_with(&about).map_or(("Reconnect", Does::Look), |(words, page)| (words, Does::Page(page))),
         });
         stands(title, is, about, does.or(local))
     }
@@ -632,7 +634,7 @@ impl Connected {
                 Row::Theirs { .. } => format!("{}, on another computer", self.alone(d, row).title),
                 Row::This => "This computer".into(),
                 Row::Computer(_) => count(&mut computers, "Computer"),
-                Row::Way => "The way outside".into(),
+                Row::Way => "Relay".into(),
                 Row::Phone(_) => {
                     let name =
                         if is_phone(d, row) { count(&mut phones, "Phone") } else { count(&mut computers, "Computer") };
@@ -644,12 +646,12 @@ impl Connected {
                 Row::Offer => continue,
             };
             let Some((at, it)) = asked(d, row) else {
-                all.push(format!("{name}: not asked"));
+                all.push(format!("{name}: not checked"));
                 continue;
             };
             let version = if it.version.is_empty() { String::new() } else { format!(", version {}", it.version) };
             let took = it.took_ms as f64 / 1000.0;
-            let says = if it.is == Is::Silent { "no answer within 10 s" } else { it.is.words() };
+            let says = if it.is == Is::Silent { "no response within 10 s" } else { it.is.words() };
             all.push(format!("{name}: {says}{version}, {}, took {took:.1} s", d.at_the_wall(at)));
         }
         all.extend(d.servers().into_iter().filter(|it| !it.brings.is_empty()).map(brings::report));
@@ -779,23 +781,17 @@ impl Connected {
 /// What a sign-in waits for.
 pub fn allows(d: &Desk, it: &Server) -> &'static str {
     if it.loading {
-        "Looking for its sign-in"
+        "Getting the sign-in page"
     } else if d.has_tab(View::Allow(it.id)) {
-        "Press Allow in its tab"
+        "Click Allow in its tab"
     } else {
-        "Press Allow in your browser"
+        "Click Allow in your browser"
     }
-}
-
-/// To try once more with the same key gives the same answer.
-fn wants_key(why: &str) -> bool {
-    [WANTS_KEY, NO_SIGN_IN, NO_REGISTER].contains(&why) || why.ends_with(NO_KEY)
 }
 
 /// The program that a server is started with is not here: what brings it, and where one gets that.
 fn runs_with(why: &str) -> Option<(&'static str, &'static str)> {
-    let program = why.strip_prefix(NO_PROGRAM[0])?.strip_suffix(NO_PROGRAM[1])?;
-    Some(match program {
+    Some(match no_program(why)? {
         "npx" | "node" | "npm" => ("Get Node", "https://nodejs.org/en/download"),
         "uvx" | "uv" => ("Get uv", "https://docs.astral.sh/uv/getting-started/installation/"),
         "docker" => ("Get Docker", "https://docs.docker.com/get-started/get-docker/"),
@@ -803,7 +799,7 @@ fn runs_with(why: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-const LOOK: (&str, Does) = ("Look again", Does::Look);
+const LOOK: (&str, Does) = ("Check again", Does::Look);
 const AGAIN: Pill = Some(("Try again", Does::Look));
 
 pub const STARTS: &str = if cfg!(windows) { "starts with Windows" } else { "starts with your Mac" };
@@ -843,15 +839,19 @@ pub fn looked(d: &Desk, row: Row) -> Option<(String, String)> {
         let today = agent(d, at).and_then(|it| it.renewed).is_some_and(|since| since >= d.today());
         all.push(format!("Version {version}.{}", if today { " Updated today." } else { "" }));
         if let Some(it) = agent(d, at).filter(|it| !it.others.is_empty()) {
-            let more = if it.others.len() == 1 { "another one".into() } else { format!("{} others", it.others.len()) };
-            all.push(format!("Nova uses {}. There is {more} on this computer.", it.program));
+            let more = if it.others.len() == 1 {
+                "another version".into()
+            } else {
+                format!("{} other versions", it.others.len())
+            };
+            all.push(format!("Nova uses {}. This computer also has {more}.", it.program));
         }
     }
     let came = asked(d, row);
     if let Some((at, came)) = &came {
         let took = came.took_ms as f64 / 1000.0;
-        let took = if took < 0.1 { String::new() } else { format!(", it took {took:.1} s") };
-        all.push(format!("Looked at {}{took}.", d.at_the_wall(*at)));
+        let took = if took < 0.1 { String::new() } else { format!(", took {took:.1} s") };
+        all.push(format!("Checked {}{took}.", d.at_the_wall(*at)));
     }
     (!all.is_empty()).then(|| (came.map_or(String::new(), |it| it.1.words), all.join(" ")))
 }
@@ -881,7 +881,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
     let (is, about, does) = match is {
         Is::Unused => {
             let own = known::first_seven().any(|one| one.agent == it.name);
-            let about = if own { "taken out of Nova" } else { "on this computer, not added to Nova" };
+            let about = if own { "removed from Nova" } else { "installed, not added to Nova" };
             (IDLE, about.into(), Some(("Add", Does::Back(at))))
         }
         Is::Good | Is::Old if it.renewing => (IDLE, format!("updating to {}", it.newer), None),
@@ -892,7 +892,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
             Some(if it.renew.is_empty() { LOOK } else { ("Update", Does::Run(it.renew.clone())) }),
         ),
         Is::Good if !it.newer.is_empty() => {
-            let about = format!("{}, {} is there", version(d, at, row).unwrap_or_default(), it.newer);
+            let about = format!("{}, {} available", version(d, at, row).unwrap_or_default(), it.newer);
             (GOOD, about, Some(("Update", Does::Renew(at))))
         }
         Is::Good if let Some(all) = here(d).and_then(|h| d.accounts_in_short(h, &it.name)) => {
@@ -905,30 +905,30 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
             (IDLE, "not checked yet".into(), Some(("Check", Does::Look)))
         }
         Is::Good | Is::Old if let Some(uses) = uses(it) => (GOOD, uses, None),
-        Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
-        Is::SignedOut if known::takes_others(&it.name) => (BAD, "has nothing to use yet".into(), signs_in()),
+        Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "installed" }.into(), None),
+        Is::SignedOut if known::takes_others(&it.name) => (BAD, "needs an account or model".into(), signs_in()),
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
-        Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
+        Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "checking".into(), None),
         Is::Wrong if it.catalog_failed => {
             (BAD, crate::words::without_models(it).into(), if lacks { signs_in() } else { AGAIN })
         }
-        Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),
+        Is::Wrong => (BAD, "can't tell if you're signed in".into(), signs_in()),
         Is::Missing => {
             let known = known::known(&it.name);
             let does = match known {
                 Some(it) => ("Install", Does::Run(it.installs())),
-                None => ("Choose the program", Does::Program(at)),
+                None => ("Locate app", Does::Program(at)),
             };
             let with = match known {
                 Some(it) if known::has_free(it.agent) => ", with free models".into(),
-                Some(it) if it.plan.is_empty() => ", takes all your plans".into(),
-                Some(it) => format!(", goes with a {} plan", it.plan),
+                Some(it) if it.plan.is_empty() => ", works with all your plans".into(),
+                Some(it) => format!(", works with a {} plan", it.plan),
                 None => String::new(),
             };
             // Nobody misses it as long as no session wants it.
-            (if wanted(d, &it.name) { BAD } else { IDLE }, format!("not on this computer{with}"), Some(does))
+            (if wanted(d, &it.name) { BAD } else { IDLE }, format!("not installed{with}"), Some(does))
         }
-        Is::Silent => (BAD, "did not answer".into(), Some(LOOK)),
+        Is::Silent => (BAD, "didn't respond".into(), Some(LOOK)),
     };
     Stands { also: AGAIN.filter(|_| lacks), ..stands(&*it.label, is, about, does) }
 }
@@ -946,7 +946,7 @@ fn uses(it: &AgentInfo) -> Option<String> {
 /// What Nova does by itself on this computer and what stops again and again.
 fn breaks(d: &Desk, row: Row) -> Option<String> {
     let all = asked(d, row)?.1.breaks;
-    (!all.is_empty()).then(|| format!("keeps stopping: {}", words::and(all)))
+    (!all.is_empty()).then(|| format!("keeps crashing: {}", words::and(all)))
 }
 
 /// What is to be told of the Nova that runs there. One that is as new as here is nothing to tell.
@@ -955,8 +955,8 @@ fn beside(d: &Desk, theirs: Option<&str>) -> String {
     let Some((theirs, here)) = theirs.zip(here).filter(|(theirs, here)| theirs != here) else { return String::new() };
     match nova_model::beside(theirs, here) {
         Beside::Same => String::new(),
-        Beside::Newer => format!(", Nova {theirs} is newer than here"),
-        Beside::Older => format!(", Nova {theirs} is older than here"),
+        Beside::Newer => format!(", has a newer version of Nova ({theirs})"),
+        Beside::Older => format!(", has an older version of Nova ({theirs})"),
     }
 }
 
@@ -965,13 +965,11 @@ fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
     let Some((_, it)) = all.into_iter().find(|(h, _)| *h == at) else { return Stands::default() };
     let wrong = asked(d, row).is_some_and(|(_, it)| it.is == Is::Wrong);
     match it.reach {
-        Reach::Here if wrong => stands(it.name, BAD, "Nova cannot keep its work there", Some(LOOK)),
+        Reach::Here if wrong => stands(it.name, BAD, "Nova can't save data there", Some(LOOK)),
         Reach::Here if let Some(breaks) = breaks(d, row) => stands(it.name, BAD, breaks, Some(LOOK)),
-        Reach::Here => stands(it.name, GOOD, format!("awake{}", beside(d, it.version)), None),
+        Reach::Here => stands(it.name, GOOD, format!("online{}", beside(d, it.version)), None),
         Reach::Coming => stands(it.name, IDLE, "connecting", None),
-        Reach::Away if it.strange => {
-            stands(it.name, BAD, "its Nova and this one do not understand each other. Update both", Some(LOOK))
-        }
+        Reach::Away if it.strange => stands(it.name, BAD, "incompatible Nova versions. Update both", Some(LOOK)),
         Reach::Away => {
             let says = &d.hosts[at].trouble;
             // One that answers and lets nobody in says why, and of one to which no line came about that is all there is to say. One
@@ -980,7 +978,7 @@ fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
             let silent = Some(it.seen).filter(|seen| !why && *seen > 0);
             let about = match (why, silent) {
                 (true, _) => says.as_str(),
-                (_, None) => "has not answered yet",
+                (_, None) => "no response yet",
                 _ => "",
             };
             Stands { silent, ..stands(it.name, BAD, about, Some(LOOK)) }

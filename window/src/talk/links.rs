@@ -15,15 +15,15 @@ use crate::press::{hand, item, open, soon, taken};
 use crate::start::Icon;
 use crate::table::Taken;
 
-const FAR: &str = "It opens only on its own computer";
+const FAR: &str = "This only opens on its own computer";
 
 pub fn address(doc: &Document, at: NodeId) -> Option<String> {
     ["data-href", "href", "data-go"].iter().find_map(|name| Some(doc.attr(at, name)?.text()?.into_owned()))
 }
 
-/// Behind the address of a helper that is named in the words stands which sign it has.
-fn place(doc: &Document, link: NodeId) -> Option<usize> {
-    address(doc, link)?.strip_prefix("nova:")?.split_once('?')?.1.parse().ok()
+/// Behind the address of a helper that is named in the words stands the agent that it runs in.
+fn agent(doc: &Document, link: NodeId) -> Option<String> {
+    Some(address(doc, link)?.strip_prefix("nova:")?.split_once('?')?.1.to_owned())
 }
 
 fn link(doc: &Document, at: NodeId) -> Option<String> {
@@ -96,12 +96,12 @@ pub fn signed(doc: &mut Document, at: NodeId) {
     }
     if words::offered(&to).is_some() {
         doc.add_class(at, "offered");
-        return doc.set_attr(at, "title", "Put it in the box");
+        return doc.set_attr(at, "title", "Add to message");
     }
-    if let Some(place) = place(doc, at) {
+    if let Some(agent) = agent(doc, at) {
         doc.add_class(at, "helper-named");
-        doc.set_attr(at, "title", "Go to its page");
-        let sign = crate::signs::who(doc, at, place, false);
+        doc.set_attr(at, "title", "Open");
+        let sign = crate::signs::helps(doc, at, &agent, crate::signs::Stands::Named);
         doc.insert_before(at, sign, first);
     }
     if to == COMES {
@@ -260,7 +260,7 @@ pub fn follow(nova: &mut Nova, thing: ThingId, link: &str) {
 
 pub(crate) fn open_file(nova: &mut Nova, thing: ThingId, link: &str, alone: bool) {
     if !files::open(nova, thing, link, alone) {
-        nova.tell(format!("{} is not there", words::short_path(&words::file_link(link).0)));
+        nova.tell(format!("Can't find {}", words::short_path(&words::file_link(link).0)));
     }
 }
 
@@ -285,7 +285,7 @@ fn menu(nova: &mut Nova, thing: ThingId, at: Under, link: String, name: Option<S
     let out = link.contains("://") && !link.starts_with("file:") || local(&link).is_some();
     let what = if out { link.clone() } else { words::file_link(&link).0 };
     let file = (!out).then(|| link.clone());
-    let copies = item(Icon::Copy, if out { "Copy the address" } else { "Copy the path" }, move |n| {
+    let copies = item(Icon::Copy, if out { "Copy link" } else { "Copy path" }, move |n| {
         n.tell(format!("Copied {}", words::short_path(&what)));
         n.copy(what.clone());
     });

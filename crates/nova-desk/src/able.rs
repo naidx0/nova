@@ -58,6 +58,6 @@ impl Desk {
     pub fn would_not_answer(&self, at: usize) -> Option<String> {
         let all = self.agents_at(at)?.iter().filter(works);
         let all: Vec<_> = all.filter(|it| self.unheld(at, &it.name).is_some()).map(|it| it.label.clone()).collect();
-        (!all.is_empty()).then(|| format!("{} would not answer.", words::and(all)))
+        (!all.is_empty()).then(|| format!("{} can't work with this setting.", words::and(all)))
     }
 }

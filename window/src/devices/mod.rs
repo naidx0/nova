@@ -333,7 +333,7 @@ fn words(nova: &mut Nova, count: u64) {
 
 pub fn copies(nova: &mut Nova, link: String) {
     nova.copy(link);
-    nova.tell("Copied. Give the digits another way.");
+    nova.tell("Copied. Send the code another way, not with the link.");
 }
 
 /// What one line of "Set up this computer" does.
@@ -387,7 +387,7 @@ pub fn pressed(nova: &mut Nova, link: &str) {
     let it = nova.see::<Devices>();
     if matches!(&it.step, Step::Offer { made: Some(made), .. } if made.link() == link) {
         control::connected::only_devices(nova);
-        return nova.tell("This link is for the other computer");
+        return nova.tell("Open this link on the other computer");
     }
     if matches!(it.step, Step::Join { busy: true }) {
         return control::connected::only_devices(nova);
@@ -396,7 +396,7 @@ pub fn pressed(nova: &mut Nova, link: &str) {
     step(nova, Step::Join { busy: false });
     let whole = is_whole(&link);
     if !whole {
-        nova.my::<Devices>().trouble = Some("This link is not whole. Copy it once more".into());
+        nova.my::<Devices>().trouble = Some("This link is incomplete. Copy it again".into());
     }
     nova.later(move |doc, _| {
         for (id, words) in [(LINK, &*link), (DIGITS, "")] {
@@ -445,7 +445,7 @@ const SAYS_WHY: Duration = Duration::from_secs(15);
 /// So long the engine can take to find out whether there is any internet.
 const ASKS_WHY: Duration = Duration::from_secs(9);
 
-const NEEDS: &str = "Fill in the words or the link, and all six digits";
+const NEEDS: &str = "Enter the words or link and the six-digit code";
 
 /// With the words or a link, and six digits, in their places.
 fn connect(nova: &mut Nova, link: &str, digits: &str) {
@@ -546,8 +546,9 @@ pub fn both(nova: &mut Nova, road: &str) {
         let asks = nova.yes_or_no(Ask {
             sign: crate::marks::computer(made),
             title: format!("Let {name} use this computer?"),
-            line: "It can do everything here".into(),
+            line: "It gets full access to this computer".into(),
             yes: "Allow",
+            grave: true,
             by_itself: true,
             does: Box::new(move |n, yes| lets(n, at, yes)),
             ..Ask::default()
@@ -673,7 +674,7 @@ impl Area for Watch {
         if nova.clock >= until {
             soon(doc, |n| {
                 step(n, Step::No);
-                n.my::<Devices>().trouble = Some("These digits are over".into());
+                n.my::<Devices>().trouble = Some("This code has expired".into());
             });
             return None;
         }
@@ -710,7 +711,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         Step::No | Step::Came(..) => String::new(),
         Step::Join { .. } => "I have a code".into(),
         Step::Offer { phone: Some(_), .. } => "Scan this with your phone".into(),
-        _ => "On the other computer: Connections, Add a computer, I have a code".into(),
+        _ => "On the other computer, go to Connections, Add a computer, I have a code".into(),
     };
     ui!(retain doc, at =>
         <div>
@@ -718,7 +719,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 <div class="connect" role="group" aria-label={name}>
                     <p class="connect-whose">{name}</p>
                     match &it.step {
-                        Step::Offer { made: None, .. } => <p class="connect-words" role="status">"One moment"</p>,
+                        Step::Offer { made: None, .. } => <p class="connect-words" role="status">"Loading"</p>,
                         Step::Offer { made: Some(made), phone: Some(it), .. } => <div>{|doc: &mut Document, at| scans(doc, at, it, made.digits())}</div>,
                         Step::Offer { made: Some(made), words: Lead::Is(words), .. } => <div>{|doc: &mut Document, at| reads(doc, at, Some(words.text()), made.digits())}</div>,
                         Step::Offer { made: Some(made), words: Lead::Comes, .. } => <div>{|doc: &mut Document, at| reads(doc, at, None, made.digits())}</div>,
@@ -775,7 +776,7 @@ fn scans(doc: &mut Document, at: NodeId, it: &Squares, digits: &str) -> NodeId {
     let side = it.many * 4;
     ui!(retain doc, at =>
         <div class="device">
-            <div id="device-squares" class="device-squares" role="img" aria-label="The link for the camera of a phone" style={format!("width: {side}px; height: {side}px")}>
+            <div id="device-squares" class="device-squares" role="img" aria-label="QR code for your phone" style={format!("width: {side}px; height: {side}px")}>
                 <svg viewBox={format!("0 0 {0} {0}", it.many)} aria-hidden="true"><path d={it.dark.clone()}/></svg>
             </div>
             <div>{|doc: &mut Document, at| six(doc, at, "device", digits)}</div>
@@ -796,7 +797,7 @@ pub fn invites(doc: &mut Document, at: NodeId, of: &str, link: &str, digits: &st
     let copy = link.to_owned();
     ui!(retain doc, at =>
         <div class={format!("{of}-both")}>
-            <button id={format!("{of}-link")} class="types copies" aria-label="Copy the link" on:click={press(move |n| copies(n, copy.clone()))}><span class="fades">{link}</span><b>"Copy"</b></button>
+            <button id={format!("{of}-link")} class="types copies" aria-label="Copy link" on:click={press(move |n| copies(n, copy.clone()))}><span class="fades">{link}</span><b>"Copy"</b></button>
             <div>{|doc: &mut Document, at| six(doc, at, of, digits)}</div>
         </div>
     )
@@ -846,10 +847,10 @@ fn joins(doc: &mut Document, at: NodeId, busy: bool, no: Option<&str>) -> NodeId
     };
     ui!(retain doc, at =>
         <div class="device">
-            <p class="connect-words">"On your other computer, open Connections and press Add a computer. Its agents and services work here while it is online."</p>
+            <p class="connect-words">"On your other computer, go to Connections and click Add a computer. You can use its agents and services here while it's online."</p>
             if let Some(why) = no { <p class="connect-came wrong device-trouble" role="alert">{why}</p> }
-            <input id={LINK} class="types centre-entry" type="text" autocomplete="off" placeholder="The four words, or the link" aria-label="The four words, or the link" on:input={move |doc: &mut Document, _: &mut Event| spells(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
-            <input id={DIGITS} class="types centre-entry" type="text" autocomplete="off" placeholder="The six digits" aria-label="The six digits" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
+            <input id={LINK} class="types centre-entry" type="text" autocomplete="off" placeholder="Four words or link" aria-label="Four words or link" on:input={move |doc: &mut Document, _: &mut Event| spells(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
+            <input id={DIGITS} class="types centre-entry" type="text" autocomplete="off" placeholder="Six-digit code" aria-label="Six-digit code" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
             <div class="centre-ways">
                 <button id="device-connect" class="act main" disabled={busy} on:click={move |doc: &mut Document, _: &mut Event| typed(doc)}>{if busy { "Connecting" } else { "Connect" }}</button>
                 <button id="device-cancel" class="act bare need-quiet" on:click={press(|n| step(n, Step::No))}>"Cancel"</button>
@@ -870,7 +871,7 @@ pub fn removes(doc: &mut Document, at: NodeId, nova: &Nova, road: &str) -> NodeI
             if let Some(keeps) = &keeps { <p class="connected-when device-keeps">{keeps}</p> }
             if let Some(id) = id {
                 <button data-does="remove" class="act bare need-quiet" class:device-sure={sure} on:click={press(move |n| remove(n, id))}>
-                    {if sure { "Remove it now" } else { "Remove" }}
+                    {if sure { "Confirm removal" } else { "Remove" }}
                 </button>
             }
         </div>

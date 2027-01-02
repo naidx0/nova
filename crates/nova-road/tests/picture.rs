@@ -507,7 +507,7 @@ fn what_a_step_said_comes_in_several_answers_and_after_one_that_failed() {
         all.into_iter().find(|it| it["thing"].as_str().is_some_and(|it| it.contains(says)))
     };
     // Everything that stands for others is opened until the steps are there.
-    while row(&w, "Run the tests").is_none() || row(&w, "part 8").is_none() {
+    while row(&w, "Run tests").is_none() || row(&w, "part 8").is_none() {
         let shut = |it: &nova_desk::Row| match it.is {
             Is::Fold { open, .. } | Is::Head { open, .. } | Is::Rest { open, .. } | Is::Quiet { open, .. } => !open,
             _ => false,
@@ -522,13 +522,13 @@ fn what_a_step_said_comes_in_several_answers_and_after_one_that_failed() {
     };
     // One item in each answer, as when what they said is long.
     w.all[0].page = 1;
-    let several = ids(&w, "Run the tests");
+    let several = ids(&w, "Run tests");
     assert_eq!(several.len(), 6);
     several.into_iter().for_each(|one| w.app.desk.unfold(t, one));
     w.rest();
     let (view, _) = tab::with_saved(&w.app.desk, &mut tab::Pictures::default(), &mut vec![]);
     let view = view.whole();
-    let all: Vec<_> = view["rows"].as_array().unwrap().iter().filter(|it| it["thing"] == "Run the tests").collect();
+    let all: Vec<_> = view["rows"].as_array().unwrap().iter().filter(|it| it["thing"] == "Run tests").collect();
     assert_eq!(all.len(), 6);
     for (n, is) in all.into_iter().enumerate() {
         let said = is["out"].as_str().unwrap();

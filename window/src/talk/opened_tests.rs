@@ -414,6 +414,6 @@ fn what_the_head_says_its_only_step_does_not_say_once_more() {
     let end = || Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
     hears(&mut s, vec![words("I run all tests:"), ran("npm test", "212 passed"), words("They are green."), end()]);
     super::tests::opens_work(&mut s);
-    assert!(s.text().contains("Run the tests"), "{}", s.text());
+    assert!(s.text().contains("Run tests"), "{}", s.text());
     assert_eq!(s.text().matches("212 passed").count(), 1, "{}", s.text());
 }

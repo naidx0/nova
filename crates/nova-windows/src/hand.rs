@@ -85,7 +85,7 @@ pub fn work<R: Reach + 'static>(line: Line, reach: R, title: String, program: St
     };
     let done = match want {
         Want::Look { all } => {
-            hand.step("Reads", "");
+            hand.step("Reading", "");
             hand.look(*all).map_err(|no| match no {
                 No::Why(why) => why,
                 No::Over => String::new(),
@@ -145,21 +145,21 @@ impl<R: Reach> Hand<R> {
             "say" => self.line.say(text(0)),
             "pause" => self.waits(seconds(0, 1.0))?,
             "look" => {
-                self.step("Reads", "");
+                self.step("Reading", "");
                 return self.look(arg(0)["all"] == true).map(Value::from);
             }
             "read" if arg(0).is_null() => {
-                self.step("Reads", "");
+                self.step("Reading", "");
                 return Ok(json!(words::plain(&self.seen(false)?)));
             }
             "read" => {
-                let part = self.find(arg(0), named("Reads"))?;
-                self.step_at(&part, "Reads", &part.short_name());
+                let part = self.find(arg(0), named("Reading"))?;
+                self.step_at(&part, "Reading", &part.short_name());
                 return self.reach.read(&part).map(Value::from);
             }
             "press" if arg(0)["x"].is_number() => {
                 let (at, still) = self.place(arg(0))?;
-                self.step("Presses", "");
+                self.step("Clicking", "");
                 let corner = self.reach.corner();
                 let on = (at.0 + corner.0, at.1 + corner.1);
                 // What the window does say of this place counts here too.
@@ -169,11 +169,11 @@ impl<R: Reach> Hand<R> {
                 self.reach.press_at(at, how(arg(1)), &*still)?;
             }
             "press" => {
-                let part = self.find(arg(0), named("Presses"))?;
+                let part = self.find(arg(0), named("Clicking"))?;
                 let (corner, room) = (self.reach.corner(), part.room);
                 self.pressed
                     .set(Some(((room.left + room.right) / 2 - corner.0, (room.top + room.bottom) / 2 - corner.1)));
-                self.comes_to(&part, "Presses", &part.short_name())?;
+                self.comes_to(&part, "Clicking", &part.short_name())?;
                 if is_last(&part) {
                     self.warns(format!("press {}", part.name_or_role()))?;
                 }
@@ -187,9 +187,9 @@ impl<R: Reach> Hand<R> {
                 }
             }
             "type" => {
-                let part = self.find(arg(0), |_| ("Types", String::new()))?;
-                self.line.shared.tell(News::Step(format!("Types into {}", part.name_or_role())));
-                let n = self.goes(&part, "Types", "");
+                let part = self.find(arg(0), |_| ("Typing", String::new()))?;
+                self.line.shared.tell(News::Step(format!("Typing into {}", part.name_or_role())));
+                let n = self.goes(&part, "Typing", "");
                 self.line.arrives(n)?;
                 if !part.field {
                     return Err(part.no("takes no words."));
@@ -219,10 +219,10 @@ impl<R: Reach> Hand<R> {
             }
             "key" if text(0).trim().len() > 1 && text(0).contains('+') => {
                 let (key, shift) = words::held(&text(0))?;
-                let part = if arg(1).is_null() { None } else { Some(self.find(arg(1), |_| ("Presses", text(0)))?) };
+                let part = if arg(1).is_null() { None } else { Some(self.find(arg(1), |_| ("Clicking", text(0)))?) };
                 match &part {
-                    Some(part) => self.comes_to(part, "Presses", &text(0))?,
-                    None => self.step("Presses", &text(0)),
+                    Some(part) => self.comes_to(part, "Clicking", &text(0))?,
+                    None => self.step("Clicking", &text(0)),
                 }
                 // Mail and chats send with the first. The others delete a file or a message, and only words in a field.
                 let last = match &*key {
@@ -243,9 +243,9 @@ impl<R: Reach> Hand<R> {
                 if arg(0).is_null() || arg(1).is_null() {
                     return Err("Say what to drag and where to: drag(\"Card\", \"Done\").".into());
                 }
-                let from = self.target(arg(0), "Drags")?;
-                let to = self.target(arg(1), "Drags")?;
-                self.step("Drags", &from.name);
+                let from = self.target(arg(0), "Dragging")?;
+                let to = self.target(arg(1), "Dragging")?;
+                self.step("Dragging", &from.name);
                 if words::is_final(&to.name) || words::is_bin(&to.name) {
                     self.warns(format!(
                         "drag {} to \"{}\"",
@@ -262,10 +262,10 @@ impl<R: Reach> Hand<R> {
                                  use menu(\"File > Save\")";
                     return Err(No::Why(format!("\"{}\" {words}.", text(0))));
                 }
-                let part = if arg(1).is_null() { None } else { Some(self.find(arg(1), |_| ("Presses", text(0)))?) };
+                let part = if arg(1).is_null() { None } else { Some(self.find(arg(1), |_| ("Clicking", text(0)))?) };
                 match &part {
-                    Some(part) => self.comes_to(part, "Presses", &text(0))?,
-                    None => self.step("Presses", &text(0)),
+                    Some(part) => self.comes_to(part, "Clicking", &text(0))?,
+                    None => self.step("Clicking", &text(0)),
                 }
                 // Enter does what the button beside it does.
                 let last = match &*text(0) {
@@ -482,15 +482,15 @@ impl<R: Reach> Hand<R> {
             Some("down") => true,
             Some("up") => false,
             _ => {
-                let part = self.find(how, named("Scrolls to"))?;
-                self.step("Scrolls to", &part.short_name());
+                let part = self.find(how, named("Scrolling to"))?;
+                self.step("Scrolling to", &part.short_name());
                 return self.reach.bring_into_sight(&part).map(|()| json!(true));
             }
         };
-        let part = if what.is_null() { None } else { Some(self.find(what, |_| ("Scrolls", String::new()))?) };
+        let part = if what.is_null() { None } else { Some(self.find(what, |_| ("Scrolling", String::new()))?) };
         match &part {
-            Some(part) => _ = self.step_at(part, "Scrolls", ""),
-            None => self.step("Scrolls", ""),
+            Some(part) => _ = self.step_at(part, "Scrolling", ""),
+            None => self.step("Scrolling", ""),
         }
         self.reach.scroll(part.as_ref(), down).map(Value::from)
     }
@@ -501,7 +501,7 @@ impl<R: Reach> Hand<R> {
             (_, Some(words)) => (words, true),
             _ => return Err("Say what to wait for: \"words\" or { gone: \"words\" }.".into()),
         };
-        self.step("Waits for", words);
+        self.step("Waiting for", words);
         let until = Instant::now() + most;
         loop {
             let all = words::plain(&self.seen(false)?);
@@ -517,8 +517,8 @@ impl<R: Reach> Hand<R> {
     }
 
     fn picture(&self, what: &Value) -> Step<()> {
-        let part = if what.is_null() { None } else { Some(self.find(what, named("Takes a picture of"))?) };
-        self.step("Takes a picture", "");
+        let part = if what.is_null() { None } else { Some(self.find(what, named("Taking a screenshot of"))?) };
+        self.step("Taking a screenshot", "");
         let picture = self.reach.picture(part.as_ref())?;
         self.line.go()?;
         let corner = self.reach.corner();
@@ -583,7 +583,7 @@ impl<R: Reach> Hand<R> {
 
     /// The one thing that is not done in the background, so each time it is the person who says yes.
     fn mouse(&self, what: &Value, how: Press) -> Step<()> {
-        let to = self.target(what, "Presses")?;
+        let to = self.target(what, "Clicking")?;
         let words = format!("to press {}", to.said("the place it means"));
         self.line.shared.note(|board| (board.mouse, board.asks_mouse) = (None, Some(words.clone())));
         self.line.shared.acts(|act| (act.how, act.what) = ("Needs your mouse", String::new()));

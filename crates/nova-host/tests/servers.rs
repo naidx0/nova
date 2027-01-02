@@ -282,7 +282,7 @@ async fn one_that_hangs_at_its_start_holds_nobody_up() {
     // An agent that is held up for 400 ms is ended here (`--quick`) and says nothing. So the answer is the proof, and no
     // clock is needed that a busy computer would break.
     assert_eq!(answer(&mut w, thread, "servers").await, "Servers: ", "a shop with no tools has no entry");
-    fails(&mut w, id, "It did not answer within 2 seconds.").await;
+    fails(&mut w, id, "It didn't respond within 2 seconds.").await;
     shop.behave("");
     w.ok(Act::Server(DoServer::Try { id })).await;
     works(&mut w, id).await;
@@ -297,10 +297,10 @@ async fn one_that_hangs_or_dies_in_a_call_costs_only_that_call() {
     let mut w = Window::open(at);
     added(&mut w, at, &shop.config("shop")).await;
     let thread = w.thread().await;
-    for (behaves, why) in [("hang-call", "It said nothing for 2 seconds."), ("die-call", "(exit 3): no room left.")] {
+    for (behaves, why) in [("hang-call", "No response for 2 seconds."), ("die-call", "(exit 3): no room left.")] {
         shop.behave(behaves);
         let words = answer(&mut w, thread, "use shop buy {\"what\": \"tea\"}").await;
-        assert!(words.starts_with("No: The server is lost. It ") && words.contains(why), "{words}");
+        assert!(words.starts_with("No: The server is lost. ") && words.contains(why), "{words}");
         shop.behave("");
         assert_eq!(answer(&mut w, thread, "use shop buy {\"what\": \"milk\"}").await, "buy: milk", "{behaves}");
     }
@@ -318,7 +318,7 @@ async fn what_it_complains_about_never_shows_its_key() {
     let mut w = Window::open(at);
     shop.behave("leak");
     let id = add(at, &shop.config("shop")).await.unwrap()[0];
-    fails(&mut w, id, "It ended by itself (exit 3): cannot sign in with ....").await;
+    fails(&mut w, id, "It quit unexpectedly (exit 3): cannot sign in with ....").await;
     assert_eq!(holds(at, SECRET), Vec::<PathBuf>::new());
 }
 
@@ -373,7 +373,7 @@ async fn a_key_store_that_says_no_leaves_nothing_behind() {
     let thread = w.thread().await;
     fs::write(at.join("no-keys"), "").unwrap();
     let no = add(at, &shop.config("shop")).await.unwrap_err();
-    assert_eq!(no.words, "The key store of this computer does not take it. Nothing was added.");
+    assert_eq!(no.words, format!("{} Nothing was added.", nova_keys::NO_ROOM));
     assert_eq!(answer(&mut w, thread, "servers").await, "Servers: ");
     assert!(w.servers.is_empty() && holds(at, SECRET).is_empty());
     // One without a key needs no store.
@@ -567,7 +567,7 @@ async fn an_address_works_as_a_program_does() {
         json!({"mcpServers": {"shop": {"type": "http", "url": address.1, "headers": head}}}).to_string()
     };
     let id = add(at, &config("nothing")).await.unwrap()[0];
-    fails(&mut w, id, "It wants a key, or does not take this one.").await;
+    fails(&mut w, id, "The API key is missing or wasn't accepted.").await;
     assert_eq!(added(&mut w, at, &config(SECRET)).await, id);
     assert_eq!(w.servers[&id].reach, Reach::Address(address.1.clone()));
     let thread = w.thread().await;
@@ -578,7 +578,7 @@ async fn an_address_works_as_a_program_does() {
     assert_eq!(holds(at, SECRET), Vec::<PathBuf>::new());
     drop(address);
     let words = answer(&mut w, thread, "use shop key {}").await;
-    assert!(words.contains("The address cannot be reached."), "{words}");
+    assert!(words.contains("Can't reach this address. Check your internet connection."), "{words}");
 }
 
 /// A new version of a server has other tools. A thread that is open hears of it once it uses it.
@@ -647,15 +647,15 @@ async fn a_mailbox_that_an_older_nova_kept_works_again_after_one_press() {
     // What nobody pressed for brings up no question.
     older("yes");
     w.ok(Act::Server(DoServer::Try { id })).await;
-    fails(&mut w, id, "An older Nova kept this").await;
+    fails(&mut w, id, "An older version of Nova saved this").await;
     w.send(Up::Get { id: 71, get: Get::Check(nova_model::health::Part::Server(id)) });
     works(&mut w, id).await;
     // Who says no there is asked for the password, and not for the same again.
     older("no");
     w.ok(Act::Server(DoServer::Try { id })).await;
-    fails(&mut w, id, "An older Nova kept this").await;
+    fails(&mut w, id, "An older version of Nova saved this").await;
     w.send(Up::Get { id: 72, get: Get::Check(nova_model::health::Part::Server(id)) });
-    fails(&mut w, id, "no password for it any more").await;
+    fails(&mut w, id, "password is no longer saved").await;
 }
 
 /// A mailbox with two that are not read.
@@ -713,7 +713,7 @@ async fn mail_comes_from_a_server_and_is_answered_once_by_the_person() {
 
     reply(&mut w, it.id, "350, please.").await;
     w.until("it is answered", |w| matches!(from(w, "The printer").state, Decided::Handled { .. })).await;
-    assert_eq!(from(&w, "The printer").came, "Your words are there.");
+    assert_eq!(from(&w, "The printer").came, "Comment posted.");
     // It is still not read there, and looked at again and again.
     let looks = shop.times("call search_emails");
     w.until("three more looks", |_| shop.times("call search_emails") > looks + 3).await;
@@ -751,8 +751,8 @@ async fn an_answer_that_did_not_leave_says_so_and_one_nobody_knows_of_is_not_sen
     shop.behave("refuses");
     let id = from(&w, "The printer").id;
     reply(&mut w, id, "350, please.").await;
-    w.until("it says so", |w| trouble(w, "Your words were not sent")).await;
-    let lost = w.decisions.iter().find(|it| it.title == "Your words were not sent").unwrap().clone();
+    w.until("it says so", |w| trouble(w, "Your reply wasn't sent")).await;
+    let lost = w.decisions.iter().find(|it| it.title == "Your reply wasn't sent").unwrap().clone();
     assert_eq!((&*lost.why, lost.url.as_deref()), ("350, please.\nThe mailbox is full", None));
     assert!(shop.sent().is_empty());
     shop.behave("");
@@ -762,7 +762,7 @@ async fn an_answer_that_did_not_leave_says_so_and_one_nobody_knows_of_is_not_sen
     shop.behave("sent-but-dies");
     let id = from(&w, "Nobody").id;
     reply(&mut w, id, "No.").await;
-    w.until("nobody knows", |w| trouble(w, "Nobody can say whether your words were sent")).await;
+    w.until("nobody knows", |w| trouble(w, "Nova can't tell if your reply was sent")).await;
     shop.behave("");
     let looks = shop.times("call search_emails");
     w.until("three more looks", |_| shop.times("call search_emails") > looks + 3).await;
@@ -789,7 +789,7 @@ async fn an_engine_that_dies_while_it_sends_never_sends_twice() {
     host.kill();
     shop.behave("");
     host.start_again();
-    let is = |it: &Decision| it.title == "Nobody can say whether your words were sent";
+    let is = |it: &Decision| it.title == "Nova can't tell if your reply was sent";
     w.until("nobody knows", |w| w.decisions.iter().any(is)).await;
     assert_eq!(shop.times("call reply_to_email"), 1);
     assert!(shop.sent().len() < 2);
@@ -1281,7 +1281,7 @@ async fn a_hanging_server_records_its_deadline_and_gives_up_by_itself() {
     .await;
     w.until("gives up by itself", |w| {
         w.servers.get(&id).is_some_and(|it| {
-            matches!(&it.works, Works::No(why) if why.contains("did not answer")) && it.trying.is_none()
+            matches!(&it.works, Works::No(why) if why.contains("didn't respond")) && it.trying.is_none()
         })
     })
     .await;

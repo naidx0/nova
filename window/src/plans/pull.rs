@@ -9,7 +9,7 @@ use stencil_kit::drag::{Arm, AutoScroll, Axis, edge_speed, scroll_axis};
 use stencil_math::Vec2;
 use stencil_ui::{Document, Event, Key, NodeId};
 
-use super::{Plans, place};
+use super::{Plans, place, stands_past};
 use crate::nova::Nova;
 use crate::press::{drawn_in, hand, soon, taken};
 
@@ -24,6 +24,8 @@ pub struct Held {
     pub step: StepId,
     /// Behind this one, or on top. Nothing: it stays.
     pub lands: Option<Option<StepId>>,
+    /// It stood with what is done when one took it.
+    pub past: bool,
 }
 
 /// Kept at the page while the button is down.
@@ -66,7 +68,10 @@ pub fn goes(doc: &mut Document, ev: &mut Event) {
     grip.at = (ev.x, ev.y);
     if !was {
         let (thing, step) = (grip.thing, grip.step);
-        hand(doc, move |n| n.my::<Plans>().held = Some(Held { thing, step, lands: None }));
+        hand(doc, move |n| {
+            let past = stands_past(n, thing, step);
+            n.my::<Plans>().held = Some(Held { thing, step, lands: None, past });
+        });
     }
     over(doc, page);
 }
@@ -86,8 +91,9 @@ fn over(doc: &mut Document, page: NodeId) {
             let at = it.steps.iter().position(|it| it.id == id)?;
             place(it, step, if upper { at.checked_sub(1).map(|at| it.steps[at].id) } else { Some(id) })
         });
-        let now = Some(Held { thing, step, lands });
-        if n.see::<Plans>().held.is_some_and(|it| Some(it) != now) {
+        let was = n.see::<Plans>().held;
+        let now = was.map(|it| Held { thing, step, lands, ..it });
+        if was != now {
             n.my::<Plans>().held = now;
         }
     });

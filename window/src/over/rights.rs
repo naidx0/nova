@@ -23,10 +23,10 @@ pub const SIGN: Icon = ALL[0].2;
 
 /// The last one stands there only when a page met it.
 const ALL: [(Right, &str, Icon, &str, &str); 4] = [
-    (Right::See, "see", Icon::Monitor, "See the screen", "To answer about what's there"),
-    (Right::Press, "press", Icon::Pointer, "Press for me", "To do things in programs"),
-    (Right::Listen, "listen", Icon::Mic, "Listen", "To write what you say"),
-    (Right::Camera, "camera", Icon::Looks, "Camera", "For pages that you let use it"),
+    (Right::See, "see", Icon::Monitor, "Screen Recording", "To answer questions about what's on your screen"),
+    (Right::Press, "press", Icon::Pointer, "Accessibility", "To click and type in other apps for you"),
+    (Right::Listen, "listen", Icon::Mic, "Microphone", "For dictation"),
+    (Right::Camera, "camera", Icon::Looks, "Camera", "For websites you allow"),
 ];
 
 /// How it stands with one of them. None of these is silent.
@@ -264,9 +264,9 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         <div class="lacks-place">
             if let Some(what) = what {
                 <div class="lacks" role="status"><i:{if what == Right::See { Icon::Monitor } else { Icon::Pointer }}/>
-                    <span class="fades lacks-says right-says">{if what == Right::See { "This Mac does not show Nova the screen yet" } else { "This Mac does not let Nova press in programs yet" }}</span>
+                    <span class="fades lacks-says right-says">{if what == Right::See { "Nova can't see the screen yet" } else { "Nova can't control other apps yet" }}</span>
                     <div class="lacks-acts">
-                        <button class="act main right-shows" on:click={press(to_what_lacks)}>"Allow it"</button>
+                        <button class="act main right-shows" on:click={press(to_what_lacks)}>"Allow"</button>
                         <button class="act bare" on:click={press(move |n| n.my::<Page>().wants.retain(|it| it.0 != thing))}>"Not now"</button>
                     </div>
                 </div>
@@ -319,12 +319,12 @@ fn says(state: &State) -> Option<&'static str> {
         State::Has | State::Cannot(_) => None,
         State::Allow => Some("Allow"),
         State::Asked => Some("Open System Settings"),
-        State::OpensAgain => Some("Open Nova again"),
-        State::Stale => Some("Ask the Mac again"),
+        State::OpensAgain => Some("Restart Nova"),
+        State::Stale => Some("Ask macOS again"),
     }
 }
 
-pub const ALLOWS: &str = "What Nova may do";
+pub const ALLOWS: &str = "Permissions";
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let Page { states, tried, .. } = nova.see::<Page>();
@@ -338,9 +338,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     <span class="right-name">{name}<span class="settings-about" role="status">{match &states[i] {
                         State::Allow | State::Has => about,
                         State::Cannot(why) => why,
-                        State::Asked => "Asked. Switch it on in System Settings",
-                        State::OpensAgain => "On, but this Nova has to open again",
-                        State::Stale => "Still no. Your Mac may remember an older Nova",
+                        State::Asked => "Turn it on in System Settings",
+                        State::OpensAgain => "On. Restart Nova to finish.",
+                        State::Stale => "Still off. macOS may remember an older version of Nova.",
                     }}</span></span>
                     if states[i] == State::Has { <span class="right-tick" role="img" aria-label="Allowed"><i:check/></span> }
                     if let Some(says) = says(&states[i]) {
@@ -352,10 +352,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     }
                 </div>
             }
-            <h3 class="head centre-head">"From any program"</h3>
+            <h3 class="head centre-head">"From any app"</h3>
             <div>{|doc: &mut Document, at| keys::line(doc, at, nova)}</div>
             if on {
-                <div id="right-try" class="settings-line right-line settings-is" class:has={*tried}><span>{if *tried { "That was it" } else { "Press them once to try" }}</span>
+                <div id="right-try" class="settings-line right-line settings-is" class:has={*tried}><span>{if *tried { "It works" } else { "Press it once to try" }}</span>
                     if *tried { <span class="right-tick" role="img" aria-label="Done"><i:check/></span> }
                 </div>
             }

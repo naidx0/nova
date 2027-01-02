@@ -8,7 +8,8 @@ publish.workspace = true
 
 [dependencies]
 # All of these are in the program already, for the line between two computers.
-aes-gcm = "0.11"
+# It wipes its own key when it is done with it.
+aes-gcm = { version = "0.11", features = ["zeroize"] }
 curve25519-dalek = "5"
 getrandom = "0.4"
 hkdf = "0.13"

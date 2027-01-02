@@ -2,7 +2,7 @@ import {replies} from "./input.mjs"
 import {ago, button, el, icon, keep, logo, lower, node, sheet, shut, sign, slides} from "./kit.mjs"
 import {entry, title} from "./list.mjs"
 
-const NONE = ["", "Nobody works now.", "Nothing yet. When you say in a session how you want something, it stands here.", "Nothing is done yet today."]
+const NONE = ["", "Nothing in progress", "Nothing yet. Preferences you mention in a session show up here.", "Nothing finished today"]
 const SENT = 4
 let only = null, moved = 0, shape, again, pressed, tell
 const place = key => [...el("cards").children].find(item => item.key === key)
@@ -72,8 +72,8 @@ function answers(row, press) {
             return words.focus({preventScroll:true})
         }
         if (!it.final) return tell(it.n)
-        sheet(it.words + "? Nobody can take that back.", button(it.words, () => { if (tell(it.n, {sure:true})) lower() }, "alert goes"),
-            button("Not now", lower))
+        sheet(it.words + "? This can't be undone.", button(it.words, () => { if (tell(it.n, {sure:true})) lower() }, "alert goes"),
+            button("Cancel", lower))
         waits()
     }
 }
@@ -82,7 +82,7 @@ function line(row, press) {
     const item = button("", () => press("turn", {at:row.at}), "entry")
     const under = node("small", "clip")
     under.append(node("b", "", row.who), " ", row.about)
-    item.append(node("span", "clip", row.what), edge(row.goes ? "On its way" : row.then == null ? "" : ago(row.then)), under)
+    item.append(node("span", "clip", row.what), edge(row.goes ? "Sending" : row.then == null ? "" : ago(row.then)), under)
     item.ariaExpanded = "false"
     const does = answers(row, press)
     const short = row.short.map(([n, words], at) => button(words, () => { shut(); does({n})() }, at ? "" : "main")).reverse()
@@ -154,7 +154,7 @@ function card(row, press) {
         rest.append(...it.buttons.filter(one => one.quiet).map(draw))
     }
     item.append(head, why, lines, ...it.speaks.map(words => node("p", "why", words)), ...shows(it.shows),
-        node("p", "came", it.came), node("small", "", it.busy ? "On its way" : ""), all, rest)
+        node("p", "came", it.came), node("small", "", it.busy ? "Sending" : ""), all, rest)
     return item
 }
 
@@ -219,7 +219,7 @@ function sent(row, press) {
     under.append(node("b", "", row.to), row.title ? " " + row.line : "")
     if (!row.due) return item
     const due = node("div", "due")
-    due.append(item, button("No answer needed", () => press("settled", {talk:row.talk})))
+    due.append(item, button("Mark as done", () => press("settled", {talk:row.talk})))
     return due
 }
 
@@ -240,7 +240,7 @@ export function inbox(view, open, press) {
         }
         if (it.through != null) put("through", it.through, () => {
             const done = node("div", "through")
-            done.append(logo(44), node("p", "", "You are through."))
+            done.append(logo(44), node("p", "", "You're all caught up"))
             const goes = node("small")
             for (const [before, then, behind] of it.through) goes.append(goes.firstChild ? " " : "", before, then == null ? "" : ago(then, "between"), behind)
             if (it.through.length) done.append(goes)
@@ -259,16 +259,16 @@ export function inbox(view, open, press) {
     if (only === 3) for (const row of it.done) put(row.at, row, () => plain(row.title, row.about, row.time, row.url || row.thread && (() => open(row.thread))))
     if (only === SENT) {
         const all = it.sent ?? {rows:[], looks:true}, due = all.rows.filter(row => row.due)
-        if (due.length) put("no-answer", "", () => node("h2", "", "No answer yet"))
+        if (due.length) put("no-answer", "", () => node("h2", "", "No reply yet"))
         for (const row of due) put(row.at, row, () => sent(row, press))
         if (due.length && due.length < all.rows.length) put("answered", "", () => node("h2", "", "Sent"))
         for (const row of all.rows) if (!row.due) put(row.at, row, () => sent(row, press))
         if (all.more) put("older", "", () => button("Show more", () => press("older"), "older"))
         if (all.note) put("note", all.note, () => node("p", "quiet", all.note))
-        else if (!all.rows.length) put("none", all.looks, () => node("p", "quiet", all.looks ? "Looking for it." : "You sent nothing yet."))
+        else if (!all.rows.length) put("none", all.looks, () => node("p", "quiet", all.looks ? "Searching" : "No sent emails yet"))
     } else if (only && !(only === 1 ? it.works.length : it.count[only])) put("none", only, () => node("p", "quiet", NONE[only]))
     if (only === 1 && view.routines) {
-        put("itself", "", () => node("h2", "", "By itself"))
+        put("itself", "", () => node("h2", "", "Automatic"))
         for (const row of view.routines) put(row.id, row, () => routine(row, press))
     }
     el("create").hidden = only !== 1 || !view.routines

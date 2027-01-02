@@ -104,7 +104,7 @@ fn what_an_agent_has_needs_nobody_until_the_agent_is_done() {
     let with = |s: &Screen| s.window.nova.desk.stands_with(of) == Some(nova_desk::table::State::WithAgent);
     assert!(with(&s) && s.window.nova.desk.needs_me() == 1, "only one still needs a word");
     s.still("smooth-with-agent");
-    s.until("the agent is done", |s| s.window.ui.text_content(row(s, "Dan")).contains("Agent is done"));
+    s.until("the agent is done", |s| s.window.ui.text_content(row(s, "Dan")).contains("Agent finished"));
     s.run(100.0);
     assert_eq!(s.window.nova.desk.needs_me(), 2, "it is there again");
     s.still("smooth-agent-is-done");
@@ -134,7 +134,7 @@ fn that_agents_may_read_stands_only_where_one_has_a_letter() {
 #[test]
 fn a_letter_in_important_does_not_say_why_it_is_important() {
     let mut s = stands();
-    for (part, says) in [("Everything", true), ("Important", false)] {
+    for (part, says) in [("All", true), ("Important", false)] {
         s.window.nova.act(|d| d.look_for(|it| it.worth = part == "Important"));
         s.run(300.0);
         s.until("the letters", |s| s.says(".mail-list").contains("Bo"));

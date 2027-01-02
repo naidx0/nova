@@ -54,10 +54,10 @@ pub use shots::{called as shot_called, lies as lay_at, looks_at, still};
 pub const SHEET: Sheet = sheet!("files.css");
 
 const NO_BLENDER: &str = "Needs Blender, free at blender.org";
-const AT_IT: &str = "Blender makes its model ready to turn.";
+const AT_IT: &str = "Blender is preparing the 3D model.";
 const GET_BLENDER: &str = "https://www.blender.org/download/";
 /// In its menu. Only a file of this computer has one here.
-pub const PROGRAM: &str = "Open in its own program";
+pub const PROGRAM: &str = "Open in default app";
 
 /// Nobody answers at the port of this site of this computer. From now on that is looked after.
 pub fn stopped(nova: &Nova, url: &str) -> bool {
@@ -340,7 +340,7 @@ fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
         (open.known, open.began) = (it.known, Some(it.began));
         if !std::mem::replace(&mut open.lost, true) {
             let (why, one) = (why.trim_end_matches('.'), plug.one.to_lowercase());
-            nova.tell(format!("{why}. The {one} stays here, and Nova goes on trying."));
+            nova.tell(format!("{why}. The {one} stays here, and Nova keeps trying."));
             (plugs::of(plug).lost)(nova, thing);
         }
         return;
@@ -483,8 +483,8 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         Some(folder) if panes::is_said(nova, View::Thing(thing)) => (folder, None),
         _ => (name, None),
     };
-    let looks = if as_text { "As it looks" } else { "As text" };
-    let large = |full| if full { "Back to its place" } else { "Open large" };
+    let looks = if as_text { "Preview" } else { "Source" };
+    let large = |full| if full { "Restore pane" } else { "Maximize pane" };
     let pane = nova
         .desk
         .tab()
@@ -506,10 +506,10 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 <button class="icon file-large" title={large(full)} aria-label={large(full)} on:click={press(move |n| n.act(|d| d.fill(pane)))}><i:{if full { Icon::Smaller } else { Icon::Larger }}/></button>
             }
             if is_read {
-                <button class="icon" title="Copy the picture" aria-label="Copy the picture" on:click={press(move |n| shots::copies(n, thing))}><i:{Icon::Copy}/></button>
+                <button class="icon" title="Copy image" aria-label="Copy image" on:click={press(move |n| shots::copies(n, thing))}><i:{Icon::Copy}/></button>
                 <button class="icon" title="Open as a tab" aria-label="Open as a tab" on:click={press(move |n| shots::alone(n, thing))}><i:{Icon::Plus}/></button>
             }
-            if far.is_none() { <button class="icon" title="Show in its folder" aria-label="Show in its folder" on:click={press(move |n| shows(n, thing, true))}><i:folder/></button> }
+            if far.is_none() { <button class="icon" title="Show in folder" aria-label="Show in folder" on:click={press(move |n| shows(n, thing, true))}><i:folder/></button> }
         </div>
     )
 }
@@ -531,7 +531,7 @@ type MenuAction = fn(&mut Nova, ThingId);
 /// What the menu of its pane can do with it.
 pub const MENU: [(Icon, &str, &str, MenuAction); 2] = [
     (Icon::ExternalLink, PROGRAM, "", |nova, thing| shows(nova, thing, false)),
-    (Icon::Copy, "Copy the path", "", |nova, thing| {
+    (Icon::Copy, "Copy path", "", |nova, thing| {
         let read = shots::among(nova, thing).and_then(|(talk, at, all)| shots::says_from(nova, talk, &all[at]));
         if let Some(path) = read.or_else(|| path(nova, thing)) {
             nova.copy(path.to_string_lossy().into_owned())
@@ -693,7 +693,7 @@ fn not(doc: &mut Document, at: NodeId, thing: ThingId, why: &str, nova: &Nova) -
             <div class="page-ways">
                 if why == NO_BLENDER { <button class="act page-way" on:click={press(move |n| gets(n, thing))}>"Get Blender"</button> }
                 if book { <button class="act page-way" on:click={press(move |n| shows(n, thing, false))}>{PROGRAM}</button> }
-                if here { <button class="act page-way" on:click={press(move |n| shows(n, thing, true))}>"Show in its folder"</button> }
+                if here { <button class="act page-way" on:click={press(move |n| shows(n, thing, true))}>"Show in folder"</button> }
             </div>
         </div>
     );

@@ -60,7 +60,7 @@ impl Two {
         self.desk.types(desk);
         self.laptop.types(laptop);
         self.go("both say so", |two| {
-            two.desk.says(".also-on") == "Also typed on Laptop" && two.laptop.says(".also-on") == "Also typed on Desk"
+            two.desk.says(".also-on") == "Also edited on Laptop" && two.laptop.says(".also-on") == "Also edited on Desk"
         });
     }
 }
@@ -198,7 +198,7 @@ fn a_file_that_cannot_go_stays_at_the_box_and_so_do_the_words() {
     let shop = two.laptop.folder().join("Shop");
     std::fs::create_dir(&shop).unwrap();
     let shop = shop.to_string_lossy().into_owned();
-    for (it, why) in [(film, "film.mov is too large. Up to 32 MB can go"), (shop, "Shop cannot be read as a file")] {
+    for (it, why) in [(film, "film.mov is too large. The limit is 32 MB"), (shop, "Shop can't be read")] {
         two.laptop.window.nova.act(|d| d.attach(thing, vec![it.clone()]));
         for _ in 0..2 {
             two.laptop.window.nova.tell("");
@@ -318,7 +318,7 @@ fn a_new_session_begins_where_it_can_have_what_is_given() {
     s.run(300.0);
     let View::New(new) = s.window.nova.desk.front() else { panic!("no new session") };
     let desk = &s.window.nova.desk;
-    assert_eq!((desk.paper(new).files.len(), s.window.nova.note()), (1, Some("Given to the new session")));
+    assert_eq!((desk.paper(new).files.len(), s.window.nova.note()), (1, Some("Sent to the new session")));
     assert!(desk.on_one_computer(terminal, new) && desk.project_of(new) == desk.project_of(terminal));
 }
 

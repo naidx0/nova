@@ -1,6 +1,6 @@
 import {seal, open} from "./vault.mjs"
 
-const failed = () => new Error("Nova could not open the saved work.")
+const failed = () => new Error("Couldn't open the saved sessions.")
 
 export function database() {
     return new Promise((resolve, reject) => {

@@ -95,7 +95,7 @@ fn what_nova_does_by_itself_is_a_line_as_the_others() {
         own,
         [
             "RanRecent Gmail, 17:58, Mondays, Tuesdays and Fridays at 9:30",
-            "MadeSay 14 orders came in, every day at 8",
+            "CreatedSay 14 orders came in, every day at 8",
             "RanRemoved, 8:00, every day at 8:00"
         ]
     );

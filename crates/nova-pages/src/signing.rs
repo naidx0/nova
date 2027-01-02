@@ -103,17 +103,17 @@ impl Pages {
         let secret = self.0.logins.borrow().as_ref().map_or(Ok(None), |all| all.secret(&origin, name));
         let secret = match secret {
             Ok(Some(secret)) => secret,
-            Ok(None) => return done(Err("It is not kept any more.".into())),
+            Ok(None) => return done(Err("It's no longer saved.".into())),
             Err(why) => return done(Err(why)),
         };
         // What an agent reads later is without it, whatever the site does with it.
         page.hides(&secret);
-        let ask = format!("nova.fill({}, {}, {})", json!(origin), json!(name), json!(secret.words()));
+        let ask = secret.goes_into(&format!("nova.fill({}, {}, ", json!(origin), json!(name)));
         page.corner(&ask, move |said| {
             done(match said.as_str() {
                 Some("done") => Ok(()),
                 Some("elsewhere") => Err("The page went to another site meanwhile.".into()),
-                _ => Err("There is no form for it on this page any more.".into()),
+                _ => Err("This page no longer has a form for it.".into()),
             });
         });
     }
@@ -325,6 +325,7 @@ impl Page {
     /// A new document: nobody knows yet whether a form stands in it.
     pub fn no_form(&self) {
         let had = self.signing.borrow_mut().form.take();
+        self.signing.borrow_mut().trying.iter_mut().for_each(|it| it.changed = true);
         if had.is_some_and(|form| form > 0) {
             self.tell(News::SignIn(None));
         }
@@ -355,7 +356,7 @@ impl Page {
         self.shared.note(|board| {
             let only_reads = board.only_reads();
             if only_reads && board.left.is_none() {
-                board.leaves("Keep the file", address, "");
+                board.leaves("Save the file", address, "");
             }
             !only_reads
         })
@@ -458,6 +459,9 @@ impl Page {
             }
             return;
         }
+        if let (Some(enters), Some(turn)) = (what["enters"].as_str(), what["turn"].as_u64()) {
+            return self.enters_says(enters, turn);
+        }
         if what["fetched"] == true {
             if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {
                 self.fetched();
@@ -507,6 +511,7 @@ impl Page {
             return;
         }
         // A code is good for once and nothing to keep.
+        let raw = form;
         let form = if form == 4 { 0 } else { form };
         let new = self.signing.borrow_mut().form.replace(form) != Some(2);
         let address = self.shared.board().address.clone();
@@ -530,13 +535,18 @@ impl Page {
                 }
             });
         }
-        let names = |origin: &str| self.up.upgrade()?.logins.borrow().as_ref()?.offered(origin).ok();
-        self.tell(News::SignIn(
-            origin
-                .filter(|_| matches!(form, 1 | 2))
-                .map(|origin| Form { names: names(&origin).unwrap_or_default(), origin }),
-        ));
+        self.says_form();
         self.waits_for_site();
+        self.enters_on(raw, new);
+    }
+
+    /// The form that stands there, and who can be filled in, or that none does.
+    pub fn says_form(&self) {
+        let form = self.signing.borrow().form;
+        let origin = origin_of(&self.shared.board().address).filter(|_| matches!(form, Some(1 | 2)));
+        let names = |origin: &str| self.up.upgrade()?.logins.borrow().as_ref()?.offered(origin).ok();
+        let form = origin.map(|origin| Form { names: names(&origin).unwrap_or_default(), origin });
+        self.tell(News::SignIn(form));
     }
 
     /// After something was sent: when the form stays away the site took it.
@@ -565,8 +575,10 @@ impl Page {
         self.cookies(&address, move |all| {
             if let Some(page) = page.upgrade() {
                 let marks = page.signing.borrow().marks(&all, now());
+                let any = !marks.is_empty();
                 page.tell(News::Signed { address: at, door: Some(sent.origin.clone()), marks });
                 page.offers(sent);
+                page.enters_done(any);
             }
         });
     }

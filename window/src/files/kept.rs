@@ -47,7 +47,7 @@ pub fn of(nova: &Nova, thing: ThingId) -> Option<&It> {
 }
 
 pub fn word(kept: bool) -> &'static str {
-    if kept { "Take down" } else { "Keep in sight" }
+    if kept { "Unpin" } else { "Pin" }
 }
 
 /// Puts it there in the place of what was there. The same one goes.
@@ -74,7 +74,7 @@ pub fn pill(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let state = if gone {
         card::lost(&it.url)
     } else if site && here {
-        "Runs"
+        "Running"
     } else {
         ""
     };

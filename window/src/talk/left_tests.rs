@@ -53,7 +53,7 @@ fn a_large_server_that_nobody_uses_is_said_once_over_the_box_of_its_session() {
     hears(&mut s, &[model(1, id, "Model server", None)]);
     assert!(is(&s).is_empty(), "the engine named nothing");
     hears(&mut s, &[model(1, id, "Model server", Some(1_843))]);
-    assert_eq!(s.says(".behind-says"), "Model server holds 1.8 GB for 4 h");
+    assert_eq!(s.says(".behind-says"), "Model server uses 1.8 GB for 4 h");
     let buttons = |s: &Screen| s.each(".left-behind button");
     assert_eq!(buttons(&s), ["Stop", "Keep"]);
     assert!(s.window.nova.desk.needs().is_empty() && s.all(".calls-you").is_empty(), "it calls nobody");
@@ -86,7 +86,7 @@ fn a_server_that_was_left_behind_is_stopped_from_its_line_and_started_again() {
     hears(&mut s, &[Job { state: JobState::Stopped, ..one.clone() }]);
     assert_eq!(
         (s.says(".behind-says"), s.each(".left-behind button")),
-        ("Model server stopped".into(), vec!["Start again".into()])
+        ("Model server stopped".into(), vec!["Restart".into()])
     );
     crate::nova::WALL.set(Some(began + 10_100));
     s.run(1_500.0);
@@ -118,7 +118,7 @@ fn the_list_of_a_session_says_how_much_each_holds_whichever_agent_left_it() {
     let stop = s.all(".going-end")[1];
     s.press_with(stop, PointerButton::Primary);
     hears(&mut s, &[shop, Job { state: JobState::Stopped, ..other }]);
-    assert_eq!(s.window.ui.text_content(s.all(".going-end")[1]), "Start again");
+    assert_eq!(s.window.ui.text_content(s.all(".going-end")[1]), "Restart");
 }
 
 /// What holds much and nobody uses stands first there as well, the largest above, and nothing moves under a hand.
@@ -158,7 +158,7 @@ fn forty_servers_stand_in_one_list_wide_and_narrow() {
     for wide in [1440.0, 900.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 2.0);
         s.run(400.0);
-        assert_eq!(s.says(".behind-says"), "Server 40 holds 1.8 GB for 4 h", "one line for the largest");
+        assert_eq!(s.says(".behind-says"), "Server 40 uses 1.8 GB for 4 h", "one line for the largest");
         s.press("[id^=runs-on-]");
         s.run(400.0);
         let (names, list) = (s.each(".going-name"), s.rect(s.one(".going-lines")));
@@ -223,7 +223,7 @@ fn what_a_helper_left_behind_on_another_computer_says_where_it_is() {
     for wide in [1440.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 2.0);
         s.run(400.0);
-        assert_eq!(s.says(".behind-says"), "Model server on Studio holds 1.8 GB for 4 h");
+        assert_eq!(s.says(".behind-says"), "Model server on Studio uses 1.8 GB for 4 h");
         let (line, says) = (s.rect(s.one(".left-behind")), s.rect(s.one(".behind-says")));
         assert!(says[3] < 30.0 && line[0] >= 0.0 && line[0] + line[2] <= wide, "{wide}: {line:?} {says:?}");
     }
@@ -286,7 +286,7 @@ fn what_was_left_behind_is_one_line_however_long_its_name() {
     let (mut s, id) = talk();
     let mut one = model(1, id, "", Some(1_843));
     hears(&mut s, std::slice::from_ref(&one));
-    assert_eq!(s.says(".behind-says"), "vllm serve holds 1.8 GB for 4 h");
+    assert_eq!(s.says(".behind-says"), "vllm serve uses 1.8 GB for 4 h");
     one.ports[0].page = Some("The model server of the shop in the street where the tea and the cups are".into());
     s.window.ui.set_viewport(480.0, 900.0, 2.0);
     hears(&mut s, std::slice::from_ref(&one));
@@ -315,7 +315,10 @@ fn what_was_left_behind_gives_way_to_a_line_that_says_why_nothing_goes_on() {
     let works = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };
     let until = Some(crate::nova::now() + HOUR);
     let stands = [
-        ("room", Thing { waits: true, lacks: Some(Lacks::Memory), line: "Waits for memory".into(), ..works.clone() }),
+        (
+            "room",
+            Thing { waits: true, lacks: Some(Lacks::Memory), line: "Waiting for free memory".into(), ..works.clone() },
+        ),
         ("plan", Thing { waits: true, limit: Some(AtLimit { until }), ..works }),
         ("away", Thing { on: Some(Box::new(on)), ..was.clone() }),
     ];

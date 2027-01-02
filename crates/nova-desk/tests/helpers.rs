@@ -183,9 +183,9 @@ fn a_helper_elsewhere_has_the_sign_of_that_computer() {
     assert_eq!(app.desk.computer_for(far).unwrap().reach, nova_desk::Reach::Away);
     let it = app.desk.helper(far).unwrap();
     let gone = it.away.unwrap();
-    assert_eq!((gone.says(), gone.made, gone.seen), ("Mini is away".into(), computer::Kind::Mini, 5));
+    assert_eq!((gone.says(), gone.made, gone.seen), ("Mini is offline".into(), computer::Kind::Mini, 5));
     // What one says there is refused until it is back, so nobody hears that it waits.
-    assert_eq!((gone.waits, gone.tells(5 * 60_000)), (false, "Mini is away, last seen 5 min ago".into()));
+    assert_eq!((gone.waits, gone.tells(5 * 60_000)), (false, "Mini is offline, last seen 5 min ago".into()));
     assert_eq!(Some(gone), app.desk.absent_from(far));
 }
 
@@ -304,21 +304,21 @@ fn one_line_says_why_a_helper_does_not_go_on_and_who_does() {
     let stops = |it: &mut Thing| (it.mark, it.line) = (Mark::Seen, STOPPED.into());
     assert_eq!(line(&mut hosts, near, &stops), None);
     let it = line(&mut hosts, far, &|it| it.on.as_mut().unwrap().away = Some(5));
-    assert_eq!(it, Some(("Mini is away | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
+    assert_eq!(it, Some(("Mini is offline | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
     let it = line(&mut hosts, far, &|it| {
         it.on.as_mut().unwrap().away = None;
         stops(it);
     });
     assert_eq!(it, Some(("Stopped | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
     let it = line(&mut hosts, far, &|it| it.relay = Relay::default());
-    assert_eq!(it, Some(("Stopped | It kept no list, so the next one looks first".into(), Next::Elsewhere)));
+    assert_eq!(it, Some(("Stopped | It left no task list, so the next helper checks first".into(), Next::Elsewhere)));
     assert_eq!(line(&mut hosts, far, &|it| it.settled = true).unwrap().1, Next::Elsewhere);
     assert_eq!(line(&mut hosts, far, &|it| (it.settled_at, it.without) = (Some(5), true)), None, "it was set aside");
 
     let it = line(&mut hosts, far, &|it| it.relay.to = Some(near));
-    assert_eq!(it, Some(("Goes on on PC | Near, 4 of 6 done, next: Five".into(), Next::Leads(Some(near)))));
+    assert_eq!(it, Some(("Continuing on PC | Near, 4 of 6 done, next: Five".into(), Next::Leads(Some(near)))));
     let it = line(&mut hosts, far, &|it| it.relay.to = Some(ThingId::new()));
-    assert_eq!(it, Some(("Goes on elsewhere | ".into(), Next::Leads(None))));
+    assert_eq!(it, Some(("Continuing on another computer | ".into(), Next::Leads(None))));
     let it = line(&mut hosts, far, &|it| {
         it.relay = Relay::default();
         (it.settled, it.mark, it.line) = (false, Mark::Fresh, "All is there".into());
@@ -348,7 +348,7 @@ fn one_line_says_that_the_computer_of_a_session_is_away() {
     let mini = Some(computer::Kind::Mini);
     // By the short name that it has in the list.
     let gone = Some(Gone::Away);
-    let away = Some(("Mini is away".into(), "What you write goes out when it is back".into(), mini, gone));
+    let away = Some(("Mini is offline".into(), "Messages will be sent when it's back online".into(), mini, gone));
     assert_eq!((line(&app, here), line(&app, there)), (None, away));
     // One that answers and lets nobody in said why, and that counts more.
     goes(&mut app, 1, "It is not open to you.");
@@ -383,7 +383,7 @@ fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
     copy.on.as_mut().unwrap().away = Some(5);
     hosts[0].put(copy.clone());
     app.settle(&mut hosts, &mut rng);
-    assert_eq!(line(&app), Some(("Mac mini is away".into(), far, Next::Elsewhere)));
+    assert_eq!(line(&app), Some(("Mac mini is offline".into(), far, Next::Elsewhere)));
     let can = |app: &App| app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some());
     assert!(can(&app));
     // The line to the computer of its session is made anew: the press stays where it is, and nobody calls that one away.
@@ -428,7 +428,7 @@ fn a_yes_that_is_given_at_another_computer_has_no_button_here() {
     let asked = Ask {
         id: ask,
         kind: AskKind::Choice { options, many: false, free: false },
-        text: "May I use the window \"Invoices\"?".into(),
+        text: "Let this agent use the window \"Invoices\"?".into(),
         why: "The numbers are only there.".into(),
         window: Some("Invoices".into()),
         needs: None,
@@ -445,8 +445,11 @@ fn a_yes_that_is_given_at_another_computer_has_no_button_here() {
     app.desk.go(View::Thing(id));
     app.settle(&mut hosts, &mut rng);
     let line = |app: &App| app.desk.stands_at(id).map(|it| (it.head, it.says, it.next));
-    let waits =
-        ("Waits for a yes at Mac mini".to_owned(), "May I use the window \"Invoices\"?".to_owned(), Next::Waits);
+    let waits = (
+        "Waiting for your approval on Mac mini".to_owned(),
+        "Let this agent use the window \"Invoices\"?".to_owned(),
+        Next::Waits,
+    );
     assert_eq!(line(&app), Some(waits.clone()));
     assert!(app.desk.questions(id).is_empty());
     // Another one of the same session asks what is answered here. It does not stand behind the first one.
@@ -465,13 +468,13 @@ fn a_yes_that_is_given_at_another_computer_has_no_button_here() {
     assert_eq!(line(&app), Some(waits.clone()), "nothing was answered");
     assert!(app.desk.needs().contains(&Need::Asks(id)), "but the person hears of it");
     let card = app.desk.card(Need::Asks(id), None).unwrap();
-    assert_eq!((&*card.title, &*card.reason), (&*waits.1, "Waits for a yes at Mac mini."));
+    assert_eq!((&*card.title, &*card.reason), (&*waits.1, "Waiting for your approval on Mac mini."));
     assert!(card.answers.is_empty() && card.own.is_none() && card.opens.is_some(), "{card:?}");
 
     copy.on.as_mut().unwrap().away = Some(5);
     hosts[0].put(copy.clone());
     app.settle(&mut hosts, &mut rng);
-    assert_eq!(line(&app).unwrap().0, "Mac mini is away");
+    assert_eq!(line(&app).unwrap().0, "Mac mini is offline");
     copy.on.as_mut().unwrap().away = None;
     hosts[0].put(copy);
     app.settle(&mut hosts, &mut rng);
@@ -494,7 +497,7 @@ fn a_start_that_no_line_came_for_in_half_a_minute_goes_nowhere_and_says_so() {
         host.change(id, |t| {
             (t.from, t.kind) = (Some(boss), kind.clone());
             if how < 2 {
-                (t.waits, t.lacks, t.line) = (true, Some(Lacks::Memory), "Waits for memory".into());
+                (t.waits, t.lacks, t.line) = (true, Some(Lacks::Memory), "Waiting for free memory".into());
                 t.mark = Mark::Working { work: Work::Think };
             } else {
                 (t.mark, t.line) = (Mark::Seen, nova_model::STOPPED.into());
@@ -539,8 +542,8 @@ fn a_start_that_no_line_came_for_in_half_a_minute_goes_nowhere_and_says_so() {
         // One that left can have arrived.
         let says = match (left, how) {
             (false, _) => words::no_start(words::COMPUTER_SILENT),
-            (true, 2) => "No answer: went on with Part".into(),
-            (true, _) => "No answer: started Part now".into(),
+            (true, 2) => "No response: resumed Part".into(),
+            (true, _) => "No response: started Part now".into(),
         };
         assert_eq!(app.notes, [says], "{how}, it left: {left}");
         // Only its computer knows where else there is room, so that press is there again as soon as this one is back.
@@ -571,7 +574,7 @@ fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
     for id in &all {
         host.change(*id, |t| {
             (t.from, t.mark, t.kind) = (Some(boss), Mark::Working { work: Work::Think }, kind.clone());
-            (t.waits, t.lacks, t.line) = (true, Some(Lacks::Memory), "Waits for memory".into());
+            (t.waits, t.lacks, t.line) = (true, Some(Lacks::Memory), "Waiting for free memory".into());
         });
     }
     let (id, desk, studio) = (all[0], HostId::new(), HostId::new());
@@ -581,7 +584,7 @@ fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
     app.desk.go(View::Thing(boss));
     app.settle(&mut hosts, &mut rng);
     let one = |app: &App| app.desk.helper(id).map(|it| (it.starts, it.elsewhere)).unwrap();
-    assert_eq!(one(&app), (Some("Other programs may get slow"), None), "nobody said yet where there is room");
+    assert_eq!(one(&app), (Some("Other apps may slow down"), None), "nobody said yet where there is room");
     assert_eq!(app.desk.stands_at(id), None, "its own line says all");
     assert_eq!(hosts[0].asked_places, 1, "it is the same answer for all thirty");
 
@@ -600,7 +603,7 @@ fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", Some("busy too"))]);
     assert_eq!(one(&app).1, Some(("Start on Desk".into(), Some(desk))), "there is only one with room");
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", None)]);
-    assert_eq!(one(&app).1, Some(("Start elsewhere".into(), None)));
+    assert_eq!(one(&app).1, Some(("Start on\u{2026}".into(), None)));
     later(&mut app, &mut hosts, vec![place(desk, "Desk", Some("busy too"))]);
     assert_eq!(one(&app).1, None);
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None)]);

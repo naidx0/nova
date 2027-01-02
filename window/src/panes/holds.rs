@@ -35,12 +35,16 @@ fn close(nova: &mut Nova, of: ThingId, keeps: &[View]) {
     let (stay, go): (Vec<_>, Vec<_>) = all.into_iter().filter(|it| !keeps.contains(it)).partition(runs);
     let still = match stay.len() {
         0 => String::new(),
-        1 => ", and one that runs stays".into(),
-        n => format!(", and {n} that run stay"),
+        1 => ". One is still running and stays open".into(),
+        n => format!(". {n} are still running and stay open"),
     };
     let says = format!("{} closed{still}", many(nova, &go));
     if go.is_empty() {
-        nova.tell(if stay.len() == 1 { "It stays, because it runs." } else { "They stay, because they run." });
+        nova.tell(if stay.len() == 1 {
+            "It's still running, so it stays open."
+        } else {
+            "They're still running, so they stay open."
+        });
     } else if nova.act(|d| d.close_beside(of, &[keeps, stay].concat())) > 0 {
         nova.tell_undo(says, |n| n.act(|d| d.undo_close()));
     }
@@ -56,7 +60,7 @@ pub fn menu(nova: &mut Nova, view: View, of: ThingId, under: Under) {
         others.then(|| item(Icon::X, "Close others", move |n| close(n, of, &[view]))),
         others.then(|| item(Icon::X, "Close all", move |n| close(n, of, &[]))),
     ];
-    nova.menu(under, "What to do with the tab", all.into_iter().flatten().collect());
+    nova.menu(under, "Tab options", all.into_iter().flatten().collect());
 }
 
 pub fn open(nova: &mut Nova, of: ThingId, under: Under) {

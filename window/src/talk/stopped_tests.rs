@@ -28,7 +28,7 @@ fn stopped(it: &mut Thing) {
 }
 
 fn at_limit(it: &mut Thing) {
-    (it.mark, it.line, it.limit) = (Mark::Stopped, "The plan's limit is reached".into(), Some(Default::default()));
+    (it.mark, it.line, it.limit) = (Mark::Stopped, "The plan plan limit reached".into(), Some(Default::default()));
 }
 
 fn failed(it: &mut Thing) {
@@ -36,7 +36,7 @@ fn failed(it: &mut Thing) {
 }
 
 fn in_line(it: &mut Thing) {
-    (it.mark, it.line) = (Mark::Working { work: Work::Think }, "Waits for memory, 2 before it".into());
+    (it.mark, it.line) = (Mark::Working { work: Work::Think }, "Waiting for free memory, 2 ahead".into());
     (it.waits, it.lacks) = (true, Some(Lacks::Memory));
 }
 
@@ -208,8 +208,8 @@ fn every_one_that_helps_has_two_lines_and_its_press_at_the_right() {
     }
 }
 
-/// What was stopped had the drawing of its helper in a pale colour, and one of these looks like a warning. It has the sign that
-/// its turn has in the talk, and one at a limit that of the limit. Only what failed is red.
+/// At the foot of its icon what was stopped has the sign that its turn has in the talk, and one at a limit that of the limit. Only
+/// what failed is red.
 #[test]
 fn each_state_of_one_that_helps_has_its_sign_wherever_it_is_listed() {
     let mut s = Screen::new();
@@ -219,10 +219,10 @@ fn each_state_of_one_that_helps_has_its_sign_wherever_it_is_listed() {
         let row = s.all(rows).into_iter().find(|it| s.window.ui.text_content(*it).contains(of));
         let row = row.unwrap_or_else(|| panic!("no {of} in {rows}: {}", s.text()));
         let has = |it: &str| !s.window.ui.query_all_in(row, &format!(".helper-sign {it}")).unwrap().is_empty();
-        [".who", ".sign-stopped", ".held", ".sign-wrong"].into_iter().filter(|it| has(it)).collect::<Vec<_>>()
+        [".who.works", ".sign-stopped", ".held", ".sign-wrong"].into_iter().filter(|it| has(it)).collect::<Vec<_>>()
     };
     let all_say = |s: &Screen, rows: &str| {
-        assert_eq!(signs(s, rows, "Runs the tests"), [".who"], "{rows}");
+        assert_eq!(signs(s, rows, "Runs the tests"), [".who.works"], "{rows}");
         assert_eq!(signs(s, rows, "Reads the old receipts"), [".sign-stopped"], "{rows}");
         assert_eq!(signs(s, rows, "Writes the letter"), [".held"], "{rows}");
         assert_eq!(signs(s, rows, "Asks the shop"), [".sign-wrong"], "{rows}");
@@ -248,7 +248,7 @@ fn one_whose_computer_is_away_says_that_over_the_box() {
     assert!(says.contains("Desk") && !says.contains("Running"), "{says}");
     let has = |it: &str| s.window.ui.query_all_in(row, it).unwrap().len();
     assert_eq!((has(".gone"), has(".helper-stop"), has(".step-lit")), (1, 0, 0), "nobody can stop it there");
-    assert!(says.contains("Go on here"), "what one can do in the talk can be done here too: {says}");
+    assert!(says.contains("Continue here"), "what one can do in the talk can be done here too: {says}");
     // In a narrow list of them the place of its computer is gone, and then nothing said why its line is pale.
     s.window.nova.act(|d| d.view_beside(of, View::Helpers(of)));
     for wide in [1440.0, 480.0] {

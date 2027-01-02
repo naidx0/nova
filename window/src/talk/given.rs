@@ -164,7 +164,7 @@ fn goes(nova: &mut Nova, thing: ThingId, path: PathBuf) {
             looked(n, thing);
             let name = path.to_string_lossy().into_owned();
             let Some(data) = data else {
-                let why = if size > LARGE { "is too large. Up to 32 MB can go" } else { "cannot be read as a file" };
+                let why = if size > LARGE { "is too large. The limit is 32 MB" } else { "can't be read" };
                 n.tell(format!("{} {why}", short(&name)));
                 return stands(n, thing, vec![path]);
             };
@@ -233,7 +233,7 @@ pub fn paste(doc: &mut Document, nova: &Nova, clipboard: &dyn Clipboard) -> bool
         Got::Files(all) => hand(doc, move |n| put(n, thing, all)),
         Got::Words(text) if focus(doc, &box_id(thing)) => super::helps::pastes(doc, text),
         Got::Words(_) | Got::Nothing => {}
-        Got::Lost => hand(doc, |n| n.tell("Not kept. Is the disk full?")),
+        Got::Lost => hand(doc, |n| n.tell("Couldn't save it. Is the disk full?")),
     };
     // Who copied may answer slowly, so nobody waits for them.
     match clipboard.detach() {
@@ -266,7 +266,7 @@ fn keep(dots: Bitmap, folder: &Path) -> io::Result<PathBuf> {
     let large = dots.width.max(dots.height) > SIDE;
     let dots = if large { stencil_image::fit(dots, SIDE).unpremultiply() } else { dots };
     std::fs::create_dir_all(folder)?;
-    let path = folder.join(chrono::Local::now().format("Picture %Y-%m-%d %H.%M.%S%.3f.png").to_string());
+    let path = folder.join(chrono::Local::now().format("Image %Y-%m-%d %H.%M.%S%.3f.png").to_string());
     stencil_image::write_png(&path, dots.width, dots.height, &dots.pixels)?;
     Ok(path)
 }
@@ -385,7 +385,7 @@ pub fn picture(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, id: 
     let url = file_url(mine.as_deref().unwrap_or(path));
     let (link, pulls) = (url.clone(), url.clone());
     let at = ui!(retain doc, at =>
-        <button class="given-picture made-picture" title={short(path)} aria-label={format!("Look at {}", short(path))}
+        <button class="given-picture made-picture" title={short(path)} aria-label={format!("Open {}", short(path))}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { gives::files::takes(doc, ev, ev.current, thing, pulls.clone()) }}
             on:click={opens(move |n| super::follow(n, thing, &link))}><i:{Icon::Image}/><span ref={&mut room} id={&id} class="made-small"></span></button>
     );

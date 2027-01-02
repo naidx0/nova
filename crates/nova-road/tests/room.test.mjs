@@ -20,9 +20,9 @@ test("a guest's room is drawn however the line stands, and one can leave it wher
     const pressed = []
     for (const [reach, note, busy] of [
         ["Here", "", false],
-        ["Connecting", "Waiting for the computer.", true],
-        ["Offline", "Leave to remove this room from your phone.", false],
-        ["Away", "Leave to remove this room from your phone.", false],
+        ["Connecting", "Waiting for the computer", true],
+        ["Offline", "Leave to remove this session from your phone.", false],
+        ["Away", "Leave to remove this session from your phone.", false],
     ]) {
         people(view, reach, (action, what) => pressed.push([reach, action, what.discard]))
         assert.equal(el("roomNote").textContent, note, reach)
@@ -33,8 +33,8 @@ test("a guest's room is drawn however the line stands, and one can leave it wher
     }
     assert.deepEqual(pressed.map(([reach]) => reach), ["Here", "Connecting", "Offline", "Away"])
     // A net that keeps the phone from the relay has no end that anybody knows.
-    people({...view, trouble:"This phone can’t reach the relay."}, "Connecting", () => {})
-    assert.deepEqual([el("roomNote").textContent, el("leaveRoom").disabled, el("go").disabled], ["Leave to remove this room from your phone.", false, false])
+    people({...view, trouble:"Can’t connect right now."}, "Connecting", () => {})
+    assert.deepEqual([el("roomNote").textContent, el("leaveRoom").disabled, el("go").disabled], ["Leave to remove this session from your phone.", false, false])
     people({...view, guest:false}, "Away", () => {})
-    assert.equal(el("roomNote").textContent, "Waiting for the computer.", "one's own room is not left for a computer that is away")
+    assert.equal(el("roomNote").textContent, "Waiting for the computer", "one's own room is not left for a computer that is away")
 })

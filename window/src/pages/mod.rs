@@ -61,6 +61,9 @@ mod hits;
 mod icon;
 mod known;
 mod loads;
+mod locks;
+#[cfg(test)]
+mod locks_tests;
 pub mod makes;
 mod names;
 mod near;
@@ -158,7 +161,7 @@ pub struct Pixels(Arc<ImageData>);
 /// What one saw last of the tabs that nobody looks at.
 pub fn weighs(nova: &Nova) -> nova_desk::Weight {
     let (many, bytes) = seen(nova).pages.as_ref().map_or((0, 0), |pages| pages.lasts());
-    nova_desk::Weight { what: "last pictures of web pages", many, bytes }
+    nova_desk::Weight { what: "webpage previews", many, bytes }
 }
 
 fn pixels(png: &[u8]) -> Option<Pixels> {
@@ -212,6 +215,7 @@ pub struct Web {
     loads: took::Loads,
     zooms: zooms::Zooms,
     signed: signed::Signed,
+    locks: locks::Locks,
     /// The mailbox for which the person makes a password now.
     makes: Option<makes::Makes>,
     /// The app that the person makes for themselves at Slack.
@@ -403,7 +407,7 @@ pub fn goes_on(nova: &Nova, thing: ThingId) -> bool {
 
 /// What a press on the sign of its sound does.
 pub fn sounds(silent: bool) -> &'static str {
-    if silent { "Let it be heard" } else { "Silence it" }
+    if silent { "Unmute" } else { "Mute" }
 }
 
 pub fn silence(nova: &mut Nova, thing: ThingId, on: bool) {
@@ -601,8 +605,9 @@ impl Area for Watch {
         None
     }
 
-    #[cfg(windows)]
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        tiny::fit(doc, nova);
+        #[cfg(windows)]
         glass::fit(doc, nova);
     }
 }
@@ -615,6 +620,12 @@ pub fn begins(nova: &Nova, thing: ThingId) -> bool {
 /// The page the person has in front of them.
 fn front(nova: &Nova) -> Option<ThingId> {
     of(nova, nova.desk.front())
+}
+
+/// Whether the large window shows one.
+pub fn any_in_front(nova: &Nova) -> bool {
+    let is_open = |view| of(nova, view).is_some_and(|it| seen(nova).open.contains_key(&it));
+    !nova.small && nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|p| is_open(p.view)))
 }
 
 /// A page with the sign-ins of agents, and none of the person's.
@@ -640,7 +651,7 @@ fn start(nova: &mut Nova) -> bool {
     // Without a window, as in tests, there is nothing to draw into.
     let Some(window) = nova.window.filter(|_| seen(nova).trouble.is_none()) else { return false };
     if !seat::is_there(window) {
-        web(nova).trouble = Some("Web pages cannot be shown here.".into());
+        web(nova).trouble = Some("Web pages can't be shown here.".into());
         return false;
     }
     let post = nova.post();
@@ -854,6 +865,7 @@ pub fn in_front(nova: &mut Nova, on: bool) {
     web.pages.iter().for_each(|pages| pages.in_front(on));
     if on {
         crate::fresh::going::anew(nova);
+        locks::in_front(nova);
     }
 }
 
@@ -1153,7 +1165,7 @@ fn edit_address(nova: &mut Nova, thing: ThingId) {
 
 /// The engine made the new page already. It gets a tab and stays the one that its opener can talk to.
 fn opened(nova: &mut Nova, opener: ThingId, id: PageId, address: String, behind: bool) {
-    let name = words::address(&address).map_or_else(|| "New page".into(), |(_, name)| name);
+    let name = words::address(&address).map_or_else(|| "New tab".into(), |(_, name)| name);
     let made = nova.act(|d| d.page_from(opener, address.clone(), &name, behind));
     let mine = !is_agents(nova, opener);
     let web = web(nova);
@@ -1443,7 +1455,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             }
         }
         Says::Link { address, front } if page.mine && !matches!(page.held, Holder::Agent(_)) => {
-            let name = words::address(&address).map_or_else(|| "New page".into(), |(_, name)| name);
+            let name = words::address(&address).map_or_else(|| "New tab".into(), |(_, name)| name);
             crate::press::in_a_tab(nova, Some(front && is_front), move |n| {
                 n.act(|d| d.page_as_tab(thing, Kind::Page { url: address, profile: Profile::Mine }, &name));
             });
@@ -1508,7 +1520,7 @@ pub fn anew(nova: &mut Nova, thing: ThingId) {
 
 /// The first page an engine asks about is not here.
 fn not_here(nova: &mut Nova, thing: ThingId, id: Uuid) {
-    let text = "This window does not have that page.".into();
+    let text = "This window doesn't have that page.".into();
     nova.ask(thing, Up::Paged { id, answer: PageAnswer { ok: false, text, pictures: vec![], ..Default::default() } });
 }
 

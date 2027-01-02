@@ -381,7 +381,7 @@ fn story(s: &mut Screen, by: By, half: bool) -> Reel {
         (Tool::Run, "git log --oneline -5 -- src/pay/receipt.ts", "Checking when it began", None, 700.0),
         (Tool::Read, "src/pay/basket.ts", "Reading the basket", None, 300.0),
         (Tool::Read, "tests/basket.test.ts", "Reading the tests of the basket", None, 300.0),
-        (Tool::Run, "npm test -- pay", "Running the tests of the till", None, 1600.0),
+        (Tool::Run, "npm test -- pay", "Running tests of the till", None, 1600.0),
         (Tool::Write, "src/pay/money.ts", "Writing one place that rounds", Some((14, 0)), 500.0),
         (Tool::Write, "src/pay/till.ts", "Using it in the till", Some((3, 5)), 400.0),
         (Tool::Write, "src/pay/receipt.ts", "Using it in the receipt", Some((4, 9)), 400.0),
@@ -1250,7 +1250,10 @@ fn who_opens_a_line_while_tests_run_sees_what_comes_after_it() {
                         let dock = s.rect(s.one(".dock"))[1];
                         // Both have room, with what stands free over the line and under the last of it.
                         let fits = hides(s) + dock - now < dock - top - 36.0;
-                        assert!(now >= top || !fits, "{how}, at {at}: what was opened is in sight too, {now} under {top}");
+                        assert!(
+                            now >= top || !fits,
+                            "{how}, at {at}: what was opened is in sight too, {now} under {top}"
+                        );
                     }
                 }
             });

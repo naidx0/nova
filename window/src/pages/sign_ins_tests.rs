@@ -2,6 +2,7 @@
 //! system and Nova's own engine say is said here: no test reaches the keychain or the store of a browser.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::mpsc::{Sender, channel};
 
 use nova_pages::Secret;
@@ -124,7 +125,7 @@ fn my_passwords_and_sign_ins_come_with_one_yes_and_go_with_undo() {
     assert_eq!(s.says("#set-passwords .set-says"), "From Chrome");
     asked(&mut s);
     let says = s.says("#set-passwords-part");
-    for it in ["macOS asks you once", "Passkeys stay in Chrome", "where you are signed in here nothing changes"] {
+    for it in ["macOS asks you once", "Passkeys stay in Chrome", "your current sign-ins here don't change"] {
         assert!(says.contains(it), "{it}: {says}");
     }
     assert_eq!(s.each(".set-who button"), ["Work", "Ada"], "the one who used it last is first");
@@ -175,7 +176,7 @@ fn what_i_kept_or_signed_in_to_since_then_is_mine_and_stays() {
 fn what_i_do_in_another_window_counts_too() {
     let (mut s, _) = begins_with(&["Ada"]);
     has(&mut s, &["bread.example", "shop.example"], &[(DOOR, "ada"), (DOOR, "bob")]);
-    let keys = std::rc::Rc::new(signed::Memory::default());
+    let keys = std::sync::Arc::new(signed::Memory::default());
     web(&mut s.window.nova).signed.logins = Some(nova_pages::Logins::new(keys.clone()));
     opened(&mut s);
     asked(&mut s);
@@ -189,7 +190,7 @@ fn what_i_do_in_another_window_counts_too() {
     let door = "https://shop.example";
     signed::came(&mut other.window.nova, &format!("{door}/home"), Some(door.into()), vec!["auth_token".into()]);
     general(&mut other);
-    assert!(other.text().contains("What came from Chrome can be undone until you close Nova"), "{}", other.text());
+    assert!(other.text().contains("You can undo the import from Chrome until you quit Nova"), "{}", other.text());
     undone(&mut other);
     s.run(300.0);
     assert_eq!((signed_at(&s), went_out(&other)), (vec!["shop.example".to_owned()], vec!["bread.example"]));
@@ -209,7 +210,7 @@ fn what_the_engine_did_not_let_go_can_be_undone_once_more() {
     web(&mut s.window.nova).brings.signs.stuck = vec![cookie("shop.example")];
     s.press("#note-undo");
     s.run(300.0);
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("Some sign-ins are still there")), "{}", s.text());
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Some sign-ins couldn't be removed")), "{}", s.text());
     s.press("#note-undo");
     s.run(300.0);
     assert_eq!(went_out(&s), ["bread.example", "shop.example", "shop.example"]);
@@ -221,16 +222,16 @@ fn what_the_engine_did_not_let_go_can_be_undone_once_more() {
 
 /// A key store that says no for a while.
 #[derive(Default)]
-struct Shut(signed::Memory, std::cell::Cell<bool>);
+struct Shut(signed::Memory, std::sync::atomic::AtomicBool);
 impl nova_pages::Keys for Shut {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
         self.0.read(of)
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        if self.1.get() { Err("The keychain is locked.".into()) } else { self.0.write(of, bytes) }
+        if self.1.load(SeqCst) { Err("The keychain is locked.".into()) } else { self.0.write(of, bytes) }
     }
     fn remove(&self, of: &str) -> Result<(), String> {
-        if self.1.get() { Err("The keychain is locked.".into()) } else { self.0.remove(of) }
+        if self.1.load(SeqCst) { Err("The keychain is locked.".into()) } else { self.0.remove(of) }
     }
 }
 
@@ -238,7 +239,7 @@ impl nova_pages::Keys for Shut {
 #[test]
 fn an_undo_that_did_not_work_can_be_pressed_again() {
     let (mut s, _) = begins_with(&["Ada"]);
-    let keys = std::rc::Rc::new(Shut::default());
+    let keys = std::sync::Arc::new(Shut::default());
     web(&mut s.window.nova).signed.logins = Some(nova_pages::Logins::new(keys.clone()));
     has(&mut s, &["shop.example"], &[(DOOR, "ada"), ("https://news.example", "ada")]);
     opened(&mut s);
@@ -248,13 +249,13 @@ fn an_undo_that_did_not_work_can_be_pressed_again() {
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
     general(&mut s);
-    keys.1.set(true);
+    keys.1.store(true, SeqCst);
     undone(&mut s);
     let logins = signed::logins(&mut s.window.nova);
     let there = |of: &str| logins.names(of).unwrap().len();
     assert_eq!((there(DOOR), there("https://news.example")), (1, 1));
     assert!(s.text().contains("The keychain is locked."), "{}", s.text());
-    keys.1.set(false);
+    keys.1.store(false, SeqCst);
     undone(&mut s);
     assert_eq!((there(DOOR), there("https://news.example")), (0, 0));
     assert!(s.all("#undo-sign-ins").is_empty(), "nothing is left to undo");
@@ -272,7 +273,7 @@ fn what_came_can_be_undone_in_the_settings_too() {
     s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
     // Google ties a sign-in to the browser that it was made in.
     let says = s.says("#set-passwords");
-    assert!(says.contains("2 sites") && says.contains("Google may ask you again"), "{says}");
+    assert!(says.contains("2 sites") && says.contains(". Google may ask you to sign in again"), "{says}");
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
     general(&mut s);
@@ -287,7 +288,7 @@ fn my_no_brings_nothing_and_the_line_says_why_until_i_try_again() {
     opened(&mut s);
     asked(&mut s);
     s.press("#set-signs");
-    s.until("it says why", |s| s.says("#set-passwords").contains("You said no, so nothing came."));
+    s.until("it says why", |s| s.says("#set-passwords").contains("You declined, so nothing was imported."));
     assert!(signed_at(&s).is_empty() && s.window.nova.way().is_none());
     has(&mut s, &["shop.example"], &[]);
     asked(&mut s);
@@ -302,7 +303,7 @@ fn my_no_brings_nothing_and_the_line_says_why_until_i_try_again() {
 fn the_question_says_what_my_agents_may_do_with_it() {
     let (mut s, _) = begins_with(&["Ada"]);
     for (set, says) in
-        [("everywhere", "Your agents can use them too."), ("ask", "asks you before"), ("never", "No agent uses them.")]
+        [("everywhere", "Agents can use them too."), ("ask", "asks you before"), ("never", "Agents can't use them.")]
     {
         s.window.nova.act(|d| _ = d.set("sign-ins", set));
         opened(&mut s);
@@ -314,7 +315,7 @@ fn the_question_says_what_my_agents_may_do_with_it() {
 }
 
 /// Touch ID asks when the first password is to be sealed. My no there came after the sign-ins were in, and the line said that
-/// nothing was kept.
+/// nothing was saved.
 #[test]
 fn a_no_to_the_last_question_brings_nothing_either() {
     let (mut s, _) = begins_with(&["Ada"]);
@@ -323,7 +324,7 @@ fn a_no_to_the_last_question_brings_nothing_either() {
     opened(&mut s);
     asked(&mut s);
     s.press("#set-signs");
-    s.until("it says why", |s| s.says("#set-passwords").contains("nothing was kept"));
+    s.until("it says why", |s| s.says("#set-passwords").contains("didn't confirm, so nothing was saved."));
     assert!(web(&mut s.window.nova).brings.signs.took.is_some(), "the engine was not even asked");
     assert!(signed_at(&s).is_empty() && s.window.nova.note().is_none());
     assert!(signed::logins(&mut s.window.nova).names(DOOR).unwrap().is_empty());
@@ -350,11 +351,11 @@ fn a_press_while_it_comes_in_does_nothing() {
     opened(&mut s);
     asked(&mut s);
     s.press("#set-signs");
-    s.until("it comes in", |s| s.says("#set-passwords").contains("Comes in"));
+    s.until("it comes in", |s| s.says("#set-passwords").contains("Importing"));
     s.until("the engine is asked", |s| seen(&s.window.nova).brings.signs.slow.is_some());
     s.press("#set-passwords");
     s.run(300.0);
-    assert!(s.all("#set-passwords-part").is_empty() && s.says("#set-passwords").contains("Comes in"));
+    assert!(s.all("#set-passwords-part").is_empty() && s.says("#set-passwords").contains("Importing"));
     let there = web(&mut s.window.nova).brings.signs.slow.take().unwrap();
     there();
     s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
@@ -385,7 +386,7 @@ fn turned_off_while_the_system_asks_nothing_comes() {
     opened(&mut s);
     asked(&mut s);
     s.press("#set-signs");
-    s.until("the line says so", |s| s.says("#set-passwords").contains("macOS asks you"));
+    s.until("the line says so", |s| s.says("#set-passwords").contains("Waiting for macOS"));
     s.window.nova.act(|d| _ = d.set("brings", "off"));
     s.run(100.0);
     go.send(()).unwrap();
@@ -417,21 +418,42 @@ fn the_line_says_what_came_and_what_did_not() {
         says
     };
     let nothing = brings(&mut s, Took { sites: vec![none("a.example")], ..Took::default() });
-    assert!(nothing.contains("There are no sign-ins in Chrome."), "{nothing}");
+    assert!(nothing.contains("No sign-ins found in Chrome."), "{nothing}");
     let kept = brings(&mut s, Took { kept: vec!["a.example".into()], ..Took::default() });
-    assert!(kept.contains("You are signed in here already."), "{kept}");
+    assert!(kept.contains("You're already signed in here."), "{kept}");
     assert!(s.window.nova.way().is_none(), "there is nothing to undo");
     let sites = vec![none("a.example"), none("b.example")];
     let unknown =
         brings(&mut s, Took { sites, cookies: vec![came("a.example"), came("b.example")], ..Took::default() });
-    assert!(unknown.contains("2 sites. See if you are signed in there"), "{unknown}");
+    assert!(unknown.contains("2 sites. Check that you're signed in there"), "{unknown}");
     assert!(signed_at(&s).is_empty() && s.window.nova.way().is_some(), "and it can be undone");
     // The line of the new tab goes with the first that came.
     let (mut s, _) = begins_with(&["Ada"]);
     let marks = vec!["auth_token".into()];
     let sites = vec![Came { marks, ..none("c.example") }];
     let some = brings(&mut s, Took { sites, cookies: vec![came("c.example")], missing: 1, ..Took::default() });
-    assert!(some.contains("1 site. Some sites may ask you again"), "{some}");
+    assert!(some.contains("1 site. Some sites may ask you to sign in again"), "{some}");
+}
+
+/// Hello was reset, and the recovery code was not entered yet. What it opens stays, and the line says why it did not come.
+#[test]
+fn a_password_that_my_recovery_code_opens_does_not_come_from_a_browser() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    let all = signed::logins(&mut s.window.nova);
+    all.keep(DOOR, "ada", Secret::new("newer-word".into())).unwrap();
+    all.opens(b"signed by one", &[DOOR.into()]).unwrap();
+    all.code_is_saved(&all.new_code().unwrap().into_words()).unwrap();
+    nova_pages::closes();
+    has(&mut s, &["c.example"], &[(DOOR, "ada"), (DOOR, "bob")]);
+    opened(&mut s);
+    asked(&mut s);
+    let another = Hello::Signed(zeroize::Zeroizing::new(b"signed by two".to_vec()));
+    super::tests::hello(&mut s, [another]);
+    web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
+    s.press("#set-signs");
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    let says = s.says("#set-passwords");
+    assert!(says.contains("1 site, 1 password. 1 password you saved before needs your recovery code"), "{says}");
 }
 
 /// The question of the system still stands there, and the answer to it comes when nobody wants it any more.
@@ -444,7 +466,7 @@ fn what_i_close_while_the_system_asks_brings_nothing() {
         opened(&mut s);
         asked(&mut s);
         s.press("#set-signs");
-        s.until("the line says so", |s| s.says("#set-passwords").contains("macOS asks you"));
+        s.until("the line says so", |s| s.says("#set-passwords").contains("Waiting for macOS"));
         match closes {
             "the line" => s.press("#set-passwords"),
             _ => s.key(Key::Escape, PLAIN),
@@ -471,7 +493,7 @@ fn without_the_switch_passwords_come_over_a_file_and_sites_ask_again() {
         let says = s.says("#set-chrome");
         s.key(Key::Escape, PLAIN);
         s.run(600.0);
-        says.contains("sign in again")
+        says.contains("sign in to sites again")
     };
     assert!(!said(&mut s), "they come along, so no site has to ask");
     s.window.nova.act(|d| _ = d.set("brings", "off"));

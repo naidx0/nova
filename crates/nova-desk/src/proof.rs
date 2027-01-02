@@ -335,7 +335,7 @@ impl Chat {
         if let Some(run) = of(How::Bad).find(|i| !self.put_right(&well, i)) {
             let says = match call(run).and_then(|it| many(it, words::FAILED)).filter(|n| *n > 0) {
                 Some(n) => words::many(n, "test failed", "tests failed"),
-                None => "The tests failed".into(),
+                None => "Tests failed".into(),
             };
             return Some((Tests { is: Stand::Failed, says }, Some(run)));
         }
@@ -346,7 +346,7 @@ impl Chat {
         }
         let Some(run) = runs.iter().find(|it| matches!(it.1, How::Good | How::Unsaid)).map(|it| it.0) else {
             if let Some(run) = of(How::Unended).next() {
-                return Some((quiet(Stand::Unended, "The tests did not end"), Some(run)));
+                return Some((quiet(Stand::Unended, "Tests didn't finish"), Some(run)));
             }
             return (!self.steps_of(end).any(|i| self.may_test(i)))
                 .then(|| (quiet(Stand::Never, "No tests ran"), None));
@@ -354,23 +354,23 @@ impl Chat {
         let any = proof::any_counts(self.steps_of(end), ended);
         let changed = self.steps_of(end).find(|i| proof::changes(i, any)).map(|i| i.n);
         if !proof::is_last(run, changed, ended) {
-            return Some((quiet(Stand::Changed, "Changed after the tests"), Some(run)));
+            return Some((quiet(Stand::Changed, "Changed since the tests ran"), Some(run)));
         }
         // One that does not say how it ended counts, unless one that says it tried the same.
         if let Some(run) = of(How::Unsaid).find(|i| !self.put_right(&well, i)) {
-            return Some((quiet(Stand::Unsaid, "The tests ran"), Some(run)));
+            return Some((quiet(Stand::Unsaid, "Tests ran"), Some(run)));
         }
         let last = |i: &Item| {
             let run = well.iter().find(|it| it.item.n == run.n);
             run.zip(call(i)).is_some_and(|(run, it)| self.covers(run, i, &command::read(&it.target)))
         };
         if let Some(cut) = of(How::Unended).find(|i| !last(i) && !self.put_right(&well, i)) {
-            return Some((quiet(Stand::Unended, "The tests did not end"), Some(cut)));
+            return Some((quiet(Stand::Unended, "Tests didn't finish"), Some(cut)));
         }
         Some((
             match self.sure(end, ended, run) {
                 Ok(n) => Tests { is: Stand::Passed, says: words::many(n, "test passed", "tests passed") },
-                Err(_) => quiet(Stand::Unsaid, "The tests ran"),
+                Err(_) => quiet(Stand::Unsaid, "Tests ran"),
             },
             Some(run),
         ))
@@ -379,19 +379,19 @@ impl Chat {
     /// How many passed in this run, which went well, where all of it is certain, and else what is not: somebody counted at least
     /// one, nothing speaks against it, they ran here, and since they began came nothing but looking.
     fn sure(&self, end: &Item, ended: &Ended, run: &Item) -> Result<usize, &'static str> {
-        let of = call(run).filter(|_| self.kept.get(run).proves).ok_or("The command does not say how they ended")?;
+        let of = call(run).filter(|_| self.kept.get(run).proves).ok_or("No result in the output")?;
         match of.proven {
-            Proven::Unsure => return Err("It printed something that speaks of an error"),
-            Proven::Strange => return Err("Nova does not know who counted them"),
+            Proven::Unsure => return Err("The output mentions an error"),
+            Proven::Strange => return Err("Nova doesn't recognize this test output"),
             _ => {}
         }
-        let n = many(of, "passed").filter(|n| *n > 0).ok_or("It does not say how many passed")?;
+        let n = many(of, "passed").filter(|n| *n > 0).ok_or("The output doesn't say how many passed")?;
         if self.is_elsewhere(end, run) {
-            return Err("Nova does not know whether they ran in the right folder");
+            return Err("Nova can't tell if they ran in the right folder");
         }
         // The engine asks the folder at the end, and says when it could not know.
         if ended.seen == Some(false) {
-            return Err("Nova could not see whether something changed after them");
+            return Err("Nova can't tell if something changed since");
         }
         let can_change = |i: &Item| {
             let sent = matches!(i.body, Body::Did(_)) && ended.seen == Some(true);
@@ -403,7 +403,7 @@ impl Chat {
         };
         let since = ended.changed_at.is_some_and(|at| at > run.at + proof::CLOCKS);
         if since || self.steps_of(end).any(|i| can_change(i) && !leaves(i)) {
-            return Err("Something else ran or changed after they began");
+            return Err("Something else ran or changed in the meantime");
         }
         Ok(n)
     }
@@ -491,21 +491,19 @@ impl Chat {
                 let rest = more.into_iter().chain(passed.filter(|n| *n > 0).map(|n| format!("{n} passed")));
                 Ran { failed, rest: rest.collect::<Vec<_>>().join(", "), ..of }
             }
-            Stand::Changed if !self.kept.get(run).proves => {
-                Ran { rest: "They ran before the last change".into(), ..of }
-            }
+            Stand::Changed if !self.kept.get(run).proves => Ran { rest: "Ran before the last change".into(), ..of },
             Stand::Changed => {
-                let says = passed.map_or_else(|| "The tests passed".into(), all);
+                let says = passed.map_or_else(|| "Tests passed".into(), all);
                 Ran { rest: format!("{says} before the last change"), ..of }
             }
-            Stand::Unended => Ran { rest: "They did not come to their end".into(), ..of },
+            Stand::Unended => Ran { rest: "They didn't finish".into(), ..of },
             Stand::Unsaid if self.kept.get(run).proves => {
                 let Body::Ended(ended) = &end.body else { return of };
                 let why = self.sure(end, &self.end_of(end, ended), run).err().unwrap_or_default();
                 let says = passed.filter(|n| *n > 0).map(|n| format!("{n} passed. ")).unwrap_or_default();
                 Ran { rest: format!("{says}{why}"), ..of }
             }
-            Stand::Unsaid | Stand::Never => Ran { rest: "The command does not say how they ended".into(), ..of },
+            Stand::Unsaid | Stand::Never => Ran { rest: "No result in the output".into(), ..of },
             Stand::Passed => {
                 let before: Vec<_> = self.failed_before(end, run).filter_map(call).collect();
                 // One that is gone since passes nowhere, so there have to be as many as there were, or its name stands there.

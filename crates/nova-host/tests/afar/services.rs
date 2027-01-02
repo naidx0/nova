@@ -72,7 +72,7 @@ async fn a_service_there_waits_for_a_line_that_only_broke() {
     asks(&mut near, it.boss, &uses("bread")).await;
     // Longer than one is asked whether it is there.
     let _ = timeout(Duration::from_secs(4), async { while near.hear().await.is_ok() {} }).await;
-    assert!(!answers(&near).contains("is away"), "{}", answers(&near));
+    assert!(!answers(&near).contains("is offline"), "{}", answers(&near));
     it.wire.mend();
     until(&mut near, "it was only late", |s| answers(s).contains("find: bread")).await;
     assert_eq!(shop.times("call find"), 2 + usize::from(answers(&near).contains("find: milk")));

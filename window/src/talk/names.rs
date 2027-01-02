@@ -213,7 +213,7 @@ fn draw(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
     ui!(retain doc, over =>
         <div>
         if !all.is_empty() {
-            <div ref={&mut here} class="glass names scrolls" role="listbox" aria-label="What fits" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
+            <div ref={&mut here} class="glass names scrolls" role="listbox" aria-label="Suggestions" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
                 on:pointermove={move |doc: &mut Document, _: &mut Event| holds(doc, field)} on:wheel={move |doc: &mut Document, _: &mut Event| holds(doc, field)}>
                 for (i, Row { it, gone }) in all.iter().enumerate(), key = i {
                     <button id={row(i)} class="row" class:name-row={!gone} class:name-gone={*gone} disabled={*gone || it.is == Offered::Unavailable} class:on={Some(i) == at} class:apart={i > 0 && all[i - 1].it.group != it.group}
@@ -298,7 +298,7 @@ fn sign(nova: &Nova, what: &str) -> Option<Icon> {
         "terminal" => Icon::Terminal,
         "library" => Icon::Library,
         "inbox" => Icon::Inbox,
-        "memory" => Icon::Brain,
+        "memory" => Icon::Memories,
         "plan" => Icon::Plan,
         "helper" => Icon::Users,
         does::WINDOW => Icon::Monitor,
@@ -316,7 +316,7 @@ fn kind(sign: Icon) -> Option<Of> {
         Icon::Globe | Icon::Plug => Of::Web,
         Icon::Terminal | Icon::Monitor => Of::Computers,
         Icon::Inbox => Of::Letters,
-        Icon::Brain => Of::Memory,
+        Icon::Memories => Of::Memory,
         Icon::Goal | Icon::Plan | Icon::Users => Of::Agents,
         _ => return None,
     })
@@ -433,7 +433,7 @@ pub fn acts(nova: &mut Nova, thing: ThingId) -> bool {
         return said.map(|it| nova.tell(it)).is_some();
     };
     if wish == Wish::Words {
-        nova.tell(format!("Write it behind {text}"));
+        nova.tell(format!("Type it after {text}"));
     } else if let Wish::Routine(words) = wish {
         control::itself::begins(nova);
         nova.act(|d| d.typed(thing, &words));

@@ -209,7 +209,7 @@ async fn after_a_sleep_one_whose_own_helper_works_stays() {
     w.ended(thing, 1).await;
     nova_store::AHEAD.fetch_add(8 * HOUR, Relaxed);
     w.say(thing, "I am back").await;
-    p.answer("It still counts.").await;
+    p.answer("Keep the new check.").await;
     w.ended(thing, 2).await;
     assert!(programs.none(), "another one began");
 }
@@ -224,7 +224,7 @@ async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
     let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
     w.say(thing, "I am back").await;
     let Tell::Say { key, .. } = p.hear().await else { panic!("no message") };
-    w.until("why it takes so long", |w| w.thing(thing).line == "No answer yet. Nova waits 6 seconds").await;
+    w.until("why it takes so long", |w| w.thing(thing).line == "No answer yet. Nova will wait 6 seconds").await;
     // It does after all.
     p.tell(Event::Began(Some(key.clone()))).await;
     w.until("the line is gone", |w| !w.thing(thing).line.contains("answer yet")).await;
@@ -236,7 +236,7 @@ async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
 /// How the row of one stands that waits for its plan.
 fn stands_until(w: &Window, thing: ThingId, until: Ms) -> bool {
     let it = w.thing(thing);
-    it.waits && it.limit == Some(AtLimit { until: Some(until) }) && it.line == "Waits for the limit of its plan"
+    it.waits && it.limit == Some(AtLimit { until: Some(until) }) && it.line == "Waiting for the plan limit to reset"
 }
 
 /// The next message of a session meets the limit of its plan, and nothing came of it.
@@ -570,9 +570,9 @@ async fn what_another_one_cannot_begin_waits_again_for_the_first_plan() {
             let mut q = others.next().await;
             let key = q.begin().await;
             q.end(key, Why::Limit { until: Some(until + HOUR) }).await;
-            "The limit of b is reached, too."
+            "b has also reached its limit."
         } else {
-            "b could not begin. Not signed in."
+            "b couldn't start. Not signed in."
         };
         w.until("why", |w| w.notes(thing) == [why]).await;
         w.until("it waits again, and says until when", |w| stands_until(w, thing, until)).await;
@@ -651,7 +651,7 @@ async fn each_time_a_plan_is_used_up_the_chosen_one_goes_on_by_itself() {
     assert!(answers(&mut q).await.ends_with("I am back"));
     w.until("it is through", |w| !w.busy(thing)).await;
     assert_eq!((w.sent(one), w.thing(thing).limit), (Some(Sent::Taken), None));
-    assert_eq!(w.notes(thing), ["The plan of a is used up. b goes on."]);
+    assert_eq!(w.notes(thing), ["a reached its plan limit. b continues."]);
     assert!(!w.all(thing).any(|it| matches!(it.body, Body::Speaks(_))), "one line says it");
     // What is written while everybody knows that it is used up does not even try the first one.
     let new = w.thread_with(pick_of("a")).await;
@@ -659,7 +659,7 @@ async fn each_time_a_plan_is_used_up_the_chosen_one_goes_on_by_itself() {
     let mut r = others.next().await;
     assert!(answers(&mut r).await.ends_with("a new one"));
     w.until("that is through", |w| !w.busy(new)).await;
-    assert_eq!((w.sent(two), w.notes(new)), (Some(Sent::Taken), vec!["The plan of a is used up. b goes on."]));
+    assert_eq!((w.sent(two), w.notes(new)), (Some(Sent::Taken), vec!["a reached its plan limit. b continues."]));
     // The first plan is open again.
     nova_store::AHEAD.fetch_add(3 * HOUR + 1, Relaxed);
     w.wait(700).await;
@@ -694,9 +694,9 @@ async fn when_the_chosen_one_has_nothing_left_either_all_waits_and_nothing_goes_
             let mut q = others.next().await;
             let key = q.begin().await;
             q.end(key, Why::Limit { until: Some(until + HOUR) }).await;
-            "The limit of b is reached, too."
+            "b has also reached its limit."
         } else {
-            "b could not begin. Not signed in."
+            "b couldn't start. Not signed in."
         };
         w.until("why", |w| w.notes(thing) == [why]).await;
         w.until("it waits", |w| stands_until(w, thing, until)).await;
@@ -745,7 +745,7 @@ async fn what_waits_already_goes_on_with_the_one_that_is_chosen_then() {
         let mut q = others.next().await;
         assert!(answers(&mut q).await.ends_with("I am back"));
         w.until("it is through", |w| !w.busy(thing)).await;
-        assert_eq!((w.sent(item), w.notes(thing)), (Some(Sent::Taken), vec!["The plan of a is used up. b goes on."]));
+        assert_eq!((w.sent(item), w.notes(thing)), (Some(Sent::Taken), vec!["a reached its plan limit. b continues."]));
         assert!(programs.none() && others.none());
         drop(host);
     }

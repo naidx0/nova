@@ -105,11 +105,11 @@ impl Desk {
             }
             let info = agents.iter().find(|a| a.name == id);
             let why = match info {
-                _ if room.may() < May::Ask => "Only writing",
+                _ if room.may() < May::Ask => "You can't use the agent",
                 Some(a) if a.version.is_none() => "Not installed",
                 Some(a) if a.signed_in == Some(false) => "Signed out",
-                Some(a) if !a.can.alone && !a.can.rooms => "Can leave the folder",
-                Some(a) if told && !a.can.rooms => "Shares personal instructions",
+                Some(a) if !a.can.alone && !a.can.rooms => "Can access files outside the folder",
+                Some(a) if told && !a.can.rooms => "Includes your personal instructions",
                 _ => "",
             };
             let is = if why.is_empty() { Offered::Calls(Called::Agent(id.into())) } else { Offered::Unavailable };

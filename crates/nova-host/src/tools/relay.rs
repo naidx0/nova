@@ -108,7 +108,7 @@ pub fn is_over(w: &Write, thing: ThingId) -> Result<Option<String>> {
     }
     let Some(to) = w.thing(thing)?.and_then(|it| it.relay.to) else { return Ok(None) };
     let Some(to) = w.thing(to)? else {
-        return Ok(Some("It was stopped, and another one went on with its work.".into()));
+        return Ok(Some("Stopped. Another helper took over its work.".into()));
     };
     let at = afar::place(to.on.as_deref()).map(|it| format!(" on {it}")).unwrap_or_default();
     Ok(Some(format!("\"{}\" goes on with this{at}.", plain(&to.name))))
@@ -149,32 +149,32 @@ fn takes_over(
     (thing, new, on): (ThingId, ThingId, Option<HostId>),
     waits: bool,
 ) -> Result<Vec<(ThingId, Order)>> {
-    let Some(old) = w.thing(thing)? else { return refuse(NoCode::Missing, "This is not there any more.") };
+    let Some(old) = w.thing(thing)? else { return refuse(NoCode::Missing, "This no longer exists.") };
     if let Some(why) = is_over(w, thing)? {
         return refuse(NoCode::Clash, why);
     }
     let me = old.from.filter(|_| old.is_thread() && !old.inside).map_or(Ok(None), |it| w.thing(it))?;
-    let Some(me) = me else { return refuse(NoCode::Invalid, "Only a helper of a session here can go on elsewhere.") };
+    let Some(me) = me else { return refuse(NoCode::Invalid, "Only a helper of a session here can be moved.") };
     if w.row(new.0)?.is_some() {
-        return refuse(NoCode::Clash, "This is already there.");
+        return refuse(NoCode::Clash, "This already exists.");
     }
     numbers(w, thing)?;
     let parts = parts_of(w, thing)?;
     if old.fares(w.now) == nova_model::Fares::Done && parts.missing().next().is_none() {
-        return refuse(NoCode::Late, "It is done already.");
+        return refuse(NoCode::Late, "It's already done.");
     }
     let to = match on.filter(|it| *it != host.me.id) {
         None => None,
         Some(id) => match afar::known(w, &host.me, id)? {
             Some(it) => Some(it),
-            None => return refuse(NoCode::Missing, "This computer is not paired any more."),
+            None => return refuse(NoCode::Missing, "That computer was removed from Nova."),
         },
     };
-    let Kind::Thread { pick } = &old.kind else { return refuse(NoCode::Invalid, "Nobody answers here.") };
+    let Kind::Thread { pick } = &old.kind else { return refuse(NoCode::Invalid, "You can't send messages here.") };
     let usual = if let Kind::Thread { pick } = &me.kind { pick.clone() } else { None };
     // What it was asked for on its computer may not be on this one.
     let pick = pick.as_ref().map(crate::accounts::plain).filter(|it| to.is_some() || host.has(&it.agent));
-    let Some(pick) = pick.or(usual) else { return refuse(NoCode::Invalid, "Choose who should answer first.") };
+    let Some(pick) = pick.or(usual) else { return refuse(NoCode::Invalid, "Choose a model first.") };
 
     let items = w.oldest(thing, u32::MAX)?;
     let item = ItemId::new();
@@ -188,7 +188,7 @@ fn takes_over(
     let there = host.at_work_in(w, me.id, old.workspace)?;
     // From here on nobody gives it a place. When it has one it works on, and nothing is done twice.
     if waits && (!old.waits || old.on.is_none() && !host.swarm.steps_aside(thing)) {
-        return refuse(NoCode::Late, "It has just begun here.");
+        return refuse(NoCode::Late, "It just started here.");
     }
     let mut orders = ends(w, host, &old, &name)?;
 

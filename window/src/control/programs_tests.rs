@@ -79,7 +79,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     let says = s.says(".program-asks");
     assert!(says.contains("My editor") && says.contains(&code), "{says}");
     assert!(
-        says.contains("neither your Inbox nor your connected services"),
+        says.contains("Its sessions can't use your Inbox or connected services."),
         "who says yes does not read what it gets: {says}"
     );
     press(&mut s, ".program-asks .program-yes");
@@ -90,7 +90,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
 
     let works = other(&folder, Call::Enter { version: VERSION, key });
     assert!(matches!(takes(&mut s, &works), Reply::In { .. }));
-    s.until("it is here", |s| s.says(".program-one").contains("Here now"));
+    s.until("it is here", |s| s.says(".program-one").contains("Connected now"));
     press(&mut s, ".program-may");
     s.until("what it may", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     s.run(300.0);

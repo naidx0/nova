@@ -62,7 +62,7 @@ impl Signal<'_> {
         match self.name {
             "git-stage" => did("Staged the changes".into()),
             "git-commit" => did("Committed the changes".into()),
-            "git-create-branch" => did(with("Made the branch", "Made a branch")),
+            "git-create-branch" => did(with("Created branch", "Created a branch")),
             "git-push" => did(with("Pushed", "Pushed the changes")),
             "git-create-pr" => {
                 let draft = if self.value("isDraft") == "true" { "draft " } else { "" };
@@ -70,7 +70,7 @@ impl Signal<'_> {
                 Means::Did { says: format!("Opened a {draft}pull request"), to }
             }
             NEXT => match (self.words.trim(), self.value("prompt")) {
-                (_, "") => Means::Lacks("It offered a next step without words"),
+                (_, "") => Means::Lacks("It suggested a next step without any text"),
                 ("", whole) => Means::Next { says: whole, whole },
                 (says, whole) => Means::Next { says, whole },
             },
@@ -83,10 +83,10 @@ impl Signal<'_> {
             COMMENT => Means::Lacks("It left a comment without words"),
             _ => match ["title", "display_name"].map(|it| self.value(it)) {
                 ["", ""] => match self.name {
-                    "browser-complete" => Means::Lacks("It looked at something and does not say what"),
-                    "artifact-template" => Means::Lacks("It took a template and does not say which"),
+                    "browser-complete" => Means::Lacks("Viewed something, without saying what"),
+                    "artifact-template" => Means::Lacks("Used a template, without saying which"),
                     "inbox-item" => Means::Lacks("It left a note without words"),
-                    name if name.starts_with("git-") => Means::Lacks("It did something with Git and does not say what"),
+                    name if name.starts_with("git-") => Means::Lacks("Used Git, without saying how"),
                     _ => Means::Nothing,
                 },
                 ["", title] | [title, _] => Means::Saw(title),
@@ -354,10 +354,10 @@ mod tests {
             (r#":new-one[These words]{a="b"}"#, "<>"),
             ("::archive{}", "<>"),
             // One that has words and came without them is not taken out in silence.
-            ("::browser-complete{}", "<It looked at something and does not say what>"),
+            ("::browser-complete{}", "<Viewed something, without saying what>"),
             (r#"::code-comment{file="src/a.ts"}"#, "<It left a comment without words>"),
-            (r#":codex-followup[Print it]{prompt=" "}"#, "<It offered a next step without words>"),
-            ("::git-new{n=1}", "<It did something with Git and does not say what>"),
+            (r#":codex-followup[Print it]{prompt=" "}"#, "<It suggested a next step without any text>"),
+            ("::git-new{n=1}", "<Used Git, without saying how>"),
         ] {
             assert_eq!(says(written), is, "{written}");
             assert_eq!(says(&format!("One\n{written}\nTwo")), format!("One\n{is}\nTwo"));

@@ -365,7 +365,7 @@ async fn a_stop_for_a_server_leaves_the_one_that_began_since() {
     p.w.ok(Act::Job { thing: one, job: job.id, on: true, since: None }).await;
     p.w.until("runs again", |w| on(w, one) == [till.port()]).await;
     let Outcome::No(no) = p.w.act(stop(&job)).await else { panic!("it stopped the new one") };
-    assert_eq!((no.code, &*no.words), (NoCode::Late, "This was started again since then, so it goes on."));
+    assert_eq!((no.code, &*no.words), (NoCode::Late, "This has restarted since then, so it keeps running."));
     p.w.wait(500).await;
     assert!(till.open());
     let now = p.w.jobs[0].clone();
@@ -884,7 +884,7 @@ async fn a_late_exit_of_a_stopped_or_deleted_terminal_sends_nothing() {
             p.w.until("gone", |w| !w.things.contains_key(&terminal)).await;
         } else {
             p.w.ok(Act::Job { thing: one, job: job.id, on: false, since: None }).await;
-            p.w.until("stopped", |w| w.thing(terminal).line == "Nova stopped it.").await;
+            p.w.until("stopped", |w| w.thing(terminal).line == "Stopped").await;
         }
         let starts = p.w.starts.len();
         p.host.kill_and_start();
@@ -912,7 +912,7 @@ async fn stop_at_rest_ends_what_runs_in_a_terminal_for_it() {
     let terminal =
         p.w.things.values().find(|it| it.from == Some(one) && matches!(it.kind, Kind::Terminal { .. })).unwrap().id;
     p.w.ok(Act::Stop { thing: one }).await;
-    p.w.until("stopped", |w| w.thing(terminal).line == "Nova stopped it.").await;
+    p.w.until("stopped", |w| w.thing(terminal).line == "Stopped").await;
     assert_ne!(p.w.thing(one).fares(0), Fares::Waits);
     assert_eq!(p.w.all(one).filter(|it| matches!(it.body, Body::Said(_))).count(), 1, "nobody wakes it for that");
 }

@@ -234,15 +234,15 @@ impl Fails {
     /// One sentence: what is so, and what one does about it. The button beside it does it again.
     pub fn says(self) -> &'static str {
         match self {
-            Self::Offline => "You are offline",
-            Self::Down => "Its server does not answer. Try again soon",
-            Self::Refused => "Its server refused. Try another network",
-            Self::Full => "The disk is full. Make room",
-            Self::Locked => "Your account may not install it",
-            Self::Dead => "It does not start. Try again",
+            Self::Offline => "You're offline",
+            Self::Down => "The server isn't responding. Try again soon",
+            Self::Refused => "The server refused the connection. Try another network",
+            Self::Full => "The disk is full. Free up space",
+            Self::Locked => "Your account isn't allowed to install it",
+            Self::Dead => "It won't start. Try again",
             Self::NoGit => "Install Git first",
-            Self::NoPlan => "This account has no plan for it",
-            Self::Cancelled => "It was stopped",
+            Self::NoPlan => "This account has no plan that includes it",
+            Self::Cancelled => "It was canceled",
         }
     }
 }
@@ -261,16 +261,16 @@ fn answered(line: &str) -> Option<Fails> {
 
 /// What a person reads when an installer ended and its agent is not here. What it said itself is one press away.
 pub fn did_not_install(name: &str, said: &[String]) -> String {
-    Fails::of(said).map_or_else(|| format!("The installer of {name} stopped"), |it| it.says().into())
+    Fails::of(said).map_or_else(|| format!("The {name} installer stopped"), |it| it.says().into())
 }
 
 pub fn did_not_sign_in(said: &[String]) -> String {
-    Fails::of(said).map_or("The sign-in did not finish", of_an_account).into()
+    Fails::of(said).map_or("The sign-in wasn't completed", of_an_account).into()
 }
 
 /// The same, where nothing is installed.
 fn of_an_account(it: Fails) -> &'static str {
-    if it == Fails::Locked { "It may not write its files" } else { it.says() }
+    if it == Fails::Locked { "It can't write its files" } else { it.says() }
 }
 
 /// Its own words say that something went wrong. Nobody hears with which number a command in a terminal ended.
@@ -287,10 +287,10 @@ pub fn is_kept(said: &[String]) -> bool {
 
 pub fn did_not_sign_out(name: &str, said: &[String]) -> String {
     if is_kept(said) {
-        return format!("{name} did not sign out. {}", nova_model::KEEPS_ACCOUNT.trim_end_matches('.'));
+        return format!("Couldn't sign out of {name}. {}", nova_model::KEPT_ACCOUNT.trim_end_matches('.'));
     }
     let why = Fails::of(said).map_or(String::new(), |it| format!(". {}", of_an_account(it)));
-    format!("{name} did not sign out{why}")
+    format!("Couldn't sign out of {name}{why}")
 }
 
 pub fn is_offline(said: &[String]) -> bool {
@@ -305,9 +305,9 @@ mod tests {
     #[test]
     fn what_a_sign_in_or_a_sign_out_may_not_write_is_not_said_of_an_installer() {
         let said = ["Error: open token: permission denied".to_owned()];
-        assert_eq!(did_not_sign_in(&said), "It may not write its files");
-        assert_eq!(did_not_sign_out("Devin", &said), "Devin did not sign out. It may not write its files");
-        assert_eq!(did_not_install("Devin", &said), "Your account may not install it");
+        assert_eq!(did_not_sign_in(&said), "It can't write its files");
+        assert_eq!(did_not_sign_out("Devin", &said), "Couldn't sign out of Devin. It can't write its files");
+        assert_eq!(did_not_install("Devin", &said), "Your account isn't allowed to install it");
     }
 
     /// How each of the seven comes here on both systems, with what the programs in its command say when it goes wrong. curl has
@@ -369,7 +369,7 @@ mod tests {
                 let said = ["Downloading 120 MB", line, "At line:1 char:1", "Cleaning up", "$"].map(str::to_owned);
                 assert_eq!(Fails::of(&said), *is, "{}: {line}", known.label);
                 let says = did_not_install(known.label, &said);
-                let own = format!("The installer of {} stopped", known.label);
+                let own = format!("The {} installer stopped", known.label);
                 assert_eq!(says, is.map_or(own, |it| it.says().to_owned()), "{line}");
                 // A few words that one reads at a glance, and never those of the program.
                 assert!(says.split(' ').count() <= 8, "{says}");
@@ -386,10 +386,10 @@ mod tests {
         assert_eq!(of(&[]), None);
         assert_eq!(of(&["Opening your browser", "Bye"]), None);
         assert_eq!(of(&["Fetched 503 files, status good"]), None, "a number of files is no answer of a server");
-        assert_eq!(did_not_sign_in(&["Bye".into()]), "The sign-in did not finish");
-        let none = "This account has no plan for it";
+        assert_eq!(did_not_sign_in(&["Bye".into()]), "The sign-in wasn't completed");
+        let none = "This account has no plan that includes it";
         assert_eq!(did_not_sign_in(&["Error: This account has no plan that includes it.".into()]), none);
-        assert_eq!(did_not_sign_in(&["Login canceled".into()]), "It was stopped");
+        assert_eq!(did_not_sign_in(&["Login canceled".into()]), "It was canceled");
     }
 }
 
@@ -428,20 +428,20 @@ impl Desk {
             let says = match agent {
                 Some(it) => match self.no_more(thing, it, &pick) {
                     Some(says) => says,
-                    None => format!("is at its limit until {}", self.used_up(self.models_on(thing)?, &pick)?),
+                    None => format!("limit reached until {}", self.used_up(self.models_on(thing)?, &pick)?),
                 },
-                None => format!("is not on {place}"),
+                None => format!("isn't installed on {place}"),
             };
             return Some(Wrong { says: format!("{name} {says}"), press: "Choose another", next: None });
         };
         let out = agent.is() == Is::SignedOut;
         let next = could(agent).filter(|_| here);
         let says = match (out, here) {
-            (true, true) if takes_others(&agent.name) => "has nothing to use yet".into(),
-            (true, true) => "is not signed in".into(),
-            (true, false) => format!("is not signed in on {place}"),
+            (true, true) if takes_others(&agent.name) => "needs an account or model".into(),
+            (true, true) => "isn't signed in".into(),
+            (true, false) => format!("isn't signed in on {place}"),
             (false, _) if agent.catalog_failed => crate::words::without_models(agent).into(),
-            (false, _) => format!("is not on {place}"),
+            (false, _) => format!("isn't installed on {place}"),
         };
         let press = next.as_ref().map_or("Choose another", |it| match it.here {
             true if it.asks_what() => "Choose",
@@ -474,7 +474,7 @@ impl Desk {
             Some(_) => None,
             // "opus[1m]" says no number, so an "Opus 5.6" in the list can be that one.
             None if Named::of(model).version.is_empty() && kin() => None,
-            None => ours.then(|| format!("does not list {} now", model_name(model))),
+            None => ours.then(|| format!("doesn't offer {} right now", model_name(model))),
         }
     }
 
@@ -560,7 +560,7 @@ impl Desk {
             return Some((format!("{}, updating to {}", it.label, it.newer), None));
         }
         let has = it.version.as_deref().filter(|_| !it.newer.is_empty() && it.stuck.is_empty())?;
-        Some((format!("{} {has}, {} is there", it.label, it.newer), Some(it.name.clone())))
+        Some((format!("{} {has}, {} is available", it.label, it.newer), Some(it.name.clone())))
     }
 
     /// Before the first thread: who will answer, beside which one can have another plan, in OMP or in its maker's program.

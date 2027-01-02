@@ -153,7 +153,7 @@ fn a_session_that_nova_started_has_its_line_and_no_link_beside_it() {
 
 /// It helps nobody: the sign of the first helper stood before it, which was that of somebody else.
 #[test]
-fn a_session_that_nova_only_told_something_has_the_sign_of_a_session() {
+fn a_session_that_nova_only_told_something_has_the_icon_of_its_provider_as_a_helper_has() {
     let (mut s, helps) = with_a_session();
     let it = s.window.nova.desk.thing(helps).unwrap().clone();
     let own = Thing::new(ThingId::new(), it.workspace, it.kind, "Garden".into(), crate::nova::now());
@@ -163,7 +163,7 @@ fn a_session_that_nova_only_told_something_has_the_sign_of_a_session() {
     let gave = [did(What::Helper, helps, "Taxes"), did(What::Told, to, "Garden")];
     hears(&mut s, [mine("Tell the garden, too")].into_iter().chain(gave).chain([words("Done."), end()]));
     assert_eq!(s.each(".row-job .helper-name > .fades"), ["Taxes", "Garden"]);
-    assert_eq!(s.all(".row-job .helper-sign .who").len(), 1, "only the helper has the sign of one");
+    assert_eq!(s.all(".row-job .helper-sign .who[data-agent]").len(), 2, "both run in an agent");
     assert!(s.all(".row-job .helper-acts").is_empty(), "what to do with it is decided there");
     let line = s.all(".row-job .helper")[1];
     s.press_with(line, PointerButton::Primary);
@@ -1007,7 +1007,7 @@ fn at_the_limit_of_its_plan_nova_does_not_type() {
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
     s.say("limit 95");
     // Its limit is an hour and a half from now, which late in the day is tomorrow.
-    let until = |says: &str| says.starts_with("Plan opens ") && says.contains(" at ");
+    let until = |says: &str| says.starts_with("Limit resets ") && says.contains(" at ");
     s.until("it waits for its plan", |s| until(&s.says(".typing .talk-says")));
     s.run(1_500.0);
     assert_eq!(s.all(".typing .held .ico").len(), 1, "the sign that it has in every other place");

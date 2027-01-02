@@ -168,16 +168,16 @@ async fn one_that_hangs_one_that_lies_and_one_that_is_gone_hold_up_nobody() {
     }
     let (silent, after) = of("hangs");
     assert_eq!(silent.is, Is::Silent);
-    assert!(silent.words.contains("is on this computer") && silent.words.contains("did not answer"), "{silent:?}");
+    assert!(silent.words.contains("is installed") && silent.words.contains("didn't respond"), "{silent:?}");
     assert!(*after >= PATIENCE && *after < PATIENCE + Duration::from_secs(1), "{after:?}");
     assert!(!over.load(SeqCst), "it is still at it");
 
     let lies = &of("lies").0;
     assert_eq!((lies.is, &*lies.version), (Is::Wrong, "2.0.1"), "a version is no sign-in");
-    assert!(lies.words.contains("does not say whether somebody is signed in"), "{lies:?}");
+    assert!(lies.words.contains("doesn't report if you're signed in"), "{lies:?}");
     let gone = &of("gone").0;
     assert_eq!(gone.is, Is::Missing);
-    assert!(gone.words.starts_with("Nova looked for nova-no-such-agent in "), "{gone:?}");
+    assert!(gone.words.starts_with("Nova searched for nova-no-such-agent in "), "{gone:?}");
     assert_eq!((of("out").0.is, of("fine").0.is), (Is::SignedOut, Is::Good));
 
     // It was not cut off in the middle: it may just have been renewing its sign-in.
@@ -324,9 +324,9 @@ async fn the_way_for_phones_says_which_part_of_it_is_broken() {
     let way = |relays, open| Ok(Some(Way { relays, open, may: vec![] }));
     let cases = [
         (Some(Ok(None)), Is::Unused, "yet"),
-        (Some(way(4, true)), Is::Good, "A relay answers"),
-        (Some(way(4, false)), Is::Wrong, "None of 4 relays answered. This computer has no network"),
-        (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "key store"),
+        (Some(way(4, true)), Is::Good, "A relay responds"),
+        (Some(way(4, false)), Is::Wrong, "None of 4 relays responded. This computer is offline"),
+        (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "or connect to the network"),
         (None, Is::Silent, "within 1 seconds"),
     ];
     for (says, is, words) in cases {
@@ -445,11 +445,7 @@ async fn nova_itself_can_look_and_no_other_agent() {
     w.say_to(nova, "tool check {}", "pretend").await;
     w.ended(nova, 1).await;
     let said = came();
-    for line in [
-        "- MacBook Pro: good. Nova can write",
-        "- Agent pretend: not on this computer.",
-        "- GitHub: not on this computer.",
-    ] {
+    for line in ["- MacBook Pro: good. Nova can write", "- Agent pretend: not installed.", "- GitHub: not installed."] {
         assert!(said.contains(line), "{line}: {said}");
     }
 }
@@ -1459,8 +1455,8 @@ async fn an_address_that_a_program_prints_reaches_no_window_and_no_file() {
     let cut = whole[..whole.find("\"planType\"").unwrap()].replace(',', ", ");
     for (says, fails, expect) in [
         (whole.clone(), "", "ChatGPT"),
-        (cut.clone(), "", "Its answer could not be read."),
-        (cut, " >&2; exit 1", "Its answer could not be read."),
+        (cut.clone(), "", "Couldn't read its response."),
+        (cut, " >&2; exit 1", "Couldn't read its response."),
     ] {
         let there = tempfile::tempdir().unwrap();
         process::lives_in(there.path().join("home"));

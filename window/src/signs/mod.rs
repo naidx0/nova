@@ -6,18 +6,16 @@
 pub mod boxed;
 pub mod cells;
 mod face;
-mod gleam;
+mod helps;
 pub mod lent;
 pub mod letters;
 mod players;
 mod small;
 mod still;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 pub mod under;
 
-use nova_model::ThingId;
-use std::collections::HashMap;
 use stencil_ui::{Document, ExitTransition, NodeId, color::Rgba, ui};
 
 use crate::clock;
@@ -27,10 +25,8 @@ use crate::start::Icon;
 pub use cells::Cells;
 use cells::{Arc, Hexagon};
 pub use face::{Face, Form, Mood};
-#[cfg(test)]
-pub use gleam::Gleam;
-use gleam::Goes;
-use nova_desk::{Absent, Far, Shape, Sign, words};
+pub use helps::{BOX, HEAD, MOST, One, ROW, Stands, helps, nobody, split, together};
+use nova_desk::{Absent, Shape, Sign, words};
 use small::Dots;
 
 /// While something moves. No screen is so slow that it would show fewer.
@@ -54,83 +50,10 @@ pub fn still(doc: &mut Document, at: NodeId) -> NodeId {
     node
 }
 
-include!(concat!(env!("OUT_DIR"), "/who.rs"));
-/// The colour of the helper with this place, one of those in tokens.css.
-pub fn ink(place: usize) -> String {
-    format!("var(--helper-{})", nova_desk::ink(place))
-}
-
-/// The sign of the helper with this place: a cell of its own colour with a drawing of its own. `rests`: the same, dimmed.
-pub fn who(doc: &mut Document, at: NodeId, place: usize, rests: bool) -> NodeId {
-    cell(doc, at, place, rests, false)
-}
-
-/// The same while it is at work: a light goes over it.
-pub fn works(doc: &mut Document, at: NodeId, place: usize) -> NodeId {
-    cell(doc, at, place, false, true)
-}
-
-fn cell(doc: &mut Document, at: NodeId, place: usize, rests: bool, works: bool) -> NodeId {
-    ui!(retain doc, at => <i class="who" class:rests={rests} style={format!("--who: {}", ink(place))} aria-hidden="true"><i:cell/>if works { {|doc: &mut Document, at| gleam::over(doc, at, Goes::Round(place))} }<i:{WHO[place % WHO.len()]}/></i>)
-}
-
-/// Which sign each that helps has.
-struct Places(std::sync::Arc<HashMap<ThingId, usize>>);
-
-pub fn knows(doc: &mut Document, desk: &nova_desk::Desk) {
-    let (root, now) = (doc.root(), desk.places_of_helpers());
-    if doc.state::<Places>(root).is_none_or(|it| !std::sync::Arc::ptr_eq(&it.0, now)) {
-        doc.set_state(root, Places(now.clone()));
-    }
-}
-
-/// Whose words these are, whatever it is at now.
-pub fn named(doc: &mut Document, at: NodeId, who: ThingId) -> NodeId {
-    let place = doc.state::<Places>(doc.root()).and_then(|it| it.0.get(&who).copied());
-    match place {
-        Some(place) => self::who(doc, at, place, false),
-        None => helper(doc, at, None, Far::Works),
-    }
-}
-
-/// A helper wherever it stands: its own sign as long as it is at it, and else how far it is. A step that nobody has yet is an
-/// open cell.
-pub fn helper(doc: &mut Document, at: NodeId, who: Option<ThingId>, far: Far) -> NodeId {
-    let place = who.and_then(|it| doc.state::<Places>(doc.root())?.0.get(&it).copied());
-    let node = match (far, place) {
-        (Far::Waits, _) => ui!(retain doc, at => <i class="needs"><i:asks/></i>),
-        (Far::Done, _) => ui!(retain doc, at => <i:{Icon::Done} class="sign-shape sign-done"/>),
-        (Far::Stopped, _) => ui!(retain doc, at => <i:{Icon::Wrong} class="sign-shape sign-wrong"/>),
-        (Far::Limit, _) => marks::draw(doc, at, Sign::Limit, Icon::Limit),
-        (Far::Works, Some(place)) => works(doc, at, place),
-        (_, Some(place)) => self::who(doc, at, place, far == Far::ToCome),
-        (_, None) => {
-            ui!(retain doc, at => <i class="who nobody" aria-hidden="true"><svg viewBox="0 0 24 24"><path class="helper-ground" d="M12 3 19.8 7.5V16.5L12 21 4.2 16.5V7.5Z"/></svg></i>)
-        }
-    };
-    doc.add_class(node, "helper-is");
-    for (is, class) in [
-        (Far::ToCome, "to-come"),
-        (Far::Works, "works"),
-        (Far::Waits, "asks"),
-        (Far::Done, "done"),
-        (Far::Stopped, "failed"),
-    ] {
-        doc.toggle_class(node, class, is == far);
-    }
-    node
-}
-
-/// It was done a moment ago: the light goes over it once more.
-pub fn done(doc: &mut Document, at: NodeId) -> NodeId {
-    let now = doc.now;
-    ui!(retain doc, at => <i class="gleams helper-is done" aria-hidden="true"><i:{Icon::Done} class="sign-shape sign-done"/>{|doc: &mut Document, at| gleam::over(doc, at, Goes::Once(now))}</i>)
-}
-
 /// A sign asks for its next picture when it is painted, and for none where nobody sees it. So all are painted anew when
 /// somebody does.
 pub fn go_on(doc: &mut Document) {
-    doc.query_all(".glyph, .gleam").into_iter().flatten().for_each(|sign| doc.mark_repaint(sign));
+    doc.query_all(".glyph").into_iter().flatten().for_each(|sign| doc.mark_repaint(sign));
 }
 
 /// Whether one of them says that something is at work. With less motion they come too seldom to count as what moves.
@@ -139,11 +62,11 @@ pub fn at_work(doc: &Document) -> bool {
         doc.painted::<Dots>(it).is_some()
             || doc.painted::<Arc>(it).is_some_and(|it| !it.still)
             || doc.painted::<Hexagon>(it).is_some()
+            || doc.painted::<helps::Runs>(it).is_some()
             || doc.painted::<Cells>(it).is_some_and(|it| !it.still)
             || doc.painted::<Face>(it).is_some_and(|it| it.at_work())
-            || doc.painted::<gleam::Gleam>(it).is_some_and(|it| it.at_work())
     };
-    doc.query_all(".glyph, .gleam").into_iter().flatten().any(works)
+    doc.query_all(".glyph").into_iter().flatten().any(works)
 }
 
 /// A session at work, wherever it is one of many: in a list, in its tab, in a plan. `still`: it only waits for something that it
@@ -320,7 +243,7 @@ pub fn hears_gone(doc: &mut Document, node: NodeId, before: String, it: Option<&
 /// Beside its name, and the foot has the whole sentence.
 pub fn away(nova: &Nova, id: nova_model::ThingId) -> &str {
     match nova.desk.away_from(id) {
-        words::ENGINE_AWAY => "Not answering",
+        words::ENGINE_AWAY => "Not responding",
         it => it,
     }
 }
