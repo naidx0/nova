@@ -479,6 +479,8 @@ pub enum End {
     /// The person is signed in where the page is, and did not say yet whether this agent may use that: `Pages::may_use`.
     /// Without a text nothing was done at all.
     Signed,
+    /// It wants to be signed in there, and the person is asked. Nothing was written so far: `Pages::sign_in_for`.
+    SignIn,
     /// Nobody sits at this agent, and this goes further than reading: `Answer::left`.
     Left,
     /// Passwords for programs are made there, and that is the person's alone.

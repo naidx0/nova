@@ -3940,6 +3940,121 @@ fn one_press_signs_in_and_says_what_came_of_it() {
     assert_eq!((did(&s, "write ").len(), s.window.nova.note()), (1, None));
 }
 
+/// The engine says that the person said yes, and hears what came of it.
+fn signs_in_for(s: &mut Screen, (by, page): (ThingId, ThingId), always: bool) -> nova_model::PageAnswer {
+    use nova_model::{Down, PageAsk, PageWant, Up};
+    let id = uuid::Uuid::new_v4();
+    let want = PageWant::SignIn { origin: DOOR.into(), name: "ada".into(), always };
+    let ask = PageAsk { id, page, by, limit: 1_000, want, given: vec![], person: true, alone: None };
+    s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
+    let answer = |s: &Screen| {
+        s.window.nova.asked.iter().find_map(|up| match up {
+            Up::Paged { id: of, answer } if *of == id => Some(answer.clone()),
+            _ => None,
+        })
+    };
+    s.until("an answer", |s| answer(s).is_some());
+    answer(s).unwrap()
+}
+
+/// An agent at the door of a shop, for which one password is kept, and nobody signed in.
+fn at_the_door(s: &mut Screen) -> (ThingId, ThingId) {
+    let it = agents_side(s);
+    says(s, News::Address(format!("{DOOR}/in")));
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    hello(s, [me()]);
+    it
+}
+
+/// It hears that it is signed in, that the site said no or that a code is needed, and never a name or a password. A yes for
+/// once is for this agent alone.
+#[test]
+fn an_agent_hears_one_of_three_things_of_a_sign_in() {
+    use nova_pages::{SignedIn, Stop};
+    let mut s = Screen::new();
+    let it = at_the_door(&mut s);
+    let may = |s: &Screen, by| super::signed::may_be(&s.window.nova, by, "shop.example");
+    for (came, ok, hears) in [
+        (Ok(SignedIn::Refused), false, "said no"),
+        (Ok(SignedIn::Code), false, "A code is needed"),
+        (Err(Stop::Robot), false, "only the person can do"),
+        (Err(Stop::Elsewhere("https://other.example".into())), false, "only the person can do"),
+        (Err(Stop::Locked("first-word".into())), false, "Nobody signed in"),
+        (Err(Stop::Silent), false, "did not answer"),
+        (Ok(SignedIn::In), true, "You are signed in"),
+    ] {
+        web(&mut s.window.nova).signed.came.push_back(came);
+        let answer = signs_in_for(&mut s, it, false);
+        assert!(answer.ok == ok && answer.text.contains(hears), "{answer:?}");
+        for secret in ["ada", "first-word", "other.example"] {
+            assert!(!format!("{answer:?}").contains(secret), "{answer:?}");
+        }
+        assert_eq!(may(&s, it.0), if ok { Agents::May } else { Agents::Ask });
+    }
+    assert_eq!(may(&s, ThingId::new()), Agents::Ask);
+    assert_eq!(did(&s, "fill ada at https://shop.example for ").len(), 7);
+    let all = &seen(&s.window.nova).signed.all;
+    assert!(all.iter().any(|it| it.site == "shop.example" && it.signed), "the person is signed in there");
+}
+
+/// Where a code was needed the person goes on, and the agent of that page has the yes that it got before.
+#[test]
+fn the_yes_for_an_agent_counts_once_i_entered_the_code() {
+    use nova_pages::SignedIn;
+    let mut s = Screen::new();
+    let it = at_the_door(&mut s);
+    web(&mut s.window.nova).signed.came.push_back(Ok(SignedIn::Code));
+    signs_in_for(&mut s, it, false);
+    let may = |s: &Screen, by| super::signed::may_be(&s.window.nova, by, "shop.example");
+    assert_eq!(may(&s, it.0), Agents::Ask);
+    let signed = News::Signed { address: format!("{DOOR}/home"), door: None, marks: vec!["sid".into()] };
+    says(&mut s, signed);
+    assert_eq!((may(&s, it.0), may(&s, ThingId::new())), (Agents::May, Agents::Ask));
+}
+
+/// "Always here" is for every agent at this very address. After a sign-in that failed they are asked again, and "Never" is for
+/// all of them.
+#[test]
+fn always_here_asks_no_more_until_it_fails_or_is_taken_back() {
+    use nova_pages::SignedIn;
+    let mut s = Screen::new();
+    let it = at_the_door(&mut s);
+    let wants = |s: &mut Screen| super::signed::wants_in(&mut s.window.nova, it.1);
+    let first = wants(&mut s).unwrap();
+    assert_eq!((&*first.origin, &first.names[..], first.free), (DOOR, &["ada".to_owned()][..], false));
+    for (came, free) in [(SignedIn::In, true), (SignedIn::Refused, false), (SignedIn::In, true)] {
+        web(&mut s.window.nova).signed.came.push_back(Ok(came));
+        signs_in_for(&mut s, it, true);
+        settles(&mut s);
+        assert_eq!(wants(&mut s).unwrap().free, free, "{came:?}");
+    }
+    // Two can sign in there, so somebody has to say who.
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "bob", Secret::new("other-word".into())).unwrap();
+    assert!(!wants(&mut s).unwrap().free);
+    super::signed::logins(&mut s.window.nova).forget(DOOR, "bob").unwrap();
+    assert!(wants(&mut s).unwrap().free);
+    // While it is closed Hello would ask, and nobody may sit there.
+    nova_pages::closes();
+    assert!(!wants(&mut s).unwrap().free);
+    hello(&mut s, [me()]);
+    web(&mut s.window.nova).signed.came.push_back(Ok(SignedIn::In));
+    signs_in_for(&mut s, it, true);
+    settles(&mut s);
+    assert!(wants(&mut s).unwrap().free);
+    // Taken back it stays taken back, also when agents may use the sign-in again: that says nothing of a password.
+    for on in [false, true] {
+        super::signed::let_agents(&mut s.window.nova, "shop.example", on);
+        assert!(!wants(&mut s).unwrap().free, "{on}");
+    }
+    says(&mut s, News::Address("https://mail.shop.example/in".into()));
+    assert!(wants(&mut s).unwrap_err().contains("no sign-in for this very address"));
+    says(&mut s, News::Address(format!("{DOOR}/in")));
+    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "never"));
+    assert!(wants(&mut s).is_ok(), "they said more of this site");
+    super::signed::let_agents(&mut s.window.nova, "shop.example", false);
+    assert!(wants(&mut s).unwrap_err().contains("does not let agents sign in"));
+}
+
 /// Its store takes everything but the lock with which passwords are sealed.
 #[derive(Default)]
 struct NoLock(super::signed::Memory, std::sync::atomic::AtomicBool);

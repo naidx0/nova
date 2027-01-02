@@ -348,6 +348,8 @@ pub struct Question<'a> {
     pub window: Option<&'a str>,
     /// A yes opens the list of sessions that other programs began, with the reason in the search.
     pub sessions: bool,
+    /// A yes signs in for the agent. Its reason says as whom.
+    pub signs_in: bool,
     /// What Nova would answer, and why.
     pub would: Option<&'a nova_model::Would>,
     /// It can be answered now.
@@ -710,6 +712,7 @@ pub(crate) fn question(ask: &Ask, sending: bool) -> Question<'_> {
         needs: ask.needs.is_some(),
         window: ask.window.as_deref(),
         sessions: ask.wants == Wants::Sessions,
+        signs_in: ask.wants == Wants::SignsIn,
         would: ask.would.as_ref(),
         open: ask.state == AskState::Open && !sending,
         answer,

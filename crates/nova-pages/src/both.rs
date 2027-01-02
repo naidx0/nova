@@ -837,6 +837,9 @@ impl Inner {
         if page.busy() {
             return done(refuse(End::Failed, "A program is still running on this page."));
         }
+        if page.signing.borrow().trying.is_some() {
+            return done(refuse(End::Failed, "Nova signs in on this page now. Wait until you hear what came of it."));
+        }
         page.by.set(Some(ask.by));
         let looks = matches!(ask.want, Want::Look { .. });
         if self.makes(&page.at()) {
@@ -982,6 +985,11 @@ impl Inner {
             Job::Elsewhere { page, address } => {
                 if let Some(page) = self.page(page) {
                     self.elsewhere(&page, address);
+                }
+            }
+            Job::SignIn { page, run } => {
+                if let Some(page) = self.live(page, run) {
+                    self.finish(&page, End::SignIn);
                 }
             }
             Job::YourTurn { page, run, reason, words } => {

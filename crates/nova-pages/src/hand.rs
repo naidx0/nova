@@ -217,6 +217,7 @@ impl Hand {
             "picture" => self.picture(arg(0)),
             "log" => self.log(arg(0) == "all"),
             "answer" => self.answer(arg(0) != &json!(false), arg(1).as_str().map(Into::into)),
+            "signIn" => self.sign_in(),
             "yourTurn" => {
                 let words = if text(0).is_empty() { "The agent needs you on this page.".into() } else { text(0) };
                 self.your_turn(Turn::Other, words)
@@ -262,6 +263,10 @@ impl Hand {
                 }
                 let at = self.line.shared.board().address.clone();
                 self.leaves("Answer", &asks.unwrap_or_default().1, &at)
+            }
+            "signIn" => {
+                let at = self.line.shared.board().address.clone();
+                self.leaves("Sign in", "", &at)
             }
             "yourTurn" => Err(NOBODY.into()),
             _ => return None,
@@ -450,6 +455,27 @@ impl Hand {
 
     pub fn finish(&self) {
         let _ = self.line.call("", "Runtime.releaseObjectGroup", json!({ "objectGroup": "nova" }));
+    }
+
+    /// The program ends here, and none runs while Nova signs in. What it hears afterwards is one of three things, and no name
+    /// and no password.
+    fn sign_in(&self) -> Step<Value> {
+        let origin = origin_of(&self.line.shared.board().address).unwrap_or_default();
+        let ask = format!("nova.door({})", json!(origin));
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frames = frames(&self.line)?;
+            let door = evaluate(&self.line, "", frames.first().ok_or(IS_GONE)?.context, &ask)?;
+            match door["why"].as_str() {
+                None => break,
+                Some("more") => return Err(ASKS_MORE.into()),
+                Some(_) if Instant::now() > until => return Err(NO_DOOR.into()),
+                Some(_) => self.line.pause(Duration::from_millis(200))?,
+            }
+        }
+        self.line.job(|page, run| Job::SignIn { page, run });
+        self.line.wait(Duration::from_secs(5), |_| None::<()>)?;
+        Err(No::Over)
     }
 
     fn your_turn(&self, reason: Turn, words: String) -> Step<Value> {
@@ -1742,6 +1768,9 @@ const NOBODY: &str = "Nobody sits here. Go on without it, and say at the end wha
 /// So much of what was folded comes back by itself.
 const FOLDED: usize = 3_000;
 const IS_GONE: &str = "It is gone.";
+const NO_DOOR: &str =
+    "No form to sign in with stands on this page. Go to where the site asks for a name or a password first.";
+const ASKS_MORE: &str = "This form asks for more than a name and a password, so Nova does not fill it in. The person does: yourTurn(\"why\").";
 const NOTHING: &str = "Nothing was pressed";
 /// Said before anything was pressed.
 const GONE: &str = "is gone. Look again.";

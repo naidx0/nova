@@ -1,6 +1,6 @@
 //! An agent's hand on a page. Pages live in a window, so the host passes the call on to the window that has the page.
 
-use crate::ThingId;
+use crate::{ThingId, house_of};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -99,6 +99,42 @@ pub enum PageWant {
         /// Files that go into the page come only from below it.
         folder: String,
     },
+    /// The person said yes to `WantsIn`: Nova signs in there as this one, and no program of the agent runs meanwhile.
+    SignIn {
+        origin: String,
+        name: String,
+        /// From now on without a question, for every agent.
+        always: bool,
+    },
+}
+
+/// An agent came to a form to sign in with, and something is kept for that very address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantsIn {
+    /// `https://mail.shop.example`
+    pub origin: String,
+    /// Who can sign in there. Only the person reads it.
+    pub names: Vec<String>,
+    /// The person said "Always here", so nobody is asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
+}
+
+/// What the person says to it. Where several can sign in the first two are the names in place of them.
+pub const SIGN_IN_MAY: [&str; 3] = ["Once", "Always here", "No"];
+
+pub fn sign_in_for(origin: &str, agent: &str) -> String {
+    format!("Sign in to {} for {agent}?", house_of(origin))
+}
+
+/// The line under it.
+pub fn sign_in_as(names: &[String]) -> String {
+    match names {
+        [name] if !name.trim().is_empty() => {
+            format!("As {}. It never sees the password.", crate::clip(name.trim(), 80))
+        }
+        _ => "It never sees the password.".into(),
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +155,9 @@ pub struct PageAnswer {
     /// that. Without a text nothing was done at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed: Option<String>,
+    /// It stopped at a form to sign in with, and wants to be signed in there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wants_in: Option<WantsIn>,
     /// Nobody sits there, so it ended before this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<Undone>,

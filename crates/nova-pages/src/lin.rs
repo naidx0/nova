@@ -100,6 +100,8 @@ never! {
     keep(id: PageId, yes: bool) -> Result<(), String>;
     fill(id: PageId, name: &str, done: impl FnOnce(Result<(), String>) + 'static);
     sign_in(id: PageId, name: &str, done: impl FnOnce(Result<crate::SignedIn, crate::Stop>) + 'static);
+    sign_in_for(id: PageId, by: Uuid, origin: &str, name: &str, done: impl FnOnce(Result<crate::SignedIn, crate::Stop>) + 'static);
+    signs_in_no_more(id: PageId);
     takes_made(id: PageId, done: impl FnOnce(Option<Secret>) + 'static);
     still_signed(address: &str, marks: Vec<String>, done: impl FnOnce(Option<bool>) + 'static);
     sign_out(address: &str);

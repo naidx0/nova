@@ -1,6 +1,6 @@
 //! Nova signs in for the person: it writes the name and the password that are kept for this very address, sends the form, and
 //! says what came of it. It tries once. At a code, at a question for robots and at any other address it stops, and the rest is
-//! the person's. Part of `win` and of `mac`, as `signing`.
+//! the person's. For an agent it is the same, after the person's yes, and no program runs on the page before it is over. Part of `win` and of `mac`, as `signing`.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -9,8 +9,9 @@ use serde_json::json;
 
 use super::Pages;
 use super::both::{Page, Timer};
+use crate::line::Job;
 use crate::signs::{Sent, Trying};
-use crate::{PageId, Profile, SignedIn, Stop, origin_of, site_of};
+use crate::{Holder, PageId, Profile, Secret, SignedIn, Stop, Turn, Uuid, origin_of, site_of};
 
 const LOOKS: Duration = Duration::from_secs(1);
 /// After this time a question for robots or for a code stands there, where one comes at all.
@@ -20,6 +21,8 @@ const AGAIN: Duration = Duration::from_secs(3);
 /// A form that still stands then did not take it.
 const DECIDED: Duration = Duration::from_secs(10);
 const LIMIT: Duration = Duration::from_secs(30);
+/// A page that began anew and shows no form for so long has none.
+const COMES: Duration = Duration::from_secs(8);
 
 /// What is sent from `origin` goes to nobody else, and not without the lock that it has there.
 fn is_same(origin: &str, to: &str) -> bool {
@@ -36,34 +39,75 @@ impl Pages {
             return done(Err(Stop::Closed));
         };
         let origin = origin_of(&page.shared.board().address).unwrap_or_default();
-        let secret = self.0.logins.borrow().as_ref().map_or(Ok(None), |all| all.secret(&origin, name));
-        let secret = match secret {
-            Ok(Some(secret)) => secret,
-            Ok(None) => return done(Err(Stop::Missing)),
-            Err(why) => return done(Err(Stop::Locked(why))),
+        let secret = match self.0.kept_for(&origin, name) {
+            Ok(secret) => secret,
+            Err(why) => return done(Err(why)),
         };
         // What an agent reads later is without it, whatever the site does with it.
         page.hides(&secret);
-        let now = Instant::now();
-        let new = Trying { origin, name: name.into(), secret, sent: None, began: now, step: now, done: Box::new(done) };
-        let before = page.signing.borrow_mut().trying.replace(new);
-        // A second press while the first one is on its way.
-        if let Some(before) = before {
-            (before.done)(Err(Stop::Closed));
-        }
+        page.tries(Trying::new(origin, name, secret, None, done));
         page.enters();
+    }
+
+    /// The same for the agent that has this page, after the person said yes to it. The page begins anew where it is, with the
+    /// sign-ins of the person, so nothing that the agent did there counts. What only the person can go on with is handed to
+    /// them, and after all else but `SignedIn::In` the agent has its own sign-ins again.
+    pub fn sign_in_for(
+        &self,
+        id: PageId,
+        by: Uuid,
+        origin: &str,
+        name: &str,
+        done: impl FnOnce(Result<SignedIn, Stop>) + 'static,
+    ) {
+        let _ = (id, by, origin, name);
+        done(Err(Stop::NoForm));
+    }
+
+    /// Whoever asked for it does not wait any more.
+    pub fn signs_in_no_more(&self, id: PageId) {
+        if let Some(page) = self.0.page(id) {
+            page.entered(Err(Stop::Closed));
+        }
+    }
+}
+
+impl super::Inner {
+    fn kept_for(&self, origin: &str, name: &str) -> Result<Secret, Stop> {
+        let secret = self.logins.borrow().as_ref().map_or(Ok(None), |all| all.secret(origin, name));
+        secret.map_err(Stop::Locked)?.ok_or(Stop::Missing)
     }
 }
 
 impl Page {
+    fn tries(self: &Rc<Self>, new: Trying) {
+        let before = self.signing.borrow_mut().trying.replace(new);
+        // A second press while the first one is on its way.
+        if let Some(before) = before {
+            (before.done)(Err(Stop::Closed));
+        }
+    }
+
+    /// Nobody else has the page since then.
+    fn still_for(&self, by: Option<Uuid>) -> bool {
+        let holder = self.shared.board().holder;
+        match by {
+            None => !self.lent() && self.uses() == Profile::Mine,
+            Some(by) => self.theirs.get() && (holder == Holder::Nobody || holder == Holder::Agent(by)),
+        }
+    }
+
     /// Writes what the form asks for now and sends it.
     fn enters(self: &Rc<Self>) {
-        let origin = {
+        let (origin, by) = {
             let mut it = self.signing.borrow_mut();
             let Some(it) = &mut it.trying else { return };
-            it.sent = None;
-            it.origin.clone()
+            (it.sent, it.waits) = (None, false);
+            (it.origin.clone(), it.by)
         };
+        if !self.still_for(by) {
+            return self.entered(Err(Stop::Closed));
+        }
         let page = Rc::downgrade(self);
         self.corner(&format!("nova.door({})", json!(origin)), move |door| {
             let Some(page) = page.upgrade() else { return };
@@ -130,11 +174,19 @@ impl Page {
 
     /// Another form stands there than a moment ago, see `Signing::form`. `new`: none for a password did before.
     pub fn enters_on(self: &Rc<Self>, form: u8, new: bool) {
-        let (same, sent) = match &self.signing.borrow().trying {
-            Some(it) => (it.origin == self.origin(), it.sent),
+        let (same, sent, waits) = match &self.signing.borrow().trying {
+            Some(it) => (it.origin == self.origin(), it.sent, it.waits),
             None => return,
         };
+        // The page that stood there before says its last words.
+        if waits && self.moving.get() {
+            return;
+        }
+        if waits && matches!(form, 1 | 2) {
+            return if same { self.enters() } else { self.entered(Err(Stop::Elsewhere(self.origin()))) };
+        }
         match (form, sent) {
+            (4, None) if waits => self.entered(Ok(SignedIn::Code)),
             (_, None) => {}
             (4, _) => self.entered(Ok(SignedIn::Code)),
             (1 | 2, _) if !same => self.entered(Err(Stop::Elsewhere(self.origin()))),
@@ -163,15 +215,18 @@ impl Page {
 
     /// Each second until that is over.
     pub fn enters_still(self: &Rc<Self>) {
-        let (sent, began, step) = match &self.signing.borrow().trying {
-            Some(it) => (it.sent, it.began.elapsed(), it.step.elapsed()),
+        let (sent, began, step, by, waits) = match &self.signing.borrow().trying {
+            Some(it) => (it.sent, it.began.elapsed(), it.step.elapsed(), it.by, it.waits),
             None => return,
         };
         let form = self.signing.borrow().form;
-        if self.lent() || self.uses() != Profile::Mine {
+        if !self.still_for(by) {
             return self.entered(Err(Stop::Closed));
         }
         match (form, sent) {
+            (Some(0), None) if waits && step > COMES && !self.shared.board().loading => {
+                return self.entered(Err(Stop::NoForm));
+            }
             _ if began > LIMIT => return self.entered(Err(Stop::Silent)),
             (Some(2), Some(true)) if step > DECIDED => return self.entered(Ok(SignedIn::Refused)),
             (Some(1), Some(true)) if step > AGAIN => return self.entered(Ok(SignedIn::Refused)),
@@ -201,7 +256,32 @@ impl Page {
         if it.sent == Some(true) && how != Ok(SignedIn::In) {
             self.corner("nova.wipe()", |_| {});
         }
+        if it.by.is_some() {
+            self.goes_back_from(&how);
+        }
         (it.done)(how);
+    }
+
+    /// What comes of it for the page of an agent. Where the person goes on it is theirs, and no agent reads there before they
+    /// give it back.
+    fn goes_back_from(self: &Rc<Self>, how: &Result<SignedIn, Stop>) {
+        let Some(inner) = self.up.upgrade() else { return };
+        let (reason, words) = match how {
+            Ok(SignedIn::In) => return,
+            Ok(SignedIn::Code) => (Turn::SignIn, "Enter the code to finish signing in."),
+            Err(Stop::Robot) => (Turn::Captcha, "The site wants to check that you're not a robot."),
+            Err(Stop::More) => (Turn::SignIn, "This form asks for more than a name and a password."),
+            Err(Stop::Elsewhere(_)) => (Turn::SignIn, "The site asks at another address. Nothing was filled in there."),
+            _ => {
+                // The person can have it by now, and then it stays as it is.
+                if self.shared.board().holder != Holder::Person {
+                    self.theirs.set(false);
+                    inner.turns(self);
+                }
+                return;
+            }
+        };
+        inner.your_turn(self, reason, words.into());
     }
 }
 

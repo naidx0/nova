@@ -47,6 +47,11 @@ pub enum Job {
         page: PageId,
         address: String,
     },
+    /// The program ends, and whoever asked for it signs in there or not.
+    SignIn {
+        page: PageId,
+        run: u64,
+    },
     YourTurn {
         page: PageId,
         run: u64,
@@ -589,6 +594,50 @@ mod tests {
         board.writes = vec!["l".into()];
         assert_eq!(board.clean("https://careless.example/in?p=tiger-4711"), "https://careless.example/in?p=(hidden)");
         assert_eq!(board.document, 1);
+    }
+
+    /// What a careless site makes of a password is as good as the password.
+    #[test]
+    fn a_password_is_hidden_however_a_site_writes_it() {
+        let mut board = Board::default();
+        let secret = crate::Secret::new("tiger&4711?".into());
+        secret.forms().into_iter().for_each(|it| board.hides(it));
+        for (is, says) in [
+            ("It is tiger&4711?.", "It is (hidden)."),
+            ("in?p=tiger%264711%3F", "in?p=(hidden)"),
+            ("in?p=tiger%264711%3f", "in?p=(hidden)"),
+            ("<b>tiger&amp;4711?</b>", "<b>(hidden)</b>"),
+            ("?1174&regit", "(hidden)"),
+            ("dGlnZXImNDcxMT8=", "(hidden)"),
+            ("746967657226343731313f", "(hidden)"),
+            ("746967657226343731313F", "(hidden)"),
+            ("t i g e r & 4 7 1 1 ?", "(hidden)"),
+            ("t\ni\ng\ne\nr\n&\n4\n7\n1\n1\n? and more", "(hidden) and more"),
+            ("\"t\", \"i\", \"g\", \"e\", \"r\", \"&\", \"4\", \"7\", \"1\", \"1\", \"?\"", "\"(hidden)\""),
+            ("tiger-tiger & 4712", "tiger-tiger & 4712"),
+            ("the tiger and 4711", "the tiger and 4711"),
+        ] {
+            assert_eq!(board.clean(is), says, "{is}");
+        }
+        // Behind a name, as programs send it.
+        use base64::Engine as _;
+        for name in ["ada", "adam", "ada@x"] {
+            let sent = base64::engine::general_purpose::STANDARD.encode(format!("{name}:tiger&4711?"));
+            let is = board.clean(&sent);
+            let left = is.replace("(hidden)", "");
+            assert!(is.contains("(hidden)") && left.len() <= sent.len() - 12, "{sent}: {is}");
+        }
+    }
+
+    /// A short one stands by chance in many a word.
+    #[test]
+    fn a_short_password_hides_nothing_but_itself() {
+        let mut board = Board::default();
+        crate::Secret::new("1234".into()).forms().into_iter().for_each(|it| board.hides(it));
+        for it in ["4321", "31323334", "1 2 3 4"] {
+            assert_eq!(board.clean(it), it);
+        }
+        assert_eq!(board.clean("1234"), "(hidden)");
     }
 
     /// A quick agent asked the frames of the page before, and its step hung until its time was up.

@@ -1045,9 +1045,12 @@
     // A secret stands in the words of the page or in a field for something else, where a picture would show it.
     stands() {
       const all = known().filter((s) => s.length >= 4), has = (text) => all.some((s) => text.includes(s));
+      // Letter by letter it can be read as well.
+      const tight = (s) => s.replace(/[\s\p{P}\p{S}\p{C}]+/gu, ""), long = all.map(tight).filter((s) => s.length >= 6);
+      const apart = (text) => long.some((s) => text.includes(s));
       // One that came or got its number since they were covered stands there as it is.
       return [...secret.keys()].some((el) => el.value && el.isConnected && !isCovered(el)) || all.length > 0 &&
-        (has(document.body?.innerText ?? "") ||
+        (has(document.body?.innerText ?? "") || apart(tight(document.body?.innerText ?? "")) ||
         [...document.querySelectorAll(FIELDS)].some((el) => !secret.has(el) && has(String(el.value))));
     },
     // Comes back when something changed since `seen`, a number that it gave before. `all`: also for what goes on by itself.

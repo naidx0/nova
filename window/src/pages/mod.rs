@@ -332,6 +332,8 @@ struct Page {
     form: Option<nova_pages::Form>,
     /// One stood in this page or in the one before it, and where: what was sent there takes a moment to be a sign-in.
     form_at: Option<(String, bool)>,
+    /// The person lets this agent use the sign-in at this site, once they have finished it here themselves.
+    agreed: Option<(ThingId, String)>,
     /// A sign-in that could be kept.
     offer: Option<nova_pages::Offer>,
     /// The file it brought last.
@@ -1463,7 +1465,11 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         Says::Offers(offer) => signed::offers(nova, thing, offer),
         Says::Signed { address, door, marks } => {
             let form = page.form_at.take().map(|it| it.0);
+            let agreed = page.agreed.take().filter(|(_, site)| nova_pages::site_of(&address).as_ref() == Some(site));
             signed::came(nova, &address, door, marks);
+            if let Some((by, site)) = agreed {
+                signed::said(nova, by, &site, nova_model::SiteMay::Once);
+            }
             signed::stood(nova, &address, form);
         }
         Says::AsPerson(on) => page.as_person = on,

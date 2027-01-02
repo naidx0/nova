@@ -578,6 +578,9 @@ pub enum Wants {
     /// Whether a session may write to another one elsewhere. Without a yes no agent hears what that one is called:
     /// `Ask::for_agents`. An older window takes it for `Leave`.
     Tells,
+    /// An agent wants to be signed in on a page, see `WantsIn`. Only the person answers that, and no agent reads as whom. An
+    /// older window takes it for `Leave`.
+    SignsIn,
     /// Nobody asks this any more. An older engine did, before a browser or programs outside of Nova.
     Outside,
     /// Nova itself, or a program, waits for a yes. Also what an older engine wrote down without a word about it.

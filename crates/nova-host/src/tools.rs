@@ -2052,9 +2052,21 @@ impl Host {
         Ok((self.says_how(thing, proof, words)?, done.pictures))
     }
 
-    /// Lets the window that has this page do something there. Where the person is signed in they are asked first, and
-    /// what was not begun is begun then.
+    /// Lets the window that has this page do something there. A program that wants to be signed in has ended with that.
     async fn on_page(
+        self: &Arc<Self>,
+        thing: ThingId,
+        proof: &str,
+        ids: (Uuid, Uuid),
+        page: &Thing,
+        want: PageWant,
+    ) -> Result<PageAnswer> {
+        self.on_page_as(thing, proof, ids, page, want).await
+    }
+
+    /// The same, as whom it may be there: where the person is signed in they are asked first, and what was not begun is begun
+    /// then.
+    async fn on_page_as(
         self: &Arc<Self>,
         thing: ThingId,
         proof: &str,
@@ -5803,6 +5815,8 @@ pub fn asked(ask: &Ask) -> String {
     match (&ask.state, &ask.kind) {
         (AskState::Open, _) => "no answer yet".into(),
         (AskState::Over, _) => "no answer counts any more".into(),
+        // Where several can sign in an answer is a name.
+        (AskState::Answered(_), _) if ask.wants == Wants::SignsIn => "answered".into(),
         (AskState::Answered(Answer::Words(words)), _) => format!("answer: {words}"),
         (AskState::Answered(Answer::Picked(picked)), AskKind::Choice { options, .. }) => {
             let all: Vec<_> =

@@ -565,6 +565,12 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // Behind it a second step: one that says what it is, and one of which only the name says it.
         "/coded" => page(&format!("<form method=post action={}><label>Name <input name=user></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>", if query == "plain" { "/kode-plain" } else { "/kode" })),
         "/kode-plain" => page("<h1>Fast da</h1><form><label>Ziffern <input name=otp></label><button>Weiter</button></form>"),
+        // It says the password back in every way that a careless one could, or only letter by letter.
+        "/parrot-door" => page(&format!("<form method=post action=/parrot?{query}><label>Name <input name=user></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>")),
+        "/parrot" => page(&format!("<h1>Welcome</h1><div id=all></div><script>const p='{}',apart='{query}'=='apart',hex=[...p].map(c=>c.charCodeAt(0).toString(16)).join('');
+            const ways=[[...p].map(c=>'<span>'+c+'</span>').join(''),[...p].map(c=>'<i>'+c+'</i>').join(' '),[...p].map(c=>'<b style=display:block>'+c+'</b>').join('')];
+            if(!apart)ways.push(p,btoa(p),btoa('ada:'+p),[...p].reverse().join(''),hex,hex.toUpperCase(),'<button title=\"'+p+'\">Hint</button>','<input value=\"'+p+'\">','<a href=\"/one?p='+p+'\">On</a>');
+            all.innerHTML=ways.map(w=>'<p>'+w+'</p>').join('')</script>", field(body, "pass"))),
         // The name here, and the password at another address.
         "/door-of-two" => page("<form method=post action=/over><label>Name <input name=user autocomplete=username></label><button>Next</button></form>"),
         "/over" => (format!("Location: http://localhost:{port}/door\r\n"), String::new()),

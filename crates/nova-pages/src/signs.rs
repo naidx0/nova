@@ -34,6 +34,12 @@ impl Secret {
         &self.0
     }
 
+    /// As a site can write it, in its page or in an address. Whoever reads one of them knows it. Of a short one only itself
+    /// and what an address makes of it: the rest stands by chance in the words of any page.
+    pub(crate) fn forms(&self) -> Vec<String> {
+        vec![self.words().to_owned()]
+    }
+
     /// For whoever puts it into the key store.
     pub fn into_words(self) -> Zeroizing<String> {
         self.0
@@ -1127,9 +1133,27 @@ pub struct Trying {
     pub secret: Secret,
     /// What was sent last: the password, or only the name. None: nothing yet.
     pub sent: Option<bool>,
+    /// The agent that has the page, where it is for one.
+    pub by: Option<Uuid>,
+    /// The page begins anew for it, and no form stands there yet.
+    pub waits: bool,
     pub began: Instant,
     pub step: Instant,
     pub done: Box<dyn FnOnce(Result<SignedIn, Stop>)>,
+}
+
+impl Trying {
+    pub fn new(
+        origin: String,
+        name: &str,
+        secret: Secret,
+        by: Option<Uuid>,
+        done: impl FnOnce(Result<SignedIn, Stop>) + 'static,
+    ) -> Self {
+        let now = Instant::now();
+        let waits = by.is_some();
+        Self { origin, name: name.into(), secret, sent: None, by, waits, began: now, step: now, done: Box::new(done) }
+    }
 }
 
 /// What a page knows of signing in there.

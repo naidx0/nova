@@ -423,7 +423,7 @@ impl Page {
     }
 
     pub fn hides(&self, secret: &Secret) {
-        self.shared.note(|board| board.hides(secret.words().to_owned()));
+        self.shared.note(|board| secret.forms().into_iter().for_each(|it| board.hides(it)));
     }
 
     /// The page fetched something by itself, and with that a site can make a sign-in.
