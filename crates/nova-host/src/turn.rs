@@ -1465,7 +1465,8 @@ fn showing(it: &mut Thing, now: Ms, mark: Mark, line: Option<String>) {
 }
 
 /// The program says how full its memory is. How often it was shortened only we know.
-fn fills(w: &mut Write, thing: ThingId, fill: Fill) -> Result<()> {
+fn fills(w: &mut Write, thing: ThingId, agent: &str, fill: Fill) -> Result<()> {
+    mends::fills(w, thing, agent, &fill)?;
     w.change_thing(thing, |it| {
         it.fill = Some(Fill { shortened: it.fill.map_or(0, |before| before.shortened), ..fill });
     })
@@ -1496,11 +1497,12 @@ fn summed(name: &str) -> String {
 }
 
 /// Nova does that by itself all the time, and says nothing of it.
-fn shortened(host: &Arc<Host>, thing: ThingId, note: &str) -> Result<()> {
+fn shortened(host: &Arc<Host>, thing: ThingId, agent: &str, note: &str) -> Result<()> {
     host.passes.forgets(thing);
     host.write(Keep::Soon, |w| {
         tools::says_again(w, thing)?;
         w.change_thing(thing, |it| it.fill.iter_mut().for_each(|fill| fill.shortened += 1))?;
+        mends::shortened(w, thing, agent)?;
         memory::forgot(w, thing)?;
         whereabouts::forgot(w, thing)?;
         if thing == host.nova {
@@ -2382,12 +2384,18 @@ impl Worker {
                     }
                     Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
                     Some(Event::Used(spans, plan)) => live.says_used(&host, self.thing, spans, plan),
-                    Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
+                    Some(Event::Fill(fill)) => {
+                        drop(host.write(Keep::Soon, |w| fills(w, self.thing, &live.agent, fill)))
+                    }
                     Some(Event::Summary(text)) => {
                         drop(host.write(Keep::Soon, |w| words::sums_up(w, self.thing, text)))
                     }
-                    Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
-                    Some(Event::Summed(name)) => shortened(&host, self.thing, &summed(&name)).unwrap_or_default(),
+                    Some(Event::Shortened) => {
+                        shortened(&host, self.thing, &live.agent, SHORTENED).unwrap_or_default()
+                    }
+                    Some(Event::Summed(name)) => {
+                        shortened(&host, self.thing, &live.agent, &summed(&name)).unwrap_or_default()
+                    }
                     Some(Event::Named(name)) => drop(self.called(&name)),
                     Some(Event::Offers(words)) => drop(host.write(Keep::Soon, |w| offers(w, self.thing, &words))),
                     Some(Event::Gone(_)) | None => self.let_go(),
@@ -2553,6 +2561,12 @@ impl Worker {
         crate::loops::point(&self.host, "messages");
         self.tidied = false;
         self.slash = said.text.starts_with('/');
+        if self.is_worn(&pick).await {
+            let (label, says) = (self.host.label_of(&pick.agent), self.thing != self.host.nova);
+            if self.host.write(Keep::Disk, |w| mends::anew(w, self.thing, &pick.agent, &label, says)).is_ok() {
+                self.let_go();
+            }
+        }
         let attempt = Attempt::of(&item);
         self.begins = Some((attempt, pick.clone()));
         let ready = self.ready(&pick, folder, None).await;
@@ -2591,6 +2605,37 @@ impl Worker {
     /// With the sign-in that it runs with from now on.
     fn resolved(&self, pick: &Pick) -> Pick {
         self.host.write(Keep::Soon, |w| accounts::resolve(w, self.thing, pick)).unwrap_or_else(|_| pick.clone())
+    }
+
+    /// Its memory got slow, and nothing is lost when it begins fresh now.
+    async fn is_worn(&self, pick: &Pick) -> bool {
+        let host = &self.host;
+        // Behind `/` stands something for the memory that it has.
+        let Some(agent) = host.agent_of(&pick.agent).filter(|_| !self.slash) else { return false };
+        let wear = host.write(Keep::Soon, |w| {
+            let stays = rooms::table(w, self.thing)?.is_some() || !crate::commands::pending(w, self.thing)?.is_empty();
+            let resume = w.talk(self.thing, &pick.agent)?.0.filter(|_| !stays);
+            resume.map(|it| Ok((mends::wear(w, self.thing, &pick.agent)?, it))).transpose()
+        });
+        let Ok(Some((wear, resume))) = wear else { return false };
+        // Its program reads that file only when it starts.
+        let weighs = if self.live.is_none() && !wear.is_out(None) {
+            let agent = agent.clone();
+            spawn_blocking(move || agent.weighs(&resume)).await.ok().flatten()
+        } else {
+            None
+        };
+        if !wear.is_out(weighs) {
+            return false;
+        }
+        let holds =
+            |live: &Live| live.holds_open().is_some() || live.inside.any() || live.left.is_some_and(|it| it > 0);
+        if self.live.iter().chain(&self.aside).any(holds) || host.has_jobs(self.thing) || host.goes_on(self.thing).await
+        {
+            return false;
+        }
+        // Another account hears nothing of what was said here, so it would know less than now.
+        host.withholds(self.thing, &pick.agent, &*agent).await.is_none()
     }
 
     /// The computer slept since its program worked, so the lines to its maker are dead, and some never notice that. Another one
@@ -3086,6 +3131,9 @@ impl Worker {
             if let Some(resume) = &resume {
                 let (before, n) = w.talk(self.thing, agent)?;
                 let original = before.as_deref().and_then(nova_agents::original);
+                if before.is_none() {
+                    mends::began(w, self.thing)?;
+                }
                 if before.as_ref() != Some(resume) && !is_original(original, Some(resume)) {
                     w.set_talk(self.thing, agent, Some(resume), n)?;
                 }
@@ -3946,7 +3994,7 @@ impl Worker {
                 let pick = t.pick.clone().or(self.live.as_ref().map(|live| live.pick.clone()));
                 host.write(Keep::Soon, |w| {
                     pick.map_or(Ok(()), |pick| words::holds(w, &pick, fill.shortens_at.unwrap_or(fill.all)))?;
-                    fills(w, thing, fill)
+                    fills(w, thing, &t.agent, fill)
                 })?
             }
             Event::Summary(text) => host.write(Keep::Soon, |w| words::sums_up(w, thing, text))?,
@@ -3962,8 +4010,8 @@ impl Worker {
                     host.write(Keep::Soon, |w| t.mark(w, thing, Work::Think, Some(line.into())))?;
                 }
             }
-            Event::Shortened => shortened(&host, thing, SHORTENED)?,
-            Event::Summed(name) => shortened(&host, thing, &summed(&name))?,
+            Event::Shortened => shortened(&host, thing, &t.agent, SHORTENED)?,
+            Event::Summed(name) => shortened(&host, thing, &t.agent, &summed(&name))?,
             Event::Named(name) => self.called(&name)?,
             Event::Note(words) => {
                 host.write(Keep::Soon, |w| {

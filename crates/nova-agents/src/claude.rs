@@ -139,6 +139,12 @@ impl Agent for Claude {
         Some(Arc::new(Self { home, ..Self::new(&self.program) }))
     }
 
+    fn weighs(&self, resume: &str) -> Option<u64> {
+        let all = std::fs::read_dir(home_of(self.home.as_ref(), HOME, ".claude")?.join("projects")).ok()?;
+        let name = format!("{resume}.jsonl");
+        all.flatten().find_map(|it| it.path().join(&name).metadata().ok()).map(|it| it.len())
+    }
+
     fn logs(&self, home: &Path) -> Option<Logs> {
         let own = home_of(self.home.as_ref(), HOME, ".claude")?;
         let first = self.home.is_none() || own == home.join(".claude");

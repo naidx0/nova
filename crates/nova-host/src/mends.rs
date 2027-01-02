@@ -2,7 +2,7 @@
 //! What it did for that message stays until a turn goes well, so neither a press nor another engine does it twice.
 
 use crate::{rooms, words, words::GO_ON};
-use nova_model::{Body, Item, ItemId, Reason, RunId, ThingId, Tool};
+use nova_model::{Body, Fill, Item, ItemId, Reason, RunId, ThingId, Tool};
 use nova_store::{Result, Write};
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +91,8 @@ pub fn was_due(w: &mut Write, thing: ThingId, shorter: bool) -> Result<bool> {
 /// It begins without its memory of this session.
 pub fn anew(w: &mut Write, thing: ThingId, agent: &str, label: &str, says: bool) -> Result<()> {
     w.set_talk(thing, agent, None, 0)?;
+    // How full the one before was says nothing of this one.
+    w.change_thing(thing, |it| it.fill = None)?;
     if says {
         w.add(thing, ItemId::new(), None, Body::Note(words::fresh(label)))?;
     }
@@ -110,4 +112,61 @@ pub fn told(w: &Write, thing: ThingId, item: ItemId, text: String) -> Result<Str
     let began = w.kept::<Mended>(MENDS, thing.0)?.is_some_and(|it| it.began && it.item == item);
     // Behind `/` a program takes all of it for its own words.
     Ok(if began && !text.starts_with('/') { format!("{BEGAN}{text}") } else { text })
+}
+
+/// A memory that stays so full after it was made shorter has room for a few messages only, and then it all begins again.
+const FULL: u64 = 3;
+/// So often in a row: once can be one large file that it had just read.
+const IN_A_ROW: u32 = 2;
+/// So often at all: each time some of what was said gets lost, and what is left is a summary of summaries.
+const TIMES: u32 = 10;
+/// So large a file its program reads at each start, before it says anything: Claude Code takes many seconds for it.
+const WEIGHS: u64 = 100 << 20;
+
+/// By thread: how the memory of its agent does since it began there.
+const WEAR: &str = "wear";
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Wear {
+    agent: String,
+    times: u32,
+    full: u32,
+    /// It was made shorter, and has not said yet how full it is now.
+    looks: bool,
+}
+
+impl Wear {
+    /// It gets slower with each turn, and a fresh start helps. `weighs`: its file, when it is known.
+    pub fn is_out(&self, weighs: Option<u64>) -> bool {
+        self.full >= IN_A_ROW || self.times >= TIMES || weighs.is_some_and(|it| it > WEIGHS)
+    }
+}
+
+pub fn wear(w: &Write, thing: ThingId, agent: &str) -> Result<Wear> {
+    let it = w.kept::<Wear>(WEAR, thing.0)?.filter(|it| it.agent == agent);
+    Ok(it.unwrap_or_else(|| Wear { agent: agent.into(), ..Wear::default() }))
+}
+
+/// A session of its own began in its program, and that one has no wear.
+pub fn began(w: &mut Write, thing: ThingId) -> Result<()> {
+    match w.kept::<Wear>(WEAR, thing.0)? {
+        Some(_) => w.keep::<Wear>(WEAR, thing.0, None),
+        None => Ok(()),
+    }
+}
+
+/// Its memory was made shorter.
+pub fn shortened(w: &mut Write, thing: ThingId, agent: &str) -> Result<()> {
+    let it = wear(w, thing, agent)?;
+    w.keep(WEAR, thing.0, Some(&Wear { times: it.times + 1, looks: true, ..it }))
+}
+
+/// It says how full it is. Only the first time after it was made shorter counts.
+pub fn fills(w: &mut Write, thing: ThingId, agent: &str, fill: &Fill) -> Result<()> {
+    let it = wear(w, thing, agent)?;
+    if !it.looks {
+        return Ok(());
+    }
+    let full = fill.used * FULL > fill.shortens_at.unwrap_or(fill.all);
+    w.keep(WEAR, thing.0, Some(&Wear { full: if full { it.full + 1 } else { 0 }, looks: false, ..it }))
 }

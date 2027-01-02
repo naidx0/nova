@@ -153,6 +153,11 @@ pub trait Agent: Send + Sync {
         false
     }
 
+    /// How many bytes the file is that its program keeps of this talk, for the one whose program reads all of it at each start.
+    fn weighs(&self, _resume: &str) -> Option<u64> {
+        None
+    }
+
     /// Whether it takes `about` anew when it goes on with an old talk. Else what it was told once stays in there.
     fn hears_anew(&self) -> bool {
         true
