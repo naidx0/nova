@@ -113,12 +113,10 @@ fn one_click_opens_it_where_it_is() {
     library(&mut s, &all, all.len());
     let beside = across(&mut s);
     assert!(beside > 3);
-    // Its row goes a little under the line on top, where the page would hold on to whatever stands there.
-    for from in [0.0, 430.0] {
+    for (from, row) in [(0.0, 0), (330.0, 2)] {
         let page = s.one(".centre-scroll");
         s.window.ui.scroll_to(page, 0.0, from, stencil_ui::ScrollBehavior::Auto);
         s.run(200.0);
-        let row = if from == 0.0 { 0 } else { 2 };
         let name = format!("Session {}.", row * beside + 2);
         let stood = s.rect(stack(&s, &name));
         let above = |s: &mut Screen| {
@@ -141,13 +139,38 @@ fn one_click_opens_it_where_it_is() {
         assert!(cards[first][1] >= line[1] + line[3] - 1.0 && cards[first][1] < line[1] + line[3] + 24.0);
         assert!(cards[first + 9][1] > cards[first + 8][1]);
         // What one reads already in the line is not said on each card of it.
-        assert!(s.each(".piece-from")[first..first + 9].iter().all(String::is_empty), "{:?}", s.each(".piece-from"));
+        let about = s.each(".piece-about")[first..first + 9].to_vec();
+        assert!(!about.iter().any(|it| it.contains("Session")), "{about:?}");
         s.press(".stack-close");
         s.run(400.0);
         assert!(s.all(".stack-line").is_empty());
         assert_eq!((names(&s), down(&s)), (had, was), "and it is as it was");
         assert!((s.rect(stack(&s, &name))[1] - stood[1]).abs() < 1.0);
     }
+}
+
+/// Its upper part was under the line on top of the page when one pressed on it. Its own line does not stay there.
+#[test]
+fn opened_from_under_the_line_on_top_its_line_is_in_sight() {
+    let (mut s, _) = talk();
+    let of: Vec<_> = (0..30).map(|n| (format!("Session {n}."), 9)).collect();
+    let of: Vec<_> = of.iter().map(|it| (it.0.as_str(), it.1)).collect();
+    let all = sessions(&mut s, &of);
+    library(&mut s, &all, all.len());
+    let name = format!("Session {}.", 2 * across(&mut s) + 2);
+    let bar = s.rect(s.one(".library-bar"));
+    let from = s.rect(stack(&s, &name))[1] - bar[1] - bar[3] + 30.0;
+    let page = s.one(".centre-scroll");
+    s.window.ui.scroll_to(page, 0.0, from, stencil_ui::ScrollBehavior::Auto);
+    s.run(200.0);
+    let (bar, stood) = (s.rect(s.one(".library-bar")), s.rect(stack(&s, &name)));
+    assert!(stood[1] < bar[1] + bar[3], "{stood:?} under {bar:?}");
+    click(&mut s, &name);
+    let line = s.rect(s.one(".stack-line"));
+    assert!(line[1] >= bar[1] + bar[3] && line[1] - stood[1] < 60.0, "{line:?} under {bar:?}, from {stood:?}");
+    s.press(".stack-close");
+    s.run(300.0);
+    assert!(s.all(".stack-line").is_empty());
 }
 
 #[test]
@@ -246,9 +269,8 @@ fn group_says_what_belongs_together() {
     let mut all = sessions(&mut s, &[("Shop", 4), ("Letters", 3), ("The till", 2)]);
     let shop = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Tea shop".into(), None, 1) };
     all.iter_mut().step_by(2).for_each(|it| it.project = Some(shop.id));
-    studio(&mut s);
-    s.window.nova.act(|d| d.hear("other", Down::Rows { rev: 2, rows: vec![Row::Workspace(shop)], anew: false }));
-    says(&mut s, vec![]);
+    let road = s.window.nova.road_for(all[0].thing).unwrap().to_owned();
+    s.window.nova.act(|d| d.hear(&road, Down::Rows { rev: 1, rows: vec![Row::Workspace(shop)], anew: false }));
     library(&mut s, &all, 9);
     assert_eq!(menu(&mut s, "#made-group"), ["Session", "Project", "Kind", "None"]);
     assert_eq!(names(&s), ["Shop", "Letters", "The till"]);
@@ -267,6 +289,7 @@ fn group_says_what_belongs_together() {
     assert_eq!((s.all(".piece").len(), s.all(".stack").len()), (9, 0));
     takes(&mut s, "#made-group", "Kind");
     let mut s = s.again();
+    super::super::alt(&mut s, '4');
     library(&mut s, &all, 9);
     assert_eq!(names(&s), ["Document", "Picture", "Table"]);
 }
@@ -309,7 +332,7 @@ fn while_one_searches_there_are_no_stacks() {
     s.until("what is found", |s| s.all(".piece").len() == 5);
     assert!(s.all(".stack").is_empty() && s.all(".stack-line").is_empty() && s.all("#made-group").is_empty());
     for _ in 0..5 {
-        key(&mut s, Key::Backspace);
+        s.backspace();
     }
     s.until("they are stacks again", |s| !s.all(".stack").is_empty());
     assert!(!s.all("#made-group").is_empty());
@@ -462,9 +485,10 @@ fn pictures_of_a_day() {
     let mut kept = vec![];
     for (n, (from, agent, names)) in day.into_iter().enumerate() {
         let pick = Pick { agent: agent.into(), model: None, effort: None };
-        let id = if n == 0 { maker } else { ThingId::new() };
+        let id = if n == 2 { maker } else { ThingId::new() };
         let kind = Kind::Thread { pick: Some(pick) };
         let it = Thing { id, kind, name: from.into(), rev: like.rev + 1 + n as u64, ..like.clone() };
+        let it = Thing { touched: now - (4 + n as Ms * 47) * 60_000, answers: None, ran: vec![], ..it };
         s.window.nova.act(|d| d.hear(&road, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
         for (at, name) in names.iter().enumerate() {
             let it = all.iter_mut().find(|it| super::super::super::library::name(it).0 == *name || it.name == *name);

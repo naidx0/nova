@@ -544,6 +544,17 @@
 .piece-when { flex: none; }
 .piece-more { pointer-events: none; position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--box-ground); }
 .piece:hover .piece-more, .piece-more:is(:focus-visible, [aria-expanded="true"]) { pointer-events: auto; opacity: 1; }
+/* What belongs together lies in a stack: behind its newest the edges of two more at most, plain fills in the room over it. */
+.stack { z-index: 0; }
+.stack-under { position: absolute; z-index: -1; top: -6px; left: 4%; right: 4%; height: 40px; border-radius: var(--r-row); background: linear-gradient(color-mix(in srgb, var(--raised) 88%, var(--words)) 4.5px, transparent 4.5px); }
+.stack-under.far { top: -11px; left: 9%; right: 9%; background: linear-gradient(color-mix(in srgb, var(--raised) 94%, var(--words)) 3.5px, transparent 3.5px); }
+/* One that is open has a line in its place. So high is `LINE` in library.rs. */
+.stack-line { display: flex; align-items: center; gap: 10px; height: 46px; padding-bottom: 14px; }
+.stack-who { flex: none; display: grid; }
+.stack-name { min-width: 0; font: var(--name); color: var(--words); }
+/* Behind its last cards the others go on. */
+.stack-ends { height: 24px; padding-top: 2px; }
+.stack-ends::before { content: ''; display: block; height: 1px; background: var(--hair); }
 /* Under the cards that are there. Most computers answer before one could read it. */
 .library-waits { animation: appears var(--comes) var(--lands) var(--seen) backwards; }
 .library-top { position: sticky; top: 8px; z-index: 2; margin-bottom: 16px; }

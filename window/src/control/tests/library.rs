@@ -318,8 +318,9 @@ fn library(s: &mut Screen, all: &[Piece], known: usize) {
 }
 
 fn knows(s: &mut Screen, all: &[Piece], known: usize) {
-    let road = s.window.nova.road_for(all[0].thing).unwrap().to_owned();
-    let talk = all[0].thing;
+    // Of a session that is there. Others can stand before it.
+    let talk = all.iter().map(|it| it.thing).find(|it| s.window.nova.desk.thing(*it).is_some()).unwrap();
+    let road = s.window.nova.road_for(talk).unwrap().to_owned();
     opens(s);
     // Nobody says which number the question had, so it is tried until it was heard. The next one has a later number.
     let mut next = 1;
@@ -465,7 +466,9 @@ fn picks(s: &mut Screen, name: &str) {
         let says = s.window.ui.text_content(it);
         says.trim().strip_prefix(name).is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
     };
-    let it = s.all(".pop:not(.closing) .mi").into_iter().rfind(|it| is(s, *it));
+    // Two menus can have a line of the same name, and one of them is not open.
+    let seen = s.all(".pop:not(.closing) .mi").into_iter().filter(|it| s.window.ui.box_size(*it).h > 0.0);
+    let it = seen.collect::<Vec<_>>().into_iter().rfind(|it| is(s, *it));
     let it = it.unwrap_or_else(|| panic!("no {name}: {:?}", s.each(".mi")));
     s.press_with(it, PointerButton::Primary);
     s.run(400.0);
@@ -1164,7 +1167,8 @@ fn scrolls_of(many: usize, of_each: usize, open: bool, mut each: impl FnMut(&mut
     library(&mut s, &all, many);
     s.run(1_000.0);
     if open {
-        s.press(".stack .piece-one");
+        let first = s.all(".stack .piece-one")[0];
+        s.press_with(first, PointerButton::Primary);
         s.run(1_000.0);
     }
     let list = s.one(".centre-scroll");
@@ -1255,6 +1259,16 @@ fn how_long_the_library_takes() {
                 "library {many} by {of_each} {what}: p50 {:.2} p95 {:.2} most {:.2} ms, without drawing p95 {:.2} ms\n",
                 whole[120], whole[227], whole[239], works[227]
             );
+        }
+        if s.all(".stack").is_empty() {
+            continue;
+        }
+        s.window.ui.scroll_to(list, 0.0, 0.0, stencil_ui::ScrollBehavior::Auto);
+        s.run(1_000.0);
+        for what in [".stack .piece-one", ".stack-close"] {
+            let it = s.all(what)[0];
+            let it = s.moment_of(|s| s.press_with(it, PointerButton::Primary));
+            said += &format!("library {many} by {of_each} press on {what}: {:.2} ms without drawing\n", it.works);
         }
     }
     println!("{said}");

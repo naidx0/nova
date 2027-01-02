@@ -816,6 +816,8 @@ pub(crate) struct Places {
     #[serde(default)]
     pub made_by: crate::table::MadeBy,
     #[serde(default)]
+    pub made_in: crate::table::MadeIn,
+    #[serde(default)]
     pub memory_as: crate::table::MemoryAs,
     /// The last number that a tab, a pane or a split got.
     last: u64,
