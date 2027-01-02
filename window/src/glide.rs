@@ -387,7 +387,9 @@ pub fn lines(doc: &Document, at: NodeId, list: &str, under: &[&str]) -> Lines {
         let named = within(it, "[id]").first().and_then(|its| doc.attr(*its, "id")?.text().map(|id| id.into_owned()));
         // Where its words begin: the air over it is another one when it is first in the list, or was.
         let words = kids(doc, it).first().copied().unwrap_or(it);
-        found.extend(named.map(|id| (id, it, from + doc.offset_in(words, list).y - down)));
+        // In the hand, or out of its way.
+        let off = crate::moving::off(doc, list, words).y;
+        found.extend(named.map(|id| (id, it, from + doc.offset_in(words, list).y + off - down)));
     }
     found.extend(within(list, PINS).iter().map(|it| (PINS.into(), *it, from + doc.offset_in(*it, list).y - down)));
     for what in under {

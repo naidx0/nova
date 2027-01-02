@@ -139,3 +139,83 @@ async fn an_address_of_its_own_is_no_proof_that_the_net_works() {
     assert!(!device.works().await);
     device.close().await;
 }
+
+/// It has answered on a direct way, and that did not arrive. Until something large came through there, calls on it are left to
+/// the relay. Who has no relay is let in all the same.
+#[tokio::test(start_paused = true)]
+async fn a_call_on_a_way_that_lost_an_answer_is_left_to_the_relay_as_long_as_that_brings_it() {
+    let way = |port| TransportAddr::Ip(SocketAddr::from(([192, 168, 1, 7], port)));
+    let relay = TransportAddr::Relay("https://relay.example".parse().expect("a relay"));
+    let (bad, good) = (way(4000), way(4001));
+    let failed = Failed::default();
+    let after = |ms| tokio::time::sleep(Duration::from_millis(ms));
+    assert!(!failed.leaves_to_relay(&bad), "nothing is known of it");
+    failed.mark(&bad);
+    for _ in 0..5 {
+        // The kit sends the first packet several times, and again after one second.
+        assert!(failed.leaves_to_relay(&bad) && failed.leaves_to_relay(&bad) && !failed.leaves_to_relay(&good));
+        after(1000).await;
+        assert!(failed.leaves_to_relay(&bad));
+        after(900).await;
+        assert!(!failed.leaves_to_relay(&relay));
+        after(900).await;
+    }
+    // The relay brings nobody.
+    assert!(failed.leaves_to_relay(&bad));
+    after(1000).await;
+    assert!(failed.leaves_to_relay(&bad));
+    after(2000).await;
+    assert!(!failed.leaves_to_relay(&bad), "it has no other way");
+    assert!(failed.leaves_to_relay(&bad), "one of them is enough");
+    after(60_000).await;
+    assert!(failed.leaves_to_relay(&bad), "a minute later it is another call");
+    failed.works(&bad);
+    assert!(!failed.leaves_to_relay(&bad));
+}
+
+/// With real sockets and a real relay: the line goes over the relay, the kit looks at the direct way beside it and takes it,
+/// and from then on a call may come there again.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn a_way_that_lost_an_answer_is_taken_again_after_something_large_came_through() {
+    use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+    let mut settings = ServerConfig::default();
+    settings.relay = Some(RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(settings).await.expect("relay");
+    let url: RelayUrl = format!("http://{}", relay.http_addr().expect("address")).parse().expect("address");
+    let device = async || {
+        let ways =
+            Endpoint::builder(presets::Minimal).clear_ip_transports().bind_addr("127.0.0.1:0").expect("loopback");
+        let who = Identity::open(Arc::new(Temporary::default())).expect("temporary key");
+        let device = who.bind(ways, RelayMode::Custom(url.clone().into())).await.expect("online");
+        timeout(Duration::from_secs(20), device.wait_online()).await.expect("relay");
+        device
+    };
+    let (host, window) = tokio::join!(device(), device());
+    let mut door = host.door();
+    let offer = host.invite().await.expect("offer");
+    let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+    let way = TransportAddr::Ip(window.sockets()[0]);
+    let until = async |it: &dyn Fn() -> bool, what: &str| {
+        let waits = async {
+            while !it() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(20), waits).await.expect(what);
+    };
+    let relay = |at: &Device, of: &Device| at.access.path(of.id()).expect("path").map(|it| it.relay);
+    // By then each knows the address of the other one, and the first packet of a call goes there as well.
+    until(&|| relay(&host, &window) == Some(false), "nobody took the direct way").await;
+    door.ready.recv().await.expect("the line of the pairing").live.peer.close(0u32.into(), b"");
+    drop(road.dial().await.expect("the same"));
+    until(&|| relay(&window, &host).is_none(), "the line stayed").await;
+    host.failed.mark(&way);
+    let _here = road.dial().await.expect("a line");
+    let there = timeout(Duration::from_secs(20), door.ready.recv()).await.expect("in time").expect("granted");
+    let first = there.live.peer.paths().get(iroh::endpoint::PathId::ZERO).map(|it| it.is_relay());
+    assert_eq!(first, Some(true), "answered on the way that lost an answer");
+    until(&|| relay(&host, &window) == Some(false), "nobody took the direct way again").await;
+    until(&|| host.failed.ways().is_empty(), "a call may not come there again").await;
+    tokio::join!(host.close(), window.close());
+}

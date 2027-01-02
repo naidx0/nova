@@ -283,6 +283,7 @@ async fn one(agent: &str, model: &str, asks: &str) {
             Body::Words { text, .. } => println!("   says {}", text.replace('\n', "\n        ")),
             Body::Ask(ask) => println!("   ASKS {}", ask.text),
             Body::Note(text) => println!("   note {text}"),
+            Body::Compacted(it) => println!("   compacted {it:?}"),
             _ => {}
         }
     }
