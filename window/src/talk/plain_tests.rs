@@ -1080,6 +1080,15 @@ fn every_column_of_a_table_is_whole_in_a_narrow_talk() {
             }
             let cells = s.all(".answer td");
             assert_eq!(cells.len(), 20);
+            // Row by row each cell has the name of its column beside it, and the heads alone would say nothing.
+            let [first, second] = [cells[0], cells[1]].map(|it| s.rect(it)[1]);
+            let head = s.one(".answer thead");
+            let high = s.rect(head)[3];
+            if (second > first + 1.0) != (high == 0.0) {
+                faults.push(format!(
+                    "{talk} at {wide}: its heads are {high} high, its first cells at {first} and {second}"
+                ));
+            }
             for cell in cells {
                 let [x, _, w, _] = s.rect(cell);
                 if x < left - 0.5 || x + w > left + room + 0.5 {
