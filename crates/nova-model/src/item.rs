@@ -1,3 +1,4 @@
+use crate::files::{self, FileKind};
 use crate::rooms::{Chosen, moves};
 use crate::{
     AskId, Did, ItemId, Ms, Needs, Pick, Rev, RunId, ThingId, Would,
@@ -716,7 +717,31 @@ pub struct Ended {
     pub numbers: Vec<crate::proof::Measured>,
 }
 
+/// Of what a turn made and nobody showed: what goes before what, when one is to look at it. Nothing of what one reads or hears.
+fn looks(url: &str) -> Option<u8> {
+    match files::file_path(url).map(|it| FileKind::of(&it)) {
+        None | Some(FileKind::Page) => Some(0),
+        Some(FileKind::Pdf) => Some(1),
+        Some(FileKind::Plug(_)) => Some(2),
+        Some(FileKind::Video) => Some(3),
+        Some(FileKind::Picture) => Some(4),
+        Some(FileKind::Solid | FileKind::Blender) => Some(5),
+        Some(FileKind::Markdown | FileKind::Table | FileKind::Sound | FileKind::Text) => None,
+    }
+}
+
 impl Ended {
+    /// What its person is to look at: what the agent showed, whatever that is. Else the first page that it names, and so on. Of
+    /// pictures the last one, for one says what was before and then what is now. `seen`: this one was seen elsewhere.
+    pub fn result(&self, seen: impl Fn(&str) -> bool) -> Option<&str> {
+        if let Some(it) = self.shown.as_deref() {
+            return Some(it).filter(|it| !seen(it));
+        }
+        let all = self.came().enumerate().filter(|it| !seen(it.1));
+        let all = all.filter_map(|(n, it)| Some((looks(it)?, n, it)));
+        all.min_by_key(|(looks, n, _)| (*looks, if *looks == 4 { usize::MAX - n } else { *n })).map(|it| it.2)
+    }
+
     /// What the agent showed, and all else that came out of it.
     pub fn came(&self) -> impl Iterator<Item = &str> {
         let alone = self.shown.iter().filter(|it| !self.made.contains(it));

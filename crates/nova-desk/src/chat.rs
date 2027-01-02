@@ -2291,6 +2291,17 @@ impl Chat {
         all
     }
 
+    /// What these words of Nova link to, when they are the last ones of its newest turn and that is over.
+    pub(crate) fn links_last(&self, words: u64) -> Option<Vec<&str>> {
+        let (_, end) = self.turn_of(words).filter(|_| self.nova)?;
+        let later = |i: &&Item| is_end(i) || matches!(i.body, Body::Words { .. }) && !is_blank(i);
+        if self.items.iter().rev().take_while(|i| i.n > words).filter(later).any(|i| i.n != end) {
+            return None;
+        }
+        let Body::Words { text, .. } = &self.at(words)?.body else { return None };
+        Some(nova_model::tools::links_at(text).map(|at| &text[at]).collect())
+    }
+
     /// Helpers within its agent's program that an earlier turn sent, and that came to their end after the words before these
     /// last ones of a turn: the program tells its agent by itself, and here is no item that says so.
     fn ended_by(&self, words: u64) -> Vec<ThingId> {

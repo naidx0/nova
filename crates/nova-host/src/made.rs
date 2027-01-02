@@ -1,9 +1,10 @@
 //! What came out of a turn for the person to look at: what the agent opened for them, and what it names in its last words.
 //! Never all that it changed, and nothing that only stood on its way.
 
-use crate::site;
+use crate::{errands, site};
 use nova_model::files::{self, FileKind};
-use nova_model::{Body, Item, Kind, Ms, RunId, Site, Tool, tools::What};
+use nova_model::tools::{What, is, links_at};
+use nova_model::{Body, Item, Kind, Ms, RunId, Site, ThingId, Tool};
 use nova_store::{Result, Write};
 use std::{
     path::Path,
@@ -24,6 +25,8 @@ const OWN: [&str; 9] = ["node_modules", "target", "cache", ".cache", "caches", "
 pub struct Told {
     /// What the agent opened for the person, the last one first.
     pub shown: Vec<String>,
+    /// Of Nova's own talk: what came out of the one session that its last words name.
+    pub of: Option<String>,
     /// Its last words.
     pub words: String,
     /// It changed files.
@@ -39,7 +42,8 @@ pub fn address(kind: &Kind) -> Option<String> {
 }
 
 /// `items`: the last ones of its session, the newest first.
-pub fn told(w: &Write, items: Vec<Item>, run: RunId) -> Result<Told> {
+pub fn told(w: &Write, thing: ThingId, items: Vec<Item>, run: RunId) -> Result<Told> {
+    let is_nova = w.thing(thing)?.is_some_and(|it| errands::is_nova(&it));
     let (mut told, mut ends) = (Told::default(), false);
     for item in items.into_iter().filter(|item| item.run == Some(run)) {
         match item.body {
@@ -63,12 +67,28 @@ pub fn told(w: &Write, items: Vec<Item>, run: RunId) -> Result<Told> {
             _ => {}
         }
     }
+    if told.shown.is_empty() && is_nova {
+        told.of = of_named(w, &told.words)?;
+    }
     Ok(told)
 }
 
-/// Of what the agent showed the last one that is still there: a file, whatever it is and however old, or a site that shows a page.
+/// Nova says what is done by the session that did it. Of several nobody knows which one the person wants to see.
+fn of_named(w: &Write, words: &str) -> Result<Option<String>> {
+    let named: Vec<_> = links_at(words).map(|at| &words[at]).collect();
+    if named.is_empty() {
+        return Ok(None);
+    }
+    let all = w.thread_names()?;
+    let mut its = all.iter().map(|it| it.0).filter(|id| named.iter().any(|link| is(id.0, link)));
+    let (Some(one), None) = (its.next(), its.next()) else { return Ok(None) };
+    let last = w.newest_of(one, (0, u64::MAX), "ended", 1)?.pop();
+    Ok(last.and_then(|it| if let Body::Ended(it) = it.body { it.result(|_| false).map(str::to_owned) } else { None }))
+}
+
+/// Of what the agent showed, or of what Nova tells of, the last one that is still there: a file, whatever it is and however old, or a site that shows a page.
 pub fn shown(told: &Told, made: &[String], sites: &mut Vec<Site>, folder: &Path) -> Option<String> {
-    told.shown.iter().find_map(|url| {
+    told.shown.iter().chain(&told.of).find_map(|url| {
         if let Some(it) = made.iter().find(|it| files::one_thing(it, url)) {
             return Some(it.clone());
         }

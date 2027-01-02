@@ -47,37 +47,16 @@ fn rank(url: &str) -> u8 {
     }
 }
 
-/// Of what a turn made and nobody showed: what goes before what, when one is to look at it. Nothing of what one reads or hears.
-fn looks(url: &str) -> Option<u8> {
-    match files::file_path(url).map(|it| FileKind::of(&it)) {
-        None | Some(FileKind::Page) => Some(0),
-        Some(FileKind::Pdf) => Some(1),
-        Some(FileKind::Plug(_)) => Some(2),
-        Some(FileKind::Video) => Some(3),
-        Some(FileKind::Picture) => Some(4),
-        Some(FileKind::Solid | FileKind::Blender) => Some(5),
-        Some(FileKind::Markdown | FileKind::Table | FileKind::Sound | FileKind::Text) => None,
-    }
-}
-
 /// Whether this leads to that file. An answer often writes only the end of the path.
 pub(crate) fn leads(path: &str, to: &str) -> bool {
     let (path, to) = (files::names(path), files::names(to));
     to.clone().next().is_some() && to.zip(path).all(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
-/// What the agent showed, whatever that is. Else the first page that it names, and so on. Of pictures the last one, for one says
-/// what was before and then what is now.
+/// The one result of a turn, without what its words show themselves: that is not there once more.
 fn result<'a>(ended: &'a Ended, answer: &str) -> Option<&'a str> {
-    // What the words show themselves is not there once more.
     let shown = words::pictures_in(answer);
-    let seen = |it: &&str| files::file_path(it).is_some_and(|it| shown.iter().any(|to| leads(&it, to)));
-    if let Some(it) = ended.shown.as_deref() {
-        return Some(it).filter(|it| !seen(it));
-    }
-    let all = ended.came().filter(|it| !seen(it)).enumerate();
-    let all = all.filter_map(|(n, it)| Some((looks(it)?, n, it)));
-    all.min_by_key(|(looks, n, _)| (*looks, if *looks == 4 { usize::MAX - n } else { *n })).map(|it| it.2)
+    ended.result(|it| files::file_path(it).is_some_and(|it| shown.iter().any(|to| leads(&it, to))))
 }
 
 impl Desk {

@@ -3549,7 +3549,7 @@ impl Worker {
         let mut rows = None;
         let looks_back = |w: &mut Write| {
             let items = w.newest(self.thing, 0, sources::BACK)?;
-            Ok((sources::rows(&items, t.run), made::told(w, items, t.run)?))
+            Ok((sources::rows(&items, t.run), made::told(w, self.thing, items, t.run)?))
         };
         if let Ok((mut all, mut told)) = host.write(Keep::Soon, looks_back) {
             told.changed |= !ended.wrote.is_empty();
