@@ -613,10 +613,10 @@ fn question(q: &Question<'_>) -> Value {
     };
     let why = match () {
         () if q.sessions && q.open => IN_THE_WINDOW,
-        () if q.needs => q.why,
+        () if q.needs || q.signs_in => q.why,
         () => "",
     };
-    // The question alone. Its reason only where that says in which window and on which computer.
+    // The question alone. Its reason only where that says in which window and on which computer, or as whom.
     json!({"ask":q.id, "text":q.text, "why":why, "choices":choices, "notes":notes, "many":q.many,
         "always":q.always, "own":if q.free { words::OWN_WORDS } else { words::INSTEAD },
         "wants":q.wants.as_ref().map(|line| line.whole), "note":q.answer})
