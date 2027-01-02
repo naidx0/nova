@@ -413,10 +413,10 @@ fn only_a_no_of_the_site_takes_the_password_out_again() {
         });
     };
     for (path, came, many) in [
-        ("/way?wrong", Ok(SignedIn::Refused), 0),
-        ("/way?words", Ok(SignedIn::Refused), 0),
-        ("/way?quiet", Err(Stop::Silent), PASS.len()),
-        ("/way?robot", Err(Stop::Robot), PASS.len()),
+        ("/forms?wrong", Ok(SignedIn::Refused), 0),
+        ("/forms?words", Ok(SignedIn::Refused), 0),
+        ("/forms?quiet", Err(Stop::Silent), PASS.len()),
+        ("/forms?robot", Err(Stop::Robot), PASS.len()),
     ] {
         let (page, said) = h.enters(path, "ada");
         assert_eq!(said, came, "{path}");
@@ -431,21 +431,21 @@ fn nova_presses_only_what_signs_in_and_never_into_an_address() {
     let (_data, h) = here();
     h.keeps("ada");
     let sent = || h.w.site.asked().iter().filter(|it| it.contains(PASS)).count();
-    for path in ["/way?get", "/way?goes", "/way?with", "/way?off", "/way?wants"] {
+    for path in ["/forms?get", "/forms?goes", "/forms?with", "/forms?off", "/forms?wants"] {
         let (page, said) = h.enters(path, "ada");
         assert_eq!(said, Err(Stop::Press), "{path}");
         h.w.wait(Duration::from_millis(500));
         assert_eq!(sent(), 0, "{path}");
         assert!(h.at(page, path) && h.form(page).is_some(), "{path}: it is written there, and the rest is theirs");
     }
-    for (n, path) in ["/way?script", "/way?post", "/way?part"].into_iter().enumerate() {
+    for (n, path) in ["/forms?script", "/forms?post", "/forms?part"].into_iter().enumerate() {
         // It went, and nothing says that they are signed in now.
         assert_eq!(h.enters(path, "ada").1, Ok(SignedIn::Sent), "{path}");
         assert_eq!(sent(), n + 1, "{path}");
     }
     // Who is signed in there is asked for the password for something else, too.
     h.w.pages.sites(vec![(h.site(), true)]);
-    assert_eq!(h.enters("/way?post", "ada").1, Err(Stop::Press));
+    assert_eq!(h.enters("/forms?post", "ada").1, Err(Stop::Press));
     assert_eq!(sent(), 3);
 }
 
@@ -507,7 +507,7 @@ fn nova_writes_no_password_for_another_address_or_another_form() {
     let (_data, h) = here();
     h.keeps("ada");
     let other = format!("http://localhost:{}", h.w.site.port);
-    for path in ["/tricks", "/way-elsewhere"] {
+    for path in ["/tricks", "/forms-elsewhere"] {
         assert_eq!(h.enters(path, "ada").1, Err(Stop::Goes(other.clone())), "{path}");
     }
     let (page, came) = h.enters("/door-of-two", "ada");

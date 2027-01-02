@@ -607,7 +607,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // Its form stays whatever is written, with a way out beside it.
         "/stays" => page("<form onsubmit='event.preventDefault()'><label>Name <input autofocus onfocus=\"document.title='name'\"></label><label>Password <input type=password></label></form><a href=/one>Forgot it?</a>"),
         // Forms that are not like the one at the door, and a title that says how many letters stand in the field for the password.
-        "/way" => {
+        "/forms" => {
             let took = r#"onsubmit="event.preventDefault();fetch('/took',{method:'POST',body:p.value}).then(()=>{document.body.innerHTML='<h1>Welcome</h1>'})""#;
             let (form, last) = match query {
                 // It would stand in the address of the next page.
@@ -627,7 +627,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             page(&format!("<form {form}><label>Name <input name=user></label><label>Password <input id=p name=pass type=password></label>{last}</form><script>setInterval(()=>{{if(window.p)document.title='letters '+p.value.length}},100)</script>"))
         }
         // Its button sends it to another site than the form itself says, and is off until something is written.
-        "/way-elsewhere" => page(&format!("<form method=post action=/took><label>Name <input name=user></label><label>Password <input name=pass type=password oninput='b.disabled=false'></label><button id=b disabled formaction='http://localhost:{port}/took'>Sign in</button></form>")),
+        "/forms-elsewhere" => page(&format!("<form method=post action=/took><label>Name <input name=user></label><label>Password <input name=pass type=password oninput='b.disabled=false'></label><button id=b disabled formaction='http://localhost:{port}/took'>Sign in</button></form>")),
         // The name alone, and for who is not known the same once more.
         "/names" => page("<form method=post action=/who-is><label>Name <input name=user autocomplete=username></label><button>Next</button></form>"),
         "/who-is" => (format!("Location: {}\r\n", if field(body, "user") == "ada" { "/door" } else { "/names" }), String::new()),
