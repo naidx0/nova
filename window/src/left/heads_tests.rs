@@ -359,20 +359,24 @@ fn a_head_that_is_alone_goes_nowhere() {
 fn another_window_and_the_next_start_have_the_same_order() {
     let (mut s, all) = sessions(&["Till", "Receipt", "Berth"]);
     for (id, name) in all[..2].iter().zip(["Shop", "Taxes"]) {
+        let rev = |s: &Screen| s.window.nova.desk.thing(*id).unwrap().rev;
+        let was = rev(&s);
         s.window.nova.act(|d| d.put_in_group(*id, Some(name)));
+        s.until("the engine has it", |s| rev(s) > was);
     }
     s.until("three heads", |s| s.all(HEADS).len() == 3);
-    // Only this window goes on by itself, so what it has to say goes out before the other one waits for it.
-    s.run(400.0);
     let mut two = s.second();
     two.until("three there", |s| s.all(HEADS).len() == 3);
     two.run(400.0);
     s.run(600.0);
     let (from, to) = (at(&mut s, "Taxes"), at(&mut s, "default"));
+    let rev = |s: &Screen| s.window.nova.desk.own_novas().next().unwrap().1.rev;
+    let was = rev(&s);
     s.pulls(from, (from.0, to.1 - 40.0));
     s.run(600.0);
     let order = heads(&mut s);
     assert_eq!(order[0], "Taxes");
+    s.until("the engine has it", |s| rev(s) > was);
     two.until("the other one has it", |s| told(s).is_some());
     two.run(600.0);
     assert_eq!(heads(&mut two), order);
@@ -500,6 +504,10 @@ fn a_session_let_go_on_new_group_is_the_first_in_it_and_its_name_is_written() {
     moves(&mut s, to);
     moves(&mut s, to);
     assert_eq!(s.says(".gives-to"), "Into a new group");
+    // Nor does the list go on under a hand that rests there.
+    let stood = s.rect(place);
+    s.run(900.0);
+    assert_eq!((s.rect(place), s.says(".gives-to")), (stood, "Into a new group".into()));
     lets_go(&mut s, to);
     let of = |s: &Screen, id: ThingId| s.window.nova.desk.thing(id).unwrap().group.clone();
     assert_eq!(of(&s, all[0]).as_deref(), Some("New group"));
@@ -710,7 +718,11 @@ fn what_an_order_costs() {
             let mut all = vec![];
             // An even number: what was put first is the last one again.
             for n in 0..42 {
-                all.push(s.moment_of(|s| does(s, n)).works);
+                let it = s.moment_of(|s| {
+                    does(s, n);
+                    s.pictures.invalidate();
+                });
+                all.push(it.works);
                 s.run(400.0);
             }
             *says += &format!("{many} sessions, {what}: {:.2}\n", middle(all));

@@ -21,8 +21,9 @@
 /* While a head is in the hand the others are folded around it, and the list is as high as it was. */
 .list { padding-bottom: calc(28px + var(--folds-under, 0px)); }
 .line.around-hand { margin-top: var(--folds-over, 0px); }
-/* It lies in the room behind the last line, or over the end of a longer list, and moves nothing. */
-.new-group { position: sticky; z-index: 2; order: 1000000; bottom: 0; display: flex; align-items: center; height: 28px; margin-bottom: -28px; padding: 0 12px; border-radius: var(--r-row); background: var(--lifts); color: var(--quiet); font: var(--interface); animation: appears var(--comes) var(--lands); }
+/* It is the room behind the last line, so the list is as high as before and moves nothing. In a longer one it lies over the end. */
+.list:has(> .new-group) { padding-bottom: 0; }
+.new-group { position: sticky; z-index: 2; order: 1000000; bottom: 0; display: flex; align-items: center; height: 28px; padding: 0 12px; border-radius: var(--r-row); background: var(--lifts); color: var(--quiet); font: var(--interface); animation: appears var(--comes) var(--lands); }
 .new-group .ico { width: 14px; height: 14px; }
 .list + .pages-part { margin-top: 0; }
 .left-rest { flex: 1 0 8px; }
