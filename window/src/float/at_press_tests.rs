@@ -342,6 +342,31 @@ fn a_question_outlives_what_it_stood_at() {
     }
 }
 
+/// A row that is one button over all of its width says "Connect" at its end. What opens is at the half where one pressed.
+#[test]
+fn on_a_wide_row_it_opens_at_the_half_that_was_pressed() {
+    let mut s = Screen::new();
+    sized(&mut s, (1440.0, 900.0));
+    s.press("#control");
+    s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
+    s.run(300.0);
+    for right in [true, false] {
+        let was = was(&mut s, "#connect-mail");
+        let [x, y, w, h] = was.at;
+        assert!(w > 700.0, "the row is one button: {w}");
+        let at = if right { x + w - 30.0 } else { x + 30.0 };
+        s.press_at(at, y + h / 2.0, PointerButton::Primary);
+        s.run(300.0);
+        assert_eq!(s.says(".yes-title"), "Connect a mailbox?");
+        stands_at(&mut s, &was);
+        let open = s.one(".sheet:not(.bye):has(.yes-all)");
+        let [ox, _, ow, _] = s.rect(open);
+        assert!(ox <= at && at <= ox + ow, "pressed at {at}, and it opened from {ox} to {}", ox + ow);
+        s.key(Key::Escape, PLAIN);
+        s.run(500.0);
+    }
+}
+
 /// What can be taken back has Enter on the filled button. What goes for good, gives rights or hands something out has it on the
 /// quiet one, and so a quick Enter does none of it.
 #[test]
