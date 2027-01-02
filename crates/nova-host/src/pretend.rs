@@ -62,7 +62,9 @@
 //! the file no longer says so, and the log says `hangs` when somebody began to wait for it. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
 //! The log says `signs out <name>` when Nova ran the command for that, and with `"leaves": "never"` it says that it did and stays in, with
-//! `"fails"` it cannot. For one of the plans that it works with it says `signs out <name> of <plan>`.
+//! `"fails"` it cannot. For one of the plans that it works with it says `signs out <name> of <plan>`, and while there is a file
+//! `leaving` beside the log that command runs. With a file `lags` an answer about how it is waits until that is gone, and says
+//! how it was before. The log says `lags <name>` then.
 //!
 //! With a folder `accounts` beside the log the person can have several sign-ins at each of them. Somebody is signed in to a
 //! further one while there is a file `in` in its folder, and the log says `home <folder>` at each start.
@@ -264,6 +266,13 @@ pub fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
 }
 
 impl MadeUp {
+    /// As long as this file is beside the log.
+    async fn waits_for(&self, file: &str) {
+        while self.file.with_file_name(file).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// Whoever reads it meanwhile finds all of it.
     fn writes(&self, all: &[Value]) -> bool {
         let part = self.file.with_file_name("agents.part");
@@ -372,6 +381,10 @@ impl Agent for MadeUp {
                 retires: serde_json::from_value(it["retires"].clone()).unwrap_or_default(),
                 ..is
             };
+            if self.file.with_file_name("lags").exists() {
+                Log(self.works.log.clone()).note(&format!("lags {}", self.name));
+                self.waits_for("lags").await;
+            }
             if it["talks"] == true {
                 AgentInfo { signed_in: it["status"].as_bool(), models: vec![], ..now }
             } else {
@@ -405,14 +418,16 @@ impl Agent for MadeUp {
 
     fn signs_out_of(&self, plan: String) -> Later<'_, bool> {
         Log(self.works.log.clone()).note(&format!("signs out {} of {plan}", self.name));
-        let mut all = made_up(&self.file);
-        let its = |it: &Value| it.as_str().or(it["name"].as_str()).and_then(nova_model::plan_of) == Some(&*plan);
-        for it in all.iter_mut().filter(|it| it["name"] == *self.name && it["leaves"].is_null()) {
-            it["models"].as_array_mut().into_iter().for_each(|all| all.retain(|it| !its(it)));
-        }
-        let wrote = self.writes(&all);
-        let left = all.iter().any(|it| it["name"] == *self.name && it["leaves"] != "fails");
-        Box::pin(async move { left && wrote })
+        Box::pin(async move {
+            self.waits_for("leaving").await;
+            let mut all = made_up(&self.file);
+            let its = |it: &Value| it.as_str().or(it["name"].as_str()).and_then(nova_model::plan_of) == Some(&*plan);
+            for it in all.iter_mut().filter(|it| it["name"] == *self.name && it["leaves"].is_null()) {
+                it["models"].as_array_mut().into_iter().for_each(|all| all.retain(|it| !its(it)));
+            }
+            let left = all.iter().any(|it| it["name"] == *self.name && it["leaves"] != "fails");
+            left && self.writes(&all)
+        })
     }
 
     fn waits_unseen(&self) -> bool {

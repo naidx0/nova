@@ -84,6 +84,30 @@ async fn looks(w: &mut Window) {
     w.until("the agents", |w| w.got[before..].iter().any(|it| matches!(it, Got::Agents(_)))).await;
 }
 
+/// The engine has seen that OMP works with these. A window hears it as soon as the first agent can answer, and of the others
+/// only later.
+async fn sees(w: &mut Window, models: &[&str]) {
+    let is = |it: &AgentInfo| it.name == "omp" && it.models.iter().map(|it| &*it.id).eq(models.iter().copied());
+    for _ in 0..200 {
+        looks(w).await;
+        let last = w.got.iter().rev().find_map(|it| if let Got::Agents(all) = it { Some(all) } else { None });
+        if last.unwrap().iter().any(is) {
+            return;
+        }
+        w.wait(20).await;
+    }
+    panic!("never seen: {models:?}");
+}
+
+/// Works with the plans of others, and has no command that signs out of all of them.
+fn omp(models: &[&str]) -> Value {
+    with(with(with(one("omp"), "can", json!({"signs_out": false})), "no_model", true), "models", json!(models))
+}
+
+fn plan(id: &str) -> OutOf {
+    OutOf::Plan("omp".into(), id.into())
+}
+
 fn pick(agent: &str) -> Pick {
     Pick { agent: agent.into(), model: Some("big".into()), effort: None }
 }
@@ -247,16 +271,12 @@ async fn what_still_waits_is_done_after_the_engine_began_anew_and_what_was_taken
 async fn one_plan_of_an_agent_is_signed_out_of_and_the_others_stay() {
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
-    let omp = |all: &[&str]| {
-        let it = with(with(one("omp"), "can", json!({"signs_out": false})), "no_model", true);
-        with(it, "models", json!(all))
-    };
-    let of = |plan: &str| OutOf::Plan("omp".into(), plan.into());
+    let of = plan;
     let (gpt, opus, kimi) = ("openai-codex/gpt", "anthropic/opus", "moonshot/kimi");
     agents(at, &[omp(&[gpt, opus])]);
     let _engine = Engine::start(at);
     let mut w = open(at).await;
-    looks(&mut w).await;
+    sees(&mut w, &[gpt, opus]).await;
     // Nobody is signed in to the last one, nor to anything of an agent that is not here.
     let none = OutOf::Plan("nobody".into(), "anthropic".into());
     for it in [of("openai-codex"), of("moonshot"), none.clone()] {
@@ -269,7 +289,7 @@ async fn one_plan_of_an_agent_is_signed_out_of_and_the_others_stay() {
     let said = nova_store::now();
     w.wait(5).await;
     agents(at, &[omp(&[opus, kimi])]);
-    looks(&mut w).await;
+    sees(&mut w, &[opus, kimi]).await;
     says(&mut w, of("moonshot"), said).await;
     done(&mut w, &[of("moonshot")]).await;
     assert_eq!(left(at).len(), 1);
@@ -287,14 +307,55 @@ async fn one_plan_of_an_agent_is_signed_out_of_and_the_others_stay() {
 
     // Its program says that it did, and is still in.
     agents(at, &[with(omp(&[gpt]), "leaves", "never")]);
-    looks(&mut w).await;
+    sees(&mut w, &[gpt]).await;
     says(&mut w, of("openai-codex"), nova_store::now()).await;
     w.until("it stays", |w| order(w, &of("openai-codex")).unwrap().stays).await;
 
     // And out of everything is out of each of them.
     agents(at, &[omp(&[gpt, kimi])]);
-    looks(&mut w).await;
+    sees(&mut w, &[gpt, kimi]).await;
     says(&mut w, OutOf::All, nova_store::now()).await;
     done(&mut w, &[of("openai-codex"), of("moonshot")]).await;
     assert_eq!(left(at).iter().filter(|it| *it == "omp of moonshot").count(), 1);
+}
+
+/// Somebody signed in to one more since the engine looked last. It hears of that in the middle of "everything", and the word
+/// about that one waits for nobody.
+#[tokio::test]
+async fn a_plan_that_is_seen_only_while_one_signs_out_of_everything_does_not_wait() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let (gpt, kimi) = ("openai-codex/gpt", "moonshot/kimi");
+    agents(at, &[omp(&[gpt])]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    sees(&mut w, &[gpt]).await;
+    agents(at, &[omp(&[gpt, kimi])]);
+    says(&mut w, OutOf::All, nova_store::now()).await;
+    done(&mut w, &[plan("openai-codex"), plan("moonshot")]).await;
+}
+
+/// A look that began before the command ends after it, and says that one is in.
+#[tokio::test]
+async fn a_look_from_before_a_sign_out_does_not_say_that_one_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let (gpt, opus) = ("openai-codex/gpt", "anthropic/opus");
+    agents(at, &[omp(&[gpt, opus])]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    sees(&mut w, &[gpt, opus]).await;
+    let said = |what: &'static str| move |_: &Window| told(at).iter().any(|it| it == what);
+    fs::write(at.join("leaving"), "").unwrap();
+    says(&mut w, plan("openai-codex"), nova_store::now()).await;
+    w.until("its command", said("signs out omp of openai-codex")).await;
+    fs::write(at.join("lags"), "").unwrap();
+    w.send(Up::Get { id: 1, get: Get::Agents });
+    w.until("the look", said("lags omp")).await;
+    fs::remove_file(at.join("leaving")).unwrap();
+    w.until("one is out", |_| !fs::read_to_string(at.join("agents.json")).unwrap().contains(gpt)).await;
+    w.wait(100).await;
+    fs::remove_file(at.join("lags")).unwrap();
+    w.until("the engine says so", |w| !order(w, &plan("openai-codex")).unwrap().waits()).await;
+    assert!(is_done(&w, &plan("openai-codex")), "it says that one stays");
 }
