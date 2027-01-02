@@ -158,6 +158,7 @@ mod tests {
     /// Nobody can say that it was never used when it is older than the counting. On the first day of that it says nothing.
     #[test]
     fn one_that_was_not_used_says_so_in_three_words() {
+        crate::control::AHEAD.set(Some(0));
         let now = 20_445 * DAY + 1;
         assert_eq!(never(now - DAY, now - 9 * DAY, now).as_deref(), Some("Not used yet"));
         assert_eq!(never(now - 30 * DAY, now - 20 * DAY, now).as_deref(), Some("Not used since December 3"));
