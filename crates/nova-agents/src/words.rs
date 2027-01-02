@@ -147,6 +147,11 @@ pub fn no_copy(label: &str) -> String {
     format!("{label}{NO_COPY} Nova stopped it to keep the original safe.")
 }
 
+/// Whether a program says with this that it cannot open the copy of a session.
+pub fn opens_no_copy(why: &str) -> bool {
+    talk_is_gone(why) || made_no_copy(why)
+}
+
 const NO_COPY: &str = " made no copy of this session.";
 
 /// Whether that is why it ended.

@@ -3245,6 +3245,32 @@ async fn a_start_that_fails_says_why() {
     assert!(nova_agents::talk_is_gone(&words), "{words}");
 }
 
+/// Then the fork is told what was said. For any other reason it keeps what it knew, and tries it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_says_that_it_cannot_open_a_copy() {
+    for (name, program) in [FAKES[0], FAKES[1], FAKES[3]] {
+        // "older": Claude Code without an option for the place, and a Codex that would pass over it and copy all there is.
+        for (start, cannot) in [("lost", true), ("older", name != "omp"), ("dies", false)] {
+            if start == "older" && !cannot {
+                continue;
+            }
+            let folder = Folder::new();
+            fs::write(folder.0.join("start"), start).unwrap();
+            let start = Start { resume: Some("fork:original at p1".into()), ..plain(name, &folder.0) };
+            let mut session = agent(name, program).start(start).await;
+            let words = loop {
+                match session.events.recv().await {
+                    Some(Event::Gone(Why::Failed(words))) => break words,
+                    Some(_) => {}
+                    None => panic!("{name}: it did not say why"),
+                }
+            };
+            assert_eq!(nova_agents::opens_no_copy(&words), cannot, "{name}: {words}");
+        }
+    }
+    assert!(!nova_agents::opens_no_copy("Codex isn't signed in."));
+}
+
 #[tokio::test]
 async fn an_old_talk_is_gone_only_when_its_program_says_just_that() {
     for (said, gone) in [

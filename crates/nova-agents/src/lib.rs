@@ -47,8 +47,8 @@ pub use straight::Straight;
 pub use talk::holds;
 use tokio::sync::mpsc;
 pub use words::{
-    Away, THEIRS, copy_at, copy_of, is_copy, is_outside, made_no_copy, no_copy, opens_outside, original, place, proven,
-    ran, talk_is_gone,
+    Away, THEIRS, copy_at, copy_of, is_copy, is_outside, made_no_copy, no_copy, opens_no_copy, opens_outside, original,
+    place, proven, ran, talk_is_gone,
 };
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

@@ -83,6 +83,12 @@ fn main() {
         again: 0,
         compact: Value::Null,
     };
+    if let Some(at) = omp.args.iter().position(|it| it == "--fork").filter(|_| omp.start == "lost") {
+        let from = &omp.args[at + 1];
+        eprintln!("Error: Session \"{from}\" not found.");
+        eprintln!("Run `omp --resume` without an argument to pick from recent sessions, or `omp` to start a new one.");
+        std::process::exit(1);
+    }
     if omp.settings()["retry"].is_null() {
         eprintln!("Error: the settings for this run are not there");
         std::process::exit(1);

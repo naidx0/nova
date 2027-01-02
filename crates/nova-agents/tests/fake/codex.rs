@@ -393,6 +393,8 @@ impl Fake for Codex {
             {
                 fail(&self.id, "Invalid request: unknown variant `auto_review`, expected `user`")
             }
+            // So says one that is from before it, and one that does not find the place.
+            "thread/fork" if self.lost => fail(&self.id, "Invalid request: unknown variant `thread/fork`"),
             "thread/fork" => {
                 self.open = params.clone();
                 let from = params["threadId"].as_str().unwrap_or_default();
