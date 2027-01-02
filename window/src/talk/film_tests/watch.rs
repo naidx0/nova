@@ -249,7 +249,7 @@ fn who_opens_the_turn_finds_what_stood_there_while_it_went_on() {
     let took = s.one(".took");
     assert_eq!(s.window.ui.text_content(took), "Worked for 27 s");
     let hint = s.window.ui.attr(took, "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert_eq!(hint.as_deref(), Some("Ran the tests 3 times, built it and 9 more steps"));
+    assert_eq!(hint.as_deref(), Some("Ran tests 3 times, built the project and 9 more steps"));
     s.press_with(took, PointerButton::Primary);
     s.run(1_000.0);
     // The last one was still at it when the turn ended.

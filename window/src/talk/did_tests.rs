@@ -135,7 +135,7 @@ fn no_line_has_the_name_of_a_tool_in_it() {
     }
     for line in
         // The name of the service stands before what was done there.
-        ["GmailSearch", "GmailRead a conversation", "LinearRead an issue", "DocusignMake an envelope"]
+        ["GmailSearch", "GmailRead a conversation", "LinearRead an issue", "DocusignCreate an envelope"]
     {
         assert!(says.contains(line), "{line}: {says}");
     }
