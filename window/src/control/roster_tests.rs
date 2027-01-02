@@ -247,6 +247,36 @@ fn whoever_is_signed_out_can_be_removed_here_too() {
     assert!(s.each(&format!("{open} .roster-rest .act")).contains(&"Remove".into()), "{}", s.says(&open));
 }
 
+/// The folder of an agent, or of each of its accounts, stood behind the dots among the plans.
+#[test]
+fn the_folder_of_an_account_and_of_an_agent_opens_from_here() {
+    let mut s = ready();
+    press(&mut s, "Claude Code");
+    let open = part(&s, "Claude Code");
+    let studio =
+        s.all(&format!("{open} .seat")).into_iter().find(|it| s.window.ui.text_content(*it).contains("Studio"));
+    let dots = s.part(studio.unwrap(), "[data-does=dots]");
+    s.press_with(dots, stencil_ui::PointerButton::Primary);
+    s.choose("Show in folder");
+    let at = s.folder().join("accounts/claude-2");
+    let at: std::path::PathBuf = at.components().collect();
+    assert_eq!(s.window.nova.went, [format!("show {}", at.display())]);
+}
+
+/// It is gone at once, and one press brings it back.
+#[test]
+fn an_agent_that_is_removed_comes_back_with_one_press() {
+    let mut s = ready();
+    press(&mut s, "Antigravity");
+    let open = part(&s, "Antigravity");
+    s.press(&format!("{open} [data-does=remove]"));
+    s.until("it can be undone", |s| s.window.nova.way().is_some());
+    s.until("it stands with those to add", |s| end(s, "Antigravity") == "Add");
+    let (_, undoes) = s.window.nova.way().unwrap();
+    undoes(&mut s.window.nova);
+    s.until("it is back", |s| end(s, "Antigravity") != "Add");
+}
+
 /// Another computer with these agents, each with its version and with a newer one where there is any.
 fn beside(s: &mut Screen, link: &str, name: &str, agents: &[(&str, &str, Option<&str>, &str)]) {
     use nova_desk::Out;

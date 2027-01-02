@@ -1851,28 +1851,13 @@ const DOTS: [(&str, &str); 6] = [
 ];
 
 /// "I like the three dots so you can remove an account, do this and that. Just want to keep that consistent across all
-/// providers." What one cannot do is not there.
+/// providers." What is about the plan is there, and all else of an agent stands on its page, to which the last line leads.
 #[test]
 fn the_same_menu_is_behind_the_dots_of_all_and_the_keys_reach_it() {
     let mut s = opened();
     six(&mut s);
     let offers = |s: &Screen| s.each(".pop:not(.closing) [role=\"menuitem\"]");
-    let order = [
-        "Check again",
-        "Add a plan",
-        "Sign in",
-        "Sign in again",
-        "Change account",
-        "Sign out",
-        "Rename account",
-        "Switch account",
-        "When this plan reaches its limit",
-        "Add another account",
-        "Check for updates",
-        "Show in folder",
-        "Manage agents",
-        "Remove",
-    ];
+    let order = ["Check again", "Switch account", "When this plan reaches its limit", "Manage agents"];
     for (who, dots) in DOTS {
         let node = s.one(dots);
         s.over_nothing();
@@ -1880,68 +1865,13 @@ fn the_same_menu_is_behind_the_dots_of_all_and_the_keys_reach_it() {
         s.window.ui.focus(node);
         s.key(Key::Enter, Modifiers::default());
         s.run(300.0);
-        let mut is: Vec<_> = order.to_vec();
-        let lacks: &[&str] = match who {
-            "claude" | "claude-2" => &["Sign in", "Change account"],
-            "codex" => &["Sign in", "Change account", "Switch account"],
-            // Their programs keep one sign-in: another one takes its place.
-            "antigravity" | "devin" => {
-                &["Sign in", "Sign in again", "Rename account", "Switch account", "Add another account"]
-            }
-            // It takes the plans of others, and is signed out of each by itself.
-            _ => &[
-                "Sign in",
-                "Sign in again",
-                "Change account",
-                "Sign out",
-                "Rename account",
-                "Switch account",
-                "Add another account",
-            ],
-        };
-        is.retain(|it| !lacks.contains(it) && (*it != "Add a plan" || who == "omp"));
+        let several = who.starts_with("claude");
+        let is: Vec<_> = order.into_iter().filter(|it| several || *it != "Switch account").collect();
         assert_eq!(offers(&s), is, "{who}");
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);
         assert!(offers(&s).is_empty() && s.window.ui.focused() == Some(node), "{who}: the keys are where they were");
     }
-}
-
-/// It asks once, and what stays is said there.
-#[test]
-fn what_is_behind_the_dots_shows_the_folder_names_and_removes() {
-    let mut s = opened();
-    six(&mut s);
-    for (who, dots) in DOTS {
-        s.window.nova.went.clear();
-        s.press(dots);
-        s.choose("Show in folder");
-        let place =
-            if who == "claude-2" { s.folder().join("accounts/claude-2") } else { ["/made-up", who].iter().collect() };
-        // As the system writes it: on Windows each stroke goes the other way.
-        let place: std::path::PathBuf = place.components().collect();
-        assert_eq!(s.window.nova.went, [format!("show {}", place.display())]);
-        s.run(300.0);
-        s.press(dots);
-        s.choose("Remove");
-        s.run(300.0);
-        let says = s.each(".pop:not(.closing) .mi").concat();
-        let name = if who == "claude-2" { "Remove Studio" } else { "from Nova" };
-        assert!(
-            says.contains(name)
-                && (says.contains("stays") || says.contains("stay signed in"))
-                && says.contains("Cancel"),
-            "{who}: {says}"
-        );
-        s.choose("Cancel");
-        s.run(300.0);
-    }
-    s.press(DOTS[1].1);
-    s.choose("Rename account");
-    s.run(400.0);
-    assert_eq!(s.all("#account-name").len(), 1, "one writes at once");
-    s.key(Key::Escape, Modifiers::default());
-    s.run(300.0);
 }
 
 #[test]
@@ -1957,11 +1887,6 @@ fn pictures_of_the_dots() {
             s.press(dots);
             s.run(400.0);
             s.shot(&format!("dots-{who}-{dark}"));
-            if who == "claude" {
-                s.choose("Remove");
-                s.run(400.0);
-                s.shot(&format!("dots-remove-{dark}"));
-            }
             s.key(Key::Escape, Modifiers::default());
             s.run(300.0);
         }
@@ -1969,38 +1894,31 @@ fn pictures_of_the_dots() {
     }
 }
 
-/// All that one does with a provider is behind the three dots of its card.
+/// Switching begins at the card, and stands there with all accounts.
 #[test]
-fn the_dots_of_a_card_switch_add_sign_out_and_remove() {
+fn the_dots_of_a_card_switch_the_account() {
     let mut s = opened();
     set_up(&mut s, &[]);
     s.press("#plan-more-claude");
-    let offers = |s: &Screen| s.each("[role=\"menuitem\"]");
-    assert_eq!(
-        offers(&s),
-        [
-            "Check again",
-            "Sign in again",
-            "Rename account",
-            "Switch account",
-            "When this plan reaches its limit",
-            "Add another account",
-            "Check for updates",
-            "Manage agents",
-            "Remove"
-        ],
-        "its command to sign out is empty"
-    );
     s.shots("usage-more", &[(1440.0, 900.0)], 300.0);
     s.choose("Switch account");
     s.run(300.0);
     assert_eq!(s.each(".account-one b"), ["Work", "Studio", "Lessons", "Home"]);
-    s.key(Key::Escape, Modifiers::default());
+}
+
+/// From the menu of its card to its page, and there "Remove". Then back to the plans.
+fn removes(s: &mut Screen) {
+    s.press("#plan-more-pretend");
+    s.choose("Manage agents");
+    s.run(500.0);
+    if s.all("#open-program-0").is_empty() {
+        s.press("#program-0");
+        s.run(500.0);
+    }
+    s.press("#open-program-0 [data-does=remove]");
+    s.run(200.0);
+    s.press("#usage");
     s.run(300.0);
-    s.press("#plan-more-claude");
-    s.choose("Add another account");
-    s.run(300.0);
-    assert_eq!(terminals(&s), 1, "its sign-in begins beside this");
 }
 
 #[test]
@@ -2010,18 +1928,12 @@ fn a_provider_that_is_removed_comes_back_with_one_press() {
     s.until("the answer", |s| s.says(".answer").contains("There"));
     s.press("#usage");
     s.until("the plan", |s| !s.all(".usage-limit").is_empty());
-    s.press("#plan-more-pretend");
-    s.choose("Remove");
-    s.run(200.0);
-    press_line(&mut s, "Remove Pretend from Nova");
+    removes(&mut s);
     s.until("its card has gone", |s| s.all(".usage-limit").is_empty());
     s.until("it can be added", |s| s.each(".usage-join") == ["PretendAdd"]);
     s.press("#joins-pretend");
     s.until("it is there again", |s| !s.all(".usage-limit").is_empty() && s.all(".usage-join").is_empty());
-    s.press("#plan-more-pretend");
-    s.choose("Remove");
-    s.run(200.0);
-    press_line(&mut s, "Remove Pretend from Nova");
+    removes(&mut s);
     s.until("it can be undone", |s| s.window.nova.way().is_some() && s.all(".usage-limit").is_empty());
     s.live(1_000.0, |_, _| ());
     assert!(s.all(".usage-limit").is_empty(), "it stays away");
