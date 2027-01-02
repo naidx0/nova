@@ -50,6 +50,12 @@ pub const ALL: &[(&str, fn())] = &[
         "an_agent_signs_in_and_gets_no_password_whatever_it_tries",
         an_agent_signs_in_and_gets_no_password_whatever_it_tries,
     ),
+    ("a_page_that_opens_later_is_as_the_one_before", a_page_that_opens_later_is_as_the_one_before),
+    ("two_agents_at_one_site_sign_in_once", two_agents_at_one_site_sign_in_once),
+    (
+        "a_page_that_closes_or_hides_its_form_leaves_nothing_behind",
+        a_page_that_closes_or_hides_its_form_leaves_nothing_behind,
+    ),
     ("a_second_page_elsewhere_gets_no_password", a_second_page_elsewhere_gets_no_password),
     ("what_stops_a_sign_in_for_an_agent_is_the_persons", what_stops_a_sign_in_for_an_agent_is_the_persons),
     (
@@ -571,6 +577,13 @@ fn an_agent_signs_in_and_gets_no_password_whatever_it_tries() {
         }
         let (_, said, pictures) = h.w.asks(page, "picture()");
         assert!(said.contains("There is no picture") && pictures == 0, "{path}: {said}");
+        for one_by_one in [
+            r#"return [1, 2, 3].map((n) => read(`css=#all span:nth-child(${n})`)).join()"#,
+            r#"return readAll("span").slice(0, 3).join()"#,
+            r##"return readAll("#all span:nth-child(odd)").slice(0, 3).join()"##,
+        ] {
+            assert_eq!(h.w.does(page, one_by_one), "(hidden),(hidden),(hidden)", "{path}: {one_by_one}");
+        }
     }
     // At a door that says nothing it goes on as the person.
     let page = h.w.open_as(ACCOUNT, "/door");
@@ -578,6 +591,70 @@ fn an_agent_signs_in_and_gets_no_password_whatever_it_tries() {
     let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
     assert_eq!(h.came(&said), Ok(SignedIn::In));
     assert_eq!(h.w.does(page, r#"return read("css=#who")"#), "ada");
+}
+
+/// Another tab of the same agent, or of another one, or after "Always here". In small letters or in capitals.
+#[cfg_attr(windows, test)]
+fn a_page_that_opens_later_is_as_the_one_before() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let careless = |words: &str| {
+        let page = h.w.open_as(ACCOUNT, &format!("/careless?p={words}"));
+        h.w.does(page, "return read()")
+    };
+    let has = |said: &str| said.to_lowercase().contains(PASS);
+    assert!(has(&careless(PASS)), "nobody signed in so far, so these are words like any others");
+    let page = h.w.open_as(ACCOUNT, "/door");
+    assert_eq!(h.w.run(page, "signIn()").end, End::SignIn);
+    let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
+    assert_eq!(h.came(&said), Ok(SignedIn::In));
+    for words in [PASS, &PASS.to_uppercase()] {
+        let said = careless(words);
+        assert!(!has(&said) && said.contains("(hidden)"), "{said}");
+    }
+    // The person signs out there, and with that it is over.
+    h.w.pages.sign_out(&h.origin());
+    assert!(has(&careless(PASS)));
+    // Where the page is as the person and the password is open, it is hidden whoever signed in there.
+    h.w.pages.sites(vec![(h.site(), false)]);
+    h.w.pages.may_use(h.w.agent, &h.site(), true);
+    let said = careless(PASS);
+    assert!(!has(&said) && said.contains("(hidden)"), "{said}");
+}
+
+/// The second one comes when the first is in already, and finds no form any more.
+#[cfg_attr(windows, test)]
+fn two_agents_at_one_site_sign_in_once() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let pages = [(); 2].map(|()| h.w.open_as(ACCOUNT, "/asks-once"));
+    for page in pages {
+        assert_eq!(h.w.run(page, "signIn()").end, End::SignIn);
+    }
+    let said = h.for_agent(pages[0], h.w.agent, &h.origin(), "ada");
+    assert_eq!(h.came(&said), Ok(SignedIn::In));
+    h.w.pages.sites(vec![(h.site(), false)]);
+    let said = h.for_agent(pages[1], h.w.agent, &h.origin(), "ada");
+    assert_eq!(h.came(&said), Ok(SignedIn::In));
+    assert_eq!(h.w.site.asked().iter().filter(|it| it.contains(PASS)).count(), 1);
+}
+
+#[cfg_attr(windows, test)]
+fn a_page_that_closes_or_hides_its_form_leaves_nothing_behind() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let page = h.w.open_as(ACCOUNT, "/forms?hides");
+    assert_eq!(h.w.run(page, "signIn()").end, End::SignIn);
+    let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
+    assert_eq!(h.came(&said), Ok(SignedIn::In));
+    let title = || h.last(page, |n| if let News::Title(t) = n { Some(t.clone()) } else { None });
+    h.w.until("nothing to be written there", || title().as_deref() == Some("letters 0"));
+
+    let page = h.w.open_as(ACCOUNT, "/door");
+    assert_eq!(h.w.run(page, "signIn()").end, End::SignIn);
+    let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
+    h.w.pages.close(page);
+    assert_eq!(said.take(), Some(Err(Stop::Closed)), "whoever waits hears it at once");
 }
 
 /// The password is for the address where it was kept. Where the site goes on elsewhere the page is the person's.
@@ -609,7 +686,7 @@ fn what_stops_a_sign_in_for_an_agent_is_the_persons() {
     assert_eq!(h.w.run(page, "return read()").end, End::Taken);
 
     h.logins.keep(&h.origin(), "ada", Secret::new("an-old-one".into())).expect("kept");
-    for path in ["/door", "/forms?wrong"] {
+    for path in ["/door", "/forms?wrong", "/tells-name"] {
         let page = h.w.open_as(ACCOUNT, path);
         assert_eq!(h.w.run(page, "signIn()").end, End::SignIn);
         let said = h.for_agent(page, h.w.agent, &h.origin(), "ada");
@@ -617,9 +694,9 @@ fn what_stops_a_sign_in_for_an_agent_is_the_persons() {
         let as_person = || h.last(page, |n| if let News::AsPerson(on) = n { Some(*on) } else { None });
         h.w.until("the agent's own sign-ins", || as_person() == Some(false));
         let all = h.w.look(page, true) + &h.w.does(page, "return read()");
-        assert!(!all.contains("an-old-one") && !all.contains("(hidden)"), "{path}: {all}");
+        assert!(!all.contains("an-old-one") && !all.contains("(hidden)") && !all.contains("ada"), "{path}: {all}");
     }
-    assert_eq!(h.w.site.asked().iter().filter(|it| it.contains("an-old-one")).count(), 1, "it tries once");
+    assert_eq!(h.w.site.asked().iter().filter(|it| it.contains("an-old-one")).count(), 2, "it tries once at each");
 }
 
 /// Where Nova does not know the button or cannot tell what came of it the person goes on, and nothing of it stands there when
@@ -651,8 +728,11 @@ fn a_yes_to_a_sign_in_is_for_one_agent_at_one_address() {
     assert_eq!(h.w.run(page, "signIn()").end, End::SignIn);
     let said = h.for_agent(page, Uuid::from_u128(77), &h.origin(), "ada");
     assert_eq!(h.came(&said), Err(Stop::Closed));
+    // It went elsewhere between the question and the yes. So it stays with its agent, who can look again.
     let said = h.for_agent(page, h.w.agent, "https://shop.example", "ada");
-    assert_eq!(h.came(&said), Err(Stop::Elsewhere(h.origin())));
+    assert_eq!(h.came(&said), Err(Stop::Moved(h.origin())));
+    assert!(!h.w.heard(page, |n| matches!(n, News::YourTurn { .. })));
+    assert!(h.w.does(page, "return read()").contains("Password"));
     let said = h.for_agent(page, h.w.agent, &h.origin(), "bob");
     assert_eq!(h.came(&said), Err(Stop::Missing));
     // Where there is nothing to sign in with nobody is asked.

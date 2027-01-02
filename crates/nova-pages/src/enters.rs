@@ -2,13 +2,14 @@
 //! says what came of it. It tries once. At a code, at a question for robots and at any other address it stops, and the rest is
 //! the person's. For an agent it is the same, after the person's yes, and no program runs on the page before it is over. Part of `win` and of `mac`, as `signing`.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::Pages;
-use super::both::{Page, Timer};
+use super::both::{Page, Timer, all_pages};
 use crate::line::Job;
 use crate::signs::{Sent, Trying};
 use crate::{Holder, PageId, Profile, Secret, SignedIn, Stop, Turn, Uuid, origin_of, site_of};
@@ -23,6 +24,18 @@ const DECIDED: Duration = Duration::from_secs(10);
 const LIMIT: Duration = Duration::from_secs(30);
 /// A page that began anew and shows no form for so long has none.
 const COMES: Duration = Duration::from_secs(8);
+
+thread_local! {
+    /// What Nova signed in with for an agent in this run, and at which address. No page of an agent shows it from then on, in
+    /// whichever window and whenever it opens. It goes when the person signs out there.
+    static GIVEN: RefCell<Vec<(String, Secret)>> = const { RefCell::new(vec![]) };
+}
+
+/// The person signed out at this site.
+pub fn given_no_more(address: &str) {
+    let site = site_of(address);
+    GIVEN.with_borrow_mut(|all| all.retain(|(origin, _)| site_of(origin) != site));
+}
 
 /// What is sent from `origin` goes to nobody else, and not without the lock that it has there.
 fn is_same(origin: &str, to: &str) -> bool {
@@ -72,15 +85,21 @@ impl Pages {
         let address = page.at();
         // They said yes to the very address that they read.
         if origin_of(&address).as_deref() != Some(origin) {
-            return done(Err(Stop::Elsewhere(origin_of(&address).unwrap_or_default())));
+            return done(Err(Stop::Moved(origin_of(&address).unwrap_or_default())));
         }
         let secret = match self.0.kept_for(origin, name) {
             Ok(secret) => secret,
             Err(why) => return done(Err(why)),
         };
         // No page of an agent shows it, whatever the site does with it.
-        self.0.pages.borrow().iter().filter(|it| it.profile != Profile::Mine).for_each(|it| it.hides(&secret));
-        page.tries(Trying::new(origin.into(), name, secret, Some(by), done));
+        GIVEN.with_borrow_mut(|all| {
+            all.retain(|it| it.0 != origin || it.1.words() != secret.words());
+            all.push((origin.into(), secret.clone()));
+        });
+        all_pages().iter().filter(|it| it.profile != Profile::Mine || it.lent()).for_each(|it| it.hides(&secret));
+        let mut new = Trying::new(origin.into(), name, secret, Some(by), done);
+        new.from.clone_from(&address);
+        page.tries(new);
         page.theirs.set(true);
         page.moving.set(true);
         self.0.jobs.push(Job::Elsewhere { page: id, address });
@@ -103,6 +122,26 @@ impl super::Inner {
 }
 
 impl Page {
+    /// What an agent never reads here: what Nova signed in with for one, and where the page is as the person what is kept for
+    /// its address, as far as that is open.
+    pub fn hides_kept(&self) {
+        GIVEN.with_borrow(|all| all.iter().for_each(|(_, secret)| self.hides(secret)));
+        let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) else { return };
+        let Some(origin) = origin_of(&self.at()) else { return };
+        let logins = inner.logins.borrow();
+        let Some(all) = logins.as_ref() else { return };
+        for name in all.offered(&origin).unwrap_or_default() {
+            if let Ok(Some(secret)) = all.secret(&origin, &name) {
+                self.hides(&secret);
+            }
+        }
+    }
+
+    /// Where the site only hides its form the password still stands in there.
+    pub fn wipes(self: &Rc<Self>) {
+        self.corner("nova.wipe()", |_| {});
+    }
+
     fn tries(self: &Rc<Self>, new: Trying) {
         let before = self.signing.borrow_mut().trying.replace(new);
         // A second press while the first one is on its way.
@@ -269,7 +308,10 @@ impl Page {
             return self.entered(Err(Stop::Closed));
         }
         if waits && form == Some(0) && step > COMES && !self.shared.board().loading {
-            return self.entered(Err(Stop::NoForm));
+            // Somebody signed in there in the meantime, as another agent with a yes of its own.
+            let address = self.at();
+            let is_in = self.up.upgrade().is_some_and(|it| it.sites.borrow().at(&address).is_some());
+            return self.entered(if is_in { Ok(SignedIn::In) } else { Err(Stop::NoForm) });
         }
         if began > LIMIT {
             return self.entered(Err(Stop::Silent));
@@ -297,17 +339,21 @@ impl Page {
         });
     }
 
-    /// It is over, one way or the other. A password that the site did not take stands nowhere on the page any more. Else what
-    /// was written stays, and where the form still stands the person can go on from there.
+    /// It is over, one way or the other. A password that the site did not take stands nowhere on the page any more, and for an
+    /// agent none does. Else what was written stays, and where the form still stands the person can go on from there.
     fn entered(self: &Rc<Self>, how: Result<SignedIn, Stop>) {
         let Some(it) = self.signing.borrow_mut().trying.take() else { return };
         if let Some(inner) = self.up.upgrade() {
             inner.stop_timer(self.id, Timer::Enters);
         }
         match how {
-            Ok(SignedIn::Refused) => self.corner("nova.wipe()", |_| {}),
-            // An agent can have the page again after that, and no press of its own sends what Nova wrote.
-            _ if it.by.is_some() && how != Ok(SignedIn::In) => self.corner("nova.wipe()", |_| {}),
+            // An agent can have the page again after that, and no press of its own sends what Nova wrote. As whom it was goes
+            // too, but where the site went on with it.
+            _ if it.by.is_some() => match how {
+                Ok(SignedIn::In | SignedIn::Code | SignedIn::Sent) => self.wipes(),
+                _ => self.corner(&format!("nova.wipe({})", json!(it.name)), |_| {}),
+            },
+            Ok(SignedIn::Refused) => self.wipes(),
             // Nothing of it is written from here on.
             Err(_) if it.sent.is_none() => self.corner("nova.turn = 0", |_| {}),
             _ => {}
@@ -316,14 +362,14 @@ impl Page {
             self.says_form();
         }
         if it.by.is_some() {
-            self.goes_back_from(&how);
+            self.goes_back_from(&how, it.from);
         }
         (it.done)(how);
     }
 
     /// What comes of it for the page of an agent. Where the person goes on it is theirs, and no agent reads there before they
     /// give it back.
-    fn goes_back_from(self: &Rc<Self>, how: &Result<SignedIn, Stop>) {
+    fn goes_back_from(self: &Rc<Self>, how: &Result<SignedIn, Stop>, from: String) {
         let Some(inner) = self.up.upgrade() else { return };
         let (reason, words) = match how {
             Ok(SignedIn::In) => return,
@@ -342,11 +388,8 @@ impl Page {
                 }
                 self.theirs.set(false);
                 // As `turns`, but never at once: the page itself is still telling us this, and would be closed in the middle.
-                let address = self.at();
-                let as_person = inner.sites.borrow().open(&address, self.who());
-                if as_person != self.as_person.get() {
-                    self.moves(if origin_of(&address).is_some() { &address } else { "about:blank" });
-                }
+                // And where it stands now the site can have written down as whom that was.
+                self.moves(&from);
                 return;
             }
         };

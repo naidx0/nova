@@ -1522,8 +1522,10 @@ impl Hand {
             Value::String(words) if !words.starts_with("css=") => self.by_words(words)?,
             _ => self.find(what)?,
         };
-        let says = "function(seen) { return nova.value(nova.follows([this], seen)[0]) + nova.unfolded(this) }";
-        let value = self.ask(&held, says, json!([self.shown()]))?;
+        let says = "function(seen, secrets) { const el = nova.follows([this], seen)[0]; \
+                    return nova.splits(secrets)(el) ? '(hidden)' : nova.value(el) + nova.unfolded(this) }";
+        let secrets = json!(self.line.shared.board().secrets);
+        let value = self.ask(&held, says, json!([self.shown(), secrets]))?;
         Ok(json!(self.line.shared.board().clean(value.as_str().unwrap_or_default().trim())))
     }
 
@@ -1534,14 +1536,14 @@ impl Hand {
         for frame in &frames {
             let secrets = json!(self.line.shared.board().secrets);
             let things = format!("nova.css({}, {secrets}).slice(0, 5000)", json!(path));
-            let ask = format!("nova.follows({things}, {seen}).map((el) => nova.value(el).trim())");
+            let ask = format!(
+                "((all, part) => all.map((el) => part(el) ? '(hidden)' : nova.value(el).trim()))(nova.follows({things}, {seen}), nova.splits({secrets}))"
+            );
             let list = evaluate(&self.line, &frame.session, frame.context, &ask)
                 .map_err(|no| if no == No::Over { no } else { No::Why(format!("\"{path}\" is not a CSS path.")) })?;
-            let board = self.line.shared.board();
-            all.extend(
-                list.as_array().into_iter().flatten().map(|v| json!(board.clean(v.as_str().unwrap_or_default()))),
-            );
+            all.extend(list.as_array().into_iter().flatten().map(|v| v.as_str().unwrap_or_default().to_owned()));
         }
+        let all = self.line.shared.board().clean_all(&all);
         if all.len() >= 5000 {
             self.line.record(|b| b.say(format!("Only the first 5000 of \"{path}\" were read.")));
         }

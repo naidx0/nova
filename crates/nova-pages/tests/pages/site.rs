@@ -628,10 +628,17 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
                 "robot" => ("onsubmit=\"event.preventDefault();who.hidden=false\"", "<button>Sign in</button><iframe id=who hidden width=300 height=300 src='/hcaptcha.com'></iframe>"),
                 "wrong" => ("onsubmit=\"event.preventDefault();p.setAttribute('aria-invalid','true')\"", "<button>Sign in</button>"),
                 "words" => ("onsubmit=\"event.preventDefault();out.textContent='We do not know you.'\"", "<button>Sign in</button><p id=out></p>"),
+                "hides" => ("onsubmit=\"event.preventDefault();this.hidden=true;fetch('/single')\"", "<button>Sign in</button>"),
                 _ => ("onsubmit='event.preventDefault()'", "<button>Sign in</button>"),
             };
             page(&format!("<form {form}><label>Name <input name=user></label><label>Password <input id=p name=pass type=password></label>{last}</form><script>setInterval(()=>{{if(window.p)document.title='letters '+p.value.length}},100)</script>"))
         }
+        // After a no it has the name in its address and in its field.
+        "/tells-name" => page(&format!("<form method=post action=/tells-name-no><label>Name <input name=user value='{}'></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>", field(query, "user"))),
+        "/tells-name-no" => (format!("Location: /tells-name?user={}\r\n", field(body, "user")), String::new()),
+        // No form for who is known.
+        "/asks-once" if cookie.contains("sid=") => ("Cache-Control: no-store\r\n".into(), page("<h1>Welcome</h1>").1),
+        "/asks-once" => ("Cache-Control: no-store\r\n".into(), page("<form method=post action=/enter><label>Name <input name=user></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>").1),
         // Its button sends it to another site than the form itself says, and is off until something is written.
         "/forms-elsewhere" => page(&format!("<form method=post action=/took><label>Name <input name=user></label><label>Password <input name=pass type=password oninput='b.disabled=false'></label><button id=b disabled formaction='http://localhost:{port}/took'>Sign in</button></form>")),
         // The name alone, and for who is not known the same once more.

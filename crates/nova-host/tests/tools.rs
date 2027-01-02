@@ -2353,7 +2353,7 @@ fn wants_in(names: &[&str], free: bool) -> PageAnswer {
     let names = names.iter().map(|it| it.to_string()).collect();
     PageAnswer {
         text: "Stopped here to sign in.".into(),
-        wants_in: Some(WantsIn { origin: SHOP.into(), names, free, opens: None }),
+        wants_in: Some(WantsIn { origin: SHOP.into(), names, free }),
         ..Default::default()
     }
 }
@@ -4685,36 +4685,39 @@ async fn an_older_window_signs_nobody_in_and_the_agent_hears_why() {
     assert!(p.w.notes(one).is_empty());
 }
 
-/// The vault is locked there, and the yes came from somewhere else perhaps. The talk says where somebody has to go, and the
-/// same line says later what came of it. An agent that can wait no longer hears that it goes on, and its next program hears
-/// the end of it.
+/// The passwords are locked there, and the yes came from somewhere else perhaps. The talk says where somebody has to go, and
+/// the same line says later what came of it. The agent that can wait no longer hears that it goes on.
 #[tokio::test]
 async fn while_the_passwords_are_locked_the_talk_says_where_they_are_opened() {
     let mut p = Place::new();
     let (one, run) = at_the_door(&mut p).await;
-    let mut locked = wants_in(&["ada"], false);
-    locked.wants_in.iter_mut().for_each(|it| it.opens = Some("Windows Hello on Desk".into()));
     for (came, says) in [(true, "Signed in to shop.example."), (false, "Not signed in to shop.example.")] {
         let (pages, asks, ends) = (p.w.pages.len(), p.w.asks(one).len(), p.w.ends(one).len());
         p.w.say(one, &run).await;
         p.w.until("the program", |w| w.pages.len() == pages + 1).await;
-        p.w.send(Up::Paged { id: p.w.pages[pages].id, answer: locked.clone() });
+        p.w.send(Up::Paged { id: p.w.pages[pages].id, answer: wants_in(&["ada"], false) });
         p.w.until("the question", |w| w.asks(one).len() == asks + 1).await;
         let ask = p.w.asks(one)[asks].id;
         p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
         p.w.until("the window signs in", |w| w.pages.len() == pages + 2).await;
-        assert_eq!(p.w.notes(one).last(), Some(&"Waiting for Windows Hello on Desk."));
+        let page = p.w.pages[pages + 1].page;
+        let tells = |opens: Option<&str>, signed_in| {
+            let tells = OnItsWay { page, opens: opens.map(Into::into), signed_in };
+            Up::Paged { id: Uuid::new_v4(), answer: PageAnswer { tells: Some(tells), ..Default::default() } }
+        };
+        let waits = "Waiting for Windows Hello on Desk.";
+        p.w.send(tells(Some("Windows Hello on Desk"), false));
+        p.w.until("where to go", |w| w.notes(one).last() == Some(&waits)).await;
         let still = PageAnswer { text: "Look again shortly.".into(), signs_in_still: true, ..Default::default() };
         p.w.send(Up::Paged { id: p.w.pages[pages + 1].id, answer: still });
         p.w.until("the end of the turn", |w| w.ends(one).len() == ends + 1).await;
         assert!(p.w.words(one).last().unwrap().contains("Look again shortly."));
-        assert_eq!(p.w.notes(one).last(), Some(&"Waiting for Windows Hello on Desk."));
-
-        p.w.say(one, &run.replace("signIn()", "read()")).await;
-        p.w.until("the next program", |w| w.pages.len() == pages + 3).await;
-        let answer = PageAnswer { ok: came, signed_in: came, text: "# A shop".into(), ..Default::default() };
-        p.w.send(Up::Paged { id: p.w.pages[pages + 2].id, answer });
-        p.w.until("the end of the turn", |w| w.ends(one).len() == ends + 2).await;
+        assert_eq!(p.w.notes(one).last(), Some(&waits));
+        p.w.send(tells(None, came));
+        p.w.until("what came of it", |w| w.notes(one).last() == Some(&says)).await;
+        // Said twice it says nothing more.
+        p.w.send(tells(None, !came));
+        p.w.wait(50).await;
         assert_eq!(p.w.notes(one).last(), Some(&says));
     }
     assert_eq!(p.w.notes(one).len(), 2, "one line each");

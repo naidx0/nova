@@ -119,11 +119,14 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
     if let Some(SignsIn { origin, name, always }) = signs {
         let Some(at) = at else { return super::not_here(nova, page, id) };
         web(nova).asked.insert(id, (at, SIGNS_IN));
-        return signed::signs_in_for(nova, page, by, (&origin, name), always, move |n, answer| {
-            if web(n).asked.remove(&id).is_some() {
-                n.ask(page, Up::Paged { id, answer });
-            }
-        });
+        return signed::signs_in_for(nova, signed::For { page, by, ask: id, limit }, (&origin, name), always);
+    }
+    // One is on its way there, and this program hears how it ends.
+    if let Some(at) = at
+        && signed::signs_in_still(nova, signed::For { page, by, ask: id, limit })
+    {
+        web(nova).asked.insert(id, (at, SIGNS_IN));
+        return signed::says_how(nova, page);
     }
     let Some((pages, at)) = seen(nova).pages.clone().zip(at) else { return super::not_here(nova, page, id) };
     let want = match want {
@@ -188,6 +191,7 @@ pub(super) fn said(nova: &Nova, page: ThingId, it: Answer) -> PageAnswer {
         wants_in: None,
         signed_in: false,
         signs_in_still: false,
+        tells: None,
         left: it.left,
         extended,
         set: None,
@@ -198,9 +202,13 @@ pub(super) fn said(nova: &Nova, page: ThingId, it: Answer) -> PageAnswer {
 
 /// Whoever asked does not wait any more.
 pub fn cut(nova: &mut Nova, id: Uuid) {
-    if let Some(&(at, run)) = seen(nova).asked.get(&id)
-        && let Some(pages) = &seen(nova).pages
-    {
+    let Some(&(at, run)) = seen(nova).asked.get(&id) else { return };
+    // A late yes at Hello finds nothing to go on with.
+    if run == SIGNS_IN {
+        web(nova).asked.remove(&id);
+        signed::signs_in_no_more(nova, id);
+    }
+    if let Some(pages) = &seen(nova).pages {
         if run == SIGNS_IN { pages.signs_in_no_more(at) } else { pages.cut_run(at, run) }
     }
 }
@@ -273,6 +281,7 @@ pub(super) fn waits(page: &super::Page) -> bool {
 
 /// Nobody has it: an agent may work there.
 fn free(nova: &mut Nova, thing: ThingId) {
+    signed::was_heard(nova, thing);
     seen(nova).with(thing, Pages::give_back);
     page_mut(nova, thing).into_iter().for_each(|p| p.hand = None);
 }

@@ -592,6 +592,9 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     let one = all.iter().any(is_one);
     if one {
         all.retain(is_one);
+        // The question names one place, and whatever else was wanted is not in there.
+        let door = all[0].0.clone();
+        all.retain(|it| it.0 == door);
     } else if let Some(wish) = wish.as_ref().filter(|it| !it.only.is_empty()) {
         all.retain(|it| wish.only.contains(&its(it)));
     }

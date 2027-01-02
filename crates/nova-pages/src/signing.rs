@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::both::{Page, Timer, all_pages};
+use super::enters::given_no_more;
 use super::{Inner, Pages};
 use crate::line::Job;
 use crate::signs::{Agents, Sent, has_marks, list_of, signed_in};
@@ -148,6 +149,7 @@ impl Pages {
     pub fn sign_out(&self, address: &str) {
         let site = site_of(address);
         let its = |page: &&Rc<Page>| page.uses() == Profile::Mine && site.is_some() && site_of(&page.at()) == site;
+        given_no_more(address);
         all_pages().iter().filter(its).for_each(|page| page.signed_out());
         #[cfg(target_os = "macos")]
         self.0.forgets(address);
@@ -579,6 +581,9 @@ impl Page {
                 page.tell(News::Signed { address: at, door: Some(sent.origin.clone()), marks });
                 page.offers(sent);
                 page.enters_done(any);
+                if any {
+                    page.wipes();
+                }
             }
         });
     }

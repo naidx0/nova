@@ -2065,10 +2065,7 @@ impl Host {
         let mut done = self.on_page_as(thing, proof, ids, page, want).await?;
         match done.wants_in.take() {
             Some(wants) => self.signs_in_there(thing, proof, ids, page, wants, done.text).await,
-            None => {
-                self.came_of_it(thing, page.id, Some(&done))?;
-                Ok(done)
-            }
+            None => Ok(done),
         }
     }
 

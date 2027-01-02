@@ -1680,6 +1680,7 @@ impl Host {
                 self.lent(id, lent);
                 self.answers.notify_waiters();
             }
+            Up::Paged { answer: nova_model::PageAnswer { tells: Some(it), .. }, .. } => self.signs_in_still(id, it),
             Up::Paged { id: ask, answer } => self.hands.came(id, ask, answer),
             Up::Busy(busy) => {
                 if let Some(window) = self.core().windows.get_mut(&id) {

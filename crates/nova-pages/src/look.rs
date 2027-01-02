@@ -351,7 +351,7 @@ fn once(line: &Line, all: bool) -> Step<(Seen, HashSet<i64>)> {
     {
         text.push_str(CODE);
     }
-    Ok((Seen { text: line.shared.board().clean(&text), things }, unplaced))
+    Ok((Seen { text: line.shared.board().clean_look(&text), things }, unplaced))
 }
 
 /// Who draws the frames that ask whether you are a person.

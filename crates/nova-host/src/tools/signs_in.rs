@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use nova_model::{
-    Answer, AskKind, AskState, Body, Choice, ItemId, Ms, PageAnswer, PageWant, SignsIn, Thing, ThingId, Wants, WantsIn,
+    Answer, AskKind, AskState, Body, Choice, ItemId, Ms, OnItsWay, PageAnswer, PageWant, SignsIn, Thing, ThingId,
+    Wants, WantsIn,
 };
 use nova_store::{Keep, Result, Write, now};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,7 @@ struct Asked {
 
 #[derive(Serialize, Deserialize)]
 struct Goes {
+    thing: ThingId,
     site: String,
     /// The line in the talk that says what it waits for. Later the same one says what came of it.
     note: Option<ItemId>,
@@ -98,26 +100,19 @@ impl Host {
         so_far: String,
     ) -> Result<PageAnswer> {
         let says = |words: &str| format!("{so_far}\n{words}").trim().to_owned();
-        let (origin, opens) = (wants.origin.clone(), wants.opens.clone());
+        let origin = wants.origin.clone();
         let (name, always) = match self.may_sign_in(thing, wants).await? {
             May::Yes { name, always } => (name, always),
             May::Not(words) => return Ok(PageAnswer { text: says(&words), ..Default::default() }),
         };
-        self.write(Keep::Disk, |w| {
-            let site = nova_model::house_of(&origin).to_owned();
-            let note = match opens {
-                Some(opens) => {
-                    let (id, run) = (ItemId::new(), run(w, thing)?);
-                    w.add(thing, id, run, Body::Note(format!("Waiting for {opens}.")))?;
-                    Some(id)
-                }
-                None => None,
-            };
-            w.keep(GOES, page.id.0, Some(&Goes { site, note }))
-        })?;
+        let site = nova_model::house_of(&origin).to_owned();
+        self.write(Keep::Disk, |w| w.keep(GOES, page.id.0, Some(&Goes { thing, site, note: None })))?;
         let signs_in = Some(SignsIn { origin, name, always });
         let done = self.in_page(thing, proof, ids, page, (PageWant::Look, signs_in)).await;
-        self.came_of_it(thing, page.id, done.as_ref().ok())?;
+        if !done.as_ref().is_ok_and(|it| it.signs_in_still) {
+            let is = done.as_ref().is_ok_and(|it| it.signed_in);
+            self.write(Keep::Disk, |w| came_of_it(w, page.id, is))?;
+        }
         let done = done?;
         if done.ok && !done.signed_in {
             return Ok(PageAnswer { text: says(OLDER), ..Default::default() });
@@ -125,33 +120,25 @@ impl Host {
         Ok(PageAnswer { text: says(&done.text), ..done })
     }
 
-    /// What the window said of this page last. When a sign-in went on there it is in the talk now what came of it. As whom is
-    /// not: others can read that talk, now or later.
-    pub(super) fn came_of_it(self: &Arc<Self>, thing: ThingId, page: ThingId, done: Option<&PageAnswer>) -> Result<()> {
-        if done.is_some_and(|it| it.signs_in_still) {
-            return Ok(());
+    /// The window that has this page says how it stands with a sign-in there, which can take longer than an agent waits.
+    pub(crate) fn signs_in_still(self: &Arc<Self>, window: u64, it: OnItsWay) {
+        if !self.core().windows.get(&window).is_some_and(|w| w.pages.contains(&it.page)) {
+            return;
         }
-        self.write(Keep::Disk, |w| {
-            let Some(Goes { site, note }) = w.kept::<Goes>(GOES, page.0)? else { return Ok(()) };
-            w.keep::<Goes>(GOES, page.0, None)?;
-            let is = done.is_some_and(|it| it.signed_in);
-            let says = Body::Note(format!("{} in to {site}.", if is { "Signed" } else { "Not signed" }));
-            match note.map_or(Ok(None), |id| w.item(id))? {
-                Some(mut item) => {
-                    item.body = says;
-                    w.put_item(item).map(|_| ())
-                }
-                None if is => {
-                    let run = run(w, thing)?;
-                    w.add(thing, ItemId::new(), run, says).map(|_| ())
-                }
-                None => Ok(()),
-            }
-        })
+        let kept = self.write(Keep::Disk, |w| {
+            let Some(opens) = it.opens else { return came_of_it(w, it.page, it.signed_in) };
+            let Some(goes) = w.kept::<Goes>(GOES, it.page.0)?.filter(|it| it.note.is_none()) else { return Ok(()) };
+            let (id, run) = (ItemId::new(), run(w, goes.thing)?);
+            w.add(goes.thing, id, run, Body::Note(format!("Waiting for {opens}.")))?;
+            w.keep(GOES, it.page.0, Some(&Goes { note: Some(id), ..goes }))
+        });
+        if let Err(e) = kept {
+            eprintln!("What became of a sign-in could not be written down: {e}");
+        }
     }
 
     async fn may_sign_in(self: &Arc<Self>, thing: ThingId, wants: WantsIn) -> Result<May> {
-        let WantsIn { origin, mut names, free, .. } = wants;
+        let WantsIn { origin, mut names, free } = wants;
         names.truncate(FEW);
         let id = Uuid::now_v7();
         enum Now {
@@ -209,6 +196,26 @@ impl Host {
         let it = self.write(Keep::Disk, |w| said(w, thing, &origin, &named))?;
         Ok(it.unwrap_or_else(|| May::Not(held.words())))
     }
+}
+
+/// A sign-in on this page is over, and the talk says what came of it. As whom is not in there: others can read it, now or
+/// later.
+fn came_of_it(w: &mut Write, page: ThingId, signed_in: bool) -> Result<()> {
+    let Some(Goes { thing, site, note }) = w.kept::<Goes>(GOES, page.0)? else { return Ok(()) };
+    w.keep::<Goes>(GOES, page.0, None)?;
+    let says = Body::Note(format!("{} in to {site}.", if signed_in { "Signed" } else { "Not signed" }));
+    match note.map_or(Ok(None), |id| w.item(id))? {
+        Some(mut item) => {
+            item.body = says;
+            w.put_item(item)?;
+        }
+        None if signed_in => {
+            let run = run(w, thing)?;
+            w.add(thing, ItemId::new(), run, says)?;
+        }
+        None => {}
+    }
+    Ok(())
 }
 
 /// What the person said of this thread at this address and was not used yet. A yes is for the agent that the question named,

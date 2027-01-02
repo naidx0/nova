@@ -1289,6 +1289,8 @@ pub enum Stop {
     More,
     /// It asks at another address, and nothing is kept for that one.
     Elsewhere(String),
+    /// The page went to another address before anything began there.
+    Moved(String),
     /// Its form would send it to another address. Nothing stands there.
     Goes(String),
     /// It is written there, and what the button does, or whether it does anything, nobody but the person can say.
@@ -1312,6 +1314,7 @@ impl std::fmt::Display for Stop {
             Self::More => f.write_str("This form asks for more than a name and a password. Fill in the rest yourself."),
             Self::Goes(_) => f.write_str("This form goes to another address, so nothing was filled in."),
             Self::Elsewhere(at) => write!(f, "The site asks at another address, {at}. Nothing was filled in there."),
+            Self::Moved(at) => write!(f, "The page is at another address now, {at}. Nothing was filled in there."),
             Self::Press => f.write_str("Filled in. Press Sign in yourself."),
             Self::Robot => f.write_str("The site wants to check that you're not a robot. Finish it yourself."),
             Self::Silent => f.write_str("The site hasn't answered yet. Check the page."),
@@ -1334,6 +1337,8 @@ pub struct Trying {
     pub sent: Option<bool>,
     /// The agent that has the page, where it is for one.
     pub by: Option<Uuid>,
+    /// Where its page was. It goes back there when nobody was signed in, for the address after that can hold the name.
+    pub from: String,
     /// The page begins anew for it, and no form stands there yet.
     pub waits: bool,
     /// Another document is there since then.
@@ -1360,6 +1365,7 @@ impl Trying {
             turn: 0,
             sent: None,
             by,
+            from: String::new(),
             waits,
             changed: false,
             began: now,

@@ -1276,6 +1276,26 @@ fn a_question_that_comes_from_another_computer_by_itself_is_none() {
     assert!(s.all("#yes-picks").is_empty(), "nobody waits any more");
 }
 
+/// The question names one address. Whatever else the same request wants stays here, and is not among those to pick.
+#[test]
+fn a_request_for_several_addresses_gets_only_the_one_in_the_question() {
+    let mut s = Screen::new();
+    let all = [
+        ("https://bread.example", "ada", "one"),
+        ("https://bread.example", "bob", "two"),
+        ("https://cake.example", "eve", "three"),
+    ];
+    saves(&mut s, &all);
+    let only = ["https://bread.example", "https://cake.example"];
+    let only = only.map(|it| nova_pages::mark_of_one("one", it, None)).into();
+    let wish = Some(Wish { id: Uuid::new_v4(), lock: "AAAA".into(), only });
+    let ask = PasswordsAsk { id: Uuid::new_v4(), device: "one".into(), name: "Office PC".into(), wish, which: false };
+    s.window.nova.hear(HERE, vec![Down::Passwords(ask)]);
+    s.run(300.0);
+    assert_eq!(s.says(".yes-title"), "Send your password for bread.example to Office PC?");
+    assert_eq!(s.each(PICKS), ["ada", "bob"]);
+}
+
 /// What hurts most when it is lost is seen first, whatever its address looks like. The rest is one line.
 #[test]
 fn banks_and_mail_are_seen_first_and_hundreds_of_others_are_one_line() {

@@ -124,9 +124,6 @@ pub struct WantsIn {
     /// The person said "Always here", so nobody is asked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free: bool,
-    /// The passwords are locked there now, and this opens them: "Windows Hello on Desk".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opens: Option<String>,
 }
 
 /// What the person says to it. Where several can sign in the first two are the names in place of them.
@@ -170,10 +167,13 @@ pub struct PageAnswer {
     /// The answer to `SignsIn`: it is signed in there now.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed_in: bool,
-    /// The same, but nobody knows yet: the person has to do something there first. It goes on, and the next answer of this
-    /// page says what came of it.
+    /// The same, but nobody knows yet: the person has to do something there first. It goes on, and `tells` says later what
+    /// came of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signs_in_still: bool,
+    /// Nobody waits for this one. It is what became of a sign-in since then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tells: Option<OnItsWay>,
     /// Nobody sits there, so it ended before this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<Undone>,
@@ -189,6 +189,18 @@ pub struct PageAnswer {
     /// The pages of the web that it read there, in their order. An older window does not say it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read: Vec<crate::sources::Seen>,
+}
+
+/// A sign-in for an agent, while it goes on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnItsWay {
+    pub page: ThingId,
+    /// It waits for the person to open their passwords, and this is where: "Windows Hello on Desk".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
+    /// Else it is over, and came to this.
+    #[serde(default)]
+    pub signed_in: bool,
 }
 
 /// What the person says to a thread that comes to a site where they are signed in.

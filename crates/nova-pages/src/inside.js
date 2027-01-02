@@ -190,8 +190,44 @@
   const known = () => [...new Set([...secrets(), ...before])].sort((a, b) => b.length - a.length);
   // Whoever looks for words in the page looks in this. Else a secret could be found letter by letter.
   const mask = (text, all = known()) => {
-    for (const s of all) if (text === s || s.length >= 4) text = text.replaceAll(s, "(hidden)");
+    for (const s of all) {
+      if (text === s || s.length >= 4) text = text.replaceAll(s, "(hidden)");
+      // In capitals it is as good. A short one stands by chance in many a word.
+      if (s.length >= 6 && lower(text).includes(lower(s))) text = text.replace(new RegExp(s.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"), "giu"), "(hidden)");
+    }
     return text;
+  };
+  const lower = (s) => s.toLowerCase();
+  // Letter by letter it can be read as well, so this is what of a text counts there.
+  const tight = (s) => lower(s.replace(/[\s\p{P}\p{S}\p{C}]+/gu, ""));
+  const apart = (more = []) => [...new Set([...known(), ...more].map(tight).filter((s) => s.length >= 6))];
+  // Says of an element whether it holds a part of a secret and the letters around it the rest: one by one they could be read.
+  const splits = (more) => {
+    const long = apart(more), all = [];
+    for (const seen of long.length ? [false, true] : []) {
+      const from = [], signs = [], next = [document.documentElement];
+      let text = "";
+      const adds = (words, el) => {
+        const s = tight(words);
+        text += s;
+        for (let n = 0; n < s.length; n++) from.push(el);
+        if (!s && words.trim()) signs.push([text.length, el]);
+      };
+      for (let it; (it = next.pop()); ) {
+        if (it.nodeType === 3) {
+          if (!seen || it.parentElement?.getClientRects().length) adds(it.data, it.parentNode);
+        } else if (it.nodeType !== 1 || !SILENT.test(it.localName)) {
+          if (/^(input|textarea)$/.test(it.localName)) adds(String(it.value), it);
+          else next.push(...[...(it.shadowRoot ?? it).childNodes].reverse());
+        }
+      }
+      for (const s of long) for (let at = text.indexOf(s); at >= 0; at = text.indexOf(s, at + 1)) {
+        const holds = new Map();
+        for (let el of from.slice(at, at + s.length)) for (; el; el = el.parentNode ?? el.host) holds.set(el, (holds.get(el) ?? 0) + 1);
+        all.push([s.length, holds, new Set(signs.filter(([n]) => n >= at && n <= at + s.length).map(([, el]) => el))]);
+      }
+    }
+    return (el) => all.some(([whole, holds, signs]) => (holds.has(el) ? holds.get(el) < whole : signs.has(el)));
   };
   const cover = (on) => {
     secrets();
@@ -855,6 +891,7 @@
     asksIn: () => everywhere("input").some((el) =>
       el.type === "password" || (secret.has(el) && !isCard(el)) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,
+    splits,
     words,
     // Whether it is still there. From now on the hand follows it.
     keeps: (el) => { if (el.isConnected) hold(el); return el.isConnected; },
@@ -1070,8 +1107,8 @@
       const held = [...secret.keys()].filter((el) => el.hasAttribute("value")).map((el) => [el, el.getAttribute("value")]);
       for (const [el] of held) el.removeAttribute("value");
       try {
-        const found = [...document.querySelectorAll(path)], all = path.includes("[") ? known().filter((s) => s.length >= 4) : [];
-        const tells = (el) => [...el.attributes].some((it) => all.some((s) => it.value.includes(s)));
+        const found = [...document.querySelectorAll(path)], all = path.includes("[") ? known().filter((s) => s.length >= 4).map(lower) : [];
+        const tells = (el) => [...el.attributes].some((it) => all.some((s) => lower(it.value).includes(s)));
         return all.length && [...document.querySelectorAll("*")].some(tells) ? [] : found;
       } finally {
         for (const [el, value] of held) el.setAttribute("value", value);
@@ -1079,14 +1116,13 @@
     },
     // A secret stands in the words of the page or in a field for something else, where a picture would show it.
     stands() {
-      const all = known().filter((s) => s.length >= 4), has = (text) => all.some((s) => text.includes(s));
-      // Letter by letter it can be read as well.
-      const tight = (s) => s.replace(/[\s\p{P}\p{S}\p{C}]+/gu, ""), long = all.map(tight).filter((s) => s.length >= 6);
-      const apart = (text) => long.some((s) => text.includes(s));
+      const all = known().filter((s) => s.length >= 4).map(lower), has = (text) => all.some((s) => lower(text).includes(s));
+      const long = apart(), spread = (text) => long.some((s) => tight(text).includes(s));
       // One that came or got its number since they were covered stands there as it is.
       return [...secret.keys()].some((el) => el.value && el.isConnected && !isCovered(el)) || all.length > 0 &&
-        (has(document.body?.innerText ?? "") || apart(tight(document.body?.innerText ?? "")) ||
-        [...document.querySelectorAll(FIELDS)].some((el) => !secret.has(el) && has(String(el.value))));
+        (has(document.body?.innerText ?? "") || spread(document.body?.innerText ?? "") ||
+        [...document.querySelectorAll(FIELDS)].some((el) => !secret.has(el) && has(String(el.value))) ||
+        spread(everywhere("input").filter((el) => !secret.has(el) && isTyped(el)).map((el) => el.value).join("")));
     },
     // Comes back when something changed since `seen`, a number that it gave before. `all`: also for what goes on by itself.
     stirs: (seen, all) => {
@@ -1096,8 +1132,9 @@
       if (all && goesOn()) return ++stirred;
       return new Promise((done) => { hears = () => { hears = null; done(stirred); }; });
     },
-    // What a person wrote into the fields for secrets goes before an agent comes. False: the page put it back.
-    wipe() {
+    // What a person wrote into the fields for secrets goes before an agent comes. False: the page put it back. `name`: and as
+    // whom Nova tried to sign in, wherever that stands in a field.
+    wipe(name) {
       // And what Nova was about to write there is for nobody any more.
       nova.turn = 0;
       press = null;
@@ -1106,6 +1143,7 @@
         if (el.value) nova.set(el, "");
         secret.set(el, "");
       }
+      if (name) for (const el of everywhere("input")) if (isName(el) && el.value === name) nova.set(el, "");
       return [...persons].every((el) => !el.value || !el.isConnected);
     },
     // For the person's press in Nova's window, and only at this site.
