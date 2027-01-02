@@ -3,7 +3,6 @@
 //! (`surface`), and [`SurfaceConfig::opaque`](crate::gpu::types::SurfaceConfig)
 //! promises that what a frame left in the drawable's alpha does not show.
 
-use naga::ShaderStage;
 use windows::Win32::{
 	Foundation::E_FAIL,
 	Graphics::{
@@ -15,15 +14,18 @@ use windows::Win32::{
 	},
 };
 
-use super::{
-	context::Immediate,
-	device::Shared,
-	fxc,
-	hlsl::{Hlsl, profile},
-	resources::Texture,
-};
+use super::{context::Immediate, device::Shared, resources::Texture};
 
 /// One triangle over the whole target, writing 1.
+///
+/// Nova: what the compiler of Windows makes of `HLSL`. It is brought along, so
+/// nobody compiles it, and nobody looks for it on the disk.
+const VERTEX: &[u8] = include_bytes!("seal-vs.bin");
+const PIXEL: &[u8] = include_bytes!("seal-ps.bin");
+
+/// What both were made of: `fxc /Ges /T vs_5_0 /E vs /Fo seal-vs.bin`, and the
+/// same with `ps`.
+#[cfg(test)]
 const HLSL: &str = "
 float4 vs(uint id : SV_VertexID) : SV_Position {
 	float2 uv = float2((id << 1) & 2, id & 2);
@@ -43,19 +45,6 @@ pub(super) struct Seal {
 
 impl Seal {
 	pub(super) fn new(shared: &Shared) -> windows::core::Result<Self> {
-		// Nova: from the disk, as all others, once they were compiled.
-		let compile = |entry: &str, stage| {
-			let hlsl = Hlsl {
-				source:         HLSL.into(),
-				entry:          entry.into(),
-				vertex_index:   None,
-				instance_index: None,
-			};
-			fxc::bytecode(&hlsl, profile(stage))
-				.map_err(|error| windows::core::Error::new(E_FAIL, error))
-		};
-		let vs = compile("vs", ShaderStage::Vertex)?;
-		let ps = compile("ps", ShaderStage::Fragment)?;
 		let mut desc = D3D11_BLEND_DESC::default();
 		desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
 			RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALPHA.0 as u8,
@@ -66,10 +55,10 @@ impl Seal {
 		unsafe {
 			shared
 				.device
-				.CreateVertexShader(&vs, None, Some(&mut vertex))?;
+				.CreateVertexShader(VERTEX, None, Some(&mut vertex))?;
 			shared
 				.device
-				.CreatePixelShader(&ps, None, Some(&mut pixel))?;
+				.CreatePixelShader(PIXEL, None, Some(&mut pixel))?;
 			shared.device.CreateBlendState(&desc, Some(&mut blend))?;
 		}
 		let missing = || windows::core::Error::from_hresult(E_FAIL);
@@ -113,8 +102,11 @@ impl Seal {
 mod tests {
 	use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::w};
 
-	use super::Seal;
-	use crate::gpu::{Adapter, InstanceDesc, d3d11::Direct3D11};
+	use super::{HLSL, PIXEL, Seal, VERTEX};
+	use crate::gpu::{
+		Adapter, InstanceDesc,
+		d3d11::{Direct3D11, fxc},
+	};
 
 	/// Nobody brought these two, so the first start of each version loaded the
 	/// compiler for them alone.
@@ -130,8 +122,16 @@ mod tests {
 		});
 		// SAFETY: it only asks.
 		let compiler = || unsafe { GetModuleHandleW(w!("d3dcompiler_47.dll")) };
-		assert!(compiler().is_err(), "somebody else needs it, so this test sees nothing");
+		assert!(compiler().is_err(), "somebody else loads it");
 		Seal::new(&device.0.raw.0).unwrap();
 		assert!(compiler().is_err(), "the compiler is there");
+	}
+
+	#[test]
+	fn nova_what_seals_a_window_was_made_of_what_stands_here() {
+		for (entry, profile, brought) in [("vs", "vs_5_0", VERTEX), ("ps", "ps_5_0", PIXEL)] {
+			let made = fxc::compile(HLSL, entry, profile).unwrap();
+			assert!(*made == *brought, "seal-{entry}.bin is to be written anew");
+		}
 	}
 }
