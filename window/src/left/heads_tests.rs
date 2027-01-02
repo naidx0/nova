@@ -586,6 +586,151 @@ fn new_group_is_in_sight_in_a_long_list_and_over_the_page() {
     assert_eq!(s.all(".left.over #naming").len(), 1);
 }
 
+/// One pane alone, and the pointer at the edge brought the list over it.
+fn at_the_edge() -> Screen {
+    let (mut s, _) = sessions(&["Till"]);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    for name in ["Shop", "Taxes"] {
+        s.window.nova.act(|d| _ = d.make_group(name));
+    }
+    s.key(Key::Enter, Modifiers { primary: true, shift: true, ..Modifiers::default() });
+    s.run(400.0);
+    for y in [400.0, 401.0] {
+        moves(&mut s, (2.0, y));
+        s.run(500.0);
+    }
+    assert!(s.window.nova.large() && wide(&mut s) > 200.0, "the list came");
+    s
+}
+
+fn wide(s: &mut Screen) -> f32 {
+    let list = s.one(".left");
+    s.rect(list)[2]
+}
+
+/// It does not go with a head in the hand. Once that is empty it goes as it does for any pointer that left it.
+#[test]
+fn the_list_at_the_edge_goes_when_a_head_is_let_go_outside_of_it() {
+    for how in ["let go", "Escape", "away"] {
+        let mut s = at_the_edge();
+        let from = at(&mut s, "Taxes");
+        let to = (900.0, from.1 - 20.0);
+        s.carries(from, to);
+        s.run(600.0);
+        assert!(crate::moving::is_held(&s.window.nova) && wide(&mut s) > 200.0, "{how}: it stays for the hand");
+        match how {
+            "Escape" => s.key(Key::Escape, Modifiers::default()),
+            "away" => crate::moving::breaks(&mut s.window.ui),
+            _ => lets_go(&mut s, to),
+        }
+        s.run(600.0);
+        assert!(s.window.nova.large() && !crate::moving::is_held(&s.window.nova), "{how}");
+        assert_eq!(wide(&mut s), 0.0, "{how}: nobody is there any more");
+    }
+}
+
+/// Also when the hand was outside on its way.
+#[test]
+fn the_list_at_the_edge_stays_when_a_head_is_let_go_in_it() {
+    let mut s = at_the_edge();
+    let from = at(&mut s, "Taxes");
+    s.carries(from, (900.0, from.1));
+    s.run(300.0);
+    let to = (from.0, from.1 - 20.0);
+    moves(&mut s, to);
+    lets_go(&mut s, to);
+    s.run(600.0);
+    assert!(wide(&mut s) > 200.0, "the pointer is over it");
+    moves(&mut s, (900.0, 400.0));
+    s.run(600.0);
+    assert_eq!(wide(&mut s), 0.0);
+}
+
+fn group(s: &Screen, id: ThingId) -> Option<String> {
+    s.window.nova.desk.thing(id).unwrap().group.clone()
+}
+
+/// Its group is closed, so it has no line that one sees. It is a session all the same.
+#[test]
+fn the_tab_of_a_session_in_a_closed_group_begins_a_new_one() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    s.window.nova.act(|d| {
+        let name = d.make_group("Shop");
+        d.put_in_group(all[0], Some(&name));
+    });
+    s.run(600.0);
+    if s.window.nova.desk.is_unfolded(Some("Shop")) {
+        s.window.nova.act(|d| d.fold_group("Shop"));
+    }
+    s.run(600.0);
+    assert!(s.all(&format!("[id=\"in-{}\"]", all[0])).is_empty(), "nobody sees its line");
+    let tabs = s.window.nova.desk.tabs();
+    let tab = tabs.iter().find(|it| it.main.thing() == Some(all[0])).unwrap().id;
+    drop(tabs);
+    let (tab, list) = (s.one(&format!("#tab-{tab}")), s.one(".left .list"));
+    let (from, to) = (s.middle(tab), s.middle(list));
+    s.carries(from, to);
+    s.run(100.0);
+    assert!(!s.window.nova.desk.is_unfolded(Some("Shop")), "it is still closed");
+    assert_eq!(s.all(NEW).len(), 1);
+    let to = s.middle(s.one(NEW));
+    moves(&mut s, to);
+    moves(&mut s, to);
+    lets_go(&mut s, to);
+    assert_eq!(group(&s, all[0]).as_deref(), Some("New group"));
+}
+
+/// What is pinned stands in no group. Who puts it into a new one wants it there.
+#[test]
+fn a_pinned_session_goes_into_the_new_group_and_is_pinned_no_more() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    s.window.nova.act(|d| d.pin(all[0], true));
+    s.run(600.0);
+    let row = row_of(&s, all[0]);
+    let from = s.middle(row);
+    s.carries(from, (from.0 + 40.0, from.1 + 2.0));
+    s.run(200.0);
+    let to = s.middle(s.one(NEW));
+    moves(&mut s, to);
+    moves(&mut s, to);
+    lets_go(&mut s, to);
+    assert_eq!(group(&s, all[0]).as_deref(), Some("New group"));
+    assert!(!s.window.nova.desk.thing(all[0]).unwrap().pinned);
+    assert_eq!(s.all(&format!(".left [id=\"in-{}\"]", all[0])).len(), 1, "it stands in it");
+}
+
+/// Somebody deletes it in another window, or in the same moment in which it is let go.
+#[test]
+fn a_session_that_is_gone_begins_no_group() {
+    for at_once in [false, true] {
+        let (mut s, all) = sessions(&["Till", "Receipt"]);
+        let mut two = s.second();
+        two.until("it is there too", |s| s.window.nova.desk.thing(all[0]).is_some());
+        s.run(600.0);
+        let row = row_of(&s, all[0]);
+        let from = s.middle(row);
+        s.carries(from, (from.0 + 40.0, from.1 + 2.0));
+        s.run(200.0);
+        let to = s.middle(s.one(NEW));
+        moves(&mut s, to);
+        moves(&mut s, to);
+        assert_eq!(s.says(".gives-to"), "Into a new group");
+        if at_once {
+            s.window.nova.act(|d| d.delete(all[0]));
+        } else {
+            two.window.nova.act(|d| d.delete(all[0]));
+            two.run(200.0);
+            s.until("it is gone", |s| s.window.nova.desk.thing(all[0]).is_none());
+            s.run(200.0);
+            assert!(s.all(NEW).is_empty(), "there is nothing to begin it with");
+            assert!(s.all(".gives-to").is_empty(), "and nobody says so");
+        }
+        lets_go(&mut s, to);
+        assert_eq!(s.window.nova.desk.own_groups(), [""; 0], "at once {at_once}");
+        assert!(s.all("#naming").is_empty(), "at once {at_once}");
+    }
+}
+
 const SAID: [&str; 12] = [
     "Plan for the week",
     "Receipt one cent off",

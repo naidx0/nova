@@ -336,3 +336,87 @@ fn an_older_nova_reads_the_row_and_a_newer_one_reads_the_old() {
     let read: nova_model::Thing = serde_json::from_value(old).unwrap();
     assert_eq!(read.heads, None);
 }
+
+/// Two windows that do not hear of each other, each at one of my computers, put something in the same moment.
+#[test]
+fn of_two_orders_of_the_same_moment_all_take_the_same_one() {
+    for turned in [false, true] {
+        let mut w = world(2);
+        let mut other = App::new(2, 17);
+        other.settle(&mut w.all, &mut w.rng);
+        ["Print", "Taxes", "Website"].iter().for_each(|it| _ = other.desk.make_group(it));
+        other.settle(&mut w.all, &mut w.rng);
+        w.app.cut(&mut w.all, 1);
+        other.cut(&mut w.all, 0);
+        other.now = other.now.max(w.app.now) + 1_000;
+        w.app.now = other.now;
+        (w.act(), other.act(&mut w.all));
+        let (one, two) = if turned { ("Website", "Taxes") } else { ("Taxes", "Website") };
+        w.app.desk.put_head(one, Some(""));
+        other.desk.put_head(two, Some(""));
+        (w.act(), other.act(&mut w.all));
+        let at = |it: &World, c| kept(it, c).map(|it| it.at);
+        assert!(at(&w, 0).is_some() && at(&w, 0) == at(&w, 1), "the same moment");
+        for _ in 0..2 {
+            w.rest();
+            other.settle(&mut w.all, &mut w.rng);
+        }
+        assert_eq!(kept(&w, 0), kept(&w, 1), "turned {turned}");
+        let mut new = App::new(2, 23);
+        new.settle(&mut w.all, &mut w.rng);
+        ["Print", "Taxes", "Website"].iter().for_each(|it| _ = new.desk.make_group(it));
+        new.settle(&mut w.all, &mut w.rng);
+        for app in [&w.app, &other, &new] {
+            assert_eq!(heads_of(app), ["Website", "Default", "Print", "Taxes"], "turned {turned}");
+        }
+    }
+}
+
+/// A time that no clock shows would be the last word for good.
+#[test]
+fn an_order_from_the_end_of_all_time_is_none() {
+    for from_a_window in [false, true] {
+        let mut w = world(1);
+        let heads_then = Sorted { by: SortedBy::Hand, hand: vec!["Taxes".into()], at: Ms::MAX };
+        if from_a_window {
+            let bytes = serde_json::to_vec(&serde_json::json!({ "heads": heads_then })).unwrap();
+            w.app.desk.hear_shared("taste", &bytes);
+        } else {
+            let nova = w.app.desk.nova().unwrap();
+            w.all[0].change(nova, |it| it.heads = Some(heads_then));
+        }
+        w.rest();
+        puts(&mut w, "Website", Some(""));
+        w.rest();
+        assert_eq!(heads(&w), ["Website", "Default", "Print", "Taxes"], "{from_a_window}");
+        assert_eq!(kept(&w, 0).map(|it| it.hand), Some(vec!["Website".into()]), "{from_a_window}");
+    }
+}
+
+/// An engine takes two thousand names. Those that do not show go first, and not what I put there now.
+#[test]
+fn names_that_are_gone_make_room_for_those_that_show() {
+    let mut w = world(1);
+    let (nova, at) = (w.app.desk.nova().unwrap(), w.app.now);
+    let hand = (0..2_000).map(|n| format!("Gone {n}")).collect();
+    w.all[0].change(nova, |it| it.heads = Some(Sorted { by: SortedBy::Hand, hand, at }));
+    w.rest();
+    puts(&mut w, "", None);
+    w.rest();
+    assert_eq!(heads(&w), ["Print", "Taxes", "Website", "Default"]);
+    assert_eq!(kept(&w, 0).map(|it| it.hand.len()), Some(2_000));
+}
+
+#[test]
+fn default_has_its_place_also_behind_more_groups_than_there_is_room_for() {
+    let mut w = world(1);
+    for n in 0..2_000 {
+        w.app.desk.make_group(&format!("A {n:04}"));
+    }
+    w.rest();
+    puts(&mut w, "", None);
+    w.rest();
+    let hand = kept(&w, 0).expect("an order").hand;
+    assert_eq!((hand.len(), hand.last().map(String::as_str)), (2_000, Some("")));
+    assert!(heads(&w).iter().position(|it| it == "Default") > Some(1_900));
+}

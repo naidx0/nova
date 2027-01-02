@@ -803,6 +803,18 @@ async fn the_main_agent_is_always_there_and_stays() {
         w.ok(Act::Heads { id, heads: sorted(if at == 5 { &["Shop", ""] } else { &["", "Shop"] }, at) }).await;
         assert_eq!(w.thing(nova).heads, Some(sorted(&["Shop", ""], 5)), "the later word counts");
     }
+    // Of two of the same moment one counts, whichever comes first, or two computers would have two orders.
+    for (at, turned) in [(6, false), (7, true)] {
+        let mut both = [&["Shop", ""], &["", "Shop"]];
+        if turned {
+            both.reverse();
+        }
+        for hand in both {
+            w.ok(Act::Heads { id, heads: sorted(hand, at) }).await;
+        }
+        assert_eq!(w.thing(nova).heads, Some(sorted(&["Shop", ""], at)), "turned {turned}");
+    }
+    assert_eq!(w.no(Act::Heads { id, heads: sorted(&["Shop"], i64::MAX) }).await, NoCode::Invalid);
     // The same for how helpers are shown: a list or a board.
     let board = |on, at| nova_model::Board { on, at };
     assert_eq!(w.no(Act::Board { id: other, board: board(true, 5) }).await, NoCode::Invalid);
