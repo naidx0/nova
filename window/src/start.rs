@@ -687,8 +687,8 @@ impl Doc for Window {
         let still = self.shown.is_none_or(|at| at.elapsed() > STILL);
         self.nova.undrawn = self.away || self.ui.occluded() || still && self.rate.covers();
         let was = std::mem::replace(&mut self.nova.unseen, self.rate.behind || self.nova.undrawn);
-        // From that picture on it looks for the end of it, see `Rate::hidden`.
-        if self.nova.unseen && !was && crate::pages::any_in_front(&self.nova) {
+        // From that picture on it looks for the end of it, see `Rate::hidden`. What the system hides it also shows again.
+        if self.nova.unseen && !was && !self.ui.occluded() && crate::pages::any_in_front(&self.nova) {
             self.ui.wake_at(self.ui.now);
         }
         self.rate.came |= self.nova.listen();
