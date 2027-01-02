@@ -2484,6 +2484,7 @@ impl Worker {
                 let name = self.host.label_of(&pick.agent);
                 let not_sent = |w: &mut Write| {
                     let Some(item) = attempt.waiting(w, &pick)? else { return Ok(()) };
+                    fork::never_ran(w, self.thing)?;
                     not_sent(w, item, &pick, &name, &why)
                 };
                 while let Err(e) = self.host.write(Keep::Disk, not_sent) {
@@ -2664,7 +2665,7 @@ impl Worker {
             accounts::had(w, self.thing, &pick.agent)?;
             if soon.is_none() {
                 w.prepare_talk(self.thing, &pick.agent, table)?;
-                fork::looks(w, &host, self.thing, &pick.agent)?;
+                fork::looks(w, &host, self.thing, &pick.agent, since || began && !hears_anew)?;
             }
             if !hears_anew {
                 skills::prepare(w, self.thing, &pick.agent, &skills)?;
@@ -2673,7 +2674,8 @@ impl Worker {
         }) else {
             return no("Nova couldn't read its data.".into());
         };
-        // Of a session that Nova did not begin. Nothing of Nova was told there yet, so nothing in it can be outdated.
+        // A copy. Of a session that Nova did not begin: nothing of Nova was told there yet, so nothing in it can be outdated.
+        // Of a fork: `looks` has just seen to that.
         let mut original = resume.as_deref().and_then(nova_agents::original).map(str::to_owned);
         if (since || began && !hears_anew) && original.is_none() {
             resume = None;
@@ -2698,7 +2700,7 @@ impl Worker {
         let gate = host.gate(agent.name());
         let (mut until, mut told_anew) = (None, false);
         // Its words are here too, so nobody waits as long for a copy of all that its program kept of a talk.
-        let (most, mut slow) = (fork::waits(&host, self.thing, original.is_some()), false);
+        let (most, mut slow, mut late) = (fork::waits(&host, self.thing, original.is_some()), false, false);
         loop {
             if std::mem::take(&mut slow) {
                 until = None;
@@ -2821,14 +2823,18 @@ impl Worker {
                 }
             };
             let Some(came) = came else {
-                if original.is_some() && fork::is_told(&host, self.thing, &pick.agent) {
-                    (resume, original, slow) = (None, None, true);
+                // Perhaps it was not the copy, so that stays until its agent is there without it.
+                if original.is_some() && fork::is_one(&host, self.thing) {
+                    (resume, original, slow, late) = (None, None, true, true);
                     continue;
                 }
                 return no(format!("{name} didn't start in time."));
             };
             match came {
                 Ok((session, found, model, opened)) => {
+                    if late {
+                        fork::is_told(&host, self.thing, &pick.agent);
+                    }
                     if agent.opens_without_sign_in() {
                         host.lifts_refusal(&pick.agent);
                     }
@@ -2890,7 +2896,11 @@ impl Worker {
                 // It may be the old talk that it cannot open. Nothing was sent yet, so trying without it is safe.
                 Err(_) if resume.is_some() && (self.ahead || self.superseded()) => return Started::Leave,
                 // Of a fork everything that was said is here, and nobody waits for the person to say so.
-                Err(_) if original.is_some() && fork::is_told(&host, self.thing, &pick.agent) => {
+                Err(Why::Failed(words))
+                    if original.is_some()
+                        && nova_agents::opens_no_copy(&words)
+                        && fork::is_told(&host, self.thing, &pick.agent) =>
+                {
                     (resume, original) = (None, None);
                 }
                 // It is to go on with all that its agent knew. To begin without that is for the person to say.

@@ -79,6 +79,20 @@ pub fn wants(w: &mut Write, thing: ThingId, who: Option<Who>) -> Result<()> {
     w.put_thing(it)
 }
 
+/// It goes into another project. Its copy is one of the old project, so that has to be empty, and the next one is of the new one.
+/// True: its program stood in the old one.
+pub fn moves(w: &mut Write, host: &Host, thing: ThingId, to: WorkspaceId, holds: bool) -> Result<bool> {
+    let Some(mut it) = w.thing(thing)?.filter(|it| it.workspace != to) else { return Ok(false) };
+    let Some(copy) = &it.copy else { return Ok(false) };
+    let there = copy.there();
+    if holds || copy.moves() || copy.waits() || there && it.busy() {
+        return refuse(NoCode::Late, "Apply or discard its changes first.");
+    }
+    it.copy = if host.no_copy(w, to)?.is_some() { None } else { Some(host.copied(w, thing, to)?) };
+    w.put_thing(it)?;
+    Ok(there)
+}
+
 /// What an agent hears of its copy when it begins.
 pub fn about(it: &Copied) -> String {
     let env = if it.no_env {
@@ -116,6 +130,15 @@ impl Host {
         Ok(Copied { folder: folder.display().to_string(), ..Copied::default() }.into())
     }
 
+    /// Whether something lies in its copy that is not in the project, also what nobody has counted yet.
+    pub fn holds_changes(self: &Arc<Self>, thing: ThingId) -> bool {
+        let _one = crate::lock(&self.copying);
+        let there = |it: &Thing| it.copy.as_ref().is_some_and(|copy| copy.there());
+        let it = self.write(Keep::Soon, |w| Ok(w.thing(thing)?.is_some_and(|it| there(&it))));
+        let at = self.copy_at(&thing.to_string());
+        it.unwrap_or(true) && self.changes.shelf.changed(&at).map_or(at.exists(), |it| it.0 > 0 || !it.1.is_empty())
+    }
+
     /// Right before an agent starts in one.
     pub fn makes_copy(self: &Arc<Self>, thing: ThingId) -> Result<()> {
         let _one = crate::lock(&self.copying);
@@ -134,17 +157,33 @@ impl Host {
             Some(first) => self.changes.shelf.copy_too(&self.copy_at(&first.to_string()), &at)?,
             None => self.changes.shelf.copy(&project, &at)?,
         }
+        // What the first one changed is in no project yet, and from here on it lies in this copy too.
+        let (changed, left) = if first.is_some() { self.changes.shelf.changed(&at)? } else { Default::default() };
         let has = |folder: &Path| folder.join(".env").exists();
         let copy = Copied {
             no_env: has(&project) && !has(Path::new(&copy.folder)),
             folder: copy.folder,
             is: Copying::There,
+            changed: changed as u32,
+            left,
             ..Copied::default()
         };
         // Meanwhile the person can have chosen that it works in the project itself. Then what lies there goes at the next look.
         self.write(Keep::Disk, |w| {
             w.change_thing(thing, |it| it.copy = it.copy.take().filter(|it| !it.there()).map(|_| copy.into()))
         })
+    }
+
+    /// Nova ended between the press and the copy of a fork: it is made now and not with the first message.
+    pub fn makes_missing_copies(self: &Arc<Self>) {
+        let host = self.clone();
+        spawn_blocking(move || {
+            let all = host.write(Keep::Soon, |w| w.copied()).unwrap_or_default();
+            let misses =
+                |it: &&Thing| fork::is_fresh(it) && it.copy.as_ref().is_some_and(|copy| copy.is == Copying::ToCome);
+            // What fails is tried again with the first message, and said then.
+            all.iter().filter(misses).for_each(|it| _ = host.makes_copy(it.id));
+        });
     }
 
     /// Does what the rows want, and clears away what no row knows.

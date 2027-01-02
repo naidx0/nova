@@ -1645,6 +1645,11 @@ impl Host {
                 let (host, line) = (self.clone(), line.clone());
                 spawn_blocking(move || say_done(&line, it.id, host.act(&it, true, None)));
             }
+            // What lies in a copy is counted first. Whatever this window says next comes after it.
+            Up::Do(it) if matches!(it.act, Act::InCopy { on: false, .. } | Act::Move { .. }) => {
+                let (host, line) = (self.clone(), line.clone());
+                _ = spawn_blocking(move || say_done(&line, it.id, host.act(&it, true, None))).await;
+            }
             Up::Do(it) => {
                 let from_afar = self.core().windows.get(&id).is_some_and(|w| w.device.is_some());
                 if from_afar
@@ -1790,6 +1795,12 @@ impl Host {
             Act::Fork { id, from } if guest.is_none() => Some(self.lays_fork(id, from)),
             _ => None,
         };
+        let holds = match it.act {
+            Act::InCopy { thing, on: false } | Act::Move { id: thing, .. } if guest.is_none() => {
+                self.holds_changes(thing)
+            }
+            _ => false,
+        };
         // Goes after the lock, however this ends.
         let _lies = match (&read, &forked) {
             (Some(Ok(bring::Old::Lies { at, .. })), _) => Some(bring::Lies(self.clone(), *at)),
@@ -1851,9 +1862,13 @@ impl Host {
                 }
                 tools::relay::refuses(w, &it.act)?;
                 if let Act::InCopy { thing, on } = it.act {
-                    return fork::works(w, self, thing, on).map(|()| vec![]);
+                    return fork::works(w, self, thing, on, holds).map(|()| vec![]);
                 }
                 let fresh = fork::chooses(w, &it.act)?;
+                let moved = match it.act {
+                    Act::Move { id, workspace } => copies::moves(w, self, id, workspace, holds)?.then_some(id),
+                    _ => None,
+                };
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
                 if let Some(fork) = fresh {
                     fork::says(w, self, fork)?;
@@ -1861,7 +1876,7 @@ impl Host {
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
                     door::holds_back(w)?;
                 }
-                Ok(Vec::from_iter(then))
+                Ok(then.into_iter().chain(moved.map(|it| (it, Order::Leave))).collect())
             }
         }) {
             Ok((outcome, done)) => {
@@ -1899,6 +1914,14 @@ impl Host {
                             spawn_blocking(move || host.makes_copy(thing));
                         }
                         Act::InCopy { on: false, .. } => self.sees_to_copies(&core),
+                        // That of the old project goes. The new one of a fork that has not begun is made now.
+                        Act::Move { id: thing, .. } => {
+                            self.sees_to_copies(&core);
+                            let host = self.clone();
+                            spawn_blocking(
+                                move || if host.is_new_fork(thing) { host.makes_copy(thing) } else { Ok(()) },
+                            );
+                        }
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act
@@ -2591,6 +2614,7 @@ impl Host {
             self.order(&mut core, thing, order);
         }
         self.sees_to_copies(&core);
+        self.makes_missing_copies();
         Ok(())
     }
 

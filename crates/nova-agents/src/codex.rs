@@ -409,13 +409,20 @@ fn tells_all() -> Option<String> {
     Some(words)
 }
 
+/// Since then it copies a session up to a turn. An older one passes over that, and copies all there is:
+/// https://github.com/openai/codex/blob/rust-v0.143.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
+const COPIES_TO: (u32, u32) = (0, 143);
+
+/// As it says it with its first answer.
+fn version(agent: &str) -> Option<(u32, u32)> {
+    let mut numbers = agent.split(['/', ' ']).nth(1)?.split(['.', '-']).map(|it| it.parse().ok());
+    Some((numbers.next()??, numbers.next()??))
+}
+
 /// It asks nobody before what it does itself, and says what a server of its wants to ask: may it use this program, may it go to
 /// this site. Known since 0.115.0. An older one gets `on-request`, and what it asks beyond that has the same answer from here.
 fn asks_for_others(agent: &str) -> Option<Value> {
-    let version = agent.split(['/', ' ']).nth(1)?;
-    let mut numbers = version.split(['.', '-']).map(|it| it.parse::<u32>().ok());
-    let known = (numbers.next()??, numbers.next()??) >= (0, 115);
-    known.then(|| {
+    (version(agent)? >= (0, 115)).then(|| {
         json!({"granular": {"sandbox_approval": false, "rules": false, "skill_approval": false,
             "request_permissions": false, "mcp_elicitations": true}})
     })
@@ -976,6 +983,12 @@ impl Speaks {
         let failed = line["error"]["message"].as_str();
         let result = &line["result"];
         match (sent, failed) {
+            (Sent::Hello, None)
+                if !self.open["lastTurnId"].is_null()
+                    && version(text(&result["userAgent"])).is_some_and(|it| it < COPIES_TO) =>
+            {
+                desk.gone(Why::Failed(words::not_copied(LABEL, "a newer version can.")));
+            }
             (Sent::Hello, None) => {
                 desk.send(json!({"jsonrpc": "2.0", "method": "initialized"}));
                 if self.keeps.is_some() {
@@ -1057,6 +1070,9 @@ impl Speaks {
                     && let Some(open) = trusts_nobody(self.open.take()) =>
             {
                 self.opens(open, desk);
+            }
+            (Sent::Thread, Some(error)) if self.original.is_some() => {
+                desk.gone(Why::Failed(words::not_copied(LABEL, &error)));
             }
             (Sent::Hello | Sent::Config | Sent::Thread, Some(error)) => {
                 desk.gone(Why::Failed(words::no_start(LABEL, &error)));

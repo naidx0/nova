@@ -676,6 +676,10 @@ impl Speak for Speaks {
 
     /// Its last line names a file that one could write by hand.
     fn why_it_ended(&self, complaints: &str) -> Option<String> {
+        let original = self.resume.as_deref().and_then(words::original);
+        if let Some(why) = original.and_then(|it| words::why_no_copy(LABEL, complaints, it)) {
+            return Some(why);
+        }
         // "No default model selected" since 19, and "No model available matching" what the person set there.
         let none = ["No default model", "No model available", "No models available"];
         none.iter()

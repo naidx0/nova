@@ -1,17 +1,24 @@
 //! Another session begins with all that was said in one. Nothing ties the two together from then on.
 
 use crate::{
-    Host, accounts, bring, foreign, health, rooms, sources,
+    Host, accounts, bring, door, foreign, health, memory, rooms, routines, sources,
     tools::{self, afar, moves, refuse},
-    turn, uses, words,
+    turn, uses,
+    whereabouts::NEWS,
 };
 use nova_model::{
-    Act, AskState, Body, CallState, Copying, Forked, Item, ItemId, Kind, NoCode, Rev, RunId, Said, Sent, Thing,
-    ThingId, Who, tools::NAMED,
+    Act, AskState, Body, CallState, Copying, Forked, Item, ItemId, Kind, Ms, NoCode, Rev, RunId, Said, Sent, Thing,
+    ThingId, WorkspaceId,
 };
-use nova_store::{Coming, Keep, Result, Write};
+use nova_store::{Coming, Finder, Keep, Result, Write};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+use uuid::Uuid;
 
 /// What a program kept of a long session can be hundreds of megabytes. Whoever waits longer than this gets what was said instead.
 const COPIES: Duration = Duration::from_secs(30);
@@ -24,8 +31,12 @@ const LETTERS: usize = 256 << 10;
 const BEGAN: &str = "forked";
 /// Of a session: where its last two turns ended, as its program calls that. Two, for one is known before its turn has ended.
 const PLACES: &str = "places";
+/// Since when there is a fork, kept under a name of its own: what its program wrote down stays when the fork is deleted.
+const SINCE: &str = "forked_at";
 
 const LEFT: &str = "Only the messages come along, not what the agent read and thought.";
+
+const ENDS: &str = "It ends with the last finished answer.";
 
 const GONE: &str = "This is not there any more.";
 const NOTHING: &str = "This session has no finished answer yet.";
@@ -38,18 +49,25 @@ struct Place {
     at: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Began {
     from: ThingId,
     /// What it was called then.
     name: String,
     /// It was at work, so the fork ends at an earlier turn.
     works: bool,
+    /// Whose talk its program copies: not that of a fork which has none of its own yet.
+    of: ThingId,
     /// The place of the last of it there.
     until: u64,
     /// Its program copies no more than that, whatever was said there since.
     sure: bool,
     line: ItemId,
+    /// Where the first one works, and of which project that is.
+    folder: PathBuf,
+    space: WorkspaceId,
+    /// Its agent has still to hear where it is now.
+    hears: bool,
 }
 
 /// The talk of an agent's own program that the fork begins with.
@@ -76,8 +94,6 @@ pub struct Laid {
     talk: Option<Talk>,
     /// The messages among it whose words are not the person's, though they stand in their name.
     wrote: Vec<ItemId>,
-    /// What the person named in it.
-    named: Vec<String>,
 }
 
 /// Nobody has said anything in it since it began.
@@ -85,15 +101,31 @@ pub fn is_fresh(it: &Thing) -> bool {
     it.forked.as_ref().is_some_and(|it| it.fresh)
 }
 
+/// What was said in it never got to its agent. So it is as new as before, and the person can still choose its folder.
+pub fn never_ran(w: &mut Write, thing: ThingId) -> Result<()> {
+    let never = |it: Thing| it.ran.is_empty() && it.forked.is_some_and(|it| !it.fresh);
+    if w.thing(thing)?.is_some_and(never) {
+        w.change_thing(thing, |it| it.forked.iter_mut().for_each(|it| it.fresh = true))?;
+    }
+    Ok(())
+}
+
 fn can_fork(w: &Write, nova: ThingId, it: &Thing) -> Result<()> {
     if !matches!(it.kind, Kind::Thread { pick: Some(_) }) || it.id == nova {
         return refuse(NoCode::Invalid, "Only a session with an agent can be forked.");
     }
     if it.inside {
-        return refuse(NoCode::Invalid, "This helper runs inside another agent. Fork the session that started it.");
+        return refuse(NoCode::Invalid, Forked::INSIDE);
     }
     if afar::is_far(w, it.id)? || it.cloud || it.elsewhere.as_ref().is_some_and(|it| it.is_shut()) {
-        return refuse(NoCode::Invalid, "This session runs on another computer. Fork it there.");
+        return refuse(NoCode::Invalid, Forked::FAR);
+    }
+    // Both may less than what the person begins, and so does all that works for them.
+    if it.routine.is_some() || routines::alone(w, it.id)? {
+        return refuse(NoCode::Invalid, Forked::ALONE);
+    }
+    if it.caller.is_some() || door::behind(w, it.id)?.is_some() {
+        return refuse(NoCode::Invalid, Forked::CALLED);
     }
     if turn::first(w, it.id)?.is_none() {
         return refuse(NoCode::Late, NOTHING);
@@ -165,7 +197,7 @@ impl Host {
         works: bool,
     ) -> Result<Option<Talk>> {
         let (Some(talk), n) = w.talk(from, agent)? else { return Ok(None) };
-        if !self.agent_of(agent).is_some_and(|it| it.forks()) {
+        if !self.agent_of(agent).is_some_and(|it| it.forks()) || w.is_cut(from, agent)? {
             return Ok(None);
         }
         let all: Vec<Place> = w.kept(PLACES, from.0)?.unwrap_or_default();
@@ -230,7 +262,6 @@ impl Host {
             agent,
             talk: talk.map(|it| Talk { n: place(it.n.min(until)), ..it }),
             wrote: vec![],
-            named: vec![],
         };
         let done = (|| {
             let mut all = all.into_iter().peekable();
@@ -244,11 +275,8 @@ impl Host {
                     let mut it = copied(it, &own, (from, id))?;
                     (it.thing, it.n, it.stands, it.rev) = (id, place(it.n), it.stands.map(place), Rev::default());
                     match &it.body {
-                        Body::Said(Said { text, by, files, .. }) => {
+                        Body::Said(Said { text, .. }) => {
                             letters += text.len();
-                            if *by == Who::Me {
-                                laid.named.extend(files.iter().filter(|it| it.starts_with(NAMED)).cloned());
-                            }
                             laid.wrote.extend(theirs.then_some(it.id));
                         }
                         Body::Words { text, .. } => letters += text.len(),
@@ -275,8 +303,8 @@ impl Host {
 }
 
 /// All of it at once, or nothing.
-pub fn begins(w: &mut Write, host: &Host, it: Laid) -> Result<()> {
-    let Laid { at, id, from, last, until, works, agent, talk, wrote, named } = it;
+pub fn begins(w: &mut Write, host: &Arc<Host>, it: Laid) -> Result<()> {
+    let Laid { at, id, from, last, until, works, agent, talk, wrote } = it;
     let Some(row) = w.thing(from)? else { return refuse(NoCode::Missing, GONE) };
     if w.row(id.0)?.is_some() {
         return refuse(NoCode::Clash, "This is already there.");
@@ -287,15 +315,17 @@ pub fn begins(w: &mut Write, host: &Host, it: Laid) -> Result<()> {
     } else {
         Some(host.copied(w, id, row.workspace)?)
     };
-    w.put_thing(Thing { copy, ..row.fork(id, last + 1, w.now) })?;
+    let mut it = Thing { copy, ..row.fork(id, last + 1, w.now) };
+    it.forked.iter_mut().for_each(|it| it.apart |= beside);
+    w.put_thing(it)?;
     w.take_old(at, id)?;
     if beside {
         tools::worktree_too(w, from, id)?;
     }
     uses::used_now(w, id)?;
-    // No more than there, and what was chosen for it stays chosen.
-    let may = health::rights_of(w, from)?;
-    if health::here(w, from)?.is_some() || may > health::rights_of(w, id)? {
+    // No more than there, and no more than any new one.
+    let (may, new) = (health::rights_of(w, from)?, health::rights_of(w, id)?);
+    if may > new || may == new && health::here(w, from)?.is_some() {
         health::let_here(w, id, Some(may))?;
     }
     if let Some(what) = foreign::first(w, from)? {
@@ -306,14 +336,23 @@ pub fn begins(w: &mut Write, host: &Host, it: Laid) -> Result<()> {
     }
     let read = sources::kept(w, from)?;
     sources::puts(w, id, read)?;
-    tools::names_it(w, id, &named)?;
+    tools::names_too(w, from, id)?;
     accounts::heard_too(w, from, id, &agent)?;
     let sure = talk.as_ref().is_some_and(|it| it.sure);
+    let copies = w.talk(from, &agent)?.0.as_deref().and_then(nova_agents::original).is_some();
+    let other = w.kept::<Began>(BEGAN, from.0)?.filter(|_| copies);
+    let (of, until) = other.map_or((from, until), |it| (it.of, it.until));
     if let Some(it) = talk {
+        if let Some(it) = host.agent_of(&agent) {
+            memory::heard_too(w, from, id, &agent, &*it)?;
+        }
         w.set_talk(id, &agent, Some(&it.resume), it.n)?;
     }
     let line = w.add(id, ItemId::new(), None, Body::Note(String::new()))?.id;
-    w.keep(BEGAN, id.0, Some(&Began { from, name: rooms::bare(&row.name), works, until, sure, line }))?;
+    let (folder, space) = (tools::works_in(host, w, &row)?, row.workspace);
+    let began = Began { from, name: rooms::bare(&row.name), works, of, until, sure, line, folder, space, hears: true };
+    w.keep(BEGAN, id.0, Some(&began))?;
+    w.keep(SINCE, Uuid::new_v5(&id.0, SINCE.as_bytes()), Some(&(id, w.now)))?;
     says(w, host, id)
 }
 
@@ -327,17 +366,22 @@ pub fn stands(w: &mut Write, thing: ThingId, agent: &str, run: RunId, at: String
     w.keep(PLACES, thing.0, Some(&all))
 }
 
-/// The person chooses where it works, as long as nothing was said in it.
-pub fn works(w: &mut Write, host: &Host, thing: ThingId, on: bool) -> Result<()> {
+/// The person chooses where it works, as long as nothing was said in it. `holds`: in its copy lies something that is nowhere else.
+pub fn works(w: &mut Write, host: &Host, thing: ThingId, on: bool, holds: bool) -> Result<()> {
     let Some(mut it) = w.thing(thing)? else { return refuse(NoCode::Missing, GONE) };
-    if it.forked.is_none() {
-        return refuse(NoCode::Invalid, "Only a fork can choose that.");
-    }
+    let Some(forked) = &it.forked else { return refuse(NoCode::Invalid, "Only a fork can choose that.") };
+    let apart = forked.apart;
     if !is_fresh(&it) {
         return refuse(NoCode::Late, "The folder can't change after the first message.");
     }
     if on == it.copy.is_some() {
         return Ok(());
+    }
+    if !on && apart {
+        return refuse(NoCode::Invalid, "The first session doesn't work in the project's folder either.");
+    }
+    if !on && holds {
+        return refuse(NoCode::Late, "Its copy has changes that aren't in the project.");
     }
     if on && tools::in_worktree(w, thing)? {
         return refuse(NoCode::Invalid, "This session already has a checkout of its own.");
@@ -356,13 +400,27 @@ pub fn begins_in(w: &Write, it: &Thing) -> Result<Option<ThingId>> {
         return Ok(None);
     }
     let Some(from) = w.kept::<Began>(BEGAN, it.id.0)?.map(|it| it.from) else { return Ok(None) };
-    Ok(w.thing(from)?.filter(|it| it.copy.as_ref().is_some_and(|copy| copy.there())).map(|it| it.id))
+    let first = w.thing(from)?.filter(|from| from.workspace == it.workspace);
+    Ok(first.filter(|it| it.copy.as_ref().is_some_and(|copy| copy.there())).map(|it| it.id))
 }
 
-/// Whether the person chooses with this who answers in a fork that has not begun.
+impl Host {
+    /// Nothing was said in it, so its copy is made before anybody asks for it.
+    pub fn is_new_fork(self: &Arc<Self>, thing: ThingId) -> bool {
+        self.write(Keep::Soon, |w| w.thing(thing))
+            .is_ok_and(|it| it.is_some_and(|it| is_fresh(&it) && it.copy.is_some()))
+    }
+}
+
+/// Whether the person chooses with this who answers in a fork that has not begun, or where.
 pub fn chooses(w: &Write, act: &Act) -> Result<Option<ThingId>> {
-    let (Act::Pick { id, .. } | Act::Say { thing: id, .. }) = act else { return Ok(None) };
+    let (Act::Pick { id, .. } | Act::Move { id, .. } | Act::Say { thing: id, .. }) = act else { return Ok(None) };
     Ok(w.thing(*id)?.filter(is_fresh).map(|it| it.id))
+}
+
+/// When each fork began, also of those that are gone. What its program wrote down before that is a copy.
+pub fn since(finder: &Finder) -> Result<HashMap<Uuid, Ms>> {
+    Ok(finder.all_kept::<(ThingId, Ms)>(SINCE)?.into_iter().map(|(id, at)| (id.0, at)).collect())
 }
 
 /// Puts the line there as it is now: whose it was, and what its agent has of that.
@@ -379,7 +437,7 @@ pub fn says(w: &mut Write, host: &Host, thing: ThingId) -> Result<()> {
         w.put_item(line)?;
     }
     let why = if same && !tools::in_worktree(w, thing)? { host.no_copy(w, row.workspace)? } else { None };
-    let left = [told.map(|_| LEFT), why].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let left = [it.works.then_some(ENDS), told.map(|_| LEFT), why].into_iter().flatten().collect::<Vec<_>>().join(" ");
     if forked.left != left {
         forked.left = left;
         row.forked = Some(forked);
@@ -389,26 +447,55 @@ pub fn says(w: &mut Write, host: &Host, thing: ThingId) -> Result<()> {
 }
 
 fn words_of(it: &Began, told: Option<&str>, same: bool) -> String {
-    let until = if it.works { ", up to its last finished answer" } else { "" };
+    let works = if it.works { " while it was working" } else { "" };
     let folder = if same { ", in the same folder" } else { "" };
-    let first = format!("Forked from {}{until}{folder}", it.name);
+    let first = format!("Forked from {}{works}{folder}", it.name);
     match told {
         Some(agent) => format!("{first}. {agent} gets a summary."),
         None => first,
     }
 }
 
+/// What its agent hears once, behind the first words of the person: all that it read before has the paths of the first one.
+pub fn where_it_is(w: &mut Write, host: &Host, thing: ThingId) -> Result<String> {
+    let Some(it) = w.kept::<Began>(BEGAN, thing.0)?.filter(|it| it.hears) else { return Ok(String::new()) };
+    let Some(row) = w.thing(thing)? else { return Ok(String::new()) };
+    let (here, old) = (tools::works_in(host, w, &row)?, it.folder.display().to_string());
+    w.keep(BEGAN, thing.0, Some(&Began { hears: false, ..it.clone() }))?;
+    let mut all = vec![];
+    if here != it.folder {
+        all.push(format!("You were forked from another session and work in {} now.", here.display()));
+        if row.workspace == it.space {
+            all.push(format!("Each path that you know from before in {old} is at the same place in this folder."));
+        } else {
+            all.push("That is another project.".into());
+        }
+        all.push(format!("{old} belongs to that other session: never write there."));
+    }
+    if it.works && row.workspace == it.space {
+        all.push(
+            "The session that you were forked from was in the middle of its work, so files here may have half of it."
+                .into(),
+        );
+    }
+    Ok(if all.is_empty() { String::new() } else { format!("{NEWS}{}", all.join(" ")) })
+}
+
 /// Right before its program starts for the first time: where that would copy all there is, something can have been said in the
-/// first one since. Then the fork is told what was said until then.
-pub fn looks(w: &mut Write, host: &Host, thing: ThingId, agent: &str) -> Result<()> {
-    let Some(it) = w.kept::<Began>(BEGAN, thing.0)?.filter(|it| !it.sure) else { return Ok(()) };
+/// first one since. Then the fork is told what was said until then. `outdated`: in that talk is something that the person has
+/// made Nova forget.
+pub fn looks(w: &mut Write, host: &Host, thing: ThingId, agent: &str, outdated: bool) -> Result<()> {
+    let Some(it) = w.kept::<Began>(BEGAN, thing.0)?.filter(|it| outdated || !it.sure) else { return Ok(()) };
     if w.talk(thing, agent)?.0.as_deref().and_then(nova_agents::original).is_none() {
         return Ok(());
     }
+    if outdated {
+        return tells(w, host, thing, agent);
+    }
     // Of one that is gone nobody knows what was said in it.
-    let same = w.thing(it.from)?.is_some_and(|it| !it.busy())
-        && w.turn(it.from)?.is_none()
-        && last_end(w, it.from)?.is_none_or(|end| end.0 <= it.until);
+    let same = w.thing(it.of)?.is_some_and(|it| !it.busy())
+        && w.turn(it.of)?.is_none()
+        && last_end(w, it.of)?.is_none_or(|end| end.0 <= it.until);
     if same { Ok(()) } else { tells(w, host, thing, agent) }
 }
 
@@ -417,11 +504,14 @@ fn tells(w: &mut Write, host: &Host, thing: ThingId, agent: &str) -> Result<()> 
     says(w, host, thing)
 }
 
+/// All that was said in it is here, so its agent can be told that.
+pub fn is_one(host: &Arc<Host>, thing: ThingId) -> bool {
+    host.write(Keep::Soon, |w| Ok(w.kept::<Began>(BEGAN, thing.0)?.is_some())).unwrap_or(false)
+}
+
 /// So long its program may take to begin in the copy.
 pub fn waits(host: &Arc<Host>, thing: ThingId, copies: bool) -> Duration {
-    let is = |w: &mut Write| Ok(w.kept::<Began>(BEGAN, thing.0)?.is_some());
-    let is = copies && host.write(Keep::Soon, is).unwrap_or(false);
-    if is { host.limits.start.min(COPIES) } else { host.limits.start }
+    if copies && is_one(host, thing) { host.limits.start.min(COPIES) } else { host.limits.start }
 }
 
 /// Its program could not open the copy. True: then it is told what was said instead.

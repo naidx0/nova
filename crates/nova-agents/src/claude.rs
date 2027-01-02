@@ -715,6 +715,10 @@ impl Speak for Speaks {
         }
     }
 
+    fn why_it_ended(&self, complaints: &str) -> Option<String> {
+        words::why_no_copy(LABEL, complaints, self.original.as_deref()?)
+    }
+
     fn begins_with(&self, complaints: &str, args: &mut [String]) -> bool {
         let refused = complaints.contains(&format!("'{ASKS}' is invalid")) && complaints.contains(ASKS_NEXT);
         // A model has that name too.

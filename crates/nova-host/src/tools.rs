@@ -5,7 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, goals, health,
+    Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, fork, goals, health,
     history::History,
     library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
@@ -5336,6 +5336,7 @@ pub fn told(
     // Behind `/` nothing else may stand.
     if !is_command(of_person) {
         crate::commands::append(w, thing, item, &mut told.text)?;
+        told.text += &fork::where_it_is(w, host, thing)?;
     }
     Ok(told)
 }
@@ -5491,6 +5492,15 @@ pub fn names_it(w: &mut Write, thing: ThingId, files: &[String]) -> Result<()> {
     let before = all.len();
     all.extend(named_in(files).filter(|it| !all.contains(it)).collect::<Vec<_>>());
     if all.len() > before { w.keep(NAMES, thing.0, Some(&all)) } else { Ok(()) }
+}
+
+/// A fork may read what the first one may now, each page where it was given there.
+pub fn names_too(w: &mut Write, from: ThingId, to: ThingId) -> Result<()> {
+    let names = names_of(w, from)?;
+    let mut places: Vec<(ThingId, String)> = w.kept(NAMED_AT, from.0)?.unwrap_or_default();
+    places.retain(|it| names.contains(&it.0));
+    w.keep(NAMED_AT, to.0, Some(&places).filter(|it| !it.is_empty()))?;
+    w.keep(NAMES, to.0, Some(&names).filter(|it| !it.is_empty()))
 }
 
 /// Kept of a thread: which list its agent heard last, and with which message.
