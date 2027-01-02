@@ -514,10 +514,12 @@ fn one_that_somebody_left_for_a_while_is_where_it_was() {
     w.pages.place(page, place);
     w.wait(Duration::from_secs(1));
     rolls(&w, &room, page, 14_000);
+    // Where much else runs, the page moves a good second later.
+    w.until("near its end, and moved sideways", || {
+        top().and_then(|it| it.strip_suffix("-120")?.parse::<u32>().ok()).is_some_and(|line| line > 150)
+    });
     w.wait(Duration::from_secs(1));
     let was = top().expect("what is on top");
-    let (line, side) = was.split_once('-').expect("a line, and how far to the side");
-    assert!(line.parse::<u32>().unwrap() > 150 && side == "120", "near its end, and moved sideways: {was}");
     for sleeps in [false, true] {
         w.pages.place(page, None);
         w.wait(Duration::from_secs(1));
