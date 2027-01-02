@@ -2551,8 +2551,7 @@ fn a_wide_diagram_can_still_be_read() {
     }
 }
 
-/// Whether it goes sideways is said by the room it has: in a small window the last column of four can be brought in, and in a
-/// wide one there is nothing to bring in.
+/// The last column of four is in sight in a small window as in a wide one, also when it was wide or small before.
 #[test]
 fn every_column_of_a_table_can_be_reached_at_every_width() {
     let mut s =
@@ -2563,12 +2562,11 @@ fn every_column_of_a_table_can_be_reached_at_every_width() {
         s.run(300.0);
         let table = s.one(".answer .tbl");
         let (pane, more) = (s.rect(s.one(".talk")), s.window.ui.max_scroll(table).x);
-        s.window.ui.set_scroll(table, more, 0.0);
-        s.run(100.0);
-        let last = s.rect(*s.all(".answer th").last().unwrap());
-        assert!(last[0] + last[2] <= pane[0] + pane[2] + 0.6, "{last:?} in {pane:?} at {view}, {more} to go");
-        assert_eq!(more > 1.0, view == 420.0, "{more} to go at {view}");
-        s.window.ui.set_scroll(table, 0.0, 0.0);
+        let all: Vec<_> = s.all(".answer tr:last-child > td").into_iter().map(|it| s.rect(it)).collect();
+        let last = *all.last().unwrap();
+        assert!(last[2] > 0.0 && last[0] + last[2] <= pane[0] + pane[2] + 0.6, "{last:?} in {pane:?} at {view}");
+        assert!(more <= 1.0, "{more} to go at {view}");
+        assert_eq!(last[1] > all[0][1] + 1.0, view == 420.0, "under each other only in a small one: {all:?} at {view}");
     }
 }
 
@@ -4949,9 +4947,7 @@ fn a_long_answer_shows_its_order_and_what_is_still_to_do() {
     assert_eq!((seen(&s), s.rect(code)[3]), (1.0, line));
     // It may lie on a long command, so it has a ground of its own.
     let look = &s.window.ui.node(s.one(".answer .code-copy")).style().computed;
-    // On Windows each ground lets 1 of 255 through, so that all letters are grey: `letters.rs`.
-    let full = if cfg!(windows) { 0.997 } else { 1.0 };
-    assert_eq!(look.color(stencil_ui::css::Property::BackgroundColor).a(), full, "one reads the command through it");
+    assert_eq!(look.color(stencil_ui::css::Property::BackgroundColor).a(), 1.0, "one reads the command through it");
 }
 
 /// Agents write most of their headings as a line in bold. Such a line stands with what is under it and apart from what is over
@@ -4992,7 +4988,7 @@ fn a_bold_line_leads_what_is_under_it_and_what_is_open_has_boxes() {
     assert_eq!(boxes, [false, false, false, true], "what is done has dots, what is open a box");
 }
 
-/// Six columns in a small pane go sideways under the first one, and in a usual window into the room beside the talk. Numbers
+/// Six columns go sideways under the first one in a usual window, and in a small one each row stands by itself. Numbers
 /// stand at the right and a long column gets more room than a short one. The head stays while one reads on.
 #[test]
 fn a_table_is_read_across_and_its_head_stays() {
@@ -5012,6 +5008,14 @@ fn a_table_is_read_across_and_its_head_stays() {
         s.run(300.0);
         let table = s.one(".answer .tbl");
         let (at, more) = (s.rect(table), s.window.ui.max_scroll(table).x);
+        if view == 900.0 {
+            // The last columns faded out at the right there, and nobody saw that they go on.
+            let cells: Vec<_> = s.all(".answer tbody tr:first-child > td").into_iter().map(|it| s.rect(it)).collect();
+            assert!(more <= 1.0 && cells.len() == 6, "{more} further at the right, {cells:?}");
+            assert!(cells.windows(2).all(|it| it[1][1] > it[0][1]), "one under the other: {cells:?}");
+            assert!(cells.iter().all(|it| it[0] >= at[0] - 0.6 && it[0] + it[2] <= at[0] + at[2] + 0.6), "{cells:?}");
+            continue;
+        }
         assert!(more > 1.0, "{more} further at the right in a window {view} wide");
         let [left, _, width, _] = s.rect(s.one(".answer"));
         assert_eq!((at[0], at[2]), (left, width), "{at:?} in {view}");

@@ -141,6 +141,8 @@ struct Talk {
     fill: Option<Fill>,
     /// Where the last turn ended, as its program calls that.
     place: Option<String>,
+    /// What was left after it compacted its memory, where that is said apart.
+    measured: Option<u64>,
     forbidden: Option<bool>,
     /// The same of its plan.
     used: Option<Vec<Span>>,
@@ -166,6 +168,7 @@ impl Talk {
             began: 0,
             ended: 0,
             fill: None,
+            measured: None,
             forbidden: None,
             place: None,
             used: None,
@@ -179,6 +182,7 @@ impl Talk {
         let event = loop {
             match timeout(Duration::from_secs(20), self.session.events.recv()).await.expect("nothing came") {
                 Some(Event::Fill(fill)) => self.fill = Some(fill),
+                Some(Event::Measured(used)) => self.measured = Some(used),
                 Some(Event::Forbidden(is)) => self.forbidden = Some(is),
                 Some(Event::Who { .. }) => {}
                 Some(Event::Used(spans, plan)) => (self.used, self.plan) = (Some(spans), plan),
@@ -222,6 +226,7 @@ impl Talk {
         while self.fill.is_none_or(|fill| fill.used != used) {
             match timeout(Duration::from_secs(20), self.session.events.recv()).await {
                 Ok(Some(Event::Fill(fill))) => self.fill = Some(fill),
+                Ok(Some(Event::Measured(used))) => self.measured = Some(used),
                 Ok(Some(Event::Forbidden(is))) => self.forbidden = Some(is),
                 Ok(Some(Event::Who { .. })) => {}
                 Ok(Some(Event::Used(spans, plan))) => (self.used, self.plan) = (Some(spans), plan),
@@ -329,8 +334,9 @@ fn short(event: Event) -> String {
         Event::Who { signed_in, models, .. } => format!("who {signed_in:?} {}", models.len()),
         Event::Used(spans, plan) => format!("{spans:?} {plan}"),
         Event::Shortens(on) => format!("shortens {on}"),
-        Event::Shortened => "shortened".into(),
-        Event::Summed(name) => format!("summed {name}"),
+        Event::Shortened(it) if it.now.is_none() && it.says.is_empty() => "shortened, unmeasured".into(),
+        Event::Shortened(_) => "shortened".into(),
+        Event::Measured(used) => format!("measured {used}"),
         Event::Thinks => "thinks".into(),
         Event::Again { why, wait, nth } => {
             let nth = nth.map_or_else(String::new, |(nth, of)| format!(", {nth} of {of}"));
@@ -3356,15 +3362,15 @@ async fn how_full_its_memory_is_and_with_what_as_far_as_it_says() {
     });
 }
 
-/// Nova said that its memory was shorter, and the number stood where it was.
+/// Nova said that its memory was shorter, and the number stood where it was. It says that it was compacted, and no size.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_grok_that_does_not_look_how_full_it_is_now_is_not_said_to_be_shorter() {
+async fn a_grok_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     let mut talk = of(FAKES[6], Rights::All, "unmeasured").await;
     talk.say("hello").await;
     talk.turn().await;
     talk.shorten().await;
     let lines = told(talk.turn().await);
-    assert!(lines.contains(&"summed Grok Build".into()) && !lines.contains(&"shortened".into()), "{lines:?}");
+    assert!(lines.contains(&"shortened, unmeasured".into()) && !lines.contains(&"shortened".into()), "{lines:?}");
     assert_eq!(lines.last().unwrap(), "ended Done");
 }
 
@@ -3401,6 +3407,56 @@ async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
     });
 }
 
+/// From how much to how much, and what it still knows, as far as its program says it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_says_from_how_much_to_how_much_and_what_it_still_knows() {
+    every!(talk {
+        if !shortens(talk.name) {
+            return;
+        }
+        talk.say("hello").await;
+        talk.turn().await;
+        talk.holds(105).await;
+        talk.shorten().await;
+        let mut all = String::new();
+        while let Some(event) = talk.next().await {
+            all += &format!("{event:?}\n");
+            if matches!(event, Event::Ended { .. }) {
+                break;
+            }
+        }
+        let knows = ["claude", "omp"].contains(&talk.name);
+        assert_eq!(all.matches("They said hello.").count(), usize::from(knows), "{}: {all}", talk.name);
+        assert!(all.contains("was: Some(105)"), "{}: {all}", talk.name);
+        // Oh My Pi says the new size only when it is asked how full it is.
+        let now = if talk.name == "omp" { "now: None" } else { "now: Some(40)" };
+        assert!(all.contains(now), "{}: {all}", talk.name);
+        talk.holds(40).await;
+        assert_eq!(talk.measured, (talk.name == "omp").then_some(40), "{}", talk.name);
+    });
+}
+
+/// It says how full it was and no more. What it is asked then stands in the same line, or comes after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_does_not_say_how_small_its_memory_got_is_asked() {
+    let mut talk = of(FAKES[0], Rights::All, "unsized").await;
+    talk.say("hello").await;
+    talk.turn().await;
+    talk.holds(105).await;
+    talk.shorten().await;
+    let mut now = None;
+    // The measurement may follow the turn's spending and end.
+    loop {
+        match talk.next().await.unwrap() {
+            Event::Shortened(it) => now = Some(it.now),
+            Event::Ended(..) => break,
+            _ => {}
+        }
+    }
+    talk.holds(40).await;
+    assert_eq!(now.expect("it was compacted").or(talk.measured), Some(40));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
     every!(talk {
@@ -3414,6 +3470,16 @@ async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
         assert!(!shortens(talk.name) || on.is_some() && on < off && off < at("shortened"), "{}: {lines:?}", talk.name);
         assert_eq!(lines.last().unwrap(), "ended Done", "{}", talk.name);
     });
+}
+
+/// What it still knows comes with its next line, and there is none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_ends_right_after_it_compacted_its_memory_still_said_so() {
+    let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
+    talk.say("full and die").await;
+    let lines = told(talk.until(|line| line.starts_with("gone")).await);
+    assert_eq!(lines.iter().filter(|line| *line == "shortened").count(), 1, "{lines:?}");
+    assert!(lines.iter().position(|line| line == "shortened") < lines.iter().position(|line| line == "ended CutOff"));
 }
 
 /// While a turn runs, and without a turn of its own. An older one does not know the question.

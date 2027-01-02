@@ -14,7 +14,7 @@ use nova_desk::{KEYS, Need, View};
 use nova_model::{
     Act, ActId, AskId, AskMoments, BatchId, Browser, CallerId, DecisionId, Do, DoAccount, DoBatch, DoControl, DoDoor,
     DoDraft, DoWaiting, DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer,
-    PersonId, RoutineId, RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
+    PersonId, RoutineId, RuleId, RunId, ServerId, Soon, Sorted, SortedBy, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -191,6 +191,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
         Tidy => desk.settle_after(if index % 2 == 0 { 24 } else { 0 }),
         Board => desk.show_as_board(index % 2 == 0),
+        // With one head there is nothing to put before another.
+        Heads => {
+            let id = desk.own_novas().find(|it| it.0 == home).expect("its computer").1.id;
+            let heads = Sorted { by: SortedBy::Hand, hand: vec![name], at: i64::from(index as u32), rev: 0 };
+            return send(act(Act::Heads { id, heads }), None);
+        }
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
         // Off, the session would stay that `PhoneStays` has to stay.

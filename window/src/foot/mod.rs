@@ -270,9 +270,9 @@ fn looks_with(look: fn(&mut Clock) -> Option<Load>) -> Look {
     })
 }
 
-/// The road to the computer that the session in front is on.
+/// The road to the computer that the line is about: that of the session in front, else the one where the person sits.
 fn front(nova: &Nova) -> &str {
-    nova.desk.front().thing().and_then(|it| nova.desk.road_of(it)).unwrap_or(HERE)
+    nova.desk.works_in_front().and_then(|it| nova.desk.road_of(it)).unwrap_or(HERE)
 }
 
 /// The number that a card or a sheet at the bottom is about.

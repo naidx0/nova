@@ -312,7 +312,7 @@ fn the_small_list_of_a_plan_of_novas_says_what_failed_and_who_helps() {
     assert_eq!(near.len(), 7, "{near:?}");
     assert_eq!([&*near[0], &*near[1], &*near[2], &*near[6]], ["50 done", FAILS, RUNS, "5 more"]);
     for sign in ["failed", "works"] {
-        assert_eq!(s.all(&format!("{NEAR} .helper-is.{sign}")).len(), 1, "{sign}");
+        assert_eq!(s.all(&format!("{NEAR} .who.{sign}")).len(), 1, "{sign}");
     }
     // The logo that says how far it is says who does it too. It stands once in a row.
     let signs = s.all(&format!("{NEAR} .plan-of-list .ico"));

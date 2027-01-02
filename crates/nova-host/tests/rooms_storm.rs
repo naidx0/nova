@@ -120,15 +120,16 @@ fn act_kind(act: &Act) -> usize {
         Act::TakeBackMoment { .. } => 72,
         Act::Batch { .. } => 73,
         Act::Board { .. } => 74,
+        Act::Heads { .. } => 80,
         Act::StartNow { .. } => 75,
         Act::KeepJob { .. } => 76,
         Act::GoElsewhere { .. } => 77,
         Act::Bring { .. } => 78,
-        Act::Fork { .. } => 80,
-        Act::InCopy { .. } => 81,
+        Act::Fork { .. } => 81,
+        Act::InCopy { .. } => 82,
     }
 }
-const ACTS: usize = 82;
+const ACTS: usize = 83;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -256,8 +257,8 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         70 => Act::GoOn { thing, new: ThingId::new(), on: None },
         77 => Act::GoElsewhere { thing, new: ThingId::new(), on: Some(HostId(id)) },
-        80 => Act::Fork { id: ThingId::new(), from: thing },
-        81 => Act::InCopy { thing, on: luck.to(2) == 0 },
+        81 => Act::Fork { id: ThingId::new(), from: thing },
+        82 => Act::InCopy { thing, on: luck.to(2) == 0 },
         75 => {
             let at = StartAt { new: ThingId::new(), on: HostId(id) };
             Act::StartNow { thing, at: (luck.to(2) == 0).then_some(at) }
@@ -295,6 +296,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             let skill = nova_model::SkillId::Home("notes".into());
             Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill, is: None }
         }
+        80 => Act::Heads { id: thing, heads: nova_model::Sorted { hand: vec![SECRET.into()], ..Default::default() } },
         74 => Act::Board { id: thing, board: nova_model::Board { on: true, at: 1 } },
         73 => Act::Batch {
             batch: BatchId(id),

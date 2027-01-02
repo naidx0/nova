@@ -177,17 +177,28 @@ impl Desk {
         all
     }
 
+    /// The thing in front whose computer the line at the bottom is about. A web page is drawn by this window, so that is
+    /// about this computer, whichever one keeps the page. A file lies where it lies.
+    pub fn works_in_front(&self) -> Option<ThingId> {
+        self.front().thing().filter(|it| !self.thing(*it).is_some_and(|it| it.kind.is_site()))
+    }
+
     /// Of two plans of one maker the one that the session in front uses, and with none in front that of this computer. Unless it
     /// is certain that nobody is signed in there, that of another computer is not put in the place of what nobody knows.
     pub(crate) fn plans_shown(&self) -> Vec<Plan> {
-        let front = self.front().thing().and_then(|it| self.rows.get(&it.0)).map(|row| row.h);
-        let front = front.or_else(|| crate::connected::here(self));
+        let front = self.plans_of();
         let others = |it: &Plan| front.is_some_and(|h| !it.hosts.contains(&h) && self.has_plan_of(h, &it.agent));
         let mut plans = self.plan_limits();
         plans.retain(|it| self.plan_in_use(it) && !others(it));
         plans.sort_by_key(|it| (it.agent.clone(), !front.is_some_and(|h| it.hosts.contains(&h))));
         plans.dedup_by(|a, b| a.agent == b.agent);
         plans
+    }
+
+    /// The computer whose plans come first.
+    pub(crate) fn plans_of(&self) -> Option<usize> {
+        let front = self.works_in_front().and_then(|it| self.rows.get(&it.0)).map(|row| row.h);
+        front.or_else(|| crate::connected::here(self))
     }
 
     /// Whether the person may spend a plan of that maker on this computer, also when nothing is known of it now.

@@ -2980,7 +2980,7 @@ fn brings(s: &mut Screen, words: &str) -> std::path::PathBuf {
 
 const ASKS: &str = ".sheet:not(.bye) .yes-in";
 
-fn says_yes(s: &mut Screen) {
+pub(super) fn says_yes(s: &mut Screen) {
     s.press("#yes");
     s.until("the tick", |s| s.says(".yes-done") == "Done");
     s.run(1_500.0);
@@ -3851,6 +3851,29 @@ fn what_i_give_out_of_a_page_stands_in_the_box_of_an_agent() {
     s.run(64.0);
     let files = s.window.nova.desk.paper(s.window.nova.desk.front().thing().unwrap()).files.to_vec();
     assert!(files.len() == 1 && std::fs::read(&files[0]).unwrap() == b"a picture", "{files:?}");
+}
+
+/// The agent reads the page where that is kept, also when a new session would go to another computer by itself.
+#[test]
+fn a_page_that_i_give_is_read_on_its_own_computer() {
+    let (mut s, [cart, ..]) = crate::devices::tests::only_the_macbook_answers();
+    let thing = s.window.nova.act(|d| {
+        d.go(View::Thing(cart));
+        let new = d.new_tab(nova_desk::Strip::Browser);
+        d.stays_here(new);
+        d.start(new, Kind::Page { url: "https://example.test/start".into(), profile: Profile::Mine }, "Start");
+        new
+    });
+    s.until("its page", |s| s.window.nova.desk.thing(thing).is_some());
+    s.run(48.0);
+    awake(&mut s, thing);
+    assert!(s.window.nova.desk.is_here(thing));
+    came(&mut s, "Bread");
+    says(&mut s, News::Gives(nova_pages::Given::Page));
+    s.run(64.0);
+    let (desk, new) = (&s.window.nova.desk, s.window.nova.desk.front().thing().unwrap());
+    assert_eq!(desk.paper(new).files, [format!("nova:{thing}")]);
+    assert!(desk.on_one_computer(thing, new));
 }
 
 #[test]
@@ -7352,4 +7375,18 @@ fn a_window_that_the_system_hides_is_not_woken_for_its_page() {
     assert!(s.window.nova.unseen, "somebody sees it");
     let due = s.window.ui.next_app_timer_due();
     assert!(due.is_none_or(|at| at > s.window.ui.now), "{due:?} at {}", s.window.ui.now);
+}
+
+/// On a desktop that nobody sees Windows calls a window covered, in its answer to the call that shows a picture. Who stands in for
+/// that call there (`unseen.rs`), and the meter behind it, know only the calls that stand in their table.
+#[test]
+fn each_call_that_shows_a_picture_on_windows_is_known_to_who_stands_in_for_it() {
+    let kit = include_str!("../../vendor/stencil-gfx/src/gpu/d3d11/surface.rs");
+    let here = include_str!("unseen.rs");
+    for call in ["Present", "Present1"].into_iter().filter(|it| kit.contains(&format!(".raw.{it}("))) {
+        assert!(
+            here.contains(&format!(".{call}), ")),
+            "the kit shows pictures with {call}, and nobody stands in for it"
+        );
+    }
 }

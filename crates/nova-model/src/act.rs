@@ -437,6 +437,11 @@ pub enum Act {
         id: ThingId,
         panels: crate::Sorted,
     },
+    /// In which order the heads of the list of sessions stand.
+    Heads {
+        id: ThingId,
+        heads: crate::Sorted,
+    },
     /// Whether this Nova shows the helpers of each session as a board.
     Board {
         id: ThingId,

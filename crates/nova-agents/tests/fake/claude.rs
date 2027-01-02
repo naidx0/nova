@@ -37,6 +37,8 @@ struct Claude {
     /// In its memory. An old one does not say so.
     used: u64,
     old: bool,
+    /// It does not say how small its memory got.
+    silent_size: bool,
     /// It says after each turn what the person could say next.
     offers: bool,
     /// So often it does not stop what runs on behind.
@@ -172,6 +174,7 @@ fn main() {
         dollars,
         used: 0,
         old: start == "old",
+        silent_size: start == "unsized",
         offers: false,
         no: 0,
     });
@@ -227,10 +230,21 @@ impl Claude {
                 {"type": "tool_result", "tool_use_id": id, "content": content, "is_error": failed}]}}));
     }
 
-    fn boundary(&mut self, trigger: &str) {
+    fn bounds(&mut self, trigger: &str) {
         self.used = SHORT;
+        let now = (!self.silent_size).then_some(SHORT);
         send(json!({"type": "system", "subtype": "compact_boundary", "session_id": "s1",
-            "compact_metadata": {"trigger": trigger, "pre_tokens": USED, "post_tokens": SHORT}}));
+            "compact_metadata": {"trigger": trigger, "pre_tokens": USED, "post_tokens": now}}));
+    }
+
+    fn boundary(&mut self, trigger: &str) {
+        self.bounds(trigger);
+        let says = "This session is being continued from a previous conversation that ran out of context. The summary below \
+            covers the earlier portion of the conversation.\n\nSummary:\nThey said hello.";
+        send(
+            json!({"type": "user", "isSynthetic": true, "isReplay": false, "session_id": "s1", "parent_tool_use_id": null,
+            "message": {"role": "user", "content": says}}),
+        );
     }
 
     fn over(&mut self, more: Value) {
@@ -757,6 +771,10 @@ impl Fake for Claude {
         status("compacting".into());
         self.boundary("auto");
         status(Value::Null);
+    }
+
+    fn ends_full(&mut self) {
+        self.bounds("auto");
     }
 
     fn quick(&mut self) {

@@ -20,6 +20,7 @@ mod fork;
 mod gives;
 mod habits;
 mod halts;
+mod heads;
 mod health;
 mod helpers;
 mod hints;

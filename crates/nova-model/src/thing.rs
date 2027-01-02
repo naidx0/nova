@@ -267,6 +267,10 @@ pub struct Thing {
     /// On Nova itself: in which order the person wants the panels of what is known. Nothing: as they come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panels: Option<Sorted>,
+    /// On Nova itself: in which order the person put the heads of the list of sessions, by their names. The empty one is
+    /// Default. Nothing: as they come. An older version loses it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heads: Option<Sorted>,
     /// On Nova itself: whether the helpers of a session are shown as a board. Nothing: as a list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<Board>,
@@ -523,6 +527,26 @@ pub struct Sorted {
     /// When the person chose it: of two the later one counts, on each of their computers.
     #[serde(default)]
     pub at: Ms,
+    /// Advances when an edit is made at `LAST` so a later edit always outranks its predecessor regardless of group names.
+    #[serde(default, skip_serializing_if = "zero_rev")]
+    pub rev: u64,
+}
+
+fn zero_rev(n: &u64) -> bool {
+    *n == 0
+}
+
+impl Sorted {
+    /// The year 10000: no clock shows it, and after such a one none could be later.
+    const NEVER: Ms = 253_402_300_800_000;
+    /// The last valid millisecond before `NEVER`.
+    pub const LAST: Ms = Self::NEVER - 1;
+
+    /// Of two the higher one counts, wherever they meet: the later one, and of the same moment always the same one.
+    /// Nothing: it counts nowhere.
+    pub fn rank(&self) -> Option<(Ms, u64, &[String])> {
+        (self.at < Self::NEVER && self.rev < u64::MAX).then_some((self.at, self.rev, &*self.hand))
+    }
 }
 
 /// What nobody used for so long goes by itself: sessions settle, and tabs close.
@@ -692,6 +716,7 @@ impl Thing {
             tidied: false,
             by_itself: false,
             panels: None,
+            heads: None,
             board: None,
             unnamed: false,
             stays: false,

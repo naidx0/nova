@@ -642,8 +642,8 @@ pub const AT_WORK: &str = "Working";
 const AT_WORK_BEFORE: &str = "At work";
 /// Over the steps of the work that goes on.
 pub const WORKING: &str = "Working";
-/// As the engine says it.
-pub const SHORTENS: &str = "Shortening its memory";
+pub const SHORTENS: &str = "Compacting memory";
+pub const COMPACTED: &str = "Memory compacted";
 pub const WRITES: &str = "Writing";
 pub const THOUGHT: &str = "Thought";
 pub const HEARD: &str = "Reply from";
@@ -966,8 +966,10 @@ pub fn activity<'a>(items: impl Iterator<Item = &'a Item>, counts: bool) -> Stri
     // Whether it is a call, and which of them.
     let mut order: Vec<(bool, usize)> = vec![];
     let (mut refused, mut kept): (Vec<&Call>, Vec<&Call>) = (vec![], vec![]);
+    let mut alone = THOUGHT;
     for item in items {
         match &item.body {
+            Body::Compacted(_) => alone = COMPACTED,
             // What it did in its place says the rest.
             Body::Call(it) if it.is_in_nova() => kept.push(it),
             Body::Call(it) if it.is_refused() => refused.push(it),
@@ -1001,7 +1003,7 @@ pub fn activity<'a>(items: impl Iterator<Item = &'a Item>, counts: bool) -> Stri
         .map(|(call, at)| if *call { of_a_kind(calls[*at].0, &calls[*at].1, counts) } else { of_a_deed(&deeds[*at].1) })
         .collect();
     parts.extend((!refused.is_empty()).then(|| format!("{} not allowed", refused.len())));
-    if parts.is_empty() { THOUGHT.into() } else { capital(&parts.join(", ")) }
+    if parts.is_empty() { alone.into() } else { capital(&parts.join(", ")) }
 }
 
 /// What a program calls the plan, for the person: "max" is "Max".
@@ -1285,6 +1287,22 @@ pub const GOES_LATER: &str = "Messages will be sent when it's back online";
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {
     if ms < 60_000 { String::new() } else { format!(", last seen {} ago", span(ms)) }
+}
+
+/// The line for helpers whose session cannot be seen now, on the one computer that can have it. Short, as it stands in the list
+/// beside how many need the person.
+pub fn unseen_helpers(computer: Option<&str>) -> String {
+    computer.map_or(HELPERS.into(), |it| format!("{HELPERS} for {it}"))
+}
+
+/// Under the pointer there.
+pub const HELP_UNSEEN: &str = "The sessions they help can't be seen right now";
+
+/// The same by itself, with the Nova that it had then.
+pub fn last_had(ms: Ms, version: &str) -> String {
+    let when = if ms < 60_000 { "just now".into() } else { format!("{} ago", span(ms)) };
+    let with = if version.is_empty() { String::new() } else { format!(", with Nova {version}") };
+    format!("Last seen {when}{with}")
 }
 
 pub fn or_computer(name: &str) -> &str {
@@ -1745,7 +1763,7 @@ pub fn aged(ms: Ms, plan: &str) -> String {
 
 /// A computer that is silent, by how long. Mostly it sleeps, and from here nobody can tell whether it is off.
 pub fn silent(ms: Ms) -> String {
-    if ms < 60_000 { "not responding".into() } else { format!("asleep for {}", minutes(ms)) }
+    format!("not responding{}", last_seen(ms))
 }
 
 /// So long before its end the hour of a limit says enough.
@@ -1969,6 +1987,14 @@ pub fn used(wrote: Option<u64>, read: Option<u64>) -> Option<String> {
     }
 }
 
+/// "182k to 24k tokens": as much of it as its program says.
+pub fn compacted(it: &nova_model::Compacted) -> String {
+    match (it.was, it.now) {
+        (Some(was), Some(now)) => format!("{} to {} tokens", tokens(was), tokens(now)),
+        _ => String::new(),
+    }
+}
+
 /// How full the context is, for whoever points at its number.
 pub fn context(it: &nova_model::Fill) -> String {
     let itself = it.mark().map_or(String::new(), |at| format!(", compacts automatically at {:.0}%", at * 100.0));
@@ -2155,12 +2181,71 @@ pub fn drawing(shown: &str, waits: &str) -> Option<(usize, String)> {
 /// As many letters are as wide as the sign of a link.
 const SIGN: usize = 3;
 
+/// A fenced line and everything inside it are code. Only the opening character,
+/// at least its run length and whitespace afterwards can close a CommonMark fence.
+fn in_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
+    // A list item's content can begin four or more spaces into the line.
+    let row = line.trim_start();
+    let Some(sign) = row.bytes().next().filter(|it| b"`~".contains(it)) else { return fence.is_some() };
+    let length = row.bytes().take_while(|it| *it == sign).count();
+    if let Some((opened, count)) = *fence {
+        if sign == opened && length >= count && row[length..].trim().is_empty() {
+            *fence = None;
+        }
+        return true;
+    }
+    if length >= 3 && (sign != b'`' || !row[length..].contains('`')) {
+        *fence = Some((sign, length));
+        return true;
+    }
+    false
+}
+
+/// Advice has a separate marker. Without the space a star can belong to a name,
+/// glob or pointer. Stars inside code spans do not close that marker.
+fn advice(cell: &str) -> Option<&str> {
+    let rest = cell.trim().strip_prefix('*')?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let (mut at, mut code) = (0, None);
+    let bytes = rest.as_bytes();
+    while at < bytes.len() {
+        let sign = bytes[at];
+        let run = bytes[at..].iter().take_while(|it| **it == sign).count();
+        if sign == b'`' {
+            code = match code {
+                Some(n) if n == run => None,
+                None => Some(run),
+                had => had,
+            };
+        } else if code.is_none() {
+            if sign == b'\\' {
+                at += 2;
+                continue;
+            }
+            if sign == b'*' && run % 2 == 1 {
+                return None;
+            }
+        }
+        at += run;
+    }
+    // An unfinished code span is still literal Markdown. Wait rather than let
+    // its star consume a glob when Markdown finds no closing backtick.
+    code.is_none().then_some(rest)
+}
+
 /// The longest word and the longest cell of each column of each table, in letters, by its rows so far. A cell that needs more
 /// gives its column some to spare, so that this is seldom, and none gets narrower again.
 pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
-    let (mut all, mut inside, mut code) = (Vec::<Vec<[usize; 2]>>::new(), false, false);
-    for line in text.replace("\\|", "/").lines().map(str::trim) {
-        code ^= line.starts_with("```");
+    let (mut all, mut inside, mut fence) = (Vec::<Vec<[usize; 2]>>::new(), false, None);
+    for line in text.replace("\\|", "/").lines() {
+        let code = in_fence(line, &mut fence);
+        let line = line.trim();
         let row = line.strip_prefix('|').filter(|_| !code);
         if row.is_some() && !inside {
             all.push(vec![])
@@ -2175,9 +2260,12 @@ pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
             let letters = |it: &str| {
                 it.chars().count() + it.chars().filter(|c| c.is_uppercase() || "mw".contains(*c)).count().div_ceil(2)
             };
-            // The sign of a link stands before its first word and never without it.
-            let sign = if cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
-            let cell = nova_model::plain(cell);
+            // The sign of a link, or of advice, stands before its first word and never without it.
+            let marked = cell.trim().strip_prefix('*').and_then(|it| it.strip_suffix('*'));
+            let advice = advice(cell).is_some() || marked.is_some_and(|it| !it.starts_with('*'));
+            let sign = if advice || cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
+            let literal = cell.trim().strip_prefix('*').filter(|it| !advice && !it.starts_with('*'));
+            let cell = literal.map_or_else(|| nova_model::plain(cell), |it| format!("*{}", nova_model::plain(it)));
             let (word, long) =
                 (cell.split_whitespace().map(letters).max().unwrap_or(0) + sign, letters(&cell).max(3) + sign);
             match columns.get_mut(i) {
@@ -2229,6 +2317,36 @@ pub fn numbers(text: &str) -> Cow<'_, str> {
         kept = at + 1 + rule.len();
     }
     if kept == 0 { Cow::Borrowed(text) } else { Cow::Owned(made + &text[kept..]) }
+}
+
+/// A star followed by a space before the words of a cell says that they are advice or a guess, as in a choice. Nobody closes it, so Markdown would
+/// show it as a letter: closed, those words are one piece with a look of its own.
+pub fn starred(text: &str) -> Cow<'_, str> {
+    if !text.contains('*') || !text.contains('|') {
+        return text.into();
+    }
+    let closes = |cell: &str| advice(cell).map(|rest| format!(" *{rest}* "));
+    let (mut out, mut fence) = (String::with_capacity(text.len() + 8), None);
+    for line in text.split_inclusive('\n') {
+        let row = line.trim_start();
+        let code = in_fence(line, &mut fence);
+        if code || !row.starts_with('|') {
+            out += line;
+            continue;
+        }
+        let bare = line.trim_end_matches(['\r', '\n']);
+        let mut from = 0;
+        for end in bare.match_indices('|').map(|it| it.0).chain([bare.len()]) {
+            if end < bare.len() && bare[..end].ends_with('\\') {
+                continue;
+            }
+            let cell = &bare[from..end];
+            out += closes(cell).as_deref().unwrap_or(cell);
+            out += if end < bare.len() { "|" } else { &line[end..] };
+            from = (end + 1).min(bare.len());
+        }
+    }
+    if out == text { text.into() } else { out.into() }
 }
 
 fn closed(text: &str, heads: bool) -> Cow<'_, str> {
@@ -2367,6 +2485,8 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
                     open.push((sign, long, at));
                 }
             }
+            // No mark reaches from one cell of a table to the next.
+            b'|' if text[from..].trim_start().starts_with('|') => open.clear(),
             b'[' if next == end => end = at,
             b'[' if letter(next) || signs[next] == b'`' => open.push((sign, 1, at)),
             b']' => {
@@ -2953,5 +3073,59 @@ mod tests {
             [1, 16, 48, 24 * 9].map(says),
             ["Today at 9:00", "Tomorrow at 0:00", "Sunday at 8:00", "24 January at 8:00"]
         );
+    }
+    #[test]
+    fn words_table_stars_leave_names_globs_and_code_alone() {
+        for cell in ["*.rs", "*args", "*foo", "*Check `*.rs`", "**bold**", "*italic*"] {
+            let text = format!("| Name | Value |\n|---|---|\n| item | {cell} |\n");
+            assert_eq!(starred(&text), text, "{cell}");
+        }
+        for cell in ["* Advice", "* Check `*.rs`", "* **Best** choice"] {
+            let text = format!("| {cell} |\n");
+            let rest = cell.strip_prefix("* ").unwrap();
+            assert_eq!(starred(&text), format!("| *{rest}* |\n"));
+        }
+    }
+
+    #[test]
+    fn words_table_fences_keep_their_character_and_opening_length() {
+        for (open, inner, close) in [
+            ("````markdown", "```", "````"),
+            ("~~~~~", "~~~~", "~~~~~"),
+            ("```", "~~~", "```"),
+            ("~~~~", "````", "~~~~"),
+            ("````", "```` trailing", "````"),
+        ] {
+            let code = format!("{open}\n{inner}\n| * Advice | hidden |\n{close}\n");
+            assert_eq!(starred(&code), code);
+            assert!(columns(&code).is_empty(), "{code}");
+            let text = format!("{code}| * Advice | visible |\n");
+            assert_eq!(starred(&text), format!("{code}| *Advice* | visible |\n"));
+            assert_eq!(columns(&text).len(), 1);
+        }
+    }
+
+    #[test]
+    fn words_table_names_do_not_reserve_an_advice_dot() {
+        assert_eq!(columns("| *args |"), columns("| xargs |"));
+        assert_eq!(columns("| *.rs |"), columns("| x.rs |"));
+        assert!(columns("| * Advice |")[0][0][0] > columns("| Advice |")[0][0][0]);
+    }
+    #[test]
+    fn words_table_unmatched_code_does_not_hide_a_literal_star() {
+        for cell in ["* Check `*.rs", "* Check ``*.rs`", "* Check `*args"] {
+            let text = format!("| {cell} |\n");
+            assert_eq!(starred(&text), text);
+        }
+    }
+
+    #[test]
+    fn words_table_fenced_examples_in_lists_stay_literal() {
+        for prefix in ["10. Example:\n\n", "- a\n  - b\n"] {
+            let code = format!("{prefix}    ````markdown\n    ```\n    | * Advice | b |\n    ````\n");
+            assert_eq!(starred(&code), code);
+            assert!(columns(&code).is_empty());
+            assert_eq!(columns(&format!("{code}| real | table |\n")).len(), 1);
+        }
     }
 }
