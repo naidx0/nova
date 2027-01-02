@@ -390,7 +390,49 @@ fn a_press_on_the_piece_of_glass_changes_nothing_and_it_stays_under_the_hand() {
     }
 }
 
-/// Under the piece of glass lie the colours of its way, and never a page. So it shows how the glass is set also while one is open.
+/// "Why is there a rainbow spectrum on glass?" What the piece of glass lies on is grey from end to end, and one still sees at once how
+/// clear it is: what lies there comes through it, less with each step, and nothing where it is solid.
+#[test]
+fn the_way_of_the_glass_is_grey_and_is_seen_through_the_piece_that_one_pulls() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        let all = ["0", "50", "100"].map(|to| {
+            s.window.nova.act(|d| _ = d.set("glass", to));
+            s.over_nothing();
+            s.run(400.0);
+            let (slide, knob) = (s.one("#glass-slide"), s.one(".glass-knob"));
+            let (way, piece, image) = (s.rect(slide), s.rect(knob), s.image());
+            // In the middle of its height, from 8 behind one end to 8 before the other.
+            let row = |[x, y, w, h]: [f32; 4]| -> Vec<[u8; 3]> {
+                let (from, to) = ((x + 8.0) as u32, (x + w - 8.0) as u32);
+                (from..to).map(|x| image.pixel(x, (y + h / 2.0) as u32).rgb().0).collect()
+            };
+            for dot in row(way) {
+                let (low, high) = (dot.iter().min().unwrap(), dot.iter().max().unwrap());
+                assert!(high - low <= 2, "{look:?}, {to}: {dot:?} has a colour");
+            }
+            let light: Vec<_> = row(piece).iter().map(|it| it[1]).collect();
+            light.iter().max().unwrap() - light.iter().min().unwrap()
+        });
+        assert!(all[0] >= 8 && all[0] > all[1] && all[1] > all[2] && all[2] <= 1, "{look:?}: {all:?} come through");
+    }
+}
+
+/// One line says what it is for, so nobody waits for the box to change.
+#[test]
+fn it_says_what_the_glass_is_for() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let says = |s: &mut Screen| s.sees(".settings-line:has(.glass-row) .settings-about");
+    assert_eq!(says(&mut s), ["For menus and pop-ups, not the chat box"]);
+    s.window.ui.set_reduced_transparency(true);
+    s.run(300.0);
+    assert_eq!(says(&mut s), ["This screen shows no glass"]);
+}
+
+/// Under the piece of glass lie its way, and never a page. So it shows how the glass is set also while one is open.
 #[test]
 fn the_piece_of_glass_shows_how_it_is_set_also_beside_a_web_page() {
     let mut s = opened();
