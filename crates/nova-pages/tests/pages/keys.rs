@@ -61,7 +61,7 @@ pub const KEYS: [(&str, &str); 7] = [
           says(`listed-${has}`);
           const drawn = () => says(`drawn-${has}`);
           requestAnimationFrame(() => requestAnimationFrame(drawn));
-          // macOS 26 draws no frame in a window that stands on no screen, as in the tests. By then it lies where it will lie.
+          // Where nothing is drawn, as on a Mac whose screen is locked, no frame comes. By then it lies where it will lie.
           setTimeout(drawn, 1000);
         });",
     ),

@@ -384,8 +384,8 @@ fn a_small_page_says_one_press_and_no_forged_one() {
     let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
     high(&w, id, 50.0);
     w.looks(id);
-    // The page says by its height that the button is reached. By the version of the Mac that takes one or more, and one too many
-    // goes past it.
+    // The page says by its height that the button is reached. On one Mac that takes one, on another two, and one too many goes
+    // past it.
     let reached = (0..5).any(|_| {
         w.touch(id, Touch::Key("Tab".into()));
         w.wait(Duration::from_millis(500));
