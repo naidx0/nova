@@ -12,7 +12,7 @@ impl Desk {
     /// The last word of the person about it, on whichever computer they said it. This one knows it also while none answers.
     pub(crate) fn heads_order(&self) -> Option<&Sorted> {
         let told = self.own_novas().filter_map(|(_, it)| it.heads.as_ref());
-        told.chain(&self.taste.heads).max_by_key(|it| it.at)
+        told.chain(&self.taste.heads).filter(|it| it.rank().is_some()).max_by_key(|it| it.rank())
     }
 
     /// The names of those that show, from top to bottom.
@@ -51,7 +51,16 @@ impl Desk {
             let at = old[..n].iter().rev().find_map(|it| hand.iter().position(|one| one == it)).map_or(0, |at| at + 1);
             hand.insert(at, gone.clone());
         }
-        hand.truncate(MOST);
+        // Too many: from the end those go first that do not show, and Default never.
+        let mut more = hand.len().saturating_sub(MOST);
+        for shows in [false, true] {
+            for at in (0..hand.len()).rev() {
+                if more > 0 && !hand[at].is_empty() && was.contains(&hand[at]) == shows {
+                    hand.remove(at);
+                    more -= 1;
+                }
+            }
+        }
         self.heads_are(hand);
     }
 
@@ -90,7 +99,7 @@ impl Desk {
     /// A computer that was away while the person put one somewhere hears of it once it is back.
     pub(crate) fn carry_heads(&mut self) {
         let Some(heads) = self.heads_order().cloned() else { return };
-        let old = |it: &Thing| it.heads.as_ref().is_none_or(|old| old.at < heads.at);
+        let old = |it: &Thing| it.heads.as_ref().and_then(Sorted::rank) < heads.rank();
         let lacks: Vec<_> =
             self.own_novas().filter(|(h, it)| self.hosts[*h].listed() && old(it)).map(|(_, it)| it.id).collect();
         lacks.into_iter().for_each(|id| self.act(id.0, Act::Heads { id, heads: heads.clone() }));

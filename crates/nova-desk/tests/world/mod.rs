@@ -1212,7 +1212,7 @@ impl Engine {
             Act::Heads { .. } if self.old => no(NoCode::Invalid),
             Act::Heads { id, heads } => {
                 self.change(id, |t| {
-                    if t.heads.as_ref().is_none_or(|it| it.at <= heads.at) {
+                    if t.heads.as_ref().and_then(nova_model::Sorted::rank) <= heads.rank() {
                         t.heads = Some(heads)
                     }
                 });

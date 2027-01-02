@@ -9,7 +9,7 @@ use crate::{
 };
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
-    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tool, WANTS, Who, Work, Workspace,
+    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Sorted, Stage, Thing, ThingId, Tool, WANTS, Who, Work, Workspace,
     tools::{BY_NOVA, NAMED},
 };
 use nova_store::{Result, Write};
@@ -255,9 +255,12 @@ pub fn perform(
             if heads.hand.len() > PANELS || heads.hand.iter().any(|name| name.len() > 1_000) {
                 return refuse(NoCode::Invalid, "That is more than there can be.");
             }
+            if heads.rank().is_none() {
+                return refuse(NoCode::Invalid, "There is no such time.");
+            }
             let thing = thing_of(w, *id)?;
             // As with the panels: one that was put earlier can come later.
-            if thing.heads.as_ref().is_none_or(|old| old.at <= heads.at) {
+            if thing.heads.as_ref().and_then(Sorted::rank) <= heads.rank() {
                 w.put_thing(Thing { heads: Some(heads.clone()), ..thing })?;
             }
         }

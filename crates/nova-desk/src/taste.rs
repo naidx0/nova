@@ -245,9 +245,8 @@ impl Taste {
                 }
             }
         }
-        // By more than their time, or of two in the same moment each window would take that of the other.
-        let heads = |it: &Self| it.heads.as_ref().map(|it| (it.at, it.hand.clone()));
-        if heads(self) > heads(&it) {
+        let heads = [&self.heads, &it.heads].map(|it| it.as_ref().and_then(nova_model::Sorted::rank));
+        if heads[0] >= heads[1] {
             it.heads.clone_from(&self.heads);
         }
         // Both windows say these by themselves, and the later one is so.

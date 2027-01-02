@@ -501,6 +501,17 @@ pub struct Sorted {
     pub at: Ms,
 }
 
+impl Sorted {
+    /// The year 10000: no clock shows it, and after such a one none could be later.
+    const NEVER: Ms = 253_402_300_800_000;
+
+    /// Of two the higher one counts, wherever they meet: the later one, and of the same moment always the same one.
+    /// Nothing: it counts nowhere.
+    pub fn rank(&self) -> Option<(Ms, &[String])> {
+        (self.at < Self::NEVER).then_some((self.at, &*self.hand))
+    }
+}
+
 /// What nobody used for so long goes by itself: sessions settle, and tabs close.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tidy {
