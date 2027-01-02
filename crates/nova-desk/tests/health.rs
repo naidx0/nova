@@ -1087,7 +1087,7 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
     };
     // While it is tried again there is no tick yet.
     let tried = seen(id, "https://mcp.linear.app/mcp", Works::Trying, Some(true), vec![one("issues", wants())]);
-    let changed = |name: &str| format!("{name} changed its tools. This will work again after a Nova update");
+    let changed = |name: &str| format!("{name} changed its tools. Works again after a Nova update");
     assert_eq!((tried.0, tried.1), (changed("Linear"), true));
     let mut says = |at: &str, mail, brings| seen(id, at, Works::Yes, mail, brings);
     let (linear, wispr) = ("https://mcp.linear.app/mcp", "https://api.wisprflow.ai/connect/mcp");

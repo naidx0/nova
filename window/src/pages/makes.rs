@@ -191,7 +191,7 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                                 <button id="makes-back" class="act page-way main" on:click={press(move |n| goes(n, thing, GOOGLE, false))}>"It's on"</button>
                             }
                             if it.usable() {
-                                <button id="makes-use" class="act page-way main" title="Saved on this computer" on:click={move |doc: &mut Document, _: &mut Event| uses(doc, thing)}>"Use this password"</button>
+                                <button id="makes-use" class="act page-way main" title={format!("Saves it in {}", nova_pages::PLACE)} on:click={move |doc: &mut Document, _: &mut Event| uses(doc, thing)}>"Use this password"</button>
                             }
                         </span>
                     </div>

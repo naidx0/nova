@@ -245,7 +245,7 @@ impl When {
                 }
             }
             Self::Red => "when a check fails".into(),
-            Self::Review => "when someone requests a review".into(),
+            Self::Review => "when someone asks for a review".into(),
             Self::Unknown(_) => "at a time this version of Nova doesn't support".into(),
         }
     }

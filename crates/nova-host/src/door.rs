@@ -935,10 +935,7 @@ impl Host {
                 return Ok((there.n, vec![]));
             }
             if w.workspace(row.workspace)?.is_some_and(|it| it.closed) {
-                return refuse(
-                    NoCode::Forbidden,
-                    "This project was closed in Nova, so its sessions can't continue.",
-                );
+                return refuse(NoCode::Forbidden, "This project was closed in Nova, so its sessions can't continue.");
             }
             let rights = health::rights_of(w, thing)?;
             if rights < may.may {

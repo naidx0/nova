@@ -159,7 +159,8 @@ pub struct Work(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 pub fn work() -> Work {
     let what = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep | NSActivityOptions::LatencyCritical;
     Work(
-        NSProcessInfo::processInfo().beginActivityWithOptions_reason(what, ns_string!("Something is moving in the window")),
+        NSProcessInfo::processInfo()
+            .beginActivityWithOptions_reason(what, ns_string!("Something is moving in the window")),
     )
 }
 

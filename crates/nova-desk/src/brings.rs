@@ -32,7 +32,10 @@ pub fn row(d: &Desk, it: &Server) -> Option<(String, bool)> {
         return it.is_open().then(|| ("Available to your agents".into(), false));
     };
     if changed(it) {
-        return Some((format!("{} changed its tools. This needs a Nova update", services::known(it)?.name), true));
+        return Some((
+            format!("{} changed its tools. Works again after a Nova update", services::known(it)?.name),
+            true,
+        ));
     }
     if failed(it).is_some() {
         return Some((format!("Couldn't load {many}"), true));
@@ -194,7 +197,7 @@ mod tests {
         );
         assert_eq!(
             says(vec![issues(), comments(Went::NoTool), wants("answers"), wants("states")]).unwrap(),
-            "Nova can read issues. It can't read comments yet. It can't send your answers and change an item's status yet."
+            "Nova can read issues. It can't read comments yet. It can't send your answers or change an item's status yet."
         );
         assert!(comes(&linear(vec![])) && comes(&linear(vec![issues()])) && comes(&linear(vec![some])));
         assert!(!comes(&linear(vec![teams])));

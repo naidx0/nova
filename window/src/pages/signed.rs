@@ -41,7 +41,13 @@ macro_rules! lie {
         "Passwords are stored in a file only this Mac can read"
     };
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+macro_rules! lie {
+    () => {
+        "Passwords are stored in Windows Credential Manager"
+    };
+}
+#[cfg(not(any(target_os = "macos", windows)))]
 macro_rules! lie {
     () => {
         "Passwords are stored in this computer's credential store"
@@ -993,7 +999,7 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                             <p>{asks(offer)}</p>
                             <span class="page-sign-acts">
                                 <button class="act page-way" title="Never for this site" on:click={press(move |n| keeps(n, thing, false))}>"No"</button>
-                                <button id={first_id(thing)} class="act page-way main page-does" title="Saves it in this computer's credential store" on:click={press(move |n| keeps(n, thing, true))}>"Save"</button>
+                                <button id={first_id(thing)} class="act page-way main page-does" title={format!("Saves it in {}", nova_pages::PLACE)} on:click={press(move |n| keeps(n, thing, true))}>"Save"</button>
                             </span>
                         </div>
                     } else if let Some(form) = form {

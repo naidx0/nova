@@ -59,7 +59,7 @@ What only an agent reads follows none of this: the tools, the prompts, the prete
 | To get a newer version | Update | change over, get the newest |
 | To get a program | Install where Nova does it, Download where a page opens | get it |
 | To take a program off the computer | Uninstall | take off |
-| The computer's own safe for passwords | keychain on a Mac, credential store elsewhere | key store |
+| The computer's own safe for passwords | Windows Credential Manager on Windows, a file only this Mac can read on a Mac (it is not the keychain), credential store on Linux | key store |
 | How one knows that a task is done | Done when | how to tell it is done |
 | To write to an agent once more | Ask a follow-up | say something |
 | What is not asked about any more | Always allow, then Remove from always allowed | stop always allowing |

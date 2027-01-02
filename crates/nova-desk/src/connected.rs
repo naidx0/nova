@@ -922,7 +922,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
             let with = match known {
                 Some(it) if known::has_free(it.agent) => ", with free models".into(),
                 Some(it) if it.plan.is_empty() => ", works with all your plans".into(),
-                Some(it) => format!(", uses your {} plan", it.plan),
+                Some(it) => format!(", works with a {} plan", it.plan),
                 None => String::new(),
             };
             // Nobody misses it as long as no session wants it.
