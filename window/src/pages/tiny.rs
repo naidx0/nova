@@ -11,13 +11,13 @@ use std::time::Duration;
 
 use nova_desk::{View, Weight};
 use nova_model::ThingId;
-use nova_pages::{News as Says, PageId, Pages, SMALL_OUT_OF_SIGHT, Shut, Small, Told, shut_in};
+use nova_pages::{Glass, News as Says, PageId, Pages, SMALL_OUT_OF_SIGHT, Shut, Small, Told, shut_in};
 use stencil_image::PremulBitmap;
 use stencil_markdown_view::{Builder, Embed, EmbedFence, register_embed};
 use stencil_ui::gfx::{ImageData, ImageFormat, Rect, Sampling};
 use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, Tag, ui};
 
-use super::glass::{lies_over_small, over_pages};
+use super::glass::{clear_over, clear_rooms, covers, lies_over_small, meet, over_pages};
 use super::small::unpacked;
 use super::{AGENTS, Pixels, seat, seen, start, web, whole};
 use crate::lately::{Kept, Lately};
@@ -223,6 +223,8 @@ pub struct Tiny {
     /// What the last picture of it shows, and that picture as it stands there.
     written: Rc<str>,
     last: std::cell::RefCell<Option<Last>>,
+    /// Where a picture of one stands.
+    stills: std::cell::RefCell<Vec<NodeId>>,
     /// The colours of the window itself, for a page that stands large.
     pub(super) style: String,
     /// These came to nothing or hung. Only a press begins them once more, not a pointer that lies there.
@@ -438,7 +440,7 @@ fn stand(doc: &mut Document, nova: &Nova, at: NodeId, wide: f32) {
         None => {
             // While it was written it already looked so.
             if let Some(last) = tiny.last.borrow().as_ref().filter(|it| it.is(wants.thing, &wants.html)) {
-                stands_as(doc, at, &last.look, &last.dots);
+                stands_as(doc, nova, at, &last.look, &last.dots);
             }
             let wants = wants.clone();
             hand(doc, move |n| {
@@ -553,7 +555,7 @@ fn shows(doc: &mut Document, nova: &Nova, at: NodeId, key: Key, look: &Look) {
             // What stood there stays until it is unpacked.
             return hand(doc, move |n| unpacks(n, key));
         };
-        paints(doc, button, picture, dots);
+        paints(doc, nova, button, picture, dots);
         if let Some(thing) = doc.state::<Of>(at).filter(|_| comes).map(|it| it.0) {
             let html = seen(nova).tiny.written.clone();
             let last = Last { thing, html, look: look.clone(), dots: Pixels(dots.0.clone()) };
@@ -566,18 +568,27 @@ fn shows(doc: &mut Document, nova: &Nova, at: NodeId, key: Key, look: &Look) {
 }
 
 /// The picture is there in the next one of the window, and none is between.
-fn paints(doc: &mut Document, button: NodeId, picture: &Arc<Packed>, Pixels(dots): &Pixels) {
-    let was = doc.painted::<Still>(button).map(|it| it.image);
-    was.into_iter().for_each(|gone| doc.remove_image(gone));
+fn paints(doc: &mut Document, nova: &Nova, button: NodeId, picture: &Arc<Packed>, Pixels(dots): &Pixels) {
+    let was = doc.painted::<Still>(button).map(|it| (it.image, it.clear.clone()));
+    let clear = match was {
+        Some((gone, clear)) => {
+            doc.remove_image(gone);
+            clear
+        }
+        None => {
+            seen(nova).tiny.stills.borrow_mut().push(button);
+            vec![]
+        }
+    };
     let image = doc.add_image_for(button, (**dots).clone());
-    doc.set_painted(button, Still { of: picture.clone(), image, wide: dots.width, high: dots.height });
+    doc.set_painted(button, Still { of: picture.clone(), image, wide: dots.width, high: dots.height, clear });
 }
 
-fn stands_as(doc: &mut Document, at: NodeId, look: &Look, dots: &Pixels) {
+fn stands_as(doc: &mut Document, nova: &Nova, at: NodeId, look: &Look, dots: &Pixels) {
     let Some(button) = crate::press::drawn_in(doc, at, ".inlay-use") else { return };
     if let Some(picture) = look.picture.as_ref().filter(|_| doc.painted::<Still>(button).is_none()) {
         doc.style(at).var("--high", look.high.clamp(24.0, MOST_HIGH));
-        paints(doc, button, picture, dots);
+        paints(doc, nova, button, picture, dots);
     }
 }
 
@@ -858,6 +869,8 @@ struct Still {
     image: ImageKey,
     wide: u32,
     high: u32,
+    /// The clear glass over it.
+    clear: Vec<Glass>,
 }
 
 impl Painted for Still {
@@ -868,6 +881,7 @@ impl Painted for Still {
         let high = room.w * self.high as f32 / self.wide.max(1) as f32;
         cx.scene.push_clip(room, corners);
         cx.scene.image(Rect::new(room.x, room.y, room.w, high), corners, image, 1.0, Sampling::Linear);
+        covers(cx, &self.clear);
         cx.scene.pop_clip();
     }
 }
@@ -1199,18 +1213,37 @@ thread_local! {
     static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Before each picture: what lies over one that is alive. Its place is a hole in the picture of the window, and glass blurs and
-/// darkens that picture alone. So below the glass its own picture is drawn into the hole, and above it all is read as anywhere.
+/// Before each picture: what lies over one. The place of one that is alive is a hole in the picture of the window, and glass blurs
+/// and darkens that picture alone. So below the glass its own picture is drawn into the hole, and above it all is read as anywhere.
+/// Clear glass darkens too little, so below it only a hint is left, of one that is alive and of a picture that stands there.
 pub fn fit(doc: &mut Document, nova: &Nova) {
     let lives = seen(nova).tiny.lives.iter().filter(|it| it.shown && !it.ends);
     let all: Vec<_> = lives.filter_map(|it| Some((it.id, place(doc, it.is.page)?))).collect();
-    if all.is_empty() {
+    let mut stills = seen(nova).tiny.stills.borrow_mut();
+    stills.retain(|it| doc.contains(*it));
+    let stills = stills.clone();
+    let rooms = if stills.is_empty() { vec![] } else { clear_rooms(doc) };
+    // Almost never any lies over one, and then nobody asks for more.
+    let stills: Vec<_> = stills
+        .into_iter()
+        .filter(|it| {
+            let its = doc.rect(*it).raw();
+            doc.painted::<Still>(*it).is_some_and(|it| !it.clear.is_empty()) || rooms.iter().any(|it| meet(its, *it))
+        })
+        .collect();
+    if all.is_empty() && stills.is_empty() {
         return;
     }
     #[cfg(test)]
     LOOKED.set(LOOKED.get() + 1);
     let mut layers = vec![];
     doc.native_layers(&mut layers, &mut vec![]);
+    for it in stills {
+        let over = clear_over(doc, it, &layers);
+        if doc.painted::<Still>(it).is_some_and(|was| was.clear != over) {
+            doc.update_painted::<Still, _>(it, |it| it.clear = over);
+        }
+    }
     let over = over_pages(doc, &layers);
     for (id, at) in all {
         let [hole, button] = [".inlay-hole", ".inlay-use"].map(|it| crate::press::drawn_in(doc, at, it));
@@ -1659,11 +1692,22 @@ pub(super) mod tests {
         }
     }
 
-    /// Only what lies below the glass is covered, wherever it was scrolled to, and nothing when the glass is gone. And as long as no
-    /// clear glass is open, nobody asks where it is.
+    /// As long as no clear glass lies over it, nobody asks before each picture where all glass is.
+    #[test]
+    fn a_small_page_costs_nothing_while_no_clear_glass_lies_over_it() {
+        let asked = || LOOKED.with(std::cell::Cell::get);
+        let mut s = stand_in_with(stand(PAGE), 140.0, 255);
+        s.run(300.0);
+        let none = asked();
+        s.run(300.0);
+        s.wheel(".talk-scroll", -40.0);
+        _ = s.image();
+        assert_eq!(asked(), none);
+    }
+
+    /// Only what lies below the glass is covered, wherever it was scrolled to, and nothing when the glass is gone.
     #[test]
     fn a_small_page_is_whole_again_when_the_glass_over_it_goes() {
-        let asked = || LOOKED.with(std::cell::Cell::get);
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 1.0);
         let long = "Much to read.\\n\\n".repeat(20);
@@ -1674,38 +1718,35 @@ pub(super) mod tests {
         let mut s = stand_in_with(s, 560.0, 255);
         s.wheel(".talk-scroll", 1e6);
         s.run(600.0);
-        // So white is the page at its left edge, where no list says anything, from above to below.
+        // So white is the page from above to below, where no list says anything.
         let white = |s: &mut Screen| {
-            let ([x, y, _, high], [_, top, ..]) = (s.rect(s.one(".inlay")), s.rect(s.one(".talk-scroll")));
+            let ([x, y, wide, high], [_, top, ..]) = (s.rect(s.one(".inlay")), s.rect(s.one(".talk-scroll")));
             let to = s.rect(s.one(".box"))[1];
             let image = s.image();
             let rows = (y.max(top + 80.0) as u32..(y + high).min(to) as u32).step_by(4);
-            rows.map(|y| image.pixel(x as u32 + 3, y).0[1]).collect::<Vec<_>>()
+            rows.map(|y| image.pixel((x + wide * 0.62) as u32, y).0[1]).collect::<Vec<_>>()
         };
-        let (before, none) = (white(&mut s), asked());
-        s.run(300.0);
-        assert_eq!(asked(), none, "nothing is open");
+        let clear = |s: &Screen| s.window.ui.painted::<Still>(s.one(".inlay-use")).map(|it| it.clear.clone()).unwrap();
+        let (before, was) = (white(&mut s), clear(&s));
         s.press(".crew-switch");
         s.until("the list", |s| !s.all(".over-view.open .crew-glass").is_empty());
         s.run(600.0);
-        assert!(asked() > none);
+        assert_ne!(clear(&s), was);
         for by in [0.0, -120.0] {
             goes_up(&mut s, -by);
             let list = s.rect(s.one(".over-view.open"))[1];
             let y = s.rect(s.one(".inlay"))[1].max(s.rect(s.one(".talk-scroll"))[1] + 80.0);
-            let above = ((list - 24.0 - y) / 4.0) as usize;
+            // The soft ground over the box begins there, when the talk goes on below it.
+            let (above, below) = (((list - 110.0 - y) / 4.0) as usize, ((list + 24.0 - y) / 4.0) as usize);
             let all = white(&mut s);
             assert!(above > 10 && all[..above].iter().all(|it| *it > 240), "{by}: above the list it is white: {all:?}");
-            assert!(all[above + 12..].iter().all(|it| *it < 60), "{by}: below it is not: {all:?}");
+            assert!(all[below..].iter().all(|it| *it < 60), "{by}: below it is not: {all:?}");
         }
         s.wheel(".talk-scroll", 1e6);
         s.press(".crew-switch");
         s.until("it went", |s| s.all(".over-view.open .crew-glass").is_empty());
         s.run(900.0);
-        assert_eq!(white(&mut s), before);
-        let none = asked();
-        s.run(300.0);
-        assert_eq!(asked(), none, "nothing is open any more");
+        assert_eq!((white(&mut s), clear(&s)), (before, was));
     }
 
     /// With another look it gets another picture, made in another page. When that one is done, or fails, the one that the person is
