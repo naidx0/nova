@@ -25,8 +25,8 @@ fn a_program_with_more_rights_is_listed_and_not_lent() {
         let open = w.windows.open();
         let it = open.iter().find(|it| it.id == window).expect("the person sees that it is open");
         println!("{it:?}");
-        assert!(it.no.is_some_and(|no| no.contains("admin rights")), "{it:?}");
-        assert!(w.windows.lend(window).unwrap_err().contains("admin rights"));
+        assert!(it.no.is_some_and(|no| no.contains("runs as administrator")), "{it:?}");
+        assert!(w.windows.lend(window).unwrap_err().contains("runs as administrator"));
         return;
     }
     if !hidden(NAME) {
