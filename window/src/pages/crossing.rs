@@ -258,8 +258,7 @@ pub fn bring(nova: &mut Nova, road: &str) {
     }
     // Before anybody goes to the other computer: what comes is sealed at once, and nobody has to come back for that.
     signed::seals(nova, true, |n, opened| {
-        let locks = signed::logins(n).can_seal();
-        let opened = opened.and_then(|()| if locks { Ok(()) } else { Err(nova_pages::ONLY_LOCKED.into()) });
+        let opened = opened.and_then(|()| locks(n));
         let its = n.my::<Crossing>();
         its.opens = false;
         let all = its.there.iter_mut().filter_map(|(road, it)| match &mut it.is {
@@ -346,7 +345,7 @@ fn heard_of_one(nova: &mut Nova, mut it: One, got: Result<Got, No>) {
                 .opens(&sealed)
                 .and_then(|all| if !all.is_empty() && all.iter().all(is_it) { Ok(all) } else { Err(NOT_THAT.into()) });
             let keys = signed::logins(nova);
-            let kept = all.and_then(|all| {
+            let kept = all.and_then(|all| locks(nova).map(|()| all)).and_then(|all| {
                 let one = |it: Login| keys.keep(&it.origin, &it.name, it.secret).map(|()| it.name);
                 all.into_iter().map(one).collect::<Result<Vec<_>, _>>()
             });
@@ -367,7 +366,7 @@ fn wishes_one(nova: &mut Nova, id: u64, only: Vec<u64>, opened: Result<(), Strin
     let Some(mut it) = nova.my::<Crossing>().one.take_if(|it| matches!(it.far, Far::Opens(its) if its == id)) else {
         return;
     };
-    match opened.and_then(|()| Asking::new().ok_or_else(|| NO_KEY.to_owned())) {
+    match opened.and_then(|()| locks(nova)).and_then(|()| Asking::new().ok_or_else(|| NO_KEY.to_owned())) {
         Err(why) => (it.then)(nova, Err(why)),
         Ok(asking) => {
             let wish = Wish { only, ..asking.wish().clone() };
@@ -381,6 +380,11 @@ fn wishes_one(nova: &mut Nova, id: u64, only: Vec<u64>, opened: Result<(), Strin
 fn name_of(nova: &Nova, road: &str) -> String {
     let at = nova.desk.own_computers().into_iter().find(|(_, it)| it.road == Some(road)).map(|(at, _)| at);
     at.map_or_else(|| "That computer".into(), |at| nova.desk.nick(at))
+}
+
+/// What comes from another computer never lies open here.
+fn locks(nova: &mut Nova) -> Result<(), String> {
+    if signed::logins(nova).can_seal() { Ok(()) } else { Err(nova_pages::ONLY_LOCKED.into()) }
 }
 
 /// An address as a person reads it.

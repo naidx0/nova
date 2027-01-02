@@ -1160,11 +1160,11 @@ fn enters(
 
 // For an agent.
 
-const CLOSED: &str = "The person does not let agents sign in there. Go on without it.";
+const CLOSED: &str = "The person doesn't let agents sign in there. Continue without it.";
 const NOT_KEPT_THERE: &str = "Nova has no sign-in for this very address. If the work needs one, the person signs in here \
                               themself: yourTurn(\"why\").";
 const THEIRS_NOW: &str =
-    "The person was asked to go on. End your turn: you hear when they give the page back. Then look again.";
+    "The person takes over here. End your turn: you hear when they give the page back. Then look again.";
 
 /// Its program stopped at a form. What the person is asked, or why they are not.
 pub(super) fn wants_in(nova: &mut Nova, thing: ThingId) -> Result<WantsIn, &'static str> {
@@ -1298,23 +1298,23 @@ fn hears(came: &Result<SignedIn, Stop>) -> PageAnswer {
     let text = match came {
         Ok(SignedIn::In) => {
             "You are signed in, with the person's own sign-in. Change and send only what they asked for. Look at the page \
-             before you go on."
+             first."
                 .into()
         }
         Ok(SignedIn::Refused | SignedIn::Unknown) => {
-            "The site said no to the sign-in. Nova does not try it again by itself, and you do not either. If the work needs \
+            "The site said no to the sign-in. Nova won't try it again, and you don't either. If the work needs \
              it, hand the person this page once: yourTurn(\"why\")."
                 .into()
         }
         Ok(SignedIn::Code) => format!("A code is needed. {THEIRS_NOW}"),
-        Ok(SignedIn::Sent) => format!("It was sent, and nobody can tell whether the site took it. {THEIRS_NOW}"),
+        Ok(SignedIn::Sent) => format!("It was sent, but Nova can't tell whether the site took it. {THEIRS_NOW}"),
         Err(Stop::Robot | Stop::More | Stop::Elsewhere(_) | Stop::Goes(_) | Stop::Press) => {
-            format!("Nobody is signed in yet: the site wants something that only the person can do. {THEIRS_NOW}")
+            format!("You aren't signed in yet: the site wants something that only the person can do. {THEIRS_NOW}")
         }
-        Err(Stop::NoForm) => "Nobody signed in: the form is not there any more. Look at the page again.".into(),
-        Err(Stop::Silent) => "Nobody signed in: the site did not answer.".into(),
+        Err(Stop::NoForm) => "You aren't signed in: the form is gone. Look at the page again.".into(),
+        Err(Stop::Silent) => "You aren't signed in: the site didn't respond.".into(),
         Err(Stop::Missing | Stop::Locked(_) | Stop::Closed) => {
-            "Nobody signed in. Go on without it, and say at the end what it was for.".into()
+            "You aren't signed in. Continue without it, and say at the end what it was for.".into()
         }
     };
     PageAnswer { ok: *came == Ok(SignedIn::In), text, ..Default::default() }

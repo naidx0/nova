@@ -264,6 +264,7 @@ type Came = Rc<std::cell::RefCell<Option<Result<Vec<String>, String>>>>;
 
 /// The press "Ask Desk for it" on a page at the Laptop.
 fn wants_one(b: &mut Screen, origin: &str, name: Option<&str>) -> Came {
+    can_lock(b);
     let road = b.window.nova.desk.own_computers().into_iter().find_map(|(_, it)| it.road.filter(|it| *it != HERE));
     let (road, came) = (road.expect("the Desk").to_owned(), Came::default());
     let into = came.clone();
@@ -356,7 +357,10 @@ fn a_no_and_one_that_is_taken_back_bring_nothing() {
     assert!(it.take().unwrap().is_err());
     both(&mut a, &mut b, "the question goes", |a, _| a.all("#yes").is_empty());
     assert!(nothing(&mut b));
-    // Hello is closed here: nobody goes to the other computer for nothing.
+    // Hello is closed at a computer that never locked anything: nobody goes to the other one for nothing.
+    drop((a, b));
+    nova_pages::closes();
+    let (mut a, mut b) = two();
     hello(&mut b, [Hello::Closed]);
     let it = wants_one(&mut b, ALL[0].0, Some(ALL[0].1));
     assert!(came(&mut a, &mut b, &it).is_err());

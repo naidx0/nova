@@ -4123,8 +4123,8 @@ fn an_agent_hears_one_of_three_things_of_a_sign_in() {
         (Err(Stop::Goes("https://other.example".into())), false, "only the person can do"),
         (Err(Stop::Robot), false, "only the person can do"),
         (Err(Stop::Elsewhere("https://other.example".into())), false, "only the person can do"),
-        (Err(Stop::Locked("first-word".into())), false, "Nobody signed in"),
-        (Err(Stop::Silent), false, "did not answer"),
+        (Err(Stop::Locked("first-word".into())), false, "You aren't signed in. Continue without it"),
+        (Err(Stop::Silent), false, "didn't respond"),
         (Ok(SignedIn::In), true, "You are signed in"),
     ] {
         web(&mut s.window.nova).signed.came.push_back(came);
@@ -4167,7 +4167,7 @@ fn what_was_sent_for_an_agent_is_looked_at_by_me_first() {
     web(&mut s.window.nova).signed.came.push_back(Ok(SignedIn::Sent));
     let answer = signs_in_for(&mut s, it, false);
     assert!(
-        !answer.ok && answer.text.contains("nobody can tell") && answer.text.contains("End your turn"),
+        !answer.ok && answer.text.contains("Nova can't tell") && answer.text.contains("End your turn"),
         "{answer:?}"
     );
     let may = |s: &Screen, by| super::signed::may_be(&s.window.nova, by, "shop.example");
@@ -4214,7 +4214,7 @@ fn always_here_asks_no_more_until_it_fails_or_is_taken_back() {
     s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "never"));
     assert!(wants(&mut s).is_ok(), "they said more of this site");
     super::signed::let_agents(&mut s.window.nova, "shop.example", false);
-    assert!(wants(&mut s).unwrap_err().contains("does not let agents sign in"));
+    assert!(wants(&mut s).unwrap_err().contains("doesn't let agents sign in"));
 }
 
 /// Its store takes everything but the lock with which passwords are sealed.
