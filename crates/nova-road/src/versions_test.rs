@@ -338,3 +338,84 @@ async fn a_line_is_not_closed_again_and_again_for_calls_that_get_no_answer() {
     assert_eq!(closed, 1, "once helps, if that was it");
     tokio::join!(host.close(), window.close());
 }
+
+/// On this machine only, and no relay knows of it.
+#[cfg(feature = "relay-test")]
+async fn without_a_relay() -> Endpoint {
+    let ways = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).clear_ip_transports();
+    ways.bind_addr("127.0.0.1:0").expect("loopback").bind().await.expect("socket")
+}
+
+/// A call there is left to the relay for two seconds, then one is let in. Those two seconds are theirs, whoever else comes over the
+/// relay meanwhile.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn who_has_only_the_direct_way_does_not_wait_longer_because_others_come_over_the_relay() {
+    let (_relay, host, window) = two_and_a_relay().await;
+    let _door = host.door();
+    let alone = without_a_relay().await;
+    host.failed.mark(&TransportAddr::Ip(alone.bound_sockets()[0]));
+    let over = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
+    let others = async {
+        loop {
+            let other = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(window.relays.clone()));
+            let other = other.clear_ip_transports().bind().await.expect("only the relay");
+            let line = other.connect(EndpointAddr::from_parts(host.id(), over.clone()), ALPN).await.expect("a line");
+            line.close(0u32.into(), b"");
+            other.close().await;
+        }
+    };
+    let call = alone.connect(EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]), ALPN);
+    tokio::select! {
+        () = others => {}
+        line = timeout(Duration::from_secs(6), call) => drop(line.expect("kept waiting").expect("a line")),
+    }
+    tokio::join!(host.close(), window.close());
+}
+
+/// Sixteen others are being greeted, and for more there is no place. What comes on a way that lost an answer is let go of all the
+/// same, before the relay brings that call too. Else both go at once, and nothing of it is left when there is a place.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn what_the_relay_brings_of_a_call_waits_for_a_place_and_is_not_thrown_away() {
+    let (_relay, host, window) = two_and_a_relay().await;
+    let _door = host.door();
+    let (alone, hole) = (without_a_relay().await, tokio::net::UdpSocket::bind("127.0.0.1:0").await.expect("socket"));
+    let (there, only_there) = (host.sockets()[0], hole.local_addr().expect("address"));
+    let never_back = async {
+        let mut packet = [0; 2048];
+        loop {
+            let (size, from) = hole.recv_from(&mut packet).await.expect("packet");
+            if from != there {
+                hole.send_to(&packet[..size], there).await.expect("sent on");
+            }
+        }
+    };
+    let calls = async {
+        let mut others = tokio::task::JoinSet::new();
+        for _ in 0..16 {
+            let (alone, to) = (alone.clone(), EndpointAddr::new(host.id()).with_ip_addr(only_there));
+            others.spawn(async move { drop(alone.connect(to, ALPN).await) });
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        host.failed.mark(&TransportAddr::Ip(window.sockets()[0]));
+        let mut ways = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
+        ways.push(TransportAddr::Ip(there));
+        let (began, line) = (Instant::now(), window.endpoint.connect(EndpointAddr::from_parts(host.id(), ways), ALPN));
+        let goes = async {
+            // It calls again after one second, after three and after six.
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+            others.shutdown().await;
+            std::future::pending::<()>().await
+        };
+        tokio::select! {
+            line = line => drop(line.expect("a line")),
+            () = goes => {}
+        }
+        began.elapsed()
+    };
+    let took = tokio::select! { took = calls => took, () = never_back => unreachable!() };
+    assert!(took > Duration::from_secs(3), "there was a place all the time: {took:?}");
+    assert!(took < Duration::from_secs(5), "in only with the next call: {took:?}");
+    tokio::join!(host.close(), window.close());
+}
