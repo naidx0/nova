@@ -32,7 +32,7 @@ pub use ear::{holds, listen};
 pub use list::open;
 pub use live::{Live, Stage};
 pub use mouse::idle;
-pub use plays::{Behind, Does, Over, Plays, With};
+pub use plays::{Behind, Does, HOW, Over, Plays, With};
 pub use show::moves;
 pub use start::{installed, is_of, starts};
 pub use tells::{asks_for_messages, messages, page_of_messages};
