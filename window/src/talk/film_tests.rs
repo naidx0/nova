@@ -617,6 +617,17 @@ fn film(wide: f32, high: f32, pictures: bool) {
 }
 
 fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mut Screen) -> Reel) {
+    film_in(Screen::new(), called, [wide, high], pictures, turn);
+}
+
+/// The same with the agents and looks of this window, which comes back as it is at the end.
+fn film_in(
+    mut s: Screen,
+    called: &str,
+    [wide, high]: [f32; 2],
+    pictures: bool,
+    turn: impl Fn(&mut Screen) -> Reel,
+) -> Screen {
     let folder = std::env::var("NOVA_PICTURES").expect("a folder for the film");
     let folder = Path::new(&folder);
     std::fs::create_dir_all(folder).unwrap();
@@ -625,7 +636,6 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
     let name = names.find(|it| !folder.join(format!("{it}.jsonl")).exists()).unwrap();
     // GitHub's machines have none: then its pictures lie there one by one, 30 for each second, in dots of 100 %.
     let joins = pictures && Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).status().is_ok();
-    let mut s = Screen::new();
     s.window.ui.set_viewport(wide, high, if pictures && !joins { 1.0 } else { 2.0 });
     s.window.rate.screen = 60.0;
     let mut reel = turn(&mut s);
@@ -708,6 +718,38 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
     assert!(ffmpeg.is_none_or(|mut it| it.wait().unwrap().success()));
     println!("{wide}: {:.1} s, {drawn} pictures drawn in {:?}", ends / 1000.0, begun.elapsed());
     assert!(s.says(".answer").trim_end().ends_with("prints them anew."), "{}", s.says(".answer"));
+    s
+}
+
+/// For the list that the owner looks at: the turn that is measured and one with forty steps, and each of them opened after it is over
+/// (#755, number 182).
+#[test]
+#[ignore = "a film to look at"]
+fn films_of_what_one_watches() {
+    let turns: [(&str, fn(&mut Screen) -> Reel); 2] = [("chapters", chapters), ("forty", forty)];
+    for (name, turn) in turns {
+        for look in ["black", "night"] {
+            let mut s = crate::six::with("claude");
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            let mut s = film_in(s, &format!("{name}-{look}"), [860.0, 620.0], true, turn);
+            let opens = *s.all(".took").last().unwrap();
+            if s.says(".took.open").is_empty() {
+                s.press_with(opens, PointerButton::Primary);
+            }
+            let still = |s: &mut Screen, what: &str| {
+                s.over_nothing();
+                s.run(1_000.0);
+                s.wheel(".talk-scroll", 9_000.0);
+                s.run(1_000.0);
+                s.still(&format!("{name}-{look}-{what}"));
+            };
+            still(&mut s, "opened");
+            if let Some(part) = s.all(".told-chapter").get(1).copied() {
+                s.press_with(part, PointerButton::Primary);
+                still(&mut s, "opened-part");
+            }
+        }
+    }
 }
 
 #[test]
