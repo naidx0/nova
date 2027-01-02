@@ -227,10 +227,40 @@ fn takes(doc: &mut Document, ev: &Event) {
 /// Where a session is let go for a new group that begins with it.
 pub const NEW: &str = "new-group";
 
+/// The sessions in the hand that can go into a new group. A bundle brings every such session across all of its tabs.
+pub fn to_group(nova: &Nova, hold: Hold) -> Vec<ThingId> {
+    let mut all = vec![];
+    let mut takes = |view: View| {
+        if let Some(id) = view.thing()
+            && nova.desk.can_group(id)
+            && !change::guest(nova, id)
+            && !all.contains(&id)
+        {
+            all.push(id);
+        }
+    };
+    match hold {
+        Hold::Bundle(id) => {
+            let bundle = nova.desk.bundle_in(id);
+            let tabs = nova.desk.tabs();
+            let ids: Vec<_> = bundle.as_ref().map_or_else(|| vec![id], |it| nova.desk.bundled(it));
+            for tab in ids.into_iter().filter_map(|it| tabs.iter().find(|t| t.id == it)) {
+                takes(tab.main);
+                tab.inside.iter().copied().for_each(&mut takes);
+            }
+        }
+        _ => {
+            if let Some(view) = moving::view(nova, hold) {
+                takes(view);
+            }
+        }
+    }
+    all
+}
+
 /// Whether what is in the hand is a session of the person that can stand in a group. It can go while one holds it.
 pub fn can_begin(nova: &Nova, hold: Option<Hold>) -> bool {
-    let thing = hold.and_then(|it| moving::view(nova, it)).and_then(View::thing);
-    thing.is_some_and(|it| nova.desk.can_group(it) && !change::guest(nova, it))
+    hold.is_some_and(|it| !to_group(nova, it).is_empty())
 }
 
 /// It comes over the window, or goes again.

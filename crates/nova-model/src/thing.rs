@@ -504,6 +504,8 @@ pub struct Sorted {
 impl Sorted {
     /// The year 10000: no clock shows it, and after such a one none could be later.
     const NEVER: Ms = 253_402_300_800_000;
+    /// The last valid millisecond before `NEVER`.
+    pub const LAST: Ms = Self::NEVER - 1;
 
     /// Of two the higher one counts, wherever they meet: the later one, and of the same moment always the same one.
     /// Nothing: it counts nowhere.

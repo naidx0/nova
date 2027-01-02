@@ -65,7 +65,7 @@ impl Desk {
     }
 
     fn heads_are(&mut self, hand: Vec<String>) {
-        let at = self.now.max(self.heads_order().map_or(0, |it| it.at + 1));
+        let at = self.now.max(self.heads_order().map_or(0, |it| it.at.saturating_add(1))).min(Sorted::LAST);
         let heads = Sorted { by: SortedBy::Hand, hand, at };
         self.taste.heads = Some(heads.clone());
         (self.groups.moved, self.stale) = (true, true);

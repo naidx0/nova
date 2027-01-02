@@ -426,6 +426,21 @@ pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Opt
 
 /// It was let go there. False when nobody takes it: then it is as if it had not been taken.
 pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
+    if let To::Place(id) = to
+        && id == left::NEW
+    {
+        let all = left::to_group(nova, hold);
+        if all.is_empty() {
+            if let Some(it) = moving::view(nova, hold).and_then(View::thing)
+                && !is_there(nova, it)
+            {
+                nova.tell(GONE);
+            }
+            return false;
+        }
+        left::change::begin_with(nova, &all);
+        return true;
+    }
     let Some(it) = moving::view(nova, hold).and_then(View::thing) else { return false };
     if let To::Box(thing) | To::Line(thing) = to
         && !is_there(nova, *thing)
@@ -448,16 +463,6 @@ pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
             if let Some((thing, began)) = begins(nova, group.clone()) {
                 chips(nova, thing, it, true, began, plate);
             }
-        }
-        To::Place(id) if id == left::NEW => {
-            // It can be gone since the hand was there.
-            if !left::can_begin(nova, Some(hold)) {
-                if !is_there(nova, it) {
-                    nova.tell(GONE);
-                }
-                return false;
-            }
-            left::change::begin(nova, Some(it));
         }
         To::Beside(..) | To::Tab | To::List | To::No | To::Place(_) => return false,
     }

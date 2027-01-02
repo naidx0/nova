@@ -208,9 +208,14 @@ fn into(nova: &mut Nova, id: ThingId, at: Under) {
 
 /// A new group, with its name open to be written. `with`: what is its first.
 pub fn begin(nova: &mut Nova, with: Option<ThingId>) {
+    begin_with(nova, with.as_slice());
+}
+
+/// A new group, with its name open to be written. `with`: every session that begins in it.
+pub fn begin_with(nova: &mut Nova, with: &[ThingId]) {
     let group = nova.act(|d| {
         let name = d.make_group(words::NEW_GROUP);
-        if let Some(id) = with {
+        for &id in with {
             // What is pinned stands in no group.
             if d.thing(id).is_some_and(|it| it.pinned) {
                 d.pin(id, false);
