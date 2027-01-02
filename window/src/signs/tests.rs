@@ -1261,7 +1261,8 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
             let whole = s.all(".talk-does .line-stop").len() == usize::from(long);
             whole && s.says(".answer").contains("Good") && !s.all(".talk-says").is_empty()
         });
-        let (words, mut lends) = (s.one(".talk-says"), Lends::default());
+        // What a command is for its own line says, and the one over the box only that it works.
+        let (words, mut lends) = (s.one(if long { ".told-now .told-lit" } else { ".talk-says" }), Lends::default());
         s.run(600.0);
         let bare = lends_words(&mut s, &mut lends, words);
         let looks = lends.out[&words];

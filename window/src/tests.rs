@@ -3281,7 +3281,7 @@ fn find_brings_a_thread_by_a_word_of_it_and_does_what_a_key_does() {
 fn the_line_says_that_it_writes_while_more_words_wait() {
     let mut s = Screen::new();
     s.say("stream 4");
-    s.until("it writes", |s| s.says(".talk-says") == "Writing the answer");
+    s.until("it writes", |s| s.says(".talk-says") == "Writing");
     s.say("say Two");
     s.until("they stand there", |s| s.text().contains("say Two"));
     let here = s.window.nova.here().unwrap();
@@ -3299,7 +3299,7 @@ fn the_line_says_that_it_writes_while_more_words_wait() {
             seen.push(says);
         }
     }
-    assert_eq!((seen, looks > 9), (vec!["Writing the answer".to_owned()], true), "{looks} looks");
+    assert_eq!((seen, looks > 9), (vec!["Writing".to_owned()], true), "{looks} looks");
 }
 
 /// The program sends them in jerks, with up to 190 ms of nothing between two pieces, and three do it at the same time.

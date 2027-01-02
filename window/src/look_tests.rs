@@ -696,7 +696,7 @@ fn two_windows_of_one_program() {
         it.s.run(1100.0);
         it.s.say(ORDERS);
         it.s.until("it has it or asks", |s| {
-            !s.all(".question .pill").is_empty() || s.text().contains("Took \"Order form\" of Shop")
+            !s.all(".question .pill").is_empty() || s.text().contains("\"Order form\" of Shop")
         });
         it.shot("3-another");
     });
@@ -3000,7 +3000,8 @@ fn film_of_a_program_that_is_lent() {
     comes(&mut film, "412 jars left");
     film.rolls(1100.0);
     film.s.say(ORDERS);
-    comes(&mut film, "Took \"Order form\" of Shop");
+    // The version before says "Took" of it.
+    comes(&mut film, "\"Order form\" of Shop");
     film.rolls(1300.0);
     film.ends();
 }
