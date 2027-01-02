@@ -1192,6 +1192,12 @@ pub fn beat(doc: &mut Document, nova: &Nova) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often it was asked where all glass lies.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Before each picture: what lies over one that is alive. Its place is a hole in the picture of the window, and glass blurs and
 /// darkens that picture alone. So below the glass its own picture is drawn into the hole, and above it all is read as anywhere.
 pub fn fit(doc: &mut Document, nova: &Nova) {
@@ -1200,6 +1206,8 @@ pub fn fit(doc: &mut Document, nova: &Nova) {
     if all.is_empty() {
         return;
     }
+    #[cfg(test)]
+    LOOKED.set(LOOKED.get() + 1);
     let mut layers = vec![];
     doc.native_layers(&mut layers, &mut vec![]);
     let over = over_pages(doc, &layers);
@@ -1404,6 +1412,8 @@ pub(super) mod tests {
                 "page"
             }
         }
+        // No engine makes the pictures here, so on a slow machine they have failed by now, and then a pointer alone wakes none.
+        web(&mut s.window.nova).tiny.failed.clear();
         let [x, y, ..] = s.rect(s.one(".inlay-use"));
         let y = y.max(s.rect(s.one(".talk-scroll"))[1] + 60.0);
         let (pointer, mods) = Default::default();
@@ -1596,44 +1606,117 @@ pub(super) mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// Clear glass keeps the contrast of what lies below it. So over a white page that is alive a list was black with a light patch
-    /// in it, and one thought that it was broken.
+    /// Clear glass keeps the contrast of what lies below it. So over a white page a list was black with a light patch in it, and one
+    /// thought that it was broken.
     #[test]
     fn a_list_over_a_white_small_page_has_one_calm_ground() {
+        for is_alive in [false, true] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+            s.say(
+                "help a asks Explore | Hotels in Oslo | Find three.\nhelp a behind\nsay One is on it.\\n\\n```page\\ntitle Tip\\n<body><p>12</p>\\n```\nhold",
+            );
+            s.until("its page", |s| !s.all(".inlay").is_empty());
+            let mut s = stand_in_with(s, 560.0, 255);
+            s.wheel(".talk-scroll", 1e6);
+            s.run(600.0);
+            s.press(".crew-switch");
+            s.until("the list", |s| !s.all(".over-view.open .crew-glass").is_empty());
+            s.run(600.0);
+            if is_alive {
+                comes_alive(&mut s, 560.0);
+            }
+            let mut wrong = vec![];
+            for look in nova_desk::Ground::ALL {
+                s.window.nova.act(|d| _ = d.set("frame", look.key()));
+                s.run(300.0);
+                assert_eq!(s.all(".inlay-hole").len(), usize::from(is_alive), "{look:?}: it is as it was");
+                let image = s.image();
+                let ([x, y, wide, _], [_, to, ..]) = (s.rect(s.one(".over-view.open")), s.rect(s.one(".box")));
+                let [_, from, _, high] = s.rect(s.one(".inlay"));
+                let end = from + high;
+                assert!(y + 30.0 < end && end < to, "the page ends behind the list: {y}, {end}, {to}");
+                // Between the names and the times nothing is said.
+                let at = (x + wide * 0.62) as u32;
+                let grounds = || (y as u32 + 4..to as u32 - 4).map(|y| image.pixel(at, y).0[1]);
+                let (dark, light) = (grounds().min().unwrap(), grounds().max().unwrap());
+                if light - dark > 32 {
+                    wrong.push(format!("{look:?}: from {dark} to {light}"));
+                }
+            }
+            assert!(wrong.is_empty(), "alive {is_alive}: {wrong:#?}");
+        }
+    }
+
+    /// Only what lies below the glass is covered, wherever it was scrolled to, and nothing when the glass is gone. And as long as no
+    /// clear glass is open, nobody asks where it is.
+    #[test]
+    fn a_small_page_is_whole_again_when_the_glass_over_it_goes() {
+        let asked = || LOOKED.with(std::cell::Cell::get);
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-        s.say(
-            "help a asks Explore | Hotels in Oslo | Find three.\nhelp a behind\nsay One is on it.\\n\\n```page\\ntitle Tip\\n<body><p>12</p>\\n```\nhold",
-        );
+        let long = "Much to read.\\n\\n".repeat(20);
+        s.say(&format!(
+            "help a asks Explore | Hotels in Oslo | Find three.\nhelp a behind\nsay {long}```page\\ntitle Tip\\n<body><p>12</p>\\n```\nhold"
+        ));
         s.until("its page", |s| !s.all(".inlay").is_empty());
         let mut s = stand_in_with(s, 560.0, 255);
         s.wheel(".talk-scroll", 1e6);
         s.run(600.0);
+        // So white is the page at its left edge, where no list says anything, from above to below.
+        let white = |s: &mut Screen| {
+            let ([x, y, _, high], [_, top, ..]) = (s.rect(s.one(".inlay")), s.rect(s.one(".talk-scroll")));
+            let to = s.rect(s.one(".box"))[1];
+            let image = s.image();
+            let rows = (y.max(top + 80.0) as u32..(y + high).min(to) as u32).step_by(4);
+            rows.map(|y| image.pixel(x as u32 + 3, y).0[1]).collect::<Vec<_>>()
+        };
+        let (before, none) = (white(&mut s), asked());
+        s.run(300.0);
+        assert_eq!(asked(), none, "nothing is open");
         s.press(".crew-switch");
         s.until("the list", |s| !s.all(".over-view.open .crew-glass").is_empty());
         s.run(600.0);
-        comes_alive(&mut s, 560.0);
-        let mut wrong = vec![];
-        for look in nova_desk::Ground::ALL {
-            s.window.nova.act(|d| _ = d.set("frame", look.key()));
-            s.run(300.0);
-            let image = s.image();
-            let ([x, y, wide, _], [_, to, ..]) = (s.rect(s.one(".over-view.open")), s.rect(s.one(".box")));
-            let [_, from, _, high] = s.rect(s.one(".inlay"));
-            assert!(
-                y + 30.0 < from + high && from + high < to,
-                "the page ends behind the list: {y}, {}, {to}",
-                from + high
-            );
-            // Between the names and the times nothing is said.
-            let at = (x + wide * 0.62) as u32;
-            let grounds = || (y as u32 + 4..to as u32 - 4).map(|y| image.pixel(at, y).0[1]);
-            let (dark, light) = (grounds().min().unwrap(), grounds().max().unwrap());
-            if light - dark > 32 {
-                wrong.push(format!("{look:?}: from {dark} to {light}"));
-            }
+        assert!(asked() > none);
+        for by in [0.0, -120.0] {
+            goes_up(&mut s, -by);
+            let list = s.rect(s.one(".over-view.open"))[1];
+            let y = s.rect(s.one(".inlay"))[1].max(s.rect(s.one(".talk-scroll"))[1] + 80.0);
+            let above = ((list - 24.0 - y) / 4.0) as usize;
+            let all = white(&mut s);
+            assert!(above > 10 && all[..above].iter().all(|it| *it > 240), "{by}: above the list it is white: {all:?}");
+            assert!(all[above + 12..].iter().all(|it| *it < 60), "{by}: below it is not: {all:?}");
         }
-        assert!(wrong.is_empty(), "{wrong:#?}");
+        s.wheel(".talk-scroll", 1e6);
+        s.press(".crew-switch");
+        s.until("it went", |s| s.all(".over-view.open .crew-glass").is_empty());
+        s.run(900.0);
+        assert_eq!(white(&mut s), before);
+        let none = asked();
+        s.run(300.0);
+        assert_eq!(asked(), none, "nothing is open any more");
+    }
+
+    /// With another look it gets another picture, made in another page. When that one is done, or fails, the one that the person is
+    /// at stays where it is: it was gone from under the pointer each time.
+    #[test]
+    fn a_page_that_is_alive_stays_while_its_next_picture_is_made() {
+        for ends in [Says::Loaded { ok: true }, Says::Failed("No.".into())] {
+            let mut s = stand(PAGE);
+            s.over(s.one(".inlay-use"));
+            s.run(100.0);
+            loads(&mut s, 11);
+            s.window.nova.act(|d| _ = d.set("frame", nova_desk::Ground::ALL[3].key()));
+            s.run(300.0);
+            let makes = web(&mut s.window.nova).tiny.runs.as_ref().map(|it| it.id.0).expect("its next picture");
+            assert_ne!(makes, 11);
+            hears(&mut s, makes, ends);
+            s.until("that one is through", |s| {
+                seen(&s.window.nova).tiny.runs.as_ref().is_none_or(|it| it.id.0 != makes || it.ends)
+            });
+            s.run(300.0);
+            assert_eq!((alive(&s), s.all(".inlay-hole").len(), s.all(".inlay-lives").len()), (vec![11], 1, 1));
+        }
     }
 
     /// One goes to "Next" and presses at once: that press counts, where it was, and only once.
