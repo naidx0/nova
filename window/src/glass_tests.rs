@@ -571,6 +571,8 @@ fn words_are_read_over_white_however_the_glass_is_set() {
 #[test]
 fn beside_a_web_page_the_glass_is_as_it_was_set_too() {
     const GROUNDS: [&str; 5] = ["--navigation", "--page", "--window", "--kind", "--raised"];
+    // On Windows a ground is never quite solid, for the sake of the letters on it.
+    let full = if cfg!(windows) { 0.997 } else { 1.0 };
     let mut s = Screen::new();
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     let (root, body) = (s.window.ui.root(), s.window.ui.body());
@@ -600,7 +602,7 @@ fn beside_a_web_page_the_glass_is_as_it_was_set_too() {
         });
         // At nine tenths so little comes through that two steps can be the same light of 255.
         let less = all.windows(2).all(|it| it[0].0 < it[1].0 && it[0].1 >= it[1].1);
-        if !less || all[0].0 < 0.69 || all[4].0 < 0.999 || all[4].1 > 1 {
+        if !less || all[0].0 < 0.69 || all[4].0 < full - 0.001 || all[4].1 > 1 {
             wrong.push(format!("{system}, {look:?}: of its own, and what comes through: {all:?}"));
         }
         s.window.nova.act(|d| _ = d.set("glass", "Clear"));
