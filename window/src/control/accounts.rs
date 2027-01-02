@@ -298,6 +298,17 @@ fn more(nova: &mut Nova, at: usize, agent: String, it: Row, under: String) {
     nova.menu(Under::Node(under), "More", all);
 }
 
+/// The same on the page for agents, where its new name is written in the glass.
+pub(super) fn of_one(nova: &mut Nova, at: usize, agent: String, it: &Row, under: String) {
+    let (id, its, beside) = (it.is.id.clone(), agent.clone(), under.clone());
+    let mut all = vec![item(Icon::Pencil, "Rename", move |n| {
+        open(n, at, its.clone(), Under::Below(beside.clone()), None);
+        n.my::<Names>().0 = Some(id.clone());
+    })];
+    all.extend(leaves(at, agent, it, under.clone()));
+    nova.menu(Under::Node(under), "More", all);
+}
+
 /// The ways out of an account: one signs out of it first, and only then it can be removed. That asks once, for nothing brings
 /// it back.
 fn leaves(at: usize, agent: String, it: &Row, under: String) -> Option<MenuItem> {
@@ -326,6 +337,22 @@ fn signs_out(command: String) -> MenuItem {
     item(Icon::X, "Sign out", move |n| {
         n.shut_over();
         first::go(n, &command);
+    })
+}
+
+/// What a new account has from the first moment, and what not.
+pub(super) fn comes_along(label: &str) -> String {
+    format!("Your instructions are kept. MCP servers of {label} are not")
+}
+
+/// Which agent goes on when its plan is used up, as far as another one can.
+pub(super) fn used_up(d: &Desk, at: usize, agent: &str, under: String) -> Option<super::row::Way> {
+    let can = !d.others_for(at, agent).is_empty() || d.then(at, agent).is_some();
+    let agent = agent.to_owned();
+    can.then(|| {
+        super::row::way("used-up", USED_UP, move |n| {
+            open_others(n, at, agent.clone(), Under::Below(under.clone()), None);
+        })
     })
 }
 
@@ -405,13 +432,8 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         let (agent, under) = (agent.clone(), under.clone());
         item(Icon::Users, SWITCH, move |n| open(n, at, agent.clone(), Under::Below(under.clone()), None))
     });
-    let goes_on = !d.others_for(at, &agent).is_empty() || d.then(at, &agent).is_some();
-    let then = goes_on.then(|| {
-        let (agent, under) = (agent.clone(), under.clone());
-        item(Icon::ArrowRight, USED_UP, move |n| {
-            open_others(n, at, agent.clone(), Under::Below(under.clone()), None);
-        })
-    });
+    let then =
+        used_up(d, at, &agent, under.clone()).map(|(_, says, does)| item(Icon::ArrowRight, says, move |n| does(n)));
     let add = accounts.filter(|_| local).map(|it| it.next.clone()).map(|next| {
         let agent = agent.clone();
         item(Icon::Plus, "Add another account", move |n| signs_in(n, at, &agent, &next))
@@ -511,7 +533,7 @@ impl Area for Glass {
         let title = if local { label.clone() } else { format!("{label} on {}", d.nick(at)) };
         let next = d.accounts(at, &self.agent).filter(|_| local && !away).map(|it| it.next.clone());
         let names = &nova.see::<Names>().0;
-        let comes = format!("Your instructions are kept. MCP servers of {label} are not");
+        let comes = comes_along(&label);
         ui!(retain doc, self.node =>
             <div class="accounts">
                 <p class="head accounts-of">{title.clone()}</p>

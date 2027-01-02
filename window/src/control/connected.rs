@@ -309,7 +309,7 @@ pub fn asks_what(nova: &mut Nova, name: &str) {
         soon(doc, move |n| {
             let Some(at) = agents(&n.desk).iter().position(|it| it.name == name) else { return };
             let row = Row::Agent(at);
-            links(n, |page, _| (page.at, page.open) = (Some(At::Connected(row)), Some(At::Connected(row))));
+            shop::shows(n, At::Connected(row));
             n.later(move |doc, _| {
                 if let Some(node) = doc.get_element_by_id(&id_of(row)) {
                     doc.scroll_into_view(node, ScrollBlock::Nearest);
@@ -809,11 +809,6 @@ fn computer(d: &Desk, row: Row) -> Option<usize> {
     }
 }
 
-/// Whether this computer said already which ones it has.
-pub(super) fn knows_agents(d: &Desk) -> bool {
-    here(d).and_then(|at| d.agents_at(at)).is_some()
-}
-
 fn agents(d: &Desk) -> &[AgentInfo] {
     here(d).and_then(|at| d.agents_at(at)).unwrap_or_default()
 }
@@ -824,7 +819,7 @@ pub(super) fn begins(d: &Desk, at: usize) -> bool {
 }
 
 /// What else one can do about an agent: what one comes for, and the rest.
-fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>) {
+pub(super) fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>) {
     let Some(it) = agent(d, at) else { return (vec![], vec![]) };
     // After Add the row can already say signed in while the list still lacks the version.
     let there = it.version.is_some() || (!stands.idle && !stands.bad);

@@ -54,8 +54,9 @@ pub mod plus;
 mod programs;
 #[cfg(test)]
 mod programs_tests;
+mod roster;
 #[cfg(test)]
-mod roster_tests;
+pub mod roster_tests;
 pub(crate) mod row;
 #[cfg(test)]
 mod shop_read;
@@ -571,10 +572,6 @@ impl Page {
             let there = shop::places(d, self);
             self.at = self.at.filter(|at| there.contains(at));
             self.open = self.open.filter(|at| shop::is_there(d, self, *at));
-            // Nobody looks at a list with nothing in it, while the line that says what went wrong is behind it.
-            if self.side == shop::Side::Agents && connected::knows_agents(d) && !shop::adds_agents(d, self) {
-                self.side = Default::default();
-            }
         }
         let ends = self.gone.iter().map(|it| it.until).min();
         due.into_iter().chain(ends.map(|at| clock + (at - d.now()).max(0) as f64 / 1000.0)).reduce(f64::min)

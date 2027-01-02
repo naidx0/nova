@@ -245,6 +245,11 @@ pub fn reaches(agent: &str) -> Option<&'static str> {
     (agent == "antigravity").then_some("in the Antigravity app")
 }
 
+/// Neither has a way to say how much of its plan is used.
+pub fn says_limits(agent: &str) -> bool {
+    !["devin", "opencode"].contains(&agent)
+}
+
 /// Its installer signs in by itself, so what Nova would type there goes into its questions.
 pub fn signs_in_itself(agent: &str) -> bool {
     known(agent).is_some_and(|it| it.asks == Asks::Always)

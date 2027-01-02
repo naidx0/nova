@@ -276,17 +276,11 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
     };
     for (n, (agent, label, auto)) in SIX.into_iter().enumerate() {
         // The Undo of the one before lies outside of the settings, and a press there closes them.
-        super::open(&mut s.window.nova, super::List::Connected);
-        s.run(400.0);
-        s.home();
+        super::roster_tests::page(&mut s);
         let at = row(&s, label);
-        if s.all(&format!("#more-program-{at}")).is_empty() {
-            s.opens(&format!("#program-{at}"));
-            s.run(400.0);
-        }
-        s.press(&format!("#more-program-{at}"));
-        s.run(300.0);
-        s.choose("Permissions: default");
+        s.opens(&format!("#program-{at}"));
+        s.run(400.0);
+        s.press(&format!("#may-program-{at}"));
         s.run(400.0);
         let all = lines(&s);
         assert_eq!(all.len(), if auto { 4 } else { 3 }, "{all:?}");

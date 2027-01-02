@@ -47,10 +47,15 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
 
 /// The same list over the settings, from the line with this id: what new sessions begin with.
 pub fn open_for_new(nova: &mut Nova, id: &str) {
+    open_for_new_in(nova, id, id);
+}
+
+/// The same, and it ends where this line ends.
+pub fn open_for_new_in(nova: &mut Nova, line: &str, id: &str) {
     nova.act(Desk::choose_model_for_new);
     nova.my::<From>().0 = id.into();
     let (charts, wide) = room(nova);
-    let under = Under::Above { place: id.into(), pressed: id.into(), wide };
+    let under = Under::Above { place: line.into(), pressed: id.into(), wide };
     nova.sheet_over(under, NAME, move |_, at, _| Box::new(Models { charts, short: false, ..Models::new(at) }));
 }
 

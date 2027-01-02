@@ -10,7 +10,7 @@ use crate::nova::Nova;
 use crate::press::choice;
 use crate::start::Icon;
 
-const AS_OTHERS: &str = "Default";
+pub const AS_OTHERS: &str = "Default";
 
 /// One press, for this agent on all computers of the person, and one that takes it back.
 fn lets(nova: &mut Nova, agent: &str, label: &str, rights: Option<Rights>) {

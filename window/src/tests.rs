@@ -723,6 +723,10 @@ impl Screen {
         if self.all(row).is_empty() {
             self.home();
         }
+        if self.all(row).is_empty() && !self.all("#to-agents").is_empty() {
+            self.press("#to-agents");
+            self.run(300.0);
+        }
         if self.all(row).is_empty() {
             self.every();
             if !self.all("#add-agent").is_empty() {
@@ -758,8 +762,27 @@ impl Screen {
         open
     }
 
+    /// One of the things that one can do with an agent, where it stands: a button in its part, or behind its dots.
+    pub fn manages(&mut self, row: &str, what: &str) {
+        let open = self.opens(row);
+        self.run(400.0);
+        let all = self.all(&format!("{open} button"));
+        if let Some(it) = all.into_iter().find(|it| self.window.ui.text_content(*it).trim() == what) {
+            return self.press_with(it, PointerButton::Primary);
+        }
+        self.press(&open.replacen("#open-", "#more-", 1));
+        self.choose(what);
+    }
+
     /// The one press of a line there: in the line itself while it needs the person, else where it is open.
     pub fn act_of(&mut self, row: &str) -> String {
+        // On the page for agents it stands in the line also while that is open.
+        if let Some(open) = self.open_of(row) {
+            let here = format!("{} [data-does=\"does\"]", open.replacen("#open-", "#need-", 1));
+            if !self.all(&here).is_empty() {
+                return here;
+            }
+        }
         if self.open_of(row).is_none() {
             let line = self.finds(row);
             let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
@@ -783,8 +806,14 @@ impl Screen {
 
     /// What its line there says, also what only the pointer is told, or all that stands there while it is open.
     pub fn told(&self, row: &str) -> String {
+        let line = row.replacen('#', "#need-", 1);
+        // On the page for agents its part lies under its line.
+        let line = if self.all(&format!("{line}.roster-row")).is_empty() { String::new() } else { self.says(&line) };
         if let Some(open) = self.open_of(row) {
-            return self.says(&open);
+            return line + &self.says(&open);
+        }
+        if !line.is_empty() {
+            return line;
         }
         let tip = |it: &NodeId| Some(self.window.ui.attr(*it, "title")?.text()?.into_owned());
         self.says(row) + &self.all(row).iter().filter_map(tip).map(|it| format!(" {it}")).collect::<String>()

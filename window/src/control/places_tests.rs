@@ -32,7 +32,7 @@ pub fn connects(s: &mut Screen, link: &str) {
     s.until("it works", |s| s.window.nova.desk.servers().iter().any(|it| it.works == Works::Yes));
 }
 
-/// Of the services and agents at the left, from top to bottom: those that work here, those that need another computer, and
+/// Of the services there and the agents on their page, from top to bottom: those that work here, those that need another computer, and
 /// those that need the person.
 pub fn under(s: &Screen, what: &str) -> Vec<String> {
     let ui = &s.window.ui;
@@ -42,11 +42,13 @@ pub fn under(s: &Screen, what: &str) -> Vec<String> {
         return all.filter(|it| ui.query_all_in(*it, ".good").unwrap().is_empty()).map(name).collect();
     }
     let needs = under(s, SIGN_IN);
-    let all =
-        s.all(".shop [aria-label=\"Services\"] .shop-line:not(#add-service), .shop [aria-label=\"Agents\"] .shop-line");
     let heard = |it| ui.attr(it, "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-    let there = |it| ["on Desk", "via ", "while ", " is offline"].iter().any(|words| heard(it).contains(words));
-    all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).filter(|it| !needs.contains(it)).collect()
+    let services = s.all(".shop [aria-label=\"Services\"] .shop-line:not(#add-service)").into_iter();
+    let all = services
+        .map(|it| (name(it), heard(it)))
+        .chain(super::roster_tests::lines(s).into_iter().map(|(it, _)| (it.name.clone(), it.heard())));
+    let there = |it: &str| ["on Desk", "via ", "while ", " is offline"].iter().any(|words| it.contains(words));
+    all.filter(|it| there(&it.1) == (what == THERE)).map(|it| it.0).filter(|it| !needs.contains(it)).collect()
 }
 
 pub fn no(s: &mut Screen) {
@@ -121,8 +123,8 @@ fn who_has_an_agent_at_the_other_computer_is_not_told_to_get_one_first() {
     b.until("the one of the Desk", |s| under(s, THERE).iter().any(|it| it == "Codex"));
     b.run(600.0);
     assert!(b.all(".shop-agents").is_empty(), "{}", b.says(".shop-side"));
-    b.adds("#add-agent");
-    b.until("one that can come here", |s| s.each(".shop-way b").iter().any(|it| it == "Grok Build"));
+    b.press("#to-agents");
+    b.until("one that can come here", |s| s.each(".roster-name").iter().any(|it| it == "Grok Build"));
 }
 
 #[test]
@@ -138,6 +140,7 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     assert!(first[1] >= set[1] && first[1] < set[1] + 200.0, "one sees it from its top: {first:?} in {set:?}");
     assert_eq!(under(&b, THERE)[..2], ["127-0-0-1", "Codex"], "{}", b.says(".shop"));
     assert_eq!(under(&b, SIGN_IN), ["Grok Build"]);
+    super::roster_tests::page(&mut b);
     assert!(b.says("#program-1").contains("on Desk"), "{}", b.says(".shop"));
     assert_eq!(b.act_says("#program-1"), "Install here");
     b.home();
@@ -280,7 +283,7 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     };
     assert!(chooses(&mut b), "Mine is only on the Desk");
     let was = [HERE, THERE, SIGN_IN].map(|it| under(&b, it));
-    let all = |s: &Screen| s.says(".shop-side");
+    let all = super::roster_tests::with_agents;
     assert_eq!(all(&b).matches("on Desk").count(), 3, "{}", all(&b));
 
     engine.off();
@@ -329,7 +332,7 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     });
     b.run(64.0);
     assert!(under(&b, THERE).is_empty(), "one computer again: {}", b.says(".shop"));
-    assert!(!b.says(".shop").contains("Mine") && !b.says(".shop").contains("while Desk"), "{}", b.says(".shop"));
+    assert!(!all(&b).contains("Mine") && !all(&b).contains("while Desk"), "{}", b.says(".shop"));
     assert!(!chooses(&mut b));
 }
 

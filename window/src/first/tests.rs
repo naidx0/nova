@@ -917,7 +917,14 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     s.press("#connections");
     s.until("the agents", |s| !s.all("#shop-add").is_empty());
     s.adds("#add-agent");
-    let row = |s: &Screen| codex_row(s).map(|it| s.window.ui.text_content(it)).unwrap_or_default();
+    let row = |s: &Screen| {
+        codex_row(s)
+            .map(|it| {
+                let whole = s.window.ui.closest(it, ".roster-row").unwrap_or(it);
+                s.window.ui.text_content(whole)
+            })
+            .unwrap_or_default()
+    };
     s.until("its row", |s| row(s).contains("Install"));
     let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
     s.acts(&format!("#{id}"));

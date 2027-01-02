@@ -10,6 +10,7 @@ use nova_model::{DoAccount, Down, Kind, Pick, Row, Server, ServerId, Thing, Thin
 use serde_json::json;
 use stencil_ui::{Key, Modifiers, NodeId};
 
+use crate::control::roster_tests;
 use crate::crowd::elsewhere;
 use crate::tests::Screen;
 
@@ -47,7 +48,7 @@ fn agents() -> serde_json::Value {
     all.map(one).into()
 }
 
-fn signs_in(s: &mut Screen, agent: &str, id: &str) {
+pub fn signs_in(s: &mut Screen, agent: &str, id: &str) {
     let new = |s: &mut Screen| {
         let it = DoAccount::New { agent: agent.into(), account: id.into() };
         s.window.nova.act(|d| d.do_account(0, it));
@@ -60,7 +61,7 @@ fn signs_in(s: &mut Screen, agent: &str, id: &str) {
     s.until("signed in", |s| is_in(s, agent, id) == Some(true));
 }
 
-fn is_in(s: &Screen, agent: &str, id: &str) -> Option<bool> {
+pub fn is_in(s: &Screen, agent: &str, id: &str) -> Option<bool> {
     s.window.nova.desk.accounts(0, agent)?.get(id)?.signed_in
 }
 
@@ -209,7 +210,7 @@ fn reached_by_key(s: &mut Screen, what: &str) {
 
 fn connections(s: &mut Screen) {
     s.press("#connections");
-    s.until("all of it", |s| s.all("[id^=\"program-\"]").len() == 10 && !s.all("#computer-3").is_empty());
+    s.until("all of it", |s| roster_tests::many(s) == 9 && !s.all("#computer-3").is_empty());
     s.run(300.0);
 }
 
@@ -221,32 +222,31 @@ fn kind(s: &Screen, name: &str) -> NodeId {
 fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     let mut s = everybody();
     connections(&mut s);
-    // With other computers of one's own the agents stand under where they work, and all of them are in the list.
+    roster_tests::page(&mut s);
     let says = s.each("[id^=\"program-\"]").join("\n");
     assert!(!says.contains("Signed in"), "the tick says it: {says}");
-    // Who needs it stands on top with its button, and that says it. Whoever hears the page has it in the label.
-    assert_eq!((says.matches("Not signed in").count(), s.all("[id^=\"need-program-\"]").len()), (0, 1), "{says}");
-    let labels = s
-        .all(".shop-line[id^=\"program-\"], .shop-need[id^=\"need-program-\"]")
-        .into_iter()
-        .filter_map(|it| s.window.ui.attr(it, "aria-label"));
+    // Who needs it has its button, and that says it. Whoever hears the page has it in the label.
+    let signs_in = s.each(".roster-end .act").iter().filter(|it| *it == "Sign in").count();
+    assert_eq!((says.matches("Not signed in").count(), signs_in), (0, 1), "{says}");
+    let labels = s.all("[id^=\"need-program-\"]").into_iter().filter_map(|it| s.window.ui.attr(it, "aria-label"));
     let labels: Vec<_> = labels.map(|it| it.text().unwrap().into_owned()).collect();
     assert_eq!(labels.iter().filter(|it| it.contains(", not signed in, needs you")).count(), 1, "{labels:?}");
     assert_eq!((says.matches("Claude Code").count(), says.matches("Codex").count()), (1, 1), "{says}");
-    // The line has only what is unusual. Whose accounts they are is heard, and read where it is open.
+    // The line has the account in use. That there are more is heard, and read where it is open.
     assert!(labels.iter().any(|it| it.contains(&format!("{WORK}, 3 more accounts, 1 signed out"))), "{labels:?}");
     assert!(labels.iter().any(|it| it.contains("Work, 1 more account")), "{labels:?}");
-    let heard = s.window.ui.attr(s.one("#program-2"), "aria-label").unwrap().text().unwrap().into_owned();
+    let heard = s.window.ui.attr(s.one("#need-program-2"), "aria-label").unwrap().text().unwrap().into_owned();
     assert!(heard.contains(", signed in"), "who does not see the tick hears it: {heard}");
+    // The one that is not here stands under them, at the same edges.
     for at in SIZES {
         size(&mut s, at);
-        one_edge(&mut s, "[id^=\"program-\"] b", 10);
-        one_edge(&mut s, ":is(.shop-line[id^=\"program-\"], .shop-need[id^=\"need-program-\"]) .shop-sign", 10);
+        one_edge(&mut s, "[id^=\"program-\"] b", 11);
+        one_edge(&mut s, "[id^=\"program-\"] .shop-sign", 11);
         whole(&mut s, "[id^=\"program-\"] b");
     }
     size(&mut s, SIZES[0]);
     whole(&mut s, "[id^=\"program-\"] span");
-    reached_by_key(&mut s, ".shop-line[id^=\"program-\"], [id^=\"need-program-\"] button");
+    reached_by_key(&mut s, "[id^=\"program-\"], .roster-end .act");
 }
 
 #[test]
@@ -386,9 +386,9 @@ fn to(s: &mut Screen, what: &str) {
 fn pictures_of_ten_agents() {
     let mut s = everybody();
     connections(&mut s);
+    roster_tests::page(&mut s);
     for at in SIZES {
         size(&mut s, at);
-        to(&mut s, ".shop [aria-label=\"Agents\"], .plugs [aria-label=\"Works here\"]");
         s.shots("plenty-agents", &[at], 400.0);
     }
 }

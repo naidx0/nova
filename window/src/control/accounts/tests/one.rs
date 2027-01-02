@@ -4,7 +4,7 @@
 use serde_json::json;
 use stencil_ui::{Key, Modifiers};
 
-use crate::control::tests::connected;
+use crate::control::tests::agents as connected;
 use crate::tests::Screen;
 
 /// What the script does: `logout` waits as long as there is a file `asks`, and signs out, unless there is a file `sticks`, which it says then. With a file `slow` its
@@ -54,13 +54,9 @@ fn goes(s: &Screen, how: &str) {
     std::fs::rename(s.folder().join("going"), s.folder().join("go")).unwrap();
 }
 
-/// Behind the dots of its row.
+/// In its part on the page for agents.
 fn chooses(s: &mut Screen, what: &str) {
-    if s.all("#open-program-1 [data-does=\"more\"]").is_empty() {
-        s.opens("#program-1");
-    }
-    s.press("#open-program-1 [data-does=\"more\"]");
-    s.choose(what);
+    s.manages("#program-1", what);
     s.run(300.0);
 }
 

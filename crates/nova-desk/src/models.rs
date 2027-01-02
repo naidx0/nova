@@ -1087,6 +1087,14 @@ impl Desk {
         }
     }
 
+    /// The models of this agent stand there, and none of another one.
+    pub fn open_models_of(&mut self, agent: &str) {
+        let Some(c) = &self.choosing else { return };
+        if let Some(n) = c.providers.iter().position(|it| it.agent == agent).filter(|n| c.open != Some(*n)) {
+            self.open_provider(n);
+        }
+    }
+
     /// A press on the line that the others of a group wait under. Behind the groups come the providers, and then the line of
     /// each. The first that comes stands where that line was, so the keys go on from there.
     pub fn unfold_models(&mut self, group: usize) {

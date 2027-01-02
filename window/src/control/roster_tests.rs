@@ -1,70 +1,63 @@
 //! The one page for agents: a row for each, and under the one that was pressed all that one can do about it.
 
 use nova_desk::HERE;
-use nova_model::{Account, Accounts, AgentInfo, Down, ModelInfo, health::Used};
+use nova_model::{DoAccount, Down, health::Used};
+use serde_json::{Value, json};
 use stencil_ui::{Key, Modifiers};
 
 use super::connected;
+use crate::plenty::{is_in, signs_in};
 use crate::tests::Screen;
-use crate::usage::tests::{plan, said_agents};
-
-fn account(id: &str, name: &str, signed_in: bool) -> Account {
-    Account {
-        id: id.into(),
-        name: name.into(),
-        signed_in: Some(signed_in),
-        sign_in: format!("echo in-{id}"),
-        sign_out: format!("echo out-{id}"),
-    }
-}
+use crate::usage::tests::plan;
 
 /// All seven as they are: two can have several accounts, and two take the plans of others.
-pub fn seven(s: &mut Screen) {
-    let one = |name: &str, label: &str, signed_in: Option<bool>| {
-        let mut it = AgentInfo {
-            name: name.into(),
-            label: label.into(),
-            version: Some("1.0.0".into()),
-            signed_in,
-            says_who: true,
-            sign_in: format!("echo login {name}"),
-            ..AgentInfo::default()
-        };
-        (it.can.holds_asks, it.can.holds_auto) = (name != "devin", name != "omp" && name != "devin");
-        it.can.signs_out = !matches!(name, "omp" | "opencode");
+pub fn seven() -> Screen {
+    let one = |name: &str, label: &str, models: &[&str], more: Value| {
+        let models: Vec<_> = models.iter().map(|it| json!({"name": it, "efforts": ["low", "high"]})).collect();
+        let mut it = json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models,
+            "sign_in": format!("echo login {name}")});
+        it.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         it
     };
-    let model = |id: &str, name: &str| ModelInfo {
-        id: id.into(),
-        label: name.into(),
-        efforts: vec!["low".into(), "high".into()],
-        usual: None,
-        is: None,
-    };
-    let several = |all: Vec<Account>| {
-        Some(Accounts { all, uses: String::new(), next: account("9", "New account", false) })
-    };
-    let mut all = vec![
-        one("claude", "Claude Code", Some(true)),
-        one("codex", "Codex", Some(true)),
-        one("antigravity", "Antigravity", Some(true)),
-        one("grok", "Grok Build", Some(false)),
-        one("devin", "Devin", None),
-        one("omp", "OMP", Some(true)),
-        one("opencode", "OpenCode", None),
+    let all = [
+        one("claude", "Claude Code", &["Opus 5.6", "Sonnet 5.6"], json!({"accounts": true})),
+        one("codex", "Codex", &["GPT-6.3 Astra"], json!({"accounts": true, "newer": "1.1.0"})),
+        one("antigravity", "Antigravity", &["Gemini 4 Neon"], json!({"accounts": false})),
+        one("grok", "Grok Build", &[], json!({"accounts": false, "signed_in": false})),
+        one("devin", "Devin", &[], json!({"accounts": false, "version": null, "signed_in": null})),
+        one(
+            "omp",
+            "OMP",
+            &["openai-codex/gpt-6.2", "xai-oauth/grok-4.7"],
+            json!({"accounts": false, "can": {"holds_auto": false, "signs_out": false}}),
+        ),
+        one(
+            "opencode",
+            "OpenCode",
+            &["Big Pickle"],
+            json!({"accounts": false, "signed_in": null, "works_without_sign_in": true, "says_who": false, "can": {"signs_out": false}}),
+        ),
     ];
-    all[0].accounts = several(vec![account("", "Work", true), account("2", "Studio", true), account("3", "Old", false)]);
-    all[0].models = vec![model("opus", "Opus 5.6"), model("sonnet", "Sonnet 5.6")];
-    all[1].accounts = several(vec![account("", "Account 1", true)]);
-    all[1].models = vec![model("astra", "GPT-6.3 Astra")];
-    all[1].newer = "1.1.0".into();
-    all[2].models = vec![model("neon", "Gemini 4 Neon")];
-    (all[4].version, all[4].says_who) = (None, false);
-    all[5].models = vec![model("openai-codex/gpt", "ChatGPT / GPT"), model("xai-oauth/grok", "Grok / Grok 4.7")];
-    (all[6].works_without_sign_in, all[6].says_who) = (true, false);
-    all[6].models = vec![model("opencode/free", "Big Pickle")];
-    said_agents(s, all);
-    plans(s);
+    let mut s = Screen::with(|data| {
+        for it in ["absent", "only-those"] {
+            std::fs::write(data.join(it), "").unwrap();
+        }
+        std::fs::create_dir(data.join("accounts")).unwrap();
+        std::fs::write(data.join("agents.json"), json!(all).to_string()).unwrap();
+    });
+    s.until("who is here", |s| s.window.nova.desk.agents_at(0).is_some_and(|all| all.iter().all(|it| !it.silent())));
+    for id in ["2", "3"] {
+        signs_in(&mut s, "claude", id);
+    }
+    std::fs::remove_file(s.folder().join("accounts/claude-3/in")).unwrap();
+    for (id, name) in [("", "Work"), ("2", "Studio"), ("3", "Old")] {
+        let it = DoAccount::Name { agent: "claude".into(), account: id.into(), name: name.into() };
+        s.window.nova.act(|d| d.do_account(0, it));
+    }
+    s.until("the last one is out", |s| is_in(s, "claude", "3") == Some(false));
+    s.run(300.0);
+    plans(&mut s);
+    s
 }
 
 pub fn plans(s: &mut Screen) {
@@ -73,7 +66,7 @@ pub fn plans(s: &mut Screen) {
         plan(now, "claude", "max", 34, 61),
         plan(now, "claude@2", "pro", 12, 40),
         plan(now, "codex", "pro", 3, 8),
-        plan(now, "antigravity", "Google AI Pro", 0, 20),
+        plan(now, "antigravity", "", 0, 20),
     ];
     s.window.nova.desk.hear(HERE, Down::Plans(all));
     s.run(300.0);
@@ -84,6 +77,31 @@ pub fn page(s: &mut Screen) {
     connected::all_agents(&mut s.window.nova);
     s.run(500.0);
     s.one("#open-agents");
+}
+
+/// Each agent that one has and that needs nobody, and what its row on that page says behind its name, wherever one is.
+pub(super) fn lines(s: &Screen) -> Vec<(connected::Line, String)> {
+    let nova = &s.window.nova;
+    let page = nova.see::<super::Links>().0.borrow();
+    let (have, _) = super::shop::agents(&nova.desk, &page);
+    let rest = have.into_iter().filter(|row| !page.needs.contains(&super::At::Connected(*row)));
+    let one = |row| {
+        let it = connected::line(nova, &page, row);
+        let beside = super::roster::beside(&nova.desk, &page, row, &it);
+        (it, beside)
+    };
+    rest.map(one).collect()
+}
+
+/// How many of them there are.
+pub fn many(s: &Screen) -> usize {
+    lines(s).len()
+}
+
+/// The page Connections, and what the one for agents says of each.
+pub fn with_agents(s: &Screen) -> String {
+    let all = lines(s).into_iter().map(|(it, beside)| format!("\n{} {beside}", it.name)).collect::<String>();
+    s.says(".shop-side") + &all
 }
 
 /// Opens it, or closes it.
@@ -111,11 +129,9 @@ fn end(s: &Screen, label: &str) -> String {
 }
 
 fn ready() -> Screen {
-    let mut s = Screen::new();
-    s.run(200.0);
+    let mut s = seven();
     page(&mut s);
-    seven(&mut s);
-    s.run(300.0);
+    plans(&mut s);
     s
 }
 
@@ -127,7 +143,7 @@ fn each_agent_has_one_row_and_says_what_it_needs_or_what_is_left() {
     assert_eq!(names[..6], ["Claude Code", "Codex", "Antigravity", "Grok Build", "OMP", "OpenCode"]);
     // The account in use in grey, and of OMP whose plans it has.
     let whose = |label: &str| s.says(&format!("#{} .roster-whose", row(&s, label)));
-    assert_eq!((whose("Claude Code"), whose("OMP")), ("Work".into(), "ChatGPT and Grok".into()));
+    assert_eq!((whose("Claude Code"), whose("OMP")), ("Work".into(), "ChatGPT and SuperGrok".into()));
     // The stretch that is the nearest to its end, and when it resets.
     let left = end(&s, "Claude Code");
     assert!(left.starts_with("39% left") && left.contains("resets "), "{left}");
@@ -199,13 +215,13 @@ fn what_agents_lack_and_who_is_not_here_stands_at_the_end_of_the_page() {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let mut s = ready();
     let heads = s.each("#open-agents h3");
-    assert_eq!(heads, ["Add agent"], "no other head");
+    assert_eq!(heads, ["Add agent", "Add provider"], "no other head");
     assert_eq!(end(&s, "Devin"), "Install");
     // Where one adds a provider, without opening anything.
-    assert_eq!(s.each("[data-does=\"provider\"]"), ["Add provider", "Add provider"]);
+    assert_eq!(s.each("[data-does=\"provider\"]"), ["Add", "Add"]);
     press(&mut s, "OMP");
     let open = part(&s, "OMP");
-    assert_eq!(s.each(&format!("{open} .seat b")), ["ChatGPT", "Grok"]);
+    assert_eq!(s.each(&format!("{open} .seat b")), ["ChatGPT", "SuperGrok"]);
     s.press(&format!("{open} [data-does=\"add-provider\"]"));
     s.run(300.0);
     let menu = s.each(".pop .mi");
@@ -218,6 +234,47 @@ fn what_agents_lack_and_who_is_not_here_stands_at_the_end_of_the_page() {
     s.run(300.0);
     let first = crate::terminal::tests::first(&s);
     assert!(first.iter().any(|it| it.contains("login opencode")), "its own sign-in: {first:?}");
+}
+
+/// Another computer with these agents, each with its version and with a newer one where there is any.
+fn beside(s: &mut Screen, link: &str, name: &str, agents: &[(&str, &str, Option<&str>, &str)]) {
+    use nova_desk::Out;
+    use nova_model::{AgentInfo, Get, Got, Up};
+    let now = s.window.nova.desk.now();
+    let d = &mut s.window.nova.desk;
+    crate::crowd::elsewhere(d, link, name, false, 0..1, 1, now);
+    let asks = |out: Out| match out {
+        Out::Say { road, up: Up::Get { id, get: Get::Agents } } if road == link => Some(id),
+        _ => None,
+    };
+    let ids: Vec<_> = d.take().into_iter().filter_map(asks).collect();
+    let one = |(name, label, version, newer): &(&str, &str, Option<&str>, &str)| AgentInfo {
+        name: (*name).into(),
+        label: (*label).into(),
+        version: version.map(Into::into),
+        signed_in: Some(true),
+        newer: (*newer).into(),
+        ..AgentInfo::default()
+    };
+    for id in ids {
+        d.hear(link, Down::Got { id, got: Ok(Got::Agents(agents.iter().map(one).collect())) });
+    }
+    s.run(300.0);
+}
+
+#[test]
+fn each_computer_stands_in_the_part_with_its_version() {
+    let mut s = ready();
+    beside(&mut s, "desk", "Desk", &[("codex", "Codex", Some("0.9.0"), "1.1.0"), ("claude", "Claude Code", None, "")]);
+    press(&mut s, "Codex");
+    let open = part(&s, "Codex");
+    let all = s.each(&format!("{open} [aria-label=\"Computers\"] .seat"));
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all[0].contains("1.0.0") && all[1].contains("Desk") && all[1].contains("0.9.0"), "{all:?}");
+    press(&mut s, "Claude Code");
+    let open = part(&s, "Claude Code");
+    let says = s.says(&format!("{open} [aria-label=\"Computers\"]"));
+    assert!(says.contains("Not installed") && says.contains("Install it in Nova on Desk"), "{says}");
 }
 
 /// What one of them cannot do is said there in one line, and never by a button that does nothing.
@@ -256,4 +313,27 @@ fn a_figure_that_comes_late_moves_nothing() {
     plans(&mut s);
     assert!(s.text().contains("39% left"));
     assert_eq!(lie(&mut s), before);
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_page_for_agents() {
+    const SIZES: [(f32, f32); 2] = [(1440.0, 1000.0), (480.0, 900.0)];
+    let mut s = ready();
+    for look in ["night", "ultra"] {
+        s.window.nova.act(|d| d.set("frame", look));
+        s.press("#shop-shut");
+        s.over_nothing();
+        s.shots(&format!("agents-way-{look}"), &SIZES, 400.0);
+        page(&mut s);
+        s.over_nothing();
+        s.shots(&format!("agents-rest-{look}"), &SIZES, 400.0);
+        for label in ["Claude Code", "Codex", "Antigravity", "OMP", "OpenCode", "Devin", "Grok Build"] {
+            press(&mut s, label);
+            s.over_nothing();
+            s.shots(&format!("agents-{}-{look}", label.to_lowercase().replace(' ', "-")), &SIZES, 400.0);
+        }
+        press(&mut s, "Grok Build");
+    }
 }

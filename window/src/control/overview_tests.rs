@@ -27,7 +27,7 @@ fn arrives(out: usize) -> Screen {
         tells(data, "agents.json", &json!(all.into_iter().enumerate().map(one).collect::<Vec<_>>()));
     });
     connected(&mut s);
-    s.until("the agents", |s| s.all(".shop-side :is(.shop-line, .shop-need)").len() > 6);
+    s.until("the agents", |s| s.all("#to-agents .shop-logos .ico").len() > 6);
     s.over_nothing();
     s.run(400.0);
     s
@@ -59,7 +59,7 @@ fn comes_to_all(s: &mut Screen) {
 #[test]
 fn what_needs_the_person_stands_at_the_top_once_and_opens() {
     let mut s = arrives(1);
-    assert_eq!(s.each(".shop-side h3"), ["Needs you", "Services", "Agents", "Computers"]);
+    assert_eq!(s.each(".shop-side h3"), ["Needs you", "Services", "Computers"]);
     assert_eq!(s.each(".shop-needs .shop-need b"), ["Devin"]);
     assert_eq!(s.says(".shop-needs .shop-need .act"), "Sign in");
     assert!(!s.each(".shop-yours .shop-line b").contains(&"Devin".to_owned()), "once is enough");
@@ -68,21 +68,26 @@ fn what_needs_the_person_stands_at_the_top_once_and_opens() {
     // A press on its name opens it, and the way back leads to the list.
     s.press("#program-1");
     s.run(300.0);
-    assert_eq!(s.says(".shop-side h2"), "Devin");
-    assert!(s.all(".shop-needs").is_empty());
+    assert_eq!(s.says(".shop-side h2"), "Agents");
+    assert!(s.all(".shop-needs").is_empty() && s.all("#open-program-1").len() == 1);
     s.press("#shop-shut");
     s.run(300.0);
     assert_eq!(s.says(".shop-side h2"), "Connections");
 }
 
 #[test]
-fn what_works_is_one_line_each_and_says_nothing_but_its_name() {
+fn the_agents_are_one_line_that_comes_first_and_leads_to_their_page() {
     let mut s = arrives(0);
     assert!(s.all(".shop-needs").is_empty());
-    assert!(s.works("#program-3") && s.says("#program-3") == "Codex", "{}", s.says(".shop-side"));
-    s.press("#program-3");
+    assert!(s.works("#to-agents") && s.says("#to-agents") == "Agents", "{}", s.says(".shop-side"));
+    assert!(s.all(".shop-side [id^=\"program-\"]").is_empty(), "each of them once, on that page");
+    let first = s.all(".shop-side .shop-line")[0];
+    assert_eq!(first, s.one("#to-agents"));
+    assert_eq!(s.all("#to-agents .shop-logos .ico").len(), 8, "one sees whom it is about");
+    s.press("#to-agents");
     s.run(300.0);
-    assert_eq!(s.says(".shop-side h2"), "Codex");
+    assert_eq!(s.says(".shop-side h2"), "Agents");
+    assert_eq!(s.says("#program-3"), "Codex");
 }
 
 #[test]
