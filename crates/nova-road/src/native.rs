@@ -9,8 +9,8 @@ use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
     address_lookup::memory::MemoryLookup,
     endpoint::{
-        Builder, Connection, Incoming, IncomingAddr, PathEvent, QuicTransportConfig, RecvStream, RelayStatus,
-        SendStream, Side, presets,
+        Builder, Connection, Incoming, IncomingAddr, PathEvent, PathStats, QuicTransportConfig, RecvStream,
+        RelayStatus, SendStream, Side, presets,
     },
 };
 use n0_future::StreamExt as _;
@@ -850,28 +850,34 @@ impl Progress {
         let written = Arc::new(tokio::sync::Notify::new());
         let signal = written.clone();
         let worker = tokio::spawn(async move {
+            let looks = || {
+                let ways = peer.paths();
+                let way = ways.iter().find(|it| it.is_selected() && !it.is_relay());
+                (peer.stats(), way.map(|it| (it.remote_addr().clone(), it.stats())))
+            };
             loop {
                 signal.notified().await;
-                let mut last = peer.stats();
+                let mut last = looks();
                 loop {
                     tokio::time::sleep(Duration::from_secs(2)).await;
-                    let now = peer.stats();
-                    if now.frame_tx.stream == last.frame_tx.stream {
+                    let now = looks();
+                    let frames = now.0.frame_tx.stream.saturating_sub(last.0.frame_tx.stream);
+                    if frames == 0 {
                         break;
                     }
-                    let frames = now.frame_tx.stream.saturating_sub(last.frame_tx.stream);
-                    let lost = now.lost_packets.saturating_sub(last.lost_packets);
-                    let missing = now.lost_bytes.saturating_sub(last.lost_bytes);
-                    let sent = now.sent_bytes.saturating_sub(last.sent_bytes);
-                    let bad = now.frame_rx.stream == last.frame_rx.stream && lost > 0 && missing >= sent / 2;
-                    match peer.paths().iter().find(|path| path.is_selected() && !path.is_relay()) {
-                        Some(path) if bad && frames >= 3 && lost >= 3 => {
-                            failed.mark(path.remote_addr());
+                    let silent = now.0.frame_rx.stream == last.0.frame_rx.stream;
+                    let lost = match (&last.1, &now.1) {
+                        (Some((before, then)), Some((way, now))) if before == way && silent => lost(then, now),
+                        _ => 0,
+                    };
+                    match &now.1 {
+                        Some((way, _)) if frames >= 3 && lost >= 3 => {
+                            failed.mark(way);
                             peer.close(0u32.into(), b"");
                             return;
                         }
                         // Far away too few packets go in two seconds to tell. They count together with the next ones.
-                        Some(_) if bad => {}
+                        Some(_) if lost > 0 => {}
                         _ => last = now,
                     }
                 }
@@ -879,6 +885,19 @@ impl Progress {
         });
         Self { written, worker }
     }
+}
+
+/// How many packets with words got lost on one way, when they were at least half of all that was sent there. To find out how large
+/// they may be there the kit also tries some of 1,200 to 1,452 bytes. What it loses of those are no words: that way takes smaller
+/// ones only, as with a VPN, and all words arrive.
+fn lost(then: &PathStats, now: &PathStats) -> u64 {
+    let since = |it: fn(&PathStats) -> u64| it(now).saturating_sub(it(then));
+    let tries = since(|it| it.lost_plpmtud_probes);
+    let words = since(|it| it.lost_packets).saturating_sub(tries);
+    let missing = since(|it| it.lost_bytes).saturating_sub(1452 * tries);
+    let arrived = since(|it| it.sent_bytes).saturating_sub(since(|it| it.lost_bytes));
+    let arrived = arrived.saturating_sub(1200 * since(|it| it.sent_plpmtud_probes).saturating_sub(tries));
+    if missing >= arrived { words } else { 0 }
 }
 
 /// A direct way on which calls are left to the relay for now. A call can still reach us first there, and answered there it would

@@ -198,6 +198,25 @@ async fn a_call_on_a_way_that_lost_an_answer_is_left_to_the_relay_as_long_as_tha
     assert!(!failed.leaves_to_relay(&bad));
 }
 
+/// The kit tries how large a packet may be, three times each size, and counts what it loses so as lost.
+#[test]
+fn only_what_was_said_counts_as_lost() {
+    let way = |words: u64, lost: u64, tries: &[u64]| {
+        let (said, tried) = (1200 * words, 3 * tries.iter().sum::<u64>());
+        let mut it = PathStats::default();
+        (it.sent_plpmtud_probes, it.lost_plpmtud_probes) = (3 * tries.len() as u64, 3 * tries.len() as u64);
+        (it.sent_bytes, it.lost_bytes) = (said + tried, 1200 * lost + tried);
+        it.lost_packets = lost + it.lost_plpmtud_probes;
+        it
+    };
+    let none = way(0, 0, &[]);
+    for tries in [&[][..], &[1420], &[1326, 1263, 1294]] {
+        for (words, gone, counts) in [(2, 0, 0), (9, 0, 0), (9, 3, 0), (9, 7, 7), (3, 3, 3)] {
+            assert_eq!(lost(&none, &way(words, gone, tries)), counts, "{gone} of {words} words, and {tries:?}");
+        }
+    }
+}
+
 /// Real sockets, and a real relay that reaches both.
 #[cfg(feature = "relay-test")]
 async fn two_and_a_relay() -> (iroh_relay::server::Server, Device, Device) {
