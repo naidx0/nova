@@ -63,7 +63,7 @@
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
 //! The log says `signs out <name>` when Nova ran the command for that, and with `"leaves": "never"` it says that it did and stays in, with
 //! `"fails"` it cannot. For one of the plans that it works with it says `signs out <name> of <plan>`, and while there is a file
-//! `leaving` beside the log that command runs. With a file `lags` an answer about how it is waits until that is gone, and says
+//! `leaving` beside the log that command runs. In `whose` stands the address of who is signed in. With a file `lags` an answer about how it is waits until that is gone, and says
 //! how it was before. The log says `lags <name>` then.
 //!
 //! With a folder `accounts` beside the log the person can have several sign-ins at each of them. Somebody is signed in to a
@@ -436,6 +436,13 @@ impl Agent for MadeUp {
 
     fn works_without(&self) -> bool {
         self.talks().is_some_and(|it| it["status"].is_boolean())
+    }
+
+    fn who(&self, key: nova_agents::Key) -> Later<'_, Option<nova_model::health::Who>> {
+        Box::pin(async move {
+            let it = made_up(&self.file).into_iter().find(|it| it["name"] == *self.name)?;
+            nova_agents::who(key, &json!(it["whose"].as_str()?), &json!("a team"), &Value::Null)
+        })
     }
 
     /// What it calls its plan. While a file `counts` is there it still counts.

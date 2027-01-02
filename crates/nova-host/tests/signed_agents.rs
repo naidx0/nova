@@ -407,3 +407,29 @@ async fn a_sign_in_from_a_time_that_is_still_to_come_is_signed_out() {
     done(&mut w, &all).await;
     assert_eq!((left(at), did(at).len()), (vec!["omp of openai-codex".to_owned(), "only".into()], 1));
 }
+
+/// Found by a reader, 2 January: this computer was off when the person signed out of it elsewhere. Before it heard of that they
+/// signed in here once more, as the same one as before, and the old word took that away.
+#[tokio::test]
+async fn the_same_person_who_signed_in_once_more_since_stays_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    agents(at, &[with(one("only"), "whose", "ada")]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    w.send(Up::Get { id: 2, get: Get::Check(health::Part::Agent("only".into())) });
+    w.until("the check", |w| w.got.iter().any(|it| matches!(it, Got::Checked(_)))).await;
+    // Who that is is asked beside it.
+    w.wait(300).await;
+    let said = nova_store::now();
+    w.wait(5).await;
+    let (mut typed, id) = crate::accounts::begins(at, &mut w, "echo Welcome").await;
+    typed.over(id).await;
+    says(&mut w, account("only"), said).await;
+    done(&mut w, &[account("only")]).await;
+    assert!(left(at).is_empty(), "{:?}", left(at));
+    w.wait(300).await;
+    says(&mut w, account("only"), nova_store::now()).await;
+    done(&mut w, &[account("only")]).await;
+    assert_eq!(left(at), ["only"], "a word from after that counts");
+}
