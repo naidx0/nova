@@ -63,6 +63,13 @@ pub fn out(nova: &mut Nova, thing: ThingId) {
     }
 }
 
+/// Its talk is not there any more. Who comes back to it did not point at anything.
+pub fn gone(nova: &mut Nova, thing: ThingId) {
+    if nova.see::<Rests>().on == Some(thing) {
+        *nova.my::<Rests>() = Rests::default();
+    }
+}
+
 /// Something is done there: it goes, and does not come again while the pointer stays.
 pub fn hush(nova: &mut Nova, thing: ThingId) {
     let it = nova.see::<Rests>();

@@ -1956,7 +1956,9 @@ impl Area for Talk {
         }
     }
 
-    fn leaves(&mut self, _: &mut Document, nova: &Nova) {
+    fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        let thing = self.thing;
+        soon(doc, move |n| crate::plans::near::gone(n, thing));
         let mut all = nova.see::<Places>().0.borrow_mut();
         match self.back_to.or(self.stands) {
             Some(it) => _ = all.insert(self.thing, it),
