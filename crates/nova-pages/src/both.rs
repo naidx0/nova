@@ -347,13 +347,7 @@ impl Pages {
 
     /// Whether nobody sees the window. Then the page in front sleeps too, after a while.
     pub fn covered(&self, on: bool) {
-        if self.0.covered.replace(on) == on {
-            return;
-        }
-        let pages = self.0.pages.borrow().clone();
-        safely(|| {
-            pages.iter().filter(|page| page.placed()).for_each(|page| if on { page.rest() } else { page.wake() })
-        });
+        safely(|| self.0.is_covered(on));
     }
 
     /// Whether the person works in this window: it came in front, or lost the keyboard. What stands in it was used until then.
@@ -1045,6 +1039,14 @@ impl Inner {
             page.shut();
         }
         self.gone(id);
+    }
+
+    pub fn is_covered(&self, on: bool) {
+        if self.covered.replace(on) == on {
+            return;
+        }
+        let pages = self.pages.borrow().clone();
+        pages.iter().filter(|page| page.placed()).for_each(|page| if on { page.rest() } else { page.wake() });
     }
 
     /// Whether a quarter of the memory is free.

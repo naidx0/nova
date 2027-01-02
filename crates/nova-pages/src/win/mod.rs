@@ -651,6 +651,11 @@ impl Inner {
 
     fn mouse(self: &Rc<Self>, id: PageId, mouse: Mouse) {
         let Some(page) = self.page(id) else { return };
+        // Only a window that can be seen has a hand on it. Windows tells nobody when the others went away, so this can come
+        // before the window knows, and a page that sleeps would never hear it.
+        if mouse.does != Does::Leave && page.placed() {
+            self.is_covered(false);
+        }
         if matches!(mouse.does, Does::Down(_) | Does::Double(_) | Does::Up(_)) && page.is_behind_its_picture() {
             return;
         }

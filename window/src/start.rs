@@ -684,7 +684,11 @@ impl Doc for Window {
         // The kit gives no more pictures to one that is made small, so after a while without any it is looked at here.
         let still = self.shown.is_none_or(|at| at.elapsed() > STILL);
         self.nova.undrawn = self.away || self.ui.occluded() || still && self.rate.covers();
-        self.nova.unseen = self.rate.behind || self.nova.undrawn;
+        let was = std::mem::replace(&mut self.nova.unseen, self.rate.behind || self.nova.undrawn);
+        // From that picture on it looks for the end of it, see `Rate::hidden`. What the system hides it also shows again.
+        if self.nova.unseen && !was && !self.ui.occluded() && crate::pages::any_in_front(&self.nova) {
+            self.ui.wake_at(self.ui.now);
+        }
         self.rate.came |= self.nova.listen();
         let goes = self.goes();
         self.nova.turn();
@@ -727,7 +731,8 @@ impl Doc for Window {
             self.nova.desk.hands_are_here();
         }
         let desk = &self.nova.desk;
-        let hidden = self.rate.hidden(&mut self.ui, || !desk.busy_now().is_empty());
+        let waits = || !desk.busy_now().is_empty() || crate::pages::any_in_front(&self.nova);
+        let hidden = self.rate.hidden(&mut self.ui, waits);
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));
