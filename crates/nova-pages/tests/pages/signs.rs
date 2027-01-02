@@ -76,6 +76,32 @@ fn signed_out_clears_path_cookies_in_a_second_window() {
     first.until("the unrelated host loaded", || first.heard(other, |n| *n == News::Title("in".into())));
 }
 
+#[cfg(windows)]
+#[test]
+fn signed_out_clears_domain_cookies_on_subpaths() {
+    let data = Data::new();
+    let first = World::new(data.path());
+    let shop = |path: &str| format!("http://shop.localhost:{}{path}", first.site.port);
+    let other = |path: &str| format!("http://other.localhost:{}{path}", first.site.port);
+    let set = first.opens(Profile::Mine, &shop("/app/signed-domain-cookie"));
+    first.until("the domain cookie was set", || first.heard(set, |n| *n == News::Title("set".into())));
+    let keep = first.opens(Profile::Mine, &other("/app/signed-cookie"));
+    first.until("the unrelated site has its cookie", || first.heard(keep, |n| *n == News::Title("set".into())));
+    let check = first.opens(Profile::Mine, &shop("/app/signed-domain-check"));
+    first.until("the domain cookie is sent on /app", || first.heard(check, |n| *n == News::Title("in".into())));
+    let done = Rc::new(Cell::new(false));
+    let into = done.clone();
+    first.pages.sign_out(&shop("/"), move || into.set(true));
+    first.until("the site was cleared", || done.get());
+    first.clear();
+    first.pages.go(check, &shop("/app/signed-domain-check"));
+    first.until("the check page reloaded", || first.heard(check, |n| matches!(n, News::Loaded { .. })));
+    assert!(first.heard(check, |n| *n == News::Title("out".into())), "a Domain cookie below /app survived sign-out");
+    first.clear();
+    first.pages.go(keep, &other("/app/signed-check"));
+    first.until("the unrelated site kept its cookie", || first.heard(keep, |n| *n == News::Title("in".into())));
+}
+
 /// A key store in memory. The real one is only for the tests below that say so.
 #[derive(Default)]
 struct Pretend(RefCell<BTreeMap<String, Vec<u8>>>);
