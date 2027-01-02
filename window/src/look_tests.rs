@@ -3396,10 +3396,10 @@ fn a_session_that_is_forked() {
         it.s.until("its answer", |s| {
             s.says(".answer").contains("rounded twice") && !s.window.nova.desk.paper(new).works
         });
+        it.s.until("what it changed", |s| !s.all(".crew-switch").is_empty());
         it.s.run(1_500.0);
         it.shot("9-went-on");
-        if it.press(&[".crew-switch"]) {
-            it.shot("10-its-changes");
-        }
+        assert!(it.press(&[".crew-switch"]));
+        it.shot("10-its-changes");
     });
 }
