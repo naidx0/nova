@@ -263,6 +263,27 @@ fn the_folder_of_an_account_and_of_an_agent_opens_from_here() {
     assert_eq!(s.window.nova.went, [format!("show {}", at.display())]);
 }
 
+/// A sign-in can be worth nothing while its program still says that somebody is in.
+#[test]
+fn all_that_one_does_with_an_account_is_behind_its_dots() {
+    let mut s = ready();
+    press(&mut s, "Claude Code");
+    let open = part(&s, "Claude Code");
+    let offers = |s: &mut Screen, name: &str| {
+        let seats = s.all(&format!("{open} .seat"));
+        let it = seats.into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).unwrap();
+        let dots = s.part(it, "[data-does=dots]");
+        s.press_with(dots, stencil_ui::PointerButton::Primary);
+        s.run(300.0);
+        let all = s.each(".pop:not(.closing) [role=\"menuitem\"]");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        all
+    };
+    assert_eq!(offers(&mut s, "Studio"), ["Rename", "Show in folder", "Sign in again", "Sign out"]);
+    assert_eq!(offers(&mut s, "Old"), ["Rename", "Show in folder", "Remove account"], "its row has \"Sign in\"");
+}
+
 /// It is gone at once, and one press brings it back.
 #[test]
 fn an_agent_that_is_removed_comes_back_with_one_press() {
