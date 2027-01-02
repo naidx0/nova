@@ -950,9 +950,9 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
     let buttons: Vec<_> = shop.s.all(".plan-starts button").into_iter().map(|it| name(&shop.s, it)).collect();
     assert_eq!(buttons, ["Start", "Change", "Dismiss"]);
     nameless(&mut shop.s);
-    // It is one shape with the box and as wide as a question.
+    // It is one shape with the box and as wide.
     let ([x, _, w, _], [bx, _, bw, _]) = (shop.s.rect(shop.s.one(".question-place")), shop.s.rect(shop.s.one(".box")));
-    assert!((x - bx - 22.0).abs() < 1.0 && (w - bw + 44.0).abs() < 1.0, "{x} {w} over {bx} {bw}");
+    assert!((x - bx).abs() < 1.0 && (w - bw).abs() < 1.0, "{x} {w} over {bx} {bw}");
 
     shop.press(&format!("#change-{home}"));
     assert_eq!(there(&shop), [false, false, true]);

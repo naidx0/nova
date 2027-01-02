@@ -924,7 +924,52 @@ fn novas_talk_goes_on_behind_its_box_too() {
     }
 }
 
-/// A panel is narrower than the words behind it, and no first or last letter of them stands beside it.
+/// A question was narrower than the box by 22 at each side, and there a bar in the colour of the page hid the letters beside it.
+/// Over anything bright that was a hard upright edge. What comes out of the box is as wide as the box, so nothing is beside it.
+#[test]
+fn no_bar_stands_beside_what_comes_out_of_the_box() {
+    let line =
+        "The till takes the order once now, and a second press while it is on its way does nothing at all there.";
+    for (what, panel, open) in [
+        (format!("say {line}\nchoose Refund both, Only tell me"), ".question-place", ""),
+        (format!("say {line}\npicks Which ones? Refund both, Only tell me"), ".question-place", ""),
+        (format!("say {line}\nask rm -r old"), ".question-place", ""),
+        (format!("say {line}\nalso Which ones? Both, One\nfree By when? Today, Monday"), ".over-card", ""),
+        (format!("plan Read the code, Mend it\nsay {line}\nhold"), ".over-view.open", ".step-now"),
+        (format!("behind npm run dev => Ready on port 3000\nsay {line}"), ".over-view.open", ".over-sign"),
+    ] {
+        let mut s = Screen::new();
+        s.asks_first();
+        send(&mut s, what.clone());
+        s.until("it", |s| !s.all(if open.is_empty() { panel } else { open }).is_empty());
+        s.run(600.0);
+        s.no_side();
+        if !open.is_empty() {
+            s.press(open);
+        }
+        for wide in [1440.0, 480.0] {
+            s.window.ui.set_viewport(wide, 700.0, 2.0);
+            let talk = s.one(".talk-scroll");
+            s.window.ui.set_style(talk, "background: white");
+            s.over_nothing();
+            s.run(600.0);
+            let ([x, y, w, h], [left, _, all, _]) = (s.rect(s.one(panel)), s.rect(s.one(".box")));
+            let image = s.image();
+            // From one dot to the next nothing changes at once, where there is any talk beside it.
+            for side in [x - 40.0..x - 2.0, x + w + 2.0..x + w + 40.0] {
+                let talk = s.rect(talk);
+                let (from, to) = (side.start.max(talk[0] + 1.0), side.end.min(talk[0] + talk[2] - 14.0));
+                let row = ((y + h / 2.0) * 2.0) as u32;
+                let all: Vec<_> = ((from * 2.0) as u32..(to * 2.0) as u32).map(|x| image.pixel(x, row).0[0]).collect();
+                let jump = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap_or(0);
+                assert!(jump < 40, "{what} {wide}: one dot is {jump} brighter than the next: {all:?}");
+            }
+            assert!(x <= left + 0.5 && x + w >= left + all - 0.5, "{what} {wide}: {x} and {w} over {left} and {all}");
+        }
+    }
+}
+
+/// Nothing that comes out of the box is narrower than the words behind it, so no first or last letter of them stands beside it.
 #[test]
 fn no_letters_stand_beside_what_comes_out_of_the_box() {
     let line =
@@ -950,15 +995,16 @@ fn no_letters_stand_beside_what_comes_out_of_the_box() {
             s.wheel(".talk-scroll", -480.0);
             s.over_nothing();
             s.run(600.0);
-            let [x, y, w, h] = s.rect(s.one(panel));
+            let [x, y, w, _] = s.rect(s.one(panel));
+            // Behind the box goes the light of who works.
+            let h = s.rect(s.one(".box"))[1] - y;
             let [words, ..] = s.rect(s.all(".answer .md p")[0]);
-            // What opens over the line is wider than the words, and none of them can stand beside it.
-            assert_eq!(words < x, !open, "{panel} {wide}: the words begin at {words}, the panel at {x}");
-            if open {
-                continue;
-            }
+            assert!(x <= words, "{panel} {wide}: the words begin at {words}, the panel at {x}");
             let image = s.image();
-            for side in [[words - 1.0, y + 8.0, x - words, h - 16.0], [x + w + 1.0, y + 8.0, x - words, h - 16.0]] {
+            for side in [[x - 6.0, y + 8.0, 5.0, h - 16.0], [x + w + 1.0, y + 8.0, 5.0, h - 16.0]] {
+                if side[0] < 0.0 {
+                    continue;
+                }
                 let all = crate::tests::dots(&image, side);
                 let light = all.iter().map(|it| it.0[0]).max().unwrap();
                 assert!(light < 48, "{panel} {wide}: letters as light as {light} beside it");

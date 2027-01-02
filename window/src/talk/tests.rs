@@ -595,7 +595,7 @@ fn a_note_in_an_answer_has_its_sign_before_its_words() {
     assert!(around[3] < 30.0, "one line: {around:?}");
 }
 
-/// It comes out of the box: it stands on its straight edge, within its round corners, and the field for own words is always there.
+/// It comes out of the box: it stands on its straight edge, no wider than it, and the field for own words is always there.
 #[test]
 fn a_question_is_one_piece_with_the_box_and_own_words_answer_every_one() {
     for (says, words, heard) in [
@@ -607,7 +607,7 @@ fn a_question_is_one_piece_with_the_box_and_own_words_answer_every_one() {
         s.run(400.0);
         let [question, around, field] = [".question", ".box", ".field"].map(|what| s.rect(s.one(what)));
         assert!(
-            question[0] >= around[0] + 22.0 && question[0] + question[2] <= around[0] + around[2] - 22.0,
+            question[0] >= around[0] && question[0] + question[2] <= around[0] + around[2],
             "{question:?} on {around:?}"
         );
         assert!(
