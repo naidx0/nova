@@ -91,21 +91,18 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
                 });
             }
         });
-        let shut = |it: &Option<String>| it.as_deref() == Some(SHUT);
-        let lines = || {
-            let all = lines.lock().unwrap();
-            all.iter().filter(|it| it.as_deref() != Some(NOVA)).cloned().collect::<Vec<_>>()
-        };
+        let unused = |it: &Option<String>| matches!(it.as_deref(), Some(SHUT | NOVA));
+        let lines = || lines.lock().unwrap().clone();
         w.pages.near(&site);
-        w.until("a line", || !lines().is_empty());
+        w.until("a line", || lines().iter().any(|it| it.as_deref() != Some(NOVA)));
         w.wait(Duration::from_millis(700));
         let before = lines();
-        assert!(before.iter().all(|it| it.is_none() || shut(it)), "{host}: nothing is asked: {before:?}");
+        assert!(before.iter().all(|it| it.is_none() || unused(it)), "{host}: nothing is asked: {before:?}");
         let page = w.pages.open(Profile::Mine, &format!("{site}/there"));
         w.until("the page", || w.heard(page, |news| matches!(news, News::Loaded { .. })));
         w.pages.close(page);
         let lines = lines();
-        if lines[..before.len()].iter().all(shut) {
+        if lines[..before.len()].iter().all(unused) {
             shut_all += 1;
             assert!(std::time::Instant::now() < ends, "{host}: no line ahead stays, {shut_all} times: {lines:?}");
             continue;

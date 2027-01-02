@@ -658,18 +658,18 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
             });
         }
     });
-    let lines = || {
-        let all = lines.lock().expect("the connection list");
-        all.iter().filter(|it| it.as_deref() != Some(NOVA)).cloned().collect::<Vec<_>>()
-    };
+    let lines = || lines.lock().expect("the connection list").clone();
     w.pages.near(&site);
-    w.until("a line", || !lines().is_empty());
+    w.until("a line", || lines().iter().any(|it| it.as_deref() != Some(NOVA)));
     w.wait(Duration::from_millis(500));
-    assert_eq!(lines(), [None], "one line, and nothing is asked on it");
+    let before = lines().len();
     w.clear();
     w.pages.go(page, &format!("{site}/there"));
     w.hears(page, &News::Loaded { ok: true });
-    assert_eq!(lines()[0].as_deref(), Some("/there"), "the page came on it");
+    // Whose line it is shows when something was asked on it, and that can be seen late.
+    w.until("who is on each line", || lines()[..before].iter().all(Option::is_some));
+    let ahead: Vec<_> = lines()[..before].iter().flatten().filter(|it| *it != NOVA).cloned().collect();
+    assert_eq!(ahead, ["/there"], "one line, nothing was asked on it before, and the page came on it");
 }
 
 fn a_page_lies_in_the_room_it_is_given_and_grows_with_it() {
