@@ -1610,7 +1610,11 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
             .map(|it| (it.other, it.newest.line.to_string(), it.many, it.waits.is_some()))
             .collect()
     };
-    assert_eq!(all(&w, a), [(b, "The same again".into(), 2, true)], "two messages are one row that counts them");
+    assert_eq!(
+        all(&w, a),
+        [(b, "Is the gift price rounded?".into(), 1, true), (b, "The same again".into(), 1, false)],
+        "each that was sent has its own line"
+    );
     let answers = vec![
         Answered { to: ids[0], from: b, last: None, why: Some(Why::Done), line: "Yes, in cart.ts".into() },
         Answered { to: ids[1], from: b, last: None, why: None, line: "Gone".into() },
@@ -1632,8 +1636,12 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
     asked.body = told(ids[0], "Is the gift price rounded?", false);
     w.all[0].write(vec![], vec![asked]);
     w.rest();
-    assert_eq!(all(&w, a), [(b, "Gone".into(), 4, false)], "it waits no more");
-    // Open it has all of them, in their order.
+    assert_eq!(
+        all(&w, a),
+        [(b, "Yes, in cart.ts".into(), 2, false), (b, "Gone".into(), 2, false)],
+        "each answer is under what it answers, also when both come in one message, and nothing is waited for"
+    );
+    // Open it has both, in their order.
     let row = (0..).map(|at| w.app.desk.row(a, at).unwrap()).find(|it| matches!(it.is, Is::Passed { .. })).unwrap().id;
     w.app.desk.unfold(a, row);
     w.act();
@@ -1642,7 +1650,7 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
         rows.iter().find_map(|it| if let Is::Passed { all, open: true } = it { Some(&all[0].all) } else { None });
     assert_eq!(
         open.unwrap().iter().map(|it| (it.0.answer, &*it.0.line)).collect::<Vec<_>>(),
-        [(false, "Is the gift price rounded?"), (false, "The same again"), (true, "Yes, in cart.ts"), (true, "Gone")]
+        [(false, "Is the gift price rounded?"), (true, "Yes, in cart.ts")]
     );
     // The other talk. What it was told first is its order, and stands there in full.
     let said = |text: &str| {
@@ -1700,6 +1708,43 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
     assert_eq!(w.app.desk.follows_at(b), Some(row), "it stands in the row that says the last one, whoever began that");
     assert_ne!(row, id);
     assert_eq!(w.app.desk.paper(b).text, "", "they are no words of the person");
+}
+
+/// A message stands where it came, so that it is in sight: a second one of the same session in the same turn is no change of a
+/// line far up. What comes right after another one, with nothing but steps between, is counted in the line of that.
+#[test]
+fn a_message_of_another_session_stands_where_it_came() {
+    let mut w = World::new(1);
+    let (a, b) = (w.thread(0, "Till"), w.thread(0, "Prices"));
+    w.app.desk.go(View::Thing(a));
+    w.act();
+    let said = |text: &str| {
+        Body::Said(Said {
+            by: Who::Agent(b),
+            text: text.into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::Taken,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        })
+    };
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    for body in [words("I begin."), said("The first"), words("I go on."), said("The second"), said("The third"), words("Still at it.")] {
+        w.all[0].add(a, body);
+    }
+    w.rest();
+    let rows: Vec<_> = w
+        .rows(a)
+        .into_iter()
+        .filter_map(|it| match it {
+            Is::Words { text, .. } => Some(text.to_string()),
+            Is::Passed { all, .. } => Some(format!("{} {}", all[0].newest.line, all[0].many)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, ["I begin.", "The first 1", "I go on.", "The third 2", "Still at it."]);
 }
 
 /// A question waits until its own answer is here, an answer is there with all of its words, and each message that nobody heard
