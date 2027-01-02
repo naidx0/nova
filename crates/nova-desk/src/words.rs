@@ -2069,10 +2069,8 @@ const SIGN: usize = 3;
 /// A fenced line and everything inside it are code. Only the opening character,
 /// at least its run length and whitespace afterwards can close a CommonMark fence.
 fn in_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
-    let row = line.trim_start_matches(' ');
-    if line.len() - row.len() > 3 {
-        return fence.is_some();
-    }
+    // A list item's content can begin four or more spaces into the line.
+    let row = line.trim_start();
     let Some(sign) = row.bytes().next().filter(|it| b"`~".contains(it)) else { return fence.is_some() };
     let length = row.bytes().take_while(|it| *it == sign).count();
     if let Some((opened, count)) = *fence {
@@ -2121,7 +2119,9 @@ fn advice(cell: &str) -> Option<&str> {
         }
         at += run;
     }
-    Some(rest)
+    // An unfinished code span is still literal Markdown. Wait rather than let
+    // its star consume a glob when Markdown finds no closing backtick.
+    code.is_none().then_some(rest)
 }
 
 /// The longest word and the longest cell of each column of each table, in letters, by its rows so far. A cell that needs more

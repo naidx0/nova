@@ -139,7 +139,9 @@ fn cells(doc: &mut Document, table: NodeId) {
     // own layout, but the same advice mark as an ordinary cell.
     let cells = doc.query_all_in(table, "th, td, dd, .md-rec-t").unwrap_or_default();
     for cell in cells {
-        let advice = matches!(doc.children(cell), [one] if doc.node(*one).tag() == Some(Tag::Em));
+        let content: Vec<_> =
+            doc.children(cell).iter().copied().filter(|it| !doc.has_class(*it, "cell-parts")).collect();
+        let advice = matches!(&content[..], [one] if doc.node(*one).tag() == Some(Tag::Em));
         doc.toggle_class(cell, "advice", advice);
     }
 }
