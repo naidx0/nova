@@ -35,11 +35,50 @@ pub enum Touch {
 /// Who asks without the name of an engine: the Nova that these tests run in looks at each port that they open.
 pub const NOVA: &str = "no engine";
 
+/// What became of a line on which nothing was asked, when the other end shut it.
+pub const SHUT: &str = "shut";
+
 /// The first thing that is asked on a line to a port of a test's own, or `NOVA`. Nothing when it was shut before that.
 pub fn first_asked(line: &TcpStream) -> Option<String> {
     let mut head = BufReader::new(line).lines().map_while(Result::ok).take_while(|line| !line.is_empty());
     let asked = head.next()?.split(' ').nth(1)?.to_owned();
     Some(if head.any(|line| line.to_lowercase().starts_with("user-agent:")) { asked } else { NOVA.into() })
+}
+
+/// A port of a test's own. Each line that came there keeps its place and what was asked on it first.
+pub struct Lines {
+    pub port: u16,
+    all: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Lines {
+    pub fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let it = Self { port: listener.local_addr().expect("an address").port(), all: Arc::default() };
+        let all = it.all.clone();
+        std::thread::spawn(move || {
+            for mut line in listener.incoming().flatten() {
+                let all = all.clone();
+                let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
+                std::thread::spawn(move || {
+                    let asked = first_asked(&line).unwrap_or(SHUT.into());
+                    all.lock().ok()?[which] = Some(asked);
+                    line.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
+                });
+            }
+        });
+        it
+    }
+
+    /// Nothing as long as nobody said a word on it.
+    pub fn all(&self) -> Vec<Option<String>> {
+        self.all.lock().expect("the list").clone()
+    }
+
+    /// Somebody is there who is not the Nova around the test, as far as one can know by now.
+    pub fn came(&self) -> bool {
+        self.all().iter().any(|it| it.as_deref() != Some(NOVA))
+    }
 }
 
 /// The name it was asked by, the path and what was sent.

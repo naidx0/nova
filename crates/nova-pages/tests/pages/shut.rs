@@ -156,7 +156,7 @@ fn a_small_page_calls_nobody() {
     let opened = || {
         std::iter::from_fn(|| door.accept().ok()).any(|(mut line, _)| {
             line.set_nonblocking(false).expect("it waits");
-            line.set_read_timeout(Some(Duration::from_millis(300))).expect("a while");
+            line.set_read_timeout(Some(Duration::from_secs(3))).expect("a while");
             !line.read(&mut [0; 1]).is_ok_and(|it| it > 0)
         })
     };
@@ -376,6 +376,7 @@ fn a_small_page_says_one_press_and_no_forged_one() {
          addEventListener('message', () => forge('forged'), true);
          const button = document.querySelector('button');
          button.onfocus = () => document.body.style.height = '51px';
+         button.onblur = () => document.body.style.height = '50px';
          button.click();
          button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
          forge('forged');

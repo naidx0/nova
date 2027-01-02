@@ -62,11 +62,7 @@ fn touch(w: &World, page: PageId, does: Does, at: (i32, i32)) {
 
 #[test]
 fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
-    use crate::site::{NOVA, first_asked};
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
-    // What became of a line on which nothing was asked, when the engine shut it.
-    const SHUT: &str = "shut";
+    use crate::site::{Lines, NOVA, SHUT};
     let (_data, w) = world();
     w.open_as(Profile::Mine, "/count");
     // In its first seconds the engine reads which certificates count, once or twice, and each time shuts every line that nobody
@@ -74,34 +70,18 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
     let (mut shut_all, ends) = (0, std::time::Instant::now() + Duration::from_secs(20));
     let mut hosts = ["shop.localhost", "127.0.0.1"].into_iter().peekable();
     while let Some(host) = hosts.peek() {
-        let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let site = format!("http://{host}:{}", listens.local_addr().expect("an address").port());
-        // Each line, with the first thing that was asked on it.
-        let lines = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
-        let all = lines.clone();
-        std::thread::spawn(move || {
-            for mut stream in listens.incoming().flatten() {
-                let all = all.clone();
-                let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
-                std::thread::spawn(move || {
-                    let asked = first_asked(&stream);
-                    all.lock().ok()?[which] = Some(asked.clone().unwrap_or(SHUT.into()));
-                    asked?;
-                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
-                });
-            }
-        });
+        let lines = Lines::new();
+        let site = format!("http://{host}:{}", lines.port);
         let unused = |it: &Option<String>| matches!(it.as_deref(), Some(SHUT | NOVA));
-        let lines = || lines.lock().unwrap().clone();
         w.pages.near(&site);
-        w.until("a line", || lines().iter().any(|it| it.as_deref() != Some(NOVA)));
+        w.until("a line", || lines.came());
         w.wait(Duration::from_millis(700));
-        let before = lines();
+        let before = lines.all();
         assert!(before.iter().all(|it| it.is_none() || unused(it)), "{host}: nothing is asked: {before:?}");
         let page = w.pages.open(Profile::Mine, &format!("{site}/there"));
         w.until("the page", || w.heard(page, |news| matches!(news, News::Loaded { .. })));
         w.pages.close(page);
-        let lines = lines();
+        let lines = lines.all();
         if lines[..before.len()].iter().all(unused) {
             shut_all += 1;
             assert!(std::time::Instant::now() < ends, "{host}: no line ahead stays, {shut_all} times: {lines:?}");
