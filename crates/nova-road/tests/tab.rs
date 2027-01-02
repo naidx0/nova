@@ -1220,6 +1220,26 @@ async fn what_came_out_of_a_turn_is_live_once_on_the_phone_too() {
     );
 }
 
+/// What a turn was for is known to the phone, and only that of what it made.
+#[tokio::test]
+async fn the_result_of_a_turn_is_told_apart_on_the_phone_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 47);
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = tab::view(&win.desk)["current"].clone();
+    let text = "quiet notes.md # Tea\nquiet tea.html <h1>Tea</h1>\nsay The page is tea.html, and notes.md says why.";
+    win.press(json!({"action":"edit","thread":thread,"text":text}));
+    win.press(json!({"action":"send","thread":thread}));
+    win.until("what it made", |v| v["rows"].as_array().unwrap().iter().any(|it| it["made"].is_array())).await;
+    let screen = win.screen();
+    let made = screen["rows"].as_array().unwrap().iter().find(|it| it["made"].is_array()).unwrap()["made"].clone();
+    let main = |it: &Value| (it["name"].clone(), it["main"].clone());
+    let all: Vec<_> = made.as_array().unwrap().iter().map(main).collect();
+    assert_eq!(all, [(json!("tea.html"), json!(true)), (json!("notes.md"), json!(false))]);
+}
+
 /// A picture of more than a megabyte is a few kilobytes in the talk.
 #[tokio::test]
 async fn what_was_made_comes_small_and_one_after_the_other() {
