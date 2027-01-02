@@ -65,6 +65,7 @@ fn fills(s: &mut Screen) {
 fn saves_code(s: &mut Screen) -> String {
     s.press("#save-code");
     let code = s.says(".yes-code");
+    assert!(s.says(".yes-line").contains("only on this computer"), "another one has other passwords");
     s.press("#yes-aside");
     s.press("#yes-no");
     s.run(600.0);
