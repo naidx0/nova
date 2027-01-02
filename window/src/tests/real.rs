@@ -297,15 +297,25 @@ impl Real {
         let sums: Vec<f64> = (0..moments.len()).map(|at| all(at).iter().map(|it| it.2).sum()).collect();
         let at = (0..sums.len()).min_by(|a, b| sums[*a].total_cmp(&sums[*b])).expect("some moments");
         let (all, ms) = (all(at), moments[at].0);
-        if let Some(to) = to {
+        let wrong = all.iter().any(|it| it.1 > 40.0 || it.2 > 4.0);
+        if let Some(to) = to.filter(|_| wrong) {
             std::fs::create_dir_all(&to).unwrap();
+            let run = std::process::id();
             let write = |which: &str, dots: &[stencil_ui::color::Rgba8]| {
-                let file = to.join(format!("{name}-{which}.png"));
+                let file = to.join(format!("{name}-{run}-{which}.png"));
                 stencil_image::write_png(&file, SIZE[0] as u32, SIZE[1] as u32, dots).unwrap();
             };
             let seen: Vec<_> = seen.iter().map(|[r, g, b]| stencil_ui::color::Rgba8([*r, *g, *b, 255])).collect();
             write("screen", &seen);
             write("ours", &painted[at].pixels);
+            // No other picture went out since.
+            let later = screen([0, 0, SIZE[0], SIZE[1]]);
+            let later: Vec<_> = later.iter().map(|[r, g, b]| stencil_ui::color::Rgba8([*r, *g, *b, 255])).collect();
+            write("later", &later);
+            println!("WRONG {name} {run}: read at {read}, now {}, drawn {}, went {:?}", self.now(), self.drawn, self.went);
+            for (node, looks) in self.signs.out() {
+                println!("  {:?} {looks:?}", self.s.window.ui.node(*node).classes);
+            }
         }
         (all, ms)
     }
