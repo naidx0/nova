@@ -1519,6 +1519,16 @@ fn a_light_goes_over_a_title_seldom_and_nothing_is_drawn_while_it_rests() {
         for n in 1..=12 {
             doc.update(doc.now + f64::from(n));
         }
+        // Nova's face blinks and looks about for half a minute after it has heard something, once more in one window than in
+        // another. By then it rests. It moves one small step in each picture, so the last of its ways takes some more of them.
+        for _ in 0..3 {
+            doc.update(doc.now + 20_000.0);
+            doc.scene(&gpu, &mut renderer);
+        }
+        for _ in 0..60 {
+            doc.update(doc.now + 1000.0 / 60.0);
+            doc.scene(&gpu, &mut renderer);
+        }
         let begins = doc.now;
         let (mut drawn, mut together, mut between) = (0, 0, 0);
         let mut moved = [0; 6];

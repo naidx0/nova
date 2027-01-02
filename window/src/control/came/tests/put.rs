@@ -35,7 +35,8 @@ fn over_a_session(s: &mut Screen) -> ThingId {
 }
 
 /// Another window began a session. While a hand is over the list that waits (decided 88), and a pin does not. Nobody draws
-/// that window any more after this, so its messages have to be out before.
+/// that window any more after this, so its messages have to be out before. No time goes by for the hand while the engine is
+/// slow: where it rests for long a session opens.
 fn another_comes(s: &mut Screen) {
     let mut other = s.beside();
     other.until("the engine", |s| s.window.nova.desk.nova().is_some());
@@ -43,12 +44,12 @@ fn another_comes(s: &mut Screen) {
     other.say("say The till is near");
     other.until("its answer", |s| s.says(".answer").contains("The till is near"));
     let new = other.window.nova.here().unwrap();
-    s.until("it is known", |s| s.window.nova.desk.entry(new).is_some());
+    s.comes("it is known", |s| s.window.nova.desk.entry(new).is_some());
     s.run(100.0);
     assert_eq!(s.all(".session").len(), 1, "it waits: {}", s.says(".left"));
     other.window.nova.act(|d| d.pin(new, true));
     other.goes_out();
-    s.until("it is in the list", |s| s.all(".session").len() == 2);
+    s.comes("it is in the list", |s| s.all(".session").len() == 2);
 }
 
 fn name_of(s: &Screen, thing: ThingId) -> String {
