@@ -392,48 +392,32 @@ async fn who_has_lost_its_relay_leaves_nobody_to_it() {
     tokio::join!(host.close(), window.close());
 }
 
-/// Sixteen others are being greeted, and for more there is no place. What comes on a way that lost an answer is let go of all the
-/// same, before the relay brings that call too. Else both go at once, and nothing of it is left when there is a place.
+/// Sixteen others did not say yet what they want, and for more there is no place. What comes on a way that lost an answer is let go
+/// of all the same, before the relay brings that call too. Else both go at once, and nothing of it is left when there is a place.
 #[cfg(feature = "relay-test")]
 #[tokio::test]
 async fn what_the_relay_brings_of_a_call_waits_for_a_place_and_is_not_thrown_away() {
     let (_relay, host, window) = two_and_a_relay().await;
     let _door = host.door();
-    let (alone, hole) = (without_a_relay().await, tokio::net::UdpSocket::bind("127.0.0.1:0").await.expect("socket"));
-    let (there, only_there) = (host.sockets()[0], hole.local_addr().expect("address"));
-    let never_back = async {
-        let mut packet = [0; 2048];
-        loop {
-            let (size, from) = hole.recv_from(&mut packet).await.expect("packet");
-            if from != there {
-                hole.send_to(&packet[..size], there).await.expect("sent on");
-            }
-        }
+    let (alone, there, mut others) = (without_a_relay().await, host.sockets()[0], vec![]);
+    for _ in 0..16 {
+        others.push(alone.connect(EndpointAddr::new(host.id()).with_ip_addr(there), ALPN).await.expect("a line"));
+    }
+    host.failed.mark(&TransportAddr::Ip(window.sockets()[0]), window.id());
+    let mut ways = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
+    ways.push(TransportAddr::Ip(there));
+    let (began, line) = (Instant::now(), window.endpoint.connect(EndpointAddr::from_parts(host.id(), ways), ALPN));
+    let leave = async {
+        // It calls again after one second, after three and after six.
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        others.clear();
+        std::future::pending::<()>().await
     };
-    let calls = async {
-        let mut others = tokio::task::JoinSet::new();
-        for _ in 0..16 {
-            let (alone, to) = (alone.clone(), EndpointAddr::new(host.id()).with_ip_addr(only_there));
-            others.spawn(async move { drop(alone.connect(to, ALPN).await) });
-        }
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        host.failed.mark(&TransportAddr::Ip(window.sockets()[0]), window.id());
-        let mut ways = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
-        ways.push(TransportAddr::Ip(there));
-        let (began, line) = (Instant::now(), window.endpoint.connect(EndpointAddr::from_parts(host.id(), ways), ALPN));
-        let goes = async {
-            // It calls again after one second, after three and after six.
-            tokio::time::sleep(Duration::from_millis(3500)).await;
-            others.shutdown().await;
-            std::future::pending::<()>().await
-        };
-        tokio::select! {
-            line = line => drop(line.expect("a line")),
-            () = goes => {}
-        }
-        began.elapsed()
-    };
-    let took = tokio::select! { took = calls => took, () = never_back => unreachable!() };
+    tokio::select! {
+        line = line => drop(line.expect("a line")),
+        () = leave => {}
+    }
+    let took = began.elapsed();
     assert!(took > Duration::from_secs(3), "there was a place all the time: {took:?}");
     assert!(took < Duration::from_secs(5), "in only with the next call: {took:?}");
     tokio::join!(host.close(), window.close());
