@@ -3486,7 +3486,9 @@ fn who_worked_for_nova() {
 fn a_session_that_is_forked() {
     let asked = "The total on the receipt is one cent less than at the till. Find out why.";
     let more = "Try it with whole cents instead.";
+    let third = "And what of the tax?";
     let plays = json!({
+        third: "say First the rates.\nsleep 60000",
         asked: "called Receipt one cent off\nread src/till.ts, src/receipt.ts\nsay The receipt rounds every line and adds then. \
             The till adds first and rounds once.\\n\\nSo a receipt of three lines can be **one cent** lower. I can change it in one \
             place, and both ask it.",
@@ -3563,6 +3565,22 @@ fn a_session_that_is_forked() {
         it.shot("9-went-on");
         assert!(it.press(&[".crew-switch"]));
         it.shot("10-its-changes");
+        it.escape();
+        let tab = it.s.one(".tab.on");
+        it.s.press_with(tab, PointerButton::Secondary);
+        it.s.run(300.0);
+        chooses(it, "Delete");
+        it.shot("11-delete-asks");
+        it.escape();
+        it.s.run(600.0);
+        it.s.window.nova.act_then_type(|d| d.go(nova_desk::View::Thing(first)));
+        it.s.run(600.0);
+        it.s.say(third);
+        it.s.until("it works", |s| s.says(".answer").contains("First the rates"));
+        it.s.say("/fork");
+        it.s.until("a third one", |s| s.window.nova.here().is_some_and(|it| it != first && it != new));
+        it.s.until("its line", |s| s.says(".forked-from").contains("while it was working"));
+        it.shot("12-while-it-worked");
     });
 }
 
