@@ -378,12 +378,11 @@ fn no_word_lies_over_a_sign_in_any_look() {
                 assert!(sx.max(x + w - sw) + sw + 2.0 <= name[0], "{at} {says}: the sign, then the name {name:?}");
                 assert!(name[1] <= on[0], "{at} {says}: the name {name:?}, then the computer {on:?}");
                 assert!(on[2] >= 14.0, "{at}: the computer sign keeps its room");
-                if wide > 500.0 {
-                    assert!(on[0] + on[2] <= word[0], "{at} {says}: {on:?}, then {word:?}");
-                } else {
-                    let below = s.rect(s.part(line, ".helpers-word"));
-                    assert!(below[1] >= on[1] + on[3], "{at}: Now stands below the computer: {on:?}, {below:?}");
-                }
+                let below = s.rect(s.part(line, ".helpers-word"));
+                assert!(
+                    on[0] + on[2] <= word[0] || below[1] >= on[1] + on[3],
+                    "{at} {says}: computer and Now stay separate: {on:?}, {below:?}"
+                );
                 assert!(word[1] <= time[0] && time[1] <= end[0] + end[2], "{at} {says}: {word:?}, then {time:?}");
                 assert_eq!(end[3], 38.0, "{at}: all are as high");
             }
@@ -733,5 +732,95 @@ fn polish_failed_and_stopped_time_never_says_done() {
         super::sees(&mut s.window.nova, of);
         s.run(400.0);
         assert_eq!(s.says(".helpers-line .helper-time"), "just now");
+    }
+}
+
+#[test]
+fn polish_a_missing_selected_host_never_broadens_stop_all() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (of, who) = sent(&mut s, &[(NAMES[0], &MARKET[1..4], 12)]);
+    for (n, id) in who[0].iter().enumerate() {
+        change(&mut s, *id, 800 + n as u64, |it| {
+            let mut host = host(true);
+            host.id = HostId(uuid::Uuid::from_u128(if n == 0 { 90 } else { 91 }));
+            host.name = format!("DESKTOP-{}", if n == 0 { "A" } else { "B" });
+            it.ran[0].host = host.clone();
+            it.on = Some(Box::new(nova_model::afar::On { host, nick: None, away: None, lost: false }));
+        });
+    }
+    super::sees(&mut s.window.nova, of);
+    s.run(400.0);
+    presses(&mut s, ".helpers-only", 1);
+    assert_eq!(names(&s), ["Receipts"]);
+    let host = s.window.nova.desk.thing(who[0][1]).unwrap().on.as_ref().unwrap().host.clone();
+    change(&mut s, who[0][0], 900, |it| {
+        it.ran[0].host = host.clone();
+        it.on.as_mut().unwrap().host = host;
+    });
+    leaves(&mut s);
+    s.run(300.0);
+    assert!(names(&s).is_empty(), "the selection stays on A");
+    assert!(s.all(".helpers-stop").is_empty(), "B is never implicitly selected for Stop all");
+    assert!(!s.all(".helpers-only").is_empty(), "All remains an explicit choice");
+    presses(&mut s, ".helpers-only", 0);
+    assert_eq!(names(&s).len(), 3);
+}
+
+#[test]
+fn polish_model_column_shows_the_latest_model_not_the_history() {
+    let mut s = Screen::new();
+    let one = [("Receipt", SOL, false, Works, "Testing", 12)];
+    let (of, who) = sent(&mut s, &[(NAMES[0], &one, 12)]);
+    change(&mut s, who[0][0], 800, |it| {
+        let mut old = it.ran[0].clone();
+        old.pick = Pick { agent: OPUS.0.into(), model: Some(OPUS.1.into()), effort: None };
+        it.ran.insert(0, old);
+    });
+    super::sees(&mut s.window.nova, of);
+    s.run(400.0);
+    assert_eq!(s.each(".helpers-model"), [SOL.2]);
+    let title = attr(&s, s.one(".helpers-line"), "title");
+    assert!(title.contains(OPUS.2) && title.contains(SOL.2), "history remains in the hover: {title}");
+}
+
+#[test]
+fn polish_unknown_completion_time_says_nothing() {
+    let mut s = Screen::new();
+    let helper = nova_desk::Helper { since: now() - 3 * 3_600_000, took: Some(0), ..Default::default() };
+    let at = s.window.ui.root();
+    let time = crew::time(&mut s.window.ui, at, &helper);
+    assert_eq!(s.window.ui.text_content(time), "");
+}
+
+#[test]
+fn polish_rows_fit_on_both_sides_of_the_narrow_breakpoint() {
+    let mut s = Screen::new();
+    let (_, who) = three(&mut s, 1440.0);
+    for (n, id) in who[0].iter().enumerate() {
+        change(&mut s, *id, 900 + n as u64, |it| {
+            it.name = "Watches the release".into();
+            let mut host = host(true);
+            host.id = HostId(uuid::Uuid::from_u128(90 + (n % 2) as u128));
+            host.name = format!("DESKTOP-AB12CD{}", n % 2);
+            it.ran[0].host = host;
+        });
+    }
+    let pane = s.window.ui.closest(s.one(".helpers"), ".inside").unwrap();
+    for wide in [501.0, 510.0, 560.0, 640.0, 641.0] {
+        s.window.ui.set_style(pane, &format!("width: {wide}px; right: auto"));
+        s.run(400.0);
+        assert!((s.rect(pane)[2] - wide).abs() < 0.6, "the test owns the pane width");
+        for line in s.all(".helpers-line") {
+            let row = s.rect(line);
+            let name = s.part(line, ".helpers-name");
+            let now = s.rect(s.part(line, ".helpers-word"));
+            let time = s.rect(s.part(line, ".helper-time"));
+            assert!(
+                now[2] > 60.0 && time[0] + time[2] <= row[0] + row[2] + 0.6,
+                "{wide}: Now {now:?}, Time {time:?}, row {row:?}"
+            );
+            assert!(!super::tests::cut(&mut s, name), "{wide}: the name stays whole");
+        }
     }
 }

@@ -20060,3 +20060,14 @@ fn two_questions_answered_in_one_message_do_not_say_it_twice() {
     w.rest();
     assert_eq!(answers(&w), [Some(String::new()), Some(String::new())], "the message below says both");
 }
+
+#[test]
+fn a_follower_with_an_ambiguous_computer_name_has_no_guessed_identity() {
+    let mut w = World::new(2);
+    let t = w.thread(0, "Till");
+    w.all[0].change(t, |it| it.follows = Some("Desktop".into()));
+    w.rest();
+    assert_eq!(w.app.desk.nick(0), w.app.desk.nick(1));
+    let on = w.app.desk.where_it_ran(t).unwrap();
+    assert_eq!(on.host_id, None);
+}

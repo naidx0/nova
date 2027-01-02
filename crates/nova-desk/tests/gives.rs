@@ -330,3 +330,53 @@ fn what_is_done_is_new_until_the_person_has_seen_it() {
     w.app.desk.time(later);
     assert!(!fresh(&w));
 }
+
+#[test]
+fn an_old_folded_task_keeps_its_original_model_or_says_nothing_unknown() {
+    let mut w = World::new();
+    let (hotel, asked) = w.puts(What::Helper, "Hotel in Oslo");
+    let pick = Pick { agent: "claude".into(), model: Some("claude-opus-5-6".into()), effort: None };
+    let old = nova_model::Ran {
+        at: 1,
+        host: w.all[0].me.clone(),
+        pick: pick.clone(),
+        model: None,
+        folder: "/shop".into(),
+        lies: None,
+        rights: None,
+        account: None,
+    };
+    w.all[0].change(hotel, |it| {
+        it.answers = Some(pick);
+        it.ran = vec![old.clone()];
+    });
+    w.rest();
+    let original = w.app.desk.runs_as(hotel);
+    w.says("One is on it.");
+    w.ends();
+    w.answers(hotel, asked, Why::Done, "Fjord has a pool.");
+    w.says("It has a pool.");
+    w.ends();
+    w.tells(What::Told, hotel, "Book the hotel");
+    let mut later = old;
+    later.at = w.all[0].now + 10_000;
+    later.pick = Pick { agent: "codex".into(), model: Some("gpt-6.2-sol".into()), effort: None };
+    w.all[0].change(hotel, |it| {
+        it.answers = Some(later.pick.clone());
+        it.ran.push(later);
+        it.mark = Mark::Working { work: Work::Run };
+    });
+    w.rest();
+    let row = (0..w.app.desk.rows(w.nova))
+        .filter_map(|at| w.app.desk.row(w.nova, at))
+        .find(|it| matches!(it.is, Is::Job { .. }))
+        .unwrap()
+        .id;
+    let model = w.app.desk.job(w.nova, row, false).models;
+    assert_eq!(model[0].0, "claude");
+    assert_eq!(model[0].2, original);
+    w.all[0].change(hotel, |it| it.ran.clear());
+    w.rest();
+    let model = w.app.desk.job(w.nova, row, false).models;
+    assert!(model[0].0.is_empty() && model[0].2.is_empty(), "missing history is never the later model: {model:?}");
+}

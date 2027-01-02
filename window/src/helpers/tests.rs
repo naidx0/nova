@@ -307,7 +307,7 @@ fn title(s: &Screen, it: stencil_ui::NodeId) -> String {
 }
 
 /// Whether the words of this one go into the edge where they fade.
-fn cut(s: &mut Screen, it: stencil_ui::NodeId) -> bool {
+pub(super) fn cut(s: &mut Screen, it: stencil_ui::NodeId) -> bool {
     let [x, _, w, _] = s.rect(it);
     let ui = &s.window.ui;
     let Some(text) = ui.children(it).first().copied() else { return false };
