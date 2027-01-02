@@ -335,7 +335,11 @@ impl Host {
             None => {
                 if let Err(no) = self.brings_skill_again(gone) {
                     // Then the one that was to go, so that at least that is here.
-                    if it.aside.is_some_and(|aside| self.brings_skill_again(SkillGoneId(aside)).is_ok()) {
+                    let other = it.aside.is_some_and(|aside| self.brings_skill_again(SkillGoneId(aside)).is_ok());
+                    if no.code == NoCode::Missing && !self.skill_is_aside(gone)? {
+                        // Nobody has it any more, so it is offered to nobody.
+                        self.keeps_swap(id, None)?;
+                    } else if other {
                         self.swap_stands(id)?;
                     }
                     return Err(no);
@@ -372,9 +376,11 @@ impl Host {
     }
 
     fn undoes_one(self: &Arc<Self>, id: Uuid) -> Came<()> {
-        // Where it was cut off is where this begins.
-        if self.swap(id)?.is_some_and(|it| it.moving) && self.settles_swap(id)? {
-            return Ok(());
+        // Where it was cut off is where this begins. Also of one that never came whole the person says here which one they want.
+        if let Some(it) = self.swap(id)?.filter(|it| it.moving)
+            && self.settles_swap(id)?
+        {
+            return self.decides_two(pair(it.was, it.is));
         }
         let Some(mut it) = self.swap(id)?.filter(|it| !it.undone) else { return Ok(()) };
         if it.at + KEPT <= now() {
