@@ -1480,7 +1480,8 @@ a.named:hover { background: var(--pressed); }
 .answers .pill { position: relative; background: var(--rests); transition: opacity var(--changes) var(--lands); }
 .answers > .act.pill.main { color: var(--words); }
 .answers:not(.plan-starts) > .act.pill.main:not(:hover, :focus-visible, :active, .lit-one) { background: var(--rests); }
-.answers .pill > kbd { background: var(--soft); color: var(--on-glass); opacity: 1; }
+/* Over a white page the likely one is the lightest ground that a small number stands on. */
+.answers .pill > kbd { background: color-mix(in srgb, var(--soft) 60%, transparent); color: var(--words); opacity: 1; }
 .answers .pill.likely::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--under); opacity: 0.6; pointer-events: none; transition: opacity var(--changes) var(--lands); }
 .answers .pill:hover, .answers .pill:focus-visible { background: var(--over); }
 .answers .lit-one, .answers .pill.on, .answers .pill:active { background: var(--lit); }

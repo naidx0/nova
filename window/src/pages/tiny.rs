@@ -17,6 +17,7 @@ use stencil_markdown_view::{Builder, Embed, EmbedFence, register_embed};
 use stencil_ui::gfx::{ImageData, ImageFormat, Rect, Sampling};
 use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, Tag, ui};
 
+use super::glass::{glass_over_pages, lies_over_small};
 use super::small::unpacked;
 use super::{AGENTS, Pixels, seat, seen, start, web, whole};
 use crate::lately::{Kept, Lately};
@@ -1174,7 +1175,11 @@ pub fn beat(doc: &mut Document, nova: &Nova) {
                 let now = n.clock;
                 web(n).tiny.of(id).into_iter().for_each(|it| (it.seen, it.left) = (there, now));
                 if !there {
-                    after(n, LEFT, move |n| looks(n, id));
+                    after(n, LEFT, move |n| {
+                        if web(n).tiny.of(id).is_some_and(|it| !it.seen) {
+                            looks(n, id);
+                        }
+                    });
                 }
             });
         }
@@ -1187,9 +1192,31 @@ pub fn beat(doc: &mut Document, nova: &Nova) {
     }
 }
 
-/// How it stands now, for when its row is drawn again and until it is there.
+/// Before each picture: what lies over one that is alive. Its place is a hole in the picture of the window, and glass blurs and
+/// darkens that picture alone. So below the glass its own picture is drawn into the hole, and above it all is read as anywhere.
+pub fn fit(doc: &mut Document, nova: &Nova) {
+    let lives = seen(nova).tiny.lives.iter().filter(|it| it.shown && !it.ends);
+    let all: Vec<_> = lives.filter_map(|it| Some((it.id, place(doc, it.is.page)?))).collect();
+    if all.is_empty() {
+        return;
+    }
+    let mut layers = vec![];
+    doc.native_layers(&mut layers, &mut vec![]);
+    let over = glass_over_pages(doc, &layers);
+    for (id, at) in all {
+        let [hole, button] = [".inlay-hole", ".inlay-use"].map(|it| crate::press::drawn_in(doc, at, it));
+        let still = button.and_then(|it| doc.painted::<Still>(it));
+        let still = still.map(|it| (it.image, it.high as f32 / it.wide.max(1) as f32));
+        // The person did something in it since that picture was made.
+        if hole.is_some_and(|hole| lies_over_small(doc, hole, &over, still)) {
+            hand(doc, move |n| looks(n, id));
+        }
+    }
+}
+
+/// How it stands now: below what lies over it, for when its row is drawn again, and until it is there.
 fn looks(nova: &mut Nova, id: PageId) {
-    let Some(runs) = web(nova).tiny.lives.iter().find(|it| it.id == id && !it.seen) else { return };
+    let Some(runs) = web(nova).tiny.lives.iter().find(|it| it.id == id) else { return };
     let (key, wide, high) = (runs.is.key, runs.is.wide, runs.says.high as f32);
     let post = nova.post();
     does(nova, "look", |pages| {
