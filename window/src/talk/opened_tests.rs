@@ -61,6 +61,7 @@ fn saw(s: &Screen, name: &str, dot: [u8; 4]) -> Body {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     })
 }
 

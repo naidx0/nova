@@ -465,6 +465,7 @@ impl Reel {
                 sorted: None,
                 leads: None,
                 shown: false,
+                url: None,
             };
             self.item("look", id, n, Body::Did(did));
             self.at += 900.0;

@@ -3853,6 +3853,7 @@ pub fn step(what: What, thing: Option<ThingId>, name: String) -> Did {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     }
 }
 

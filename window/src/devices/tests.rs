@@ -1298,6 +1298,7 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
             sorted: None,
             leads,
             shown: false,
+            url: None,
         })
     };
     let bodies = [

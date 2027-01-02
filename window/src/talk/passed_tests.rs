@@ -54,6 +54,7 @@ fn step(what: What, thing: ThingId, name: &str, line: &str) -> Body {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     })
 }
 

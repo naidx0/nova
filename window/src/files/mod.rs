@@ -12,6 +12,8 @@ mod fits;
 pub mod kept;
 mod picture;
 pub mod read;
+#[cfg(test)]
+mod result_tests;
 mod rows;
 mod shots;
 pub(crate) mod small;

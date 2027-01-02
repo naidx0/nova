@@ -17,16 +17,16 @@ use crate::tests::Screen;
 const REPORT: &str = "# The shop in winter\n\nWhat sold, and what did not.\n\n![How it went](chart.svg)\n\n## Numbers\n\n\
     | Month | Sold |\n|---|---|\n| October | 41 |\n| November | 58 |\n\n## Tea\n\nTea sold best. See [the numbers](sales.csv) and [Tea](#tea).\n\n\
     ```rust\nfn main() {\n    println!(\"tea\");\n}\n```\n\n## Cups\n\nCups did not.\n\n## Snow\n\nIt fell twice.\n\n## Doors\n\nThey stuck.\n\n## Next\n\nMore tea.\n";
-const CHART: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160"><rect width="480" height="160" rx="12" fill="#242424"/><path d="M24 120 L150 84 L280 96 L456 32" fill="none" stroke="#f5f5f5" stroke-width="4"/></svg>"##;
+pub(super) const CHART: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160"><rect width="480" height="160" rx="12" fill="#242424"/><path d="M24 120 L150 84 L280 96 L456 32" fill="none" stroke="#f5f5f5" stroke-width="4"/></svg>"##;
 const CUBE: &str = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\n\
     f 4 3 2 1\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n";
 
 /// A window with a talk in a project, whose agent said this about files that lie there.
-fn talk(says: &str, files: &[(&str, &[u8])]) -> (Screen, PathBuf) {
+pub(super) fn talk(says: &str, files: &[(&str, &[u8])]) -> (Screen, PathBuf) {
     talk_in(Screen::new(), says, files)
 }
 
-fn talk_in(mut s: Screen, says: &str, files: &[(&str, &[u8])]) -> (Screen, PathBuf) {
+pub(super) fn talk_in(mut s: Screen, says: &str, files: &[(&str, &[u8])]) -> (Screen, PathBuf) {
     let work = s.folder().join("shop");
     std::fs::create_dir_all(&work).unwrap();
     let work = nova_model::files::real(work).unwrap();

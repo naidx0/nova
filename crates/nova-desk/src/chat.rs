@@ -4107,6 +4107,7 @@ mod tests {
                 sorted: None,
                 leads: None,
                 shown: false,
+                url: None,
             })
         };
         for seed in 1..=600_u64 {
@@ -4304,6 +4305,7 @@ mod tests {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
         })
     }
 

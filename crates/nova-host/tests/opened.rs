@@ -280,6 +280,11 @@ async fn the_last_thing_that_it_shows_is_what_came_out_of_the_turn() {
     let script = [&*first, &last, &reads("draft.html"), &open(&site(0)), "say See shop.html."].join("\n");
     p.does(&script).await;
     assert_eq!(came(&p), (vec!["shop.html".into()], Some("prices.txt".into())));
+    // Its step has the address, so a window shows it at once. What it works on has none.
+    let steps: Vec<_> =
+        p.w.all(p.one).filter_map(|it| if let Body::Did(it) = &it.body { Some(it) } else { None }).collect();
+    let steps: Vec<_> = steps.iter().map(|it| it.url.as_deref().map(|it| it.rsplit_once('/').unwrap().1)).collect();
+    assert_eq!(steps.iter().flatten().collect::<Vec<_>>(), [&"shop.html", &"prices.txt"]);
     // That was the turn before.
     p.does("say It is as it was.").await;
     assert_eq!(came(&p), (vec![], None));

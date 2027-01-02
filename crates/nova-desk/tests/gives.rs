@@ -79,6 +79,7 @@ impl World {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
         }));
         id
     }
