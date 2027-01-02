@@ -806,6 +806,10 @@ pub(crate) struct Places {
     /// Where the person read in a talk when they left it, if that was further up: what stood on top, and its place.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) read: BTreeMap<ThingId, (ItemId, u64)>,
+    /// The sessions that were in this window and are deleted, the last one at the end. Nobody looks for them at a computer that
+    /// is off. See `Desk::may_be_at`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<ThingId>,
     /// How wide Nova's glass, the same way.
     pub nova_wide: Option<u16>,
     /// How wide what Nova does by itself, beside its talk. Nothing is as it comes, and 0 is shut.

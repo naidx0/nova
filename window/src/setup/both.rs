@@ -306,9 +306,11 @@ pub(super) fn newest(nova: &Nova) -> Version {
     all.chain(ready).fold(place::mine(), Version::max)
 }
 
-/// Another computer that is not on the newest that is known. Of one that does not answer nobody knows what it has now.
+/// Another computer that is not on the newest that is known. One that does not answer now is among them by what it had when it did:
+/// what is pressed for it comes once it is back.
 pub(super) struct Behind {
     pub road: String,
+    pub here: bool,
     /// The two no longer understand each other.
     pub strange: bool,
 }
@@ -320,8 +322,11 @@ fn behind(nova: &Nova) -> Vec<Behind> {
     all.filter_map(|(_, it)| {
         let road = it.road.filter(|road| *road != HERE && road.parse::<EndpointId>().is_ok())?;
         let theirs = it.version?;
-        let older = it.strange || it.now && is_older(theirs, newest);
-        older.then(|| Behind { road: road.into(), strange: it.strange })
+        (it.strange || is_older(theirs, newest)).then(|| Behind {
+            road: road.into(),
+            here: it.reach != Reach::Away || it.strange,
+            strange: it.strange,
+        })
     })
     .collect()
 }
@@ -385,13 +390,14 @@ fn does(nova: &mut Nova, road: &str, what: Does) {
 
 /// What a press will do, for the pointer.
 pub(super) fn will_do(all: &[Behind], this: bool) -> String {
-    let others = match all.len() {
+    let many = |here: bool, one: &str, more: &str| match all.iter().filter(|it| it.here == here).count() {
         0 => None,
-        1 => Some("1 computer now".to_owned()),
-        n => Some(format!("{n} computers now")),
+        1 => Some(format!("1 computer {one}")),
+        n => Some(format!("{n} computers {more}")),
     };
     let last = this.then(|| if all.is_empty() { "this computer" } else { "this one last" }.to_owned());
-    format!("Updates {}.", words::and(others.into_iter().chain(last).collect()))
+    let all = [many(true, "now", "now"), many(false, "when it's back online", "when they're back online"), last];
+    format!("Updates {}.", words::and(all.into_iter().flatten().collect()))
 }
 
 /// Those that a press can still change, and whether this one is among them. One that cannot be told is not offered once more.
@@ -532,8 +538,10 @@ enum Press {
 /// Its name, and under the pointer what is known of one that does not answer.
 fn name(doc: &mut Document, at: NodeId, it: &One) -> NodeId {
     let node = ui!(retain doc, at => <span class:update-known={it.away.is_some()}>{it.name}</span>);
-    if let Some((_, seen, had)) = it.away.clone().filter(|it| it.1 > 0) {
-        clock::names(doc, node, "title", seen, move |ms| words::last_had(ms, &had));
+    match it.away.clone().filter(|it| it.1 > 0) {
+        Some((_, seen, had)) => clock::names(doc, node, "title", seen, move |ms| words::last_had(ms, &had)),
+        // It is back.
+        None => clock::forgets(doc, node, "title", ""),
     }
     node
 }

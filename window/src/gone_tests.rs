@@ -625,6 +625,14 @@ fn helpers_of_a_computer_that_does_not_answer_stand_under_one_line() {
     s.press_with(s.one(head), stencil_ui::PointerButton::Secondary);
     s.run(300.0);
     assert!(!s.text().contains("Remove group"), "{}", s.text());
+    s.key(stencil_ui::Key::Escape, Default::default());
+    s.run(300.0);
+    // No file, page or letter is let go there, and it lights up for none.
+    for on in [s.one(head), s.one(".group-head .stuck")] {
+        let at = s.middle(on);
+        let below = crate::gives::under(&mut s.window.ui, at);
+        assert!(below.is_none(), "{below:?}");
+    }
     s.press(head);
     s.run(600.0);
     assert_eq!(lines(&s), 6, "{}", s.text());
@@ -670,4 +678,24 @@ fn pictures_of_a_computer_that_does_not_answer_and_of_its_helpers() {
     }
     s.run(700.0);
     s.still("755-8-4-connections");
+}
+
+/// Since when it does not answer stands in Connections, and is over with its first word.
+#[test]
+fn nothing_of_when_it_was_seen_stays_in_connections_once_it_is_back() {
+    let (mut s, ..) = sent_from_desktop(11 * 60_000);
+    s.sheet("connected");
+    s.run(600.0);
+    let hints = |s: &Screen| {
+        let all =
+            s.all("[title]").into_iter().filter_map(|it| Some(s.window.ui.attr(it, "title")?.text()?.into_owned()));
+        all.filter(|it| it.starts_with("Last seen")).collect::<Vec<_>>()
+    };
+    assert_eq!(hints(&s), ["Last seen 11 min ago, with Nova 0.0.13"]);
+    assert!(s.text().contains("Not responding, last seen 11 min ago"), "{}", s.text());
+    let host = Host { name: "Desktop".into(), ..mac(s.window.nova.desk.host_on(ROAD).unwrap()) };
+    let (start, nova) = (StartId::new(), ThingId::new());
+    s.window.nova.act(|d| d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start, nova }));
+    s.run(600.0);
+    assert!(hints(&s).is_empty() && !s.text().contains("last seen"), "{:?} {}", hints(&s), s.text());
 }
