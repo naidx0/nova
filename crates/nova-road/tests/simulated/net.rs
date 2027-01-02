@@ -127,8 +127,9 @@ struct State {
     fixed: bool,
     #[cfg(test)]
     late: Vec<Duration>,
+    /// From these nothing large arrives.
     #[cfg(test)]
-    stopped: Option<u8>,
+    stopped: Vec<u8>,
     #[cfg(test)]
     silent: Option<u8>,
     #[cfg(test)]
@@ -180,7 +181,7 @@ impl Net {
             #[cfg(test)]
             late: Vec::new(),
             #[cfg(test)]
-            stopped: None,
+            stopped: vec![],
             #[cfg(test)]
             silent: None,
             #[cfg(test)]
@@ -219,8 +220,8 @@ impl Net {
     // too and has no such feature.
     #[cfg(test)]
     #[cfg(feature = "relay-test")]
-    pub fn stop_large(&self, source: u8) {
-        self.state().stopped = Some(source);
+    pub fn stop_large(&self, sources: &[u8]) {
+        self.state().stopped = sources.to_vec();
     }
 
     #[cfg(test)]
@@ -231,7 +232,7 @@ impl Net {
     #[cfg(test)]
     #[cfg(feature = "relay-test")]
     pub fn resume_large(&self) {
-        self.state().stopped = None;
+        self.state().stopped.clear();
     }
 
     #[cfg(test)]
@@ -348,7 +349,7 @@ impl Port {
             return;
         }
         #[cfg(test)]
-        let one_way = state.stopped == Some(self.at) && state.day.direct();
+        let one_way = state.stopped.contains(&self.at) && state.day.direct();
         #[cfg(test)]
         let (held, forgets) = (state.held, state.forgets);
         let State { day, dice, nodes, cut, epoch, count, .. } = &mut *state;
