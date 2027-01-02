@@ -363,6 +363,21 @@ fn a_no_and_one_that_is_taken_back_bring_nothing() {
     assert!(a.all("#yes").is_empty() && nothing(&mut b));
 }
 
+/// The same holds for one as for all of them: nothing comes to a computer that cannot lock it, and nobody is asked there.
+#[test]
+fn one_password_does_not_come_to_a_computer_that_cannot_lock_it() {
+    for says in [Hello::Unfit, Hello::NotThere] {
+        let (mut a, mut b) = two();
+        nova_pages::closes();
+        web(&mut b.window.nova).signed.hello.0.clear();
+        hello(&mut b, [says]);
+        let it = wants_one(&mut b, ALL[0].0, Some(ALL[0].1));
+        let came = came(&mut a, &mut b, &it);
+        assert!(came.as_ref().is_err_and(|why| why.contains("can't lock passwords")), "{came:?}");
+        assert!(a.all("#yes").is_empty() && nothing(&mut b));
+    }
+}
+
 /// A computer that sends another password than the one that was asked for is not believed.
 #[test]
 fn another_password_than_the_one_asked_for_is_not_kept() {
