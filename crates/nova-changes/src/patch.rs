@@ -386,7 +386,7 @@ impl Patch {
             .map(|at| {
                 let row = &self.rows[at];
                 let all = String::from_utf8_lossy(self.words(row));
-                let (text, cut) = begins(all.strip_suffix('\r').unwrap_or(&all));
+                let (text, cut) = part(all.strip_suffix('\r').unwrap_or(&all), 0);
                 let (kept, moved) = (kept(at), self.other(at));
                 Line { is: row.is, n: row.n, text, cut, marks: vec![], open_end: row.open_end, kept, moved }
             })
@@ -396,10 +396,21 @@ impl Patch {
     }
 }
 
-/// As much of a line as one reads, and how many letters more it has.
-fn begins(line: &str) -> (String, u32) {
-    let (text, more) = line.split_at(line.floor_char_boundary(LONG));
-    (text.to_owned(), more.chars().count() as u32)
+/// As much of a line as one reads from there on, and how many letters it has before that and after it.
+fn part(line: &str, from: usize) -> (String, u32) {
+    let (before, line) = line.split_at(from);
+    let (text, after) = line.split_at(line.floor_char_boundary(LONG));
+    let dots = if from > 0 { "…" } else { "" };
+    (format!("{dots}{text}"), before.chars().chain(after.chars()).count() as u32)
+}
+
+/// From where one reads a line that is beside another one: from its beginning, or from shortly before the first letter that is
+/// another one, where that lies behind what one reads.
+fn apart(line: &str, other: &str) -> usize {
+    const BEFORE: usize = 100;
+    let same = line.bytes().zip(other.bytes()).take_while(|(a, b)| a == b).count();
+    let whole = line.len().max(other.len()) <= LONG;
+    if whole || same + BEFORE < LONG { 0 } else { line.floor_char_boundary(same - BEFORE) }
 }
 
 /// In a run of removed lines followed by as many added ones, line by line what is different inside.
@@ -470,8 +481,8 @@ pub fn compare(old: &str, new: &str) -> Vec<Line> {
     let (olds, news): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
     let runs = lines::runs(&olds, &news).unwrap_or_else(|| vec![Run::Removed(olds.len()), Run::Added(news.len())]);
     let (mut all, mut a, mut b) = (vec![], 0, 0);
-    let one = |is, text: &[&str], at: usize| {
-        let (text, cut) = begins(text[at]);
+    let one = |is, text: &[&str], at: usize, other: Option<&str>| {
+        let (text, cut) = part(text[at], other.map_or(0, |other| apart(text[at], other)));
         Line { is, n: at as u32 + 1, text, cut, ..Line::default() }
     };
     for (at, run) in runs.iter().enumerate() {
@@ -479,15 +490,18 @@ pub fn compare(old: &str, new: &str) -> Vec<Line> {
             Run::Same(n) => {
                 let (after, before) = (at > 0, at + 1 < runs.len());
                 let near = |it: &usize| after && *it < b + AROUND || before && *it + AROUND >= b + n;
-                all.extend((b..b + n).filter(near).map(|it| one(Is::Same, &news, it)));
+                all.extend((b..b + n).filter(near).map(|it| one(Is::Same, &news, it, None)));
                 (a, b) = (a + n, b + n);
             }
             Run::Removed(n) => {
-                all.extend((a..a + n).map(|it| one(Is::Removed, &olds, it)));
+                // The first that went is beside the first that came, and so on.
+                let came = if let Some(Run::Added(m)) = runs.get(at + 1) { *m } else { 0 };
+                all.extend((0..n).map(|i| one(Is::Removed, &olds, a + i, (i < came).then(|| news[b + i]))));
                 a += n;
             }
             Run::Added(n) => {
-                all.extend((b..b + n).map(|it| one(Is::Added, &news, it)));
+                let went = if let Some(Run::Removed(m)) = runs[..at].last() { *m } else { 0 };
+                all.extend((0..n).map(|i| one(Is::Added, &news, b + i, (i < went).then(|| olds[a - went + i]))));
                 b += n;
             }
         }

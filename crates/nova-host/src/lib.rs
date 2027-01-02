@@ -451,6 +451,8 @@ struct Host {
     passwords: passwords::Asked,
     /// One thing takes the place of another, one at a time.
     swaps: tokio::sync::Mutex<()>,
+    /// Held by whoever looks what of that can go back: one after the other, so whoever else is at it there changes something.
+    swaps_seen: Mutex<()>,
     /// What the other door knows of the way to it.
     outside: Option<Arc<dyn nova_link::Outside>>,
     /// A window waits for this engine to leave: see `leave`.
@@ -798,6 +800,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         servers: servers::Servers::new(keys, limits.servers),
         passwords: passwords::Asked::default(),
         swaps: tokio::sync::Mutex::default(),
+        swaps_seen: Mutex::default(),
         outside: other.as_ref().and_then(|door| door.outside()),
         errands: AtomicBool::new(true),
         _lock: lock,

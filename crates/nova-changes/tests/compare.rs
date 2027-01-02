@@ -59,6 +59,10 @@ fn of_a_very_long_line_the_part_is_there_that_is_different() {
         let marked: Vec<_> = it.marks.iter().map(|at| &it.text[at.0 as usize..at.1 as usize]).collect();
         assert_eq!(marked, [word]);
     }
+    // Also when one more line came with it.
+    let all = compare(&long("one"), &format!("{}\nand more", long("two")));
+    assert_eq!(all.len(), 3);
+    assert!(all[0].text.contains(";one;") && all[1].text.contains(";two;"), "{} {}", all[0].text, all[1].text);
     // One goes on where the other one ends.
     let all = compare(&"x".repeat(9_000), &format!("{} more", "x".repeat(9_000)));
     assert_eq!(all.iter().map(|it| it.text.len()).collect::<Vec<_>>(), [103, 108]);

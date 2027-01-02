@@ -247,7 +247,7 @@ impl Host {
             if view.id != id || selected.is_empty() || selected.iter().any(|i| *i >= parts.len()) {
                 return Err(failed("The plugin changed. Preview the folder again."));
             }
-            host.installs(files, view, parts, &selected)?;
+            host.installs(files, view, parts, &selected, Uuid::new_v4())?;
             host.plugins()
         })
         .await
@@ -255,7 +255,15 @@ impl Host {
     }
 
     /// Those parts of it that the person chose. The id of the one that is here then: this one, or the same from before.
-    fn installs(self: &Arc<Self>, files: Files, mut view: Plugin, parts: Vec<Part>, selected: &[usize]) -> Came<Uuid> {
+    /// By this id it is here then. One that is here already keeps its own.
+    fn installs(
+        self: &Arc<Self>,
+        files: Files,
+        mut view: Plugin,
+        parts: Vec<Part>,
+        selected: &[usize],
+        new: Uuid,
+    ) -> Came<Uuid> {
         let (host, id) = (self, view.id);
         let mut servers = vec![];
         let mut skills = vec![];
@@ -354,7 +362,7 @@ impl Host {
                         trying: one.on.then(|| (now, now + host.servers.patience.start as nova_model::Ms)),
                     })?;
                 }
-                installed.view.id = Uuid::new_v4();
+                installed.view.id = new;
                 w.keep(PLUGINS, installed.view.id, Some(&installed))?;
                 for space in w.workspaces()? {
                     skills::changed(w, space.id)?;

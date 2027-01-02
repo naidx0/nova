@@ -6,12 +6,12 @@
 
 use super::*;
 use crate::{
-    Window,
+    Window, lock,
     servers::{self, plugin::carries::Aside},
     tools,
 };
 use nova_model::{
-    Down, Server, ServerId, SkillGoneId,
+    Down, Server, SkillGoneId,
     carry::{Swapped, Undone, pair},
 };
 use nova_store::{Write, now};
@@ -43,6 +43,9 @@ struct Swap {
     moving: bool,
     /// The one from before is back, or on its way.
     undone: bool,
+    /// Of a plugin: the one that comes, by the id that it gets. Whatever else has its name is of the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new: Option<Uuid>,
     /// Of a plugin: its services that were off when it came.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     off: Vec<ServerId>,
@@ -58,7 +61,7 @@ enum Old {
     Plugin(Box<Aside>),
     Service {
         it: Box<Server>,
-        /// The one in its place.
+        /// The one that comes in its place, by the id that it gets.
         new: Option<ServerId>,
     },
     Setting {
@@ -186,16 +189,17 @@ impl Host {
         if let Some(before) = blocking(before).await? {
             return Ok(before);
         }
-        let id = Uuid::now_v7();
+        // Known before it comes, so nothing that the person adds themselves is taken for it, whenever that is.
+        let (id, new) = (Uuid::now_v7(), Uuid::now_v7());
         let (host, one) = (self.clone(), it.clone());
-        blocking(move || host.puts_aside(id, &one, over, by)).await?;
+        blocking(move || host.puts_aside(id, new, &one, over, by)).await?;
         let (kind, key, is) = (it.kind, it.key.clone(), it.stamp);
         let landed = match it.kind {
             Carries::Setting => Ok(None),
-            Carries::Service => self.lands_service(&it).await.map(Some),
+            Carries::Service => self.lands_service(&it, ServerId(new)).await.map(Some),
             _ => {
                 let host = self.clone();
-                blocking(move || host.lands_files(&it, files)).await
+                blocking(move || host.lands_files(&it, files, new)).await
             }
         };
         let host = self.clone();
@@ -211,7 +215,7 @@ impl Host {
         blocking(done).await
     }
 
-    fn puts_aside(self: &Arc<Self>, id: Uuid, it: &Carried, over: Uuid, by: Option<String>) -> Came<()> {
+    fn puts_aside(self: &Arc<Self>, id: Uuid, new: Uuid, it: &Carried, over: Uuid, by: Option<String>) -> Came<()> {
         let changed = || failed(format!("It changed on {} since you looked", self.me.name));
         let had = self.one_here(it.kind, &it.key)?.filter(|had| had.stamp == over).ok_or_else(changed)?;
         if let Some(why) = had.stays.or_else(|| it.stays.clone()).or_else(|| servers::carries::lacks(&it.starts)) {
@@ -228,6 +232,7 @@ impl Host {
             old,
             moving: true,
             undone: false,
+            new: (it.kind == Carries::Plugin).then_some(new),
             off: vec![],
             aside: None,
         };
@@ -250,7 +255,7 @@ impl Host {
                     let is = |had: &Server| had.name == it.key && servers::carries::is_still(had, over);
                     let had = w.servers()?.into_iter().find(is).ok_or_else(changed)?;
                     servers::carries::goes(w, had.id)?;
-                    w.keep(SWAPS, id, Some(&of(Old::Service { it: Box::new(had), new: None })))
+                    w.keep(SWAPS, id, Some(&of(Old::Service { it: Box::new(had), new: Some(ServerId(new)) })))
                 })
                 .map_err(crate::failed),
             Carries::Setting => {
@@ -266,16 +271,8 @@ impl Host {
     fn swap_stands(self: &Arc<Self>, id: Uuid) -> Came<()> {
         let stands = |w: &mut Write| {
             let Some(mut it) = w.kept::<Swap>(SWAPS, id)? else { return Ok(false) };
-            match &mut it.old {
-                Old::Service { new, .. } => {
-                    *new = w.servers()?.into_iter().find(|had| had.name == it.key).map(|it| it.id);
-                }
-                Old::Plugin(_) => {
-                    let new = servers::plugin::carries::named(w, &it.key)?;
-                    let off = new.map(|new| servers::plugin::carries::off(w, new)).transpose()?;
-                    it.off = off.flatten().unwrap_or_default();
-                }
-                Old::Skill | Old::Setting { .. } => {}
+            if let Some(new) = it.new {
+                it.off = servers::plugin::carries::off(w, new)?.unwrap_or_default();
             }
             (it.moving, it.undone, it.aside) = (false, false, None);
             w.keep(SWAPS, id, Some(&it))?;
@@ -334,9 +331,18 @@ impl Host {
         match self.skill_at(&it.key)? {
             None => {
                 if let Err(no) = self.brings_skill_again(gone) {
+                    let lost = no.code == NoCode::Missing && !self.skill_is_aside(gone)?;
                     // Then the one that was to go, so that at least that is here.
-                    let other = it.aside.is_some_and(|aside| self.brings_skill_again(SkillGoneId(aside)).is_ok());
-                    if no.code == NoCode::Missing && !self.skill_is_aside(gone)? {
+                    let other = match it.aside.map(SkillGoneId) {
+                        None => false,
+                        Some(aside) => match self.brings_skill_again(aside) {
+                            Ok(()) => true,
+                            // It cannot come now, and only this word of it knows where it lies.
+                            Err(why) if self.skill_is_aside(aside)? => return Err(if lost { why } else { no }),
+                            Err(_) => false,
+                        },
+                    };
+                    if lost {
                         // Nobody has it any more, so it is offered to nobody.
                         self.keeps_swap(id, None)?;
                     } else if other {
@@ -400,6 +406,7 @@ impl Host {
             old,
             moving: false,
             undone: true,
+            new: None,
             off: vec![],
             aside: None,
         };
@@ -418,12 +425,12 @@ impl Host {
                 return Err(stays.unwrap_or_else(|| other(&name)));
             }
             Old::Plugin(old) => {
-                let here = self.plugin_at(&key)?;
+                // By its id: another one of its name is of the person, and then there is no room for the one from before.
+                let here = self.plugin_at(&key)?.filter(|here| Some(here.0) == it.new);
                 if here.is_some_and(|here| here.1 != is) {
                     return Err(other(&name));
                 }
                 self.write(Keep::Disk, |w| {
-                    // By its id: another one of its name can have come since, and then there is no room for the one from before.
                     if let Some((new, _)) = here {
                         if servers::plugin::carries::off(w, new)?.is_some_and(|off| off != it.off) {
                             return changed();
@@ -474,6 +481,7 @@ impl Host {
     /// For a window: what can go back, and what it has to set.
     pub(super) fn swapped(self: &Arc<Self>) -> Came<Vec<Swapped>> {
         // With nobody at it, what still moves was cut off. What cannot be ended now either is in the list, to be pressed again.
+        let _looks = lock(&self.swaps_seen);
         let idle = self.swaps.try_lock();
         if idle.is_ok() {
             self.settle_swaps();
@@ -504,9 +512,11 @@ impl Host {
         Ok(())
     }
 
-    /// Whether it is still on its way here or back, so nothing of it may go. Also when nobody can tell.
+    /// Whether it is still on its way here or back, or made room for one that is, so nothing of it may go. Also when nobody can
+    /// tell.
     pub(crate) fn swap_moves(self: &Arc<Self>, id: Uuid) -> bool {
-        self.swap(id).map_or(true, |it| it.is_some_and(|it| it.moving))
+        let of = |(swap, it): (Uuid, Swap)| it.moving && (swap == id || it.aside == Some(id));
+        self.write(Keep::Soon, |w| all(w)).map_or(true, |all| all.into_iter().any(of))
     }
 
     /// The folders of plugins that are put aside. None: nobody knows, so nothing may go.
