@@ -203,16 +203,14 @@ fn a_line_says_who_it_is_and_what_it_does_now() {
     assert!(words[2].starts_with("Waiting"), "{words:?}");
     let last = *s.all(".helpers-line").last().unwrap();
     let (says, over) = (s.window.ui.text_content(last), title(&s, last));
-    assert!(says.contains("Part 1") && !says.contains("Done"), "{says}");
-    assert!(says.ends_with("2 min"), "{says}");
+    assert!(says.contains("Part 1"), "{says}");
+    assert_eq!(s.window.ui.text_content(s.part(last, ".helper-time")), "Done");
     let ended = over.lines().last().unwrap_or_default();
     assert!(ended.starts_with("Ended ") && ended.contains(':'), "the clock is under the pointer: {over}");
     assert!(s.all(".helpers-all .helpers-head").is_empty());
     let lines = s.all(".helpers-line");
     assert!(title(&s, lines[2]).contains("GPT-6.3 Astra"), "{}", title(&s, lines[2]));
-    for model in ["GPT-6.3 Astra", "Claude Code"] {
-        assert!(s.each(".helpers-line").iter().all(|it| !it.contains(model)), "{:?}", s.each(".helpers-line"));
-    }
+    assert!(s.each(".helpers-model").contains(&"GPT-6.3 Astra".into()), "{:?}", s.each(".helpers-model"));
     assert_eq!(s.all(".helpers-line .helper-sign > .who[data-agent]").len(), 5, "whose it is says its sign");
     assert!(lines.iter().all(|it| !s.window.ui.text_content(*it).is_empty()));
     assert!(
@@ -273,7 +271,8 @@ fn each_line_says_where_it_ran() {
             };
             let (name, on, now) = (part(".helpers-name"), part(".helpers-on"), part(".helpers-word"));
             assert!(name[2] >= 56.0, "{wide}: the name keeps its room: {name:?}");
-            assert!(on[0] >= name[0] + name[2] - 8.6 && on[0] + on[2] <= now[0], "{wide}: {on:?} before {now:?}");
+            assert!(on[0] >= name[0] + name[2] - 8.6, "{wide}: {name:?} before {on:?}");
+            assert!(on[0] + on[2] <= now[0] || on[1] + on[3] <= now[1], "{wide}: {on:?} clear of {now:?}");
         }
     }
 }
@@ -288,7 +287,7 @@ fn a_list_of_before_has_no_column_for_where_they_ran() {
     turns(&mut s, &who, 701, |it| it.ran = vec![]);
     away(&mut s);
     assert_eq!((s.all(".helpers-on, .helpers-only").len(), s.all(".says-where").len()), (0, 0));
-    assert_eq!(s.each(".helpers-cols > span"), ["Helper", "Now", "Time"]);
+    assert_eq!(s.each(".helpers-cols > span"), ["Helper", "Model", "Now", "Time"]);
     for line in s.all(".helpers-line") {
         assert!(title(&s, line).contains("Not known"), "{}", title(&s, line));
     }
@@ -389,7 +388,8 @@ fn names_are_whole_and_a_narrow_list_has_only_the_signs_of_computers() {
             let whole = called[0] + called[2] <= on[0] + on[2] + 0.6;
             assert!(whole || on[2] == 20.0, "{wide}: {called:?} in {on:?}");
             assert!(whole || wide < 1440.0, "{wide}: there is room for it: {on:?}");
-            assert!(on[0] + on[2] <= now[0] && now[2] > 60.0, "{wide}: {on:?} before {now:?}");
+            assert!(now[2] > 60.0, "{wide}: Now keeps its room: {now:?}");
+            assert!(on[0] + on[2] <= now[0] || on[1] + on[3] <= now[1], "{wide}: {on:?} clear of {now:?}");
             seen.push((on[0], on[2], now[0]));
         }
         assert!(seen.len() == 3 && seen.iter().all(|it| *it == seen[0]), "{wide}: one column: {seen:?}");

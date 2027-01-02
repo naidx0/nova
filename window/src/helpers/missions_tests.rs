@@ -377,7 +377,13 @@ fn no_word_lies_over_a_sign_in_any_look() {
                 let says = s.window.ui.text_content(line);
                 assert!(sx.max(x + w - sw) + sw + 2.0 <= name[0], "{at} {says}: the sign, then the name {name:?}");
                 assert!(name[1] <= on[0], "{at} {says}: the name {name:?}, then the computer {on:?}");
-                assert!(on[2] >= 14.0 && on[0] + on[2] <= word[0], "{at} {says}: {on:?}, then {word:?}");
+                assert!(on[2] >= 14.0, "{at}: the computer sign keeps its room");
+                if wide > 500.0 {
+                    assert!(on[0] + on[2] <= word[0], "{at} {says}: {on:?}, then {word:?}");
+                } else {
+                    let below = s.rect(s.part(line, ".helpers-word"));
+                    assert!(below[1] >= on[1] + on[3], "{at}: Now stands below the computer: {on:?}, {below:?}");
+                }
                 assert!(word[1] <= time[0] && time[1] <= end[0] + end[2], "{at} {says}: {word:?}, then {time:?}");
                 assert_eq!(end[3], 38.0, "{at}: all are as high");
             }
@@ -530,7 +536,7 @@ fn polish_model_has_a_visible_column() {
             let computer = s.rect(s.part(row, ".helpers-on"));
             let next = s.rect(s.part(row, ".helpers-word"));
             assert!(
-                w >= 40.0 && x >= computer[0] + computer[2] && x + w <= next[0],
+                w >= 40.0 && x >= computer[0] + computer[2] && (x + w <= next[0] || s.rect(model)[1] < next[1]),
                 "visible model between computer and now: {wide}"
             );
         }
@@ -638,7 +644,9 @@ fn polish_collapsed_header_models_survive_completion() {
         assert!(!signs.is_empty());
         for sign in signs {
             let tip = hover_text(&mut s, sign);
-            assert!(tip.contains(OPUS.2) || tip.contains(SOL.2), "provider sign with {done} done: {tip:?}");
+            let agent = attr(&s, s.part(sign, ".who"), "data-agent");
+            let (own, other) = if agent == "claude" { (OPUS.2, SOL.2) } else { (SOL.2, OPUS.2) };
+            assert!(tip.contains(own) && !tip.contains(other), "provider {agent} with {done} done: {tip:?}");
         }
     }
 }
@@ -711,5 +719,19 @@ fn pictures_of_helper_hover_details() {
         hover_text(&mut s, at);
         tips.sync(&mut s.window.ui);
         s.still(&format!("helper-finished-hover-{wide}"));
+    }
+}
+
+/// A failed or stopped helper has ended, but has not succeeded.
+#[test]
+fn polish_failed_and_stopped_time_never_says_done() {
+    for is in [Fails, Stops] {
+        let mut s = Screen::new();
+        let all = [("Receipt", SOL, false, is, "Stopped", 1)];
+        let (of, who) = sent(&mut s, &[(NAMES[0], &all, 1)]);
+        change(&mut s, who[0][0], 800, |it| it.touched = now());
+        super::sees(&mut s.window.nova, of);
+        s.run(400.0);
+        assert_eq!(s.says(".helpers-line .helper-time"), "just now");
     }
 }
