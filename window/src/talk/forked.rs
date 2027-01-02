@@ -16,6 +16,12 @@ pub fn begins(nova: &mut Nova, from: ThingId) {
     nova.act_then_type(|d| _ = d.fork(from));
 }
 
+/// In each menu of a session.
+pub fn offers(nova: &Nova, id: ThingId) -> Option<MenuItem> {
+    let line = || item(Icon::GitBranch, "Fork", move |n| begins(n, id)).title("Continue from here in a new session");
+    nova.desk.can_fork(id).then(line)
+}
+
 /// Opens the first one. Under the pointer stands what did not come along.
 pub fn line(doc: &mut Document, node: NodeId, whole: &str, it: &Forked) -> NodeId {
     let (from, left) = (it.from, (!it.left.is_empty()).then(|| it.left.clone()));

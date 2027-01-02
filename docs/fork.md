@@ -19,6 +19,6 @@ The same telling follows when the program opens no copy, takes longer than half 
 
 **What it may.** No more than the first one. The fork of a shared session is not shared.
 
-**What it costs.** Nova copies a talk of 100,000 items in the time that `big::a_fork_of_a_long_talk_has_all_of_it_and_holds_up_nobody` prints with `--release`. Claude Code opens a made-up log of 300 MB less than a second later than one of 1 MB, and one of 800 MB three seconds later, with 1.3 GB of memory for a moment.
+**What it costs.** Nova copies a talk of 100,000 items in 4.7 s, and no other act waits longer than 0.3 s meanwhile (`big::a_fork_of_a_long_talk_has_all_of_it_and_holds_up_nobody` with `--release`, on a small machine in the cloud). Its tab stands there at once. Claude Code opens a made-up log of 300 MB less than a second later than one of 1 MB, and one of 800 MB three seconds later, with 1.3 GB of memory for a moment.
 
 **An agent forks nothing by itself.** A tool for it would need what `start` has: who may, how many, and who pays for them.

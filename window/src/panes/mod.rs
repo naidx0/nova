@@ -759,6 +759,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
     // What it is, where it stands, and what ends it: three kinds of things, each by itself.
     let its = [
         thing.map(|it| item(Icon::Pencil, "Rename", move |n| change::name(n, Named::Session(it)))),
+        thing.and_then(|it| crate::talk::forked::offers(nova, it)),
         people.map(|it| {
             let line =
                 item(Icon::Users, if shared { "People in it" } else { "Invite somebody" }, move |n| rooms::open(n, it));
