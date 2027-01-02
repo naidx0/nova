@@ -7,8 +7,8 @@ use nova_model::times::HOUR;
 use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
 use nova_model::used::used as of_tool;
 use nova_model::{
-    AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Tool, Why, by_name,
-    files, first_line, plain_line, plugs,
+    AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Thing, Tool, Why,
+    by_name, files, first_line, plain_line, plugs,
     routines::{Came, Run},
 };
 use std::borrow::Cow;
@@ -1399,6 +1399,23 @@ pub fn minutes(ms: Ms) -> String {
         m if m < 48 * 60 => format!("{} h", m / 60),
         m => format!("{} days", m / (24 * 60)),
     }
+}
+
+/// What is asked before a session is deleted, and whether what it changed in its copy can be applied first.
+pub fn deletes(it: &Thing, project: &str) -> (String, bool) {
+    let gone = format!("This permanently deletes {} and all its messages.", it.name);
+    let Some(copy) = it.copy.as_ref().filter(|copy| copy.there()) else {
+        return (format!("{gone} Your files are kept."), false);
+    };
+    let count = copy.changed as usize + copy.left.len();
+    let what = match count {
+        // Nobody has counted yet what it does just now.
+        _ if it.busy() => format!("Its changes were not applied to {project}. They will be deleted too."),
+        0 => "Your files are kept.".into(),
+        1 => format!("1 changed file was not applied to {project}. It will be deleted too."),
+        _ => format!("{count} changed files were not applied to {project}. They will be deleted too."),
+    };
+    (format!("{gone} {what}"), !it.busy() && copy.is == Copying::There && copy.changed > 0)
 }
 
 /// What waits in the copy of a helper or came of it. Nothing while there is nothing that a person needs to know.

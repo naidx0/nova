@@ -47,8 +47,8 @@ pub use straight::Straight;
 pub use talk::holds;
 use tokio::sync::mpsc;
 pub use words::{
-    Away, THEIRS, copy_of, is_copy, is_outside, made_no_copy, no_copy, opens_outside, original, proven, ran,
-    talk_is_gone,
+    Away, THEIRS, copy_at, copy_of, is_copy, is_outside, made_no_copy, no_copy, opens_no_copy, opens_outside, original,
+    place, proven, ran, talk_is_gone,
 };
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -150,6 +150,11 @@ pub trait Agent: Send + Sync {
 
     /// Whether only its program, when it was asked, shows that this version of it can be told so. Then `look` says it.
     fn shows_what_it_holds(&self) -> bool {
+        false
+    }
+
+    /// Whether its program can begin a talk with all that was said in another one: `copy_of`. One that cannot is told it.
+    fn forks(&self) -> bool {
         false
     }
 
@@ -463,6 +468,9 @@ pub enum Event {
         no: Option<String>,
     },
     Plan(Plan),
+    /// What its program calls the place at which this turn ends, for a copy that goes up to here: `copy_at`. Right before the end
+    /// of the turn, and only where the program can begin at one.
+    Place(String),
     /// The limit that ends this turn is one of credits or money, or its program does not say which. An hour can stand beside it all
     /// the same. Only before the end of the turn.
     Pays,

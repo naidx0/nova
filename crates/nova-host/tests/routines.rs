@@ -1327,3 +1327,25 @@ async fn a_helper_that_read_nothing_opens_no_site_for_one_that_did() {
     println!("{:#?}", told(at));
     assert_eq!(pages, 0);
 }
+
+/// It works with what nobody has looked at, and may less for it. A fork of it would be a session like any other.
+#[tokio::test]
+async fn neither_a_run_nor_its_helper_can_be_forked() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let helper = format!("tool start {}", json!({"name": "Counts", "words": "say counted"}));
+    let id = routine(&mut w, &format!("every day at 23:59: {helper}\nsay done")).await;
+    w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    done(&mut w, id, 1).await;
+    w.until("its helper", |w| w.things.values().any(|it| it.name == "Counts")).await;
+    let run = w.things.values().find(|it| it.routine == Some(id)).unwrap().id;
+    let helper = w.things.values().find(|it| it.name == "Counts").unwrap().id;
+    w.look_at(helper).await;
+    w.ended(helper, 1).await;
+    for from in [run, helper] {
+        let no = w.act(Act::Fork { id: ThingId::new(), from }).await;
+        let words = "This session runs automatically, so it can't be forked.";
+        assert!(matches!(&no, Outcome::No(no) if no.words == words), "{no:?}");
+    }
+}

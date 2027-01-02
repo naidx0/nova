@@ -1,10 +1,13 @@
 //! What the programs of agents wrote down themselves, counted a second time by a script of its own.
 
-use crate::house::{Seat, here};
+use crate::{
+    desk::{Window, puppet::*},
+    house::{Seat, here},
+};
 use nova_agents::{Acp, Agent, Claude, Codex, process::Home};
 use nova_host::{Limits, Options, Within};
 use nova_model::{
-    Down, Get, Got, Up,
+    Act, Down, Get, Got, ThingId, Up,
     health::{Logged, Ran},
 };
 use serde_json::{Value, json};
@@ -643,5 +646,56 @@ fn no_code_that_reads_logs_names_a_file_with_a_sign_in() {
     assert_eq!(names, ["userdata/providers/antigravity/*/antigravity-acp/conversations", "userdata"]);
     for file in ["logs.rs", "read.rs", "conversation.rs", "counted.rs", "acp.rs"] {
         assert!(read.iter().any(|it| it == file), "{file} was not looked at");
+    }
+}
+
+/// A copy of a session repeats all answers of the first one in a log of its own, under their old names. What was used before the
+/// fork is the first one's, whoever is deleted, and in whichever order the logs are read.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_used_before_a_fork_is_the_first_ones_whoever_is_deleted() {
+    for (deletes_fork, early) in [(true, false), (false, false), (true, true), (false, true)] {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().join("claude");
+        let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+        let program: Arc<dyn Agent> = Claude::new("/nowhere/claude").at(&home).unwrap();
+        *a.logs.lock().unwrap() = Some(program);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "The number is 4711").await;
+        programs.next().await.answer("I keep that.").await;
+        w.ended(thing, 1).await;
+        let fork = ThingId::new();
+        w.ok(Act::Fork { id: fork, from: thing }).await;
+        *a.copies.lock().unwrap() = Some("copy".into());
+        w.look_at(fork).await;
+        w.say(fork, "go on").await;
+        programs.next().await.answer("On.").await;
+        w.ended(fork, 2).await;
+
+        let made = w.thing(fork).made;
+        let when = |at: i64| chrono::DateTime::from_timestamp_millis(at).unwrap().to_rfc3339();
+        let says = |session: &str, n: u64, at: i64| {
+            claude(session, n, "opus").map(|mut it| {
+                it["timestamp"] = when(at).into();
+                it
+            })
+        };
+        let first = |session: &str| [says(session, 1, made - 60_000), says(session, 2, made - 30_000)].concat();
+        let projects = home.join("projects/shop");
+        puts(&projects.join("copy.jsonl"), &[&first("copy")[..], &says("copy", 3, made + 500)].concat());
+        let mut seat = here(folder.path()).await;
+        if early {
+            // So was it read while the log of the first one was still to come.
+            asks(&mut seat, 1).await;
+        }
+        puts(&projects.join("a-talk.jsonl"), &first("a-talk"));
+        let sum = |all: &[nova_model::health::Spending]| all.iter().map(|it| it.tokens).sum::<u64>();
+        let all = asks(&mut seat, 2).await;
+        assert_eq!((sum(&all.gone), sum(&all.elsewhere)), (0, 0));
+        w.ok(Act::Delete { id: if deletes_fork { fork } else { thing } }).await;
+        let all = asks(&mut seat, 3).await;
+        let own = if deletes_fork { 3 + 140 * 3 } else { 6 + 140 * 3 };
+        assert_eq!((sum(&all.gone), sum(&all.elsewhere)), (own, 0), "{deletes_fork} {early}");
     }
 }

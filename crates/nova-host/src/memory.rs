@@ -6,6 +6,7 @@ use crate::{
     errands, foreign, routines,
     tools::{Me, data, did, folder_of, given, inside, key, plain, refuse, with_mark},
 };
+use nova_agents::Agent;
 use nova_model::{
     Came, Memory, MemoryId, MomentBy, Ms, NoCode, Thing, ThingId, Want, What, inert_but, of_account,
     tools::{is, short},
@@ -251,6 +252,8 @@ impl Text {
 /// What the agent of a thread is told at its start. One that goes on with its talk still knows what came with a message.
 /// `keeps`: and it hears nothing else at such a start, see `Agent::keeps_start`.
 pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, keeps: bool, to: &mut Text) -> Result<()> {
+    // In a copy of another talk stands what was told in that one.
+    let goes_on = goes_on || w.talk(me.thing.id, agent)?.0.as_deref().and_then(nova_agents::original).is_some();
     if !goes_on {
         // It begins anew and knows nothing of what it was told.
         hears(w, me, START, agent, HashSet::new())?;
@@ -274,7 +277,7 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, keeps: bool, t
     w.keep(GIVES, me.thing.id.0, Some(&gives).filter(|it| !it.is_empty()))?;
     hears(w, me, START, agent, new)?;
     if !goes_on {
-        hears(w, me, SINCE, agent, HashSet::new())?;
+        [SINCE, THERE].iter().try_for_each(|when| hears(w, me, when, agent, HashSet::new()))?;
     }
     if !goes_on || !holds {
         hears(w, me, ANEW, agent, HashSet::from_iter((goes_on && keeps).then_some(me.thing.id.0)))?;
@@ -482,6 +485,8 @@ const START: &str = "told";
 const SINCE: &str = "told_since";
 /// And which of them keep to a start in which something is otherwise now, and hear with the next message what holds.
 const ANEW: &str = "told_anew";
+/// And which of them stand in the talk of another thread that this one is a copy of.
+const THERE: &str = "told_there";
 /// And what a start would give that has not come about yet.
 const GIVES: &str = "gives";
 type Told = HashMap<String, HashSet<Uuid>>;
@@ -491,19 +496,36 @@ fn heard(w: &Write, thing: ThingId, when: &str, agent: &str) -> Result<HashSet<U
 }
 
 fn hears(w: &mut Write, me: &Me, when: &str, agent: &str, new: HashSet<Uuid>) -> Result<()> {
-    let mut all = w.kept::<Told>(when, me.thing.id.0)?.unwrap_or_default();
+    hears_in(w, me.thing.id, when, agent, new)
+}
+
+fn hears_in(w: &mut Write, thing: ThingId, when: &str, agent: &str, new: HashSet<Uuid>) -> Result<()> {
+    let mut all = w.kept::<Told>(when, thing.0)?.unwrap_or_default();
     if new.is_empty() && all.remove(agent).is_none() {
         return Ok(());
     }
     if !new.is_empty() {
         all.insert(agent.into(), new);
     }
-    w.keep(when, me.thing.id.0, Some(&all).filter(|all| !all.is_empty()))
+    w.keep(when, thing.0, Some(&all).filter(|all| !all.is_empty()))
+}
+
+/// A fork begins with a copy of the talk in which the first one heard all that.
+pub fn heard_too(w: &mut Write, from: ThingId, to: ThingId, name: &str, agent: &dyn Agent) -> Result<()> {
+    let start = heard(w, from, START, name)?;
+    let mut all = heard(w, from, SINCE, name)?;
+    all.extend(heard(w, from, THERE, name)?);
+    if agent.hears_anew() {
+        hears_in(w, to, START, name, start)?;
+    } else {
+        all.extend(start);
+    }
+    hears_in(w, to, THERE, name, all)
 }
 
 /// The agents here may not know any more what came with a message.
 pub fn forgot(w: &mut Write, thing: ThingId) -> Result<()> {
-    w.keep::<Told>(SINCE, thing.0, None)
+    [SINCE, THERE].iter().try_for_each(|when| w.keep::<Told>(when, thing.0, None))
 }
 
 /// This sentence with these words. Other words are another one.
@@ -514,7 +536,8 @@ fn wording(it: &Memory) -> Uuid {
 /// Whether this agent heard something here that the person has taken back since, or says in other words now: at its
 /// start, and with a message, which stays in its talk.
 pub fn outdated(host: &Host, w: &Write, thing: ThingId, agent: &str) -> Result<(bool, bool)> {
-    let (start, since) = (heard(w, thing, START, agent)?, heard(w, thing, SINCE, agent)?);
+    let (start, mut since) = (heard(w, thing, START, agent)?, heard(w, thing, SINCE, agent)?);
+    since.extend(heard(w, thing, THERE, agent)?);
     if start.is_empty() && since.is_empty() {
         return Ok((false, false));
     }

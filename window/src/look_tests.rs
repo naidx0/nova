@@ -391,7 +391,7 @@ pub(super) fn six() -> Value {
         let models: Vec<_> =
             models.iter().map(|it| json!({"name": it, "efforts": ["low", "medium", "high", "xhigh"]})).collect();
         json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models,
-            "accounts": matches!(name, "claude" | "codex")})
+            "forks": matches!(name, "claude" | "codex" | "omp"), "accounts": matches!(name, "claude" | "codex")})
     };
     all.map(one).into()
 }
@@ -3479,6 +3479,112 @@ fn who_worked_for_nova() {
             s.says(".row-answer").contains("You owe") && !s.window.nova.desk.paper(of).works
         });
         it.shot("2-both-are-done");
+    });
+}
+
+/// 197: another session begins with all that was said in one. Before, its menu and its box had nothing for that.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_session_that_is_forked() {
+    let asked = "The total on the receipt is one cent less than at the till. Find out why.";
+    let more = "Try it with whole cents instead.";
+    let third = "And what of the tax?";
+    let plays = json!({
+        third: "say First the rates.\nsleep 60000",
+        asked: "called Receipt one cent off\nread src/till.ts, src/receipt.ts\nsay The receipt rounds every line and adds then. \
+            The till adds first and rounds once.\\n\\nSo a receipt of three lines can be **one cent** lower. I can change it in one \
+            place, and both ask it.",
+        more: "called Count in whole cents\nedit src/till.ts round(sum(lines)) => sum(lines.map(cents)) / 100\nran npm test => 46 passed\n\
+            say Both count in whole cents now, and nothing is rounded twice.",
+    });
+    let makes = || {
+        let mut s = starts(|data| std::fs::write(data.join("plays.json"), plays.to_string()).unwrap());
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        let at = s.folder().join("Shop");
+        std::fs::create_dir_all(at.join("src")).unwrap();
+        std::fs::write(at.join("src/till.ts"), "export const total = lines => round(sum(lines))\n").unwrap();
+        std::fs::write(at.join("src/receipt.ts"), "export const total = lines => sum(lines.map(round))\n").unwrap();
+        let own = ["-c", "user.name=Kim", "-c", "user.email=kim@example.com"];
+        for args in [&["init", "-q", "-b", "main"][..], &["add", "."], &["commit", "-qm", "First"]] {
+            assert!(Command::new("git").args(own).args(args).current_dir(&at).status().unwrap().success());
+        }
+        let first = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| {
+            let project = d.make_project(0, "Shop", Some(at.display().to_string()));
+            d.choose_project(first, project);
+        });
+        s.say(asked);
+        s.until("an answer", |s| s.says(".answer").contains("one place") && !s.window.nova.desk.paper(first).works);
+        s
+    };
+    each("197-fork", makes, |it| {
+        let first = it.s.window.nova.here().unwrap();
+        it.shot("1-before");
+        let tab = it.s.one(".tab.on");
+        it.s.press_with(tab, PointerButton::Secondary);
+        it.shot("2-menu");
+        let line = it.s.all(".pop:not(.closing) .mi");
+        let line = line.into_iter().find(|one| it.s.window.ui.text_content(*one).trim() == "Fork");
+        it.escape();
+        it.s.types("/fo");
+        it.shot("3-typed");
+        it.s.window.nova.act(|d| d.typed(first, ""));
+        it.s.run(300.0);
+        if line.is_none() {
+            return;
+        }
+        it.s.say("/fork");
+        it.s.until("the other one", |s| s.window.nova.here().is_some_and(|it| it != first));
+        let new = it.s.window.nova.here().unwrap();
+        it.s.until("its line", |s| !s.all(".forked-from").is_empty());
+        assert_eq!(it.s.says(".forked-from"), "Forked from The total on the receipt", "it keeps all of it");
+        it.shot("4-forked");
+        if it.tells(&[".forked-from"]) {
+            it.shot("5-under-the-pointer");
+        }
+        it.leaves();
+        it.listed("6-list");
+        let chooses = |it: &mut Look, says: &str| {
+            let all = it.s.all(".pop:not(.closing) .mi");
+            let line = all.into_iter().find(|one| it.s.window.ui.text_content(*one).trim() == says).unwrap();
+            it.s.press_with(line, PointerButton::Primary);
+        };
+        let under = format!("#says-folder-{new}");
+        assert!(it.press(&[&under]));
+        it.shot("7-folder");
+        chooses(it, "Same folder");
+        it.s.until("the same folder", |s| s.says(".forked-from").contains("same folder"));
+        it.shot("8-same-folder");
+        assert!(it.press(&[&under]));
+        it.s.run(400.0);
+        chooses(it, "Separate copy");
+        it.s.until("its copy", |s| !s.says(".forked-from").contains("same folder"));
+        it.s.say(more);
+        it.s.until("its answer", |s| {
+            s.says(".answer").contains("rounded twice") && !s.window.nova.desk.paper(new).works
+        });
+        it.s.until("what it changed", |s| !s.all(".crew-switch").is_empty());
+        it.s.run(1_500.0);
+        it.shot("9-went-on");
+        assert!(it.press(&[".crew-switch"]));
+        it.shot("10-its-changes");
+        it.escape();
+        let tab = it.s.one(".tab.on");
+        it.s.press_with(tab, PointerButton::Secondary);
+        it.s.run(300.0);
+        chooses(it, "Delete");
+        it.shot("11-delete-asks");
+        it.escape();
+        it.s.run(600.0);
+        it.s.window.nova.act_then_type(|d| d.go(nova_desk::View::Thing(first)));
+        it.s.run(600.0);
+        it.s.say(third);
+        it.s.until("it works", |s| s.says(".answer").contains("First the rates"));
+        it.s.say("/fork");
+        it.s.until("a third one", |s| s.window.nova.here().is_some_and(|it| it != first && it != new));
+        it.s.until("its line", |s| s.says(".forked-from").contains("while it was working"));
+        assert!(!it.s.says(".forked-from").contains("summary"), "its copy goes up to the last finished turn");
+        it.shot("12-while-it-worked");
     });
 }
 

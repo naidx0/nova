@@ -819,6 +819,11 @@ impl Desk {
         }
     }
 
+    /// Said right before a turn ends: what its program calls this place in the talk.
+    pub fn place(&mut self, place: &str) {
+        self.events.extend((!place.is_empty()).then(|| Event::Place(place.into())));
+    }
+
     /// Said before the turn ends at a limit, when that is not surely the everyday one: nothing may go on by itself and pay.
     pub fn pays(&mut self, pays: bool) {
         self.events.extend(pays.then_some(Event::Pays));

@@ -60,7 +60,7 @@
 //! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "status", "plan", "waits_unseen", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
 //! the file no longer says so, and the log says `hangs` when somebody began to wait for it. One that talks says who is signed in and its models only in a talk, and the log says
-//! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
+//! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. With `"forks": true` it begins in a copy of another talk. Work they do as this one does.
 //! The log says `signs out <name>` when Nova ran the command for that, and with `"leaves": "never"` it says that it did and stays in, with
 //! `"fails"` it cannot. For one of the plans that it works with it says `signs out <name> of <plan>`, and while there is a file
 //! `leaving` beside the log that command runs. In `whose` stands the address of who is signed in. With a file `lags` an answer about how it is waits until that is gone, and says
@@ -314,6 +314,10 @@ impl Agent for MadeUp {
         !made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["alone"] == false)
     }
 
+    fn forks(&self) -> bool {
+        made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["forks"] == true)
+    }
+
     fn own_first(&self) -> bool {
         made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["own_first"] == true)
     }
@@ -502,6 +506,7 @@ impl Pretend {
             let model = start.pick.model.as_deref().unwrap_or("fine");
             let (name, _) = nova_model::of_account(&start.pick.agent);
             let listed = made_up(&log.0.with_file_name("agents.json")).into_iter().find(|it| it["name"] == name);
+            let forks = listed.as_ref().is_some_and(|it| it["forks"] == true);
             let label = listed.as_ref().and_then(|it| it["label"].as_str()).unwrap_or("Pretend");
             log.note(&format!(
                 "start {model} resume={:?} about={}{}",
@@ -534,6 +539,8 @@ impl Pretend {
             let (tell, told) = mpsc::channel(8);
             let (events, heard) = mpsc::channel(64);
             let talk = start.resume.clone().unwrap_or_else(|| "talk-1".into());
+            let copied = forks && nova_agents::original(&talk).is_some();
+            let talk = if copied { format!("copy-{}", uuid::Uuid::new_v4().simple()) } else { talk };
             let used = talk.split_once(' ').and_then(|(_, used)| used.parse().ok()).unwrap_or(LEAST);
             let first = match model {
                 _ if out => Event::Gone(Why::Failed(format!("{label} is not signed in."))),
@@ -565,6 +572,7 @@ impl Pretend {
                         goes_on: vec![],
                         asked: HashMap::new(),
                         offers: start.offers,
+                        forks,
                         model: model.into(),
                         deaf: false,
                         misses: false,
@@ -1024,6 +1032,8 @@ struct Talk {
     asked: HashMap<String, Call>,
     model: String,
     offers: bool,
+    /// Its program can begin in a copy of a talk, and says where each turn ended.
+    forks: bool,
     deaf: bool,
     misses: bool,
     /// Words that came too late, and nobody was told so yet.
@@ -1234,6 +1244,10 @@ impl Talk {
                 Err(End::Died) => return,
             };
             for _ in 0..times {
+                let place = Event::Place(uuid::Uuid::new_v4().to_string());
+                if self.forks && matches!(why, Why::Done) && self.tell(place).await.is_err() {
+                    return;
+                }
                 if self.tell(Event::Ended(Some(key.clone()), why.clone())).await.is_err() {
                     return;
                 }

@@ -118,9 +118,22 @@ pub fn copy_of(original: &str) -> String {
     format!("{COPY}{original}")
 }
 
+/// Stands between that name and the place up to which the copy is to go. No program has a space in either.
+const AT: &str = " at ";
+
+/// The same, but of what was said up to this place alone: `Event::Place` told it. The original can have gone on since.
+pub fn copy_at(original: &str, place: &str) -> String {
+    format!("{COPY}{original}{AT}{place}")
+}
+
 /// Which session is to be copied before anything is said in it.
 pub fn original(resume: &str) -> Option<&str> {
-    resume.strip_prefix(COPY)
+    resume.strip_prefix(COPY).map(|it| it.split_once(AT).map_or(it, |it| it.0))
+}
+
+/// Up to which place. Nothing: all of it.
+pub fn place(resume: &str) -> Option<&str> {
+    resume.strip_prefix(COPY)?.split_once(AT).map(|it| it.1)
 }
 
 /// Whether what its program calls the talk now is a copy. The name of the original is none, and neither is no name: what is
@@ -132,6 +145,29 @@ pub fn is_copy(original: &str, now: &str) -> bool {
 /// Said when it is none.
 pub fn no_copy(label: &str) -> String {
     format!("{label}{NO_COPY} Nova stopped it to keep the original safe.")
+}
+
+/// Whether a program says with this that it cannot open the copy of a session. Nothing else says so: who is not signed in,
+/// offline or at a limit can open it later.
+pub fn opens_no_copy(why: &str) -> bool {
+    talk_is_gone(why) || made_no_copy(why) || why.contains(NOT_COPIED) || nova_model::other_account(why)
+}
+
+const NOT_COPIED: &str = " can't copy this session: ";
+
+pub(crate) fn not_copied(label: &str, said: &str) -> String {
+    if nova_model::other_account(said) { said.into() } else { format!("{label}{NOT_COPIED}{said}") }
+}
+
+/// What a program complained of when it ended, where that says that there is no copy of this session or of this place in it.
+pub(crate) fn why_no_copy(label: &str, complaints: &str, original: &str) -> Option<String> {
+    let says = |line: &str| {
+        let line = line.trim();
+        let line = line.strip_prefix("Error: ").or_else(|| line.strip_prefix("error: ")).unwrap_or(line);
+        let starts = ["unknown option", "No conversation found", "No message found"];
+        starts.iter().any(|it| line.starts_with(it)) || no_such_talk(line, original)
+    };
+    complaints.lines().map(plain).find(|it| says(it)).map(|it| not_copied(label, &one_line(&it, 200)))
 }
 
 const NO_COPY: &str = " made no copy of this session.";

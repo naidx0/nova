@@ -75,6 +75,15 @@ pub fn had(w: &mut Write, thing: ThingId, key: &str) -> Result<()> {
     Ok(())
 }
 
+/// Another talk begins with all that was said in this one, so the same one has heard it.
+pub fn heard_too(w: &mut Write, from: ThingId, to: ThingId, key: &str) -> Result<()> {
+    had(w, from, key)?;
+    match heard(w, from, key)? {
+        Some(it) => hears(w, to, key, Some(&it)),
+        None => Ok(()),
+    }
+}
+
 /// What the store keeps of one agent. Nobody who has one sign-in has any of it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Kept {

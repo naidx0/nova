@@ -257,7 +257,8 @@ impl Logs {
                 )?
                 .execute(params![agent, helper, it.at])?;
             }
-            // A session that goes on from another one repeats its answers. What Nova had is Nova's in both.
+            // A session that goes on from another one repeats its answers. What Nova had is Nova's in both, and of two that
+            // Nova had it is that of the first.
             db.prepare_cached(
                 "INSERT INTO answers (name, talk, at, tokens, cached, input, kept, hour, wrote, thought, speed, cost, untold)
                  SELECT ?1, id, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15 FROM talks WHERE agent = ?2 AND session = ?3 AND model = ?4
@@ -265,7 +266,7 @@ impl Logs {
                  input = max(input, excluded.input), kept = max(kept, excluded.kept), hour = max(hour, excluded.hour), wrote = max(wrote, excluded.wrote),
                  thought = max(thought, excluded.thought), speed = max(speed, excluded.speed), cost = max(ifnull(cost, excluded.cost), ifnull(excluded.cost, cost)),
                  untold = ifnull(untold, 15) & excluded.untold,
-                 talk = CASE WHEN (SELECT nova FROM talks WHERE id = excluded.talk) THEN excluded.talk ELSE talk END",
+                 talk = CASE WHEN (SELECT nova FROM talks WHERE id = excluded.talk) AND NOT (SELECT nova FROM talks WHERE id = talk) THEN excluded.talk ELSE talk END",
             )?
             .execute(params![
                 name,
@@ -583,6 +584,13 @@ impl Finder {
         let mut any =
             self.0.prepare_cached("SELECT EXISTS (SELECT 1 FROM kept WHERE kind = ?1 AND instr(json, ?2) = 1)")?;
         Ok(any.query_row([kind, &format!("\"{begins}")], |r| r.get(0))?)
+    }
+
+    /// Everything of this kind that is kept.
+    pub fn all_kept<T: serde::de::DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
+        let mut all = self.0.prepare_cached("SELECT json FROM kept WHERE kind = ?")?;
+        let all = all.query_map([kind], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(all.iter().filter_map(|it| serde_json::from_str(it).ok()).collect())
     }
 
     /// From then on Nova knows every session that it had.

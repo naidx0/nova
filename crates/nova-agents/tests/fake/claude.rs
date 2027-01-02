@@ -112,6 +112,10 @@ fn main() {
     }
     let start = start();
     let after = |name: &str| args.iter().position(|arg| arg == name).map(|at| args[at + 1].clone()).unwrap_or_default();
+    if start == "older" {
+        eprintln!("error: unknown option '--resume-session-at'");
+        std::process::exit(1);
+    }
     if start == "lost" {
         send(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "total_cost_usd": 0,
             "errors": ["No conversation found with session ID: s1"], "startup_failure_reason": "resume_target_not_found"}));
@@ -825,7 +829,9 @@ impl Fake for Claude {
             self.model,
             self.effort,
             if self.args.iter().any(|it| it == "--fork-session") {
-                format!("copy of {}", self.after("--resume"))
+                let place = Some(self.after("--resume-session-at")).filter(|it| !it.is_empty());
+                let place = place.map_or_else(String::new, |it| format!(" at {it}"));
+                format!("copy of {}{place}", self.after("--resume"))
             } else {
                 self.after("--resume").into()
             },

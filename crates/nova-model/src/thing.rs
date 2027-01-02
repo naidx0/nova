@@ -310,6 +310,34 @@ pub struct Thing {
     /// then each window keeps it for itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_off: Option<uuid::Uuid>,
+    /// It began with all that was said in another one. An engine from before 0.0.15 does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked: Option<Box<Forked>>,
+}
+
+/// Where a session has what was said before its first own message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forked {
+    pub from: ThingId,
+    /// The place of the line that says so. All before it was said there.
+    pub n: u64,
+    /// The person has said nothing in it yet, so who answers and where can still be another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh: bool,
+    /// What did not come along, in one sentence. Empty: all of it did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub left: String,
+    /// The first one did not work in the folder of the project, so the same folder is no choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
+}
+
+/// Why another one cannot begin with what was said there.
+impl Forked {
+    pub const INSIDE: &str = "This helper runs inside another agent. Fork the session that started it.";
+    pub const FAR: &str = "This session runs on another computer. Fork it there.";
+    pub const ALONE: &str = "This session runs automatically, so it can't be forked.";
+    pub const CALLED: &str = "Another app started this session, so it can't be forked.";
 }
 
 /// Where a session goes on, and as which one.
@@ -570,8 +598,25 @@ fn name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 }
 
 impl Thing {
+    /// Another one that begins with what was said in this. `n` is the place of the line that says so.
+    pub fn fork(&self, id: ThingId, n: u64, at: Ms) -> Self {
+        let name = clip(&format!("Fork of {}", self.name), 160);
+        Self {
+            group: self.group.clone(),
+            forked: Some(Box::new(Forked {
+                from: self.id,
+                n,
+                fresh: true,
+                left: String::new(),
+                apart: self.copy.is_some(),
+            })),
+            ..Self::new(id, self.workspace, self.kind.clone(), name, at)
+        }
+    }
+
     /// A turn begins like this. Of what was before the first one stays, whatever comes later.
     pub fn runs(&mut self, it: Ran) {
+        self.forked.iter_mut().for_each(|it| it.fresh = false);
         let how = |it: &Ran| (it.host.id, it.pick.clone(), it.folder.clone(), it.lies, it.rights, it.account.clone());
         let same = |last: &Ran| how(last) == how(&it);
         if self.ran.last().is_some_and(same) {
@@ -684,6 +729,7 @@ impl Thing {
             relay: Relay::default(),
             elsewhere: None,
             plan_off: None,
+            forked: None,
         }
     }
 

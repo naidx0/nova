@@ -35,6 +35,7 @@ mod errands;
 mod find;
 pub mod first;
 mod folds;
+mod fork;
 mod given;
 pub mod goals;
 mod groups;
@@ -1869,6 +1870,11 @@ impl Desk {
                 self.stale |= a.heads != b.heads;
                 if a.board != b.board {
                     self.show(Show::Tabs);
+                }
+                if a.forked != b.forked {
+                    self.show(Show::Box(thing));
+                    let line = b.forked.as_ref().map(|it| it.n);
+                    self.chats.iter_mut().filter(|it| it.thing == thing).for_each(|it| it.touch_at(line));
                 }
                 if a.copy != b.copy {
                     // Its line stands over the box of who asked it too.
@@ -4911,7 +4917,7 @@ impl Desk {
                 self.chats.len() - 1
             });
             let chat = &self.chats[i];
-            let open = self.answers(h) && !chat.open && chat.trouble.is_none();
+            let open = self.answers(h) && !chat.open && chat.trouble.is_none() && !self.is_forked_now(thing);
             let new = !chat.loaded();
             if open {
                 self.open_chat(h, thing);

@@ -255,7 +255,7 @@ impl Guest {
                     crate::commands::hide(&mut t);
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
-                    (t.only, t.plan_off) = (None, None);
+                    (t.only, t.plan_off, t.forked) = (None, None, None);
                     // Which other session of the owner it took over from, and how far its work is.
                     (t.relay, t.elsewhere) = (nova_model::Relay::default(), None);
                     // On which computer it ran, in which folder and as whom before.
@@ -508,6 +508,13 @@ mod tests {
                 way: nova_model::Leaving::Went,
             })),
             plan_off: Some(uuid::Uuid::new_v4()),
+            forked: Some(Box::new(nova_model::Forked {
+                from: ThingId::new(),
+                n: 3,
+                fresh: true,
+                left: "The early secret".into(),
+                apart: true,
+            })),
             task: 7,
             follows: Some("The early secret".into()),
             batch: Some(nova_model::BatchId::new()),
@@ -529,7 +536,7 @@ mod tests {
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, heads, board, unnamed, stays, renews,
-            browser, differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
+            browser, differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment, forked,
             elsewhere,
             task,
         } = got;
@@ -538,6 +545,7 @@ mod tests {
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
         assert_eq!((settled_at, caller, ran, batch, plan_off, moment), (None, None, vec![], None, None, None));
+        assert_eq!(forked, None, "which one it began with is the owner's");
         assert_eq!(task, 7, "it begins anywhere, so it does not tell how much was done before");
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));

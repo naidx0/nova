@@ -94,6 +94,10 @@ impl Agent for Omp {
         })
     }
 
+    fn forks(&self) -> bool {
+        true
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             let can = Can {
@@ -247,6 +251,8 @@ impl Agent for Omp {
                 let both = own.and_then(|own| files.says(&format!("{}\n\n{own}", start.about)).ok());
                 add("--append-system-prompt", both.as_deref().unwrap_or(&start.about));
             }
+            let original = start.resume.as_deref().and_then(words::original);
+            args.extend(original.into_iter().flat_map(|it| ["--fork".into(), it.into()]));
             let speak = Speaks {
                 model: start.pick.model.clone(),
                 effort: start.pick.effort.clone(),
@@ -589,7 +595,8 @@ impl Speak for Speaks {
         desk.send(json!({"id": "helpers", "type": "set_subagent_subscription", "level": "progress"}));
         // Else it reads only one of several messages after each step.
         desk.send(json!({"id": "steering", "type": "set_steering_mode", "mode": "all"}));
-        if let Some(resume) = &self.resume {
+        // A copy it makes as it starts.
+        if let Some(resume) = self.resume.as_ref().filter(|it| words::original(it).is_none()) {
             // Asked for here and not at the start: here it says so when the talk is not there any more.
             let mut switch = json!({"id": SWITCH, "type": "switch_session", "sessionId": resume});
             if let Some((who, model)) = self.model.as_deref().and_then(|model| model.split_once('/')) {
@@ -679,6 +686,10 @@ impl Speak for Speaks {
 
     /// Its last line names a file that one could write by hand.
     fn why_it_ended(&self, complaints: &str) -> Option<String> {
+        let original = self.resume.as_deref().and_then(words::original);
+        if let Some(why) = original.and_then(|it| words::why_no_copy(LABEL, complaints, it)) {
+            return Some(why);
+        }
         // "No default model selected" since 19, and "No model available matching" what the person set there.
         let none = ["No default model", "No model available", "No models available"];
         none.iter()
@@ -840,6 +851,12 @@ impl Speaks {
                 desk.memory(known);
             }
             _ if id.starts_with(FILL) => {}
+            OPEN if good
+                && let Some(original) = self.resume.as_deref().and_then(words::original)
+                && !words::is_copy(original, text(&data["sessionId"])) =>
+            {
+                desk.gone(Why::Failed(words::no_copy(LABEL)));
+            }
             OPEN if good => {
                 desk.memory(in_mind(data));
                 self.window = data["model"]["contextWindow"].as_u64();

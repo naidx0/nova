@@ -137,6 +137,10 @@ impl Agent for Codex {
         })
     }
 
+    fn forks(&self) -> bool {
+        true
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             // Its protocol has a plan, but 0.179.0 gives no model the tool for it. One that comes is passed on.
@@ -336,11 +340,15 @@ impl Agent for Codex {
             if let Some(resume) = &start.resume {
                 open["threadId"] = words::original(resume).unwrap_or(resume).into();
                 open["excludeTurns"] = true.into();
+                if let Some(turn) = words::place(resume) {
+                    open["lastTurnId"] = turn.into();
+                }
             }
             let speak = Speaks {
                 open,
                 resumed: start.resume.is_some(),
                 original: start.resume.as_deref().and_then(words::original).map(Into::into),
+                copies: start.resume.clone().filter(|it| words::original(it).is_some()),
                 rights: start.rights,
                 keeps,
                 ..Speaks::default()
@@ -408,13 +416,20 @@ fn tells_all() -> Option<String> {
     Some(words)
 }
 
+/// Since then it copies a session up to a turn. An older one passes over that, and copies all there is:
+/// https://github.com/openai/codex/blob/rust-v0.143.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
+const COPIES_TO: (u32, u32) = (0, 143);
+
+/// As it says it with its first answer.
+fn version(agent: &str) -> Option<(u32, u32)> {
+    let mut numbers = agent.split(['/', ' ']).nth(1)?.split(['.', '-']).map(|it| it.parse().ok());
+    Some((numbers.next()??, numbers.next()??))
+}
+
 /// It asks nobody before what it does itself, and says what a server of its wants to ask: may it use this program, may it go to
 /// this site. Known since 0.115.0. An older one gets `on-request`, and what it asks beyond that has the same answer from here.
 fn asks_for_others(agent: &str) -> Option<Value> {
-    let version = agent.split(['/', ' ']).nth(1)?;
-    let mut numbers = version.split(['.', '-']).map(|it| it.parse::<u32>().ok());
-    let known = (numbers.next()??, numbers.next()??) >= (0, 115);
-    known.then(|| {
+    (version(agent)? >= (0, 115)).then(|| {
         json!({"granular": {"sandbox_approval": false, "rules": false, "skill_approval": false,
             "request_permissions": false, "mcp_elicitations": true}})
     })
@@ -603,6 +618,8 @@ struct Speaks {
     resumed: bool,
     /// The session that it is to copy.
     original: Option<String>,
+    /// The same as it was told to this driver, with the place.
+    copies: Option<String>,
     /// The person chose `Auto` and it is not there: that is to be said, and the thread that is open still has to be told.
     no_auto: bool,
     asks_anew: bool,
@@ -976,6 +993,12 @@ impl Speaks {
         let failed = line["error"]["message"].as_str();
         let result = &line["result"];
         match (sent, failed) {
+            (Sent::Hello, None)
+                if !self.open["lastTurnId"].is_null()
+                    && version(text(&result["userAgent"])).is_some_and(|it| it < COPIES_TO) =>
+            {
+                desk.gone(Why::Failed(words::not_copied(LABEL, "a newer version can.")));
+            }
             (Sent::Hello, None) => {
                 desk.send(json!({"jsonrpc": "2.0", "method": "initialized"}));
                 if self.keeps.is_some() {
@@ -1044,8 +1067,10 @@ impl Speaks {
                 let holds = result["sandbox"]["type"].as_str().filter(|_| free);
                 self.forbidden = holds.map(|it| it != "dangerFullAccess" || result["approvalPolicy"] == ASKS_FIRST);
                 // A copy in which nothing was said yet may not be kept, so it has its name with its first turn.
-                let copies = self.original.as_deref().map(words::copy_of);
-                desk.ready(copies.or_else(|| self.resumed.then(|| self.thread.clone())), self.model.clone());
+                desk.ready(
+                    self.copies.clone().or_else(|| self.resumed.then(|| self.thread.clone())),
+                    self.model.clone(),
+                );
             }
             (Sent::Thread, Some(error)) if self.resumed && error.contains("no rollout") => {
                 desk.gone(Why::Failed(format!("{LABEL} no longer has this session. Start a new one.")));
@@ -1055,6 +1080,9 @@ impl Speaks {
                     && let Some(open) = trusts_nobody(self.open.take()) =>
             {
                 self.opens(open, desk);
+            }
+            (Sent::Thread, Some(error)) if self.original.is_some() => {
+                desk.gone(Why::Failed(words::not_copied(LABEL, &error)));
             }
             (Sent::Hello | Sent::Config | Sent::Thread, Some(error)) => {
                 desk.gone(Why::Failed(words::no_start(LABEL, &error)));
@@ -1715,6 +1743,7 @@ impl Speaks {
         self.steers.drain(..).for_each(|key| desk.steered(&key, why == Why::Done));
         self.leaves(matches!(why, Why::Done), desk);
         self.pids.clear();
+        desk.place(text(&turn["id"]));
         if self.ours.as_deref() == Some(text(&turn["id"])) {
             desk.ended(spent, why);
         } else {

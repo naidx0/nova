@@ -277,6 +277,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Stop => desk.stop(thread()),
         // No session sent it, so nobody goes on with its work.
         GoOn => return send(act(Act::GoOn { thing: work.thread, new: ThingId::new(), on: None }), invalid),
+        // There is no such session, and that one was forked from nothing.
+        Fork => return send(act(Act::Fork { id: ThingId::new(), from: gone }), missing),
+        InCopy => return send(act(Act::InCopy { thing: work.thread, on: false }), invalid),
         // It goes nowhere, so there is nothing to call back.
         GoElsewhere => {
             return send(act(Act::GoElsewhere { thing: work.thread, new: ThingId::new(), on: None }), late);
