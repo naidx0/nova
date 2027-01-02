@@ -350,29 +350,70 @@ async fn without_a_relay() -> Endpoint {
 }
 
 /// A call there is left to the relay for two seconds, then one is let in. Those two seconds are theirs, whoever else comes over the
-/// relay meanwhile.
+/// relay meanwhile, also when nobody knows yet who calls there.
 #[cfg(feature = "relay-test")]
 #[tokio::test]
 async fn who_has_only_the_direct_way_does_not_wait_longer_because_others_come_over_the_relay() {
     let (_relay, host, window) = two_and_a_relay().await;
     let _door = host.door();
-    let alone = without_a_relay().await;
-    host.failed.mark(&TransportAddr::Ip(alone.bound_sockets()[0]), alone.id());
     let over = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
-    let others = async {
-        loop {
-            let other = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(window.relays.clone()));
-            let other = other.clear_ip_transports().bind().await.expect("only the relay");
-            let line = other.connect(EndpointAddr::from_parts(host.id(), over.clone()), ALPN).await.expect("a line");
-            line.close(0u32.into(), b"");
-            other.close().await;
+    for known in [true, false] {
+        let alone = without_a_relay().await;
+        let way = TransportAddr::Ip(alone.bound_sockets()[0]);
+        if known {
+            host.failed.mark(&way, alone.id());
+        } else {
+            host.failed.doubts(&way);
         }
-    };
-    let call = alone.connect(EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]), ALPN);
-    tokio::select! {
-        () = others => {}
-        line = timeout(Duration::from_secs(6), call) => drop(line.expect("kept waiting").expect("a line")),
+        let others = async {
+            loop {
+                let other = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(window.relays.clone()));
+                let other = other.clear_ip_transports().bind().await.expect("only the relay");
+                let to = EndpointAddr::from_parts(host.id(), over.clone());
+                other.connect(to, ALPN).await.expect("a line").close(0u32.into(), b"");
+                other.close().await;
+            }
+        };
+        let call = alone.connect(EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]), ALPN);
+        tokio::select! {
+            () = others => {}
+            line = timeout(Duration::from_secs(6), call) => drop(line.expect("kept waiting").expect("a line")),
+        }
     }
+    tokio::join!(host.close(), window.close());
+}
+
+/// Somebody missed an answer a moment ago. Who it was calls again, and can come on another way first. So a call on any direct way
+/// is left to the relay, but nobody waits long for that: who has nothing else is let in after a second, when they call again.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn who_has_only_the_direct_way_waits_for_a_second_when_somebody_else_missed_an_answer() {
+    let (_relay, host, window) = two_and_a_relay().await;
+    let (_door, alone) = (host.door(), without_a_relay().await);
+    host.failed.mark(&TransportAddr::Ip(window.sockets()[0]), window.id());
+    let (began, to) = (Instant::now(), EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
+    drop(alone.connect(to, ALPN).await.expect("a line"));
+    assert!(began.elapsed() < Duration::from_millis(2500), "{:?}", began.elapsed());
+    tokio::join!(host.close(), window.close());
+}
+
+/// The kit sends a call only where a line to that computer stands already. Who missed an answer elsewhere says nothing of that way.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn a_call_on_a_way_on_which_a_line_stands_does_not_wait_when_somebody_else_missed_an_answer() {
+    let (_relay, host, window) = two_and_a_relay().await;
+    let mut door = host.door();
+    let offer = host.invite().await.expect("offer");
+    let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+    let _line = (road.dial().await.expect("a line"), door.ready.recv().await.expect("the same"));
+    until(|| relayed(&window, &host) == Some(false), "nobody took the direct way").await;
+    until(|| relayed(&host, &window) == Some(false), "nobody took the direct way").await;
+    let (elsewhere, other) = (SocketAddr::from(([192, 0, 2, 7], 4000)), SecretKey::generate().public());
+    host.failed.mark(&TransportAddr::Ip(elsewhere), other);
+    let (began, to) = (Instant::now(), EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
+    drop(window.endpoint.connect(to, ALPN).await.expect("a line"));
+    // It calls again after one second and after three.
+    assert!(began.elapsed() < Duration::from_millis(900), "{:?}", began.elapsed());
     tokio::join!(host.close(), window.close());
 }
 
