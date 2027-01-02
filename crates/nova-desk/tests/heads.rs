@@ -311,10 +311,12 @@ fn who_never_moved_one_has_the_list_as_it_was() {
     let mut w = world(1);
     folders(&mut w, 3);
     let was = heads(&w);
+    // Not one that stands in its folder: that comes to Default when it asks, as it always did.
+    let there = w.app.desk.left().iter().filter_map(|it| if let Left::One(id) = it { Some(*id) } else { None });
+    let ids: Vec<ThingId> = there.filter(|id| w.app.desk.thing(*id).unwrap().name.starts_with("new")).collect();
     for (n, hold) in [true, false, true, false].into_iter().enumerate() {
         w.app.desk.hold(hold);
         w.act();
-        let ids: Vec<ThingId> = w.app.desk.things().filter(|it| it.name.starts_with("new")).map(|it| it.id).collect();
         let marks = [Mark::Fresh, Mark::Asks, Mark::Seen, Mark::Idle];
         w.all[0].change(ids[n], |it| (it.mark, it.touched) = (marks[n], it.touched + n as Ms));
         w.rest();
@@ -355,8 +357,8 @@ fn of_two_orders_of_the_same_moment_all_take_the_same_one() {
         w.app.desk.put_head(one, Some(""));
         other.desk.put_head(two, Some(""));
         (w.act(), other.act(&mut w.all));
-        let at = |it: &World, c| kept(it, c).map(|it| it.at);
-        assert!(at(&w, 0).is_some() && at(&w, 0) == at(&w, 1), "the same moment");
+        let at = |app: &App| app.desk.own_novas().find_map(|it| it.1.heads.as_ref().map(|it| it.at));
+        assert!(at(&w.app).is_some() && at(&w.app) == at(&other), "the same moment");
         for _ in 0..2 {
             w.rest();
             other.settle(&mut w.all, &mut w.rng);
