@@ -218,14 +218,14 @@
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Your message: What does the ferry |  | 24.5 | 24.5 |  |
 | Words of the agent: Both say another price. | 0 | 24.5 | 11.5 |  |
-| Line under an answer | 0 | 11.5 | 13 |  |
-| Pages it read: The ferry to the | 0 | 13 | 6.5 |  |
-| Under it, 1 | 0 | 6.5 | 24 |  |
+| Line under an answer | 0 | 11.5 | 12.5 |  |
+| Pages it read: The ferry to the | 0 | 12.5 | 12.5 | 0 |
+| Under it, 1 | 0 | 12.5 | 24 |  |
 | Your message: When does it go? |  | 24 | 24.5 |  |
 | Words of the agent: Every minutes from the | 0 | 24.5 | 6.5 |  |
-| Line under an answer | 0 | 6.5 | 13 |  |
-| Pages it read: The ferry to the | 0 | 13 | 6.5 |  |
-| Under it, 1 | 0 | 6.5 | 24 |  |
+| Line under an answer | 0 | 6.5 | 12.5 |  |
+| Pages it read: The ferry to the | 0 | 12.5 | 12.5 | 0 |
+| Under it, 1 | 0 | 12.5 | 24 |  |
 | Your message: And on Sundays? |  | 24 | 24.5 |  |
 | Words of the agent: The last one goes | 0 | 24.5 | 6.5 |  |
 | Line under an answer | 0 | 6.5 |  |  |

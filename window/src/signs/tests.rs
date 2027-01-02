@@ -1220,6 +1220,51 @@ fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
     assert!(s.window.ui.state::<Lent>(line).is_none() && !s.window.ui.has_class(line, "edge-played"));
 }
 
+/// A session asks something and goes to the top of the list, and those that stood over it go down by one. In the first picture of
+/// that each of them is still where it stood, and on Windows what the system leaves in place of its name lies over the pictures
+/// behind that one: by then another row is there, and it has the wrong name for a moment.
+#[test]
+fn a_title_whose_row_sets_off_leaves_nothing_where_it_stood() {
+    use super::lent::{Lends, Lent, May};
+    let mut s = Screen::new();
+    let root = s.window.ui.root();
+    s.window.ui.set_state(root, May(true));
+    crate::calm_tests::list_of_a_day(&mut s);
+    let mut lends = Lends::default();
+    let picture = |s: &mut Screen, lends: &mut Lends| {
+        s.frame();
+        lends.looks(&mut s.window.ui);
+        s.image();
+    };
+    let title = |s: &Screen, name: &str| {
+        let row = crate::calm_tests::row(s, name);
+        s.window.ui.query_all_in(row, ".first .name").unwrap()[0]
+    };
+    let (over, asks, under) = ("Letter to all customers", "Order form on the phone", "Search finds nothing");
+    let all = [over, asks, under].map(|it| title(&s, it));
+    for _ in 0..240 {
+        picture(&mut s, &mut lends);
+    }
+    let lent = |s: &Screen| all.map(|it| s.window.ui.state::<Lent>(it).is_some());
+    let stands = |s: &Screen| all.map(|it| s.window.ui.rect_now(it).raw().y);
+    assert_eq!(lent(&s), [true; 3], "the system has them");
+    let stood = stands(&s);
+    assert!(stood[0] < stood[1] && stood[1] < stood[2], "{stood:?}");
+
+    crate::calm_tests::asks(&mut s, asks, true);
+    picture(&mut s, &mut lends);
+    assert_eq!(stands(&s), stood, "they set off, and this picture has them where they stood");
+    assert_eq!(lent(&s), [false; 3], "the picture has all of them again");
+    assert_eq!(
+        all.map(|it| lends.moved.contains(&it)),
+        [true, true, false],
+        "nothing is left where the first two stood"
+    );
+    picture(&mut s, &mut lends);
+    let now = stands(&s);
+    assert!(now[0] > stood[0] && now[1] < stood[1] && now[2] == stood[2], "{stood:?}, {now:?}");
+}
+
 /// Goes on until the system has the words, and says how the window looks without them.
 fn lends_words(s: &mut Screen, lends: &mut super::lent::Lends, words: NodeId) -> stencil_ui::gfx::Image {
     for _ in 0..180 {

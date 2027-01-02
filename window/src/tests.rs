@@ -2498,9 +2498,14 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
     let all = [(1.0, 100), (2.0, 100), (1.25, 100), (1.5, 100), (1.0, 125), (1.0, 200)];
     let first = all.map(|(scale, larger)| shows(&mut s, scale, larger));
     assert!(first.iter().flatten().all(|it| it.iter().any(|dot| *dot != it[0])), "there are letters");
+    // A card can round one step of 255 otherwise where a corner begins to bend. GitHub's Macs do so at eight dots of the tab,
+    // only in the very first picture.
+    let far = |(is, was): &(&stencil_ui::color::Rgba8, &stencil_ui::color::Rgba8)| {
+        is.0.iter().zip(was.0).any(|(is, was)| is.abs_diff(was) > 1)
+    };
     let same = |is: [Vec<_>; 3], n: usize, about: &str| {
         for ((is, was), what) in is.iter().zip(&first[n]).zip(parts) {
-            let other = is.iter().zip(was).filter(|it| it.0 != it.1).count();
+            let other = is.iter().zip(was).filter(far).count();
             assert_eq!((is.len(), other), (was.len(), 0), "{what} {about}");
         }
     };

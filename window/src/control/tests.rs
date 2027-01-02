@@ -5343,9 +5343,9 @@ fn what_stands_under_each_other_begins_on_one_edge() {
     alt(&mut s, '3');
     s.run(300.0);
     assert_eq!(begins(&mut s, ".inbox .types, .centre-lead, .centre-groups .head, .centre-groups .row-of").len(), 1);
-    // What Nova may do on a Mac has a sign that hangs left of its words, and the words are on the edge of the others. The
-    // line to try the keys has none.
-    let set = ".set-head, .set .centre-head, .set .plug-head, .set .settings-line:not(.right-line), .set .right-line .right-name, .set #right-try";
+    // What Nova may do on a Mac and each computer with its version have a sign that hangs left of its words, and the words are
+    // on the edge of the others. The line to try the keys has none.
+    let set = ".set-head, .set .centre-head, .set .plug-head, .set .settings-line:not(.right-line):not(.update-one), .set .right-line .right-name, .set .update-name, .set #right-try";
     for (name, all) in [
         ("appearance", set),
         ("browser", set),
