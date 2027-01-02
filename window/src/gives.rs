@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use nova_desk::came::Id;
 use nova_desk::notice::About;
+use nova_desk::through::At;
 use nova_desk::{Hold, Onto, Show, Side, TabId, View};
 use nova_model::brain::Kind as Came;
 use nova_model::{How, Kind, Letter, MAIL, Ms, PersonId, ThingId, WorkspaceId, rooms::May};
@@ -27,6 +28,7 @@ use crate::pages;
 use crate::press::{drawn_in, item, press};
 use crate::reach;
 use crate::rooms;
+use crate::signs;
 use crate::start::Icon;
 use crate::table::{self, Does, Place, Taken, What};
 use crate::top;
@@ -45,7 +47,7 @@ const LEAST: f32 = 32.0;
 /// So near to the left edge of a window without the list one asks for that.
 const EDGE_OF_ALL: f32 = 12.0;
 const LATELY: usize = 8;
-const ASKS: &str = "Who can see this";
+pub const ASKS: &str = "Who can see this";
 const HOLD_STILL: &str = "Hold to see your sessions";
 const ELSEWHERE: &str = "On another computer";
 pub const GONE: &str = "That session no longer exists.";
@@ -101,7 +103,7 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
         |it: &Letter| if it.feed == MAIL { Some(Came::Mail) } else { Some(nova.desk.came().feed(&it.feed)?.kind) };
     let all = |is: Came| letters.iter().all(|it| kind(it) == Some(is));
     if all(Came::Mail) {
-        "letter"
+        "email"
     } else if all(Came::Message) {
         "message"
     } else if all(Came::Meeting) {
@@ -113,10 +115,10 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
 
 impl Taken for Given {
     fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-        let feed = self.letters.first().map_or("", |it| &it.feed);
+        let (feed, about) = self.letters.first().map_or(("", ""), |it| (&it.feed, &it.about));
         match &self.source {
             Some((kind, name)) if nova.desk.came().feed(feed).is_none() => came::logo(doc, at, feed, *kind, name),
-            _ => sign(doc, at, nova, feed),
+            _ => sign(doc, at, nova, feed, about),
         }
     }
 
@@ -607,7 +609,8 @@ pub fn lets_go(nova: &mut Nova, given: &Rc<Given>, to: To, plate: Vec2) -> bool 
         return false;
     }
     nova.my::<Plate>().0 = Some(plate).filter(|it| *it != Vec2::ZERO);
-    lands(nova, given, to);
+    // What is asked then belongs to where it was let go, and not to where it was taken.
+    nova.as_pressed(None, |n| lands(n, given, to));
     nova.my::<Plate>().0 = None;
     true
 }
@@ -752,10 +755,14 @@ pub fn holds(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
     true
 }
 
-/// Who sees this, read before it is so. `yes` comes only with the answer.
+/// Who sees this, read before it is so. `yes` comes only with the answer. It stands at what was pressed, and without a press at
+/// the box of that talk, or at its row where one does not see the talk.
 pub fn asks(nova: &mut Nova, thing: ThingId, name: String, yes: impl Fn(&mut Nova) + 'static) {
     let yes: Rc<dyn Fn(&mut Nova)> = Rc::new(yes);
-    nova.sheet(Under::Window, ASKS, move |_, at, nova| {
+    let seen = nova.desk.tab().is_some_and(|tab| tab.views().contains(&View::Thing(thing)));
+    let there = if seen { format!("paper-{thing}") } else { left::line_of(nova, thing) };
+    let under = nova.by().map_or(Under::Node(there), Under::Pressed);
+    nova.sheet(under, ASKS, move |_, at, nova| {
         let of = others(nova, thing);
         Box::new(Asks { at, name: name.clone(), thing, of, yes: Rc::clone(&yes) })
     });
@@ -764,7 +771,7 @@ pub fn asks(nova: &mut Nova, thing: ThingId, name: String, yes: impl Fn(&mut Nov
 fn shares(nova: &mut Nova, hold: Hold, room: ThingId) {
     let Some(names) = rooms::goes_in(nova, hold, room) else { return nova.tell(GONE) };
     rooms::onto_box(nova, hold, room);
-    nova.tell(format!("Shared with {names}."));
+    nova.tell(format!("Shared with {names}"));
 }
 
 /// For these, and for nothing else that lies there.
@@ -843,6 +850,7 @@ impl Area for Asks {
                 </div>
             </div>
         );
+        crate::float::safe(doc, self.at, "#gives-no");
     }
 }
 
@@ -985,8 +993,13 @@ impl Taken for Held {
     }
 }
 
-/// The sign of its source, by its key.
-pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, feed: &str) -> NodeId {
+/// The sign of its source, by its key. What a session asks has the icon of its provider. `about`: what it is of (`went::about_of`).
+pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, feed: &str, about: &str) -> NodeId {
+    if let Some(About::Need(need)) = nova_desk::went::about_of(about)
+        && let Some(agent) = crate::control::inbox::asker(nova, At::Need(need))
+    {
+        return signs::helps(doc, at, agent, signs::Stands::Named);
+    }
     if feed.is_empty() {
         return ui!(retain doc, at => <span class="logo"><i:{Icon::Cell}/></span>);
     }

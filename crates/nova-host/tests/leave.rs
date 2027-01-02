@@ -86,6 +86,18 @@ async fn at_rest_it_goes_at_once_and_the_talk_goes_on_in_the_next() {
     assert!(w.notes(thing).is_empty(), "{:?}", w.notes(thing));
 }
 
+/// An older one that comes after it has nothing to put into the index at its start.
+#[tokio::test]
+async fn all_that_was_said_is_in_the_index_before_it_goes() {
+    let (folder, mut host, mut w, thing) = desk().await;
+    w.say(thing, "say hello").await;
+    w.ended(thing, 1).await;
+    assert_eq!(wait_for_the_index(folder.path()), 2);
+    Asks::other(folder.path()).await.until(Stays::Leaves).await;
+    assert!(host.over().success(), "it did not end by itself");
+    assert_eq!(wait_for_the_index(folder.path()), 0);
+}
+
 /// `nova stop` on a server is the very program that runs, and no other version follows. Whoever looks from another
 /// computer hears that it was stopped.
 #[tokio::test]

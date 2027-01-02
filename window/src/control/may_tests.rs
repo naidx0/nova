@@ -278,6 +278,7 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
         // The Undo of the one before lies outside of the settings, and a press there closes them.
         super::open(&mut s.window.nova, super::List::Connected);
         s.run(400.0);
+        s.home();
         let at = row(&s, label);
         if s.all(&format!("#more-program-{at}")).is_empty() {
             s.opens(&format!("#program-{at}"));

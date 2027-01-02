@@ -1,11 +1,12 @@
-//! The page Connections, in a tab as Usage is: at the left what one has, one line each and what needs the person on top, and at
-//! the right what one could add. One of them pressed opens at the right, in the place of the shop. Which rows there are and how
-//! each stands is `nova_desk::connected`, and what a press does is `connected` and `connect`.
+//! The page Connections, in a tab as Usage is: one list from top to bottom. What needs the person is first, and then what one has:
+//! services, agents, computers, one line each and each once. What one could add is a page of its own, and so is one of them that
+//! is open: it stands in the place of the list, with the way back. Which rows there are and how each stands is
+//! `nova_desk::connected`, and what a press does is `connected` and `connect`.
 
 use nova_desk::adds::Step;
 use nova_desk::connected::{Does, Row, checking, here};
-use nova_desk::services::Service;
-use nova_desk::{Desk, words, works};
+use nova_desk::services::{KINDS, Service};
+use nova_desk::{Added, Desk, words, works};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 
@@ -19,26 +20,26 @@ use crate::glide::{self, Lines};
 use crate::marks;
 use crate::nova::Nova;
 use crate::pages::{extensions, signed};
-use crate::press::{Press, drawn, hand, item, press, soon};
+use crate::press::{Press, drawn, drawn_in, hand, item, press, soon};
 use crate::signs;
 use crate::signs::boxed::sign_of;
 use crate::start::Icon;
 
-/// So many stand there until one wants them all: three rows of three.
-const FEW: usize = 6;
-/// So many rows of the directory at most before one asks for all of it, and so much at most that would help.
-const ROWS: usize = 4;
+/// So many at most that would help.
 const HELPS: usize = 3;
 /// On so many of the last fourteen days somebody was at a site, and then it is a reason. A single visit is none.
 const OFTEN: u32 = 3;
 /// Asked once, of the first agent that has something newer.
 const KEEPS: &str = "Update agents automatically?";
 
-/// What stands beside what one has, while none of that is open.
+/// What the page shows while none of its lines is open.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum Side {
+    /// All that one has.
     #[default]
     Shop,
+    /// All that one could add.
+    Add,
     Skills,
     /// Where one is signed in, and the passwords that are kept.
     Sites,
@@ -49,13 +50,58 @@ pub enum Side {
     Extension(String),
 }
 
-/// This stands at the right from now on.
+/// Another page of it stands there now. What the pointer was at is gone and never says that it left, so nothing is held for it.
+pub fn turns(page: &mut Page) {
+    (page.at_side, page.stands, page.under, page.left_at) = (false, None, false, page.at);
+}
+
+/// The page shows this from now on.
 pub fn to(nova: &mut Nova, side: Side) {
-    links(nova, |page, _| {
+    links(nova, |page, d| {
         page.connected.every |= side == Side::Agents;
+        page.plugs.stays = side == Side::Add && d.added == Some(Added::Asked);
         (page.at, page.open, page.side) = (None, None, side);
-        (page.plugs.lists, page.plugs.every) = (false, false);
+        turns(page);
     });
+}
+
+/// How far down one was on each page of it. One that is deeper begins at its top, and back one stands where one was.
+#[derive(Default)]
+pub struct Places {
+    shown: Option<(Side, Option<At>)>,
+    all: Vec<(Side, f32)>,
+    /// Put there as soon as it is laid out.
+    to: Option<f32>,
+}
+
+impl Places {
+    /// Before the page is drawn anew.
+    pub fn leaves(&mut self, doc: &Document, at: NodeId, page: &Page) {
+        let deep = |(side, open): &(Side, Option<At>)| match side {
+            Side::Shop => usize::from(open.is_some()),
+            Side::Agents => 2 + usize::from(open.is_some()),
+            _ => 1 + usize::from(open.is_some()),
+        };
+        let now = (page.side.clone(), page.open);
+        let tops = page.tops.take();
+        let Some(was) = self.shown.replace(now.clone()).filter(|was| *was != now || tops) else { return };
+        let Some(side) = drawn_in(doc, at, ".shop-side") else { return };
+        if was.1.is_none() {
+            self.all.retain(|it| it.0 != was.0);
+            self.all.push((was.0.clone(), doc.node(side).scroll.y));
+        }
+        let back = !tops && deep(&now) < deep(&was);
+        let stood = self.all.iter().find(|it| back && it.0 == now.0).map_or(0.0, |it| it.1);
+        self.to = Some(stood);
+    }
+
+    /// Once it is laid out.
+    pub fn lands(&mut self, doc: &mut Document, at: NodeId) {
+        let Some(to) = self.to.take() else { return };
+        if let Some(side) = drawn_in(doc, at, ".shop-side") {
+            doc.set_scroll(side, 0.0, to);
+        }
+    }
 }
 
 /// The table of the skills, from wherever one is.
@@ -68,14 +114,23 @@ fn goes(side: Side) -> Press {
     press(move |n| to(n, side.clone()))
 }
 
-/// One of those at the left opens in the place of the shop.
+/// One of the lines opens in the place of the list that it stands in, and the way back leads there.
 fn opens(at: At) -> Press {
-    press(move |n| shows(n, at))
+    press(move |n| {
+        let agents = n.see::<super::Links>().0.borrow().side == Side::Agents;
+        shows(n, at);
+        if agents {
+            links(n, |page, _| page.side = Side::Agents);
+        }
+    })
 }
 
 pub fn shows(nova: &mut Nova, at: At) {
     let side = if matches!(at, At::Skill(_)) { Side::Skills } else { Side::Shop };
-    links(nova, |page, _| (page.at, page.open, page.side, page.counts) = (Some(at), Some(at), side, true));
+    links(nova, |page, _| {
+        (page.at, page.open, page.side, page.counts) = (Some(at), Some(at), side, true);
+        turns(page);
+    });
     // Whoever looks at a computer that is away wants it there.
     if matches!(at, At::Connected(Row::Computer(_))) {
         nova.retry_connections();
@@ -84,11 +139,10 @@ pub fn shows(nova: &mut Nova, at: At) {
 
 /// The first page, from its top on: after a computer came in, and after the question that it brought.
 pub fn from_top(nova: &mut Nova) {
-    links(nova, |page, _| (page.at, page.open, page.plugs.lists, page.side) = (None, None, false, Side::Shop));
-    nova.later(|doc, _| {
-        if let Some(it) = drawn(doc, ".shop-side .shop-in") {
-            doc.scroll_into_view(it, ScrollBlock::Start);
-        }
+    links(nova, |page, _| {
+        (page.at, page.open, page.side) = (None, None, Side::Shop);
+        turns(page);
+        page.tops.set(true);
     });
 }
 
@@ -146,7 +200,6 @@ pub struct Stood {
     all: Vec<At>,
     needs: Vec<At>,
     before: Vec<String>,
-    well: Vec<At>,
     over: bool,
     apart: bool,
     next: Vec<&'static Service>,
@@ -157,10 +210,8 @@ fn holds_now(nova: &Nova, page: &Page) -> Stood {
     let lacks = if round::of_all(nova) { vec![] } else { page.connected.lacks(d) };
     let before = [also(page, &lacks), whole::first(&lacks)].into_iter().flatten().filter(|_| lacks.len() > 1).collect();
     let all: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();
-    let lines = all.iter().filter_map(|at| line_of(nova, page, *at));
-    let well = lines.filter(|it| is_well(page, it)).map(|it| it.at).collect();
-    let next = next(d, page, HELPS - usize::from(over) - usize::from(apart));
-    Stood { all, needs: page.needs.clone(), before, well, over, apart, next }
+    let next = next(d, page, HELPS - usize::from(apart));
+    Stood { all, needs: page.needs.clone(), before, over, apart, next }
 }
 
 /// One that was not there at all is what somebody just connected, and they look for it here.
@@ -178,7 +229,10 @@ pub fn has_more(d: &Desk, page: &Page) -> bool {
 pub fn holds(nova: &mut Nova) {
     let (is, was) = {
         let page = nova.see::<super::Links>().0.borrow();
-        (page.seen && page.at_side && page.open.is_none() && page.side == Side::Shop, page.stands.is_some())
+        (
+            page.seen && page.at_side && page.open.is_none() && matches!(page.side, Side::Shop | Side::Add),
+            page.stands.is_some(),
+        )
     };
     if is && !was {
         let held = holds_now(nova, &nova.see::<super::Links>().0.borrow());
@@ -215,11 +269,17 @@ const COMPUTERS: usize = 2;
 
 /// Everything the keys can go to, from top to bottom.
 pub fn places(d: &Desk, page: &Page) -> Vec<At> {
-    // Beside what one has, or in the table of the skills.
     if page.side == Side::Skills {
         return page.skills.keys().map(At::Skill).collect();
     }
-    (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect()
+    let mut all = page.needs.clone();
+    all.extend((0..GROUPS.len()).flat_map(|group| rest(d, page, group)));
+    all
+}
+
+/// Those of this kind that do not stand on top already: each of them stands there once.
+fn rest(d: &Desk, page: &Page, group: usize) -> Vec<At> {
+    of(d, page, group).into_iter().filter(|at| !page.needs.contains(at)).collect()
 }
 
 /// What is open is still there.
@@ -260,27 +320,32 @@ fn says(doc: &mut Document, at: NodeId, it: &Line) -> NodeId {
     ui!(retain doc, at => <span>{words}</span>)
 }
 
-/// One that needs the person, with its one press. What comes up hangs there.
-fn need(doc: &mut Document, at: NodeId, it: &Line) -> NodeId {
+/// What the press beside it says already: then it is only the words under the pointer, and for who hears the page.
+const SIGNS_IN: [&str; 2] = ["Not signed in", "Sign-in expired"];
+
+/// One that needs the person, with its one press. What comes up hangs there. `alone`: nothing else needs them.
+fn need(doc: &mut Document, at: NodeId, it: &Line, alone: bool) -> NodeId {
     let id = row::id_of(it.at);
     let does = format!("does-{id}");
     let open = it.bad || it.goes;
+    let act = it.act.as_ref().filter(|_| open);
+    let plain = act.is_some() && !it.goes && SIGNS_IN.contains(&&*it.about);
     ui!(retain doc, at =>
         <div id={format!("need-{id}")} class="shop-need" role="group" aria-label={it.heard()}>
             <i class="shop-sign">{|doc: &mut Document, at| mark(doc, at, &it.mark)}</i>
-            <button class="shop-what" on:click={Press::clone(&opens(it.at))}><b class="fades">{&it.name}</b>
-                <span class="fades" class:asks={it.signs} class:good={!open}>{if open { &it.about } else { "Connected" }}</span></button>
-            if let Some((words, press)) = it.act.as_ref().filter(|_| open) { <button id={does} class="act" data-does="does" on:click={Press::clone(press)}>{words}</button> }
+            <button id={id} class="shop-what" title={plain.then_some(it.about.as_str())} on:click={Press::clone(&opens(it.at))}><b class="fades">{&it.name}if !it.whose.is_empty() { <span class="shop-whose">{&it.whose}</span> }</b>
+                if !plain { <span class:asks={it.signs} class:good={!open}>{if open { &it.about } else { "Connected" }}</span> }</button>
+            if let Some((words, press)) = act { <button id={does} class="act" class:main={alone} data-does="does" on:click={Press::clone(press)}>{words}</button> }
         </div>
     )
 }
 
 fn line(doc: &mut Document, at: NodeId, page: &Page, it: &Line) -> NodeId {
-    let on = page.open == Some(it.at);
     let says_it = it.silent.is_some() || it.bad || !it.ends.is_empty();
     let node = ui!(retain doc, at =>
-        <button id={row::id_of(it.at)} class="shop-line" class:here={page.at == Some(it.at)} class:on={on} class:off={it.idle} class:comes={it.just} aria-pressed={on.to_string()} aria-label={it.heard()} on:click={Press::clone(&opens(it.at))}>
+        <button id={row::id_of(it.at)} class="shop-line" class:here={page.at == Some(it.at)} class:off={it.idle} class:comes={it.just} aria-label={it.heard()} on:click={Press::clone(&opens(it.at))}>
             <i class="shop-sign">{|doc: &mut Document, at| mark(doc, at, &it.mark)}</i><b class="fades">{&it.name}</b>
+            if !it.whose.is_empty() { <span class="shop-whose fades">{&it.whose}</span> }
             if it.just { <span class="shop-end good">"Connected"<i:check/></span> }
             else if says_it { <span class="shop-end fades" class:asks={it.bad && it.signs} class:wrong={it.bad && !it.signs}>{|doc: &mut Document, at| says(doc, at, it)}</span> }
         </button>
@@ -289,19 +354,17 @@ fn line(doc: &mut Document, at: NodeId, page: &Page, it: &Line) -> NodeId {
     node
 }
 
-/// What is told in numbers and opens at the right: the skills, the websites.
+/// What is told in numbers and has a page of its own: the skills, the websites.
 fn many(
     doc: &mut Document,
     at: NodeId,
-    page: &Page,
     side: Side,
     (id, name): (&'static str, &'static str),
     n: usize,
     out: usize,
 ) -> NodeId {
-    let on = page.open.is_none() && page.side == side;
     ui!(retain doc, at =>
-        <button id={id} class="shop-line" class:shop-skills={side == Side::Skills} class:on={on} aria-pressed={on.to_string()} on:click={Press::clone(&goes(side.clone()))}>
+        <button id={id} class="shop-line" on:click={Press::clone(&goes(side.clone()))}>
             <i class="shop-sign"><i:{if side == Side::Skills { Icon::Skill } else { Icon::Globe }}/></i>
             <b class="fades">{name}</b>
             if out > 0 { <span class="shop-end digits asks">{format!("{out} signed out")}</span> }
@@ -317,30 +380,44 @@ fn also(page: &Page, lacks: &[works::Lack]) -> Option<String> {
     (!all.is_empty()).then(|| format!("Also {}, on this computer", words::and(all)))
 }
 
+/// What one has: services, agents, computers. A kind of which there is none has no head.
 fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let d = &nova.desk;
     let lines = |all: Vec<At>| all.into_iter().filter_map(|at| line_of(nova, page, at)).collect::<Vec<_>>();
-    let groups: Vec<_> = GROUPS.into_iter().enumerate().map(|(n, name)| (n, name, lines(of(d, page, n)))).collect();
+    let groups = GROUPS.into_iter().enumerate().map(|(n, name)| (n, name, lines(rest(d, page, n))));
     let removed = page.gone_of(|it| matches!(it, What::Server(_)));
-    let first = page.open.is_none() && page.side == Side::Shop;
-    let adds = page.open.is_none() && page.side == Side::Computers;
     let news = |at: &At| matches!(at, At::Connected(row) if matches!(page.connected.stands(d, *row).does, Some((_, Does::Renew(_)))));
-    let asks = d.asks_about_updates() && of(d, page, 1).iter().any(news);
-    let (extended, sites) = (extensions::all(nova), signed::sites(nova).len());
-    let browser = !extended.is_empty() || signed::has_any(nova);
+    let asks = d.asks_about_updates() && of(d, page, AGENTS).iter().any(news);
+    let (extended, sites) = (extensions::all(nova), signed::has_any(nova));
+    // The first service is added from here. Later the one button over the list is enough.
+    let first = of(d, page, 0).is_empty() && removed.is_empty();
+    let has = |it: &(usize, &str, Vec<Line>)| match it.0 {
+        0 => !it.2.is_empty() || !removed.is_empty() || !extended.is_empty() || sites || first,
+        AGENTS => !it.2.is_empty() || page.skills.any() || asks,
+        _ => !it.2.is_empty(),
+    };
+    let groups: Vec<_> = groups.filter(has).collect();
     ui!(retain doc, at =>
-        <div class="shop-yours-in" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, false))}>
-            <button id="overview" class="shop-line" class:on={first} aria-pressed={first.to_string()} on:click={Press::clone(&goes(Side::Shop))}><i class="shop-sign"><i:{Icon::Grid}/></i><b class="fades">"Overview"</b></button>
-            if page.skills.any() { <div>{|doc: &mut Document, at| many(doc, at, page, Side::Skills, ("skills", "Skills"), page.skills.many(), 0)}</div> }
-            for (n, name, all) in groups.iter().filter(|it| !it.2.is_empty() || it.0 == 0 && !removed.is_empty()), key = *name {
+        <div class="shop-yours" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, false))}>
+            for (n, name, all) in groups.iter(), key = *name {
                 <div role="group" aria-label={*name}>
                     <h3 class="shop-head">{*name}</h3>
                     for it in all.iter(), key = row::id_of(it.at) { <div>{|doc: &mut Document, at| line(doc, at, page, it)}</div> }
-                    if *n == 0 { for it in removed.iter(), key = format!("gone-{}", it.id) { <div>{|doc: &mut Document, at| row::undo_just(doc, at, it)}</div> } }
-                    if *n == COMPUTERS {
-                        <button id="add-computer" class="shop-line" class:on={adds} aria-pressed={adds.to_string()} on:click={press(devices::adds)}><i class="shop-sign"><i:plus/></i><b class="fades">"Add a computer"</b></button>
+                    if *n == 0 {
+                        for it in removed.iter(), key = format!("gone-{}", it.id) { <div>{|doc: &mut Document, at| row::undo_just(doc, at, it)}</div> }
+                        if sites { <div>{|doc: &mut Document, at| many(doc, at, Side::Sites, ("websites", "Websites"), signed::sites(nova).len(), signed::out(nova))}</div> }
+                        for it in extended.iter(), key = it.key.clone() {
+                            <div><button id={format!("extension-{}", it.key)} class="shop-line" class:off={!it.on} on:click={Press::clone(&goes(Side::Extension(it.key.clone())))}>
+                                <i class="shop-sign">{|doc: &mut Document, at| extensions::mark(doc, at, nova, &it.key)}</i><b class="fades">{&it.name}</b>if !it.on { <span class="shop-end">"Off"</span> }
+                            </button></div>
+                        }
+                        if first { <button id="add-service" class="shop-line" on:click={press(connect::begin)}><i class="shop-sign"><i:plus/></i><b class="fades">"Add a service"</b></button> }
                     }
-                    if *n == 1 && asks {
+                    if *n == COMPUTERS {
+                        <button id="add-computer" class="shop-line" on:click={press(devices::adds)}><i class="shop-sign"><i:plus/></i><b class="fades">"Add a computer"</b></button>
+                    }
+                    if *n == AGENTS && page.skills.any() { <div>{|doc: &mut Document, at| many(doc, at, Side::Skills, ("skills", "Skills"), page.skills.many(), 0)}</div> }
+                    if *n == AGENTS && asks {
                         <div class="shop-asks" role="group" aria-label={KEEPS}>
                             <p title="Only while they're idle">{KEEPS}</p>
                             <button id="updates-yes" class="act" on:click={press(|n| links(n, |_, d| d.asked_updates(true)))}>"Yes"</button>
@@ -349,32 +426,16 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                     }
                 </div>
             }
-            if browser {
-                <div role="group" aria-label="Browser">
-                    <h3 class="shop-head">"Browser"</h3>
-                    if signed::has_any(nova) { <div>{|doc: &mut Document, at| many(doc, at, page, Side::Sites, ("websites", "Websites"), sites, signed::out(nova))}</div> }
-                    for it in extended.iter(), key = it.key.clone() {
-                        <div>{|doc: &mut Document, at| {
-                            let side = Side::Extension(it.key.clone());
-                            let on = page.open.is_none() && page.side == side;
-                            ui!(retain doc, at => <button id={format!("extension-{}", it.key)} class="shop-line" class:on={on} class:off={!it.on} aria-pressed={on.to_string()} on:click={Press::clone(&goes(side.clone()))}>
-                                <i class="shop-sign">{|doc: &mut Document, at| extensions::mark(doc, at, nova, &it.key)}</i><b class="fades">{&it.name}</b>if !it.on { <span class="shop-end">"Off"</span> }
-                            </button>)
-                        }}</div>
-                    }
-                </div>
-            }
         </div>
     )
 }
 
-/// One that could be added: its sign, its name and two or three words. Those of the last part say it all with their name.
+/// One that could be added: its sign, its name and what it is for.
 fn offer(doc: &mut Document, at: NodeId, id: &str, sign: Icon, words: (&str, &str), does: Press) -> NodeId {
     let (name, what) = words;
     ui!(retain doc, at =>
-        <button id={id} class="shop-one" class:plain={what.is_empty()} on:click={Press::clone(&does)}>
-            <i class="shop-sign"><i:{sign}/></i>
-            <span class="shop-what"><b class="fades">{name}</b>if !what.is_empty() { <span class="fades">{what}</span> }</span>
+        <button id={id} class="shop-one" on:click={Press::clone(&does)}>
+            <i class="shop-sign"><i:{sign}/></i><span class="shop-what"><b>{name}</b>if !what.is_empty() { <span>{what}</span> }</span>
         </button>
     )
 }
@@ -389,11 +450,11 @@ type Else = (&'static str, Icon, &'static str, fn(&mut Nova));
 /// What no list has.
 fn others(nova: &Nova, page: &Page) -> Vec<Else> {
     let mut all: Vec<Else> = vec![
-        ("add-skills", Icon::Skill, "Skills from a folder", connect::plugin_folder),
-        ("add-mailbox", Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox)),
+        ("add-skills", Icon::Skill, "Skill", connect::plugin_folder),
+        ("add-mailbox", Icon::Inbox, "Email account", |n| connected::show(n, Step::Mailbox)),
         ("add-agent", Icon::Cell, "Agent", |n| to(n, Side::Agents)),
-        ("add-meetings", Icon::Mic, "Folder of meeting notes", came::adds_meetings),
-        ("setup-here", Icon::Globe, "Import from another browser", crate::pages::setup),
+        ("add-meetings", Icon::Mic, "Meetings folder", came::adds_meetings),
+        ("setup-here", Icon::Globe, "Import from a browser", crate::pages::setup),
     ];
     if cfg!(target_os = "macos") && !came::has(nova, "messages") {
         all.insert(4, ("add-messages", Icon::MessageSquare, "Messages on this Mac", came::adds_messages));
@@ -403,7 +464,7 @@ fn others(nova: &Nova, page: &Page) -> Vec<Else> {
         all.retain(|it| it.0 != "add-agent");
     }
     if extensions::runs(nova) {
-        all.push(("extension-file", Icon::Puzzle, "Extension from a file", extensions::chooses));
+        all.push(("extension-file", Icon::Puzzle, "Extension file", extensions::chooses));
     }
     all
 }
@@ -417,19 +478,13 @@ pub fn helps(nova: &Nova) -> Vec<&'static Service> {
     all.into_iter().map(|it| it.1).collect()
 }
 
-/// Those that need the person now, whatever still stands under the pointer.
-fn lacking(nova: &Nova, page: &Page) -> Vec<Line> {
-    let all = [0, 1].into_iter().flat_map(|group| of(&nova.desk, page, group));
-    all.filter(|at| is_bad(&nova.desk, page, *at)).filter_map(|at| line_of(nova, page, at)).collect()
-}
-
 /// What of it is still so.
 fn next(d: &Desk, page: &Page, many: usize) -> Vec<&'static Service> {
     let has = |it: &&Service| !connect::has(d, it) && !d.needs_it_not(it.key);
     page.next.iter().copied().filter(has).take(many).collect()
 }
 
-/// One that would help: what one gets by it, and why it is said under the pointer.
+/// One that would help, in the form of all others. What one gets by it is under the pointer.
 fn help(doc: &mut Document, at: NodeId, d: &Desk, it: &'static Service) -> NodeId {
     let not = move |n: &mut Nova| links(n, |_, d| d.needs_not(it.key));
     // It goes as soon as the pointer has left.
@@ -441,8 +496,8 @@ fn help(doc: &mut Document, at: NodeId, d: &Desk, it: &'static Service) -> NodeI
     ui!(retain doc, at =>
         <div class="shop-need" role="group" aria-label={it.name}>
             <i class="shop-sign"><i:{connect::mark(it)}/></i>
-            <span class="shop-what" title={format!("You visit it often, and {} isn't connected", it.name)}><b class="fades">{it.name}</b><span class="fades">{if let Some(over) = over { over.into() } else { it.gets().unwrap_or_default() }}</span></span>
-            if over.is_none() {
+            <span class="shop-what" title={it.gets().unwrap_or_default()}><b class="fades">{it.name}</b></span>
+            if let Some(over) = over { <span class="shop-end">{over}</span> } else {
             <button id={format!("next-{}", it.key)} class="act" aria-label={format!("Connect {}", it.name)} on:click={press(move |n| connect::one(n, it))}>"Connect"</button>
             <button id={format!("next-not-{}", it.key)} class="icon small" title="Not now" aria-label={format!("Not now: {}", it.name)} on:click={press(not)}><i:x/></button>
             }
@@ -450,153 +505,120 @@ fn help(doc: &mut Document, at: NodeId, d: &Desk, it: &'static Service) -> NodeI
     )
 }
 
-/// It is connected and well, and somebody knows that. This computer is no news.
-fn is_well(page: &Page, it: &Line) -> bool {
-    let quiet = !it.bad && !it.idle && !it.goes && it.silent.is_none() && !page.needs.contains(&it.at);
-    let own = it.at == At::Connected(Row::This);
-    quiet && !own && matches!(it.mark, Mark::Is(..))
-}
-
-/// How all of it stands, in the largest words of the page. `through`: how much of it works through another computer, as the
-/// card on the first page says it.
-fn state(needs: &[Line], goes: bool, well: bool, through: Option<String>) -> Option<String> {
-    match needs {
-        [] if goes => Some("Signing in".into()),
-        [] => well.then(|| through.unwrap_or_else(|| "Everything is working".into())),
-        [it] => Some(format!("{} needs you", it.name)),
-        all => Some(format!("{} need you", all.len())),
-    }
-}
-
-/// The first page: what needs the person, what works, what would help them, and all that there is.
+/// The first page: what needs the person, and all that they have.
 fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let d = &nova.desk;
-    let lines = |all: Vec<At>| all.into_iter().filter_map(|at| line_of(nova, page, at)).collect::<Vec<_>>();
-    let needs = lines(page.needs.clone());
+    let needs: Vec<_> = page.needs.iter().filter_map(|at| line_of(nova, page, *at)).collect();
     let goes = round::of_all(nova);
-    let lacks = if goes { vec![] } else { page.connected.lacks(d) };
-    let every = lacks.len() > 1;
+    let every = !goes && page.connected.lacks(d).len() > 1;
     let now = page.stands.is_none().then(|| holds_now(nova, page));
     let Some(held) = page.stands.as_ref().or(now.as_ref()) else { return at };
-    // No head stays over lines that are gone.
-    let (before, over, apart, next) = (&held.before, held.over && carries::any(nova), held.apart, &held.next);
-    let there: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();
-    let well = lines(held.well.iter().copied().filter(|at| there.contains(at)).collect());
-    let through = page.connected.sum(d).filter(|it| !it.through.is_empty()).map(|it| it.says(d));
-    let says = state(&lacking(nova, page), goes, !well.is_empty() || !needs.is_empty(), through);
-    // While one types, what fits stands under the field.
-    let quiet = page.plugs.words.trim().is_empty();
-    // What would help stands above already.
-    let mut all = connect::free(d, "");
-    all.retain(|it| page.plugs.every || next.iter().all(|next| next.key != it.key));
-    let many = if page.plugs.every {
-        all.len()
-    } else if page.room == 0 {
-        FEW
-    } else {
-        page.room
-    };
-    let pages = extensions::offered(nova);
-    let none = lacks_agents(d, page);
+    let (before, over) = (&held.before, held.over && carries::any(nova));
+    let (apart, next) = (held.apart, &held.next);
+    let dots = connected::could_check(d, page) || page.connected.found();
     ui!(retain doc, at =>
-        <div class="shop-in" class:whole={page.plugs.every || !quiet}>
-            if none {
+        <div class="shop-in" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, false))}>
+            <div class="shop-top"><h2>"Connections"</h2>
+                <button id="shop-add" class="act" on:click={press(connect::begin)}><i:plus/>"Add"</button>
+                if dots { <button id="shop-dots" class="icon" aria-haspopup="menu" aria-busy={checking(d).to_string()} title="More" aria-label="More" on:click={press(more)}><i:more-horizontal/></button> }
+            </div>
+            if lacks_agents(d, page) {
                 <section class="shop-agents" aria-label="Agents">
-                    <h2>"No agents installed yet"</h2>
+                    <h3 class="shop-head">"No agents installed yet"</h3>
                     {|doc: &mut Document, at| agents(doc, at, nova, page)}
                 </section>
             }
             if !needs.is_empty() || goes {
-                <section class="shop-needs" aria-label="Needs attention" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, false))}>
-                    <div class="shop-needs-head"><h2>{says.as_deref().unwrap_or_default()}</h2>if every { <button id="sign-in-all" class="act main" on:click={press(round::all)}>"Sign in to all"</button> }</div>
+                <section class="shop-needs" aria-label="Needs you" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, false))}>
+                    <div class="shop-needs-head"><h3>{if needs.is_empty() { "Signing in" } else { "Needs you" }}</h3>if every { <button id="sign-in-all" class="act main" on:click={press(round::all)}>"Sign in to all"</button> }</div>
                     for words in before.iter(), key = words.clone() { <p class="shop-first">{words}</p> }
                     if goes { <div>{|doc: &mut Document, at| round::draw(doc, at, nova)}</div> }
-                    for it in needs.iter(), key = row::id_of(it.at) { <div>{|doc: &mut Document, at| need(doc, at, it)}</div> }
+                    for it in needs.iter(), key = row::id_of(it.at) { <div>{|doc: &mut Document, at| need(doc, at, it, needs.len() == 1 && !goes && !every)}</div> }
                 </section>
             }
-            if !well.is_empty() {
-                <section class="shop-works" aria-label="Connected">
-                    if needs.is_empty() && !goes && !none { <h2>{says.as_deref().unwrap_or_default()}</h2> } else { <h3>"Connected"</h3> }
-                    <div class="shop-signs">for it in well.iter(), key = row::id_of(it.at) {
-                        <button id={format!("works-{}", row::id_of(it.at))} title={&it.name} aria-label={&it.name} on:click={Press::clone(&opens(it.at))}><i class="shop-sign">{|doc: &mut Document, at| mark(doc, at, &it.mark)}</i></button>
-                    }</div>
-                </section>
-            }
-            if over || apart || !next.is_empty() {
+            if over { <section aria-label="Next"><div class="shop-over">{|doc: &mut Document, at| carries::over(doc, at, nova)}</div></section> }
+            {|doc: &mut Document, at| yours(doc, at, nova, page)}
+            if apart || !next.is_empty() {
                 <section class="shop-next" aria-label="Suggested">
-                    <h3>"Suggested"</h3>
-                    if over { <div class="shop-over">{|doc: &mut Document, at| carries::over(doc, at, nova)}</div> }
+                    <h3 class="shop-head">"Suggested"</h3>
                     if apart { <div>{|doc: &mut Document, at| skills::next(doc, at, d)}</div> }
                     for it in next.iter().copied(), key = it.key { <div>{|doc: &mut Document, at| help(doc, at, d, it)}</div> }
                 </section>
-            }
-            if says.is_some() || none { <h3 class="shop-ask">"Which apps do you use?"</h3> } else { <h2>"Which apps do you use?"</h2> }
-            <div class="shop-field">{|doc: &mut Document, at| connect::draw(doc, at, nova, page, None)}</div>
-            if quiet {
-                <div class="shop-grid" role="group" aria-label="Services">
-                    for it in all.iter().copied().take(many), key = it.key {
-                        <div>{|doc: &mut Document, at| offer(doc, at, &format!("connect-{}", it.key), connect::mark(it), (it.name, it.what), press(move |n| connect::one(n, it)))}</div>
-                    }
-                </div>
-                if !page.plugs.every { <button id="shop-every" class="act bare need-quiet" on:click={press(|n| links(n, |page, _| page.plugs.every = true))}>"Show all"</button> } else {
-                    if !pages.is_empty() {
-                        <h3>"Passwords and websites"</h3>
-                        <div class="shop-grid" role="group" aria-label="Passwords and websites">
-                            for (name, what, comes) in pages.iter().copied(), key = name {
-                                <div>{|doc: &mut Document, at| offer(doc, at, &format!("add-{}", name.to_lowercase().replace(' ', "-")), Icon::Puzzle, (short(name), if comes { "Coming soon" } else { what }), press(move |n| extensions::asks(n, name)))}</div>
-                            }
-                        </div>
-                    }
-                    <h3>"Other"</h3>
-                    <div class="shop-grid" role="group" aria-label="Other">
-                        for (id, sign, name, does) in others(nova, page), key = id {
-                            <div>{|doc: &mut Document, at| offer(doc, at, id, sign, (name, ""), press(does))}</div>
-                        }
-                    </div>
-                }
             }
         </div>
     )
 }
 
-/// After it was laid out: so many rows of the directory that all of the page is in sight.
-pub fn fit(doc: &mut Document, nova: &Nova) {
-    let page = nova.see::<super::Links>().0.borrow();
-    let Some(side) = drawn(doc, ".shop-side").filter(|_| page.open.is_none() && page.side == Side::Shop) else {
-        return;
-    };
-    let first = |what: &str| doc.query_all_in(side, what).ok().and_then(|all| all.first().copied());
-    let (Some(whole), Some(grid)) = (first(".shop-in:not(.whole)"), first(".shop-grid")) else { return };
-    let all = doc.query_all_in(grid, ".shop-one").unwrap_or_default();
-    let Some(one) = all.first().map(|it| doc.rect(*it).raw()).filter(|it| it.h > 0.0) else { return };
-    // As many as fit side by side. Those that stand there can be fewer, when the window was narrower before.
-    let row = (((doc.rect(grid).raw().w + 1.0) / one.w) as usize).max(1);
-    let rows = all.len().div_ceil(row);
-    let spare = (doc.rect(side).raw().h - doc.rect(whole).raw().h) / one.h;
-    let rows = rows.saturating_add_signed(spare.floor() as isize).clamp(1, ROWS);
-    if rows * row != page.room {
-        soon(doc, move |n| links(n, |page, _| page.room = rows * row));
-    }
+/// All that one could add: the field, and every one of them by what it is for.
+fn adds(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    let d = &nova.desk;
+    // While one types, what fits stands under the field.
+    let quiet = page.plugs.words.trim().is_empty();
+    let all = connect::free(d, "");
+    let kinds: Vec<_> = KINDS
+        .into_iter()
+        .map(Some)
+        .chain([None])
+        .map(|kind| {
+            (kind.unwrap_or("Services"), all.iter().copied().filter(|it| it.kind() == kind).collect::<Vec<_>>())
+        })
+        .filter(|it| !it.1.is_empty())
+        .collect();
+    let pages = extensions::offered(nova);
+    ui!(retain doc, at =>
+        <div class="shop-adds">
+            <div class="shop-field">{|doc: &mut Document, at| connect::draw(doc, at, nova, page, None)}</div>
+            if quiet {
+                for (kind, all) in kinds.iter(), key = *kind {
+                    <div>
+                        <h3>{*kind}</h3>
+                        <div class="shop-grid" role="group" aria-label={*kind}>
+                            for it in all.iter().copied(), key = it.key {
+                                <div>{|doc: &mut Document, at| offer(doc, at, &format!("connect-{}", it.key), connect::mark(it), (it.name, it.what), press(move |n| connect::one(n, it)))}</div>
+                            }
+                        </div>
+                    </div>
+                }
+                if !pages.is_empty() {
+                    <h3>"Browser extensions"</h3>
+                    <div class="shop-grid" role="group" aria-label="Browser extensions">
+                        for (name, what, comes) in pages.iter().copied(), key = name {
+                            <div>{|doc: &mut Document, at| offer(doc, at, &format!("add-{}", name.to_lowercase().replace(' ', "-")), Icon::Puzzle, (short(name), if comes { "On its way" } else { what }), press(move |n| extensions::asks(n, name)))}</div>
+                        }
+                    </div>
+                }
+                <h3>"Other"</h3>
+                <div class="shop-grid" role="group" aria-label="Other">
+                    for (id, sign, name, does) in others(nova, page), key = id {
+                        <div>{|doc: &mut Document, at| offer(doc, at, id, sign, (name, ""), press(does))}</div>
+                    }
+                </div>
+            }
+        </div>
+    )
 }
 
 /// What one can press at the head of what is open: which it is, its words, and whether it is the one that mends it.
 type Act = (&'static str, String, bool, Press);
 
-/// One of them in the place of the shop: its sign, its name and what it is, with the way back, and under that all that one
-/// can do about it.
+/// The way back, where one looks for it: before the name.
+pub fn back(doc: &mut Document, at: NodeId) -> NodeId {
+    ui!(retain doc, at => <button id="shop-shut" class="icon" title="Back, Escape" aria-label="Back" on:click={press(shuts)}><i:arrow-left/></button>)
+}
+
+/// One of them in the place of the list: the way back, its sign, its name and what it is, and under that all that one can do
+/// about it.
 fn opened(
     doc: &mut Document,
     at: NodeId,
     sign: impl Fn(&mut Document, NodeId) -> NodeId,
-    (id, name, what): (&str, &str, &str),
+    (id, name, heard, what): (&str, &str, &str, &str),
     acts: &[Act],
     more: impl Fn(&mut Document, NodeId) -> NodeId,
 ) -> NodeId {
     ui!(retain doc, at =>
-        <div id={format!("open-{id}")} class="shop-in shop-open" role="group" aria-label={name}>
-            <div class="shop-of"><i class="shop-sign">{|doc: &mut Document, at| sign(doc, at)}</i><h2 class="fades">{name}</h2>
-                <button id="shop-shut" class="icon" title="Close" aria-label="Close" on:click={press(shuts)}><i:x/></button>
-            </div>
+        <div id={format!("open-{id}")} class="shop-in shop-open" role="group" aria-label={heard} on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, false))}>
+            <div class="shop-of">{|doc: &mut Document, at| back(doc, at)}<i class="shop-sign">{|doc: &mut Document, at| sign(doc, at)}</i><h2 class="fades">{name}</h2></div>
             if !what.is_empty() || !acts.is_empty() {
                 <div class="shop-is"><p>{what}</p>for (which, words, white, does) in acts.iter(), key = *which { <button id={format!("{which}-{id}")} class="act" class:main={*white} data-does={*which} on:click={Press::clone(does)}>{words}</button> }</div>
             }
@@ -617,7 +639,14 @@ pub fn shuts(nova: &mut Nova) {
     }
     links(nova, |page, _| {
         if page.open.take().is_none() {
-            page.side = Side::Shop;
+            page.side = if page.side == Side::Agents { Side::Add } else { Side::Shop };
+        }
+        turns(page);
+    });
+    // The list begins at its top again, and one was further down.
+    nova.later(|doc, _| {
+        if let Some(it) = drawn(doc, ".shop .here") {
+            doc.scroll_into_view(it, ScrollBlock::Nearest);
         }
     });
     skill_table::sees(nova);
@@ -634,6 +663,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Line) -> N
     // Of a service that works all of that stands below, one by one.
     let said = |about: &str| about.contains(" for all agents") || about == "Available to your agents";
     let good = matches!(it.at, At::Connected(Row::Server(_))) && !it.bad && said(&it.about);
+    let what = if it.whose.is_empty() { what } else { &it.whose };
     let mut says: Vec<&str> = vec![what, if good { "" } else { &it.about }];
     says.extend(it.ends.iter().filter(|_| !good).map(|it| &**it).filter(|end| *end != it.about));
     let says = says.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ");
@@ -645,7 +675,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Line) -> N
         doc,
         at,
         |doc, at| mark(doc, at, &it.mark),
-        (&id, &it.name, &says),
+        (&id, &it.name, &it.heard(), &says),
         &acts,
         |doc, at| match it.at {
             At::Connected(row) => connected::more(doc, at, nova, page, row, &page.connected.stands(d, row)),
@@ -665,7 +695,7 @@ fn of_skill(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &skill
         doc,
         at,
         |doc, at| ui!(retain doc, at => <i:{Icon::Skill}/>),
-        (&id, &skill.name, &skill.description),
+        (&id, &skill.name, &skill.name, &skill.description),
         &[],
         |doc, at| skill_table::opened(doc, at, &nova.desk, page, it),
     )
@@ -721,18 +751,21 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let icon = |icon: Icon| move |doc: &mut Document, at: NodeId| ui!(retain doc, at => <i:{icon}/>);
     match &page.side {
         Side::Shop => shop(doc, at, nova, page),
+        Side::Add => opened(doc, at, |_, at| at, ("add", "Add", "Add", ""), &[], |doc, at| adds(doc, at, nova, page)),
         Side::Skills => skill_table::draw(doc, at, nova, page),
-        Side::Sites => {
-            opened(doc, at, icon(Icon::Globe), ("websites", "Websites", ""), &[], |doc, at| signed::rows(doc, at, nova))
-        }
-        Side::Agents => opened(doc, at, icon(Icon::Cell), ("agents", "Add an agent", ""), &[], |doc, at| {
-            agents(doc, at, nova, page)
+        Side::Sites => opened(doc, at, icon(Icon::Globe), ("websites", "Websites", "Websites", ""), &[], |doc, at| {
+            signed::rows(doc, at, nova)
         }),
+        Side::Agents => {
+            opened(doc, at, icon(Icon::Cell), ("agents", "Add an agent", "Add an agent", ""), &[], |doc, at| {
+                agents(doc, at, nova, page)
+            })
+        }
         Side::Computers => opened(
             doc,
             at,
             icon(marks::computer(Default::default())),
-            ("computers", "Add a computer", ""),
+            ("computers", "Add a computer", "Add a computer", ""),
             &[],
             |doc, at| computers(doc, at, nova, page),
         ),
@@ -741,7 +774,7 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                 doc,
                 at,
                 |doc, at| extensions::mark(doc, at, nova, key),
-                ("extension", &it.name, if it.on { "" } else { "Off" }),
+                ("extension", &it.name, &it.name, if it.on { "" } else { "Off" }),
                 &[],
                 |doc, at| extensions::more(doc, at, it),
             ),
@@ -854,47 +887,21 @@ fn more(nova: &mut Nova) {
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let skill = if let Some(At::Skill(key)) = page.open { page.skills.one(key) } else { None };
     let open = page.open.and_then(|at| line_of(nova, page, at));
-    let shops = open.is_none() && page.side == Side::Shop;
-    // Whoever writes there sees what they write, also when the window gets narrow.
-    let adds = !page.plugs.lists || !shops || !page.plugs.words.trim().is_empty();
     let key = open.as_ref().map_or_else(|| format!("{:?}", page.side), |it| row::id_of(it.at));
     let key = skill.map_or(key, |it| skills::id_of(it.key()));
-    let in_skills = page.side == Side::Skills && open.is_none();
-    let halves: [(&str, &str, bool, fn(&mut Nova)); 3] = [
-        ("half-overview", "Overview", adds && shops, |n| to(n, Side::Shop)),
-        ("half-yours", "Yours", !adds, |n| {
-            links(n, |page, _| (page.plugs.lists, page.open, page.side) = (true, None, Side::Shop))
-        }),
-        ("half-skills", "Skills", in_skills, |n| to(n, Side::Skills)),
-    ];
-    let dots = connected::could_check(&nova.desk, page) || page.connected.found();
     let chooses = in_table(page) && !page.skills.taken.is_empty();
     ui!(retain doc, at =>
-        <div class="shop" class:adds={adds} tabindex="-1" role="region" aria-label="Connections">
-            <div class="shop-all">
-                <div class="shop-halves" role="group" aria-label="What to see">
-                    for (id, name, on, does) in halves.into_iter().filter(|it| it.0 != "half-skills" || page.skills.any()), key = id {
-                        <button id={id} class:on={on} aria-pressed={on.to_string()} on:click={press(does)}>{name}</button>
-                    }
-                </div>
-                <div class="shop-yours">
-                    <div class="shop-list scrolls soft-end">{|doc: &mut Document, at| yours(doc, at, nova, page)}</div>
-                    <div class="shop-foot">
-                        <span class="foot-space"></span>
-                        if dots { <button id="shop-dots" class="icon" aria-haspopup="menu" aria-busy={checking(&nova.desk).to_string()} title="More" aria-label="More" on:click={press(more)}><i:more-horizontal/></button> }
-                    </div>
-                </div>
-                <div class="shop-side scrolls soft-end" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, false))}>
-                    for one_of in [&open], key = key.clone() {
-                        <div>{|doc: &mut Document, at| match (one_of, skill) {
-                            (Some(it), _) => one(doc, at, nova, page, it),
-                            (None, Some(it)) => of_skill(doc, at, nova, page, it),
-                            _ => side(doc, at, nova, page),
-                        }}</div>
-                    }
-                </div>
-                <div class="shop-bar">if chooses { <div>{|doc: &mut Document, at| skill_table::taken(doc, at, page)}</div> }</div>
+        <div class="shop" tabindex="-1" role="region" aria-label="Connections">
+            <div class="shop-side scrolls soft-end">
+                for one_of in [&open], key = key.clone() {
+                    <div>{|doc: &mut Document, at| match (one_of, skill) {
+                        (Some(it), _) => one(doc, at, nova, page, it),
+                        (None, Some(it)) => of_skill(doc, at, nova, page, it),
+                        _ => side(doc, at, nova, page),
+                    }}</div>
+                }
             </div>
+            <div class="shop-bar">if chooses { <div>{|doc: &mut Document, at| skill_table::taken(doc, at, page)}</div> }</div>
         </div>
     );
 }
@@ -904,7 +911,7 @@ const RISES: f64 = 250.0;
 
 /// Where each line and each head of the first page stands on the screen, by its name.
 pub fn stand(doc: &mut Document) -> Lines {
-    let all = doc.query_all(".shop-side :is(.shop-need:not(.shop-way), h2, h3, .shop-signs)").unwrap_or_default();
+    let all = doc.query_all(".shop-side :is(.shop-need:not(.shop-way), .shop-line, h2, h3)").unwrap_or_default();
     let mut lines: Lines = vec![];
     for it in all {
         let name = doc.query_all_in(it, "b").ok().and_then(|it| it.first().copied()).unwrap_or(it);

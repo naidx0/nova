@@ -1830,7 +1830,7 @@ fn a_folder_of_meetings_is_added_at_the_plug() {
     s.press("#connections");
     s.run(300.0);
     s.every();
-    assert_eq!(s.says("#add-meetings"), "Folder of meeting notes");
+    assert_eq!(s.says("#add-meetings"), "Meetings folder");
     assert_eq!(s.all("#add-messages").len(), usize::from(cfg!(target_os = "macos")));
     #[cfg(target_os = "macos")]
     {
@@ -2210,6 +2210,7 @@ fn pictures_of_slack() {
     crate::control::tests::connected(&mut s);
     s.run(800.0);
     s.still_at("slack-connections", 1440.0, 900.0);
+    s.every();
     s.press("#connect");
     s.types("Slack");
     s.run(800.0);
@@ -4682,4 +4683,26 @@ fn a_link_in_a_letter_leads_to_a_settled_session() {
     assert_eq!(s.each(".mail-open .need-read button"), [link]);
     let link = s.one(".mail-open .need-read button");
     crate::float::tidied_tests::leads(&mut s, link, till, "the letter");
+}
+
+/// The Inbox beside a session is half as wide, and what it asks stands at the switch that was pressed.
+#[test]
+fn what_the_inbox_asks_beside_a_session_opens_at_its_switch() {
+    use crate::float::at_press_tests::{has_keys, presses, sized, stands_at};
+    for size in [(1440.0, 900.0), (1000.0, 700.0)] {
+        let mut s = Screen::with(|data| week(data, 12));
+        sized(&mut s, size);
+        s.say("say The harbour is far");
+        s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
+        opens(&mut s);
+        s.until("the places", |s| !s.origins().is_empty());
+        s.comes_from("Messages");
+        s.until("agents may read it", |s| !s.all("#came-asks").is_empty());
+        s.run(400.0);
+        let was = presses(&mut s, "#came-asks");
+        s.until("it asks", |s| !s.all("#yes").is_empty());
+        s.run(300.0);
+        stands_at(&mut s, &was);
+        assert!(has_keys(&s, "#yes-no"), "it goes out to somebody");
+    }
 }

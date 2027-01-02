@@ -13,6 +13,7 @@ use nova_model::{
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::fmt::Display;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub const CONTROL: &str = "Inbox";
@@ -137,7 +138,7 @@ pub const STOP_COMMAND: &str = "Stop this command";
 pub const STOPPING: &str = "Stopping";
 pub const SLOW_STOP: &str = "Still stopping. You can force it. Your session is kept.";
 pub const END_NOW: &str = "Force stop";
-pub const SHORTEN: &str = "Shorten now";
+pub const SHORTEN: &str = "Compact memory";
 /// In place of `nova_model::GO_ON`.
 pub const WENT_ON: &str = "Continues where it stopped.";
 pub const SEND_AGAIN: &str = "Send again";
@@ -228,6 +229,7 @@ pub fn of_choice(label: &str) -> &str {
         LEAVE_IT => "Dismiss",
         "All right" => "OK",
         "Look at it" => OPEN,
+        "Another plan" => "Choose another plan",
         "Keep it" => "Keep",
         "Go on" => "Resume",
         "Take over" => "Apply",
@@ -1329,6 +1331,12 @@ pub fn day_alone(at: Ms, now: Ms, ahead: Ms) -> String {
         2..=6 => weekday(day(at)).into(),
         _ => crate::usage::date(day(at)),
     }
+}
+
+/// The same with the month first: "December 23".
+pub fn month_first(at: Ms, now: Ms, ahead: Ms) -> String {
+    let said = day_alone(at, now, ahead);
+    said.split_once(' ').map_or(said.clone(), |(day, month)| format!("{month} {day}"))
 }
 
 /// How long ago, as short as it can be said.
@@ -2629,13 +2637,13 @@ fn fence(line: &str) -> bool {
 }
 
 /// An agent names a helper by six letters, `d26ac5`, which say nothing to a person. `who` says how that one is called and which
-/// sign it has: its name is a link to it then, with the place of the sign behind the address. A piece of a longer word, of an
+/// sign it has: its name is a link to it then, with that behind the address. A piece of a longer word, of an
 /// address or of an example stays what it is.
-pub fn helpers_by_name(text: &str, who: impl Fn(&str) -> Option<(String, usize)>) -> Cow<'_, str> {
+pub fn helpers_by_name<S: Display>(text: &str, who: impl Fn(&str) -> Option<(String, S)>) -> Cow<'_, str> {
     helpers(text, who, false)
 }
 
-pub(crate) fn answer_copy(text: &str, live: bool, who: impl Fn(&str) -> Option<(String, usize)>) -> String {
+pub(crate) fn answer_copy<S: Display>(text: &str, live: bool, who: impl Fn(&str) -> Option<(String, S)>) -> String {
     let text = nova_model::marks::out(text).0;
     let text = file_citations(&text, live, true);
     let mut out = helpers(&text, who, true).into_owned();
@@ -2643,7 +2651,7 @@ pub(crate) fn answer_copy(text: &str, live: bool, who: impl Fn(&str) -> Option<(
     out
 }
 
-fn helpers(text: &str, who: impl Fn(&str) -> Option<(String, usize)>, copy: bool) -> Cow<'_, str> {
+fn helpers<S: Display>(text: &str, who: impl Fn(&str) -> Option<(String, S)>, copy: bool) -> Cow<'_, str> {
     let hex = |c: &char| c.is_ascii_digit() || ('a'..='f').contains(c);
     let (mut out, mut done, mut at) = (String::new(), 0, 0);
     while let Some(begin) = text[at..].find(|c: char| hex(&c)).map(|it| at + it) {

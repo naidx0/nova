@@ -582,7 +582,7 @@ async fn an_account_without_a_plan_asks_for_another_one_and_then_goes_on() {
     let title = "This account's plan doesn't include it";
     w.until("the card", |w| w.decisions.iter().any(|it| it.title == title && it.state == Decided::Open)).await;
     let card = w.decisions.iter().find(|it| it.title == title).unwrap().clone();
-    assert_eq!((&*card.choices[0].label, &card.choices[0].does), ("Another plan", &Does::Model));
+    assert_eq!((&*card.choices[0].label, &card.choices[0].does), ("Choose another plan", &Does::Model));
     assert!(card.choices.iter().all(|it| it.label != "Go on"), "{:?}", card.choices);
     second(&mut w, at, "2").await;
     w.wait(300).await;
@@ -1451,7 +1451,7 @@ async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
         w.say(thing, "say Slow\nhold").await;
         w.until("at work", |w| spoke(w, thing, "Slow")).await;
         let said = types(at, &mut w).await;
-        assert_eq!(said, ["A session is using this account. Stop it, or wait until it's done."], "talks: {talks}");
+        assert_eq!(said, [nova_model::KEEPS_ACCOUNT], "talks: {talks}");
         fs::write(at.join("go"), "").unwrap();
         w.ended(thing, 1).await;
         assert_eq!(types(at, &mut w).await, ["Goodbye"]);

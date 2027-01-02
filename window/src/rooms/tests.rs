@@ -595,7 +595,7 @@ fn the_key_for_sharing_opens_a_sheet_that_says_who_gets_it() {
     }
     two.a.key(Key::Enter, Modifiers::default());
     two.go("it is shared", |two| shared(two) == 1);
-    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
     two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
     assert_eq!(sheet(&mut two), "", "once is enough");
     assert_eq!((shared(&two), two.a.window.nova.note()), (1, Some("Already shared with Ben")));
@@ -642,7 +642,7 @@ fn the_sign_for_sharing_opens_the_sheet_that_the_key_opens() {
     }
     two.a.key(Key::Enter, Modifiers::default());
     two.go("it is shared", |two| shared(two) == 1);
-    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
     two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
     assert!(two.a.all(SIGN).is_empty(), "it is in there");
 }
@@ -1353,10 +1353,12 @@ fn from_the_menu_it_asks_before_it_is_shared() {
             two.a.run(300.0);
             assert!(two.a.says(".deletes").contains("Shop\" with Ben?"), "{}", two.a.text());
             assert_eq!(card(&two.a, thing).map(|it| it.id), was, "not before the answer");
+            let has = two.a.window.ui.focused().is_some_and(|it| two.a.window.ui.matches(it, "#gives-no"));
+            assert!(has, "a quick Enter shows nothing, from the search: {search}");
             two.a.press(answer);
             if there {
                 two.here("its card", |s| card(s, thing).is_some_and(|it| it.open && Some(it.id) != was));
-                assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+                assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
                 let id = card(&two.a, thing).unwrap().id;
                 two.a.window.nova.act(|d| d.unshare(thing, id));
                 two.here("it is shared no more", |s| card(s, thing).is_some_and(|it| !it.open));
@@ -1366,4 +1368,27 @@ fn from_the_menu_it_asks_before_it_is_shared() {
             }
         }
     }
+}
+
+/// The card of what was shared, and the question before something is: each at what was pressed.
+#[test]
+fn a_shared_file_opens_at_its_card() {
+    use crate::float::at_press_tests::{presses, stands_at};
+    let mut two = Two::new();
+    two.comes(&[], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    let file = two.a.window.nova.data.join("prices.txt");
+    std::fs::write(&file, "Coffee 3\nTea 2").unwrap();
+    two.a.window.nova.act(|d| d.attach(thing, vec![file.display().to_string()]));
+    two.a.window.nova.focus_box();
+    two.a.run(48.0);
+    two.a.say("Our prices");
+    two.here("its card", |s| card(s, thing).is_some());
+    two.there("the card", |s| s.says(".room-card").contains("prices.txt"));
+    let id = card(&two.b, thing).unwrap().id;
+    let was = presses(&mut two.b, &format!("#card-{id}"));
+    two.there("its words", |s| s.says(".room-reads").contains("Coffee 3"));
+    two.b.run(400.0);
+    stands_at(&mut two.b, &was);
 }

@@ -212,7 +212,7 @@ pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let set = state.set();
     let older = matches!(set, State::Newest(_) | State::New(_)) && newest > place::mine();
     if older || matches!(set, State::Newest(Some(_)) | State::New(_)) {
-        say.words = format!("{newest} is the latest version");
+        say.words = format!("Latest version: {newest}");
     }
     let goes = older && both::is_for_this(nova);
     let does_it = say.does.filter(|it| *it != Does::Update && !goes);
@@ -350,7 +350,7 @@ pub fn away(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 <button id="take-off" class="act" aria-expanded={goes.is_some()} on:click={press(offers)}>{if goes.is_some() { "Cancel" } else { "Uninstall" }}</button></div> }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, goes.is_some(), |doc, at| {
                 let Some(it) = goes else { return at };
-                ui!(retain doc, at => <div><div class="settings-line settings-told"><span class="settings-about settings-goes">{format!("Your work {} ({})", if it.work { "goes" } else { "stays" }, it.size)}</span></div>
+                ui!(retain doc, at => <div><div class="settings-line settings-told"><span class="settings-about settings-goes">{format!("Your data {} ({})", if it.work { "is deleted" } else { "is kept" }, it.size)}</span></div>
                 <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", ("Also delete my data", it.work.then_some(it.lost.as_str())), ("take-work", "Also delete my data"), it.work, |nova| {
                     if let Some(it) = &mut nova.my::<Said>().goes { it.work = !it.work; }
                 })}</div>

@@ -2891,7 +2891,7 @@ fn a_group_opens_and_folds_and_what_is_below_glides_there() {
     assert!(now - was > 100.0 && now == top(&mut s, "#group-Group1"), "{was} {now}");
 }
 
-/// Decided 88 and 118: who helps has its own sign and colour in the row, up to three of them. From four on there are two and how
+/// Decided 88 and #755: who helps has the icon of its provider in the row, up to three of them. From four on there are two and how
 /// many more. In words the row says it to a reader, and none of it is under what stands behind it.
 #[test]
 fn who_helps_a_session_stands_in_its_row_as_small_signs() {
@@ -2914,10 +2914,12 @@ fn who_helps_a_session_stands_in_its_row_as_small_signs() {
                 let signed = within(&s, ".crew-one");
                 let count = within(&s, ".crew").iter().map(|it| s.window.ui.text_content(*it)).collect::<String>();
                 assert_eq!((signed.len(), &*count), (signs, more), "{name}, {lines:?}, {wide}");
-                let ink =
-                    |it: &NodeId| s.window.ui.node(*it).style().computed.color(Property::Color).0.map(f32::to_bits);
-                let inks: std::collections::HashSet<_> = within(&s, ".crew-one > *").iter().map(ink).collect();
-                assert_eq!(inks.len(), signs, "each its own colour");
+                let icons = within(&s, ".crew-one > .who[data-agent] > .who-is");
+                assert_eq!(icons.len(), signs, "each the icon of its provider");
+                // They stand side by side, and only the small sign at the foot of each lies over the next.
+                let mut at: Vec<_> = icons.iter().map(|it| s.window.ui.rect_now(*it).raw().x).collect();
+                at.sort_by(f32::total_cmp);
+                assert!(at.windows(2).all(|it| it[1] - it[0] == 14.0), "{at:?}");
                 let label = attr(&s, s.part(row, ".what"), "aria-label");
                 assert!(label.contains(says), "{label}");
                 if lines == Lines::Two {

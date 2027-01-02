@@ -8,7 +8,7 @@ Object.assign(globalThis, {
     matchMedia:() => ({matches:false}), IntersectionObserver:class { observe() {} unobserve() {} },
     document:{addEventListener() {}, querySelectorAll:() => [], getElementById:() => node("dialog", node("div", node("div"))), createElement:tag => node(tag)},
 })
-const dots = "data:text/javascript,export const CELL = '', ICONS = {}, INKS = {}, WHO = [], mark = {}"
+const dots = "data:text/javascript,export const ICONS = {}, MAKERS = {}, mark = {}"
 const words = readFileSync(new URL("../web/kit.mjs", import.meta.url), "utf8")
     .replace(/from "\.\/(\w+)\.mjs"/g, (_, name) => `from "${name === "dots" ? dots : new URL(`../web/${name}.mjs`, import.meta.url)}"`)
 const {asleep, clock} = await import("data:text/javascript;base64," + Buffer.from(words).toString("base64"))

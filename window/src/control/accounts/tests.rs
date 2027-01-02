@@ -25,6 +25,7 @@ fn home(s: &Screen, id: &str) -> PathBuf {
 fn connected(s: &mut Screen) {
     s.press("#settings");
     s.press("#to-connections");
+    s.home();
     s.until("the agent", |s| s.all("[id^=\"program-\"]").len() == 1);
     s.opens("[id^=\"program-\"]");
     s.until("the button", |s| !s.all(SWITCH).is_empty());
@@ -81,10 +82,10 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
         s.window
             .ui
             .attr(new, "title")
-            .and_then(|it| it.text().map(|it| it.contains("Your instructions are kept. MCP servers of")))
+            .and_then(|it| it.text().map(|it| it.contains("Your instructions carry over")))
             .unwrap_or_default()
     );
-    assert!(!s.says(".accounts").contains("Your instructions are kept. MCP servers of"), "{}", s.says(".accounts"));
+    assert!(!s.says(".accounts").contains("Your instructions carry over"), "{}", s.says(".accounts"));
     s.shots("accounts-one", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
 
     s.press("#account-new");

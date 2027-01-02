@@ -2,7 +2,8 @@
 
 use crate::{Desk, words};
 use nova_model::{
-    Act, Body, ItemId, Kind, Ms, Pick, PlanId, Rev, Row, StepId, StepState, Thing, ThingId, Who, called, plain,
+    Act, Body, ItemId, Kind, Ms, Pick, PlanId, Rev, Row, StepId, StepState, Thing, ThingId, Who, called, of_account,
+    plain,
     plans::{By, DoPlan, Holds, Plan, Set, State, Step, Then, What, Wish},
 };
 use std::collections::HashSet;
@@ -193,6 +194,14 @@ fn past_says(step: &Step) -> Option<String> {
 }
 
 impl Desk {
+    /// The agent of the helper who does this step of the plan of `thing`, or will. Nothing where the thread does it itself.
+    pub fn helps_with<'a>(&'a self, thing: ThingId, step: &'a Step) -> Option<&'a str> {
+        let By::Helper(pick) = &step.by else { return None };
+        let own = step.thing.map(|it| self.provider(it)).filter(|it| !it.is_empty());
+        let picked = || pick.as_ref().map(|it| of_account(&it.agent).0);
+        Some(own.or_else(picked).unwrap_or_else(|| self.provider(thing)))
+    }
+
     /// What goes on by a plan or a list. Nothing when nothing of it is left to do.
     pub fn doing(&self, thing: ThingId) -> Option<Doing<'_>> {
         if let Some(it) = self.plan(thing).filter(|it| !it.over()).and_then(Doing::of) {

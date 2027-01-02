@@ -202,7 +202,7 @@ fn with_several_other_agents_the_menu_has_those_that_can_go_on() {
     used(&mut s, "GPT-6.2 Sol", "used 300 38 108\nsay Good");
     used(&mut s, "Gemini 4 Neon", "used 300 100 108\nsay Good");
     waits(&mut s);
-    assert_eq!(s.each(WAY), ["Continue with another agent"]);
+    assert_eq!(s.each(WAY), ["Switch agent"]);
     s.press(WAY);
     s.run(400.0);
     assert_eq!(s.each(".agent-one b"), ["Codex", "OMP", "Devin", "OpenCode"], "one is used up and one is signed out");

@@ -235,7 +235,7 @@ fn that_helpers_were_sent_has_no_second_sign_of_work() {
     let mut s = one_failed();
     s.watch();
     assert_eq!(
-        (s.says(".helpers-done").as_str(), s.all(".helpers-done .glyph").len(), s.all(".crew-glass .who").len()),
+        (s.says(".helpers-done").as_str(), s.all(".helpers-done .glyph").len(), s.all(".crew-glass .who.works").len()),
         ("Started helpers, 1 failed", 0, 1)
     );
     s.shot("helpers-two-ended");

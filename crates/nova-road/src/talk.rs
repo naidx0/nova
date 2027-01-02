@@ -41,7 +41,7 @@ fn stays(row: &Row) -> bool {
             let names = Cell::new(false);
             words::helpers_by_name(&words::citations(text, false), |_| {
                 names.set(true);
-                None
+                None::<(String, &str)>
             });
             !names.get()
         }

@@ -3296,7 +3296,7 @@ fn an_agent_hears_that_its_drawing_could_not_be_saved_and_why() {
     let id = second.id;
     super::agent::asked(&mut s.window.nova, second);
     s.until("an answer", |s| answer(s, id).is_some());
-    assert!(!answer(&s, id).unwrap().1.contains("Couldn't save"));
+    assert!(!answer(&s, id).unwrap().1.contains("could not be saved"));
     holds(&mut s, &file, 2);
 }
 
@@ -3389,7 +3389,7 @@ fn refused(s: &mut Screen, work: &Path, behind: bool) -> (ThingId, Gone) {
     let gone = Gone::folder(s, thing, work);
     super::agent::asked(&mut s.window.nova, ask);
     s.until("an answer", |s| answer(s, id).is_some());
-    assert!(answer(s, id).unwrap().1.contains("Couldn't save"));
+    assert!(answer(s, id).unwrap().1.contains("could not be saved"));
     (thing, gone)
 }
 
@@ -4097,4 +4097,20 @@ fn what_a_second_window_could_not_save_goes_to_the_one_that_stays() {
     let mut one = one.again();
     one.run(500.0);
     assert_eq!(lies(&file).unwrap().shapes.len(), 2, "it comes once");
+}
+
+/// The keys stood in the corner that is farthest from the button which opens them.
+#[test]
+fn the_list_of_keys_opens_above_the_bar_it_comes_from() {
+    let (mut s, _) = begun();
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
+    s.press(".canvas-zoom");
+    s.run(100.0);
+    chooses(&mut s, "Keyboard shortcuts");
+    s.run(300.0);
+    let (keys, zoom) = (s.rect(s.one(".canvas-keys")), s.rect(s.one(".canvas-zoom")));
+    let (ends, edge) = (keys[1] + keys[3], zoom[0] + zoom[2]);
+    assert!(ends <= zoom[1] && zoom[1] - ends < 24.0, "{keys:?} above {zoom:?}");
+    assert!(keys[0] < edge && edge <= keys[0] + keys[2] + 24.0, "{keys:?} over {zoom:?}");
+    assert!(keys[0] >= 0.0 && keys[1] >= 0.0 && keys[0] + keys[2] <= 1440.0);
 }

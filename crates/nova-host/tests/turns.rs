@@ -676,6 +676,36 @@ async fn what_is_deleted_is_gone_also_while_it_runs() {
     assert!(later.items[&thing].is_empty() && !later.things.contains_key(&thing));
 }
 
+/// What is said goes into the index together, once there is a page of it. Whoever searches finds the last of it all the same, also
+/// when the engine was killed before it was in there.
+#[tokio::test]
+async fn what_was_said_a_moment_ago_is_found_though_it_waits_for_the_index() {
+    let (folder, mut host, mut w, thing) = desk().await;
+    let mut waited = vec![];
+    for n in 1..=12 {
+        w.say(thing, &format!("say number {n}")).await;
+        w.ended(thing, n).await;
+        waited.push(wait_for_the_index(folder.path()));
+    }
+    assert!(waited.iter().all(|it| *it < 16) && waited.iter().any(|it| *it > 3), "{waited:?}");
+    let found = async |w: &mut Window, text: &str| {
+        let had = w.got.len();
+        w.send(Up::Get { id: 1, get: Get::Find { text: text.into(), count: 9 } });
+        w.until("an answer", |w| w.got.len() > had).await;
+        let Some(Got::Find(all)) = w.got.last() else { panic!("{:?}", w.got.last()) };
+        all.iter().map(|it| (it.thing, it.around.clone())).collect::<Vec<_>>()
+    };
+    w.say(thing, "say quicksilver").await;
+    w.ended(thing, 13).await;
+    assert_eq!(found(&mut w, "quicksilver").await, [(thing, "quicksilver".to_owned())]);
+    assert_eq!(wait_for_the_index(folder.path()), 0);
+    w.say(thing, "say marzipan").await;
+    w.ended(thing, 14).await;
+    host.kill_and_start();
+    let mut later = Window::open(folder.path());
+    assert_eq!(found(&mut later, "marzipan").await, [(thing, "marzipan".to_owned())]);
+}
+
 #[tokio::test]
 async fn it_answers_what_a_window_asks() {
     let (_folder, _host, mut w, thing) = desk().await;

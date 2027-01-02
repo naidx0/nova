@@ -65,7 +65,8 @@ fn chooses(s: &mut Screen, what: &str) {
 }
 
 fn row(s: &Screen) -> String {
-    s.window.ui.attr(s.one("#program-1"), "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
+    let it = s.all(".shop-line#program-1, #need-program-1, #open-program-1").into_iter().next();
+    it.and_then(|it| Some(s.window.ui.attr(it, "aria-label")?.text()?.into_owned())).unwrap_or_default()
 }
 
 /// While it waits the window looks every few seconds. No test waits for that: when nobody works the time until then passes at
@@ -493,7 +494,8 @@ fn who_signs_out_sees_it_and_the_terminal_goes() {
     let mut s = agy(true);
     connected(&mut s);
     chooses(&mut s, "Sign out");
-    assert_eq!(s.says(".yes-title"), "Sign out of Antigravity?");
+    let here = s.window.nova.desk.computers()[0].name.to_owned();
+    assert_eq!(s.says(".yes-title"), format!("Sign out of Antigravity on {here}?"));
     assert_eq!(s.says(".yes-line"), "This also signs out in the Antigravity app");
     assert_eq!(did(&s).len(), 0, "it reaches further than Nova, so it is asked once");
     s.press("#yes");

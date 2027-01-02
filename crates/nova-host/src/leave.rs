@@ -116,6 +116,8 @@ impl Host {
             return Stays::Until { threads: 1, terminals: 0 };
         }
         core.leaves = true;
+        // So an older one that comes after it has nothing to put in at its start: see `words_wait_over`.
+        core.indexes(1);
         // What is cut off with it stays so.
         crate::there::wanted(&self.folder);
         self.newest.leaves();

@@ -688,10 +688,23 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
-    /// All that the first page of Connections has, and not only what fits under the rest.
+    /// The list of Connections, from whatever is open in its place.
+    pub fn home(&mut self) {
+        for _ in 0..4 {
+            if self.all("#shop-shut").is_empty() {
+                return;
+            }
+            self.press("#shop-shut");
+            self.over_nothing();
+            self.run(300.0);
+        }
+    }
+
+    /// All that one could add in Connections: a page of its own.
     pub fn every(&mut self) {
-        if !self.all("#shop-every").is_empty() {
-            self.press("#shop-every");
+        if self.all("#open-add").is_empty() {
+            self.home();
+            self.press("#shop-add");
             self.run(300.0);
         }
     }
@@ -707,9 +720,8 @@ impl Screen {
 
     /// A line of the page Connections, wherever it stands: with what one has, or with the agents that are not here.
     pub fn finds(&mut self, row: &str) -> NodeId {
-        if self.all(row).is_empty() && !self.all("#overview").is_empty() {
-            self.press("#overview");
-            self.run(300.0);
+        if self.all(row).is_empty() {
+            self.home();
         }
         if self.all(row).is_empty() {
             self.every();
@@ -719,46 +731,42 @@ impl Screen {
             }
         }
         self.run(64.0);
-        // In half a window what one has and the rest stand there by turns.
         let line = self.one(row);
-        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-        if !self.all(&format!("#open-{id}")).is_empty() {
-            return line;
-        }
-        if self.rect(line)[2] == 0.0 {
-            self.press("#half-yours");
-            self.run(300.0);
-        }
         self.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Nearest);
         self.run(64.0);
         // What came meanwhile may have drawn it anew.
         self.one(row)
     }
 
-    /// One line of the page Connections opened at the right. This is what it stands in there.
+    /// What stands in the place of the list while the line of that name is open.
+    fn open_of(&self, row: &str) -> Option<String> {
+        let open = format!("#open-{}", row.strip_prefix('#')?);
+        (!self.window.ui.query_all(&open).ok()?.is_empty()).then_some(open)
+    }
+
+    /// One line of the page Connections opened in the place of the list. This is what it stands in there.
     pub fn opens(&mut self, row: &str) -> String {
+        if let Some(open) = self.open_of(row) {
+            return open;
+        }
         let line = self.finds(row);
         let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
         let open = format!("#open-{id}");
-        if self.all(&open).is_empty() {
-            self.press_with(line, PointerButton::Primary);
-            self.run(300.0);
-        }
+        self.press_with(line, PointerButton::Primary);
+        self.run(300.0);
         self.one(&open);
         open
     }
 
     /// The one press of a line there: in the line itself while it needs the person, else where it is open.
     pub fn act_of(&mut self, row: &str) -> String {
-        let line = self.finds(row);
-        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
-        let here = format!("#need-{id} [data-does=\"does\"]");
-        if !self.all(&here).is_empty() {
-            if self.rect(self.one(&here))[2] == 0.0 {
-                self.press("#half-overview");
-                self.run(300.0);
+        if self.open_of(row).is_none() {
+            let line = self.finds(row);
+            let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
+            let here = format!("#need-{id} [data-does=\"does\"]");
+            if !self.all(&here).is_empty() {
+                return here;
             }
-            return here;
         }
         format!("{} [data-does=\"does\"]", self.opens(row))
     }
@@ -773,15 +781,22 @@ impl Screen {
         self.says(&it)
     }
 
-    /// What its line there says, and what stands at the right while it is open.
+    /// What its line there says, also what only the pointer is told, or all that stands there while it is open.
     pub fn told(&self, row: &str) -> String {
-        let id = self.all(row).first().and_then(|it| Some(self.window.ui.attr(*it, "id")?.text()?.into_owned()));
-        let open = id.map(|it| format!("#open-{it}")).filter(|it| !self.all(it).is_empty());
-        self.says(row) + &open.map_or(String::new(), |it| format!(" {}", self.says(&it)))
+        if let Some(open) = self.open_of(row) {
+            return self.says(&open);
+        }
+        let tip = |it: &NodeId| Some(self.window.ui.attr(*it, "title")?.text()?.into_owned());
+        self.says(row) + &self.all(row).iter().filter_map(tip).map(|it| format!(" {it}")).collect::<String>()
     }
 
-    /// Whether the line of it there says nothing but its name: it works, for every project and on this computer.
+    /// Whether the line of it there says nothing but its name: it works, for every project and on this computer. Open it asks
+    /// for nothing.
     pub fn works(&self, row: &str) -> bool {
+        if let Some(open) = self.open_of(row) {
+            return self.all(&format!("{open} .shop-is [data-does=\"does\"]")).is_empty()
+                && !self.says(&format!("{open} .shop-is")).contains("Connecting");
+        }
         self.all(&format!("{row}.shop-line:not(.off)")).len() == 1
             && self.all(&format!("{row} .shop-end:not(.good)")).is_empty()
     }
@@ -2040,7 +2055,7 @@ fn twenty_signs(s: &mut Screen) {
     let (body, all) = (doc.body(), doc.create(stencil_ui::Tag::Div));
     doc.set_style(all, "position: fixed; left: 0; top: 0; width: 900px; height: 40px; z-index: 999; display: flex");
     doc.append(body, all);
-    (0..10).for_each(|place| _ = signs::works(doc, all, place));
+    (0..10).for_each(|_| _ = signs::helps(doc, all, "claude", signs::Stands::Works));
     (0..4).for_each(|_| _ = signs::one_of_many(doc, all, false));
     for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
@@ -2498,9 +2513,14 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
     let all = [(1.0, 100), (2.0, 100), (1.25, 100), (1.5, 100), (1.0, 125), (1.0, 200)];
     let first = all.map(|(scale, larger)| shows(&mut s, scale, larger));
     assert!(first.iter().flatten().all(|it| it.iter().any(|dot| *dot != it[0])), "there are letters");
+    // A card can round one step of 255 otherwise where a corner begins to bend. GitHub's Macs do so at eight dots of the tab,
+    // only in the very first picture.
+    let far = |(is, was): &(&stencil_ui::color::Rgba8, &stencil_ui::color::Rgba8)| {
+        is.0.iter().zip(was.0).any(|(is, was)| is.abs_diff(was) > 1)
+    };
     let same = |is: [Vec<_>; 3], n: usize, about: &str| {
         for ((is, was), what) in is.iter().zip(&first[n]).zip(parts) {
-            let other = is.iter().zip(was).filter(|it| it.0 != it.1).count();
+            let other = is.iter().zip(was).filter(far).count();
             assert_eq!((is.len(), other), (was.len(), 0), "{what} {about}");
         }
     };

@@ -236,11 +236,12 @@ pub fn reads(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, step: &Step, nth: usize) -> NodeId {
     let far = nova_desk::far(step);
     let who = if step.by == By::Here { Some(thing) } else { step.thing };
-    if far == Far::Limit || far == Far::Works && who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
-        return marks::draw(doc, at, Sign::Limit, Icon::Limit);
+    let held = far == Far::Limit || far == Far::Works && who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some());
+    if let Some(agent) = nova.desk.helps_with(thing, step) {
+        return signs::helps(doc, at, agent, if held { Far::Limit } else { far });
     }
-    if step.by != By::Here {
-        return signs::helper(doc, at, step.thing, far);
+    if held {
+        return marks::draw(doc, at, Sign::Limit, Icon::Limit);
     }
     ui!(retain doc, at =>
         <span class="pl-is">match far {

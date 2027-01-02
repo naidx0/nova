@@ -87,6 +87,7 @@ pub fn lets(nova: &mut Nova, it: &'static Goes, on: bool, does: impl FnOnce(&mut
         title: "Send this to the model's provider?".into(),
         line: it.all.into(),
         yes: "Allow",
+        grave: true,
         does: Box::new(move |n, yes| {
             n.my::<Allowed>().0.insert(it.key);
             n.keep(it.key, Some(b"1".to_vec()));

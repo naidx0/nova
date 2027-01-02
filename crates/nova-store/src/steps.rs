@@ -45,6 +45,7 @@ fn steps(threads: usize, items: usize) -> Vec<(&'static str, u64)> {
             Ok((thing, middle, gone.map(|t| t.id)))
         })
         .unwrap();
+    store.indexes(1).unwrap();
     let used = |agent: &str| {
         let spent = Some(Spent { output: Some(5), ..Spent::default() });
         Body::Ended(Ended { agent: agent.into(), spent, ..Ended::default() })
@@ -239,6 +240,7 @@ fn a_small_search_skips_other_threads_without_changing_the_best_hits() {
             Ok(())
         })
         .unwrap();
+    store.indexes(1).unwrap();
     let mut finder = store.finder().unwrap();
     let mut ids = HashMap::from([(named, ()), (body, ())]);
     let count = Arc::new(AtomicU64::new(0));
@@ -318,6 +320,92 @@ fn a_step_writes_only_the_pages_of_what_changed() {
     }
     each.sort_unstable();
     assert_eq!(each[100], 3, "its row, its item, and where that stands among the changes of its talk: {each:?}");
+}
+
+/// Each answer wrote its words into the index of the search by itself, and that was half of its pages, in a large index more. They
+/// can wait for the next answers, or for who searches.
+#[test]
+fn an_answer_writes_no_page_of_the_index() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let id = thing.id;
+    store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
+    pages(&store);
+    let mut each = vec![];
+    for n in 0..200 {
+        let body = Body::Words { text: format!("Part {n} is done, and its test is green."), done: true };
+        store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
+        each.push(pages(&store));
+    }
+    each.sort_unstable();
+    assert_eq!(each[100], 5, "itself, its name, its place among the changes, the counter, and that it waits: {each:?}");
+}
+
+/// Until a page of it waits it does nothing, and then all of them go in with hardly more pages than one. What is long goes in with
+/// the answer itself, as it would fill a page alone.
+#[test]
+fn answers_go_into_the_index_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let id = thing.id;
+    store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
+    let mut all = vec![];
+    for n in 1..=240 {
+        let body = Body::Words { text: format!("Part {n} is done, and its test is green."), done: true };
+        store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
+        pages(&store);
+        store.indexes(crate::PAGE).unwrap();
+        let wrote = pages(&store);
+        assert_eq!(wrote > 0, n % 12 == 0, "{wrote} pages after {n}");
+        all.extend((wrote > 0).then_some(wrote));
+    }
+    all.sort_unstable();
+    assert!(all.len() == 20 && all[10] <= 10, "for twelve: {all:?}");
+    let body = Body::Words { text: "This one is long. ".repeat(300), done: true };
+    store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
+    pages(&store);
+    store.indexes(1).unwrap();
+    assert_eq!(pages(&store), 0, "the long one waited");
+}
+
+/// What waits is written again with each text that comes to it. A second page of the file would be made, written and cleared again
+/// every few texts, and then an answer of a few hundred words costs more than when it goes in at once.
+#[test]
+fn what_waits_for_the_index_stays_in_one_page_of_the_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let id = thing.id;
+    store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
+    for n in 0..1_200 {
+        // Of every length, one after the other and then mixed, up to more than these pages hold.
+        let length = if n < 600 { n * 17 } else { n * 7_919 % 5_000 };
+        let body = Body::Words { text: "a".repeat(length), done: true };
+        store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
+        let pages = "SELECT count(*) FROM dbstat WHERE name = 'words_wait'";
+        let pages: i64 = store.db.query_row(pages, [], |r| r.get(0)).unwrap();
+        assert_eq!(pages, 1, "text {n} of {length} letters");
+        store.indexes(crate::PAGE).unwrap();
+    }
+}
+
+/// Each step of an agent changes the row of its session a few times.
+#[test]
+fn a_session_that_changes_is_looked_up_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let id = thing.id;
+    store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
+    let looks = |store: &Store| {
+        let look = store.db.prepare_cached("SELECT json FROM rows WHERE id = ?").unwrap();
+        look.reset_status(rusqlite::StatementStatus::Run)
+    };
+    looks(&store);
+    store.write(Keep::Soon, |w| w.change_thing(id, |it| it.line = "Reads the till".into())).unwrap();
+    assert_eq!(looks(&store), 1);
 }
 
 /// The engine starts again while a window stands open. That has all up to the end of the last run, and waits for the answer.

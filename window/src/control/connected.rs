@@ -377,6 +377,8 @@ pub(super) struct Line {
     pub about: String,
     /// The same in full: what an eye sees by itself, like that it works, is said here.
     pub told: String,
+    /// Whose it is, where the name is that of the service: the address of a mailbox.
+    pub whose: String,
     /// What is not usual about it: where it works when that is not everywhere, that agents may change things there.
     pub ends: Vec<String>,
     pub silent: Option<Ms>,
@@ -416,8 +418,8 @@ impl Line {
             .ends
             .iter()
             .map(|it| &**it)
-            .filter(|it| !self.told.contains(it.strip_prefix("Via ").unwrap_or(it)) && *it != self.about);
-        listed(&[&*self.name, told].into_iter().chain(ends).chain([needs]).collect::<Vec<_>>())
+            .filter(|it| !self.told.contains(it.strip_prefix("on ").unwrap_or(it)) && *it != self.about);
+        listed(&[&*self.name, &self.whose, told].into_iter().chain(ends).chain([needs]).collect::<Vec<_>>())
     }
 
     /// With a time in it, it is said anew each time that this is another one.
@@ -436,9 +438,8 @@ pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
     let servers: Vec<_> = servers_of(d, page, it);
     let bad = servers.iter().find(|(_, stands)| stands.bad);
     let issue = own.and_then(|it| it.issue.clone());
-    let place = places::away(d, it.place)
-        .map(|it| it.says())
-        .or_else(|| it.place.needs.map(|at| format!("Via {}", d.nick(at))));
+    let place =
+        places::away(d, it.place).map(|it| it.says()).or_else(|| it.place.needs.map(|at| format!("on {}", d.nick(at))));
     let bad = bad.filter(|_| place.is_none());
     let act = bad.filter(|_| issue.is_none()).and_then(|(server, stands)| {
         let (row, (words, does)) = (Row::Server(server.id), stands.does.clone()?);
@@ -454,6 +455,7 @@ pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
         told: issue
             .or_else(|| servers.first().map(|(_, stands)| bad.map_or(stands, |it| &it.1).about.clone()))
             .unwrap_or_default(),
+        whose: String::new(),
         ends: place.into_iter().collect(),
         silent: None,
         bad: wrong,
@@ -644,7 +646,13 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
     };
     let mailbox = server.is_some_and(|it| it.reach.mailbox().is_some());
     let good = !it.bad && !it.idle;
-    let title = known.filter(|_| !mailbox).map_or_else(|| it.title.clone(), |it| it.name.into());
+    // A mailbox goes by who keeps it, and its address says whose it is.
+    let title = match known {
+        Some(it) => it.name.into(),
+        None if mailbox => "Email".into(),
+        None => it.title.clone(),
+    };
+    let address = if mailbox { it.title.clone() } else { String::new() };
     let waits = asking(d, row)
         || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing || page.connected.signs.contains_key(&it.name)))
         || row == Row::GitHub && it.idle && page.connected.gets == Gets::Runs
@@ -672,7 +680,7 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         (_, Row::Agent(at))
             if good && ours && begins(d, at) && agents(d).iter().filter(|it| it.version.is_some()).count() > 1 =>
         {
-            "Default agent".into()
+            "Default".into()
         }
         (_, Row::This) if good => "This computer".into(),
         // A computer that is away is nothing to mend.
@@ -688,7 +696,7 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
     };
     let through = place_of.needs.filter(|_| place_of.at == works::Where::There && gone.is_none());
     let through = through.or(elsewhere.filter(|_| ours && gone.is_none()));
-    let through = through.map(|at| format!("Via {}", d.nick(at)));
+    let through = through.map(|at| format!("on {}", d.nick(at)));
     let away = gone.as_ref().map(Absent::says);
     let action = it.does.as_ref().map(|(words, does)| {
         let does = does.clone();
@@ -741,6 +749,7 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
             _ => picture(d, row, known),
         },
         told: gets.map(|it| format!("Needs {it}")).or(what).unwrap_or_else(|| it.about.clone()),
+        whose: address,
         ends: [away.or(through).unwrap_or_default(), writes.into(), differs.into(), state]
             .into_iter()
             .filter(|it| !it.is_empty())

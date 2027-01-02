@@ -30,6 +30,7 @@ mod library;
 mod listed;
 mod moments;
 mod names;
+mod never;
 mod notice;
 mod opens;
 mod panels;

@@ -105,6 +105,7 @@ fn fill_with(folder: &Path, threads: usize, items: usize, among: usize) -> Thing
         }
         Ok(all[0])
     });
+    store.indexes(1).unwrap();
     made.unwrap().0
 }
 

@@ -47,7 +47,7 @@ fn letter(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, i: usize,
     let heard = [Some(it.says.clone()), state.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
     ui!(retain doc, at => <span class="chip-letter" class:chip-comes={comes}>
         <button class="act chip" title={it.says.clone()} aria-label={format!("Open {heard}")} on:click={opens(move |n| if let Some(of) = of { control::reads(n, of) }).or_there(move |n| of.is_some_and(|of| control::table::goes_to(n, of)))}>
-            <span>{|doc: &mut Document, at| gives::sign(doc, at, nova, &it.feed)}</span><span class="fades">{&it.says}</span>if let Some(state) = &state { <span class="chip-says">{state}</span> }
+            <span>{|doc: &mut Document, at| gives::sign(doc, at, nova, &it.feed, &it.about)}</span><span class="fades">{&it.says}</span>if let Some(state) = &state { <span class="chip-says">{state}</span> }
         </button>
         <button class="icon chip-away" title="Remove" aria-label={format!("Remove {}", it.says)} on:click={press(move |n| { takes_away(n, thing, i); n.focus_box(); })}><i:{Icon::X12} class="small"/></button>
     </span>)
@@ -641,11 +641,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             let line = line.clone();
                             move |n| plans::show(n, thing, line.clone())
                         })}>
-                            if let Some((who, far)) = who { <span>{|doc: &mut Document, at| if who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
-                                marks::draw(doc, at, Sign::Limit, Icon::Limit)
-                            } else {
-                                signs::helper(doc, at, who, far)
-                            }}</span> }
+                            if let Some((agent, stands)) = who { <span>{|doc: &mut Document, at| signs::helps(doc, at, agent, stands)}</span> }
                             {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {

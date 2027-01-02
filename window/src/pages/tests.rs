@@ -2341,7 +2341,10 @@ fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
     s.press("[id='site-bank.example'] [data-does=stays-out]");
     s.run(600.0);
     assert!(s.all("[id='site-bank.example']").is_empty());
+    s.home();
     assert!(s.says("#websites").contains("1 signed out"), "{}", s.says("#websites"));
+    s.press("#websites");
+    s.run(300.0);
     // All are in again: one line.
     s.press("#all-on");
     s.run(600.0);
@@ -2350,6 +2353,7 @@ fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
     s.run(300.0);
     assert!(rows(&s).is_empty());
     assert_eq!(s.says("#all-on .plug-what"), "6 are on");
+    s.home();
     assert!(!s.says("#websites").contains("signed out"));
 }
 
@@ -2394,6 +2398,7 @@ fn the_name_of_a_well_known_site_leads_there_wherever_one_types_it() {
     s.press("#connections");
     s.run(300.0);
     for (words, says) in [("tea.example.com", "Open tea.example.com"), ("youtube", "Open YouTube")] {
+        s.every();
         s.press("#connect");
         s.instead(words);
         s.run(100.0);
@@ -2911,6 +2916,7 @@ fn websites(s: &mut Screen) {
     s.press("#connections");
     s.run(64.0);
     if s.all(".plug-sites").is_empty() {
+        s.home();
         s.press("#websites");
     }
     s.run(300.0);
@@ -2918,6 +2924,9 @@ fn websites(s: &mut Screen) {
 
 /// "Bring over from a browser" at the websites, or what leads there while there is none.
 fn brings_over(s: &mut Screen) {
+    if s.all("#bring-over").is_empty() {
+        s.home();
+    }
     if s.all("#bring-over").is_empty() && !s.all("#websites").is_empty() {
         s.press("#websites");
         s.run(300.0);
@@ -2926,7 +2935,7 @@ fn brings_over(s: &mut Screen) {
         return s.press("#bring-over");
     }
     if s.all("#setup-here").is_empty() {
-        s.press("#overview");
+        s.home();
     }
     reach(s, "#setup-here");
 }
@@ -4827,7 +4836,7 @@ fn reach(s: &mut Screen, what: &str) {
 /// "From a file", and what the system's own window says then.
 fn from_file(s: &mut Screen, file: &std::path::Path) {
     if s.all("#extension-file").is_empty() {
-        s.press("#overview");
+        s.home();
         s.run(300.0);
     }
     reach(s, "#extension-file");
@@ -4870,8 +4879,6 @@ fn that_an_extension_is_on_is_not_said_over_its_own_row() {
     assert!(s.says(".note").starts_with("Paper Hat is on."), "{}", s.text());
     let (note, more) = (s.rect(s.one(".note")), s.rect(s.one(".shop-open .shop-more")));
     assert!(note[1] >= more[1] + more[3], "{note:?} lies over {more:?}");
-    let line = s.rect(s.one(HAT));
-    assert!(note[1] >= line[1] + line[3], "{note:?} lies over {line:?}");
 }
 
 #[test]
@@ -4981,7 +4988,7 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
     adds_it(&mut s);
     s.press(HAT);
     s.run(300.0);
-    assert!(s.says(HAT).contains("Paper Hat") && s.says(OPEN).contains(EVERY), "{}", s.says(PART));
+    assert!(s.says(".shop-of").contains("Paper Hat") && s.says(OPEN).contains(EVERY), "{}", s.says(PART));
     let [key] = &lie(&s)[..] else { panic!("{:?}", lie(&s)) };
     assert!(!key.contains("hat"), "a site cannot guess its address: {key}");
     assert_eq!(named(&s), cfg!(windows));
@@ -4993,7 +5000,7 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
     s.run(300.0);
     assert!(s.says(OPEN).contains("Some features won't work: your bookmarks."));
     reach(&mut s, "[id^=uses-]");
-    assert!(s.says(HAT).contains("Off"), "{}", s.says(HAT));
+    assert!(s.says(OPEN).contains("Off"), "{}", s.says(OPEN));
     // The page of that agent is loaded once one looks at it.
     s.window.nova.act(|d| d.go(View::Thing(at)));
     s.run(100.0);
@@ -6583,10 +6590,7 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
         s.run(400.);
         s.press("#connections");
         s.run(400.);
-        if width < 600. {
-            s.press("#half-overview");
-            s.run(300.);
-        }
+        s.every();
         reach(&mut s, "#setup-here");
         s.run(400.);
         s.shot(&format!("setup-menu-{look}"));

@@ -64,7 +64,7 @@ pub const OFFERS: [Offer; 4] = [
     },
     Offer {
         name: "Dark Reader",
-        what: "Adds dark mode to websites.",
+        what: "Dark mode for websites.",
         takes: [35, 50],
         may: "Can read and change all websites you visit.",
         asks: &["fontSettings"],
@@ -73,7 +73,7 @@ pub const OFFERS: [Offer; 4] = [
     },
     Offer {
         name: "Vimium",
-        what: "Keyboard shortcuts for browsing.",
+        what: "Keyboard shortcuts.",
         takes: [20, 30],
         may: "Can read and change all websites you visit.",
         asks: &["bookmarks", "history", "sessions", "notifications"],

@@ -34,6 +34,7 @@
 .canvas-sight { position: absolute; right: 16px; bottom: 16px; display: flex; gap: 2px; padding: 6px; border-radius: 16px; }
 .canvas-steps { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 2px; padding: 6px; border-radius: 16px; }
 .canvas-high { top: 16px; bottom: auto; }
+.canvas-keys.canvas-under { top: 72px; bottom: auto; max-height: min(720px, 100% - 148px); }
 .canvas-sight > .canvas-word { height: 36px; padding: 0 10px; color: var(--on-glass); }
 .canvas-sight > .canvas-word:hover { color: var(--words); }
 .canvas-sight > .canvas-zoom { min-width: 56px; font-variant-numeric: tabular-nums; }
@@ -62,8 +63,9 @@
 .canvas-back:active { transform: translateX(-50%) scale(0.97); }
 .canvas-back.canvas-under { top: 76px; }
 
-/* It stands over the bar's end of the pane, so that one sees the drawing beside it. */
-.canvas-keys { position: absolute; right: 16px; top: 16px; bottom: 76px; width: 340px; max-width: calc(100% - 32px); max-height: 720px; border-radius: 16px; overflow-y: auto; }
+/* It stands at the button that it is asked for with, above it or under it, at the end of the pane: so one sees the drawing
+   beside it. */
+.canvas-keys { position: absolute; right: 16px; bottom: 72px; width: 340px; max-width: calc(100% - 32px); max-height: min(720px, 100% - 88px); border-radius: 16px; overflow-y: auto; }
 .canvas-list { position: relative; padding: 8px 6px 12px; }
 .canvas-list .canvas-key { min-height: 34px; padding-top: 2px; padding-bottom: 2px; }
 .canvas-shut { position: absolute; right: 8px; top: 8px; z-index: 1; }

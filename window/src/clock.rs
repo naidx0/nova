@@ -580,7 +580,8 @@ pub fn looks(doc: &mut Document) {
     doc.set_state(root, sweep);
 }
 
-/// Since when the light over the words is on its way, in milliseconds. Where no talk has one, what goes with it goes on.
+/// Since when the light over the words is on its way, in milliseconds.
+#[cfg(test)]
 pub fn light(doc: &Document) -> f64 {
     (doc.now - doc.state::<Sweep>(doc.root()).map_or(0.0, |it| it.start)).rem_euclid(WORDS)
 }

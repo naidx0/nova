@@ -51,7 +51,7 @@ fn an_open_service_says_what_it_can_do_and_what_of_it_is_closed() {
     let open = s.opens(&row);
     let tools = format!("{open} .tool-one");
     assert_eq!(s.each(&tools), ["Count", "PlantOff"]);
-    assert_eq!(s.says(&format!("{open} .tool-many")), "1 reads, 1 makes changes");
+    assert_eq!(s.says(&format!("{open} .tool-many")), "Read and change");
     let id = s.window.nova.desk.servers()[0].id;
     s.press(&format!("#agents-may-{id}"));
     s.until("both are open", |s| s.each(&tools) == ["Count", "Plant"]);

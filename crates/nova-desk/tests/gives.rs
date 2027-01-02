@@ -4,7 +4,8 @@ use crate::world::{App, Engine, Rng};
 use nova_desk::{Helper, Is, View};
 use nova_model::tools::{Did, What, short};
 use nova_model::{
-    Answered, Body, Call, CallState, Ended, ItemId, Mark, RunId, Said, Sending, Sent, ThingId, Tool, Who, Why, Work,
+    Answered, Body, Call, CallState, Ended, ItemId, Mark, Pick, RunId, Said, Sending, Sent, ThingId, Tool, Who, Why,
+    Work,
 };
 
 struct World {
@@ -285,13 +286,14 @@ fn words_that_name_a_session_take_nothing_from_its_line() {
     assert_eq!(w.under(), [Vec::<String>::new()]);
 }
 
-/// Over the box all had the sign of the first one.
+/// Over the box all had the sign of the first one. Since 0.0.15 that is the icon of its provider.
 #[test]
 fn over_the_box_each_has_the_sign_that_it_has_in_the_talk() {
     let mut w = World::new();
     let now = w.all[0].now;
-    for name in ["Hotel in Oslo", "Tax letter"] {
+    for (name, agent) in [("Hotel in Oslo", "claude"), ("Tax letter", "codex")] {
         let (to, _) = w.puts(What::Helper, name);
+        w.all[0].change(to, |it| it.answers = Some(Pick { agent: agent.into(), model: None, effort: None }));
         let id = nova_model::ErrandId(w.all[0].id());
         let state = nova_model::Stands::AtIt;
         let it = nova_model::Errand { id, rev: 0, what: name.into(), thing: Some(to), state, made: now, touched: now };
@@ -299,8 +301,32 @@ fn over_the_box_each_has_the_sign_that_it_has_in_the_talk() {
     }
     w.says("Two are on it.");
     w.ends();
-    let signs = |all: Vec<Helper>| all.into_iter().map(|it| (it.thing, it.who)).collect::<Vec<_>>();
+    let signs = |all: Vec<Helper>| all.into_iter().map(|it| (it.thing, it.agent)).collect::<Vec<_>>();
     let box_has = signs(w.app.desk.helping(w.nova));
     assert_eq!(box_has, signs(w.blocks().remove(0).1));
-    assert_ne!(box_has[0].1, box_has[1].1);
+    assert_eq!([&*box_has[0].1, &*box_has[1].1], ["claude", "codex"]);
+}
+
+/// Green while that is new, and quiet once the person was there: a list of ten that are over is not ten green marks.
+#[test]
+fn what_is_done_is_new_until_the_person_has_seen_it() {
+    let mut w = World::new();
+    let (hotel, asked) = w.puts(What::Helper, "Hotel in Oslo");
+    w.says("One is on it.");
+    w.ends();
+    let fresh = |w: &World| w.blocks()[0].1[0].fresh;
+    assert!(!fresh(&w), "nothing came of it yet");
+    w.answers(hotel, asked, Why::Done, "Fjord has a pool.");
+    w.all[0].change(hotel, |it| it.mark = Mark::Fresh);
+    w.rest();
+    assert!(fresh(&w));
+    let nova = w.nova;
+    for at in [hotel, nova] {
+        w.all[0].change(at, |it| it.mark = Mark::Seen);
+    }
+    w.rest();
+    assert!(fresh(&w), "who looks on sees it come");
+    let later = w.all[0].now + 60_000;
+    w.app.desk.time(later);
+    assert!(!fresh(&w));
 }

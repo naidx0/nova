@@ -55,12 +55,7 @@ fn page(wide: f32, all: Vec<Server>) -> Screen {
     s
 }
 
-/// The left part, also where there is room for one of both only.
 fn to(s: &mut Screen, id: ServerId) -> String {
-    if s.window.ui.box_size(s.one(".shop")).w < 600.0 {
-        s.press("#half-yours");
-        s.run(300.0);
-    }
     s.opens(&format!("#server-{id}"))
 }
 

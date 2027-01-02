@@ -23,6 +23,29 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
   </dependency>
 </assembly>"#;
 
+/// What lies over another one where several help, and how wide the line round its shape is, on a square of 16. In the colour of the
+/// ground that parts them: `Icon::ClaudeEdge`. A mark is drawn half as large.
+const EDGED: &[(&str, f32)] = &[
+    ("claude", 3.0),
+    ("codex", 3.0),
+    ("gemini", 3.0),
+    ("antigravity", 3.0),
+    ("grok", 3.0),
+    ("cursor", 3.0),
+    ("opencode", 3.0),
+    ("omp", 3.0),
+    ("devin", 3.0),
+    ("service-github", 3.0),
+    ("message-square", 3.0),
+    ("small-asks", 5.0),
+    ("small-done", 5.0),
+    ("small-wrong", 5.0),
+    ("small-waits", 5.0),
+    ("small-limit", 5.0),
+    ("small-stopped", 5.0),
+    ("away", 5.0),
+];
+
 /// What the window calls it, and which drawing that is.
 const CHOSEN: &[(&str, &str)] = &[
     ("cell", "own/cell"),
@@ -35,6 +58,12 @@ const CHOSEN: &[(&str, &str)] = &[
     ("limit", "own/cell-limit"),
     ("stopped", "own/cell-stopped"),
     ("rests", "own/rests"),
+    ("small-asks", "own/small-asks"),
+    ("small-done", "own/small-done"),
+    ("small-wrong", "own/small-wrong"),
+    ("small-waits", "own/small-waits"),
+    ("small-limit", "own/small-limit"),
+    ("small-stopped", "own/small-stopped"),
     ("stop", "own/stop"),
     ("works", "phosphor/play-fill"),
     ("pin", "phosphor/push-pin"),
@@ -204,29 +233,18 @@ fn main() -> Result<()> {
     for &(name, file) in CHOSEN {
         let drawing = std::fs::read_to_string(format!("icons/{file}.svg"))?;
         std::fs::write(to.join(format!("{name}.svg")), on_16(&drawing).ok_or_else(|| Error::other(file))?)?;
+        edged(&to, name, &drawing)?;
     }
     // Who makes a service one connects: `Icon::ServiceLinear`.
     for file in std::fs::read_dir("icons/services")? {
         let path = file?.path();
         if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
             let drawing = std::fs::read_to_string(&path)?.replacen("<svg ", "<svg fill=\"currentColor\" ", 1);
+            edged(&to, &format!("service-{name}"), &drawing)?;
             let drawing = on_16(&drawing).ok_or_else(|| Error::other(name.to_owned()))?;
             std::fs::write(to.join(format!("service-{name}.svg")), drawing)?;
         }
     }
-    // The drawings of those who help, in the order in which they are given out.
-    let mut who = std::fs::read_dir("icons/own/who")?
-        .map(|it| Ok(it?.file_name().to_string_lossy().into_owned()))
-        .collect::<Result<Vec<_>>>()?;
-    who.sort();
-    let mut all = String::new();
-    for file in &who {
-        let drawing = std::fs::read_to_string(format!("icons/own/who/{file}"))?;
-        std::fs::write(to.join(format!("who-{file}")), on_16(&drawing).ok_or_else(|| Error::other(file.clone()))?)?;
-        let (number, name) = file.trim_end_matches(".svg").split_once('-').ok_or_else(|| Error::other(file.clone()))?;
-        all += &format!("Icon::Who{number}{}{},", name[..1].to_uppercase(), &name[1..]);
-    }
-    std::fs::write(to.with_file_name("who.rs"), format!("pub const WHO: [Icon; {}] = [{all}];", who.len()))?;
     stencil_icons_build::generate(&[&to], "Icon", "spark");
     // The kit tells cargo to watch the folder it read. Written just now, it was newer than this run each time, so every
     // build compiled the whole window again although nothing had changed.
@@ -244,6 +262,37 @@ fn main() -> Result<()> {
         .set_manifest(MANIFEST)
         .compile()?;
     Ok(())
+}
+
+/// Writes the edge of this one, when it has one.
+fn edged(to: &Path, name: &str, drawing: &str) -> Result<()> {
+    let Some(&(_, wide)) = EDGED.iter().find(|it| it.0 == name) else { return Ok(()) };
+    let edge = edge(drawing, wide).ok_or_else(|| Error::other(name.to_owned()))?;
+    std::fs::write(to.join(format!("{name}-edge.svg")), edge)
+}
+
+/// The same drawing with a line round its shape, on a square that is half as large again, so that nothing of it is cut off.
+fn edge(svg: &str, line: f32) -> Option<String> {
+    let (open, rest) = svg.split_at(svg.find('>')? + 1);
+    let inside = rest.trim_end().strip_suffix("</svg>")?;
+    let said = |name: &str| open.split(name).nth(1).and_then(|it| it.split('"').next());
+    let [x, y, wide, _] =
+        said("viewBox=\"")?.split(' ').map(|it| it.parse().ok()).collect::<Option<Vec<f32>>>()?.try_into().ok()?;
+    let own = said(" stroke-width=\"").and_then(|it| it.parse().ok()).unwrap_or(0.0);
+    let (part, x, y, line) = (16.0 / (1.5 * wide), 0.25 * wide - x, 0.25 * wide - y, own + line * wide / 16.0);
+    let fill = said(" fill=\"").unwrap_or("none");
+    // A part of it that has a line of its own, or says that it has none, gets this one too.
+    let inside = without(&without(inside, " stroke-width=\""), " stroke=\"");
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><g transform=\"scale({part}) translate({x} {y})\" fill=\"{fill}\" stroke=\"currentColor\" stroke-width=\"{line}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{inside}</g></svg>"
+    ))
+}
+
+/// A drawing in which nothing says this any more.
+fn without(svg: &str, name: &str) -> String {
+    let mut parts = svg.split(name);
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |all, it| all + it.split_once('"').map_or("", |it| it.1))
 }
 
 /// The same drawing on a square of 16. The kit lets the look decide how large such a one is, and any other is as large as

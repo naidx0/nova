@@ -141,7 +141,7 @@ fn what_is_open_in_the_connections_is_still_open_when_one_comes_back() {
     let row = line(&s, "Stripe");
     s.press_with(row, PointerButton::Primary);
     s.run(300.0);
-    assert!(s.says(".shop-side").starts_with("Add more") || s.says(".shop-of").contains("Stripe"));
+    assert!(s.says(".shop-of").contains("Stripe"));
     s.window.nova.act(|d| d.go(View::Control));
     s.run(400.0);
     s.press("#connections");
@@ -158,9 +158,8 @@ fn the_connections_stand_in_the_middle_with_air_around_them() {
         s.run(500.0);
         let pane = s.one(".shop");
         let [x, _, w, _] = s.rect(pane);
-        let (yours, side) = (s.one(".shop-yours"), s.one(".shop-side"));
-        let ([a, ..], [b, _, wb, _]) = (s.rect(yours), s.rect(side));
-        let (before, behind) = (a - x, x + w - b - wb);
+        let [a, _, wa, _] = s.rect(s.one(".shop-yours"));
+        let (before, behind) = (a - x, x + w - a - wa);
         assert!(before >= least, "{wide}: {before} before it");
         assert!((before - behind).abs() < 24.0, "{wide}: {before} before it and {behind} behind it");
     }
@@ -173,8 +172,7 @@ fn what_needs_a_sign_in_has_one_white_press_for_all_with_one_computer_too() {
     assert_eq!(s.each(".shop-needs .act.main"), ["Sign in to all"]);
     let quiet = s.each(".shop-need .act:not(.main)");
     assert_eq!(quiet, ["Sign in again", "Get Node", "Sign in"]);
-    let head = s.one(".shop-needs-head");
-    assert!(s.window.ui.text_content(head).contains("need you"));
+    assert!(s.says(".shop-needs-head").starts_with("Needs you"));
 }
 
 /// Nothing moves away under the pointer: what works again goes to the others when it left.
@@ -198,7 +196,7 @@ fn what_was_mended_stays_where_it_is_until_the_pointer_leaves() {
     assert!(s.each(".shop-line").iter().any(|it| it.starts_with("Sentry")));
 }
 
-/// 84: what one has, beside what one could add.
+/// 84: what one has, and what one could add.
 #[test]
 #[ignore = "pictures to look at"]
 fn the_page_of_the_connections() {
@@ -206,19 +204,17 @@ fn the_page_of_the_connections() {
         let mut s = connections();
         s.window.nova.act(|d| _ = d.set("frame", look));
         s.window.nova.act(|d| d.go(View::Connections));
-        s.until("what one has", |s| s.all(".shop-line").len() > 8 && !s.all(".shop-skills").is_empty());
+        s.until("what one has", |s| s.all(".shop-line").len() > 8 && !s.all("#skills").is_empty());
         for wide in [1440.0, 860.0, 480.0] {
             s.window.ui.set_viewport(wide, 900.0, 2.0);
             rests(&mut s);
             s.run(900.0);
             s.still(&format!("84-1-page-{look}-{wide}"));
-            if wide < 600.0 {
-                s.press("#half-overview");
-                rests(&mut s);
-                s.run(700.0);
-                s.still(&format!("84-2-adds-{look}-{wide}"));
-                s.press("#half-yours");
-            }
+            s.every();
+            rests(&mut s);
+            s.run(700.0);
+            s.still(&format!("84-2-adds-{look}-{wide}"));
+            s.home();
         }
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         s.run(500.0);

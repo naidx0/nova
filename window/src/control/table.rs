@@ -841,7 +841,7 @@ pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
                 }
                 let mut says = says.chars();
                 let first = says.next().into_iter().flat_map(char::to_lowercase).collect::<String>();
-                let many = words::many(all.len(), "letter", "letters");
+                let many = words::many(all.len(), "email", "emails");
                 let says = format!("{many} {first}{}", says.as_str());
                 (all, says)
             }
@@ -1173,7 +1173,7 @@ fn offer(doc: &mut Document, host: NodeId, it: &'static services::Service) -> No
     } else {
         (format!("connect-{}", it.key), it.name, Kind::Service)
     };
-    let what = if mail { "Gmail, iCloud, Outlook and any other mailbox" } else { it.what };
+    let what = if mail { "Gmail, iCloud, Outlook and others" } else { it.what };
     ui!(retain doc, host => <div class="mail-row mail-offer"><button id={id} class="row mail-to" aria-label={format!("{CONNECT} {name}")} on:click={press(move |n| if mail { connected::show(n, Step::Mailbox) } else { connect::go(n, it) })}>
         <span class="mail-sign">{|doc: &mut Document, at| came::logo(doc, at, it.key, kind, "")}</span>
         <span class="mail-by-whom"><span class="mail-who fades">{name}</span></span>
@@ -1202,6 +1202,10 @@ struct Extra<'a> {
 fn sign(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, talk: Option<&One>) -> NodeId {
     let draft = matches!(is, Is::Asks(Asked::Need(Need::Typed(_)) | Asked::Away(Need::Typed(_))));
     if let Some(it) = talk {
+        // What one of its own sessions wrote.
+        if let Some(id) = it.thing.filter(|id| it.kind == Kind::Agent && nova.desk.nova() != Some(*id)) {
+            return signs::helps(doc, at, nova.desk.provider(id), signs::Stands::Named);
+        }
         let name = nova.desk.came().feed(&it.feed).map_or("", |it| &it.name);
         return came::logo(doc, at, &it.feed, it.kind, name);
     }
@@ -1215,6 +1219,11 @@ fn sign(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, talk: Option<&One>)
         Some(MAIL) => came::logo(doc, at, MAIL, Kind::Mail, ""),
         Some(it) if services::by_key(it).is_some() => came::logo(doc, at, it, Kind::Service, ""),
         _ => match is {
+            // That it asks says the head for all of them, and what else came of it the mark at its foot.
+            Is::Asks(asked) if let Some(agent) = inbox::asker(nova, asked) => {
+                let stands = inbox::went(nova, asked).map_or(signs::Stands::Named, Into::into);
+                signs::helps(doc, at, agent, stands)
+            }
             // What failed is red here, too. That it asks says the head for all of them.
             Is::Asks(asked) if let Some(sign) = inbox::went(nova, asked) => marks::draw(doc, at, sign, Icon::Cell),
             _ => ui!(retain doc, at => <span class="logo"><i:{if draft { Icon::Pencil } else { Icon::Cell }}/></span>),
@@ -1473,6 +1482,11 @@ fn asked_by(d: &Desk, is: Is) -> Option<ThingId> {
     if let Is::Asks(Asked::Need(need)) = is { d.session_of(need).map(|it| it.id) } else { None }
 }
 
+/// Whoever gets it when one names nobody.
+fn gets(nova: &Nova) -> Icon {
+    nova.desk.gets_it().map_or(Icon::MessageSquare, |agent| marks::agent(&agent))
+}
+
 /// Everything else that one can do with it. `agent`: nothing beside it sends it to one.
 fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
     let d = &nova.desk;
@@ -1490,10 +1504,13 @@ fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
             gives::chooses(n, Rc::new(given), box_under.clone());
         }
     });
-    let agent = (agent && sent).then(|| item(Icon::Cell, SEND, move |n: &mut Nova| sends(n, is, None)).keys("S"));
+    let gets = gets(nova);
+    let agent = (agent && sent).then(|| item(gets, SEND, move |n: &mut Nova| sends(n, is, None)).keys("S"));
     let mut all: Vec<_> = there.into_iter().chain(agent).chain(own).chain([adds]).collect();
     all.extend(d.may_get().into_iter().filter(|_| sent).map(|(name, pick)| {
-        item(Icon::Cell, format!("Send to {name}"), move |n: &mut Nova| sends(n, is, Some(pick.clone())))
+        item(marks::agent(nova_model::of_account(&pick.agent).0), format!("Send to {name}"), move |n: &mut Nova| {
+            sends(n, is, Some(pick.clone()))
+        })
     }));
     match is {
         Is::Asks(at) => all.push(item(Icon::Clock, words::LATER, move |n: &mut Nova| {
@@ -1554,11 +1571,11 @@ pub fn ways(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, place: &str) ->
         if answered && !to || here_already {} else if to {
             <button class="act" data-does="give" title="Send to this session, G" aria-label="Send to this session" on:click={press(move |n| if !line || !too_early(n, is) { beside::gives(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Send to this session")}if here || !line { <kbd>"G"</kbd> }</button>
         } else if let Some(thing) = asks {
-            <button class="act" data-does="agent" title="Open session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { super::visit(n, thing, None) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Open session")}</button>
+            <button class="act" data-does="agent" title="Open session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { super::visit(n, thing, None) })}>{|doc: &mut Document, at| says(doc, at, marks::of(nova, Some(thing)), "Open session")}</button>
         } else if let Some(of) = with {
             <button class="act" data-does="agent" title="Open session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { n.act_then_type(|d| d.go_with(of)) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Open session")}</button>
         } else {
-            <button class="act" data-does="agent" title="Send to agent, S" aria-label={SEND} on:click={press(move |n| if !line || !too_early(n, is) { sends(n, is, None) })}>{|doc: &mut Document, at| says(doc, at, Icon::Cell, SEND)}if here { <kbd>"S"</kbd> }</button>
+            <button class="act" data-does="agent" title="Send to agent, S" aria-label={SEND} on:click={press(move |n| if !line || !too_early(n, is) { sends(n, is, None) })}>{|doc: &mut Document, at| says(doc, at, gets(nova), SEND)}if here { <kbd>"S"</kbd> }</button>
         }
         if over {
             <button class="act" data-does="again" title="Reopen" aria-label="Reopen" on:click={press(move |n| if !line || !too_early(n, is) { does(n, is, DoTalk::New, "Reopen") })}>{|doc: &mut Document, at| says(doc, at, Icon::Undo, "Reopen")}</button>
