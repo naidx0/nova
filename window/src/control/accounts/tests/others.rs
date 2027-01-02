@@ -50,9 +50,12 @@ fn used(s: &mut Screen, model: &str, does: &str) {
     s.press("#new-tab");
     s.run(200.0);
     let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| d.choose_model(thing));
+    // On a busy machine an agent says its models later, and the open list takes them in.
+    let at = |s: &Screen| s.window.nova.desk.choosing()?.all.iter().position(|it| it.name == model);
+    s.until("its model is in the list", |s| at(s).is_some());
+    let at = at(s).unwrap();
     s.window.nova.act(|d| {
-        d.choose_model(thing);
-        let at = d.choosing().unwrap().all.iter().position(|it| it.name == model).unwrap();
         d.take_model(at);
         d.close_models();
     });

@@ -344,7 +344,8 @@ impl Desk {
     }
 
     /// The plan that the agent wrote as the last thing in this talk and that nobody has started yet. Once the person has said
-    /// something else it is only the line over the box. Nobody begins it here when the session went on elsewhere.
+    /// something else it is only the line over the box, unless they put it aside before that. Nobody begins it here when the
+    /// session went on elsewhere.
     pub fn plan_comes(&self, thing: ThingId) -> Option<&Plan> {
         let it = self.plan(thing).filter(|it| it.waits() && !self.is_guest(thing) && !self.is_left(thing))?;
         let last = self.chat(thing)?.newest().find_map(|it| match &it.body {
@@ -352,7 +353,7 @@ impl Desk {
             Body::Did(did) if did.what == nova_model::What::Plan && did.no.is_none() => Some(true),
             _ => None,
         });
-        (last == Some(true)).then_some(it)
+        (last == Some(true) || self.keeps_plan(it) && !self.thing(thing)?.settled).then_some(it)
     }
 
     /// The list that the agent keeps for itself, when there is one in what is open here.

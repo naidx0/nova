@@ -2645,6 +2645,62 @@ async fn a_question_on_the_phone_takes_a_yes_for_always_and_several_answers() {
     assert_eq!(row["answer"], "Blue, Red");
 }
 
+/// Put aside on the phone they wait there as a line, with what was ticked, and no word and no answer goes to anybody.
+#[tokio::test]
+async fn a_question_that_is_put_aside_on_the_phone_waits_and_nobody_hears_of_it() {
+    use nova_model::{Ask, AskId, AskKind, AskState, Body, Choice, Item, ItemId, ThingId};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":id,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":id}));
+    phone.until("its words", |v| shows(v, "Hello") && v["running"] == false).await;
+    let thing: ThingId = serde_json::from_value(id.clone()).unwrap();
+    let ask = |n: u64, many| {
+        let id = ItemId::new();
+        let options = ["Blue", "Green", "Red"].map(|it| Choice { label: it.into(), note: String::new() }).into();
+        let ask = Ask {
+            id: AskId(id.0),
+            kind: AskKind::Choice { options, many, free: false },
+            text: format!("Question {n}"),
+            why: String::new(),
+            window: None,
+            needs: None,
+            would: None,
+            helper: None,
+            wants: nova_model::Wants::Word,
+            state: AskState::Open,
+        };
+        Item { id, thing, n, rev: 900 + n, at: n as i64 * 10_000, run: None, stands: None, body: Body::Ask(ask) }
+    };
+    let comes = |phone: &mut Window, rev, item| {
+        phone.desk.hear("web", Down::Items { thing, rev, items: vec![item], older: None, anew: false });
+    };
+    let asks = |phone: &mut Window| -> Vec<Value> {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        rows.into_iter().filter(|it| it["choices"].as_array().is_some_and(|all| !all.is_empty())).collect()
+    };
+    comes(&mut phone, 912, ask(11, true));
+    let one = asks(&mut phone)[0]["ask"].clone();
+    let aside =
+        |aside: bool, ticks: Value| json!({"action":"aside","thread":id,"asks":[one],"aside":aside,"ticks":ticks});
+    phone.press(aside(true, json!([0, 2, 7])));
+    let now = asks(&mut phone);
+    assert_eq!((now.len(), &now[0]["aside"], &now[0]["ticks"]), (1, &json!(true), &json!([0, 2])), "{}", now[0]);
+    assert_eq!(phone.desk.questions(thing).len(), 1, "it is still asked");
+    comes(&mut phone, 913, ask(12, false));
+    let now = asks(&mut phone);
+    assert_eq!((&now[0]["aside"], &now[1]["aside"]), (&json!(true), &json!(false)), "nobody has seen that one");
+    phone.press(aside(false, Value::Null));
+    let now = asks(&mut phone);
+    assert_eq!((&now[0]["aside"], &now[0]["ticks"]), (&json!(false), &json!([0, 2])), "and back with all of it");
+    let gone = json!({"action":"aside","thread":id,"asks":[AskId(ItemId::new().0)],"aside":true});
+    assert!(!phone.takes(&gone), "one that is asked no more");
+}
+
 /// The list of old sessions opens only on the computer where they are. The phone says so, and "Not now" is what it can answer.
 #[tokio::test]
 async fn an_agent_that_asks_for_old_sessions_gets_only_a_no_from_the_phone() {

@@ -1476,7 +1476,7 @@ fn a_ready_routine_is_there_with_one_press_and_says_what_came_of_it() {
     let id = s.window.nova.desk.routines()[0].id;
     let row = format!("#itself-{id}");
     let says = s.says(&row);
-    assert!(says.starts_with("Summarize what came in overnight") && says.ends_with(" at 8:00"), "{says}");
+    assert!(says.starts_with("Summarize overnight messages") && says.ends_with(" at 8:00"), "{says}");
     s.press(&format!("{row} .entry"));
     s.press(&format!("{row} [data-does=\"now\"]"));
     // Opened, the line of that run says it, and leads there. Closed, there is only its name and when it comes.

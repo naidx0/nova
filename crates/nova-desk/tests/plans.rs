@@ -531,6 +531,58 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     assert!(lines(&world, 1).0.starts_with("Limit resets at "));
 }
 
+/// With the next message it was only a line over the box. Put aside it waits there, and opened again it is whole.
+#[test]
+fn a_plan_that_was_put_aside_waits_behind_the_next_message_too() {
+    for aside in [false, true] {
+        let mut world = World::new(&["List the prices", "Link the list"]);
+        let home = world.home;
+        let did = Body::Did(tools::Did {
+            sign_in: None,
+            drew: None,
+            sorted: None,
+            leads: None,
+            shown: false,
+            what: tools::What::Plan,
+            thing: Some(home),
+            name: "Prices".into(),
+            no: None,
+            picture: None,
+            set: None,
+            said: None,
+        });
+        world.all[0].add(home, did);
+        world.rest();
+        let plan = AtBox::Plan(world.plan().version());
+        let says = |world: &mut World, text: &str| {
+            world.app.desk.typed(home, text);
+            world.app.desk.send(home, None);
+            world.act();
+            world.rest();
+        };
+        let is = |world: &World| {
+            let desk = &world.app.desk;
+            (desk.plan_comes(home).is_some(), desk.is_put_aside(home, AtBox::Plan(world.plan().version())))
+        };
+        world.app.desk.puts_aside(home, &[plan], aside);
+        says(&mut world, "And the prices?");
+        assert_eq!(is(&world), (aside, aside));
+        world.app.desk.puts_aside(home, &[plan], false);
+        assert_eq!(is(&world), (aside, false), "opened it stands there whole");
+        says(&mut world, "Never mind.");
+        assert_eq!(is(&world), (false, false), "{aside}: who writes on past an open one is done with it");
+        world.app.desk.puts_aside(home, &[plan], true);
+        for (settled, there) in [(true, false), (false, true)] {
+            world.app.desk.settle(home, settled);
+            world.act();
+            world.rest();
+            assert_eq!(is(&world).0, there, "settled: {settled}");
+        }
+        world.writes(0, "List all prices");
+        assert!(!is(&world).1, "what is written in it makes it another one, and nobody has seen that");
+    }
+}
+
 /// It stood beside the talk by itself and over the box as well. Now it is at the box, once, as the last word of its agent,
 /// and its page comes when one wants to change it.
 #[test]

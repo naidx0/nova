@@ -552,6 +552,14 @@ textarea::placeholder,input::placeholder {color:var(--hint);opacity:1}
 .question h3 {display:flex;align-items:baseline;gap:8px;font:var(--name)}
 .question h3 .cell {flex:none;translate:0 2px}
 .question h3 small {flex:none;margin-left:auto}
+.question .minimize {flex:none;align-self:center;position:relative;width:44px;height:44px;margin:-12px -10px -12px -4px}
+.question h3 small:empty {display:none}
+.question h3 small:empty+.minimize {margin-left:auto}
+.minimize::before {content:"";position:absolute;inset:21px 14px;height:2px;background:var(--quiet)}
+.aside {display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 12px;text-align:left}
+.aside .cell {flex:none}
+.aside .clip {flex:1;min-width:0}
+.aside small {flex:none;color:var(--quiet)}
 .question [aria-checked=true] {box-shadow:inset 0 0 0 1.5px var(--ink)}
 .answers.dotted {grid-template-columns:1fr 1fr 44px}
 .question .answers .dots {min-height:46px;padding:21px 13px;color:var(--quiet);background:radial-gradient(circle,currentColor 1.5px,transparent 2px) center/6px 6px repeat-x content-box}

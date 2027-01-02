@@ -11,7 +11,7 @@ pub mod strokes;
 mod tests;
 mod view;
 
-pub use comes::{Dismissed, actions, changed, draw as comes, offered, put_off, stands, start_id, way};
+pub use comes::{Dismissed, actions, aside, changed, draw as comes, named, offered, put_off, stands, start_id, way};
 pub use glass::list;
 pub use view::{Page, SHEET, page_id, reads};
 
