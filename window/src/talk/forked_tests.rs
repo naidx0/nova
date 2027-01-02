@@ -129,3 +129,20 @@ fn over_the_box_of_a_fork_stands_what_waits_in_its_copy() {
     s.until("it says so", |s| s.says(".crew-switch") == "1 file in the project now");
     assert_eq!(s.window.nova.here(), Some(new));
 }
+
+/// Behind the three dots over the talk, and of one that was settled as well. That one stays settled.
+#[test]
+fn a_settled_session_is_forked_from_its_own_menu() {
+    let (mut s, first, _) = shop();
+    s.window.nova.act(|d| d.settle(first, true));
+    s.until("it is settled", |s| s.window.nova.desk.thing(first).is_some_and(|it| it.settled));
+    s.window.nova.act(|d| d.go(View::Thing(first)));
+    s.run(400.0);
+    let pane = s.window.nova.desk.tab().unwrap().at;
+    s.press(&format!("#more-{pane}"));
+    s.run(400.0);
+    s.press_with(in_menu(&s, "Fork").expect("in its own menu"), PointerButton::Primary);
+    let new = forked(&mut s, first);
+    let settled = |id| s.window.nova.desk.thing(id).unwrap().settled;
+    assert!(settled(first) && !settled(new));
+}
