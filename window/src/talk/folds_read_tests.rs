@@ -133,7 +133,8 @@ fn storm(seed: u64, how: &(&str, f32, f32, bool, usize), worst: &mut Worst) {
     let mut asked = false;
     // The line that was opened while one read the end: the talk goes on with both, as in the storm of `stands_tests`.
     let mut opened: Option<NodeId> = None;
-    for step in 0..50 {
+    let others = [nova_model::ThingId::new(), nova_model::ThingId::new()];
+    for step in 0..50_u64 {
         let what = any(17);
         let when = format!("storm {seed}, step {step}, did {what}");
         t.s.over_nothing();
@@ -207,6 +208,11 @@ fn storm(seed: u64, how: &(&str, f32, f32, bool, usize), worst: &mut Worst) {
                             hears(&mut t, said("And now the next thing."));
                         }
                     }
+                }
+                // Two other sessions write to this one meanwhile (#756).
+                if (step + seed) % 4 == 0 {
+                    let text = format!("Part {step} is right.\n\n{}", "The till says so. ".repeat(step as usize % 40));
+                    hears(&mut t, super::passed_tests::from(others[step as usize / 8 % 2], &text));
                 }
                 for picture in 0..90 {
                     t.s.frame();

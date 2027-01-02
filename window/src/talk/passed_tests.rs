@@ -25,7 +25,7 @@ fn call(tool: Tool, target: &str, result: &str) -> Body {
     Body::Call(Call { tool, target, result, state: CallState::Done, took, ..Call::default() })
 }
 
-fn from(by: ThingId, text: &str) -> Body {
+pub(super) fn from(by: ThingId, text: &str) -> Body {
     let (by, sent) = (Who::Agent(by), Sent::Taken);
     Body::Said(Said {
         by,
@@ -180,7 +180,7 @@ fn all_of_theirs_are_one_press_away_and_each_that_waits_can_be_cancelled() {
         .into_iter()
         .map(|it| s.window.ui.attr(it, "aria-label").and_then(|it| it.text()).unwrap_or_default().to_string())
         .collect();
-    assert_eq!(whose, ["Cancel: Wait with the receipts.", "Cancel: No, go on with them."]);
+    assert_eq!(whose, ["Cancel: No, go on with them.", "Cancel: Wait with the receipts."], "the newest first");
     s.press(".row-hops .hop-every");
     s.run(400.0);
     assert_eq!(s.all(".trace-rows").len(), 1, "{}", s.text());
@@ -532,6 +532,90 @@ fn a_message_opens_in_its_place_and_shuts_again() {
     s.press(".hop-there");
     s.run(300.0);
     assert_eq!(thing(&s), other);
+}
+
+/// Several that came one behind the other: the line says the newest, and who opens it finds that one first. One that comes while they
+/// read there goes under the others, and no line moves.
+#[test]
+fn who_opens_several_finds_the_newest_first_and_reads_on_when_one_more_comes() {
+    let (mut s, _, other) = three();
+    let here = thing(&s);
+    let all = ["The first.", "The second.", "The third."].map(|it| from(other, it));
+    hears_in(&mut s, here, [words("I wait.")].into_iter().chain(all));
+    let row = s.says(".row-hops");
+    assert!(row.contains("The third.") && row.contains("3 messages") && !row.contains("The first."), "{row}");
+    s.press(".row-hops .work-line");
+    s.run(600.0);
+    let each = |s: &Screen| s.each(".hop-one .answer");
+    assert_eq!(each(&s), ["The third.", "The second.", "The first."]);
+    let first = s.all(".hop-one")[0];
+    let was = s.rect(first);
+    comes(&mut s, 5, from(other, "The fourth."));
+    s.run(600.0);
+    assert_eq!(each(&s), ["The third.", "The second.", "The first.", "The fourth."]);
+    assert_eq!((s.all(".hop-one")[0], s.rect(first)), (first, was), "what one reads stays");
+    assert!(s.says(".row-hops .work-line").contains("4 messages"));
+    for _ in 0..2 {
+        s.press(".row-hops .work-line");
+        s.run(600.0);
+    }
+    assert_eq!(each(&s), ["The fourth.", "The third.", "The second.", "The first."]);
+}
+
+/// No way to a session that is not there for the one who looks: it was deleted, or its computer does not answer. It comes back with
+/// that computer.
+#[test]
+fn what_cannot_be_opened_has_no_button_for_it() {
+    let mut s = Screen::new();
+    s.say("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    let (here, now) = (thing(&s), crate::nova::now());
+    let space = nova_model::Workspace::new(nova_model::WorkspaceId::new(), "Shop".into(), None, now);
+    let far = nova_model::Thing::new(
+        ThingId::new(),
+        space.id,
+        nova_model::Kind::Thread { pick: None },
+        "Old receipts".into(),
+        now,
+    );
+    let other = far.id;
+    const ROAD: &str = "ssh:desktop";
+    let comes = |s: &mut Screen| {
+        let rows = vec![nova_model::Row::Workspace(space.clone()), nova_model::Row::Thing(far.clone())];
+        let host = nova_model::Host {
+            id: nova_model::HostId(uuid::Uuid::from_u128(7)),
+            name: "Desktop".into(),
+            system: "windows".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        s.window.nova.act(|d| {
+            d.link(ROAD);
+            let (start, nova) = (nova_model::StartId::new(), ThingId::new());
+            d.hear(ROAD, Down::Welcome { protocol: nova_model::PROTOCOL, host, start, nova });
+            d.hear(ROAD, Down::Rows { rev: 1, rows, anew: true });
+        });
+        s.run(300.0);
+    };
+    comes(&mut s);
+    hears_in(&mut s, here, [words("I wait."), from(other, "Those of June."), from(ThingId::new(), "Those of May.")]);
+    for n in 0..s.all(".row-hops .work-line").len() {
+        let line = s.all(".row-hops .work-line")[n];
+        s.press_with(line, PointerButton::Primary);
+        s.run(600.0);
+    }
+    let ways = |s: &Screen| s.all(".hop-there").len();
+    assert_eq!(
+        (s.all(".hop-one").len(), ways(&s)),
+        (2, 1),
+        "one leads to the far one, and none to the deleted one: {}",
+        s.says(".row-hops")
+    );
+    s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
+    s.run(300.0);
+    assert!(s.says(".row-hops").contains("Those of June."), "it is still open");
+    assert_eq!(ways(&s), 0, "{}", s.says(".row-hops"));
 }
 
 /// What was sent says to whom and how it stands, and what comes back stands under it, in one line until one opens it.

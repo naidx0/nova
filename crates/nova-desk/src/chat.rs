@@ -4409,14 +4409,15 @@ mod tests {
                 shown: false,
             })
         };
-        for seed in 1..=600_u64 {
+        // And as many in which two other sessions write to this one (#756).
+        for (seed, talks) in [false, true].into_iter().flat_map(|talks| (1..=600_u64).map(move |it| (it, talks))) {
             let mut now = seed;
             let mut to = |n: u64| {
                 now = now.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                 (now >> 33) % n
             };
             let mut any = |n: u64, rev: u64| {
-                let body = match to(18) {
+                let body = match to(if talks { 22 } else { 18 }) {
                     0..5 => Body::Thought { text: format!("Thought {n}"), took: Some(900) },
                     5..9 => Body::Words { text: format!("Words {n}"), done: true },
                     9 => Body::Words { text: String::new(), done: false },
@@ -4424,6 +4425,10 @@ mod tests {
                     13 => step(Tool::Run, CallState::Running),
                     14 | 15 => step(Tool::Agent, CallState::Done),
                     16 => plan(),
+                    it @ 18.. => match said(Sent::Taken) {
+                        Body::Said(said) => Body::Said(Said { by: Who::Agent(ThingId(id(900 + it % 2))), ..said }),
+                        other => other,
+                    },
                     _ => Body::Ended(Ended::default()),
                 };
                 item(n, rev, Some(1), body)
@@ -4447,8 +4452,10 @@ mod tests {
                     }
                     4 if rev < 7 => chat.take_older((1..first).rev().map(|n| any(n, 1)).collect()),
                     5 => {
-                        let opens = |id: &RowId| matches!(id.part, Part::Rest | Part::Live);
-                        let line = chat.slots.iter().map(|s| s.id).find(opens);
+                        let says = |id: &RowId| chat.item(id.item).is_some_and(|i| chat.talks.has(i.n));
+                        let opens = |id: &RowId| matches!(id.part, Part::Rest | Part::Live) || talks && says(id);
+                        let all: Vec<_> = chat.slots.iter().map(|s| s.id).filter(opens).collect();
+                        let line = all.get(if talks { rev as usize * 5 % all.len().max(1) } else { 0 }).copied();
                         line.into_iter().for_each(|id| chat.unfold(id));
                     }
                     _ => {
@@ -4469,9 +4476,43 @@ mod tests {
                     it.slots.iter().map(|s| (s.id, s.inside, it.made.get(&s.id).cloned())).collect::<Vec<_>>()
                 };
                 let says = || chat.items.iter().map(|i| format!("{} {:?}", i.n, i.body)).collect::<Vec<_>>();
-                assert_eq!(shows(&chat), shows(&fresh), "seed {seed}, {rev}: {:#?}", says());
+                assert_eq!(shows(&chat), shows(&fresh), "seed {seed}, {rev}, others write {talks}: {:#?}", says());
             }
         }
+    }
+
+    /// Who opens a message and shuts it again finds all else as it stood (#756). It counted as a step that was shut, and those
+    /// beside such a one stay in sight.
+    #[test]
+    fn a_message_that_was_open_leaves_the_steps_as_they_stood() {
+        let step = |it: &str| Body::Call(Call { tool: Tool::Read, target: it.into(), ..Call::default() });
+        let by = |body| match body {
+            Body::Said(said) => Body::Said(Said { by: Who::Agent(ThingId(id(900))), ..said }),
+            other => other,
+        };
+        let words = |it: &str| Body::Words { text: it.into(), done: true };
+        let thought = |it: &str| Body::Thought { text: it.into(), took: Some(900) };
+        let all =
+            [words("I look."), step("a"), thought("It rounds"), by(said(Sent::Taken)), step("b"), step("c"), step("d")];
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        chat.time(STANDS);
+        chat.begin(all.into_iter().zip(1..).map(|(body, n)| item(n, 1, Some(1), body)).collect());
+        chat.time(3 * STANDS);
+        let shows =
+            |it: &Chat| it.slots.iter().map(|s| (s.id, s.inside, it.made.get(&s.id).cloned())).collect::<Vec<_>>();
+        let stood = shows(&chat);
+        let message = RowId { item: ItemId(id(4)), part: Part::Item };
+        assert!(stood.iter().any(|it| it.0 == message), "{stood:#?}");
+        for open in [true, false] {
+            chat.unfold(message);
+            assert_eq!(shows(&chat), stood, "open: {open}");
+        }
+        chat.take(vec![item(8, 2, Some(1), step("d"))]);
+        let mut fresh = Chat::new(ThingId(id(0)), false);
+        fresh.time(3 * STANDS);
+        fresh.begin(chat.items.iter().cloned().collect());
+        [&mut chat, &mut fresh].map(|it| it.time(6 * STANDS));
+        assert_eq!(shows(&chat), shows(&fresh), "and with one more step");
     }
 
     /// What can come of an item, by its kind: a step ends, words grow and a message is taken.
