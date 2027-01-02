@@ -120,6 +120,8 @@ impl Host {
         let mut core = self.core();
         if let Ok((Some(all), _)) = core.store.write(Keep::Disk, |w| outs(w, self, &[it])) {
             core.say_signed(all);
+            // "Everything" can have become a word for one more by now.
+            self.leaving.notify_one();
         }
     }
 
@@ -209,7 +211,8 @@ impl Host {
             return Went::Waits;
         }
         let did = self.asking(&*agent, agent.signs_out_of(plan.into())).await;
-        let info = self.look(&*agent, crate::By::Passing).await;
+        // Not what somebody heard who began to ask before that.
+        let info = self.look(&*agent, crate::By::Nova).await;
         match did {
             true if is_in(&info) => Went::Stays,
             true => Went::Out,
