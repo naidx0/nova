@@ -125,7 +125,7 @@ pub fn starts(it: &Installed) -> Result<(), String> {
         read(&it.file)
     };
     // It may have changed since the person read its name.
-    let link = link.filter(|link| link.runs == it.runs).ok_or_else(|| format!("{} is not there any more.", it.name))?;
+    let link = link.filter(|link| link.runs == it.runs).ok_or_else(|| format!("{} no longer exists.", it.name))?;
     let mut line: Vec<_> = format!("\"{}\" {}\0", link.runs.display(), link.with).encode_utf16().collect();
     let at = Some(PathBuf::from(link.at)).filter(|it| it.is_dir());
     let at = at.or_else(|| link.runs.parent().map(Path::to_owned)).unwrap_or_default();
@@ -161,7 +161,7 @@ pub fn starts(it: &Installed) -> Result<(), String> {
     };
     done.map_err(|why| {
         if why.code() == ERROR_ELEVATION_REQUIRED.to_hresult() {
-            format!("{} runs with admin rights, so Nova cannot reach it.", it.name)
+            format!("{} runs as administrator, so Nova can't access it.", it.name)
         } else {
             format!("{} did not open: {}", it.name, why.message())
         }

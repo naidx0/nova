@@ -2070,7 +2070,7 @@ fn fold(
         <button class="took digits" class:open={open} title={about} aria-expanded={open.to_string()} aria-label={named}
             on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
             if !failed.is_empty() { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
-            {says}<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+            <span class="fades">{says}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
             if !failed.is_empty() { <span class="told-result told-wrong">{failed}</span> }
         </button>
     )

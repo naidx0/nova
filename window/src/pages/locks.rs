@@ -86,6 +86,11 @@ impl Locks {
     pub fn is_done(&self) -> bool {
         !self.works
     }
+
+    /// As when so many are kept that they are not counted yet.
+    pub fn is_counting(&mut self, yes: bool) {
+        self.works = yes;
+    }
 }
 
 /// Another computer shows this one, and Hello is at the computer itself.
