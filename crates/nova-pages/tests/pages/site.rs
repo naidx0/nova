@@ -137,6 +137,12 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     };
     let (path, query) = path.split_once('?').unwrap_or((&path, ""));
     let (more, page) = match path {
+        "/app/signed-cookie" => {
+            ("Set-Cookie: signed_path=old; Path=/app; HttpOnly\r\n".into(), "<title>set</title>".into())
+        }
+        "/app/signed-check" => {
+            (String::new(), format!("<title>{}</title>", if cookie.contains("signed_path=") { "in" } else { "out" }))
+        }
         "/next-key" => new_key(&cookie, &mut *all.lock().ok()?),
         _ => answer(path, query, &body, &cookie, port),
     };

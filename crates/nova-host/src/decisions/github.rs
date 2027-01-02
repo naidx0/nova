@@ -820,6 +820,29 @@ git.shop.example
     }
 
     /// GitHub with these talks. It gives what it is asked for and no more.
+    #[test]
+    fn signed_status_network_and_unrecognised_errors_are_not_signed_out() {
+        struct Failed(&'static str);
+        impl Gh for Failed {
+            fn say(&self, _: &Path, _: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
+                Ok(nova_changes::Heard { code: 1, out: String::new(), err: self.0.into() })
+            }
+        }
+        for error in [
+            "error: failed to connect to api.github.com: no such host",
+            "lookup api.github.com: temporary failure in name resolution",
+            "Could not resolve host: api.github.com",
+            "TLS handshake failed",
+            "unexpected response from proxy",
+        ] {
+            assert_eq!(at(Failed(error)).stands().map(|it| it.is), Some(Is::Wrong), "{error}");
+        }
+        assert_eq!(
+            at(Failed("You are not logged into any GitHub hosts.")).stands().map(|it| it.is),
+            Some(Is::SignedOut)
+        );
+    }
+
     struct Talks {
         all: Mutex<Vec<Value>>,
         me: Mutex<&'static str>,

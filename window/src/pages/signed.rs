@@ -1516,3 +1516,25 @@ fn writes(nova: &mut Nova, door: &str, name: &str, words: &str) {
     });
     anew(nova, None);
 }
+
+#[cfg(test)]
+mod pending_signed_tests {
+    use super::*;
+
+    #[test]
+    fn signed_a_later_window_report_does_not_cancel_queued_cookie_deletion() {
+        let mut signed = Signed::default();
+        signed.all.push(Site {
+            site: "shop.example".into(),
+            address: "https://shop.example".into(),
+            clears: true,
+            at: 10,
+            ..Site::default()
+        });
+        let reported =
+            SignedSite { site: "shop.example".into(), address: "https://shop.example".into(), on: true, at: 20 };
+        signed.takes_over(&[reported], &[], 30);
+        assert!(signed.all[0].clears, "no browser has acknowledged deletion");
+        assert!(!signed.all[0].signed, "the queued deletion still owns the old cookies");
+    }
+}

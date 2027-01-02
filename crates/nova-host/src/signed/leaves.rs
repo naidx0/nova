@@ -265,6 +265,43 @@ mod tests {
 
     const HOUR: Ms = 3_600_000;
 
+    #[test]
+    fn a_failed_model_check_preserves_signed_plans() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = nova_store::Store::open(&folder.path().join("nova.db")).unwrap();
+        store
+            .write(Keep::Soon, |w| {
+                let mut info = AgentInfo {
+                    name: "omp".into(),
+                    version: Some("1".into()),
+                    signed_in: Some(true),
+                    models: vec![nova_model::ModelInfo {
+                        id: "anthropic/opus".into(),
+                        label: "Opus".into(),
+                        efforts: vec![],
+                        usual: None,
+                        is: None,
+                    }],
+                    ..AgentInfo::default()
+                };
+                plans_in(w, &info)?;
+                let before = plans(w, "omp")?;
+                info.models.clear();
+                info.signed_in = None;
+                plans_in(w, &info)?;
+                assert_eq!(plans(w, "omp")?, before);
+                info.catalog_failed = true;
+                plans_in(w, &info)?;
+                assert_eq!(plans(w, "omp")?, before);
+                info.catalog_failed = false;
+                info.signed_in = Some(false);
+                plans_in(w, &info)?;
+                assert!(plans(w, "omp")?.is_empty());
+                Ok(())
+            })
+            .unwrap();
+    }
+
     /// The clock was a day ahead and was put right. The day after that moment is over, and still nobody knows when it was.
     #[test]
     fn a_moment_that_was_still_to_come_at_a_look_never_counts_as_later() {

@@ -698,7 +698,7 @@ fn a_sign_out_of_one_account_leaves_every_other_one_in() {
         (&[("Work", None)], "", &[("Home", None)], &[]),
         (&[("Work", None)], "", &[("", None)], &[first]),
         (&[("Work", None), ("Home", None)], "2", &[("", None)], &[]),
-        (&[("", None), ("", None)], "2", &[("", None), ("", None)], &[second]),
+        (&[("", None), ("", None)], "2", &[("", None), ("", None)], &[]),
         (&[("Work", None)], "", &[("Work", None), ("Work", None)], &[]),
     ] {
         let mut it = All::new(2);
@@ -715,6 +715,20 @@ fn a_sign_out_of_one_account_leaves_every_other_one_in() {
         assert_eq!(said, out.iter().map(|it| OutOf::Account((*it).into())).collect::<Vec<_>>(), "{case}");
         assert!(it.app.desk.in_too(&what, MAC).is_empty(), "it was said already: {case}");
     }
+}
+
+#[test]
+fn default_account_names_are_only_identity_on_the_computer_where_pressed() {
+    let mut it = All::new(2);
+    for at in [MAC, STUDIO] {
+        has(&mut it, at, &[("", None), ("", None)]);
+    }
+    let what = it.app.desk.account_at(MAC, "claude", "2");
+    assert!(it.app.desk.in_too(&what, MAC).is_empty());
+    it.app.desk.sign_out(&what, &[MAC, STUDIO]);
+    it.rest();
+    assert_eq!(it.outs(MAC).iter().map(|it| &it.of).collect::<Vec<_>>(), [&OutOf::Account("claude@2".into())]);
+    assert!(it.outs(STUDIO).is_empty());
 }
 
 /// It said "on all computers", and on one of them another account stays.

@@ -363,6 +363,46 @@ async fn a_look_from_before_a_sign_out_does_not_say_that_one_stays() {
 
 const DAY: Ms = 24 * 3_600_000;
 
+#[tokio::test]
+async fn signed_everything_tracks_a_plan_first_seen_after_the_window_acknowledges() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let (gpt, kimi) = ("openai-codex/gpt", "moonshot/kimi");
+    agents(at, &[omp(&[gpt])]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    sees(&mut w, &[gpt]).await;
+    let said = nova_store::now();
+    says(&mut w, OutOf::All, said).await;
+    done(&mut w, &[plan("openai-codex")]).await;
+    w.ok(Act::SignOuts(vec![SignOut { of: OutOf::All, on: w.on.unwrap(), at: said, stays: false, done: true }])).await;
+    agents(at, &[omp(&[kimi])]);
+    sees(&mut w, &[kimi]).await;
+    looked_again(&mut w).await;
+    assert!(order(&w, &plan("moonshot")).is_some(), "the window's acknowledgement lost the second plan");
+    done(&mut w, &[plan("moonshot")]).await;
+    assert!(left(at).contains(&"omp of moonshot".to_owned()));
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_terminal_does_not_cancel_an_older_sign_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let command = if cfg!(windows) { "cmd.exe /c exit 1" } else { "/bin/sh -c 'exit 1'" };
+    agents(at, &[with(one("only"), "sign_in", command)]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    looks(&mut w).await;
+    let said = nova_store::now();
+    w.wait(5).await;
+    let thing = w.make(Kind::Terminal { shell: Some(command.into()) }).await;
+    let mut pane = crate::terminal::pane::Pane::open(at, thing);
+    pane.until("the failed sign-in ended", |p| p.copy.now.as_ref().is_some_and(|it| it.ended.is_some())).await;
+    says(&mut w, account("only"), said).await;
+    done(&mut w, &[account("only")]).await;
+    assert_eq!(left(at), ["only"]);
+}
+
 /// The engine wrote down that these signed in tomorrow, while the clock of its computer was wrong.
 fn signed_in_tomorrow(at: &Path, accounts: &[&str], plan: &str) {
     let (ahead, mut store) = (nova_store::now() + DAY, nova_store::Store::open(&at.join("nova.db")).unwrap());

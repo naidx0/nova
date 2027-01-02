@@ -52,6 +52,25 @@ pub const ALL: &[(&str, fn())] = &[
 /// What the test site takes from ada. Nobody may find it anywhere else.
 const PASS: &str = "tiger-4711-ada";
 
+#[cfg(windows)]
+#[test]
+fn signed_out_clears_path_cookies_in_a_second_window() {
+    let data = Data::new();
+    let first = World::new(data.path());
+    first.open_as(Profile::Mine, "/app/signed-cookie");
+    let second = World::new(data.path());
+    let check = second.open_as(Profile::Mine, "/app/signed-check");
+    second.until("the path cookie exists", || second.heard(check, |n| *n == News::Title("in".into())));
+    let done = Rc::new(Cell::new(false));
+    let into = done.clone();
+    first.pages.sign_out(&first.site.at("/"), move || into.set(true));
+    first.until("the origin was cleared", || done.get());
+    second.clear();
+    second.pages.go(check, &second.site.at("/app/signed-check"));
+    second.until("the second window loaded", || second.heard(check, |n| matches!(n, News::Loaded { .. })));
+    assert!(second.heard(check, |n| *n == News::Title("out".into())), "a cookie below /app survived origin sign-out");
+}
+
 /// A key store in memory. The real one is only for the tests below that say so.
 #[derive(Default)]
 struct Pretend(RefCell<BTreeMap<String, Vec<u8>>>);

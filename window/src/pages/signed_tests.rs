@@ -394,9 +394,9 @@ fn the_row_of_a_site_says_that_one_signs_out_until_the_browser_is_done() {
     s.until("the row is gone", |s| s.all(ROW).is_empty());
 }
 
-/// Whoever is in again before the browser was done stays, and nothing of it is taken away later.
+/// A sign-in report cannot cancel cookie deletion that a browser has not acknowledged.
 #[test]
-fn who_signs_in_again_before_the_browser_was_done_stays() {
+fn signed_cookie_deletion_survives_a_sign_in_report_before_the_browser_is_ready() {
     let mut s = Screen::new();
     signs_in(&mut s, &[SHOP]);
     s.until("it is in the list", |s| how(s, SHOP) == [How::In]);
@@ -404,10 +404,14 @@ fn who_signs_in_again_before_the_browser_was_done_stays() {
     signed::signs_out(&mut s.window.nova, SHOP);
     rests(&mut s);
     signs_in(&mut s, &[SHOP]);
-    s.until("one is in again", |s| how(s, SHOP) == [How::In] && !waits(s));
-    let mut s = s.again();
     rests(&mut s);
-    assert_eq!((how(&s, SHOP), left(&s).len(), waits(&s)), (vec![How::In], 0, false));
+    assert!(waits(&s), "the browser has not deleted the old cookies");
+    assert!(signed::open_to(&s.window.nova).is_empty());
+    let mut s = s.again();
+    s.until("the browser finishes", |s| !waits(s) && how(s, SHOP).is_empty());
+    assert_eq!(left(&s), [SHOP]);
+    signs_in(&mut s, &[SHOP]);
+    s.until("a new sign-in works", |s| how(s, SHOP) == [How::In]);
 }
 
 #[test]
