@@ -1,7 +1,7 @@
 //! A plugin on its way to another computer of the person: what it is made of, and only the files that it came with.
 use super::*;
 use nova_model::{
-    Server, ServerId,
+    NoCode, Server, ServerId,
     carry::{Beside, Carried, CarriedFile, Carries},
 };
 use nova_store::Write;
@@ -96,17 +96,20 @@ fn told_all(w: &mut Write) -> nova_store::Result<()> {
     w.workspaces()?.into_iter().try_for_each(|space| skills::changed(w, space.id))
 }
 
+/// The one of this name. Each that is added has an id of its own, also when it is the same one again.
+pub(crate) fn named(w: &Write, name: &str) -> nova_store::Result<Option<Uuid>> {
+    Ok(w.all_kept::<Installed>(PLUGINS)?.into_iter().find(|(_, it)| it.view.name == name).map(|it| it.0))
+}
+
 /// Its services that are off. None: it is not here.
-pub(crate) fn off(w: &Write, name: &str) -> nova_store::Result<Option<Vec<ServerId>>> {
-    let all = w.all_kept::<Installed>(PLUGINS)?;
-    let Some((_, plugin)) = all.into_iter().find(|(_, it)| it.view.name == name) else { return Ok(None) };
+pub(crate) fn off(w: &Write, id: Uuid) -> nova_store::Result<Option<Vec<ServerId>>> {
+    let Some(plugin) = w.kept::<Installed>(PLUGINS, id)? else { return Ok(None) };
     let of = w.servers()?.into_iter().filter(|it| !it.on && plugin.servers.contains(&it.id));
     Ok(Some(of.map(|it| it.id).collect()))
 }
 
-pub(crate) fn goes(w: &mut Write, name: &str) -> nova_store::Result<Option<Aside>> {
-    let all = w.all_kept::<Installed>(PLUGINS)?;
-    let Some((id, plugin)) = all.into_iter().find(|(_, it)| it.view.name == name) else { return Ok(None) };
+pub(crate) fn goes(w: &mut Write, id: Uuid) -> nova_store::Result<Option<Aside>> {
+    let Some(plugin) = w.kept::<Installed>(PLUGINS, id)? else { return Ok(None) };
     let mut servers = vec![];
     for id in &plugin.servers {
         servers.extend(crate::servers::carries::goes(w, *id)?);
@@ -117,6 +120,9 @@ pub(crate) fn goes(w: &mut Write, name: &str) -> nova_store::Result<Option<Aside
 }
 
 pub(crate) fn comes(w: &mut Write, it: Aside) -> nova_store::Result<()> {
+    if named(w, &it.plugin.view.name)?.is_some() {
+        return crate::tools::refuse(NoCode::Clash, "Something new has its name here, so nothing was changed.");
+    }
     it.servers.into_iter().try_for_each(|it| crate::servers::carries::comes(w, it))?;
     w.keep(PLUGINS, it.plugin.view.id, Some(&it.plugin))?;
     told_all(w)
@@ -167,6 +173,13 @@ impl Host {
             });
         }
         Ok(all)
+    }
+
+    /// The one of this name: its id and its stamp.
+    pub(crate) fn plugin_at(self: &Arc<Self>, name: &str) -> Came<Option<(Uuid, Uuid)>> {
+        let Some(it) = self.installed()?.into_iter().find(|it| it.view.name == name) else { return Ok(None) };
+        let files = came_with(&self.bundle(&it), &it).unwrap_or_default();
+        Ok(Some((it.view.id, stamp(&files, &it.view.parts))))
     }
 
     /// For the other computer, which was told of it with this stamp.

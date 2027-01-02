@@ -852,12 +852,16 @@ pub fn reads(doc: &mut Document, at: NodeId, line: &Line) -> NodeId {
         Is::Added => ("ch-code came", Some("Added")),
         Is::Removed => ("ch-code went", Some("Removed")),
     };
+    let more = (line.cut > 0).then(|| format!("{} more characters", line.cut));
     ui!(retain doc, at =>
         <div class={class} aria-label={heard.map(|it| format!("{it}: {}", line.text))}>
             <span class="ch-number" aria-hidden="true">{line.n.to_string()}</span>
-            <span class="ch-text">for (i, (range, marked)) in pieces(line).into_iter().enumerate(), key = i {
-                <span class:ch-mark={marked}>{&line.text[range]}</span>
-            }</span>
+            <span class="ch-text">
+                for (i, (range, marked)) in pieces(line).into_iter().enumerate(), key = i {
+                    <span class:ch-mark={marked}>{&line.text[range]}</span>
+                }
+                if let Some(it) = more { <span class="ch-after">{it}</span> }
+            </span>
         </div>
     )
 }

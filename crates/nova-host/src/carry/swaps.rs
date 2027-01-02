@@ -46,6 +46,9 @@ struct Swap {
     /// Of a plugin: its services that were off when it came.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     off: Vec<ServerId>,
+    /// Of a skill that goes back: by this id the one in its place goes aside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aside: Option<Uuid>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -74,6 +77,41 @@ fn all(w: &Write) -> nova_store::Result<Vec<(Uuid, Swap)>> {
     w.all_kept(SWAPS)
 }
 
+/// The one from before is here, as the person wanted it, so nobody offers them these two again.
+fn ends(w: &mut Write, id: Uuid, about: Uuid) -> nova_store::Result<()> {
+    w.keep::<Swap>(SWAPS, id, None)?;
+    decides(w, about)
+}
+
+fn decides(w: &mut Write, about: Uuid) -> nova_store::Result<()> {
+    let mut all: Vec<Uuid> = w.kept(DECIDED, Uuid::nil())?.unwrap_or_default();
+    all.retain(|it| *it != about);
+    all.push(about);
+    all.drain(..all.len().saturating_sub(DECISIONS));
+    w.keep(DECIDED, Uuid::nil(), Some(&all))
+}
+
+/// This setting is to be what was said last, so what was said before waits for no window any more.
+fn orders(w: &mut Write, id: Uuid, it: &Swap) -> nova_store::Result<()> {
+    for (before, mut had) in all(w)?.into_iter().filter(|(_, had)| had.key == it.key) {
+        if let Old::Setting { waits, .. } = &mut had.old
+            && std::mem::take(waits)
+        {
+            w.keep(SWAPS, before, Some(&had).filter(|had| !had.undone))?;
+        }
+    }
+    w.keep(SWAPS, id, Some(it))
+}
+
+/// What no window has set so far counts as if it was.
+pub(super) fn to_be(w: &Write) -> nova_store::Result<Vec<(String, String, Ms)>> {
+    let waits = |(_, it): (Uuid, Swap)| match it.old {
+        Old::Setting { to, waits: true, .. } => Some((it.key, to, it.at)),
+        _ => None,
+    };
+    Ok(all(w)?.into_iter().filter_map(waits).collect())
+}
+
 impl Host {
     fn swap(self: &Arc<Self>, id: Uuid) -> Came<Option<Swap>> {
         self.write(Keep::Soon, |w| w.kept(SWAPS, id)).map_err(crate::failed)
@@ -89,11 +127,15 @@ impl Host {
 
     /// This very one stands here now.
     fn is_here(self: &Arc<Self>, kind: Carries, key: &str, is: Uuid) -> Came<bool> {
-        if kind != Carries::Service {
-            return Ok(self.one_here(kind, key)?.is_some_and(|had| had.stamp == is));
+        match kind {
+            Carries::Skill => Ok(self.skill_at(key)? == Some(Some(is))),
+            Carries::Plugin => Ok(self.plugin_at(key)?.is_some_and(|had| had.1 == is)),
+            Carries::Service => {
+                let all = self.write(Keep::Soon, |w| w.servers()).map_err(crate::failed)?;
+                Ok(all.iter().any(|had| had.name == key && servers::carries::is_still(had, is)))
+            }
+            Carries::Setting | Carries::Extension => Ok(self.one_here(kind, key)?.is_some_and(|had| had.stamp == is)),
         }
-        let all = self.write(Keep::Soon, |w| w.servers()).map_err(crate::failed)?;
-        Ok(all.iter().any(|had| had.name == key && servers::carries::is_still(had, is)))
     }
 
     /// It took that place before, and only the answer was lost. None: it did not. By the id in it the other one comes back.
@@ -124,12 +166,19 @@ impl Host {
     ) -> Came<Option<Uuid>> {
         let _one = self.swaps.lock().await;
         let (host, one) = (self.clone(), it.clone());
-        if let Some(before) = blocking(move || host.came_before(&one, over)).await? {
+        let before = move || {
+            host.settle_swaps();
+            host.came_before(&one, over)
+        };
+        if let Some(before) = blocking(before).await? {
             return Ok(before);
         }
         let id = Uuid::now_v7();
         let (host, one) = (self.clone(), it.clone());
-        blocking(move || host.puts_aside(id, &one, over, by)).await?;
+        let aside = blocking(move || host.puts_aside(id, &one, over, by)).await;
+        // What could not be ended has its way back in the list.
+        aside.inspect_err(|_| self.says_swaps())?;
+        let (kind, key, is) = (it.kind, it.key.clone(), it.stamp);
         let landed = match it.kind {
             Carries::Setting => Ok(None),
             Carries::Service => self.lands_service(&it).await.map(Some),
@@ -139,15 +188,16 @@ impl Host {
             }
         };
         let host = self.clone();
-        blocking(move || match landed {
-            Ok(new) => host.is_in_place(id, new).map(|()| Some(id)),
-            Err(no) => {
-                // What was here is the one thing that may not be missing. The next start tries it once more.
-                host.comes_back(id)?;
-                Err(no)
-            }
-        })
-        .await
+        let done = move || match landed {
+            Ok(_) => host.swap_stands(id).map(|()| Some(id)),
+            // What was here is the one thing that may not be missing. The new one can be there all the same, and only the word
+            // of it was not taken.
+            Err(no) => match host.settles_swap(id)? || !host.is_here(kind, &key, is)? {
+                true => Err(no),
+                false => Ok(Some(id)),
+            },
+        };
+        blocking(done).await.inspect_err(|_| self.says_swaps())
     }
 
     fn puts_aside(self: &Arc<Self>, id: Uuid, it: &Carried, over: Uuid, by: Option<String>) -> Came<()> {
@@ -168,109 +218,163 @@ impl Host {
             moving: true,
             undone: false,
             off: vec![],
+            aside: None,
         };
         match it.kind {
             Carries::Skill => {
                 self.keeps_swap(id, Some(&of(Old::Skill)))?;
                 let aside = self.puts_skill_aside(SkillGoneId(id), &it.key, over);
-                aside.or_else(|no| self.keeps_swap(id, None).and(Err(no)))
+                aside.or_else(|no| self.settles_swap(id).and(Err(no)))
             }
-            Carries::Plugin => self
-                .write(Keep::Disk, |w| {
-                    let aside = servers::plugin::carries::goes(w, &it.key)?.ok_or_else(changed)?;
+            Carries::Plugin => {
+                let one = self.plugin_at(&it.key)?.filter(|had| had.1 == over).ok_or_else(changed)?;
+                self.write(Keep::Disk, |w| {
+                    let aside = servers::plugin::carries::goes(w, one.0)?.ok_or_else(changed)?;
                     w.keep(SWAPS, id, Some(&of(Old::Plugin(Box::new(aside)))))
                 })
-                .map_err(crate::failed),
+                .map_err(crate::failed)
+            }
             Carries::Service => self
                 .write(Keep::Disk, |w| {
-                    let had = w.servers()?.into_iter().find(|had| had.name == it.key).ok_or_else(changed)?;
+                    let is = |had: &Server| had.name == it.key && servers::carries::is_still(had, over);
+                    let had = w.servers()?.into_iter().find(is).ok_or_else(changed)?;
                     servers::carries::goes(w, had.id)?;
                     w.keep(SWAPS, id, Some(&of(Old::Service { it: Box::new(had), new: None })))
                 })
                 .map_err(crate::failed),
             Carries::Setting => {
                 let (was, to) = had.value.clone().zip(it.value.clone()).ok_or_else(changed)?;
-                self.keeps_swap(id, Some(&of(Old::Setting { was, to, waits: true })))
+                let it = of(Old::Setting { was, to, waits: true });
+                self.write(Keep::Disk, |w| orders(w, id, &it)).map_err(crate::failed)
             }
             Carries::Extension => Err(failed(ANOTHER)),
         }
     }
 
-    fn is_in_place(self: &Arc<Self>, id: Uuid, came: Option<Uuid>) -> Came<()> {
-        let Some(mut it) = self.swap(id)? else { return Ok(()) };
-        match &mut it.old {
-            Old::Skill => self.links_skill(SkillGoneId(id)),
-            Old::Service { new, .. } => *new = came.map(ServerId),
-            Old::Plugin(_) => {
-                let off = self.write(Keep::Soon, |w| servers::plugin::carries::off(w, &it.key));
-                it.off = off.map_err(crate::failed)?.unwrap_or_default();
+    /// It stands there, and goes back with one press.
+    fn swap_stands(self: &Arc<Self>, id: Uuid) -> Came<()> {
+        let stands = |w: &mut Write| {
+            let Some(mut it) = w.kept::<Swap>(SWAPS, id)? else { return Ok(false) };
+            match &mut it.old {
+                Old::Service { new, .. } => {
+                    *new = w.servers()?.into_iter().find(|had| had.name == it.key).map(|it| it.id);
+                }
+                Old::Plugin(_) => {
+                    let new = servers::plugin::carries::named(w, &it.key)?;
+                    let off = new.map(|new| servers::plugin::carries::off(w, new)).transpose()?;
+                    it.off = off.flatten().unwrap_or_default();
+                }
+                Old::Skill | Old::Setting { .. } => {}
             }
-            _ => {}
+            (it.moving, it.undone, it.aside) = (false, false, None);
+            w.keep(SWAPS, id, Some(&it))?;
+            Ok(matches!(it.old, Old::Skill))
+        };
+        if self.write(Keep::Disk, stands).map_err(crate::failed)? {
+            self.links_skill(SkillGoneId(id));
         }
-        it.moving = false;
-        self.keeps_swap(id, Some(&it))?;
         self.says_swaps();
         Ok(())
     }
 
-    /// Nothing came in its place, so the one that was here is here again.
-    fn comes_back(self: &Arc<Self>, id: Uuid) -> Came<()> {
-        let Some(it) = self.swap(id)? else { return Ok(()) };
-        if matches!(it.old, Old::Skill) {
-            self.brings_skill_again(SkillGoneId(id))?;
+    /// Ends what was cut off by a kill, or by a disk that took nothing, on the way here or back. What stands in the place says
+    /// how far it came, so this can be done as often as one likes. True: the one from before is here and nothing is left to do.
+    /// False: the other one is, or something new of the person, and one press takes it back. An error: nobody can tell now, or
+    /// it cannot be done now, and then it is still to be done.
+    fn settles_swap(self: &Arc<Self>, id: Uuid) -> Came<bool> {
+        let Some(it) = self.swap(id)? else { return Ok(true) };
+        if !it.moving {
+            return Ok(false);
         }
-        self.write(Keep::Disk, |w| {
+        if it.kind == Carries::Setting {
+            return self.swap_stands(id).map(|()| false);
+        }
+        if it.kind == Carries::Skill {
+            return self.settles_skill(id, &it);
+        }
+        let back = self.write(Keep::Disk, |w| {
+            // The one from before went aside together with this word of it, so whatever has its name came later.
+            let taken = match it.kind {
+                Carries::Plugin => servers::plugin::carries::named(w, &it.key)?.is_some(),
+                _ => w.servers()?.iter().any(|had| had.name == it.key),
+            };
             match it.old {
+                _ if taken => return Ok(false),
                 Old::Plugin(aside) => servers::plugin::carries::comes(w, *aside)?,
                 Old::Service { it, .. } => servers::carries::comes(w, *it)?,
                 Old::Skill | Old::Setting { .. } => {}
             }
-            w.keep::<Swap>(SWAPS, id, None)
-        })
-        .map_err(crate::failed)?;
-        self.servers.wake();
-        Ok(())
+            w.keep::<Swap>(SWAPS, id, None)?;
+            Ok(true)
+        });
+        match back {
+            Ok(true) => {
+                self.servers.wake();
+                Ok(true)
+            }
+            // Something new has its name, or starts the same. Once that is gone it can come back.
+            Ok(false) | Err(nova_store::Error::No(_)) => self.swap_stands(id).map(|()| false),
+            Err(e) => Err(crate::failed(e)),
+        }
+    }
+
+    fn settles_skill(self: &Arc<Self>, id: Uuid, it: &Swap) -> Came<bool> {
+        let gone = SkillGoneId(id);
+        match self.skill_at(&it.key)? {
+            None => {
+                if let Err(no) = self.brings_skill_again(gone) {
+                    // Then the one that was to go, so that at least that is here.
+                    if it.aside.is_some_and(|aside| self.brings_skill_again(SkillGoneId(aside)).is_ok()) {
+                        self.swap_stands(id)?;
+                    }
+                    return Err(no);
+                }
+            }
+            // It is here, and perhaps only the word of it is missing.
+            Some(had) if had == Some(it.was) => _ = self.brings_skill_again(gone),
+            // The person changed it before it went, so nothing took its place.
+            Some(had) if had != Some(it.is) && !it.undone && !self.skill_is_aside(gone)? => {}
+            Some(_) => return self.swap_stands(id).map(|()| false),
+        }
+        let about = pair(it.was, it.is);
+        let done = |w: &mut Write| if it.undone { ends(w, id, about) } else { w.keep::<Swap>(SWAPS, id, None) };
+        self.write(Keep::Disk, done).map(|()| true).map_err(crate::failed)
     }
 
     /// What one of these took the place of is here again, and what stood there goes aside. Once more changes nothing.
     pub(super) async fn undoes(self: &Arc<Self>, all: Vec<Uuid>) -> Vec<Undone> {
         let _one = self.swaps.lock().await;
-        let mut came = vec![];
-        for id in all.into_iter().take(MOST) {
+        // The newest first: what it put aside is what the one before it put there.
+        let mut newest: Vec<_> = all.iter().take(MOST).copied().collect();
+        newest.sort_unstable_by(|a, b| b.cmp(a));
+        newest.dedup();
+        let mut came = HashMap::new();
+        for id in newest {
             let host = self.clone();
             let no = blocking(move || host.undoes_one(id)).await.err();
             let gone = no.as_ref().is_some_and(|no| no.code == NoCode::Missing);
-            came.push(Undone { id, why: no.map(|no| no.words), waits: false, gone });
+            came.insert(id, Undone { id, why: no.map(|no| no.words), waits: false, gone });
         }
         self.says_swaps();
-        came
-    }
-
-    /// An undo of a skill was cut off. The one from before is here now, or all is as it was and one can press again.
-    fn ends_undo(self: &Arc<Self>, id: Uuid, mut it: Swap) -> Came<()> {
-        let here = self.one_here(it.kind, &it.key)?.map(|here| here.stamp);
-        if here != Some(it.is) && (self.brings_skill_again(SkillGoneId(id)).is_ok() || here == Some(it.was)) {
-            self.keeps_swap(id, None)?;
-            return self.decides_two(pair(it.was, it.is));
-        }
-        (it.moving, it.undone) = (false, false);
-        self.keeps_swap(id, Some(&it))
+        all.iter().filter_map(|id| came.get(id).cloned()).collect()
     }
 
     fn undoes_one(self: &Arc<Self>, id: Uuid) -> Came<()> {
-        if let Some(it) = self.swap(id)?.filter(|it| it.moving && it.undone) {
-            self.ends_undo(id, it)?;
+        // Where it was cut off is where this begins.
+        if self.swap(id)?.is_some_and(|it| it.moving) && self.settles_swap(id)? {
+            return Ok(());
         }
         let Some(mut it) = self.swap(id)?.filter(|it| !it.undone) else { return Ok(()) };
         if it.at + KEPT <= now() {
             return Err(no(NoCode::Missing, format!("{} can no longer be brought back.", it.name)));
         }
-        let (was, is) = (it.was, it.is);
+        let (was, is, about) = (it.was, it.is, pair(it.was, it.is));
         // This one was here last, for as long as the other one was.
+        let (kind, key, name) = (it.kind, it.key.clone(), it.name.clone());
         let aside = |old| Swap {
-            kind: it.kind,
-            key: it.key.clone(),
-            name: it.name.clone(),
+            kind,
+            key: key.clone(),
+            name: name.clone(),
             at: now(),
             by: None,
             was: is,
@@ -279,87 +383,69 @@ impl Host {
             moving: false,
             undone: true,
             off: vec![],
+            aside: None,
         };
-        let changed = || tools::refuse(NoCode::Failed, other(&it.name).words);
-        match &mut it.old {
+        let changed = || tools::refuse(NoCode::Failed, other(&name).words);
+        let back = match it.old {
             Old::Skill => {
-                let new = SkillGoneId(Uuid::now_v7());
-                (it.moving, it.undone) = (true, true);
+                let new = Uuid::now_v7();
+                (it.moving, it.undone, it.aside) = (true, true, Some(new));
                 self.keeps_swap(id, Some(&it))?;
-                let went = match self.puts_skill_aside(new, &it.key, is) {
-                    // The person took it away themselves.
-                    Err(no) if no.code == NoCode::Missing => Ok(false),
-                    went => went.map(|()| true),
-                };
-                let back = went.and_then(|went| {
-                    let back = self.brings_skill_again(SkillGoneId(id));
-                    back.or_else(|no| if went { self.brings_skill_again(new).and(Err(no)) } else { Err(no) })
-                });
-                if let Err(no) = back {
-                    (it.moving, it.undone) = (false, false);
-                    self.keeps_swap(id, Some(&it))?;
-                    return Err(no);
+                let went = self.puts_skill_aside(SkillGoneId(new), &key, is);
+                // What stands there now says the rest, also when the person took it away themselves.
+                if self.settles_swap(id)? {
+                    return Ok(());
                 }
-                self.keeps_swap(id, None)?;
+                let stays = went.err().filter(|_| self.is_here(kind, &key, is).unwrap_or_default());
+                return Err(stays.unwrap_or_else(|| other(&name)));
             }
-            Old::Plugin(_) => {
-                let here = self.one_here(it.kind, &it.key)?;
-                if here.is_some_and(|here| here.stamp != is) {
-                    return Err(other(&it.name));
+            Old::Plugin(old) => {
+                let here = self.plugin_at(&key)?;
+                if here.is_some_and(|here| here.1 != is) {
+                    return Err(other(&name));
                 }
                 self.write(Keep::Disk, |w| {
-                    if servers::plugin::carries::off(w, &it.key)?.is_some_and(|off| off != it.off) {
-                        return changed();
-                    }
-                    if let Some(new) = servers::plugin::carries::goes(w, &it.key)? {
-                        w.keep(SWAPS, Uuid::now_v7(), Some(&aside(Old::Plugin(Box::new(new)))))?;
-                    }
-                    let Some(Swap { old: Old::Plugin(old), .. }) = w.kept::<Swap>(SWAPS, id)? else { return Ok(()) };
-                    servers::plugin::carries::comes(w, *old)?;
-                    w.keep::<Swap>(SWAPS, id, None)
-                })
-                .map_err(crate::failed)?;
-            }
-            Old::Service { it: old, new } => {
-                self.write(Keep::Disk, |w| {
-                    if let Some(new) = new.map(|new| w.server(new)).transpose()?.flatten() {
-                        if !servers::carries::is_still(&new, is) {
+                    // By its id: another one of its name can have come since, and then there is no room for the one from before.
+                    if let Some((new, _)) = here {
+                        if servers::plugin::carries::off(w, new)?.is_some_and(|off| off != it.off) {
                             return changed();
                         }
-                        servers::carries::goes(w, new.id)?;
-                        let old = Old::Service { it: Box::new(new), new: None };
-                        w.keep(SWAPS, Uuid::now_v7(), Some(&aside(old)))?;
+                        if let Some(new) = servers::plugin::carries::goes(w, new)? {
+                            w.keep(SWAPS, Uuid::now_v7(), Some(&aside(Old::Plugin(Box::new(new)))))?;
+                        }
                     }
-                    servers::carries::comes(w, (**old).clone())?;
-                    w.keep::<Swap>(SWAPS, id, None)
+                    servers::plugin::carries::comes(w, *old)?;
+                    ends(w, id, about)
                 })
-                .map_err(crate::failed)?;
             }
-            Old::Setting { was, to, waits } => {
-                let here = self.one_here(it.kind, &it.key)?;
-                if here.and_then(|it| it.value).as_ref() != Some(&*to) {
-                    return Err(other(&it.name));
+            Old::Service { it: old, new } => self.write(Keep::Disk, |w| {
+                if let Some(new) = new.map(|new| w.server(new)).transpose()?.flatten() {
+                    if !servers::carries::is_still(&new, is) {
+                        return changed();
+                    }
+                    servers::carries::goes(w, new.id)?;
+                    w.keep(SWAPS, Uuid::now_v7(), Some(&aside(Old::Service { it: Box::new(new), new: None })))?;
                 }
-                std::mem::swap(was, to);
-                (*waits, it.undone, it.by) = (true, true, None);
-                (it.was, it.is) = (is, it.was);
-                self.keeps_swap(id, Some(&it))?;
-            }
-        }
+                servers::carries::comes(w, *old)?;
+                ends(w, id, about)
+            }),
+            Old::Setting { was: before, to, .. } => self.write(Keep::Disk, |w| {
+                let here = said(w)?.into_iter().find(|had| (had.kind, &had.key) == (kind, &key));
+                if here.and_then(|it| it.value).as_ref() != Some(&to) {
+                    return changed();
+                }
+                ends(w, id, about)?;
+                // By an id of its own: a window can say later than this that it has set the one that came.
+                orders(w, Uuid::now_v7(), &aside(Old::Setting { was: to, to: before, waits: true }))
+            }),
+        };
+        back.map_err(crate::failed)?;
         self.servers.wake();
-        // They wanted each to stay as it was, so nobody offers them the same again.
-        self.decides_two(pair(was, is))
+        Ok(())
     }
 
     pub(super) fn decides_two(self: &Arc<Self>, about: Uuid) -> Came<()> {
-        self.write(Keep::Disk, |w| {
-            let mut all: Vec<Uuid> = w.kept(DECIDED, Uuid::nil())?.unwrap_or_default();
-            all.retain(|it| *it != about);
-            all.push(about);
-            all.drain(..all.len().saturating_sub(DECISIONS));
-            w.keep(DECIDED, Uuid::nil(), Some(&all))
-        })
-        .map_err(crate::failed)
+        self.write(Keep::Disk, |w| decides(w, about)).map_err(crate::failed)
     }
 
     pub(super) fn decided(self: &Arc<Self>) -> Came<Vec<Uuid>> {
@@ -369,10 +455,16 @@ impl Host {
 
     /// For a window: what can go back, and what it has to set.
     pub(super) fn swapped(self: &Arc<Self>) -> Came<Vec<Swapped>> {
+        // With nobody at it, what still moves was cut off. What cannot be ended now either is in the list, to be pressed again.
+        let idle = self.swaps.try_lock();
+        if idle.is_ok() {
+            self.settle_swaps();
+        }
         let all = self.write(Keep::Soon, |w| all(w)).map_err(crate::failed)?;
         let one = |(id, it): (Uuid, Swap)| {
             let sets = if let Old::Setting { to, waits: true, .. } = it.old { Some(to) } else { None };
-            let shows = !it.moving && it.at + KEPT > now() && (!it.undone || sets.is_some());
+            let open = if it.moving { idle.is_ok() } else { !it.undone || sets.is_some() };
+            let shows = open && it.at + KEPT > now();
             shows.then_some(Swapped { id, kind: it.kind, key: it.key, name: it.name, at: it.at, by: it.by, sets })
         };
         Ok(all.into_iter().filter_map(one).collect())
@@ -394,14 +486,9 @@ impl Host {
         Ok(())
     }
 
-    /// What no window has set so far counts as if it was.
-    pub(super) fn to_be(self: &Arc<Self>) -> Came<Vec<(String, String, Ms)>> {
-        let all = self.write(Keep::Soon, |w| all(w)).map_err(crate::failed)?;
-        let waits = |(_, it): (Uuid, Swap)| match it.old {
-            Old::Setting { to, waits: true, .. } => Some((it.key, to, it.at)),
-            _ => None,
-        };
-        Ok(all.into_iter().filter_map(waits).collect())
+    /// Whether it is still on its way here or back, so nothing of it may go. Also when nobody can tell.
+    pub(crate) fn swap_moves(self: &Arc<Self>, id: Uuid) -> bool {
+        self.swap(id).map_or(true, |it| it.is_some_and(|it| it.moving))
     }
 
     /// The folders of plugins that are put aside. None: nobody knows, so nothing may go.
@@ -412,25 +499,12 @@ impl Host {
         Some(all.into_iter().filter_map(folder).collect())
     }
 
-    /// What a kill cut off: what came is in its place, or what was here is here again.
+    /// All that was cut off: what came is in its place, or what was here is here again. What cannot be ended now stays for the
+    /// next time, at the latest the next start.
     pub(crate) fn settle_swaps(self: &Arc<Self>) {
         let Ok(all) = self.write(Keep::Soon, |w| all(w)) else { return };
-        for (id, it) in all.into_iter().filter(|(_, it)| it.moving) {
-            if it.undone {
-                let _ = self.ends_undo(id, it);
-                continue;
-            }
-            let here = self.one_here(it.kind, &it.key).ok().flatten();
-            if self.is_here(it.kind, &it.key, it.is).unwrap_or_default() || it.kind == Carries::Setting {
-                let named =
-                    |w: &mut Write| Ok(w.servers()?.into_iter().find(|had| had.name == it.key).map(|it| it.id.0));
-                let _ = self.is_in_place(id, self.write(Keep::Soon, named).ok().flatten());
-            } else if here.is_some_and(|here| here.stamp == it.was) {
-                // It had not begun.
-                let _ = self.keeps_swap(id, None);
-            } else {
-                let _ = self.comes_back(id);
-            }
+        for (id, _) in all.into_iter().rev().filter(|(_, it)| it.moving) {
+            let _ = self.settles_swap(id);
         }
     }
 

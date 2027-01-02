@@ -386,9 +386,7 @@ impl Patch {
             .map(|at| {
                 let row = &self.rows[at];
                 let all = String::from_utf8_lossy(self.words(row));
-                let all = all.strip_suffix('\r').unwrap_or(&all);
-                let text = all[..all.floor_char_boundary(LONG)].to_owned();
-                let cut = all[text.len()..].chars().count() as u32;
+                let (text, cut) = begins(all.strip_suffix('\r').unwrap_or(&all));
                 let (kept, moved) = (kept(at), self.other(at));
                 Line { is: row.is, n: row.n, text, cut, marks: vec![], open_end: row.open_end, kept, moved }
             })
@@ -396,6 +394,12 @@ impl Patch {
         mark_inside(&mut out);
         out
     }
+}
+
+/// As much of a line as one reads, and how many letters more it has.
+fn begins(line: &str) -> (String, u32) {
+    let (text, more) = line.split_at(line.floor_char_boundary(LONG));
+    (text.to_owned(), more.chars().count() as u32)
 }
 
 /// In a run of removed lines followed by as many added ones, line by line what is different inside.
@@ -465,34 +469,31 @@ pub fn compare(old: &str, new: &str) -> Vec<Line> {
     const AROUND: usize = 2;
     let (olds, news): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
     let runs = lines::runs(&olds, &news).unwrap_or_else(|| vec![Run::Removed(olds.len()), Run::Added(news.len())]);
-    let (mut all, mut a, mut b) = (Vec::<Line>::new(), 0, 0);
-    let mut puts = |is, text: &[&str], from: usize| {
-        let one =
-            |(n, it): (usize, &&str)| Line { is, n: (from + n + 1) as u32, text: (*it).into(), ..Line::default() };
-        all.extend(text.iter().enumerate().map(one));
+    let (mut all, mut a, mut b) = (vec![], 0, 0);
+    let one = |is, text: &[&str], at: usize| {
+        let (text, cut) = begins(text[at]);
+        Line { is, n: at as u32 + 1, text, cut, ..Line::default() }
     };
-    for run in runs {
-        match run {
+    for (at, run) in runs.iter().enumerate() {
+        match *run {
             Run::Same(n) => {
-                puts(Is::Same, &news[b..b + n], b);
+                let (after, before) = (at > 0, at + 1 < runs.len());
+                let near = |it: &usize| after && *it < b + AROUND || before && *it + AROUND >= b + n;
+                all.extend((b..b + n).filter(near).map(|it| one(Is::Same, &news, it)));
                 (a, b) = (a + n, b + n);
             }
             Run::Removed(n) => {
-                puts(Is::Removed, &olds[a..a + n], a);
+                all.extend((a..a + n).map(|it| one(Is::Removed, &olds, it)));
                 a += n;
             }
             Run::Added(n) => {
-                puts(Is::Added, &news[b..b + n], b);
+                all.extend((b..b + n).map(|it| one(Is::Added, &news, it)));
                 b += n;
             }
         }
     }
     mark_inside(&mut all);
-    let near = |at: usize| {
-        let around = at.saturating_sub(AROUND)..(at + AROUND + 1).min(all.len());
-        all[around].iter().any(|it| it.is != Is::Same)
-    };
-    (0..all.len()).filter(|at| near(*at)).map(|at| all[at].clone()).collect()
+    all
 }
 
 impl Side {

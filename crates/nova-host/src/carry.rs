@@ -20,7 +20,7 @@ use nova_model::{
         Ticked, Undone, Words, pair,
     },
 };
-use nova_store::{Keep, no};
+use nova_store::{Keep, Write, no};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     sync::Arc,
@@ -106,6 +106,18 @@ fn is_windows(kind: Carries) -> bool {
     matches!(kind, Carries::Extension | Carries::Setting)
 }
 
+/// What the windows said that is here, and what they are still to set.
+fn said(w: &Write) -> nova_store::Result<Vec<Carried>> {
+    let mut all = w.kept::<Vec<Carried>>(HAS, Uuid::nil())?.unwrap_or_default();
+    for (key, to, at) in swaps::to_be(w)? {
+        if let Some(it) = all.iter_mut().find(|it| it.kind == Carries::Setting && it.key == key) {
+            (it.value, it.at) = (Some(to), Some(at));
+            it.stamp = stamp(it);
+        }
+    }
+    Ok(all)
+}
+
 impl Host {
     /// All that is on this computer, for another one of the person.
     fn carried(self: &Arc<Self>) -> Came<Vec<Carried>> {
@@ -118,15 +130,7 @@ impl Host {
     }
 
     fn said_by_windows(self: &Arc<Self>) -> Came<Vec<Carried>> {
-        let kept = self.write(Keep::Soon, |w| w.kept::<Vec<Carried>>(HAS, Uuid::nil()));
-        let mut all = kept.map_err(crate::failed)?.unwrap_or_default();
-        for (key, to, at) in self.to_be()? {
-            if let Some(it) = all.iter_mut().find(|it| it.kind == Carries::Setting && it.key == key) {
-                (it.value, it.at) = (Some(to), Some(at));
-                it.stamp = stamp(it);
-            }
-        }
-        Ok(all)
+        self.write(Keep::Soon, |w| said(w)).map_err(crate::failed)
     }
 
     /// With when each was changed, as far as the engine saw it. What was there when it heard of it first has no time.
@@ -179,7 +183,10 @@ impl Host {
                     .map(GotCarry::There)
             }
             AskCarry::Bring { road, all } => self.brings_over(&road, all).await.map(GotCarry::Came),
-            AskCarry::Swaps => self.swapped().map(GotCarry::Swaps),
+            AskCarry::Swaps => {
+                let host = self.clone();
+                swaps::blocking(move || host.swapped()).await.map(GotCarry::Swaps)
+            }
             AskCarry::Set(ids) => self.is_set(&ids).map(|()| GotCarry::Has),
             AskCarry::Undo { road, here, there } => {
                 let mut came = self.undoes(here).await;
@@ -369,12 +376,16 @@ impl Host {
             let differs = |(path, [old, new]): (String, [Option<Vec<u8>>; 2])| {
                 let same = old == new;
                 (!same).then(|| {
+                    let on_both = old.is_some() && new.is_some();
                     let both = text(old).zip(text(new));
-                    let mut lines = both.map(|(old, new)| nova_changes::compare(&old, &new)).unwrap_or_default();
+                    let lines = both.map(|(old, new)| nova_changes::compare(&old, &new));
+                    // Not the same, and still no line is another one.
+                    let ends = on_both && lines.as_ref().is_some_and(Vec::is_empty);
+                    let mut lines = lines.unwrap_or_default();
                     let cut = lines.len() > left;
                     lines.truncate(left);
                     left -= lines.len();
-                    Words { path, lines, cut }
+                    Words { path, lines, cut, ends }
                 })
             };
             Ok(files.into_iter().filter_map(differs).collect())

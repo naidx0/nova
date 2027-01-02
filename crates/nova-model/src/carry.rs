@@ -157,11 +157,14 @@ pub struct Swapped {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Words {
     pub path: String,
-    /// Empty and not cut: there is nothing in it that one can read.
+    /// Empty, not cut, and its line ends are the same: there is nothing in it that one can read.
     pub lines: Vec<Line>,
     /// More of it is not the same than what is in here.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
+    /// Each of its lines is the same, and only how they end is not, or whether the last one does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ends: bool,
 }
 
 /// What came of taking one back.

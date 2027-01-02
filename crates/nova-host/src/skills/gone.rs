@@ -438,6 +438,17 @@ impl Host {
         skill: &SkillId,
         is: Option<uuid::Uuid>,
     ) -> Result<(), No> {
+        self.goes_aside(id, workspace, skill, is, false)
+    }
+
+    fn goes_aside(
+        self: &Arc<Self>,
+        id: SkillGoneId,
+        workspace: WorkspaceId,
+        skill: &SkillId,
+        is: Option<uuid::Uuid>,
+        swapped: bool,
+    ) -> Result<(), No> {
         let project = self.skill_project(workspace);
         let _one = lock(&self.skills_move);
         if let Some(before) = self.gone(id)? {
@@ -475,7 +486,7 @@ impl Host {
             return Err(stays(&format!("{name} stays, for you changed it here since.")));
         }
         let links = links_into(&bases, &whole);
-        let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links, swapped: false };
+        let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links, swapped };
         self.notes(id, Some(&gone))?;
         let away = Away::of(self, id, &gone);
         away.goes().and_then(|()| away.links_go(&gone.links)).map_err(|e| {
@@ -539,7 +550,8 @@ impl Host {
                 return Err(clash());
             }
         } else {
-            if gone.at + KEPT <= now() {
+            // How long another one's place can be taken back is known where that is written down.
+            if !gone.swapped && gone.at + KEPT <= now() {
                 return Err(too_late());
             }
             if !gone.base.is_dir() {
@@ -564,13 +576,17 @@ impl Host {
 
     /// It makes room for another one of its name, as long as it is still what the person saw.
     pub(crate) fn puts_skill_aside(self: &Arc<Self>, id: SkillGoneId, key: &str, is: uuid::Uuid) -> Result<(), No> {
-        self.remove_skill(id, WorkspaceId(uuid::Uuid::nil()), &SkillId::Home(key.into()), Some(is))?;
-        self.write(Keep::Disk, |w| {
-            went(self, w, id)?;
-            let Some(gone) = w.kept::<Gone>(GONE, id.0)? else { return Ok(()) };
-            w.keep(GONE, id.0, Some(&Gone { swapped: true, ..gone }))
-        })
-        .map_err(crate::failed)
+        self.goes_aside(id, WorkspaceId(uuid::Uuid::nil()), &SkillId::Home(key.into()), Some(is), true)?;
+        self.write(Keep::Disk, |w| went(self, w, id)).map_err(crate::failed)
+    }
+
+    /// An error: nobody can tell now.
+    pub(crate) fn skill_is_aside(&self, id: SkillGoneId) -> Result<bool, No> {
+        match self.folder.join(ASIDE).join(id.to_string()).join("skill").symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if super::missing(&e) => Ok(false),
+            Err(e) => Err(refused_back(&e)),
+        }
     }
 
     /// What led to the one that went leads to the one in its place.
@@ -581,7 +597,16 @@ impl Host {
         }
     }
 
+    /// Also when it was cut off on its way out, and as often as one likes.
     pub(crate) fn brings_skill_again(self: &Arc<Self>, id: SkillGoneId) -> Result<(), No> {
+        if let Some(gone) = self.gone(id)?.filter(|it| it.moving) {
+            let _one = lock(&self.skills_move);
+            return match self.puts_back(id, &gone) {
+                true if there(&Away::of(self, id, &gone).whole) => Ok(()),
+                true => Err(too_late()),
+                false => Err(refused_back(&ErrorKind::Other.into())),
+            };
+        }
         self.bring_skill(id, WorkspaceId(uuid::Uuid::nil()))?;
         self.write(Keep::Disk, |w| came(self, w, id)).map_err(crate::failed)?;
         self.clear_skill(id);
@@ -617,6 +642,9 @@ impl Host {
         let _one = lock(&self.skills_move);
         let Ok(all) = self.write(Keep::Soon, |w| w.all_kept::<Gone>(GONE)) else { return };
         for (id, gone) in all.into_iter().filter(|(_, it)| !it.moving && it.at + KEPT + LATER <= now()) {
+            if gone.swapped && self.swap_moves(id) {
+                continue;
+            }
             let id = SkillGoneId(id);
             self.ends_gone(id, &Away::of(self, id, &gone));
         }

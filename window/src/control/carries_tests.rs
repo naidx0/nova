@@ -497,7 +497,7 @@ fn a_file_that_is_too_long_for_the_sheet_says_so() {
     b.press("#side-0-1-see");
     b.until("the files", |s| s.says(".differs-words").contains("z.md"));
     let says = b.says(".differs-words");
-    assert!(says.ends_with("z.mdToo long to show here") && !says.contains("has no words"), "{says}");
+    assert!(says.ends_with("z.mdToo long to show here") && !says.contains("shown as text"), "{says}");
     assert!(says.contains("The rest is too long to show here"), "{says}");
     a.run(16.0);
 }
