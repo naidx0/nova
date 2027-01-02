@@ -25,10 +25,10 @@ const BEGAN: &str = "forked";
 /// Of a session: where its last two turns ended, as its program calls that. Two, for one is known before its turn has ended.
 const PLACES: &str = "places";
 
-const LEFT: &str = "It gets what was said, as text. What was read and thought on the way is left out.";
+const LEFT: &str = "Only the messages come along, not what the agent read and thought.";
 
 const GONE: &str = "This is not there any more.";
-const NOTHING: &str = "It has no finished answer yet.";
+const NOTHING: &str = "This session has no finished answer yet.";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Place {
@@ -90,13 +90,10 @@ fn can_fork(w: &Write, nova: ThingId, it: &Thing) -> Result<()> {
         return refuse(NoCode::Invalid, "Only a session with an agent can be forked.");
     }
     if it.inside {
-        return refuse(
-            NoCode::Invalid,
-            "This helper works within another agent's program. Fork the one that asked it.",
-        );
+        return refuse(NoCode::Invalid, "This helper runs inside another agent. Fork the session that started it.");
     }
     if afar::is_far(w, it.id)? || it.cloud || it.elsewhere.as_ref().is_some_and(|it| it.is_shut()) {
-        return refuse(NoCode::Invalid, "It works at another computer. Fork it there.");
+        return refuse(NoCode::Invalid, "This session runs on another computer. Fork it there.");
     }
     if turn::first(w, it.id)?.is_none() {
         return refuse(NoCode::Late, NOTHING);
@@ -284,19 +281,13 @@ pub fn begins(w: &mut Write, host: &Host, it: Laid) -> Result<()> {
     if w.row(id.0)?.is_some() {
         return refuse(NoCode::Clash, "This is already there.");
     }
-    let name = words::clip(&format!("Fork of {}", row.name), 160);
     let beside = tools::in_worktree(w, from)?;
     let copy = if beside || host.no_copy(w, row.workspace)?.is_some() {
         None
     } else {
         Some(host.copied(w, id, row.workspace)?)
     };
-    w.put_thing(Thing {
-        copy,
-        group: row.group.clone(),
-        forked: Some(Box::new(Forked { from, n: last + 1, fresh: true, left: String::new() })),
-        ..Thing::new(id, row.workspace, row.kind.clone(), name, w.now)
-    })?;
+    w.put_thing(Thing { copy, ..row.fork(id, last + 1, w.now) })?;
     w.take_old(at, id)?;
     if beside {
         tools::worktree_too(w, from, id)?;
@@ -343,13 +334,13 @@ pub fn works(w: &mut Write, host: &Host, thing: ThingId, on: bool) -> Result<()>
         return refuse(NoCode::Invalid, "Only a fork can choose that.");
     }
     if !is_fresh(&it) {
-        return refuse(NoCode::Late, "It has begun already.");
+        return refuse(NoCode::Late, "The folder can't change after the first message.");
     }
     if on == it.copy.is_some() {
         return Ok(());
     }
     if on && tools::in_worktree(w, thing)? {
-        return refuse(NoCode::Invalid, "It works in a checkout of its own already.");
+        return refuse(NoCode::Invalid, "This session already has a checkout of its own.");
     }
     if on && let Some(why) = host.no_copy(w, it.workspace)? {
         return refuse(NoCode::Invalid, why);

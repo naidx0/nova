@@ -138,7 +138,10 @@ impl Host {
             is: Copying::There,
             ..Copied::default()
         };
-        self.write(Keep::Disk, |w| w.change_thing(thing, |it| it.copy = Some(copy.into())))
+        // Meanwhile the person can have chosen that it works in the project itself. Then what lies there goes at the next look.
+        self.write(Keep::Disk, |w| {
+            w.change_thing(thing, |it| it.copy = it.copy.take().filter(|it| !it.there()).map(|_| copy.into()))
+        })
     }
 
     /// Does what the rows want, and clears away what no row knows.
