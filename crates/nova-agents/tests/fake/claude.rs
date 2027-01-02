@@ -227,6 +227,8 @@ impl Claude {
         self.used = SHORT;
         send(json!({"type": "system", "subtype": "compact_boundary", "session_id": "s1",
             "compact_metadata": {"trigger": trigger, "pre_tokens": USED, "post_tokens": SHORT}}));
+        send(json!({"type": "user", "isSynthetic": true, "parent_tool_use_id": null, "uuid": "sum", "session_id": "s1",
+            "message": {"role": "user", "content": "They said hello."}}));
     }
 
     fn over(&mut self, more: Value) {

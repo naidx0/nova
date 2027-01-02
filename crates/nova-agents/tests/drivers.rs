@@ -3398,7 +3398,10 @@ async fn a_grok_that_does_not_look_how_full_it_is_now_is_not_said_to_be_shorter(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
     every!(talk {
-        let ends = |lines: Vec<String>| lines.into_iter().filter(|line| !line.starts_with("spent")).collect::<Vec<_>>();
+        let ends = |lines: Vec<String>| {
+            let counts = |line: &String| !line.starts_with("spent") && !line.starts_with("sums up");
+            lines.into_iter().filter(counts).collect::<Vec<_>>()
+        };
         talk.shorten().await;
         let lines = ends(talk.turn().await);
         if !shortens(talk.name) {
@@ -3435,6 +3438,9 @@ async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
         let lines = talk.turn().await;
         let times = lines.iter().filter(|line| *line == "shortened").count();
         assert_eq!(times, usize::from(shortens(talk.name)), "{}: {lines:?}", talk.name);
+        // Of these two it is known what they know now: whoever goes on after them can be told.
+        let sums = lines.iter().filter(|line| *line == "sums up They said hello.").count();
+        assert_eq!(sums, usize::from(["claude", "omp"].contains(&talk.name)), "{}: {lines:?}", talk.name);
         // Until then it says that it is at it.
         let at = |what: &str| lines.iter().rposition(|line| line == what);
         let (on, off) = (at("shortens true"), at("shortens false"));

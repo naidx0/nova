@@ -24,7 +24,7 @@
 //! `behind`, `run`, `ran`, `read`, `say`, and at the end `done` or `fail` with what it reports),
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
-//! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log),
+//! `answers <model>` (from now on that one does), `full <percent> <tokens>` (so full is its memory now, and so many it holds; the second can be left out), `shorten <words>` (makes it a tenth of that, and these are what it knows of all of it then, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
 //! that long, the nth time of m; all of it can be left out).
 //!
@@ -526,6 +526,7 @@ impl Pretend {
                             .unwrap_or_default(),
                         nova: start.about.starts_with("You are Nova") && !start.guarded,
                         used,
+                        all: ALL,
                         opened: String::new(),
                         found: String::new(),
                         unanswered: false,
@@ -993,6 +994,8 @@ struct Talk {
     nova: bool,
     /// How many tokens are in its memory.
     used: u64,
+    /// And how many it holds.
+    all: u64,
     /// The id of what it opened last.
     opened: String,
     /// The first tool that it found last.
@@ -1507,7 +1510,10 @@ impl Talk {
                     self.tell(Event::Ready { resume: Some("talk-1".into()), model }).await?;
                 }
                 "full" => {
-                    self.used = (ALL * count / 100).max(LEAST);
+                    if let Some(all) = rest.split_once(' ').and_then(|it| it.1.parse().ok()) {
+                        self.all = all;
+                    }
+                    self.used = (self.all * rest.split(' ').next().and_then(|it| it.parse().ok()).unwrap_or(0) / 100).max(LEAST);
                     self.fill().await?;
                 }
                 "shorten" => {
@@ -1527,6 +1533,8 @@ impl Talk {
                         self.used *= 10;
                         self.tell(Event::Summed("Made up".into())).await?;
                     } else {
+                        let sum = if rest.is_empty() { "All of it, in short." } else { rest };
+                        _ = sum;
                         self.tell(Event::Shortened).await?;
                     }
                     self.fill().await?;
@@ -1580,7 +1588,7 @@ impl Talk {
         }
         let (tools, files) = (self.used.min(16_000) / 2, self.used / 4);
         let parts = Some(Parts { talk: self.used - tools - files, files: Some(files), tools });
-        self.tell(Event::Fill(Fill { used: self.used, all: ALL, parts, shortens_at: Some(160_000), shortened: 0 }))
+        self.tell(Event::Fill(Fill { used: self.used, all: self.all, parts, shortens_at: Some(self.all / 5 * 4), shortened: 0 }))
             .await
     }
 
