@@ -979,6 +979,7 @@ async fn a_fork_of_one_in_a_copy_begins_with_what_that_one_changed() {
     assert_eq!(fs::read_to_string(shop.copy(new).join("pay.ts")).unwrap(), charges("stripe(cart)"));
     let it = shop.w.thing(new);
     assert!(it.from.is_none() && it.batch.is_none(), "it helps nobody");
+    assert_eq!(it.copy.as_ref().unwrap().changed, 1, "that is in no project yet, and it says so");
     shop.w.ok(Act::Delete { id: one }).await;
     let gone = shop.copy(one);
     shop.w.until("the first copy goes", |_| !gone.exists()).await;

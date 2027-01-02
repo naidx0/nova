@@ -146,3 +146,36 @@ fn a_settled_session_is_forked_from_its_own_menu() {
     let settled = |id| s.window.nova.desk.thing(id).unwrap().settled;
     assert!(settled(first) && !settled(new));
 }
+
+/// What is in its copy lies nowhere else, so the question before it goes says how much that is and has the way out of it.
+#[test]
+fn who_deletes_a_session_hears_what_was_not_applied() {
+    let (mut s, first, at) = shop();
+    s.say("/fork");
+    let new = forked(&mut s, first);
+    let asks = |s: &mut Screen| {
+        s.press_with(s.one(".tab.on"), PointerButton::Secondary);
+        s.run(400.0);
+        s.press_with(in_menu(s, "Delete").expect("in its menu"), PointerButton::Primary);
+        s.run(400.0);
+        assert!(s.window.ui.focused() == Some(s.one("#delete-no")));
+        s.says(".deletes p")
+    };
+    let says = asks(&mut s);
+    assert!(says.ends_with("and all its messages. Your files are kept."), "{says}");
+    assert!(s.all("#delete-applies").is_empty());
+    s.press("#delete-no");
+    s.run(400.0);
+    s.say("edit till.ts round(sum) => sum(round)");
+    s.until("what it changed", |s| !s.all(".crew-switch").is_empty());
+    let says = asks(&mut s);
+    let desk = &s.window.nova.desk;
+    let shop = desk.project(desk.project_of(new).unwrap()).unwrap().name.to_owned();
+    assert!(says.ends_with(&format!(". 1 changed file was not applied to {shop}. It will be deleted too.")), "{says}");
+    s.press("#delete-applies");
+    s.until("in the project", |_| std::fs::read_to_string(at.join("till.ts")).unwrap() == "sum(round)\n");
+    assert!(s.all(".deletes:not(.bye .deletes)").is_empty() && s.window.nova.desk.thing(new).is_some());
+    s.until("it is counted", |s| s.says(".crew-switch") == "1 file applied");
+    let says = asks(&mut s);
+    assert!(says.ends_with("Your files are kept."), "{says}");
+}
