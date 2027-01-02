@@ -2156,8 +2156,9 @@ pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
             let letters = |it: &str| {
                 it.chars().count() + it.chars().filter(|c| c.is_uppercase() || "mw".contains(*c)).count().div_ceil(2)
             };
-            // The sign of a link stands before its first word and never without it.
-            let sign = if cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
+            // The sign of a link, or of advice, stands before its first word and never without it.
+            let advice = cell.trim_start().strip_prefix('*').is_some_and(|it| !it.starts_with('*'));
+            let sign = if advice || cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
             let cell = nova_model::plain(cell);
             let (word, long) =
                 (cell.split_whitespace().map(letters).max().unwrap_or(0) + sign, letters(&cell).max(3) + sign);
@@ -2210,6 +2211,40 @@ pub fn numbers(text: &str) -> Cow<'_, str> {
         kept = at + 1 + rule.len();
     }
     if kept == 0 { Cow::Borrowed(text) } else { Cow::Owned(made + &text[kept..]) }
+}
+
+/// A star before the words of a cell says that they are advice or a guess, as in a choice. Nobody closes it, so Markdown would
+/// show it as a letter: closed, those words are one piece with a look of its own.
+pub fn starred(text: &str) -> Cow<'_, str> {
+    if !text.contains('*') || !text.contains('|') {
+        return text.into();
+    }
+    let closes = |cell: &str| {
+        let rest = cell.trim().strip_prefix('*')?.trim_start();
+        let bold = rest.starts_with('*') && !rest.starts_with("**");
+        (!rest.is_empty() && !bold && !rest.replace("**", "").contains('*')).then(|| format!(" *{rest}* "))
+    };
+    let (mut out, mut code) = (String::with_capacity(text.len() + 8), false);
+    for line in text.split_inclusive('\n') {
+        let row = line.trim_start();
+        code ^= row.starts_with("```") || row.starts_with("~~~");
+        if code || !row.starts_with('|') {
+            out += line;
+            continue;
+        }
+        let bare = line.trim_end_matches(['\r', '\n']);
+        let mut from = 0;
+        for end in bare.match_indices('|').map(|it| it.0).chain([bare.len()]) {
+            if end < bare.len() && bare[..end].ends_with('\\') {
+                continue;
+            }
+            let cell = &bare[from..end];
+            out += closes(cell).as_deref().unwrap_or(cell);
+            out += if end < bare.len() { "|" } else { &line[end..] };
+            from = (end + 1).min(bare.len());
+        }
+    }
+    if out == text { text.into() } else { out.into() }
 }
 
 fn closed(text: &str, heads: bool) -> Cow<'_, str> {
@@ -2348,6 +2383,8 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
                     open.push((sign, long, at));
                 }
             }
+            // No mark reaches from one cell of a table to the next.
+            b'|' if text[from..].trim_start().starts_with('|') => open.clear(),
             b'[' if next == end => end = at,
             b'[' if letter(next) || signs[next] == b'`' => open.push((sign, 1, at)),
             b']' => {

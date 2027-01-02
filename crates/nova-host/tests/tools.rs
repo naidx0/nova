@@ -3023,6 +3023,22 @@ fn the_first_words_have_a_place_for_what_only_the_person_says() {
     }
 }
 
+/// "No headings, no bold" made Nova cram sentences into a table with five columns, without one link. And whoever was to show a
+/// change of a look gave links to pages, because the two fences for that stood only in what one asks for.
+#[test]
+fn the_first_words_say_how_a_list_reads_and_where_a_look_is_shown() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    assert!(!nova.contains("No headings") && !nova.contains("no bold"), "{nova}");
+    for word in ["bold headings", "bullets", "https", "4 columns"] {
+        assert!(nova.contains(word), "{word}: {nova}");
+    }
+    for (who, text) in [("a session", first), ("Nova itself", nova)] {
+        for word in ["`compare`", "`pictures`", "target/proof/", ".png | Before", "HTML"] {
+            assert!(text.contains(word), "{who}, {word}: {text}");
+        }
+    }
+}
+
 /// Its own answers need no word of it. Who draws a page asks for its parts, and hears all of them once.
 #[tokio::test]
 async fn show_says_what_a_page_is_made_of_when_it_is_asked_for() {
