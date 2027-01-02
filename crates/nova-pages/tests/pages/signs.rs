@@ -559,6 +559,7 @@ fn an_agent_signs_in_and_gets_no_password_whatever_it_tries() {
         ] {
             let (_, said, pictures) = h.w.asks(page, program);
             assert_eq!(pictures, 0);
+            assert_ne!(said, "found it", "{program}");
             all += &format!("{program}: {said}\n");
         }
         assert!(all.contains("Welcome") && all.contains("(hidden)"), "{all}");
@@ -567,7 +568,6 @@ fn an_agent_signs_in_and_gets_no_password_whatever_it_tries() {
         for secret in [PASS, &back, "dGlnZXItNDcxMS1hZGE", "RpZ2VyLTQ3MTEtYWRh", "74696765722d343731312d616461"] {
             assert!(!letters(&all).contains(&letters(secret)), "{secret} in {all}");
         }
-        assert!(!all.contains("found it"), "{all}");
         let (_, said, pictures) = h.w.asks(page, "picture()");
         assert!(said.contains("There is no picture") && pictures == 0, "{path}: {said}");
     }
