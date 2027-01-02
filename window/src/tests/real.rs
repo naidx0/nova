@@ -333,8 +333,10 @@ fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
         if places.len() < 3 || scale == 1.0 && !places.iter().any(|it| it.1.contains("\"name\"")) {
             wrong.push(format!("at {scale} the system has only {places:?}"));
         }
-        for n in 0..4 {
-            it.lives(150 + 170 * n);
+        // In the list a light goes over a title now and then. The title has to stand there also when that light is long gone.
+        let later: &[u64] = if scale == 1.0 { &[3000, 5000, 6000] } else { &[] };
+        for (n, ms) in [150, 320, 490, 660].iter().chain(later).enumerate() {
+            it.lives(*ms);
             let (all, ms) = it.compares(&format!("real-{scale}-{n}"));
             told += &format!("  {ms} ms: {all:.1?}\n");
             wrong.extend(all.iter().filter(|it| it.1 > 40.0 || it.2 > 4.0).map(|it| format!("at {scale}: {it:.1?}")));
