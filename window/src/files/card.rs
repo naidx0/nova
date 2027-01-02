@@ -641,6 +641,15 @@ fn plugged(nova: &mut Nova, id: String, it: Arc<Plugged>, kept: Option<PathBuf>)
     });
 }
 
+/// As in a window that was just opened.
+#[cfg(test)]
+pub fn forgets(nova: &mut Nova) {
+    let mine = nova.my::<Files>();
+    mine.small.retain(|_| false);
+    mine.asked.get_mut().clear();
+    nova.my::<Things>().none.clear();
+}
+
 /// Some of these are kept, or on their way.
 pub fn has_small(nova: &Nova, which: impl Fn(&str) -> bool) -> bool {
     let mine = nova.see::<Files>();

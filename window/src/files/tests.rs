@@ -474,12 +474,12 @@ fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
 }
 
 /// A server with a page, until it is told to end.
-struct Served {
-    port: u16,
+pub(super) struct Served {
+    pub(super) port: u16,
     ends: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-fn serves() -> Served {
+pub(super) fn serves() -> Served {
     serves_at(0)
 }
 
@@ -508,7 +508,7 @@ fn serves_at(port: u16) -> Served {
 
 impl Served {
     /// Nobody listens there any more when this is over.
-    fn end(&self) {
+    pub(super) fn end(&self) {
         self.ends.store(true, std::sync::atomic::Ordering::SeqCst);
         _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
         while std::net::TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
@@ -712,8 +712,7 @@ fn pictures_of_a_batch() {
 /// "Some type of information there": each kind of file shows its first lines or itself, no larger than a picture does.
 #[test]
 fn whatever_can_be_seen_shows_itself_small_and_says_what_it_is_and_how_large() {
-    let files: [(&str, &[u8]); 5] = [
-        ("shop.html", b"<h1>Tea</h1>"),
+    let files: [(&str, &[u8]); 4] = [
         ("tea.svg", CHART.as_bytes()),
         ("plan.md", b"# The shop in winter\n\nTea first."),
         ("sales.csv", b"month,tea\nOctober,41\n"),
@@ -722,7 +721,7 @@ fn whatever_can_be_seen_shows_itself_small_and_says_what_it_is_and_how_large() {
     let (mut s, _) = talk(&files.iter().map(|it| format!("[{0}]({0})", it.0)).collect::<Vec<_>>().join(" "), &files);
     s.until("the row", |s| !s.all(".made-more").is_empty());
     s.press(".made-more");
-    s.until("their small pictures", |s| s.all(".made .made-small > *").len() == 3 && s.each(FACTS).len() == 9);
+    s.until("their small pictures", |s| s.all(".made-small > *").len() == 3 && s.each(FACTS).len() == 8);
     s.run(300.0);
     let shows = s.each(".made-small").concat();
     for it in ["The shop in winter", "October"] {
@@ -730,7 +729,7 @@ fn whatever_can_be_seen_shows_itself_small_and_says_what_it_is_and_how_large() {
     }
     assert_eq!(
         s.each(FACTS),
-        ["Page", "Image", "480 by 160", "Document", "32 bytes", "Table", "21 bytes", "Document", "0 bytes"]
+        ["Image", "480 by 160", "Document", "32 bytes", "Table", "21 bytes", "Document", "0 bytes"]
     );
     let all: Vec<_> = s.all(".made-picture").into_iter().map(|it| s.rect(it)).collect();
     assert!(all.iter().all(|it| it[2..] == [132.0, 84.0]), "{all:?}");
@@ -757,7 +756,7 @@ fn under_a_thing_stands_what_this_turn_changed_in_it() {
 #[test]
 fn what_one_hears_is_a_name_in_one_line_and_nothing_of_it_is_read_there() {
     let files: [(&str, &[u8]); 4] =
-        [("tea.md", REPORT.as_bytes()), ("bell.wav", b"RIFF"), ("song.mp3", b"ID3"), ("hum.flac", b"fLaC")];
+        [("tea.svg", CHART.as_bytes()), ("bell.wav", b"RIFF"), ("song.mp3", b"ID3"), ("hum.flac", b"fLaC")];
     for from in [0, 1] {
         let (mut s, _) =
             talk(&files[from..].iter().map(|it| format!("[{0}]({0})", it.0)).collect::<Vec<_>>().join(" "), &files);
@@ -765,7 +764,7 @@ fn what_one_hears_is_a_name_in_one_line_and_nothing_of_it_is_read_there() {
         s.run(300.0);
         assert_eq!((s.all(".made-one").len(), s.sees(".made-rest").len()), (1 - from, 0));
         let asked: Vec<_> = s.window.nova.see::<Files>().asked.borrow().values().cloned().collect();
-        assert!(asked.len() == 1 - from && asked.iter().all(|it| it.ends_with("tea.md")), "{asked:?}");
+        assert!(asked.len() == 1 - from && asked.iter().all(|it| it.ends_with("tea.svg")), "{asked:?}");
         let all: Vec<_> = s.all(NAMES).into_iter().map(|it| s.rect(it)).collect();
         assert!(all.iter().all(|it| it[1] == all[0][1] && it[3] == 28.0), "one line: {all:?}");
         let said = s.one(".row-answer .answer");

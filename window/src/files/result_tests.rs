@@ -4,7 +4,10 @@ use stencil_image::PremulBitmap;
 use stencil_ui::PointerButton;
 use stencil_ui::color::{PremulRgba8, Rgba8};
 
-use super::tests::{CHART, talk, talk_in};
+use nova_model::tools::{Did, What};
+use nova_model::{Body, Down, Ended, Item, ItemId, RunId, ThingId, Why};
+
+use super::tests::{CHART, serves, talk, talk_in};
 use crate::pages::small;
 use crate::tests::Screen;
 
@@ -111,49 +114,23 @@ fn a_page_without_a_picture_is_the_line_with_open() {
 /// It stands where the agent spoke of it as soon as it was shown, and at the end there is one and not two.
 #[test]
 fn what_is_shown_while_it_works_is_a_card_at_once_and_goes_to_the_end_with_its_picture() {
-    use nova_model::tools::{Did, What};
-    use nova_model::{Body, Down, Ended, Item, ItemId, RunId, Why};
-    let mut s = Screen::new();
+    let s = Screen::new();
     let shop = s.folder().join("shop.png");
     std::fs::write(&shop, png(1_400, 1_800)).unwrap();
     let url = nova_model::files::file_url(&shop.to_string_lossy());
-    s.say("say Good morning.");
-    s.until("its answer", |s| !s.all(".told").is_empty() && s.window.nova.desk.running().is_empty());
-    let words = |it: &str| Body::Words { text: it.into(), done: true };
-    let (thing, run, mut n) = (s.window.nova.here().unwrap(), Some(RunId(ItemId::new().0)), 100);
-    let mut hears = |s: &mut Screen, body: Body| {
-        n += 1;
-        let at = crate::nova::now();
-        let item = Item { id: ItemId::new(), thing, n, rev: 1_000 + n, at, run, stands: None, body };
-        let down = Down::Items { thing, rev: item.rev, items: vec![item], older: None, anew: false };
-        s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
-        s.run(100.0);
-    };
-    let did = Did {
-        what: What::Opened,
-        thing: None,
-        name: "shop.png".into(),
-        no: None,
-        picture: None,
-        sign_in: None,
-        set: None,
-        drew: None,
-        said: None,
-        sorted: None,
-        leads: None,
-        shown: true,
-        url: Some(url.clone()),
-    };
-    hears(&mut s, words("Here is the shop."));
-    hears(&mut s, Body::Did(did));
-    hears(&mut s, words("Now I look at the prices."));
+    let mut t = Hears::new(s);
+    t.hears(says("Here is the shop."));
+    t.hears(showed("shop.png", &url));
+    t.hears(says("Now I look at the prices."));
+    let s = &mut t.0;
     s.until("its card with the picture", |s| s.all(".result .made-shot").len() == 1);
     let (card, last) = (s.one(".result"), *s.all(".row-answer").last().unwrap());
     assert!(s.rect(card)[1] + s.rect(card)[3] <= s.rect(last)[1], "where it spoke of it");
     s.run(300.0);
     s.shot("result-while-it-works");
     let ended = Ended { why: Why::Done, made: vec![url.clone()], shown: Some(url), ..Ended::default() };
-    hears(&mut s, Body::Ended(ended));
+    t.hears(Body::Ended(ended));
+    let s = &mut t.0;
     for n in 0..30 {
         s.frame();
         assert!(s.all(".result").len() == 1 && s.all(".result .made-shot").len() == 1, "picture {n}");
@@ -163,10 +140,215 @@ fn what_is_shown_while_it_works_is_a_card_at_once_and_goes_to_the_end_with_its_p
     s.shot("result-at-the-end");
 }
 
+fn says(words: &str) -> Body {
+    Body::Words { text: words.into(), done: true }
+}
+
+/// What the agent opened for the person with Nova's tool.
+fn showed(name: &str, url: &str) -> Body {
+    Body::Did(Did {
+        what: What::Opened,
+        thing: None,
+        name: name.into(),
+        no: None,
+        picture: None,
+        sign_in: None,
+        set: None,
+        drew: None,
+        said: None,
+        sorted: None,
+        leads: None,
+        shown: true,
+        url: Some(url.into()),
+    })
+}
+
+/// A talk that hears what its agent does, place after place.
+struct Hears(Screen, ThingId, Option<RunId>, u64);
+
+impl Hears {
+    fn new(mut s: Screen) -> Self {
+        s.say("say Good morning.");
+        s.until("its answer", |s| !s.all(".told").is_empty() && s.window.nova.desk.running().is_empty());
+        let thing = s.window.nova.here().unwrap();
+        Self(s, thing, Some(RunId(ItemId::new().0)), 100)
+    }
+
+    fn hears(&mut self, body: Body) -> ItemId {
+        let Self(s, thing, run, n) = self;
+        *n += 1;
+        let at = crate::nova::now();
+        let item = Item { id: ItemId::new(), thing: *thing, n: *n, rev: 1_000 + *n, at, run: *run, stands: None, body };
+        let id = item.id;
+        let down = Down::Items { thing: *thing, rev: item.rev, items: vec![item], older: None, anew: false };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+        s.run(100.0);
+        id
+    }
+
+    /// As in a new window: what it knew of pictures is gone, and only the disk has them.
+    fn anew(&mut self) {
+        super::card::forgets(&mut self.0.window.nova);
+        self.0.run(600.0);
+    }
+}
+
+fn a_page() -> PremulBitmap {
+    let mut pixels = vec![PremulRgba8([250, 250, 250, 255]); 1_280 * 960];
+    pixels[..90_000].fill(PremulRgba8([20, 20, 20, 255]));
+    PremulBitmap { width: 1_280, height: 960, pixels }
+}
+
+/// While somebody looks at it the card that gets no picture is its line where it stood, and nothing that one reads moves. Its room goes
+/// when nobody sees it, and then nothing moves either. One that nobody saw has no room to begin with.
+#[test]
+fn a_picture_that_fails_moves_nothing_that_one_reads() {
+    let long = |n: u32| (0..n).map(|n| format!("Line {n} of what one reads.")).collect::<Vec<_>>().join("\n\n");
+    for seen in [true, false] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        small::fills(&mut s.window.nova);
+        let mut t = Hears::new(s);
+        let shop = t.0.folder().join("shop.html");
+        std::fs::write(&shop, b"<h1>Bread</h1>").unwrap();
+        let url = nova_model::files::file_url(&shop.to_string_lossy());
+        t.hears(says("It is shop.html."));
+        t.hears(Body::Ended(Ended { why: Why::Done, made: vec![url], ..Ended::default() }));
+        t.0.until("the card waits", |s| small::waits(&s.window.nova) == 1);
+        t.2 = Some(RunId(ItemId::new().0));
+        t.hears(says(if seen { "Now the prices." } else { &*Box::leak(long(60).into_boxed_str()) }));
+        t.0.run(600.0);
+        let under = |s: &mut Screen| {
+            let at = *s.all(".row-answer").last().unwrap();
+            s.rect(at)
+        };
+        let scroll = t.0.one(".talk-scroll");
+        if !seen {
+            let edge = t.0.rect(scroll);
+            assert!(t.0.all(".result").iter().all(|it| t.0.rect(*it)[1] + t.0.rect(*it)[3] <= edge[1]), "out of sight");
+        }
+        let words = under(&mut t.0);
+        let place = t.0.all(".result").first().map(|it| t.0.rect(*it));
+        small::fails(&mut t.0.window.nova);
+        for n in 0..40 {
+            t.0.frame();
+            assert!((under(&mut t.0)[1] - words[1]).abs() < 1.0, "{seen}: picture {n} moves what one reads");
+        }
+        assert!(t.0.all(".result .made-picture").is_empty(), "no empty frame");
+        if seen {
+            let (is, was) = (t.0.one(".result"), place.unwrap());
+            let is = t.0.rect(is);
+            assert_eq!((is[1], is[3]), (was[1], 44.0), "its line stands where the card began");
+            t.0.shot("result-without-its-picture");
+            t.hears(says(&long(60)));
+            t.0.wheel(".talk-scroll", 100_000.0);
+            t.0.run(900.0);
+            let words = under(&mut t.0);
+            t.0.run(300.0);
+            assert!((under(&mut t.0)[1] - words[1]).abs() < 1.0, "its room goes, and nothing moves");
+        }
+        t.0.wheel(".talk-scroll", -100_000.0);
+        t.0.run(900.0);
+        let place = t.0.one(".result-place");
+        assert!(t.0.rect(place)[3] < 50.0, "{seen}: and when one comes back it is a line like all others");
+    }
+}
+
+/// A server ends with the work, and a file is taken away. The card shows what was there last, says so, and keeps its place.
+#[test]
+fn what_is_gone_keeps_its_picture_and_moves_nothing() {
+    for site in [true, false] {
+        let (mut s, server) = (Screen::new(), serves());
+        small::fills(&mut s.window.nova);
+        let mut t = Hears::new(s);
+        let shop = t.0.folder().join("shop.png");
+        std::fs::write(&shop, png(1_400, 1_800)).unwrap();
+        let file = nova_model::files::file_url(&shop.to_string_lossy());
+        let url = if site { format!("http://localhost:{}/", server.port) } else { file };
+        t.hears(says("Here is the shop."));
+        t.hears(showed("The shop", &url));
+        if site {
+            t.0.until("it is opened", |s| small::waits(&s.window.nova) == 1);
+            small::shows(&mut t.0.window.nova, a_page());
+        }
+        t.0.until("its picture", |s| !s.all(".result .made-shot").is_empty());
+        let card = t.0.one(".result");
+        let was = t.0.rect(card);
+        if site {
+            server.end()
+        } else {
+            std::fs::remove_file(&shop).unwrap()
+        }
+        t.0.until("that it is gone", |s| ["Gone", "Stopped"].contains(&&*s.says(".result .made-kind")));
+        t.0.run(600.0);
+        let card = t.0.one(".result");
+        assert_eq!((t.0.rect(card), t.0.all(".result .made-shot").len()), (was, 1), "{site}");
+        assert!(t.0.all(".result-open").is_empty(), "nothing opens it");
+    }
+}
+
+/// A server of this computer does something with each visit. So its page is opened unseen for the card only when the agent itself
+/// opened it for the person, and once: not at the end of the turn again, not in the next window, and not after it gave no picture.
+#[test]
+fn a_page_of_a_server_here_is_opened_unseen_only_when_it_was_shown_and_once() {
+    let server = serves();
+    let url = &*format!("http://localhost:{}/", server.port);
+    let site = || nova_model::Site { port: server.port, name: "Corner Bakery".into() };
+    let ended = |shown: bool| {
+        let shown = shown.then(|| url.to_owned());
+        Body::Ended(Ended { why: Why::Done, made: vec![url.into()], sites: vec![site()], shown, ..Ended::default() })
+    };
+    let begins = || {
+        let mut s = Screen::new();
+        small::fills(&mut s.window.nova);
+        Hears::new(s)
+    };
+    // It is only named: the line alone, also among what else came out.
+    let mut t = begins();
+    t.hears(says(&format!("It runs at {url}.")));
+    t.hears(ended(false));
+    t.0.until("its card", |s| !s.all(".result").is_empty());
+    t.0.run(600.0);
+    assert_eq!((looks(&mut t.0).len(), small::waits(&t.0.window.nova)), (0, 0), "nobody showed it");
+
+    for works in [Some(true), Some(false), None] {
+        let mut t = begins();
+        t.hears(says("I start the shop."));
+        t.hears(showed("Corner Bakery", url));
+        t.0.until("it is opened", |s| small::waits(&s.window.nova) == 1);
+        let blank = || PremulBitmap { width: 4, height: 4, pixels: vec![PremulRgba8([255; 4]); 16] };
+        match works {
+            Some(true) => small::shows(&mut t.0.window.nova, a_page()),
+            // Nothing is on it yet: for a file one looks again, and here not.
+            Some(false) => small::shows(&mut t.0.window.nova, blank()),
+            None => small::fails(&mut t.0.window.nova),
+        }
+        let pictures = usize::from(works == Some(true));
+        let stands = |t: &mut Hears, when: &str| {
+            if pictures > 0 {
+                t.0.until(when, |s| !s.all(".result .made-shot").is_empty());
+            }
+            t.0.run(2_500.0);
+            assert_eq!(small::waits(&t.0.window.nova), 0, "{works:?}, {when}: once");
+            assert_eq!(t.0.all(".result .made-shot").len(), pictures, "{works:?}, {when}");
+        };
+        stands(&mut t, "while it works");
+        t.hears(says("The shop runs."));
+        t.hears(ended(true));
+        stands(&mut t, "at the end");
+        t.anew();
+        stands(&mut t, "in a new window");
+        // What it shows the next time is another look.
+        t.2 = Some(RunId(ItemId::new().0));
+        t.hears(showed("Corner Bakery", url));
+        t.0.until("it is opened again", |s| small::waits(&s.window.nova) == 1);
+    }
+}
+
 /// In Nova's own talk each session that waits for a yes is the same line with what it asks. Three of them, and then how many more.
 #[test]
 fn what_waits_for_a_yes_stands_under_what_nova_says_and_a_press_goes_there() {
-    use nova_model::{Body, Down, Ended, Item, ItemId, Kind, Mark, Row, RunId, Said, Sent, Thing, ThingId, Who, tools};
+    use nova_model::{Kind, Mark, Row, Said, Sent, Thing, Who, tools};
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.say("say Good");
