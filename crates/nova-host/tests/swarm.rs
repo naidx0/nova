@@ -543,6 +543,42 @@ async fn whoever_rests_goes_before_one_that_waits_for_memory() {
     w.until("it is at work", |w| !w.thing(third).waits).await;
 }
 
+/// Two come into the line at the same moment, so neither is alone in it when it looks for room. They are looked at again all the
+/// same: both begin as soon as there is memory, although nobody ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_that_stand_in_line_at_the_same_moment_begin_when_there_is_memory() {
+    static FREE: AtomicBool = AtomicBool::new(false);
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let fits =
+        |room: &mut Room, at: usize| Some(room.fits_in(full(if FREE.load(SeqCst) { 12.0 } else { 14.8 }, 0.2), at));
+    let _host = here(folder.path(), &[&a], fits);
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    let mut works = vec![];
+    for name in ["first", "second"] {
+        boss.starts(&mut w, name, "a").await;
+        works.push(programs.next().await);
+    }
+    std::fs::write(folder.path().join("holds-gives"), "One").unwrap();
+    let one = boss.starts(&mut w, "one", "a").await;
+    let two = boss.starts(&mut w, "two", "a").await;
+    w.until("the second one waits", |w| w.thing(two).waits).await;
+    std::fs::remove_file(folder.path().join("holds-gives")).unwrap();
+    w.until("both wait", |w| lines(w, &[one, two]) == FOR_MEMORY[..2]).await;
+    w.wait(300).await;
+    assert!(programs.none(), "there is no memory yet");
+    FREE.store(true, SeqCst);
+    let mut began = vec![];
+    for _ in 0..2 {
+        let next = tokio::time::timeout(Duration::from_secs(15), programs.next());
+        works.push(next.await.expect("there is memory now"));
+        began.push(does(works.last_mut().unwrap()).await.0);
+    }
+    began.sort();
+    assert_eq!(began, ["one", "two"]);
+}
+
 /// What is missing and how many are before it. That changes with the computer, and at once when one of them is over.
 #[tokio::test]
 async fn the_line_says_what_is_missing_and_how_many_are_before_it() {

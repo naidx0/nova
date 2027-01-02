@@ -462,7 +462,9 @@ impl Host {
         loops::held(self, "gives", name);
         // Or one that asked at the same moment was quicker, and gave it to this one.
         let mine = self.gives_places().contains(&thing) || self.swarm.all().works.contains(&thing);
-        if !mine && self.swarm.all().line.len() == 1 {
+        // Who looks after the line sleeps while it is empty, and until the plan opens when all in it wait for that. Two that come at
+        // the same moment both find the other one there, so it is told of each.
+        if !mine {
             self.swarm.moves.notify_one();
         }
         mine
