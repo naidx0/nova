@@ -7,6 +7,7 @@ use nova_model::tools::{What, is, links_at};
 use nova_model::{Body, Item, Kind, Ms, RunId, Site, ThingId, Tool};
 use nova_store::{Result, Write};
 use std::{
+    borrow::Cow,
     collections::HashSet,
     ops::Range,
     path::Path,
@@ -172,7 +173,7 @@ pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Ve
 /// Where these words are a list of many files: lines under each other that each begin with a sign or a name, or one sentence.
 fn lists(words: &str) -> Vec<Range<usize>> {
     let (mut all, mut lines, mut names) = (vec![], vec![], HashSet::new());
-    let mut ends = |lines: &mut Vec<Range<usize>>, names: &mut HashSet<&str>| {
+    let mut ends = |lines: &mut Vec<Range<usize>>, names: &mut HashSet<Cow<str>>| {
         all.extend(lines.drain(..).filter(|_| names.len() >= LIST));
         names.clear();
     };
@@ -231,15 +232,16 @@ fn sentences(line: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn file_names(text: &str) -> impl Iterator<Item = &str> {
+fn file_names(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
     text.split(AROUND).flat_map(str::split_whitespace).filter_map(file_name)
 }
 
-/// What reads like a file or a site of this computer, whether or not it is there: a list names also what was taken away.
-fn file_name(word: &str) -> Option<&str> {
+/// What reads like a file or a site of this computer, whether or not it is there: a list names also what was taken away. All
+/// addresses of one server are one.
+fn file_name(word: &str) -> Option<Cow<'_, str>> {
     let word = word.trim_matches('\'').trim_end_matches(BEHIND);
-    if files::local(word).is_some() {
-        return Some(word);
+    if let Some(port) = files::local(word).and_then(|it| files::door(&it)) {
+        return Some(format!("localhost:{port}").into());
     }
     // "app.js:12" is a place in it.
     let word = word.rsplit_once(':').filter(|it| it.1.bytes().all(|c| c.is_ascii_digit())).map_or(word, |it| it.0);
@@ -250,7 +252,7 @@ fn file_name(word: &str) -> Option<&str> {
         && end.bytes().all(|c| c.is_ascii_alphanumeric())
         && name.len() + end.len() > 2
         && (!word.contains("://") || word.starts_with("file:"));
-    is.then(|| word.trim_start_matches("./"))
+    is.then(|| word.trim_start_matches("./").into())
 }
 
 /// The address of a file that was written since then.
@@ -324,6 +326,8 @@ mod tests {
         ] {
             assert!(!listed(words), "{words}");
         }
+        let one = "It runs: http://127.0.0.1:3000/#a http://127.0.0.1:3000/#b http://localhost:3000 http://localhost:3000/mcp";
+        assert!(lists(one).is_empty(), "four addresses of one server");
         for words in [
             "Changed:\n- index.html\n- style.css\n- app.js\n- data.json",
             "Changed:\n\n1. `index.html`: the header\n2. `style.css`: its color\n3. `app.js`\n\n4. `data.json`",
