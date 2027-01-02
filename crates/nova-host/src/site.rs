@@ -1,12 +1,16 @@
 //! Asks a site of this computer what it shows.
 
 use nova_model::files;
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Its name stands in the beginning, but some have half their program before it.
 const HEAD: usize = 64 << 10;
+/// Whoever listens takes a call at once, however busy it is: the system does that. On Windows nobody at all is only found out by
+/// waiting.
+const TAKES: Duration = Duration::from_millis(300);
 
 /// Both addresses of this computer: a server may stand on one of them only.
 fn doors(port: u16) -> [SocketAddr; 2] {
@@ -15,23 +19,65 @@ fn doors(port: u16) -> [SocketAddr; 2] {
 
 /// Somebody listens there.
 pub fn runs(port: u16) -> bool {
-    doors(port).iter().any(|at| TcpStream::connect_timeout(at, Duration::from_millis(300)).is_ok())
+    doors(port).iter().any(|at| TcpStream::connect_timeout(at, TAKES).is_ok())
 }
 
 /// The title of the page at this address, empty when it has none. Nothing when no person can look at what is there: data,
 /// a stream, a refusal, or nobody at all.
 pub fn ask(url: &str, soon: Duration) -> Option<String> {
-    let port = files::door(url)?;
+    asks(url, soon).ok()
+}
+
+/// Why no person can look at what is there.
+enum Not {
+    There,
+    APage,
+}
+
+fn asks(url: &str, soon: Duration) -> Result<String, Not> {
+    let port = files::door(url).ok_or(Not::APage)?;
     // What it says is locked, and only the engine of the browser reads it.
     if url.starts_with("https") {
-        return runs(port).then(String::new);
+        return runs(port).then(String::new).ok_or(Not::There);
     }
     let path = files::page(url).split('#').next().unwrap_or_default();
-    let said = doors(port).into_iter().find_map(|at| hear(at, port, path, soon))?;
+    let said = doors(port).into_iter().find_map(|at| hear(at, port, path, soon)).ok_or(Not::There)?;
+    shown(&said).ok_or(Not::APage)
+}
+
+fn shown(said: &str) -> Option<String> {
     let (head, body) = said.split_once("\r\n\r\n")?;
     let code: u16 = head.strip_prefix("HTTP/1.")?.split(' ').nth(1)?.parse().ok()?;
     // Something that only refuses is an engine of some program.
     (shows(head) && code < 400).then(|| title(body).unwrap_or_default())
+}
+
+/// Of each of these servers the first of its pages that it shows, and the title of that. All are asked in the same moment: the end of
+/// a turn waits for this, and no longer for many that say nothing than for one.
+pub fn first_of_each<'a>(servers: &[Vec<&'a str>], soon: Duration) -> Vec<Option<(&'a str, String)>> {
+    std::thread::scope(|all| {
+        let asks: Vec<_> = servers.iter().map(|pages| all.spawn(move || first(pages, soon))).collect();
+        asks.into_iter().map(|it| it.join().ok().flatten()).collect()
+    })
+}
+
+/// One after the other: a server can have to build each page that somebody asks for.
+fn first<'a>(pages: &[&'a str], soon: Duration) -> Option<(&'a str, String)> {
+    let (ends, mut asked) = (Instant::now() + 2 * soon, HashSet::new());
+    for url in pages {
+        // Of two addresses that differ behind `#` alone it is asked once.
+        if !asked.insert(url.split('#').next().unwrap_or(url)) {
+            continue;
+        }
+        match asks(url, soon) {
+            Ok(title) => return Some((url, title)),
+            // Then none of them is, and one that is so slow is not asked for all.
+            Err(Not::There) => break,
+            Err(Not::APage) if Instant::now() > ends => break,
+            Err(Not::APage) => {}
+        }
+    }
+    None
 }
 
 fn shows(head: &str) -> bool {
@@ -42,7 +88,7 @@ fn shows(head: &str) -> bool {
 }
 
 fn hear(at: SocketAddr, port: u16, path: &str, soon: Duration) -> Option<String> {
-    let mut door = TcpStream::connect_timeout(&at, soon).ok()?;
+    let mut door = TcpStream::connect_timeout(&at, TAKES).ok()?;
     door.set_read_timeout(Some(soon)).ok()?;
     door.set_write_timeout(Some(soon)).ok()?;
     let line = if path.starts_with('/') { "" } else { "/" };
@@ -51,7 +97,10 @@ fn hear(at: SocketAddr, port: u16, path: &str, soon: Duration) -> Option<String>
     );
     door.write_all(ask.as_bytes()).ok()?;
     let (mut all, mut part) = (vec![], [0; 2048]);
+    // Some pages come for as long as somebody reads them.
+    let ends = Instant::now() + 2 * soon;
     while all.len() < HEAD
+        && Instant::now() < ends
         && let Ok(n @ 1..) = door.read(&mut part)
     {
         all.extend_from_slice(&part[..n]);

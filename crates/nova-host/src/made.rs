@@ -97,18 +97,30 @@ fn of_named(w: &Write, words: &str) -> Result<Option<String>> {
 
 /// Of what the agent showed, or of what Nova tells of, the last one that is still there: a file, whatever it is and however old, or a site that shows a page.
 pub fn shown(told: &Told, made: &[String], sites: &mut Vec<Site>, folder: &Path) -> Option<String> {
-    told.shown.iter().chain(&told.of).find_map(|url| {
-        if let Some(it) = made.iter().find(|it| files::one_thing(it, url)) {
-            return Some(it.clone());
-        }
-        match files::file_path(url) {
-            Some(path) => files::there(&files::within(folder, &path)?).map(|it| it.0),
-            None => {
-                sites.push(Site { port: files::door(url)?, name: site::ask(url, SOON)? });
-                Some(url.clone())
+    let (mut servers, mut there): (Vec<Vec<&str>>, _) = (vec![], None);
+    for url in told.shown.iter().chain(&told.of) {
+        there = match (made.iter().find(|it| files::one_thing(it, url)), files::file_path(url)) {
+            (Some(it), _) => Some(it.clone()),
+            (_, Some(path)) => files::within(folder, &path).and_then(|it| files::there(&it)).map(|it| it.0),
+            _ => {
+                match servers.iter_mut().find(|it| files::one_thing(it[0], url)) {
+                    Some(pages) => pages.push(url),
+                    None => servers.push(vec![url]),
+                }
+                None
             }
+        };
+        if there.is_some() {
+            break;
         }
-    })
+    }
+    servers.truncate(MOST);
+    let at = |url: &str| told.shown.iter().position(|it| it == url);
+    let Some((url, name)) = site::first_of_each(&servers, SOON).into_iter().flatten().min_by_key(|it| at(it.0)) else {
+        return there;
+    };
+    sites.push(Site { port: files::door(url)?, name });
+    Some(url.to_owned())
 }
 
 /// The addresses of all of it, each thing once: sites of this computer that show a page now, then files that have something
@@ -150,18 +162,12 @@ pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Ve
         |port: u16| told.changed || told.ran.split(|c: char| !c.is_ascii_digit()).any(|it| it == port.to_string());
     let mut sites = vec![];
     let mut made = vec![];
-    for (port, pages) in files::sites(urls.iter().map(|it| &**it)).into_iter().filter(|it| mine(it.0)).take(MOST) {
-        // Of two addresses that differ behind `#` alone the server is asked once.
-        let mut asked = std::collections::HashMap::new();
-        let mut page = |url: &str| {
-            asked
-                .entry(url.split('#').next().unwrap_or(url).to_owned())
-                .or_insert_with_key(|it| site::ask(it, SOON))
-                .clone()
-        };
-        let Some((url, name)) = pages.into_iter().find_map(|it| Some((it.to_owned(), page(it)?))) else { continue };
+    let (ports, servers): (Vec<_>, Vec<_>) =
+        files::sites(urls.iter().map(|it| &**it)).into_iter().filter(|it| mine(it.0)).take(MOST).unzip();
+    for (port, found) in ports.into_iter().zip(site::first_of_each(&servers, SOON)) {
+        let Some((url, name)) = found else { continue };
         sites.push(Site { port, name });
-        made.push(url);
+        made.push(url.to_owned());
     }
     made.extend(wrote);
     made.truncate(MOST);
