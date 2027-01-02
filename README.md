@@ -25,3 +25,7 @@ Two more turns lie beside it, so that nobody has to build 0.0.10 again: `work-cl
 | chapters | 189 | 422 | 45 | 86 |
 | work-claude | 425 | 368 | 81 | 123 |
 | forty-black | 320 | 439 | 23 | 30 |
+
+## Messages between sessions (#756, part 3)
+
+`messages/`: the test `pictures_of_a_message_that_came_and_of_one_that_was_sent`, 1440 and 480, black. `came`: shut. `open`: after a press. `sent`: no answer yet. `answered`: with its answer under it. The agents are stand-ins with the real logos.
