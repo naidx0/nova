@@ -244,7 +244,7 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     s.window.nova.my::<Said>().line = Line::Nothing;
     mini.leaves(&mut s, nova_model::STRANGE);
     s.run(48.0);
-    assert!(s.says(".update-one:not(.update-mine)").starts_with("Mac miniToo old to connect"), "{}", s.text());
+    assert!(s.says(".update-one:not(.update-mine)").starts_with("Mac miniVersions don't match"), "{}", s.text());
     assert_eq!(will(&s), "Updates 1 computer now and this one last.");
 }
 
