@@ -2986,7 +2986,8 @@ async fn who_shows_a_form_hears_that_its_guesses_hold_until_it_is_answered() {
     let one = p.thread(space, "Clerk").await;
     let form = json!({"as": "form", "title": "Before I begin", "rows": [["Until when?", "a day, *2027-03-20", ""]]});
     let said = p.does(one, &tool("show", form)).await;
-    assert!(said[0].contains("as long as nobody answers"), "{said:?}");
+    // First comes the form, as it stands in the answer, then what its agent is told.
+    assert!(said.last().is_some_and(|it| it.contains("as long as nobody answers")), "{said:?}");
 }
 
 /// Two makers' agents showed charts each time and never a choice or a form: the first words named a place for numbers and none
