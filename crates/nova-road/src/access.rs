@@ -290,6 +290,21 @@ impl Access {
         line.inspect(|line| self.retire_path(line)).is_some()
     }
 
+    /// As long as a line to it stands, also one that it opened itself, a call goes only where that one goes. When nothing comes
+    /// back there although the relay reaches both, large packets may be lost on that way, and the small ones of the line go on.
+    pub fn frees(&self, id: EndpointId) {
+        let line = locked(&self.book).ok().and_then(|book| {
+            let mut all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
+            all.find(|line| {
+                let paths = line.paths();
+                line.remote_id() == id
+                    && paths.iter().any(|it| it.is_selected() && !it.is_relay())
+                    && paths.iter().any(|it| it.is_relay())
+            })
+        });
+        line.inspect(|line| self.retire_path(line));
+    }
+
     /// The relay was gone: what went through it is over, and would pin everything new to the way that is gone.
     pub fn retire_relayed(&self) {
         let Ok(book) = locked(&self.book) else { return };

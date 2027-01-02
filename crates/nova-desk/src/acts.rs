@@ -169,6 +169,7 @@ impl Sending {
                     | Act::Face { .. }
                     | Act::Tidy { .. }
                     | Act::Panels { .. }
+                    | Act::Heads { .. }
                     | Act::Board { .. }
                     | Act::Names { .. }
                     | Act::Resumes { .. }
@@ -322,6 +323,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
         (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
+        (Act::Heads { heads, .. }, Row::Thing(thing)) => thing.heads = Some(heads.clone()),
         (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Resumes { on, .. }, Row::Thing(thing)) => thing.stays = !on,
@@ -547,7 +549,7 @@ impl Desk {
     /// Somebody writes in a tab without a thread, or in a session: the agent that would answer there starts now, so that it
     /// is ready for the message. The computer hears it again as long as they write, and ends the program when it hears
     /// nothing more. Whether the one of a session has gone at all only the computer knows.
-    fn soon(&mut self, thing: ThingId) {
+    pub(crate) fn soon(&mut self, thing: ThingId) {
         if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty() && s.files.is_empty()) {
             return;
         }
@@ -1353,7 +1355,7 @@ impl Desk {
         self.agents(thing).is_some_and(can)
     }
 
-    /// Whether a press on "Shorten now" would do something: its agent can, it rests, and something is in its memory.
+    /// Whether a press on "Compact memory" would do something: its agent can, it rests, and something is in its memory.
     pub fn can_shorten(&self, thing: ThingId) -> bool {
         self.shortens(thing) && self.thing(thing).is_some_and(|it| !it.busy())
     }
@@ -1599,6 +1601,7 @@ impl Desk {
     }
 
     pub fn rename_project(&mut self, id: WorkspaceId, name: &str) {
+        self.folder_called(id, name);
         self.act(id.0, Act::RenameWorkspace { id, name: name.into() });
     }
 
@@ -1948,7 +1951,11 @@ impl Desk {
 
     /// The place of this computer among them. Kept from the last time, they stand in any order.
     pub(crate) fn home(&self) -> usize {
-        self.hosts.iter().position(|it| it.road.as_deref() == Some(crate::HERE)).unwrap_or(0)
+        self.hosts
+            .iter()
+            .position(|it| it.road.as_deref() == Some(crate::HERE))
+            .or_else(|| self.hosts.iter().position(|it| it.road.as_deref() == Some("web")))
+            .unwrap_or(0)
     }
 
     /// The place of its computer among those of the desk.
@@ -2193,7 +2200,7 @@ impl Desk {
                 slip.acts[at].no = Some(why);
             }
             // Nothing that the person did: it has a later word, or is too old to know this.
-            (Some(_), Act::Know(_) | Act::Board { .. }) => {
+            (Some(_), Act::Know(_) | Act::Board { .. } | Act::Heads { .. }) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
             }

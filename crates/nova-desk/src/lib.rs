@@ -40,6 +40,7 @@ pub mod goals;
 mod groups;
 mod habits;
 mod halves;
+mod heads;
 mod health;
 mod held;
 mod here;
@@ -1627,7 +1628,13 @@ impl Desk {
         self.tell_missed(h);
     }
 
-    fn row_in(&mut self, h: usize, row: Said, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
+    fn row_in(&mut self, h: usize, mut row: Said, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
+        // The engine says it as older windows know it.
+        if let Said::Thing(it) = &mut row
+            && it.line == nova_model::SHORTENS
+        {
+            it.line = words::SHORTENS.into();
+        }
         let Some(id) = same::place(self.hosts[h].id, &row) else { return };
         let first = self.hosts[h].named.as_mut().is_some_and(|named| named.insert(id));
         let gone = matches!(row, Said::Gone(_));
@@ -1848,6 +1855,7 @@ impl Desk {
                 if a.panels != b.panels {
                     self.show(Show::Control);
                 }
+                self.stale |= a.heads != b.heads;
                 if a.board != b.board {
                     self.show(Show::Tabs);
                 }
@@ -3001,11 +3009,13 @@ impl Desk {
         Some(new)
     }
 
-    /// One more new tab with a box, on this side of the strip. What is typed there decides what it becomes.
+    /// One more new tab with a box, on this side of the strip. What is typed there decides what it becomes. It is in the
+    /// project of what is in front, but for one on another computer: a person means the one where they sit.
     pub fn new_tab(&mut self, strip: Strip) -> ThingId {
         self.stale = true;
         let thing = ThingId(self.luck.id(self.now));
-        let project = self.front().thing().and_then(|t| self.project_of(t));
+        let here = |it: &WorkspaceId| self.host_of(it.0) == Some(self.home());
+        let project = self.front().thing().and_then(|t| self.project_of(t)).filter(here);
         let group = self.group_here();
         // An empty one goes when it is left, so a second press moves nothing in the row.
         if self.places.here().is_some_and(|it| it.strip == strip && it.group == group && self.is_blank(it)) {
@@ -3015,6 +3025,18 @@ impl Desk {
             self.places.stood_in(group);
         }
         thing
+    }
+
+    /// Replace a draft with one of another kind, keeping the project or computer chosen for that draft.
+    pub fn new_draft(&mut self, from: ThingId, strip: Strip) -> ThingId {
+        let (project, h) = (self.project_chosen(from), self.host_of(from.0));
+        let new = self.new_tab(strip);
+        if let Some(project) = project {
+            self.choose_project(new, project);
+        } else if let Some(h) = h {
+            self.begins_at(new, (h, None));
+        }
+        new
     }
 
     /// The project a thread is in or, on an empty page, would be made in: what was chosen there, that of the first
@@ -3676,7 +3698,7 @@ impl Desk {
 
     /// When the program of this session made its memory shorter last, as far as that is here.
     pub fn shortened(&self, thing: ThingId) -> Option<Ms> {
-        let is = |it: &&nova_model::Item| matches!(&it.body, Body::Note(it) if it == nova_model::SHORTENED);
+        let is = |it: &&nova_model::Item| matches!(&it.body, Body::Compacted(_));
         self.chat(thing)?.newest().find(is).map(|it| it.at)
     }
 

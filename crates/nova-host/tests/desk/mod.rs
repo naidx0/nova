@@ -662,7 +662,12 @@ impl Window {
 
     /// What Nova itself said.
     pub fn notes(&self, thing: ThingId) -> Vec<&str> {
-        self.all(thing).filter_map(|i| if let Body::Note(text) = &i.body { Some(&**text) } else { None }).collect()
+        let says = self.all(thing).filter_map(|i| match &i.body {
+            Body::Note(text) => Some(&**text),
+            Body::Compacted(_) => Some(nova_model::SHORTENED),
+            _ => None,
+        });
+        says.collect()
     }
 
     pub fn asks(&self, thing: ThingId) -> Vec<&Ask> {
@@ -690,6 +695,7 @@ impl Window {
                 | Body::Plan(_)
                 | Body::Ended(_)
                 | Body::Note(_)
+                | Body::Compacted(_)
                 | Body::Shared(_)
                 | Body::Speaks(_)
                 | Body::Unknown(_) => false,

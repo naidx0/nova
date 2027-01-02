@@ -442,6 +442,7 @@ fn a_password_that_my_recovery_code_opens_does_not_come_from_a_browser() {
     let all = signed::logins(&mut s.window.nova);
     all.keep(DOOR, "ada", Secret::new("newer-word".into())).unwrap();
     all.opens(b"signed by one", &[DOOR.into()]).unwrap();
+    assert_eq!(all.seals(&[DOOR.into()]).locked, 1);
     all.code_is_saved(&all.new_code().unwrap().into_words()).unwrap();
     nova_pages::closes();
     has(&mut s, &["c.example"], &[(DOOR, "ada"), (DOOR, "bob")]);

@@ -278,21 +278,28 @@ fn helps(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, home: &str) -
     </span>)
 }
 
-/// As high as its session, unless there is no room for it down there. `was`: how high it stood.
-pub fn fit(doc: &mut Document, nova: &Nova, was: &mut f32) {
+/// Beside which row the card stood, how high that one was, and how high the card.
+#[derive(Default, PartialEq)]
+pub struct Stood(Option<(NodeId, f32)>, f32);
+
+/// As high as its session, unless there is no room for it down there. Its words change with each step and take one line or two.
+/// So it goes up once to have room, and does not come down again while it stands beside the same row.
+pub fn fit(doc: &mut Document, nova: &Nova, was: &mut Stood) {
     let on = now(nova);
     let line = on.and_then(|(_, line)| doc.get_element_by_id(line));
     // Its row went, and of a row that is taken out nobody hears that the pointer or the keyboard left it.
     if on.is_some() && line.is_none() {
         soon(doc, away);
     }
-    let (Some(card), Some(line)) = (doc.get_element_by_id("about"), line) else { return *was = f32::NAN };
+    let (Some(card), Some(line)) = (doc.get_element_by_id("about"), line) else { return *was = Stood::default() };
     let part = nova.larger();
     let foot = doc.get_element_by_id("foot").map_or(doc.viewport.h, |foot| doc.rect(foot).raw().y);
     let most = foot / part - FREE - doc.rect(card).raw().h / part;
-    let top = (doc.rect(line).raw().y / part).min(most).max(FREE);
-    if top != *was {
-        *was = top;
+    let row = doc.rect(line).raw().y / part;
+    let top = row.min(most).max(FREE);
+    let top = if was.0 == Some((line, row)) { top.min(was.1) } else { top };
+    if *was != Stood(Some((line, row)), top) {
+        *was = Stood(Some((line, row)), top);
         doc.set_style(card, format!("top: {top}px"));
     }
 }

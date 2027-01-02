@@ -409,6 +409,7 @@ fn tells(item: Item) -> Option<Told> {
             Told::Asks { id, text: ask.for_agents().into(), open: ask.state == nova_model::AskState::Open }
         }
         Body::Note(text) => Told::Note { id, text },
+        Body::Compacted(_) => Told::Note { id, text: nova_model::SHORTENED.into() },
         Body::Ended(end) => {
             let (why, words) = match end.why {
                 Why::Done => ("done", None),

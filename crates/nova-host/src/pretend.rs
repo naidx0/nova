@@ -22,7 +22,7 @@
 //! `behind`, `run`, `ran`, `read`, `say`, and at the end `done` or `fail` with what it reports),
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
-//! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log),
+//! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log; `unseen` behind it: it does not look how full it is then; `late`: it says that only at the step `measured`),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
 //! that long, the nth time of m; all of it can be left out).
 //!
@@ -93,8 +93,8 @@ use crate::{
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
 use nova_model::health::Span;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Rights,
-    Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Compacted, Fill, ModelInfo, Parts, Phase, Plan,
+    Rights, Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
 };
 use serde_json::{Value, json};
 use std::{
@@ -1491,15 +1491,20 @@ impl Talk {
                         self.rest(Some(20)).await?;
                     }
                     self.tell(Event::Shortens(false)).await?;
-                    self.used = (self.used / 10).max(LEAST);
-                    if rest == "unseen" {
-                        self.used *= 10;
-                        self.tell(Event::Summed("Made up".into())).await?;
-                    } else {
-                        self.tell(Event::Shortened).await?;
+                    // One that does not look how full it is says the number of before.
+                    if rest != "unseen" {
+                        self.used = (self.used / 10).max(LEAST);
                     }
-                    self.fill().await?;
+                    let says =
+                        if ["unseen", "late"].contains(&rest) { String::new() } else { rest.replace("\\n", "\n") };
+                    self.tell(Event::Shortened(Compacted { says, ..Compacted::default() })).await?;
+                    match rest {
+                        "late" => {}
+                        "unseen" => self.fill().await?,
+                        _ => self.measured().await?,
+                    }
                 }
+                "measured" => self.measured().await?,
                 "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
                 "limit" | "costs" => {
                     // One that is about money has an hour too.
@@ -1523,6 +1528,11 @@ impl Talk {
         self.fill().await?;
         let spent = Spent { input: Some(1200), output: Some(80), memory: Some((self.used, ALL)), ..Spent::default() };
         self.tell(Event::Spent(spent)).await
+    }
+
+    async fn measured(&self) -> Result<(), End> {
+        self.tell(Event::Measured(self.used)).await?;
+        self.fill().await
     }
 
     async fn fill(&self) -> Result<(), End> {

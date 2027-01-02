@@ -30,8 +30,10 @@ fn turns(s: &mut Screen, who: &[ThingId], rev: u64, does: impl Fn(&mut Thing)) {
     s.frame();
 }
 
-/// This stands in the talk of that one, each at its time.
+/// This stands in the talk of that one, each at its time. The engine does not know it and says so when its page opens: after
+/// this that would clear the page.
 fn says(s: &mut Screen, thing: ThingId, all: impl IntoIterator<Item = (i64, Body)>) {
+    s.until("the engine has answered", |s| s.window.nova.desk.around(thing).loaded);
     let item = |((at, body), n)| Item { id: ItemId::new(), thing, n, rev: 50, at, run: None, stands: None, body };
     let items = all.into_iter().zip(1..).map(item).collect();
     s.window.nova.act(|d| d.hear(HERE, Down::Items { thing, rev: 50, items, older: Some(false), anew: true }));

@@ -142,6 +142,7 @@ async fn switches(agent: &str) {
             Body::Speaks(who) => println!("SPEAKS {:?}", who.model),
             Body::Ended(e) => println!("ended {:?}, handed on: {}, by {:?}", e.why, e.goes_on.is_some(), e.model),
             Body::Note(it) => println!("note {it:?}"),
+            Body::Compacted(it) => println!("compacted {it:?}"),
             _ => {}
         }
     }

@@ -794,7 +794,7 @@ async fn what_an_agent_knows_already_is_said_in_a_line() {
     let new = p.one(&mut me, "read", till.clone()).await;
     assert!(new.contains("The drawer sticks.") && new.contains("And the drawer?") && !new.contains("index"), "{new}");
 
-    me.p.tell(Event::Shortened).await;
+    me.p.tell(Event::Shortened(Default::default())).await;
     p.w.until("it is shorter", |w| w.notes(one).iter().any(|it| it.contains("shortened its memory"))).await;
     assert!(p.one(&mut me, "read", hours).await.contains("closes = 19"));
     assert!(p.one(&mut me, "read", till).await.contains("index"));
@@ -902,7 +902,7 @@ async fn a_list_that_stays_as_it_is_is_told_once() {
     assert!(heard[1..].iter().all(|it| it.contains("What you are at:") && !it.contains("mill")), "{heard:?}");
     let next = p.says(&mut t, "Go on").await;
     assert!(next.contains("Ring the bank") && next.contains("Ask the mill"), "{next}");
-    t.p.tell(Event::Shortened).await;
+    t.p.tell(Event::Shortened(Default::default())).await;
     p.ends(&mut t, "Fine.").await;
     assert!(p.says(&mut t, "What is open?").await.contains("Ask the mill"), "it forgot them");
     p.ends(&mut t, "Three.").await;

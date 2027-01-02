@@ -190,12 +190,15 @@ mod tests {
         page.in_ms(700);
         assert_eq!(page.told.load(SeqCst), 1, "as it stands when somebody comes");
         assert_eq!(page.in_ms(900), (0, 0), "it rests");
+        let began = Instant::now();
         for _ in 0..30 {
             page.changes();
             page.in_ms(50);
         }
         let came = page.told.load(SeqCst) - 1;
-        assert!((3..=8).contains(&came), "{came} in a second and a half");
+        // A second and a half, and on a busy machine longer.
+        let most = began.elapsed().div_duration_f32(LOOKS) as usize + 2;
+        assert!((3..=most).contains(&came), "{came} of at most {most}");
         page.in_ms(700);
         assert_eq!(page.in_ms(900), (0, 0), "it rests again");
         // The person takes it.
