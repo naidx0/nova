@@ -648,10 +648,68 @@ fn polish_collapsed_header_models_survive_completion() {
 fn polish_remote_card_computer_has_a_hover_tooltip() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    sent(&mut s, &[(NAMES[0], &MARKET[1..3], 12)]);
+    let (_, who) = sent(&mut s, &[(NAMES[0], &MARKET[1..3], 12)]);
+    change(&mut s, who[0][1], 800, |it| {
+        it.on = Some(Box::new(nova_model::afar::On { host: host(true), nick: None, away: None, lost: false }));
+    });
     s.watch();
     s.run(500.0);
     let icon = s.one(".crew-glass .helper-on .ico");
     let tip = hover_text(&mut s, icon);
     assert!(tip.contains("DESKTOP-AB12CD3"), "computer under pointer: {tip:?}");
+}
+
+/// The same hover gestures before and after the polish, including the computer icon's own hit target.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_helper_hover_details() {
+    for wide in [1440.0, 480.0] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        wears(&mut s, Ground::Dusk);
+        let (of, who) = sent(&mut s, &[(NAMES[0], &MARKET[1..3], 12)]);
+        change(&mut s, who[0][1], 800, |it| {
+            it.on = Some(Box::new(nova_model::afar::On { host: host(true), nick: None, away: None, lost: false }));
+        });
+        leaves(&mut s);
+        let head = s.one(".job-head");
+        if attr(&s, head, "aria-expanded") == "true" {
+            s.press_with(head, PointerButton::Primary);
+            s.run(400.0);
+        }
+        let mut tips = stencil_kit::TooltipLayer::default();
+        for (name, at) in [("header", s.part(head, ".job-name")), ("provider", s.one(".job-head .pile-one"))] {
+            hover_text(&mut s, at);
+            tips.sync(&mut s.window.ui);
+            s.still(&format!("helper-{name}-hover-{wide}"));
+            leaves(&mut s);
+            tips.sync(&mut s.window.ui);
+        }
+        s.watch();
+        s.run(400.0);
+        let icon = s.one(".crew-glass .helper-on .ico");
+        hover_text(&mut s, icon);
+        tips.sync(&mut s.window.ui);
+        s.still(&format!("helper-computer-hover-{wide}"));
+        leaves(&mut s);
+        tips.sync(&mut s.window.ui);
+        crew::hides(&mut s.window.nova, of);
+        for (n, id) in who[0].iter().enumerate() {
+            change(&mut s, *id, 900 + n as u64, |it| {
+                it.mark = Mark::Seen;
+                it.touched = now();
+                it.times.last =
+                    vec![nova_model::times::Stretch { from: it.made, until: Some(it.touched), waits: false }];
+            });
+        }
+        let head = s.one(".job-head");
+        if attr(&s, head, "aria-expanded") == "true" {
+            s.press_with(head, PointerButton::Primary);
+            s.run(400.0);
+        }
+        let at = s.part(head, ".job-name");
+        hover_text(&mut s, at);
+        tips.sync(&mut s.window.ui);
+        s.still(&format!("helper-finished-hover-{wide}"));
+    }
 }
