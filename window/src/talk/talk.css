@@ -1411,7 +1411,7 @@ a.named:hover { background: var(--pressed); }
 @keyframes question-comes { from { grid-template-rows: 0fr; opacity: 0; } }
 @keyframes comes { from { opacity: 0; transform: translateY(8px); } }
 /* It comes from below: what one presses stands in its place from the first moment. */
-.question-in { min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.question-in { position: relative; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
 .question-in > * { flex: none; margin: 0 8px; }
 .question-words { max-height: 212px; padding: 10px 4px 8px; display: grid; gap: 3px; user-select: text; }
 /* In a low pane it scrolls sooner, so that it begins with what is asked. */
@@ -1422,6 +1422,19 @@ a.named:hover { background: var(--pressed); }
 .act.question-of { max-width: 40%; height: 20px; margin-left: auto; padding: 0 6px; font: var(--second); color: var(--on-glass); }
 .question-of + .question-more { margin-left: 0; }
 .asked .needs { flex: none; height: 1lh; }
+/* Put aside it is one line there, and a press on it brings all of it back. Nothing unrolls: it is there, and comes up softly. */
+.puts-aside { flex: none; margin: -4px -6px -4px auto; }
+.question-in > .puts-aside { position: absolute; z-index: 1; top: 6px; right: 6px; margin: 0; }
+.question-place.glass .question .asked { padding-right: 26px; }
+.aside-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 14px 0 12px; border-radius: inherit; font: var(--interface); text-align: left; color: var(--on-glass); }
+.aside-line > .ico { flex: none; width: 16px; height: 16px; color: var(--words); }
+.aside-says { flex: 1; min-width: 0; color: var(--words); }
+.aside-far { flex: none; }
+.aside-line:hover { background: var(--soft); }
+.aside-line:focus-visible { outline-offset: -2px; }
+.messenger .aside-line { border-radius: 18px; background: var(--edge); }
+.turns > .question-goes { display: none; }
+.turns > :is(.question, .aside-line) { animation: comes var(--comes) var(--lands); }
 /* A plan stands there as a question does, with its steps. */
 .plan-comes .question-words { grid-template-columns: minmax(0, 1fr); max-height: 264px; }
 .plan-comes .asked .fades { margin-right: 0; }
@@ -1750,6 +1763,7 @@ a.named:hover { background: var(--pressed); }
 .folded .talk-scroll, .folded .question-place, .folded .to-end { display: none; }
 .talk-on-glass .asked { background: rgb(255 255 255 / 6%); }
 .messenger .asked .needs { display: none; }
+.messenger .question-in > .puts-aside { top: 4px; }
 .messenger .answers.line { gap: 6px; }
 .messenger .line .act.pill { flex-grow: 0; min-width: 0; padding: 0 10px; }
 .messenger .question-answers > .pill { background: var(--soft-on); }

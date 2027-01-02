@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{Datelike, Days, Duration, Local, NaiveDate};
-use nova_desk::{CameBack, Part, RowId, Show, words};
+use nova_desk::{AtBox, CameBack, Part, RowId, Show, words};
 use nova_model::parts::{self, Back, Field, Form, How, Line, Number, One, Question, Told};
 use nova_model::rooms::May;
 use nova_model::{Answer, AskId, Body, ItemId, Sent, ThingId, Who, own_name};
@@ -27,7 +27,7 @@ use crate::nova::Nova;
 use crate::press::{self, drawn_in, hand, made_in, soon, taken};
 use crate::rove;
 use crate::start::Icon;
-use crate::talk::{self, one_file};
+use crate::talk::{self, aside, one_file};
 
 pub const SHEET: Sheet = sheet!("card.css");
 
@@ -107,6 +107,8 @@ struct Card {
 #[derive(Default, PartialEq)]
 struct Asks {
     thing: ThingId,
+    /// At whose box it stands.
+    at: ThingId,
     ids: Vec<AskId>,
     /// Which of them take words of one's own.
     free: Vec<bool>,
@@ -140,6 +142,8 @@ struct Heard {
     loose: bool,
     /// That agent works, and hears nothing until it is done.
     later: bool,
+    /// So much else was put aside at the box over which it stands.
+    more: usize,
 }
 
 /// A card that stands over the box of a talk: one of an answer while its agent works on, or several questions that it waits for.
@@ -185,7 +189,7 @@ impl All {
             }
             let back = back.or(away);
             let loose = back.is_none() && waits_there == Some(nth);
-            (form, Heard { back, waits, past, may, here, loose, later: false })
+            (form, Heard { back, waits, past, may, here, loose, later: false, more: 0 })
         });
         let held = nova.desk.in_cards(thing, id.item);
         Self(all.collect(), held.filter_map(|(nth, is)| Some((nth, serde_json::from_str(is).ok()?))).collect())
@@ -215,7 +219,7 @@ impl Over {
         let by = nova.desk.asker(thing, first).unwrap_or(thing);
         let who = nova.desk.thing(by).filter(|_| by != at).map(|it| (at, by, it.name.clone()));
         let read = |id: &AskId| {
-            let (_, is) = nova.desk.in_cards(thing, ItemId(id.0)).next()?;
+            let (_, is) = nova.desk.in_cards(thing, ItemId(id.0)).find(|it| it.0 == 0)?;
             serde_json::from_str(is).ok()
         };
         Some(Self {
@@ -225,6 +229,7 @@ impl Over {
             held: ids.iter().find_map(read),
             asks: Some(Rc::new(Asks {
                 thing,
+                at,
                 ids,
                 free: asked.iter().map(|it| it.0.free).collect(),
                 by: who,
@@ -236,6 +241,32 @@ impl Over {
     /// Which one it is. There is only one place for the questions that wait.
     pub fn key(&self) -> Option<(RowId, usize)> {
         self.asks.is_none().then_some((self.place.1, self.place.2))
+    }
+
+    /// So much else was put aside at this box.
+    pub fn beside(mut self, more: usize) -> Self {
+        self.heard.more = more;
+        self
+    }
+
+    /// What is put aside with it, when it is the card of an answer. That of several questions is each of them.
+    pub fn at_box(&self) -> Option<AtBox> {
+        self.asks.is_none().then_some(AtBox::Card(self.place.1.item, self.place.2))
+    }
+
+    /// It was folded in the talk, before its agent went on.
+    pub fn is_folded(&self) -> bool {
+        self.asks.is_none() && self.held.as_ref().is_some_and(|it| it.1.away == Some(true))
+    }
+
+    pub fn title(&self) -> String {
+        title(&self.form)
+    }
+
+    /// How far the person got, as the desk has it.
+    pub fn far(&self) -> String {
+        let held = self.held.clone().map(|(ids, it)| self.asks.as_ref().map_or(it.clone(), |asks| asks.of(&ids, it)));
+        held.map_or_else(String::new, |it| it.far(self.form.questions().count()))
     }
 
     /// It is what the person is asked now, so its button is the white one.
@@ -370,9 +401,25 @@ impl Held {
         Self { given: given.collect(), away: Some(false), ..Self::default() }
     }
 
+    /// How many of so many have an answer of the person. Nothing while none has.
+    fn far(&self, of: usize) -> String {
+        let is = |(n, it): (usize, &Option<Vec<String>>)| {
+            it.as_ref().is_some_and(|it| !it.is_empty()) && !self.skipped.contains(&n)
+        };
+        match self.given.iter().enumerate().filter(|it| is(*it)).count() {
+            0 => String::new(),
+            n => format!("{n} of {of} answered"),
+        }
+    }
+
     /// Something of it would be lost.
     fn counts(&self) -> bool {
         !self.skipped.is_empty() || self.given.iter().any(Option::is_some)
+    }
+
+    /// So does whether it is folded.
+    fn stays(&self) -> bool {
+        self.counts() || self.away == Some(true)
     }
 }
 
@@ -523,12 +570,30 @@ impl Card {
         (0..self.count()).find(|n| self.touched(*n).is_none())
     }
 
-    fn title(&self) -> String {
-        if self.form.title.is_empty() { questions(self.count()) } else { self.form.title.clone() }
+    /// What its line says at the end while it is folded.
+    fn stands(&self) -> String {
+        let (far, named) = (self.held.far(self.count()), !self.form.title.is_empty());
+        match () {
+            () if self.is_left() => "Answer below".into(),
+            // So it was put away before one could put it aside, and its agent heard that.
+            () if self.heard.back.is_some() => {
+                if named {
+                    questions(self.count())
+                } else {
+                    "Not now".into()
+                }
+            }
+            () if !far.is_empty() || !named => far,
+            () => questions(self.count()),
+        }
     }
 }
 
-fn questions(n: usize) -> String {
+fn title(form: &Form) -> String {
+    if form.title.is_empty() { questions(form.questions().count()) } else { form.title.clone() }
+}
+
+pub fn questions(n: usize) -> String {
     words::many(n, "question", "questions")
 }
 
@@ -577,7 +642,7 @@ enum Row<'a> {
 /// Draws the card as it stands. What is there already stays, so a press shows in the next picture and nothing begins anew.
 fn shows(doc: &mut Document, at: NodeId) -> NodeId {
     let Some(card) = doc.take_state::<Card>(at) else { return at };
-    let (left, over, title) = (card.is_left(), card.over(), card.title());
+    let (left, over, title) = (card.is_left(), card.over(), title(&card.form));
     let away = left || card.is_away();
     let asks = !away && (card.is_next() || card.over_box.is_some() && card.asks());
     let mut n = 0;
@@ -594,6 +659,7 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
         }
     });
     let rows: Vec<_> = if away { vec![] } else { rows.collect() };
+    let more = card.heard.more + card.asks.as_ref().map_or(0, |it| it.more);
     let node = ui!(retain doc, at =>
         <div class="ask-card" class:is-away={away} class:is-over={over.is_some()} class:is-asking={asks} class:stands-open={card.held.away == Some(false) && over.is_none()} role="group" aria-label={&title}
             on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}
@@ -603,12 +669,13 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
                 <button class="ask-away" aria-expanded={(!left).then_some("false")} title={if left { "Go to it" } else { "Open it again" }}
                     on:click={|doc: &mut Document, ev: &mut Event| opens_again(doc, ev.current)}>
                     <i class="ask-mark"><i:asks/></i><b class="ask-title fades">{&title}</b>
-                    <span class="ask-is">{if left { "Answer below".into() } else if card.form.title.is_empty() { "Not now".into() } else { questions(card.count()) }}</span>
+                    <span class="ask-is">{card.stands()}</span>
                 </button>
             } else {
                 <div class="ask-head"><i class="ask-mark">if over.is_some() { <i:done/> } else { <i:asks/> }</i><b class="ask-title fades">{&title}</b>
                     if let Some((at, by, name)) = card.asks.as_ref().and_then(|it| it.by.clone()) { <button class="act bare ask-by" title="Show its page" on:click={press::opens(move |n| helpers::shows(n, at, by))}><span class="fades">{name}</span></button> }
-                    if let Some(more) = card.asks.as_ref().map(|it| it.more).filter(|it| *it > 0) { <span class="ask-more">{format!("{more} more")}</span> }
+                    if more > 0 { <span class="ask-more">{format!("{more} more")}</span> }
+                    if card.asks() { {|doc: &mut Document, at| aside::button(doc, at, |doc, ev| if is_meant(doc, ev) { puts_away(doc, ev.current) })} }
                 </div>
                 <div class="ask-list" class:scrolls={card.over_box.is_some()} class:soft-end={card.over_box.is_some()} inert={!card.open() && over.is_none()}>
                     for (key, row) in &rows, key = *key {
@@ -625,7 +692,6 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
                 if card.whole && card.place.is_some() && over.is_none() {
                     <div class="ask-foot">
                         if card.heard.may {
-                            <button class="act bare" data-does="not-now" title="It goes on without an answer" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { puts_away(doc, ev.current) }}>"Not now"</button>
                             if card.heard.later { <span class="ask-later fades">{words::READS_DONE}</span> }
                             <button class="act large" class:main={card.is_next()} data-does="send-card" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { sends(doc, ev.current) }}>"Send"</button>
                         } else { <span class="ask-only">"Only who may ask the agent here can answer"</span> }
@@ -859,7 +925,7 @@ fn keeps(doc: &mut Document, card: &Card) {
 fn notes(doc: &mut Document, card: &Card) {
     let Some((thing, id, nth)) = card.place else { return };
     let Some(asks) = card.asks.clone() else {
-        let is = serde_json::to_string(&card.held).ok().filter(|_| card.held.counts());
+        let is = serde_json::to_string(&card.held).ok().filter(|_| card.held.stays());
         return soon(doc, move |n| n.act(|d| d.fills_card(thing, id.item, nth, is)));
     };
     // Under each of them, as any can be answered elsewhere while Nova is not there. One alone stands on a card only because of
@@ -896,8 +962,7 @@ fn opens(doc: &mut Document, at: NodeId, to: usize) {
     });
     // The box says which of them its words are for.
     if let Some(asks) = doc.state::<Card>(at).and_then(|it| it.asks.clone()) {
-        let of = asks.by.as_ref().map_or(asks.thing, |it| it.0);
-        soon(doc, move |n| n.changed(Show::Box(of)));
+        soon(doc, move |n| n.changed(Show::Box(asks.at)));
     }
     if crate::pace::at_once(doc) {
         return;
@@ -1163,19 +1228,11 @@ fn keys(doc: &mut Document, ev: &mut Event) {
         return sends(doc, target);
     }
     let is = |doc: &Document, what: &str| doc.closest(target, what).is_some();
-    let typed = |doc: &Document| {
-        let fields = within(doc, at, &format!("{OPEN} :is(input, textarea)"));
-        fields.into_iter().any(|it| !doc.input_value(it).is_empty())
-    };
     match ev.key {
-        // Behind the last question and on a closed line one is out of it, and what was typed is never thrown away.
-        Some(Key::Escape) if is(doc, ".ask-foot, .ask-line") || typed(doc) => {
-            taken(ev);
-            hand(doc, |n| n.focus_box());
-        }
+        // Wherever one is in it, and nothing of it is lost.
         Some(Key::Escape) => {
             taken(ev);
-            skips(doc, target);
+            puts_away(doc, target);
         }
         // A button of its own does what stands on it.
         Some(Key::Enter) if !is(doc, ".ask-line, .act, .icon") => {
@@ -1291,8 +1348,7 @@ pub fn open_over(doc: &Document, to: ThingId) -> Option<AskId> {
     over_boxes(doc).into_iter().find_map(|it| {
         let card = doc.state::<Card>(doc.parent(it)?)?;
         let asks = card.asks.as_ref()?;
-        let at = asks.by.as_ref().map_or(asks.thing, |it| it.0);
-        asks.ids.get(card.held.open).copied().filter(|_| at == to)
+        asks.ids.get(card.held.open).copied().filter(|_| asks.at == to)
     })
 }
 
@@ -1366,46 +1422,59 @@ fn draws_up(doc: &mut Document, at: NodeId, was: Stood) {
     }
 }
 
-/// One line is left of it, and its agent goes on with what it guessed.
+/// One line is left of it, over the box or where it stands in the talk, and its agent hears nothing.
 fn puts_away(doc: &mut Document, from: NodeId) {
     let Some(at) = card_of(doc, from) else { return };
     let Some(card) = doc.state::<Card>(at).filter(|it| it.asks()) else { return };
-    if let Some(asks) = card.asks.clone() {
-        return answers(doc, &asks, vec![Answer::Deny; asks.ids.len()]);
+    let Some((thing, ..)) = card.place else { return };
+    if card.over_box.is_some() {
+        let to = card.asks.as_ref().map_or(thing, |it| it.at);
+        return aside::puts(doc, to);
     }
-    // Opened again and put away again, its agent knows it already.
-    let news = card.heard.back.is_none().then(|| card.form.not_now().says());
-    if let Some((thing, ..)) = card.place.filter(|_| card.over_box.is_some()) {
-        does(doc, at, |card| card.held.away = Some(true));
-        return hand(doc, move |n| {
-            n.act(|d| news.into_iter().for_each(|words| d.say_back(thing, &words, vec![])));
-            talk::sent(n, thing);
-        });
-    }
-    folds(doc, at, true, news);
+    folds(doc, at, true);
 }
 
 fn opens_again(doc: &mut Document, from: NodeId) {
     let Some(at) = card_of(doc, from) else { return };
     let Some(place) = doc.state::<Card>(at).filter(|it| it.is_left()).and_then(|it| it.place) else {
-        return folds(doc, at, false, None);
+        return folds(doc, at, false);
     };
     match over_box(doc, place) {
         Some(at) => _ = enters(doc, at),
-        // Its agent waits for something else first, and that stands there.
-        None => hand(doc, |n| n.focus_box()),
+        None => hand(doc, move |n| aside::opens_card(n, place.0, AtBox::Card(place.1.item, place.2))),
     }
 }
 
+/// One that was folded in the talk before its agent went on is opened over the box.
+pub fn unfolds(nova: &mut Nova, thing: ThingId, all: &[AtBox]) {
+    for it in all {
+        let AtBox::Card(item, nth) = *it else { continue };
+        let is = nova.desk.in_cards(thing, item).find(|it| it.0 == nth);
+        let held = is.and_then(|it| serde_json::from_str::<Held>(it.1).ok()).filter(|it| it.away == Some(true));
+        let Some(held) = held.map(|it| Held { away: None, ..it }) else { continue };
+        let is = serde_json::to_string(&held).ok().filter(|_| held.stays());
+        nova.act(|d| d.fills_card(thing, item, nth, is));
+        let place = (thing, RowId { item, part: Part::Item }, nth);
+        nova.later(move |doc, _| {
+            let root = doc.root();
+            let held = doc.state_mut::<Kept>(root).and_then(|it| it.all.get_mut(&place));
+            held.into_iter().for_each(|it| it.away = None);
+        });
+    }
+}
+
+/// The keyboard goes into the card that stands in this place over a box. False: none does.
+pub fn enter_over(doc: &mut Document, place: NodeId) -> bool {
+    let card = drawn_in(doc, place, ".over-card:not(.card-goes) .ask-card").and_then(|it| doc.parent(it));
+    card.is_some_and(|at| enters(doc, at))
+}
+
 /// It is put away or opened again. The talk has to see how everything stood before that.
-fn folds(doc: &mut Document, at: NodeId, away: bool, says: Option<String>) {
+fn folds(doc: &mut Document, at: NodeId, away: bool) {
     let Some((thing, ..)) = doc.state::<Card>(at).and_then(|it| it.place) else { return };
     let Some((is, was)) = stood(doc, at) else { return };
     hand(doc, move |n| {
         talk::looks_at(n, thing, is, false);
-        if let Some(words) = says {
-            n.act(|d| d.say_back(thing, &words, vec![]));
-        }
         n.later(move |doc, _| {
             does(doc, at, |card| card.held.away = Some(away));
             draws_up(doc, at, was);

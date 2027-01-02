@@ -106,10 +106,10 @@ button.ask-line:hover { background: var(--under); }
 .ask-pull.is-nothing :is(.ask-lit, .ask-knob) { opacity: 0; }
 .ask-ends { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; color: var(--words3); font: var(--second); }
 
-.ask-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; margin-top: 6px; padding-left: 2px; }
+.ask-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 36px; margin-top: 6px; padding-left: 2px; }
 /* It stands at the button that it is about. */
 .ask-later { flex: 1; min-width: 0; color: var(--words3); text-align: right; }
-.ask-only { padding: 0 10px; color: var(--words3); }
+.ask-only { margin-right: auto; padding: 0 10px; color: var(--words3); }
 /* What is written in the box goes with Enter, so no other button looks as if it did. */
 .box-has-words :is([data-does="send-card"], [data-does="send-picks"]) { background: var(--soft); color: var(--words); }
 .box-has-words :is([data-does="send-card"], [data-does="send-picks"]).act:hover { background: var(--soft-on); }
