@@ -312,23 +312,6 @@ pub fn row(s: &Screen, name: &str) -> stencil_ui::NodeId {
     s.window.ui.closest(button, ".session").expect("it stands in a row")
 }
 
-/// It asks something now and goes to the top of the list with that, or it goes on with its work.
-pub fn asks(s: &mut Screen, name: &str, asks: bool) {
-    let (now, desk) = (crate::nova::now(), &s.window.nova.desk);
-    let mut it = desk.things().find(|it| it.name == name).expect("one of the day").clone();
-    let road = desk.road_of(it.id).expect("its computer").to_owned();
-    it.rev += 1;
-    (it.mark, it.line) = if asks {
-        (Mark::Asks, "May I change the till too?".into())
-    } else {
-        (Mark::Working { work: Work::Help }, String::new())
-    };
-    it.moment = if asks { Some(now) } else { it.moment };
-    it.times.note(&it.mark, now);
-    let changed = Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false };
-    s.window.nova.act(|d| d.hear(&road, changed));
-}
-
 #[test]
 #[ignore = "NOVA_PICTURES=<folder>"]
 fn the_list() {
@@ -424,7 +407,7 @@ fn two_thousand() -> (Screen, Vec<Thing>, NodeId) {
             Thing {
                 rev: 1,
                 mark,
-                group: Some("All of them".into()),
+                group: Some("All helpers".into()),
                 line: if n % 40 == 0 { ASKS.into() } else { format!("Step {n} of the receipt") },
                 ..Thing::new(ThingId::new(), space, pick, format!("Receipt {n}"), now - n * 5_000)
             }
@@ -720,7 +703,7 @@ fn two_thousand_sessions_that_are_away() {
             Thing {
                 rev: 1,
                 mark,
-                group: Some("All of them".into()),
+                group: Some("All helpers".into()),
                 line: format!("Step {n} of the receipt"),
                 ..Thing::new(ThingId::new(), space, pick, format!("Receipt {n}"), now - n * 5_000)
             }

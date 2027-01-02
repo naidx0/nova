@@ -21,8 +21,8 @@ use crate::reach;
 use crate::start::Icon;
 
 const CHROME: &str = "Chrome";
-const NOWHERE: &str = "Open a talk, then press Nova's button again";
-const GUEST: &str = "This talk is not yours. Open one of yours and press again";
+const NOWHERE: &str = "Open a session, then click Nova's button again";
+const GUEST: &str = "This session isn't yours. Open one of yours and click again";
 
 #[derive(Default)]
 pub struct Chrome {
@@ -112,7 +112,7 @@ fn make(nova: &mut Nova) {
             chrome.made = Some(folder);
             chrome.door = door.or(chrome.door.take());
         }
-        Err(why) => nova.tell(format!("Chrome could not be told about Nova: {why}")),
+        Err(why) => nova.tell(format!("Couldn't connect to Chrome: {why}")),
     }
 }
 
@@ -201,9 +201,9 @@ pub(super) fn ask(
 
 /// A Mac hides the Library, where the folder lies, from who looks for it.
 const LOAD: &str = if cfg!(target_os = "macos") {
-    "Press Load unpacked, Cmd Shift G, and paste:"
+    "Click Load unpacked, press Cmd Shift G, and paste:"
 } else {
-    "Press Load unpacked and choose:"
+    "Click Load unpacked and choose:"
 };
 
 /// At the foot of the sheet that lends a window.
@@ -211,32 +211,32 @@ pub(super) fn offer(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let it = &seen(nova).chrome;
     let folder = it.made.as_ref().map(|it| it.display().to_string());
     let more = match (&folder, &it.door) {
-        (Some(_), _) => "Three steps, once.",
-        (None, None) => "Needs a small extension, once",
+        (Some(_), _) => "A one-time setup in three steps",
+        (None, None) => "Needs a small Chrome extension",
         // Chrome does not tell whether the extension is there.
-        (None, Some(_)) => "Press Nova's button on that tab",
+        (None, Some(_)) => "Click Nova's button on that tab",
     };
-    let does = if it.door.is_none() { "Set it up" } else { "Show me how" };
+    let does = if it.door.is_none() { "Set up" } else { "Show me how" };
     ui!(retain doc, at =>
         <div class="lend-foot">
             if it.own.is_some() {
-                <section class="lend-tab" aria-label="A tab of Chrome">
+                <section class="lend-tab" aria-label="Chrome tab">
                     <i:globe/>
-                    <div class="lend-tab-says"><p class="lend-tab-name">"A tab of Chrome"</p><p>{more}</p></div>
+                    <div class="lend-tab-says"><p class="lend-tab-name">"Chrome tab"</p><p>{more}</p></div>
                     if let Some(folder) = &folder {
                         <button id="copy-folder" class="act" on:click={{
                             let folder = folder.clone();
                             press(move |n| copy(n, folder.clone()))
-                        }}>"Copy the folder"</button>
+                        }}>"Copy folder path"</button>
                     } else {
                         <button id="lend-tab" class="act" on:click={press(make)}>{does}</button>
                     }
                 </section>
                 if let Some(folder) = &folder {
                     <ol class="lend-steps">
-                        <li>"Open chrome://extensions, switch on Developer mode"</li>
+                        <li>"Open chrome://extensions and turn on Developer mode"</li>
                         <li>{LOAD}<span class="lend-folder">{folder}</span></li>
-                        <li>"On your tab, press Nova's button behind the puzzle piece"</li>
+                        <li>"On your tab, click the puzzle piece, then Nova"</li>
                     </ol>
                 }
             }
@@ -246,7 +246,7 @@ pub(super) fn offer(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 
 fn copy(nova: &mut Nova, folder: String) {
     nova.copy(folder);
-    nova.tell("Copied.");
+    nova.tell("Copied");
 }
 
 #[cfg(test)]

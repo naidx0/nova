@@ -44,11 +44,11 @@ impl Is {
         match self {
             Self::Good => "good",
             Self::Unused => "not used",
-            Self::Missing => "not on this computer",
+            Self::Missing => "not installed",
             Self::SignedOut => "not signed in",
             Self::Old => "good",
             Self::Silent => "no answer",
-            Self::Wrong => "does not work",
+            Self::Wrong => "isn't working",
         }
     }
 }

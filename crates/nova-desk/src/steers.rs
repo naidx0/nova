@@ -11,10 +11,10 @@ const TWICE: Ms = 2_000;
 
 /// What the box has keys for. They are no commands: they are for the talk that one writes in.
 pub const BOX_KEYS: &[(&str, &str)] = &[
-    ("Enter", "Send it now"),
-    ("Ctrl+Enter", "Send it for when the agent is done"),
+    ("Enter", "Send now"),
+    ("Ctrl+Enter", "Send when the agent is done"),
     ("Escape+Escape", "Stop the agent"),
-    ("Up", "What you said before"),
+    ("Up", "Previous message"),
 ];
 
 /// Of a message what the person typed. Nothing of one that a button said for them.

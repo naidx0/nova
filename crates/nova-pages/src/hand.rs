@@ -104,16 +104,16 @@ impl Hand {
             });
         }
         match name {
-            "press" => self.verb.set(Some("Presses")),
-            "type" => self.verb.set(Some("Types into")),
-            "choose" => self.verb.set(Some("Chooses in")),
-            "drag" => self.verb.set(Some("Drags")),
-            "upload" => self.verb.set(Some("Adds a file to")),
-            "goto" => self.does("Opens a page"),
-            "back" => self.does("Goes back"),
-            "scroll" => self.does("Scrolls"),
-            "waitFor" => self.does("Waits for the page"),
-            "look" | "read" | "readAll" => self.does("Reads"),
+            "press" => self.verb.set(Some("Clicking")),
+            "type" => self.verb.set(Some("Typing into")),
+            "choose" => self.verb.set(Some("Choosing in")),
+            "drag" => self.verb.set(Some("Dragging")),
+            "upload" => self.verb.set(Some("Uploading a file to")),
+            "goto" => self.does("Opening a page"),
+            "back" => self.does("Going back"),
+            "scroll" => self.does("Scrolling"),
+            "waitFor" => self.does("Waiting for the page"),
+            "look" | "read" | "readAll" => self.does("Reading"),
             _ => {}
         }
         let done = self.act(name, args);
@@ -250,10 +250,10 @@ impl Hand {
             "press" => self.follows(arg(0), arg(1)),
             "type" => self.seeks(arg(0), &text(1), arg(2)["add"] == true),
             "key" => self.moves(&text(0)),
-            "choose" => leaves("Choose in"),
-            "drag" => leaves("Move"),
-            "upload" => leaves("Add a file to"),
-            "hover" => leaves("Point at"),
+            "choose" => leaves("Select an option in"),
+            "drag" => leaves("Drag"),
+            "upload" => leaves("Upload a file to"),
+            "hover" => leaves("Hover over"),
             "answer" => {
                 let asks = self.line.shared.board().dialog.as_ref().map(|it| (it.choice, it.words.clone()));
                 // Of one that only says something there is nothing to choose.
@@ -376,8 +376,8 @@ impl Hand {
         match to {
             Some(to) if sees.is_harmless() && self.line.shared.board().reaches(&to) => self.goes_to(to, None),
             Some(to) if sees.is_in_doubt() => self.leaves("Open", &to, ""),
-            _ if name.trim().is_empty() => self.leaves("Press a button without a name", "", &at),
-            _ => self.leaves("Press", &name, &at),
+            _ if name.trim().is_empty() => self.leaves("Click a button without a name", "", &at),
+            _ => self.leaves("Click", &name, &at),
         }
     }
 
@@ -392,7 +392,7 @@ impl Hand {
         let sees =
             Sees { role: "link".into(), name: "search".into(), also: all_of(&it["says"]), to: bare, away: false };
         let Some(to) = to.filter(|_| sees.is_harmless()) else {
-            return self.leaves("Write into", &self.name_of(&held)?, &at);
+            return self.leaves("Type into", &self.name_of(&held)?, &at);
         };
         self.sought.replace(Some((to, words)));
         Ok(Value::Null)
@@ -420,7 +420,7 @@ impl Hand {
             "home" => to_end(-1.0),
             _ => {
                 let at = self.line.shared.board().address.clone();
-                self.leaves("Press the key", name, &at)
+                self.leaves("Press", name, &at)
             }
         }
     }
@@ -1220,7 +1220,7 @@ impl Hand {
                 b.loading = false;
                 b.say(format!("Still loading after {} s.", LOAD.as_secs()));
             }),
-            Some(Some(why)) => return Err(No::Why(format!("The page could not be loaded: {why}."))),
+            Some(Some(why)) => return Err(No::Why(format!("Couldn't load the page: {why}."))),
             Some(None) => {}
         }
         Ok(())

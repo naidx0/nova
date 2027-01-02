@@ -9,9 +9,9 @@ use nova_model::{Browser, PageAnswer, Rights, ThingId, Tidy, tools::Set};
 const LINES: [(Lines, &str, &str); 3] =
     [(Lines::One, "1", "One"), (Lines::Two, "2", "Two"), (Lines::Three, "3", "Three")];
 const HELPS: [(Help, &str, &str); 3] = [
-    (Help::Words, "help-words", "Tab finishes the word"),
-    (Help::Slips, "help-slips", "Put clear slips right"),
-    (Help::Next, "help-next", "Offer what to say next"),
+    (Help::Words, "help-words", "Complete words with Tab"),
+    (Help::Slips, "help-slips", "Correct typos automatically"),
+    (Help::Next, "help-next", "Suggest what to write next"),
 ];
 
 /// One choice of what agents may do.
@@ -23,14 +23,14 @@ pub struct May {
 }
 
 /// On hover of the first, for it is what one would not expect there.
-pub const STILL: &str = "What you allowed in an agent\u{2019}s own settings still runs without a question.";
+pub const STILL: &str = "Anything you allowed in an agent\u{2019}s own settings still runs without asking.";
 
 /// The last one is offered no more. Who has it sees it until they choose another.
 const RIGHTS: [May; 4] = [
-    May { rights: Rights::Asks, name: "Ask before commands", about: "You say yes first" },
+    May { rights: Rights::Asks, name: "Ask before commands", about: "You approve each command" },
     May { rights: Rights::Auto, name: "Auto", about: "Agents decide what to ask" },
-    May { rights: Rights::All, name: "Bypass", about: "Nova asks nothing" },
-    May { rights: Rights::Reads, name: "Only read", about: "Nothing is changed" },
+    May { rights: Rights::All, name: "Bypass", about: "Nova never asks" },
+    May { rights: Rights::Reads, name: "Read-only", about: "Agents can't change anything" },
 ];
 
 pub fn may(rights: Rights) -> &'static May {
@@ -49,10 +49,10 @@ pub const BEGINS: &str = "begins-with";
 const PAGES: &str = "agents-pages";
 const OPENS: &str = "agents-open";
 pub const MAY: &str = "agents-may";
-pub const AGENTS_MAY: &str = "What agents may do";
+pub const AGENTS_MAY: &str = "Agent permissions";
 /// Where Nova goes by itself, in few words, and then each of them.
 pub const TELLS_NOBODY: &str = "No telemetry. Nova goes online for updates, prices and your own computers.";
-pub const ASKS_WHOM: &str = "GitHub for Nova and the list of prices, the makers, npm and PyPI for your agents. With a phone or another computer, a relay that cannot read it.";
+pub const ASKS_WHOM: &str = "GitHub for Nova updates and prices. Each agent's maker, npm and PyPI for agent updates. With a phone or another computer, a relay that can't read your data.";
 const VISITS: &str = "visits";
 #[cfg(target_os = "macos")]
 const BRINGS: &str = "brings";
@@ -92,9 +92,9 @@ pub(crate) fn tidy_name(hours: u32) -> String {
 const MARKS: &str = "bookmarks-bar";
 pub const LEARNS: &str = "help-learns";
 const NAMES: &str = "names";
-const WRITES: &str = "While you write";
-const UNDER_BOX: &str = "The line under the box shows";
-const AT_FOOT: &str = "The line at the bottom shows";
+const WRITES: &str = "Typing help";
+const UNDER_BOX: &str = "Below the message box";
+const AT_FOOT: &str = "Status bar";
 const ON: &str = "on";
 const OFF: &str = "off";
 
@@ -166,7 +166,7 @@ impl Setting {
             _ if self.key == "number" => Sheet::Notifications,
             "Agents" | AGENTS_MAY | WRITES => Sheet::Agents,
             _ if matches!(self.key, NAMES | TABS | SESSIONS) => Sheet::Agents,
-            "Pages" => Sheet::Browser,
+            "Browser" => Sheet::Browser,
             "Notifications" => Sheet::Notifications,
             _ => Sheet::Look,
         }
@@ -181,7 +181,7 @@ impl Setting {
     pub fn is_rare(&self) -> bool {
         matches!(self.key, NAMES | TABS | SESSIONS | VISITS | PAGES | OPENS | "brings")
             || self.head == WRITES
-            || self.head.ends_with(" shows")
+            || matches!(self.head, UNDER_BOX | AT_FOOT)
     }
 
     /// What was chosen before anybody chose. Only of what is rare.
@@ -205,13 +205,13 @@ impl Setting {
         match self.key {
             NAMES => "names",
             TABS | SESSIONS => "old tabs and sessions",
-            VISITS => "your history",
+            VISITS => "browsing history",
             PAGES => "where agents work",
-            OPENS => "what they open",
-            "brings" => "sign-ins of other browsers",
-            _ if self.head == UNDER_BOX => "the line under the box",
-            _ if self.head == AT_FOOT => "the line at the bottom",
-            _ => "help while you write",
+            OPENS => "what agents open",
+            "brings" => "sign-ins from other browsers",
+            _ if self.head == UNDER_BOX => "message box",
+            _ if self.head == AT_FOOT => "status bar",
+            _ => "typing help",
         }
     }
 
@@ -221,7 +221,11 @@ impl Setting {
 
     /// What it is, where its page is not around it.
     pub fn whole(&self) -> String {
-        if self.head.ends_with(" shows") { format!("{} {}", self.head, self.name) } else { self.name.into() }
+        if [UNDER_BOX, AT_FOOT].contains(&self.head) {
+            format!("{}: {}", self.head, self.name)
+        } else {
+            self.name.into()
+        }
     }
 
     /// The words of a choice.
@@ -300,49 +304,51 @@ impl Desk {
         let now = LINES.iter().find(|it| it.0 == self.lines()).map_or("", |it| it.1);
         let way = self.searches().1;
         let mut all = vec![
-            one("size", "Look", "Size in percent", "", Way::Several, sizes, self.size().to_string()),
+            one("size", "Appearance", "Interface size (%)", "", Way::Several, sizes, self.size().to_string()),
             one(
                 "frame",
-                "Look",
+                "Appearance",
                 "Theme",
                 "",
                 Way::Several,
                 Ground::ALL.map(|it| (it.key().to_owned(), it.name().to_owned())).into(),
                 self.ground().key().into(),
             ),
-            one("lines", "Look", "Lines per session", "", Way::Several, lines, now.into()),
-            switch("slim", "Look", "Slim list", "", self.slim()),
-            switch("number", "Look", "Number on the app icon", "", self.counts_at_icon()),
-            switch(MARKS, "Pages", "Bookmarks under the address", "", self.has_marks_bar()),
+            one("lines", "Appearance", "Lines per session", "", Way::Several, lines, now.into()),
+            switch("slim", "Appearance", "Compact sidebar", "", self.slim()),
+            switch("number", "Appearance", "Badge on the app icon", "", self.counts_at_icon()),
+            switch(MARKS, "Browser", "Show bookmarks bar", "", self.has_marks_bar()),
             switch(
                 VISITS,
-                "Pages",
-                "Agents may look up your browsing history",
-                "Names and addresses only",
+                "Browser",
+                "Let agents search your browsing history",
+                "Page titles and addresses only",
                 self.shows_visits(),
             ),
             one(
                 PAGES,
-                "Pages",
-                "Pages agents work in",
+                "Browser",
+                "Show pages that agents use",
                 "",
                 Way::Several,
-                [(OFF, "In the background"), (ON, "Beside")].map(|(to, says)| (to.to_owned(), says.to_owned())).into(),
+                [(OFF, "In the background"), (ON, "To the side")]
+                    .map(|(to, says)| (to.to_owned(), says.to_owned()))
+                    .into(),
                 if self.taste.pages_beside { ON } else { OFF }.into(),
             ),
             one(
                 OPENS,
-                "Pages",
-                "Agents open things",
+                "Browser",
+                "Show files that agents open",
                 "",
                 Way::Several,
-                [(ON, "Beside"), (OFF, "As a row")].map(|(to, says)| (to.to_owned(), says.to_owned())).into(),
+                [(ON, "To the side"), (OFF, "As a link")].map(|(to, says)| (to.to_owned(), says.to_owned())).into(),
                 if self.taste.no_opens { OFF } else { ON }.into(),
             ),
             one(
                 SIGN_INS,
-                "Pages",
-                "Agents use your sign-ins",
+                "Browser",
+                "Sign-ins for agents",
                 "",
                 Way::Several,
                 USES.map(|(_, to, says)| (to.to_owned(), says.to_owned())).into(),
@@ -350,8 +356,8 @@ impl Desk {
             ),
             one(
                 SEARCH,
-                "Pages",
-                "Search the web with",
+                "Browser",
+                "Search engine",
                 "",
                 Way::Menu,
                 WAYS.map(|it| same(it.0)).into(),
@@ -359,14 +365,20 @@ impl Desk {
             ),
         ];
         #[cfg(target_os = "macos")]
-        all.push(switch(BRINGS, "Pages", "Bring sign-ins from other browsers", "On trial", self.brings_sign_ins()));
+        all.push(switch(
+            BRINGS,
+            "Browser",
+            "Import sign-ins from other browsers",
+            "Experimental",
+            self.brings_sign_ins(),
+        ));
         // It is kept by Nova on each computer, so there is no such switch before one of them has said a word.
         if self.own_novas().next().is_some() {
             all.insert(
                 4,
                 switch(
                     "names",
-                    "Look",
+                    "Appearance",
                     "Name sessions automatically",
                     "Uses a little of your plan",
                     self.names_sessions(),
@@ -375,16 +387,16 @@ impl Desk {
             let old = self.cannot_tidy();
             let about = match old.len() {
                 0 => String::new(),
-                1 => format!("{} needs a newer Nova for it", old[0]),
-                _ => format!("{} need a newer Nova for it", old.join(" and ")),
+                1 => format!("Update Nova on {} first", old[0]),
+                _ => format!("Update Nova on {} first", old.join(" and ")),
             };
             let (tabs, sessions) = (self.closes_tabs_after(), self.settles_after());
             let (from, now) = (after(&Tidy::TABS, tabs), tabs.to_string());
             let sooner =
-                if about.is_empty() && tabs > 0 { "Pages your agents are done with close at once" } else { &about };
-            all.insert(5, one(TABS, "Look", "Close tabs I have not used for", sooner, Way::Menu, from, now));
+                if about.is_empty() && tabs > 0 { "Close pages when agents are done with them" } else { &about };
+            all.insert(5, one(TABS, "Appearance", "Close tabs not used for", sooner, Way::Menu, from, now));
             let (from, now) = (after(&Tidy::SESSIONS, sessions), sessions.to_string());
-            all.insert(6, one(SESSIONS, "Look", "Settle sessions I have not used for", &about, Way::Menu, from, now));
+            all.insert(6, one(SESSIONS, "Appearance", "Settle sessions not used for", &about, Way::Menu, from, now));
         }
         if let Some(at) = here(self) {
             let can = self
@@ -396,7 +408,7 @@ impl Desk {
                 all.push(one(
                     BEGINS,
                     "Agents",
-                    "New sessions begin with",
+                    "Agent for new sessions",
                     "",
                     Way::Menu,
                     can.map(|it| same(&it.label)).collect(),
@@ -408,13 +420,13 @@ impl Desk {
             let at = all.iter().position(|it| it.key == PAGES).unwrap_or(all.len());
             let now = BROWSERS.iter().find(|it| it.2 == self.browser()).map_or("", |it| it.0);
             let ways = BROWSERS.map(|it| (it.0.to_owned(), it.1.to_owned())).into();
-            all.insert(at, one(BROWSER, "Pages", "Agents use", "", Way::Several, ways, now.into()));
-            all.push(switch("resumes", "Agents", "Go on by itself when a limit is over", "", self.resumes()));
-            all.push(switch("renews", "Agents", "Keep agents up to date", "", self.renews()));
+            all.insert(at, one(BROWSER, "Browser", "Browser for agents", "", Way::Several, ways, now.into()));
+            all.push(switch("resumes", "Agents", "Resume automatically when a plan limit resets", "", self.resumes()));
+            all.push(switch("renews", "Agents", "Update agents automatically", "", self.renews()));
         }
-        all.push(switch(CALLS, "Notifications", "In other programs, say when something needs you", "", self.calls()));
+        all.push(switch(CALLS, "Notifications", "Notify me in other apps when something needs me", "", self.calls()));
         let about = "";
-        all.push(switch(CALLS_ALL, "Notifications", "Also when something is done", about, self.calls_for_all()));
+        all.push(switch(CALLS_ALL, "Notifications", "Also when something is finished", about, self.calls_for_all()));
         let whose: Vec<_> = self.say_next().into_iter().map(Into::into).collect();
         let costs = if whose.is_empty() { String::new() } else { words::costs(whose) };
         let mut writes = |key, name, about: &str, is| all.push(switch(key, WRITES, name, about, is));

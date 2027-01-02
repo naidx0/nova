@@ -44,9 +44,9 @@ fn begins(says: Said, sound: impl FnOnce() -> Win<IUnknown> + Send + 'static) ->
         // SAFETY: the first word of this thread to COM, which goes with it.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let why = match engine() {
-            Err(_) => Some("Windows cannot write your language on this computer itself.".to_owned()),
+            Err(_) => Some("Windows can't transcribe your language on this computer.".to_owned()),
             Ok(engine) => hears(&engine, sound, &its, &says).err().map(|_| {
-                "The microphone does not start. Look in Windows Settings, Privacy & security, Microphone.".to_owned()
+                "The microphone didn't start. Check Windows Settings, Privacy & security, Microphone.".to_owned()
             }),
         };
         says(Heard::Over(why));

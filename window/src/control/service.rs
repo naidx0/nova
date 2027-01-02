@@ -4,7 +4,7 @@ use nova_desk::connected::{Row, agent, here};
 use nova_desk::words;
 use nova_desk::{Desk, known, services};
 use nova_model::servers::{May, Works};
-use nova_model::{Server, begins_large};
+use nova_model::{Ms, Server, begins_large};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::connected::{self, Line};
@@ -74,11 +74,13 @@ fn spoken(it: &Server, tool: &str) -> String {
     if all.is_empty() { tool.into() } else { begins_large(&all.join(" ")) }
 }
 
-/// "61 read, 27 change things".
-fn many(reads: usize, changes: usize) -> String {
-    let one = |n: usize, one: &str, more: &str| (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { more }));
-    let all = [one(reads, "reads", "read"), one(changes, "changes things", "change things")];
-    all.into_iter().flatten().collect::<Vec<_>>().join(", ")
+/// What all of it does to what is there. Each of it stands by itself under this.
+fn does(reads: usize, changes: usize) -> &'static str {
+    match (reads, changes) {
+        (0, 0) => "",
+        (_, 0) => "Read-only",
+        _ => "Read and change",
+    }
 }
 
 /// What it can do, in words, first what only reads. What agents may not do there is said beside it.
@@ -91,7 +93,7 @@ pub fn tools(
 ) -> NodeId {
     let (id, open) = (it.id, page.tools == Some(it.id));
     let (reads, changes): (Vec<_>, Vec<_>) = it.tools.iter().partition(|tool| tool.reads);
-    let says = many(reads.len(), changes.len());
+    let says = does(reads.len(), changes.len());
     let first = |all: usize, n: usize| if open { all } else { n };
     let some: Vec<_> = reads
         .iter()
@@ -101,13 +103,13 @@ pub fn tools(
     let hidden = it.tools.len() - some.len();
     let folds = open && (reads.len() > READS || changes.len() > CHANGES);
     let closed = it.may() != May::Agents;
-    let words = if folds { "Show fewer".to_owned() } else { format!("Show {hidden} more") };
+    let words = if folds { "Show less".to_owned() } else { format!("Show {hidden} more") };
     ui!(retain doc, at =>
         <div class="tool-list">
-            <div class="skill-line"><h3>"What it can do"</h3><span class="skill-says tool-many">{says}</span></div>
+            <div class="skill-line"><h3>"Tools"</h3><span class="skill-says tool-many">{says}</span></div>
             <div>{|doc: &mut Document, at| may(doc, at)}</div>
             for tool in some.iter(), key = tool.name.clone() {
-                <div class="skill-line tool-one" title={&tool.name}><span class="fades">{spoken(it, &tool.name)}</span>if closed && !tool.reads { <span class="skill-says">"Closed"</span> }</div>
+                <div class="skill-line tool-one" title={&tool.name}><span class="fades">{spoken(it, &tool.name)}</span>if closed && !tool.reads { <span class="skill-says">"Off"</span> }</div>
             }
             if hidden > 0 || folds { <div class="tool-more">{|doc: &mut Document, at| can(doc, at, "tools", &words, move |n| links(n, |page, _| page.tools = (!open).then_some(id)))}</div> }
         </div>
@@ -116,14 +118,15 @@ pub fn tools(
 
 /// Since when it is here, and when an agent used it last. Nothing from an engine that does not count.
 pub fn used(doc: &mut Document, at: NodeId, d: &Desk, it: &Server) -> NodeId {
-    let day = |at| words::day_alone(at, d.now(), wall());
+    let day = |at| words::month_first(at, d.now(), wall());
     let added = format!("Added {}. ", day(it.made));
     let Some(since) = d.server_counts(it.id) else {
         return ui!(retain doc, at => <p class="connected-when use-since">{added.trim_end()}</p>);
     };
     let Some(uses) = d.server_uses(it.id) else {
-        let not = if it.made < since { format!("Not used since {}", day(since)) } else { "Not used yet".into() };
-        return ui!(retain doc, at => <p class="connected-when use-since">{format!("{added}{not}")}</p>);
+        let not = never(it.made, since, d.now()).unwrap_or_default();
+        let says = format!("{added}{not}");
+        return ui!(retain doc, at => <p class="connected-when use-since">{says.trim_end()}</p>);
     };
     let label = |h: usize| Some(d.agents_at(h)?.iter().find(|one| one.name == uses.agent)?.label.clone());
     let label = here(d).and_then(label).or_else(|| Some(known::label(&uses.agent)?.to_owned()));
@@ -138,9 +141,28 @@ pub fn used(doc: &mut Document, at: NodeId, d: &Desk, it: &Server) -> NodeId {
     )
 }
 
+/// What is said when nobody used it since `since`, from when on somebody counts.
+fn never(made: Ms, since: Ms, now: Ms) -> Option<String> {
+    let day = |at| words::month_first(at, now, wall());
+    match made < since {
+        false => Some("Not used yet".into()),
+        true if day(since) == day(now) => None,
+        true => Some(format!("Not used since {}", day(since))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nobody can say that it was never used when it is older than the counting. On the first day of that it says nothing.
+    #[test]
+    fn one_that_was_not_used_says_so_in_three_words() {
+        let now = 20_445 * DAY + 1;
+        assert_eq!(never(now - DAY, now - 9 * DAY, now).as_deref(), Some("Not used yet"));
+        assert_eq!(never(now - 30 * DAY, now - 20 * DAY, now).as_deref(), Some("Not used since December 3"));
+        assert_eq!(never(now - 30 * DAY, now, now), None);
+    }
 
     #[test]
     fn its_tools_are_said_as_a_person_says_them() {
@@ -160,8 +182,8 @@ mod tests {
             assert_eq!(spoken(&it, tool), says);
         }
         assert_eq!(
-            [many(61, 27), many(1, 1), many(0, 3), many(2, 0)],
-            ["61 read, 27 change things", "1 reads, 1 changes things", "3 change things", "2 read"]
+            [does(61, 27), does(1, 1), does(0, 3), does(2, 0), does(0, 0)],
+            ["Read and change", "Read and change", "Read and change", "Read-only", ""]
         );
     }
 }

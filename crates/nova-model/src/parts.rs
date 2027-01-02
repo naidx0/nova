@@ -418,6 +418,12 @@ impl Form {
         uncalled(&self.title) == back.title
             && (back.not_now || names().map(uncalled).eq(back.lines.iter().map(|it| uncalled(&it.asks))))
     }
+
+    /// Whether this one asks the same as an older one: it has its title, or its questions.
+    pub fn is_anew(&self, older: &Form) -> bool {
+        let names = |it: &Form| it.questions().map(|it| uncalled(it.name()).to_owned()).collect::<Vec<_>>();
+        !self.title.is_empty() && uncalled(&self.title) == uncalled(&older.title) || names(self) == names(older)
+    }
 }
 
 /// In a room a message calls its agent first.

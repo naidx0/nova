@@ -654,7 +654,7 @@ impl Engine {
                 }
                 if get == Get::Server(servers::AskServer::Plugins) {
                     self.asked_plugins += 1;
-                    let words = "Open Nova on the computer that has this service.".into();
+                    let words = "Open Nova on the computer with this service.".into();
                     let no = No { code: NoCode::Forbidden, words };
                     let got = if self.old { Err(no) } else { Ok(Got::Plugins(self.plugins.clone())) };
                     line.down.push_back(Down::Got { id, got });
@@ -666,7 +666,7 @@ impl Engine {
                         let why = self.carry_fails.iter().find(|no| no.0 == it.key).map(|no| no.1.clone());
                         let has_id = matches!(it.kind, carry::Carries::Plugin | carry::Carries::Service);
                         let waits = self.carry_waits.contains(&it.key);
-                        let why = why.or(waits.then(|| "The other computer is away.".into()));
+                        let why = why.or(waits.then(|| "The other computer is offline.".into()));
                         let id = (has_id && why.is_none()).then(Uuid::now_v7);
                         carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits }
                     };
@@ -681,7 +681,7 @@ impl Engine {
                 if let Get::Bring { name, .. } = &get
                     && self.full
                 {
-                    let words = format!("The file {name} did not arrive: No space left on device");
+                    let words = format!("The file {name} didn't arrive: No space left on device");
                     line.down.push_back(Down::Got { id, got: Err(No { code: NoCode::Failed, words }) });
                     return true;
                 }
@@ -888,7 +888,7 @@ impl Engine {
                             |had: &wrote::Wrote| !matches!(had.stage, wrote::Stage::Draft | wrote::Stage::Unknown);
                         let had = self.wrote.iter().flatten().find(|had| had.id == it.id());
                         if matches!(it, wrote::DoLetter::Keep { .. }) && had.is_some_and(gone) {
-                            let words = "It has gone already.".into();
+                            let words = "It was already sent.".into();
                             let no = Down::Got { id, got: Err(No { code: NoCode::Late, words }) };
                             line.down.push_back(no);
                             return true;
@@ -905,7 +905,7 @@ impl Engine {
                         if let wrote::DoLetter::Send { says, .. } = &it
                             && let Some(who) = says.to.iter().find(|it| !it.contains('@'))
                         {
-                            let no = No { code: NoCode::Invalid, words: format!("{who} is no address.") };
+                            let no = No { code: NoCode::Invalid, words: format!("{who} isn't an email address.") };
                             line.down.push_back(Down::Got { id, got: Err(no) });
                             return true;
                         }
@@ -1512,7 +1512,7 @@ impl Engine {
             }
             // As `remove_skill` in `nova-host`.
             Act::RemoveSkill { skill: SkillId::Home(key), is: Some(_), .. } if self.skills_changed.contains(&key) => {
-                let words = format!("{key} stays, for you changed it here since.");
+                let words = format!("{key} wasn't deleted because you changed it here.");
                 Outcome::No(No { code: NoCode::Invalid, words })
             }
             Act::RemoveSkill { .. } => Outcome::Ok,
@@ -1622,7 +1622,7 @@ impl Engine {
             self.change(id, change);
             return Outcome::Ok;
         }
-        Outcome::No(No { code: NoCode::Missing, words: "This is not there any more.".into() })
+        Outcome::No(No { code: NoCode::Missing, words: "This no longer is.".into() })
     }
 }
 

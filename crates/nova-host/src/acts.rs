@@ -23,11 +23,11 @@ const NAME: usize = 200;
 const PANELS: usize = 2_000;
 /// The longest address, or program for a terminal. Each window gets it with every change of the row.
 const ADDRESS: usize = 8 << 10;
-const NEWER: &str = "This was made with a newer Nova. Update Nova on this computer to use it.";
+const NEWER: &str = "This was made with a newer version of Nova. Update Nova on this computer to use it.";
 /// To a newer window, maybe on another computer.
-pub const OLD: &str = "The Nova that does the work is too old for this. Update Nova on that computer.";
+pub const OLD: &str = "That computer has an older version of Nova. Update it there first.";
 /// Says nothing about the question: it may not be this window's to know.
-pub const OVER: &str = "This question is no longer open, so the answer was not used.";
+pub const OVER: &str = "This question is no longer open, so your answer wasn't sent.";
 
 /// What is left to do once the change is kept.
 pub type Then = Option<(ThingId, Order)>;
@@ -76,21 +76,21 @@ pub fn perform(
         | Act::Delete { id }
             if *id == nova =>
         {
-            return refuse(NoCode::Invalid, "This is Nova itself. It always stays where it is.");
+            return refuse(NoCode::Invalid, "Nova can't be moved or changed here.");
         }
         Act::MakeWorkspace { id, name, folder } => {
             free(w.row(id.0)?)?;
             if !there {
-                return refuse(NoCode::Invalid, "This folder is not there. Choose another one.");
+                return refuse(NoCode::Invalid, "Can't find this folder. Choose another one.");
             }
             w.put_workspace(Workspace::new(*id, named(name)?, folder.clone(), w.now))?;
         }
         Act::Program { agent, file } => {
             if !agent_is_here(agent) {
-                return refuse(NoCode::Missing, "Nova does not know this agent.");
+                return refuse(NoCode::Missing, "Nova doesn't know this agent.");
             }
             if !there {
-                return refuse(NoCode::Invalid, "There is no such file. Choose another one.");
+                return refuse(NoCode::Invalid, "Can't find this file. Choose another one.");
             }
             health::chose(w, agent, file.as_ref())?;
         }
@@ -104,13 +104,13 @@ pub fn perform(
         Act::RightsHere { thing, rights } => {
             let it = thing_of(w, *thing)?;
             if !it.is_thread() || it.inside {
-                return refuse(NoCode::Invalid, "Only a session with an agent of its own can be told that.");
+                return refuse(NoCode::Invalid, "This only works for a session with its own agent.");
             }
             health::let_here(w, *thing, *rights)?;
         }
         Act::Account(it) => {
             if !agent_is_here(it.agent()) {
-                return refuse(NoCode::Missing, "Nova does not know this agent.");
+                return refuse(NoCode::Missing, "Nova doesn't know this agent.");
             }
             return accounts::perform(w, it);
         }
@@ -138,7 +138,7 @@ pub fn perform(
                 (None, Kind::Page { .. }) => "New page".into(),
                 (None, Kind::Terminal { .. }) => "Terminal".into(),
                 (None, Kind::Room) => "Room".into(),
-                (None, Kind::Unknown(_)) => "Something new".into(),
+                (None, Kind::Unknown(_)) => "Unknown".into(),
             };
             w.put_thing(Thing::new(*id, *workspace, kind.clone(), name, w.now))?;
             if matches!(kind, Kind::Thread { .. }) {
@@ -153,28 +153,28 @@ pub fn perform(
         Act::NameAnew { id } => {
             let it = thing_of(w, *id)?;
             if !it.is_thread() || *id == nova {
-                return refuse(NoCode::Invalid, "Only a session can be named by its agent.");
+                return refuse(NoCode::Invalid, "Only a session can be named automatically.");
             }
             if turn::first(w, *id)?.is_none() {
-                return refuse(NoCode::Late, "Nothing was said in it yet.");
+                return refuse(NoCode::Late, "There are no messages yet.");
             }
             return Ok(Some((*id, Order::Name)));
         }
         Act::Names { id, on } => {
             if *id != nova {
-                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+                return refuse(NoCode::Invalid, "This is a computer setting.");
             }
             w.put_thing(Thing { unnamed: !on, ..thing_of(w, *id)? })?;
         }
         Act::Renews { id, on } => {
             if *id != nova {
-                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+                return refuse(NoCode::Invalid, "This is a computer setting.");
             }
             w.put_thing(Thing { renews: *on, ..thing_of(w, *id)? })?;
         }
         Act::Resumes { id, on } => {
             if *id != nova {
-                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+                return refuse(NoCode::Invalid, "This is a computer setting.");
             }
             w.put_thing(Thing { stays: !on, ..thing_of(w, *id)? })?;
             if !on {
@@ -183,16 +183,16 @@ pub fn perform(
         }
         Act::Browses { id, by } => {
             if *id != nova {
-                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+                return refuse(NoCode::Invalid, "This is a computer setting.");
             }
             w.put_thing(Thing { browser: *by, ..thing_of(w, *id)? })?;
         }
         Act::AgentMay { id, agent, rights } => {
             if *id != nova {
-                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+                return refuse(NoCode::Invalid, "This is a computer setting.");
             }
             if !agent_is_here(agent) {
-                return refuse(NoCode::Missing, "Nova does not know this agent.");
+                return refuse(NoCode::Missing, "Nova doesn't know this agent.");
             }
             health::let_agent(w, nova, agent, *rights)?;
         }
@@ -214,7 +214,7 @@ pub fn perform(
                 return refuse(NoCode::Invalid, "Only Nova has a face.");
             }
             if face.as_ref().is_some_and(|it| [&it.color, &it.shape].iter().any(|name| name.len() > 20)) {
-                return refuse(NoCode::Invalid, "Nova has no such face.");
+                return refuse(NoCode::Invalid, "Nova doesn't have this icon.");
             }
             let thing = thing_of(w, *id)?;
             // One that was chosen earlier can come later, from a window that was away.
@@ -224,10 +224,10 @@ pub fn perform(
         }
         Act::Tidy { id, tidy } => {
             if *id != nova {
-                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+                return refuse(NoCode::Invalid, "This is a computer setting.");
             }
             if !tidy.is_a_choice() {
-                return refuse(NoCode::Invalid, "There is no such choice.");
+                return refuse(NoCode::Invalid, "This option doesn't exist.");
             }
             let thing = thing_of(w, *id)?;
             // One that was chosen earlier can come later, from a window that was away.
@@ -240,7 +240,7 @@ pub fn perform(
                 return refuse(NoCode::Invalid, "Only Nova has these panels.");
             }
             if panels.hand.len() > PANELS || panels.hand.iter().any(|name| name.len() > 1_000) {
-                return refuse(NoCode::Invalid, "That is more than there can be.");
+                return refuse(NoCode::Invalid, "That's too many.");
             }
             let thing = thing_of(w, *id)?;
             // As with the face: one that was put earlier can come later.
@@ -263,7 +263,7 @@ pub fn perform(
             here(&agent_is_here, pick)?;
             let mut thing = thing_of(w, *id)?;
             let Kind::Thread { pick: usual } = &mut thing.kind else {
-                return refuse(NoCode::Invalid, "Nobody answers here.");
+                return refuse(NoCode::Invalid, "You can't send messages here.");
             };
             let other = usual.as_ref().is_none_or(|was| (&was.agent, &was.model) != (&pick.agent, &pick.model));
             *usual = Some(pick.clone());
@@ -287,7 +287,7 @@ pub fn perform(
         Act::Went { id, url, title } => {
             let mut thing = thing_of(w, *id)?;
             let Kind::Page { url: at, .. } = &mut thing.kind else {
-                return refuse(NoCode::Invalid, "This is not a page.");
+                return refuse(NoCode::Invalid, "This isn't a page.");
             };
             if url.is_empty() || url.len() > ADDRESS {
                 return refuse(NoCode::Invalid, "This address is too long.");
@@ -376,14 +376,14 @@ pub fn perform(
         Act::Later { thing, until } => {
             let mut thing = thing_of(w, *thing)?;
             if thing.mark != Mark::Asks {
-                return refuse(NoCode::Late, "Nothing here waits for you any more.");
+                return refuse(NoCode::Late, "Nothing here is waiting for you anymore.");
             }
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
         Act::Say { thing, item, text, files, pick, how, chosen, by_hand } => {
             if !there {
-                return refuse(NoCode::Invalid, "One of the files is not there any more.");
+                return refuse(NoCode::Invalid, "One of the files no longer exists.");
             }
             if *thing == nova && by == Who::Me {
                 errands::answered(w)?;
@@ -411,7 +411,7 @@ pub fn perform(
             if now != item.id {
                 item = found(w.item(now)?)?;
             }
-            let Body::Said(said) = &mut item.body else { return refuse(NoCode::Invalid, "This is not a message.") };
+            let Body::Said(said) = &mut item.body else { return refuse(NoCode::Invalid, "This isn't a message.") };
             if said.by == Who::Me {
                 waiting::keeps_places(w, item.thing)?;
             }
@@ -425,7 +425,7 @@ pub fn perform(
                 return Ok(Some((item.thing, Order::TakeBack(item.id))));
             }
             if said.sent != Sent::Waiting {
-                return refuse(NoCode::Late, "It is too late to take this back.");
+                return refuse(NoCode::Late, "It's too late to undo this.");
             }
             said.sent = Sent::TakenBack;
             let from = if let Who::Agent(from) = said.by { Some((from, said.text.clone())) } else { None };
@@ -447,12 +447,12 @@ pub fn perform(
         }
         Act::SendAgain { item } | Act::SendAgainWith { item, .. } => {
             let mut item = found(w.item(*item)?)?;
-            let Body::Said(said) = &mut item.body else { return refuse(NoCode::Invalid, "This is not a message.") };
+            let Body::Said(said) = &mut item.body else { return refuse(NoCode::Invalid, "This isn't a message.") };
             if !matches!(said.sent, Sent::Unsure | Sent::NotSent) {
-                return refuse(NoCode::Late, "This message does not need to be sent again.");
+                return refuse(NoCode::Late, "This message was already sent.");
             }
             if again::goes_along(w, item.thing, item.id)? {
-                return refuse(NoCode::Late, "Nova is sending this along already.");
+                return refuse(NoCode::Late, "Nova is already sending this.");
             }
             if by == Who::Me {
                 again::written(w, item.thing)?;
@@ -461,7 +461,7 @@ pub fn perform(
                 here(&agent_is_here, pick)?;
                 let mut thread = thing_of(w, item.thing)?;
                 let Kind::Thread { pick: usual } = &mut thread.kind else {
-                    return refuse(NoCode::Invalid, "Nobody answers here.");
+                    return refuse(NoCode::Invalid, "You can't send messages here.");
                 };
                 *usual = Some(pick.clone());
                 said.pick = Some(pick.clone());
@@ -478,11 +478,11 @@ pub fn perform(
         }
         Act::SendNow { item } => {
             let item = found(w.item(*item)?)?;
-            let Body::Said(said) = &item.body else { return refuse(NoCode::Invalid, "This is not a message.") };
+            let Body::Said(said) = &item.body else { return refuse(NoCode::Invalid, "This isn't a message.") };
             // Its program may have it and not have read it: a command runs that takes long.
             let there = said.sent == Sent::Starting && item.stands.is_some() && !matches!(said.by, Who::Agent(_));
             if said.sent != Sent::Waiting && !there {
-                return refuse(NoCode::Late, "This message does not wait any more.");
+                return refuse(NoCode::Late, "This message is no longer queued.");
             }
             decisions::sent_by_hand(w, item.id)?;
             waiting::sent_now(w, &item)?;
@@ -502,7 +502,7 @@ pub fn perform(
                 let all = crate::commands::left(w, *thing)?;
                 // What it does not wait for any more is not a guest's to end either.
                 if all.is_empty() || matches!(by, Who::Person(_)) {
-                    let still = "Nova cannot stop what still runs here.";
+                    let still = "Nova can't stop what's still running here.";
                     return refuse(NoCode::Late, if row.waits() { still } else { "Nothing is running here." });
                 }
                 all.iter().try_for_each(|id| crate::commands::stop(w, *id, true))?;
@@ -558,15 +558,15 @@ pub fn perform(
         }
         Act::StopCall { thing, call } => {
             let item = found(w.item_in(*thing, *call)?)?;
-            let Body::Call(it) = &item.body else { return refuse(NoCode::Invalid, "This is not a command.") };
+            let Body::Call(it) = &item.body else { return refuse(NoCode::Invalid, "This isn't a command.") };
             if it.state != CallState::Running {
-                return refuse(NoCode::Late, "It has ended already.");
+                return refuse(NoCode::Late, "It has already ended.");
             }
             if !it.behind && !matches!(it.tool, Tool::Run | Tool::Agent) {
-                return refuse(NoCode::Invalid, "This is not a command.");
+                return refuse(NoCode::Invalid, "This isn't a command.");
             }
             if thing_of(w, *thing)?.inside {
-                return refuse(NoCode::Invalid, "It is a command of a helper. Stop the one who asked for it.");
+                return refuse(NoCode::Invalid, "A helper is running this command. Stop the helper instead.");
             }
             crate::commands::stop(w, call.0, true)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
@@ -582,14 +582,14 @@ pub fn perform(
             return Ok(Some((*thing, Order::End)));
         }
         // It is one of these two by now.
-        Act::Halt { .. } => return refuse(NoCode::Invalid, "Nova does not know what this is to stop."),
+        Act::Halt { .. } => return refuse(NoCode::Invalid, "Nova can't tell what to stop."),
         Act::Shorten { thing } => {
             let it = thing_of(w, *thing)?;
             if it.busy() {
-                return refuse(NoCode::Late, "It is at work. Its memory can be shortened when it rests.");
+                return refuse(NoCode::Late, "You can compact memory when the agent is done.");
             }
             if it.fill.is_none() {
-                return refuse(NoCode::Late, "There is nothing in its memory yet.");
+                return refuse(NoCode::Late, "There's no memory to compact yet.");
             }
             turn::shortens(w, *thing)?;
             return Ok(Some((*thing, Order::Shorten)));
@@ -625,7 +625,7 @@ pub fn perform(
                 && *answer == Answer::Words(nova_model::JUST_THIS.into())
                 && by == Who::Me;
             if long || !just_this && !answer.fits(&asked.kind) {
-                return refuse(NoCode::Invalid, "This does not answer the question.");
+                return refuse(NoCode::Invalid, "This doesn't answer the question.");
             }
             if asked.wants == nova_model::Wants::Sessions && matches!(answer, Answer::Picked(it) if it[..] == [0]) {
                 bring::some_came(w, ItemId(ask.0))?;
@@ -637,7 +637,7 @@ pub fn perform(
             };
             // It moves the owner's own mouse, or says what they did themselves.
             if asked.needs.is_some() && by != Who::Me {
-                return refuse(NoCode::Forbidden, "Only the person at this computer answers that.");
+                return refuse(NoCode::Forbidden, "Only the person at this computer can answer that.");
             }
             asked.state = AskState::Answered(answer.clone());
             if asked.needs.is_some() {
@@ -688,7 +688,7 @@ pub fn perform(
         Act::Server(it) => return servers::perform(w, it),
         Act::SwitchSkill { workspace, skill, on } => {
             if !crate::skills::valid(skill) {
-                return refuse(NoCode::Invalid, "Choose a skill in the list.");
+                return refuse(NoCode::Invalid, "Choose a skill from the list.");
             }
             let mut project = found(w.workspace(*workspace)?)?;
             if project.switch_skill(skill, *on) {
@@ -710,7 +710,7 @@ pub fn perform(
             let before = match w.row(id.0)? {
                 None => None,
                 Some(Row::Memory(memory)) => Some(memory),
-                Some(_) => return refuse(NoCode::Clash, "This is already there."),
+                Some(_) => return refuse(NoCode::Clash, "This already exists."),
             };
             let (text, folder) = (memory::sentence(text)?, folder.as_deref().map(memory::folder));
             let it = match before {
@@ -778,20 +778,20 @@ pub fn perform(
 pub fn fits(w: &Write, thing: ThingId, item: ItemId, text: &str, files: &[String]) -> Result<Thing> {
     let to = thing_of(w, thing)?;
     if to.inside {
-        let words = "This helper works within another agent's program. Write to the one that asked it.";
+        let words = "You can't message this helper directly. Message the session that started it.";
         return refuse(NoCode::Invalid, words);
     }
     if w.item(item)?.is_some() {
-        return refuse(NoCode::Clash, "This message is already there.");
+        return refuse(NoCode::Clash, "This message was already sent.");
     }
     if let Some(why) = tools::relay::is_over(w, thing)?.or(bring::only_reads(w, thing)?) {
         return refuse(NoCode::Late, why);
     }
     if text.trim().is_empty() && files.is_empty() {
-        return refuse(NoCode::Invalid, "There is nothing to send.");
+        return refuse(NoCode::Invalid, "Nothing to send.");
     }
     if text.len() + words::files_size(files) > LONG {
-        return refuse(NoCode::Invalid, "This is too long to send. Put it in a file and send that.");
+        return refuse(NoCode::Invalid, "This message is too long. Put it in a file and attach that.");
     }
     Ok(to)
 }
@@ -879,14 +879,14 @@ pub fn say_to(
     let (pick, sent) = match &mut to.kind {
         Kind::Thread { pick: usual } => {
             let Some(pick) = pick.or_else(|| usual.clone()) else {
-                return refuse(NoCode::Invalid, "Choose who should answer first.");
+                return refuse(NoCode::Invalid, "Choose a model first.");
             };
             here(&agent_is_here, &pick)?;
             *usual = Some(pick.clone());
             (Some(pick), Sent::Waiting)
         }
         Kind::Room => (None, Sent::Taken),
-        _ => return refuse(NoCode::Invalid, "Nobody reads messages here."),
+        _ => return refuse(NoCode::Invalid, "You can't send messages here."),
     };
     if to.name == words::NEW || fork::is_fresh(&to) && !w.renamed(thing)? {
         to.called_after(text, files);
@@ -949,25 +949,25 @@ pub fn say_to(
 }
 
 fn found<T>(it: Option<T>) -> Result<T> {
-    it.map_or_else(|| refuse(NoCode::Missing, "This is not there any more."), Ok)
+    it.map_or_else(|| refuse(NoCode::Missing, "This no longer exists."), Ok)
 }
 
 fn free(row: Option<Row>) -> Result<()> {
-    if row.is_some() { refuse(NoCode::Clash, "This is already there.") } else { Ok(()) }
+    if row.is_some() { refuse(NoCode::Clash, "This already exists.") } else { Ok(()) }
 }
 
 fn named(name: &str) -> Result<String> {
     let name = name.trim();
-    if name.is_empty() { refuse(NoCode::Invalid, "It needs a name.") } else { Ok(words::clip(name, NAME)) }
+    if name.is_empty() { refuse(NoCode::Invalid, "Enter a name.") } else { Ok(words::clip(name, NAME)) }
 }
 
 fn here(is: &impl Fn(&str) -> bool, pick: &Pick) -> Result<()> {
     if !is(&pick.agent) {
         let words = nova_model::gone(&pick.agent).map(nova_model::no_longer);
-        return refuse(NoCode::Invalid, words.unwrap_or_else(|| "This agent is not on this computer.".into()));
+        return refuse(NoCode::Invalid, words.unwrap_or_else(|| "This agent isn't installed on this computer.".into()));
     }
     if [&pick.model, &pick.effort].into_iter().flatten().any(|name| name.len() > NAME) {
-        return refuse(NoCode::Invalid, "There is no model with such a long name.");
+        return refuse(NoCode::Invalid, "This model name is too long.");
     }
     Ok(())
 }
@@ -976,7 +976,7 @@ fn thing_of(w: &Write, id: ThingId) -> Result<Thing> {
     match w.row(id.0)? {
         Some(Row::Thing(thing)) => Ok(thing),
         Some(Row::Unknown(_)) => refuse(NoCode::Failed, NEWER),
-        _ => refuse(NoCode::Missing, "This is not there any more."),
+        _ => refuse(NoCode::Missing, "This no longer exists."),
     }
 }
 

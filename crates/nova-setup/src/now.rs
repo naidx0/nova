@@ -110,9 +110,9 @@ pub fn taken(mut from: impl Read, to: &Path) -> io::Result<[u8; 32]> {
             }
         };
         drop((writes, counts));
-        whole.join().map_err(|_| io::Error::other("it could not be written"))??;
+        whole.join().map_err(|_| io::Error::other("it couldn't be saved"))??;
         read?;
-        sum.join().map_err(|_| io::Error::other("it could not be counted"))
+        sum.join().map_err(|_| io::Error::other("its size couldn't be read"))
     });
     if done.is_err() {
         // Half of it would take the last room there is.

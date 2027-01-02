@@ -871,11 +871,14 @@ async fn a_computer_that_is_away_starts_nothing() {
     until(&mut near, "it was there once", |s| came(s, it.boss).len() == 1).await;
     it.wire.cut();
     asks(&mut near, it.boss, &starts("Away", "say Away")).await;
-    until(&mut near, "away", |s| answers(s).contains("is away, so nothing was started")).await;
+    until(&mut near, "away", |s| answers(s).contains("is offline, so nothing was started")).await;
     it.wire.mend();
     it.wire.old.store(true, SeqCst);
     asks(&mut near, it.boss, &starts("Old", "say Old")).await;
-    until(&mut near, "older", |s| answers(s).contains("is older and takes no helpers yet, or the line broke")).await;
+    until(&mut near, "older", |s| {
+        answers(s).contains("is an older version that can't run helpers yet, or the connection was lost")
+    })
+    .await;
     assert_eq!(helpers(&near, it.boss).len(), 1);
 }
 
@@ -928,7 +931,7 @@ async fn an_older_nova_on_the_other_side_takes_no_helper_and_loses_none() {
     let _ = timeout(Duration::from_secs(6), async { while near.hear().await.is_ok() {} }).await;
     assert!(mute(&rows(&near)[&id]) && !away(&rows(&near)[&id]), "it is awake: {:?}", rows(&near)[&id]);
     asks(&mut near, it.boss, &starts("Second", "say Second")).await;
-    until(&mut near, "why not", |s| answers(s).contains("is older and takes no helpers yet")).await;
+    until(&mut near, "why not", |s| answers(s).contains("is an older version that can't run helpers yet")).await;
     assert!(came(&near, it.boss).is_empty());
     it.wire.old.store(false, SeqCst);
     until(&mut near, "what came of it", |s| came(s, it.boss).iter().any(|it| it.contains("Found"))).await;
@@ -983,7 +986,7 @@ async fn its_row_says_that_its_own_helpers_work() {
     asks(&mut near, it.boss, &starts("Has one", &words)).await;
     let there = helper(&mut far, it.boss, "Has one").await.id;
     let under = helper(&mut far, there, "Under it").await.id;
-    let row = until_row(&mut near, there, "its helper works", |it| it.line == "Waits for Under it").await;
+    let row = until_row(&mut near, there, "its helper works", |it| it.line == "Waiting for Under it").await;
     assert_eq!(row.mark, Mark::Working { work: Work::Help });
     far.does(Act::Stop { thing: under }).await;
     until_row(&mut near, there, "all rest", |it| !it.busy()).await;
@@ -1843,7 +1846,7 @@ async fn an_older_copy_here_hears_again_what_came_of_it() {
     asks(&mut near, it.boss, &starts("Works", "sleep 3000\nsay Found it")).await;
     let id = helper(&mut far, it.boss, "Works").await.id;
     until_row(&mut near, id, "at work", |it| it.busy() && !it.line.starts_with("On its way")).await;
-    until_row(&mut near, it.boss, "its turn is over", |it| it.line.starts_with("Waits for")).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| it.line.starts_with("Waiting for")).await;
     drop(near);
     it.ends(0);
     let kept = it.copies(0);
@@ -2108,7 +2111,7 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
     for (name, _) in all() {
         let id = helper(&mut near, it.boss, &name).await.id;
         until_row(&mut near, id, "as far as it comes by itself", |it| match name.split(' ').next().unwrap() {
-            "Stops" => it.busy() && it.line == "Writing the answer",
+            "Stops" => it.busy() && it.line == "Writing",
             "Asks" => it.mark == Mark::Asks,
             _ => !it.busy() && it.line.starts_with("Begins"),
         })
@@ -2122,7 +2125,7 @@ async fn a_storm_does_each_stop_word_answer_and_right_once() {
         until(&mut near, "the question", |s| question(s, id).is_some()).await;
         questions.push(question(&near, id).unwrap());
     }
-    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waiting for")).await;
     let says = |kind: &str, words: &str| {
         let one = |n| {
             let name = format!("{kind} {n}");
@@ -2254,8 +2257,8 @@ async fn a_stop_also_withdraws_a_switch_that_waits_for_the_line() {
     near.open(it.boss);
     asks(&mut near, it.boss, &starts("Count", "deaf\nsay One\nwait")).await;
     let id = helper(&mut far, it.boss, "Count").await.id;
-    until_row(&mut near, id, "it works", |it| it.busy() && it.line == "Writing the answer").await;
-    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    until_row(&mut near, id, "it works", |it| it.busy() && it.line == "Writing").await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waiting for")).await;
     it.wire.cut();
     let other = json!({"to": id.0, "model": "low", "when": "instead"});
     asks(&mut near, it.boss, &tool("say", other)).await;
@@ -2303,8 +2306,8 @@ async fn a_stop_here_withdraws_a_switch() {
     let what = json!({"name": "Count", "words": "deaf\nsay One\nwait"});
     asks(&mut near, it.boss, &tool("start", what)).await;
     let id = helper(&mut near, it.boss, "Count").await.id;
-    until_row(&mut near, id, "it works", |it| it.busy() && it.line == "Writing the answer").await;
-    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    until_row(&mut near, id, "it works", |it| it.busy() && it.line == "Writing").await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waiting for")).await;
     let before = it.told(0).matches("start ").count();
     near.does(Act::Switch {
         thing: id,

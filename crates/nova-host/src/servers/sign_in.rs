@@ -93,10 +93,10 @@ impl Host {
             .write(Keep::Disk, |w| {
                 let mut it = w.server(id)?.ok_or(Error::No(no(NoCode::Missing, GONE)))?;
                 let Reach::Address(address) = it.reach.clone() else {
-                    return Err(Error::No(failed("This program does not offer sign-in.")));
+                    return Err(Error::No(failed("This app doesn't support sign-in.")));
                 };
                 if !it.keys.is_empty() || !it.asks() {
-                    return Err(Error::No(failed("This service is not waiting for sign-in.")));
+                    return Err(Error::No(failed("This connection isn't waiting for a sign-in.")));
                 }
                 it.login = Some(Login::Waiting);
                 // Until there is a page to press Allow on.
@@ -110,7 +110,7 @@ impl Host {
                 other => crate::failed(other),
             })?;
         let begin = tokio::select! {
-            () = self.once(|| (!self.signs_in(id)).then_some(())) => return Err(failed("Sign-in was cancelled.")),
+            () = self.once(|| (!self.signs_in(id)).then_some(())) => return Err(failed("Sign-in was canceled.")),
             result = sign_in::begin(&address, more, app.as_deref()) => result,
         };
         let (visit, pending) = begin.map_err(|why| {

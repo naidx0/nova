@@ -19,7 +19,7 @@ fn the_help_has_the_words_for_programs_once_and_all_are_known() {
     for word in WORDS {
         assert!(help.lines().any(|line| line.starts_with(&format!("nova {word}"))), "nothing about {word}:\n{help}");
         let (_, said) = it.nova(word);
-        assert!(!said.contains("Nova does not know this"), "nova {word}: {said}");
+        assert!(!said.contains("Unknown command"), "nova {word}: {said}");
     }
     assert_eq!(help.matches("nova ask NAME").count(), 1, "{help}");
 }

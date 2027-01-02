@@ -22,12 +22,11 @@ use crate::press::{Press, hand, opens, press, taken};
 use crate::start::Icon;
 
 const ALL: [(May, &str, &str, &str); 3] = [
-    (May::Read, "read", "Read", ""),
-    (May::Write, "write", "Read and write", ""),
-    (May::Ask, "ask", "Write and ask the agent, on your plan", "In the folder of this session"),
+    (May::Read, "read", "View", ""),
+    (May::Write, "write", "View and comment", ""),
+    (May::Ask, "ask", "Use the agent, on your plan", "Works in this session's folder"),
 ];
-const SEES: [(See, &str, &str); 2] =
-    [(See::FromNow, "now", "Only what is said from now on"), (See::All, "all", "All messages, also those from before")];
+const SEES: [(See, &str, &str); 2] = [(See::FromNow, "now", "New messages only"), (See::All, "all", "Full history")];
 
 pub struct People {
     at: NodeId,
@@ -72,9 +71,9 @@ impl Area for People {
 
 fn may_words(may: May) -> &'static str {
     match may {
-        May::Read => "Can read",
-        May::Write => "Can read and write",
-        May::Ask => "Can write and ask the agent",
+        May::Read => "Can view",
+        May::Write => "Can view and comment",
+        May::Ask => "Can use the agent",
     }
 }
 
@@ -116,7 +115,7 @@ fn people(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId
         <div class="room-in">
             if let Some(room) = room {
                 <div>{|doc: &mut Document, at| {
-                    let what = if mine { "You. It is your session" } else { "It is their session" };
+                    let what = if mine { "You (owner)" } else { "Owner" };
                     person(doc, at, "room-owner", &room.owner.name, what, mine.then(|| renames(thing)).into_iter().collect())
                 }}</div>
                 for g in room.guests.iter(), key = g.who.id.0 {
@@ -135,19 +134,19 @@ fn people(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId
                         }
                     </div>
                 }
-                if !room.shared.is_empty() { <p class="head">"Shared here"</p> }
+                if !room.shared.is_empty() { <p class="head">"Shared in this session"</p> }
                 for it in room.shared.iter(), key = it.id.0 {
                     <div>{|doc: &mut Document, at| in_it(doc, at, thing, it)}</div>
                 }
             }
             if theirs {
-                if over { <p class="room-words">"Its owner ended it for you"</p> }
+                if over { <p class="room-words">"The owner removed your access"</p> }
                 <button id="room-leave" class="row room-line" on:click={press(move |n| leave(n, thing))}>
                     <i:x/><span class="room-who"><span class="room-called">"Leave"</span></span>
                 </button>
             } else if invites(nova, thing) {
                 <button id="room-invite" class="row room-line" on:click={press(move |n| choose(n, thing))}>
-                    <i:plus/><span class="room-who"><span class="room-called">"Invite somebody"</span></span>
+                    <i:plus/><span class="room-who"><span class="room-called">"Invite people"</span></span>
                 </button>
             } else if !nova.desk.works_with_others(thing) {
                 <p class="room-words">{why}</p>
@@ -160,7 +159,7 @@ fn people(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId
                     </button>
                 }
             } else {
-                <p class="room-words">"Invite from its own computer"</p>
+                <p class="room-words">"Invite people from the computer this session is on"</p>
             }
         </div>
     )
@@ -184,8 +183,8 @@ fn one(doc: &mut Document, at: NodeId, thing: ThingId, room: &Room, g: &Guest) -
             },
             Tool {
                 id: format!("end-{id}"),
-                name: "End",
-                heard: format!("End it for {name}"),
+                name: "Remove",
+                heard: format!("Remove {name}"),
                 does: press(move |n| end(n, thing, id)),
             },
         ]
@@ -200,7 +199,7 @@ fn one(doc: &mut Document, at: NodeId, thing: ThingId, room: &Room, g: &Guest) -
 fn in_it(doc: &mut Document, at: NodeId, thing: ThingId, it: &Shared) -> NodeId {
     let id = it.id;
     let does = press(move |n| n.act(|d| d.unshare(thing, id)));
-    let ends = Tool { id: format!("unshare-{id}"), name: "End", heard: format!("End sharing {}", it.name), does };
+    let ends = Tool { id: format!("unshare-{id}"), name: "Remove", heard: format!("Stop sharing {}", it.name), does };
     person(doc, at, &format!("shared-{id}"), &it.name, share::what(it.is), vec![ends])
 }
 
@@ -220,27 +219,27 @@ fn chosen(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, workspace
     let set = |workspace, may, see| press(move |n| n.my::<Rooms>().step = Step::Choose { workspace, may, see });
     ui!(retain doc, at =>
         <div class="room-in">
-            <h2 class="room-head">"Invite somebody"</h2>
+            <h2 class="room-head">"Invite people"</h2>
             <p class="head">"Share"</p>
             <div role="radiogroup" aria-label="Share">
                 <div>{|doc: &mut Document, at| option(doc, at, "scope-session".into(), "This session", "", !workspace, set(false, may, see))}</div>
-                <div>{|doc: &mut Document, at| option(doc, at, "scope-workspace".into(), "This workspace, with its new sessions", "Also those that are settled", workspace, set(true, may, see))}</div>
+                <div>{|doc: &mut Document, at| option(doc, at, "scope-workspace".into(), "This workspace, including new sessions", "Includes settled sessions", workspace, set(true, may, see))}</div>
             </div>
-            <p class="head">"They can"</p>
-            <div role="radiogroup" aria-label="They can">
+            <p class="head">"Permissions"</p>
+            <div role="radiogroup" aria-label="Permissions">
                 for (one, key, name, more) in ALL, key = key {
                     <div>{|doc: &mut Document, at| option(doc, at, format!("may-{key}"), name, more, one == may, set(workspace, one, see))}</div>
                 }
             </div>
-            if may == May::Ask { <p id="may-means" class="room-words">"It changes files, and asks before commands"</p> }
-            <p class="head">"They see"</p>
-            <div role="radiogroup" aria-label="They see">
+            if may == May::Ask { <p id="may-means" class="room-words">"The agent can edit files and asks before running commands"</p> }
+            <p class="head">"History"</p>
+            <div role="radiogroup" aria-label="History">
                 for (one, key, name) in SEES, key = key {
                     <div>{|doc: &mut Document, at| option(doc, at, format!("see-{key}"), name, "", one == see, set(workspace, may, one))}</div>
                 }
             </div>
             if first {
-                <p class="head">"Your name, as they see it"</p>
+                <p class="head">"Your name, as others see it"</p>
                 <div>{|doc: &mut Document, at| field(doc, at, "Owner", move |n, name| make(n, thing, name))}</div>
             }
             <div class="room-ends">
@@ -250,7 +249,7 @@ fn chosen(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, workspace
                 <button id="room-make" class="act main" on:click={move |doc: &mut Document, _: &mut Event| {
                     let name = typed(doc);
                     hand(doc, move |n| make(n, thing, &name));
-                }}>"Make a link"</button>
+                }}>"Create invite link"</button>
             </div>
         </div>
     )
@@ -263,7 +262,7 @@ fn offer(doc: &mut Document, at: NodeId, made: Option<(&str, &str)>) -> NodeId {
             if let Some((link, digits)) = made {
                 <div>{|doc: &mut Document, at| devices::invites(doc, at, "room", link, digits)}</div>
             } else {
-                <p class="room-words" role="status">"One moment"</p>
+                <p class="room-words" role="status">"Loading"</p>
             }
             <div class="room-ends"><button id="room-cancel" class="act bare" on:click={press(|n| to(n, Step::People))}>"Cancel"</button></div>
         </div>
@@ -286,14 +285,14 @@ fn field(doc: &mut Document, at: NodeId, hint: &str, done: impl Fn(&mut Nova, &s
 fn name(doc: &mut Document, at: NodeId, thing: ThingId) -> NodeId {
     ui!(retain doc, at =>
         <div class="room-in">
-            <h2 class="room-head">"Your name here"</h2>
+            <h2 class="room-head">"Your name in this session"</h2>
             <div>{|doc: &mut Document, at| field(doc, at, "Your name", move |n, name| named(n, thing, name))}</div>
             <div class="room-ends">
                 <button id="room-cancel" class="act bare" on:click={press(Nova::shut)}>"Not now"</button>
                 <button id="room-named" class="act main" on:click={move |doc: &mut Document, _: &mut Event| {
                     let name = typed(doc);
                     hand(doc, move |n| named(n, thing, &name));
-                }}>"Use this name"</button>
+                }}>"Save"</button>
             </div>
         </div>
     )

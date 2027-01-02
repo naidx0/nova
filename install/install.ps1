@@ -8,11 +8,11 @@
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $from = if ($env:NOVA_FROM) { $env:NOVA_FROM.TrimEnd('/') } else { 'https://github.com/naidx0/nova/releases/latest/download' }
-    if (-not [Environment]::Is64BitOperatingSystem) { throw 'Nova needs a Windows with 64 bits.' }
+    if (-not [Environment]::Is64BitOperatingSystem) { throw 'Nova needs 64-bit Windows.' }
     $room = Join-Path ([IO.Path]::GetTempPath()) ('nova-install-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $room | Out-Null
     try {
-        Write-Host 'Fetching Nova'
+        Write-Host 'Downloading Nova'
         $file = Join-Path $room 'Nova.exe'
         $sums = Join-Path $room 'sums'
         Invoke-WebRequest "$from/SHA256SUMS" -OutFile $sums -UseBasicParsing
@@ -38,11 +38,11 @@
             $right = (Get-FileHash $file -Algorithm SHA256).Hash -eq $want
         }
         if (-not $right) {
-            throw 'The file is not the one that was published. Nothing was installed.'
+            throw 'The downloaded file does not match the published one. Nothing was installed.'
         }
         # It copies itself to its place first and comes back when that is done.
         Start-Process $file
-        Write-Host 'Nova is opening. You find it in the Start menu.'
+        Write-Host 'Nova is opening. You can find it in the Start menu.'
         Start-Sleep -Seconds 5
     } finally {
         # What still runs from here cannot go yet. Windows clears this folder by itself.

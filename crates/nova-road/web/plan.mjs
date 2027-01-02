@@ -20,8 +20,8 @@ function step(it, n, ...rest) {
     item.dataset.state = it.state
     // One that is to come has its number, as in the window.
     const state = it.state === "stopped" ? node("span", "stopped") : it.state === "needs you" ? sign("asks") :
-        it.state === "done" ? icon("check") : it.state === "proposed" ? icon("plus") : it.state === "at work" ? sign("working") :
-        it.state === "waits for its plan" ? sign("limit") : node("span", "", n)
+        it.state === "done" ? icon("check") : it.state === "proposed" ? icon("plus") : it.state === "running" ? sign("working") :
+        it.state === "waiting for the plan to reset" ? sign("limit") : node("span", "", n)
     const place = node("span", "sign")
     place.append(state)
     if (it.state) {
@@ -71,9 +71,9 @@ export function plan(view, press, open, changed) {
     const top = JSON.stringify([shows, it.line, it.heard, it.marks])
     if (head !== top) {
         const has = state => it.marks.some(it => it.startsWith(state)), done = it.marks.filter(it => it === "done").length
-        line.ariaLabel = shows ? "Back to the talk" : it.heard
+        line.ariaLabel = shows ? "Back to session" : it.heard
         line.replaceChildren(...shows ? [] : has("needs") ? [sign("asks")] : has("stopped") ? [sign("stopped")] : [],
-            node("span", "clip", shows ? "Back to the talk" : it.line), shows || !done ? "" : node("small", "", done + " of " + it.marks.length))
+            node("span", "clip", shows ? "Back to session" : it.line), shows || !done ? "" : node("small", "", done + " of " + it.marks.length))
         head = top
     }
     if (!shows) return

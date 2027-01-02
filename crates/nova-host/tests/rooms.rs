@@ -97,7 +97,7 @@ async fn who_is_taken_out_in_the_middle_of_a_stream_gets_no_further_byte() {
     for id in [guest, PersonId::new()] {
         let mut again = house.enters_by(id, 1 << 20).await;
         let Down::Bye { words } = again.hear().await.unwrap() else { panic!("let in again") };
-        assert!(words.contains("not open to you") && again.hear().await.is_err());
+        assert!(words == nova_model::CLOSED && again.hear().await.is_err());
     }
 }
 
@@ -466,7 +466,7 @@ async fn an_agent_that_cannot_keep_to_the_folder_does_not_work_beside_others() {
     std::fs::write(house.folder.path().join("loose"), "").unwrap();
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     ada.says(house.thread, "@agent\nsay everything").await;
-    let ended = |i: &Item| matches!(&i.body, Body::Ended(Ended { why: Why::Failed(why), .. }) if why.contains("room"));
+    let ended = |i: &Item| matches!(&i.body, Body::Ended(Ended { why: Why::Failed(why), .. }) if why.contains("shared sessions"));
     ada.until("the reason", |s| s.items().iter().any(ended)).await;
     assert!(!house.log().contains("everything"));
 }
@@ -948,7 +948,7 @@ async fn a_choice_that_the_room_does_not_have_counts_as_typed() {
     // One answer for every agent that is not in the room, also for one that the owner does not have.
     for name in ["other", "nobody"] {
         let no = ben.act(chooses(thing, "@pretend\nsay no", "pretend", Called::Agent(name.into()))).await;
-        assert!(matches!(&no, Outcome::No(no) if no.words == format!("{name} is not in this room.")), "{no:?}");
+        assert!(matches!(&no, Outcome::No(no) if no.words == format!("{name} isn't in this session.")), "{no:?}");
     }
     let nobody = chooses(thing, "@pretend\nsay gone", "pretend", Called::Person(PersonId::new()));
     assert_eq!(ben.act(nobody).await, Outcome::Ok);
@@ -973,7 +973,7 @@ async fn a_chosen_agent_gives_a_guest_no_more_than_their_right() {
     }
     // One that its owner never asked here is not theirs to bring, whatever the words beside it say.
     let typed = ada.says(thing, "@other\nsay no").await;
-    assert!(matches!(&typed, Outcome::No(no) if no.words == "other is not in this room."), "{typed:?}");
+    assert!(matches!(&typed, Outcome::No(no) if no.words == "other isn't in this session."), "{typed:?}");
     for word in ["other", "pretend"] {
         assert_eq!(ada.act(chooses(thing, &format!("@{word}\nsay no"), word, agent("other"))).await, typed);
     }
@@ -993,7 +993,7 @@ async fn typed_words_call_the_agent_first_and_then_a_whole_name() {
     assert_eq!(ben.says(thing, "@codex\nsay hello").await, Outcome::Ok);
     assert_eq!(owner.says(thing, "@Codex, @pretend smith\nsay hello").await, Outcome::Ok);
     let no = ben.says(thing, "@other\nsay hello").await;
-    assert!(matches!(&no, Outcome::No(no) if no.words == "other is not in this room."), "{no:?}");
+    assert!(matches!(&no, Outcome::No(no) if no.words == "other isn't in this session."), "{no:?}");
     assert_eq!(asked(&house), 0, "{}", house.log());
     // A name with an agent's word in it leaves the word itself alone, and is told whole.
     assert_eq!(owner.says(thing, "@Pretend Smith wants @agent\nsay both").await, Outcome::Ok);
@@ -1430,7 +1430,7 @@ async fn a_guest_hears_one_answer_for_all_that_are_not_in_the_room() {
         let is = Called::Agent(name.into());
         let chosen = ada.act(chooses(thing, &format!("@{name}\nsay hello"), name, is)).await;
         for out in [typed, chosen] {
-            assert!(matches!(&out, Outcome::No(no) if no.words == format!("{name} is not in this room.")), "{out:?}");
+            assert!(matches!(&out, Outcome::No(no) if no.words == format!("{name} isn't in this session.")), "{out:?}");
         }
         assert_eq!(ada.says(thing, &format!("@{name} and @agent\nsay with {name}")).await, Outcome::Ok);
         ada.until_said(&format!("with {name}")).await;
@@ -1534,7 +1534,7 @@ async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session
         ada.until("it waits", waits).await;
         let no = ada.act(Act::Stop { thing }).await;
         assert!(
-            matches!(&no, Outcome::No(no) if no.words == "Only its owner can end what runs there."),
+            matches!(&no, Outcome::No(no) if no.words == "Only the owner can stop what runs there."),
             "a guest ended what the owner runs: {no:?}"
         );
     }

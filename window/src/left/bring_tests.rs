@@ -53,7 +53,7 @@ fn a_person_finds_an_old_session_and_goes_on_in_it() {
     log(&home, "two", "Paint the door", 5);
     opens(&mut s);
     s.until("both sessions", |s| s.all(".bring-row").len() == 2);
-    assert!(s.says(".bring-sheet").contains("The originals stay as they are."));
+    assert!(s.says(".bring-sheet").contains("Your originals aren't changed."));
     s.press("#bring-search");
     s.types("claude CHECKOUT");
     s.until("one fits", |s| s.all(".bring-row").len() == 1);
@@ -65,8 +65,8 @@ fn a_person_finds_an_old_session_and_goes_on_in_it() {
     opens(&mut s);
     s.until("both again", |s| s.all(".bring-row").len() == 2);
     let rows: Vec<_> = s.says(".bring-row").lines().map(str::to_owned).collect();
-    assert!(rows.iter().any(|it| it.contains("Mend the checkout") && it.contains("Already here")), "{rows:?}");
-    assert!(rows.iter().any(|it| it.contains("Paint the door") && !it.contains("Already here")), "{rows:?}");
+    assert!(rows.iter().any(|it| it.contains("Mend the checkout") && it.contains("Already imported")), "{rows:?}");
+    assert!(rows.iter().any(|it| it.contains("Paint the door") && !it.contains("Already imported")), "{rows:?}");
     s.shots("bring-here", &[(860., 660.)], 320.);
 }
 
@@ -78,7 +78,7 @@ fn many_are_searched_and_ticked_together() {
     // Who has no session yet finds it at once.
     s.until("the first look", |s| !s.all("#bring-empty").is_empty());
     s.press("#bring-empty");
-    s.until("none", |s| s.says(".bring-sheet").contains("No sessions of other programs are on this computer."));
+    s.until("none", |s| s.says(".bring-sheet").contains("No sessions from other apps on this computer."));
     s.shots("bring-none", &[(860., 660.)], 320.);
     s.window.ui.set_viewport(1440., 900., 1.);
     let names = [
@@ -115,11 +115,11 @@ fn many_are_searched_and_ticked_together() {
     s.types("codex");
     let field = s.one("#bring-search");
     assert_eq!(s.window.ui.input_value(field), "codex");
-    s.until("the one of Codex", |s| s.says(".bring-list").contains("Its folder is gone"));
+    s.until("the one of Codex", |s| s.says(".bring-list").contains("Folder not found"));
     s.press("#bring-all");
     assert_eq!(s.says("#bring-now"), "Import 4 sessions");
     assert!(s.all("#bring-all").is_empty(), "all that fit are chosen");
-    assert_eq!(s.says("#bring-ticked"), "4 chosen");
+    assert_eq!(s.says("#bring-ticked"), "4 selected");
     s.press("#bring-ticked");
     assert_eq!((s.all(".bring-row").len(), s.says("#bring-ticked")), (4, "Show all".into()));
     s.shots("bring-ticked", &[(860., 660.)], 320.);
@@ -156,11 +156,11 @@ fn what_did_not_come_is_said_until_the_person_saw_it() {
     s.until("the report", |s| s.all(".bring-missed .room-who").len() == 2);
     let says = s.says(".bring-sheet");
     for has in [
-        "58 of 60 came.",
+        "Imported 58 of 60.",
         "Task 3",
-        "It is not there any more.",
+        "This no longer exists.",
         "Task 58",
-        "It has changed since this list. Look again.",
+        "This changed since the list was made. Refresh it.",
     ] {
         assert!(says.contains(has), "{has} in {says}");
     }
@@ -234,14 +234,14 @@ fn the_sheet_says_that_they_go_on_with_their_agent_and_their_whole_talk() {
     s.press("#bring-empty");
     s.until("both", |s| s.all(".bring-row").len() == 2);
     assert_eq!((s.says(".bring-head"), s.says("#bring-now")), ("Import sessions".into(), "Import sessions".into()));
-    let goes = "goes on with the same agent and its whole talk at your next message.";
+    let goes = "continues with the same agent and full history when you send a message.";
     assert!(s.says(".bring-sheet").contains(&format!("Each {goes}")), "{}", s.says(".bring-sheet"));
     s.press_with(s.all(".bring-row")[0], PointerButton::Primary);
     assert!(s.says(".bring-sheet").contains(&format!("It {goes}")), "{}", s.says(".bring-sheet"));
     // The folder of the other one is gone.
     s.press("#bring-all");
     let says = s.says(".bring-sheet");
-    assert!(says.contains(&format!("Each {goes} 1 of these can only be read.")), "{says}");
+    assert!(says.contains(&format!("Each {goes} 1 of them are read-only.")), "{says}");
 }
 
 /// The word is Import, in the settings, in "Set up this computer" and in the search, also for who types what they mean.
@@ -252,7 +252,6 @@ fn import_stands_where_one_looks_for_old_sessions() {
     s.say("say In Nova");
     let opened = |s: &mut Screen, by: &str| {
         s.until(by, |s| s.all(".bring-row").len() == 1);
-        s.until("the settings went", |s| s.all(".settings-page").is_empty());
         s.press("#bring-close");
         s.run(400.);
     };
@@ -262,6 +261,7 @@ fn import_stands_where_one_looks_for_old_sessions() {
     s.run(300.);
     s.press("#import-sessions");
     opened(&mut s, "from the settings");
+    assert_eq!(s.all(".settings-page").len(), 1, "it opens at its button, and that is there when it closed");
     for words in ["import", "old sessions", "continue"] {
         let found = s.window.nova.desk.can_do(words);
         assert!(found.iter().take(3).any(|it| it.name == "Import sessions"), "{words}: {found:?}");

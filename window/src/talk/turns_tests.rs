@@ -27,7 +27,7 @@ fn two_ask() -> Screen {
     s.until("an answer", |s| s.says(".answer").contains("each price"));
     s.until("it is done", |s| s.window.nova.desk.button(thing(s)) != nova_desk::Round::Stop);
     s.types("and look at the pictu");
-    s.until("both are known", |s| s.says(".key-leads").contains("2 wait for you"));
+    s.until("both are known", |s| s.says(".key-leads").contains("2 waiting for you"));
     s.run(400.0);
     s
 }
@@ -42,7 +42,7 @@ fn one_key_goes_through_both_and_back_to_half_a_sentence() {
     s.types("1");
     s.key(Key::Enter, NONE);
     s.until("it is answered", |s| s.all(".question").is_empty() && s.says(".answered").ends_with("The giver"));
-    s.until("one is left", |s| s.says(".key-leads").contains("1 waits for you"));
+    s.until("one is left", |s| s.says(".key-leads").contains("1 waiting for you"));
     next(&mut s);
     assert!(s.says(".question").contains("Blue"), "{}", s.says(".question"));
     s.types("2");
@@ -150,7 +150,7 @@ fn with_ctrl_enter_work_begins_and_the_new_tab_stays() {
     let before = tabs(&s);
     s.types("say Fix the receipt");
     s.for_an_agent();
-    assert!(s.says(".begins-behind").contains("begins it and stays here"));
+    assert!(s.says(".begins-behind").contains("starts it in the background"));
     for many in 1..=2 {
         s.key(Key::Enter, CTRL);
         s.run(300.0);

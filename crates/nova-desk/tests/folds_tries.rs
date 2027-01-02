@@ -154,7 +154,7 @@ fn what_somebody_opened_in_the_turn_before_stays_open_when_the_next_one_ends() {
     w.says("It works.");
     w.over(Why::Done);
     let sees = w.sees();
-    assert_eq!(sees[sees.len() - 2..], ["= Ran the tests", "\"It works.\""], "{sees:#?}");
+    assert_eq!(sees[sees.len() - 2..], ["= Ran tests", "\"It works.\""], "{sees:#?}");
     assert_eq!(sees[..3], open, "nobody shut it: {sees:#?}");
 }
 
@@ -183,7 +183,7 @@ fn what_is_open_stays_when_one_sends_and_not_when_one_leaves() {
     // It is the same for a turn that ended a moment ago.
     w.says("I test it.");
     w.does(ran("npm test"));
-    w.press("Ran the tests");
+    w.press("Ran tests");
     w.says("It works.");
     w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
     w.0.app.desk.go(View::Control);
@@ -191,7 +191,7 @@ fn what_is_open_stays_when_one_sends_and_not_when_one_leaves() {
     w.0.app.desk.go(View::Thing(w.1));
     w.0.act();
     assert_eq!(w.sees()[..2], folded);
-    assert!(w.sees().contains(&"= Ran the tests".to_owned()), "{:#?}", w.sees());
+    assert!(w.sees().contains(&"= Ran tests".to_owned()), "{:#?}", w.sees());
 }
 
 /// "What is no step stays as it is: a question, a card, pictures and files of the answer, helpers that still work" (99, point 4). One
@@ -364,7 +364,7 @@ fn a_line_with_one_step_alone_opens_that_step_with_one_press() {
         w.runs(read("src/till.rs"));
         let was = w.sees();
         let at =
-            |w: &Works| w.sees().iter().position(|it| it.contains("npm test") || it.contains("Ran the tests")).unwrap();
+            |w: &Works| w.sees().iter().position(|it| it.contains("npm test") || it.contains("Ran tests")).unwrap();
         let line = at(&w);
         let press = |w: &mut Works| {
             let id = w.0.app.desk.row(w.1, line).unwrap().id;

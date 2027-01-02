@@ -33,11 +33,11 @@ fn a_probe_keeps_the_failure_but_does_not_spend_the_short_run_shrinking() {
 
 #[test]
 fn putting_off_a_question_holds_also_over_a_new_start() {
-    let steps = "19:2:0:Later,83:3:0:InboxUndo";
+    let steps = "19:2:0:Later,83:3:0:InboxUndo,84:3:0:PhoneAside";
     let live = play(&["probe", "trace", "17", "clear", steps], 0);
-    assert!(live.contains("tried clear Later InboxUndo"), "{live}");
+    assert!(live.contains("tried clear Later InboxUndo PhoneAside"), "{live}");
     let again = play(&["probe", "trace", "17", "host", steps], 0);
-    assert!(again.contains("tried host Later InboxUndo"), "{again}");
+    assert!(again.contains("tried host Later InboxUndo PhoneAside"), "{again}");
     for step in steps.split(',') {
         let gone = play(&["probe", "trace", "17", "host", step, "over"], 1);
         assert!(gone.contains("FAIL answer"), "{gone}");

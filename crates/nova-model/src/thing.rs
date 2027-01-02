@@ -433,7 +433,7 @@ impl Lies {
     pub fn says(self) -> &'static str {
         match self {
             Self::Project => "in the folder of the project",
-            Self::Copy => "in its own copy",
+            Self::Copy => "in a separate copy",
             Self::Worktree => "in a worktree",
             Self::Unknown => "in",
         }

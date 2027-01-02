@@ -611,6 +611,7 @@ impl Desk {
             return;
         }
         self.keep_tab(View::Thing(thing));
+        self.past_open_cards(thing);
         let pick = self.message_pick(thing);
         let mut behind = None;
         if self.places.holds(View::New(thing)) && !self.rows.contains_key(&thing.0) {
@@ -2166,11 +2167,11 @@ impl Desk {
         // One that came too late says nothing: what was chosen after it counts.
         let strict = lets && matches!(&outcome, Outcome::No(no) if no.code != NoCode::Late);
         let late = matches!(&outcome, Outcome::No(no) if no.code == NoCode::Late);
-        let no = match outcome {
+        let no: Option<String> = match outcome {
             Outcome::Ok => None,
             // The host has it already, by an act that was forgotten there or here. Nobody else makes these ids.
             Outcome::No(no) if no.code == NoCode::Clash && (held.is_some() || makes) => None,
-            Outcome::No(no) => Some(no.words),
+            Outcome::No(no) => Some(words::of_note(&no.words).into()),
         };
         let left = no.is_none() && matches!(slip.acts[at].act, Act::Room(nova_model::rooms::DoRoom::Leave { .. }));
         let adding = matches!(slip.acts[at].act, Act::AddSkill { .. });

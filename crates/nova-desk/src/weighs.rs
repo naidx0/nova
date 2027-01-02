@@ -73,11 +73,11 @@ impl Sums {
 
 fn kind(it: &Item) -> &'static str {
     match it.body {
-        Body::Said(_) => "messages in talks",
-        Body::Words { .. } => "words of agents",
+        Body::Said(_) => "messages in sessions",
+        Body::Words { .. } => "text from agents",
         Body::Thought { .. } => "thoughts",
-        Body::Call(_) | Body::Did(_) => "steps in talks",
-        _ => "all else in talks",
+        Body::Call(_) | Body::Did(_) => "steps in sessions",
+        _ => "everything else in sessions",
     }
 }
 
@@ -87,14 +87,14 @@ fn row(it: &Row) -> &'static str {
         Row::Thing(_) => "sessions and pages in the list",
         Row::Decision(_) => "cards",
         Row::Draft(_) => "drafts",
-        _ => "all else that computers list",
+        _ => "everything else on your computers",
     }
 }
 
 fn chat(it: &Chat, to: &mut Sums) {
     it.items().for_each(|item| to.add(kind(item), 1, room::<Item>(1) + written(item)));
     let (rows, bytes) = it.rows_weigh();
-    to.add("rows of talks", rows, bytes);
+    to.add("session rows", rows, bytes);
 }
 
 impl Desk {
@@ -107,21 +107,19 @@ impl Desk {
         let (places, bytes) = self.rows.places();
         to.add("places in the list", places, bytes);
         let under = self.under.values().flatten();
-        under.for_each(|it| to.add("rows under what is on its way", 1, room::<Row>(1) + written(it)));
-        self.slips
-            .values()
-            .for_each(|it| to.add("what is typed", 1, written(it) + it.hand.capacity() + it.by_hand.weighs()));
+        under.for_each(|it| to.add("rows being updated", 1, room::<Row>(1) + written(it)));
+        self.slips.values().for_each(|it| to.add("drafts", 1, written(it) + it.hand.capacity() + it.by_hand.weighs()));
         for (_, files) in self.names.values() {
-            to.add("names of files", files.paths.len(), files.bytes());
+            to.add("file names", files.paths.len(), files.bytes());
         }
         let slashes = self.slashes.values().map(|(_, it)| (it.len(), written(it)));
-        slashes.for_each(|(many, bytes)| to.add("what agents do behind a slash", many, bytes));
+        slashes.for_each(|(many, bytes)| to.add("slash commands", many, bytes));
         let (mail, bytes) = self.came.weighs();
         to.add("letters", mail, bytes);
         for host in &self.hosts {
             to.add("computers", 1, written(&host.agents) + written(&host.spent) + written(&host.library));
         }
-        self.gifts.values().for_each(|it| to.add("files on their way", 1, it.bytes()));
+        self.gifts.values().for_each(|it| to.add("files in transfer", 1, it.bytes()));
         to.all()
     }
 }

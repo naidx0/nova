@@ -37,7 +37,7 @@ fn menu(s: &mut Screen) -> String {
 
 fn opens(s: &mut Screen) {
     menu(s);
-    s.choose("Keep how we did this");
+    s.choose("Save as a skill");
     s.run(200.0);
 }
 
@@ -71,7 +71,7 @@ fn a_talk_is_kept_as_a_skill_of_its_project() {
     let first = s.all(".keep-piece")[0];
     s.press_with(first, PointerButton::Primary);
     s.press("#keep-go");
-    s.until("it is kept", |s| s.says(".keep").contains("Kept as weekly-hours"));
+    s.until("it is kept", |s| s.says(".keep").contains("Saved as weekly-hours"));
     let file = std::fs::read_to_string(work.join(".agents/skills/weekly-hours/SKILL.md")).unwrap();
     assert!(file.contains("name: weekly-hours\ndescription: \"When I ask for the hours of the week\""), "{file}");
     let [a, b, c] = ["say The hours are on the page.", "say I look first.", "\n\nSorted by day, with a sum."]
@@ -100,7 +100,7 @@ fn a_name_that_is_there_already_is_said_before_one_presses() {
     s.types(" two");
     assert_eq!(s.says("#keep-place"), "In Shop, as weekly-two");
     s.key(Key::Enter, Modifiers::default());
-    s.until("it is kept", |s| s.says(".keep").contains("Kept as weekly-two"));
+    s.until("it is kept", |s| s.says(".keep").contains("Saved as weekly-two"));
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn a_refused_one_keeps_what_was_written() {
     s.press("#keep-go");
     s.until("why not", |s| !s.says(".notes").is_empty());
     s.run(200.0);
-    assert_eq!((s.says("#keep-go"), s.window.ui.input_value(s.one("#keep-when"))), ("Keep it".into(), "Every week"));
+    assert_eq!((s.says("#keep-go"), s.window.ui.input_value(s.one("#keep-when"))), ("Save".into(), "Every week"));
     assert!(s.all("#keep-go[disabled]").is_empty(), "one can press again");
 }
 
@@ -125,8 +125,8 @@ fn nothing_is_offered_before_an_agent_has_finished_something() {
     s.say("sleep 1500\nsay Now it is done.");
     s.until("it works", |s| s.window.nova.desk.running().contains(&thing));
     let all = menu(&mut s);
-    assert!(all.contains("Rename") && !all.contains("Keep how"), "{all}");
+    assert!(all.contains("Rename") && !all.contains("Save as a skill"), "{all}");
     s.key(Key::Escape, Modifiers::default());
     s.until("it is done", |s| answered(s, thing, "Now it is done."));
-    assert!(menu(&mut s).contains("Keep how we did this"));
+    assert!(menu(&mut s).contains("Save as a skill"));
 }

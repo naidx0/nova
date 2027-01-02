@@ -23,7 +23,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                     <span class="fades lacks-says">{says}</span>
                     <div class="lacks-acts">
                         if again { <button class="act bare" data-does="again" title={nova_desk::then(nova_desk::START_AGAIN)} on:click={press(move |n| n.act_then_type(|d| d.again(thing)))}>{nova_desk::START_AGAIN}</button> }
-                        <button class="act lacks-yes" data-does="back" on:click={press(move |n| n.act_then_type(|d| d.settle(whose, false)))}>"Bring back"</button>
+                        <button class="act lacks-yes" data-does="back" on:click={press(move |n| n.act_then_type(|d| d.settle(whose, false)))}>"Reopen"</button>
                     </div>
                 </div>
             }

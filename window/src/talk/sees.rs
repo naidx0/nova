@@ -241,7 +241,7 @@ pub fn draw(
                 if !says.is_empty() { <span class="sees-does" class:asks={asks} role="status">if asks { <i class="needs"><i:asks/></i> }<span class="fades">{says}</span></span> }
             </div>
             if has {
-                <button class="seen-shot" title={&it.thing} aria-label={if unfolds { "Show what it saw before".into() } else { format!("Open {}", it.thing) }}
+                <button class="seen-shot" title={&it.thing} aria-label={if unfolds { "Show earlier pictures".into() } else { format!("Open {}", it.thing) }}
                     on:click={move |doc: &mut Document, ev: &mut Event| {
                         if unfolds { return unfold(doc, ev, thing, id) }
                         let file = file.clone();
@@ -258,7 +258,7 @@ pub fn draw(
             if count > 0 { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="seen-older">
                     for (i, (old, verb, name)) in older.iter().rev().take(MOST).enumerate(), key = i {
-                        <button class="seen-old" title={format!("{verb} {name}")} aria-label={format!("Look at {name}")}
+                        <button class="seen-old" title={format!("{verb} {name}")} aria-label={format!("Open {name}")}
                             on:click={opens({ let kept = (*old).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                             <span class="seen-stage small" data-path={*old}></span>
                         </button>
@@ -301,7 +301,7 @@ pub fn strip(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: 
         ui!(retain doc, at =>
             <div class="seen-row">
                 for (i, (path, verb, name)) in all.iter().copied().enumerate(), key = i {
-                    <button class="seen-tile" style={if i == 0 && more > 0 { format!("grid-column: {begins}") } else { String::new() }} title={format!("{verb} {name}")} aria-label={format!("Look at {name}")}
+                    <button class="seen-tile" style={if i == 0 && more > 0 { format!("grid-column: {begins}") } else { String::new() }} title={format!("{verb} {name}")} aria-label={format!("Open {name}")}
                         on:click={opens({ let kept = (*path).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                         <span class="seen-pane"><span class="seen-stage small" data-path={*path}></span></span>
                         <span class="seen-says fades">{name.as_str()}</span>
@@ -483,22 +483,22 @@ pub fn read_stands(
     let at = ui!(retain doc, node =>
         <div class="read-shots" class:read-none={all.is_empty() && gone == 0}>
             if let Some((path, name)) = &newest {
-                <button class="seen-shot read-newest" title={name} aria-label={format!("Look at {name}")}
+                <button class="seen-shot read-newest" title={name} aria-label={format!("Open {name}")}
                     on:click={opens({ let kept = (*path).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                     <span class="seen-stage newest" data-path={*path}></span>
                 </button>
             }
             for (i, (path, name)) in tiny.iter().map(|it| (it.kept, named(it))).enumerate(), key = i {
-                <button class="read-tiny" class:if-room={i >= TINY[1]} title={&name} aria-label={format!("Look at {name}")}
+                <button class="read-tiny" class:if-room={i >= TINY[1]} title={&name} aria-label={format!("Open {name}")}
                     on:click={opens({ let kept = path.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                     <span class="seen-stage tiny" data-path={path}></span>
                 </button>
             }
             for (class, many, kept) in more.into_iter().filter(|it| it.1 > 0 && newest.is_none()), key = class {
-                <button class={class} aria-label={format!("Look at {many} more")}
+                <button class={class} aria-label={format!("Show {many} more")}
                     on:click={opens(move |n| if let Some(kept) = &kept { crate::files::looks_at(n, thing, kept) })}>{format!("+{many}")}</button>
             }
-            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 picture is gone".to_owned() } else { format!("{gone} pictures are gone") }}</span> }
+            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 picture is no longer available".to_owned() } else { format!("{gone} pictures are no longer available") }}</span> }
         </div>
     );
     stages(doc, at, nova, thing, &all);
@@ -510,13 +510,13 @@ pub fn last(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, all: &[
     let at = ui!(retain doc, at =>
         <div class="read-shots read-last" class:read-none={all.is_empty()}>
             for (i, (path, name)) in last.iter().map(|it| (it.kept, crate::files::shot_called(nova, it))).enumerate(), key = i {
-                <button class="read-tiny" title={&name} aria-label={format!("Look at {name}")}
+                <button class="read-tiny" title={&name} aria-label={format!("Open {name}")}
                     on:click={opens({ let kept = path.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                     <span class="seen-stage last" data-path={path}></span>
                 </button>
             }
             if let Some(it) = before.last() {
-                <button class="act bare read-more digits" aria-label={format!("Look at {} more", before.len())}
+                <button class="act bare read-more digits" aria-label={format!("Show {} more", before.len())}
                     on:click={opens({ let kept = it.kept.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>{format!("{} more", before.len())}</button>
             }
         </div>

@@ -10,7 +10,7 @@ use crate::{
 use nova_model::{
     AskId, Body, Call, CallState, Copied, Copying, Goal, ItemId, Kind, Mark, Ms, NoCode, Said, Stage, Thing, ThingId,
     Tool, Want, Who, Work, files,
-    goals::{Aim, BEGIN, GOAL},
+    goals::{Aim, BEGIN, BEGIN_BEFORE, GOAL},
     health::Span,
 };
 use nova_store::{Keep, Result, Write};
@@ -23,8 +23,11 @@ use uuid::Uuid;
 const BEHIND: &str = "goal";
 /// What the person can answer, in the questions that are Nova's own here.
 const LATER: &str = "Not now";
-const BACK: &str = "Take that turn back";
-const COUNTS: &str = "It still counts";
+const BACK: &str = "Undo that turn";
+const COUNTS: &str = "Keep the new check";
+/// The same two in a question that a Nova before 0.0.15 asked and nobody has answered yet.
+const BACK_BEFORE: &str = "Take that turn back";
+const COUNTS_BEFORE: &str = "It still counts";
 const MORE: &str = "20 more turns";
 const HERE: &str = "Stop here";
 /// How an agent hears of one, and of each turn. The pretend agent knows both.
@@ -82,13 +85,13 @@ pub fn wished(host: &Host, w: &mut Write, thing: ThingId, text: &str) -> Result<
         return Ok(());
     };
     if words.is_empty() {
-        return refuse(NoCode::Invalid, "Write behind /goal what is to be reached.");
+        return refuse(NoCode::Invalid, "Type the goal after /goal.");
     }
     if it.busy() {
-        return refuse(NoCode::Invalid, "This session is at work. Wait until it is done, or stop it first.");
+        return refuse(NoCode::Invalid, "This session is working. Wait until it's done, or stop it first.");
     }
     if thing == host.nova || rooms::table(w, thing)?.is_some() {
-        return refuse(NoCode::Invalid, "A goal needs a session of your own in a project.");
+        return refuse(NoCode::Invalid, "A goal only works in your own session, in a project.");
     }
     if !it.copy.as_deref().is_some_and(Copied::there) {
         if let Some(no) = host.no_copy(w, it.workspace)? {
@@ -124,15 +127,15 @@ pub fn answered(w: &mut Write, thing: ThingId, ask: ItemId, words: &str, by: &Wh
     let Some(mut it) = w.thing(thing)? else { return Ok(None) };
     let Some(goal) = it.goal.as_mut().filter(|it| it.is == Stage::Asks(AskId(ask.0))) else { return Ok(None) };
     if *by != Who::Me {
-        return refuse(NoCode::Forbidden, "Only the person at this computer answers that.");
+        return refuse(NoCode::Forbidden, "Only the person at this computer can answer that.");
     }
     let began: Option<Behind> = w.kept(BEHIND, thing.0)?;
     goal.is = if began.is_some() { Stage::Works } else { Stage::Wished };
     let mut behind = began.unwrap_or_default();
     match words {
-        BEGIN => goal.is = Stage::Works,
-        BACK => (behind.undo, behind.again) = (true, true),
-        COUNTS => (behind.base, behind.best) = (None, None),
+        BEGIN | BEGIN_BEFORE | "begin" => goal.is = Stage::Works,
+        BACK | BACK_BEFORE => (behind.undo, behind.again) = (true, true),
+        COUNTS | COUNTS_BEFORE => (behind.base, behind.best) = (None, None),
         MORE => (goal.turns, goal.share, behind.again) = (goal.turn + 20, behind.used + 10, true),
         LATER | HERE => goal.is = Stage::Stopped,
         _ => {
@@ -163,7 +166,7 @@ pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
 
 pub fn fails(w: &mut Write, thing: ThingId, why: &str) -> Result<()> {
     stop(w, thing)?;
-    w.add(thing, ItemId::new(), None, Body::Note(format!("The goal stopped: {why}")))?;
+    w.add(thing, ItemId::new(), None, Body::Note(format!("Goal stopped: {why}")))?;
     w.change_thing(thing, |it| it.fails(crate::words::line(why)))
 }
 
@@ -182,7 +185,7 @@ pub fn is_on(it: &Thing) -> bool {
 /// How a session looks between two turns of one.
 pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     let works = w.thing(thing)?.and_then(|it| it.goal).is_some_and(|it| it.is == Stage::Works);
-    Ok(works.then(|| (Mark::Working { work: Work::Run }, "Checks how far it is".into())))
+    Ok(works.then(|| (Mark::Working { work: Work::Run }, "Checking progress".into())))
 }
 
 /// What a session works towards, when nothing else is at work there.
@@ -253,7 +256,7 @@ impl Host {
     /// An agent says which command decides the goal. The person sees it once, to change or to begin.
     pub async fn goal(self: &Arc<Self>, thing: ThingId, call: ItemId, want: Want) -> Result<String> {
         let Want::Goal { command, files, at_most, at_least } = want else {
-            return refuse(NoCode::Invalid, "This is no goal.");
+            return refuse(NoCode::Invalid, "This isn't a goal.");
         };
         let now = self.write(Keep::Soon, |w| w.thing(thing))?;
         let Some((mut goal, copy, it)) = now.and_then(|it| Some((it.goal.clone()?, it.copy.clone()?, it))) else {
@@ -284,22 +287,22 @@ impl Host {
             Ok((shelf.since(folder, None, &goal.files)?.1, named, goal))
         };
         let Ok(looked) = spawn_blocking(look).await else {
-            return refuse(NoCode::Failed, "This could not be looked at.");
+            return refuse(NoCode::Failed, "This couldn't be checked.");
         };
         let (wrote, named, goal) = looked?;
         let share =
             self.plan_of(&it).map_or(String::new(), |it| format!(" and {}% of your {}", goal.share, stretch(&it)));
         let mut why =
-            goal.aim.map_or("Reached when it ends well.".into(), |it| format!("Reached when its last line is {it}."));
+            goal.aim.map_or("Done when it succeeds.".into(), |it| format!("Done when its last line is {it}."));
         for (before, files, behind) in [
-            ("The agent wrote ", wrote, " for this, so look closer."),
-            ("Nobody may change ", goal.files.clone(), "."),
-            ("", named, " may change."),
+            ("The agent wrote ", wrote, " for this, so check it carefully."),
+            ("No one can change ", goal.files.clone(), "."),
+            ("", named, " can change."),
         ] {
             why += &if files.is_empty() { String::new() } else { format!(" {before}{}{behind}", some(&files)) };
         }
         // The window has fields in this last line.
-        why += &format!("\nThen the agent goes on by itself, at most {} turns{share}.", goal.turns);
+        why += &format!("\nThen the agent continues automatically, for up to {} turns{share}.", goal.turns);
         let text = format!("Is this the right check? {}", goal.command);
         self.change(|w| {
             let mine = |it: &Thing| it.goal.as_ref().is_some_and(|goal| goal.is == Stage::Wished);
@@ -344,7 +347,7 @@ impl Host {
         if changed.is_empty() {
             return Ok(Some(now));
         }
-        let text = format!("The check was changed: {}. Does it still count?", some(&changed));
+        let text = format!("The check was changed: {}. Keep the new check?", some(&changed));
         self.write(Keep::Disk, |w| {
             if at(w, thing)?.is_none() {
                 return Ok(());
@@ -385,7 +388,8 @@ impl Host {
         let (undone, again) = (take(&mut behind.undo), take(&mut behind.again));
         let before = last.filter(|_| behind.best.is_some() && !again);
         let worse = before.filter(|last| aim.zip(number).is_some_and(|(aim, now)| aim.worse(now, *last)));
-        let result = number.map_or(code.map_or("cut off".into(), |code| format!("exit {code}")), |it| it.to_string());
+        let result =
+            number.map_or(code.map_or("interrupted".into(), |code| format!("exit {code}")), |it| it.to_string());
         let folder = it.copy.unwrap_or_default().folder;
         let Some(now) = self.goal_snapshot(thing, &folder, &goal, &behind)? else { return Ok(()) };
         if worse.is_some() || broke && over {
@@ -396,11 +400,11 @@ impl Host {
         }
         let mut text = match (worse, aim) {
             (Some(last), _) => {
-                format!("That made it worse: {result} after {last}. All files are as they were at {last}.")
+                format!("That made it worse: {result} after {last}. All files were restored to {last}.")
             }
-            (_, Some(_)) if broke => format!("The command gave no number ({result})."),
-            (_, Some(aim)) => format!("Not there yet: {result}, and it has to be {aim}."),
-            _ => format!("Not there yet: the command ended with {result}."),
+            (_, Some(_)) if broke => format!("The command didn't return a number ({result})."),
+            (_, Some(aim)) => format!("Not done yet: {result}. The goal is {aim}."),
+            _ => format!("Not done yet: the command ended with {result}."),
         };
         if undone {
             text.insert_str(0, "Your last turn was taken back, because it changed the check. ");
@@ -417,9 +421,9 @@ impl Host {
             )?;
             w.keep(BEHIND, thing.0, Some(&behind))?;
             let far =
-                goal.progress().map_or(String::new(), |(first, last)| format!(" It came from {first} to {last}."));
+                goal.progress().map_or(String::new(), |(first, last)| format!(" It went from {first} to {last}."));
             let what = if turns_over {
-                format!("Turn {} of {} is over", goal.turn, goal.turns)
+                format!("Turn {} of {} is done", goal.turn, goal.turns)
             } else {
                 format!("{}% of your {} is used", behind.used, plan.as_ref().map_or("plan", stretch))
             };
@@ -429,7 +433,7 @@ impl Host {
                 let after =
                     if goal.turn == 0 { "before any work".into() } else { format!("after {}", goal.turns_taken()) };
                 (it.mark, it.line, it.touched) = (Mark::Fresh, format!("Reached {after}"), w.now);
-                w.add(thing, ItemId::new(), None, Body::Note(format!("The goal is reached {after}.")))?;
+                w.add(thing, ItemId::new(), None, Body::Note(format!("Goal reached {after}.")))?;
             }
             it.goal = Some(goal);
             w.put_thing(it)?;
@@ -437,7 +441,7 @@ impl Host {
                 return Ok(((), vec![]));
             }
             if over {
-                let ask = format!("{what} and the goal is not reached.{far} Go on?");
+                let ask = format!("{what} and the goal isn't reached.{far} Continue?");
                 return asks(w, thing, ItemId::new(), &ask, &text, [MORE, HERE]).map(|()| ((), vec![]));
             }
             let then = acts::next(w, thing, message(call), &text, Who::Agent(self.nova))?;

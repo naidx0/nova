@@ -431,7 +431,7 @@ fn a_slash_has_the_commands_of_the_agent_everywhere_and_an_unknown_one_is_said()
     let many = s.all(".row-mine").len();
     s.types("/zzz");
     key(&mut s, Key::Enter);
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("does not know /zzz")), "{:?}", s.window.nova.note());
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("has no /zzz")), "{:?}", s.window.nova.note());
     assert_eq!((value(&s).as_str(), s.all(".row-mine").len()), ("/zzz", many), "it stands there and nothing was sent");
     key(&mut s, Key::Enter);
     s.until("the person means it", |s| s.all(".row-mine").len() == many + 1);
@@ -580,5 +580,5 @@ fn a_tool_in_a_message_leads_to_its_place_and_is_only_a_word_where_there_is_none
     back(&mut s);
     presses(&mut s, "parcels");
     let id = s.window.nova.desk.servers()[0].id;
-    s.until("the service in the settings", |s| s.all(&format!("#server-{id}")).len() == 1);
+    s.until("the service itself, open", |s| s.all(&format!("#open-server-{id}")).len() == 1);
 }

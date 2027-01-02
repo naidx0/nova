@@ -170,8 +170,8 @@ pub enum No {
 impl fmt::Display for No {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&match self {
-            Self::Away(why) => format!("Could not look for a new Nova: {why}."),
-            Self::Endless => "The list of new versions does not end. Nothing was taken from it.".into(),
+            Self::Away(why) => format!("Couldn't check for updates: {why}."),
+            Self::Endless => "The list of updates is too large, so it was ignored.".into(),
             Self::Signature => {
                 "A list of new versions came without Nova's signature. Nothing was taken from it.".into()
             }
@@ -183,9 +183,9 @@ impl fmt::Display for No {
             Self::Older(version) => {
                 format!("The list of new versions offers Nova {version}, which is older than this one.")
             }
-            Self::Other => "What came is not the Nova that was signed. It was thrown away.".into(),
-            Self::Full => "A new Nova could not be kept: the disk is full. Nova tries again within the hour.".into(),
-            Self::Disk(why) => format!("A new Nova could not be kept: {why}."),
+            Self::Other => "The download isn't a signed version of Nova. It was deleted.".into(),
+            Self::Full => "Couldn't save the update: the disk is full. Nova will try again within the hour.".into(),
+            Self::Disk(why) => format!("Couldn't save the update: {why}."),
         })
     }
 }
@@ -319,7 +319,7 @@ impl Source {
         let (list, small) = self.lists(&text, SystemTime::now())?;
         let version: Version = list.version.parse().map_err(|()| No::Garbled)?;
         let now = home.now().map_err(disk)?;
-        let mine = now.now.ok_or(No::Disk("Nova is not in its place".into()))?.version;
+        let mine = now.now.ok_or(No::Disk("Nova isn't in its usual folder".into()))?.version;
         if version < mine {
             return Err(No::Older(version));
         }
@@ -457,7 +457,7 @@ impl Source {
             let mut came = 0;
             let ends = loop {
                 let n = match body.read(&mut some) {
-                    Ok(0) => break "the line broke".to_owned(),
+                    Ok(0) => break "the connection was lost".to_owned(),
                     Ok(n) => n,
                     Err(e) => break e.to_string(),
                 };
@@ -660,7 +660,7 @@ fn a_piece_is_what_comes_in_five_seconds_and_never_less_than_the_first() {
 fn a_server_that_says_no_for_good_is_not_asked_again() {
     assert!([400, 403, 404, 410, 416].iter().all(|it| never(&format!("the server says {it}"))));
     assert!([408, 425, 429, 500, 503].iter().all(|it| !never(&format!("the server says {it}"))));
-    assert!(!never("the line broke"));
+    assert!(!never("the connection was lost"));
 }
 
 /// Of a small file a whole program is made beside it, and of the raw one nothing.

@@ -1789,7 +1789,7 @@ fn an_arrow_stays_level_under_the_hand_of_the_person() {
         if brought_back {
             let (_, drew) = asks(&mut s, thing, json!([{"remove": line.to_string()}]));
             hand(&mut s, &by(0.0, 40.0));
-            presses(&mut s, thing, &drew.unwrap(), "Bring back");
+            presses(&mut s, thing, &drew.unwrap(), "Restore");
             assert!(is_level(&doc(&s), line) && !is_agents(&s), "{:?}", parts(&doc(&s), line));
         }
         let was = shapes(&s, thing);
@@ -1975,7 +1975,7 @@ fn what_agents_drew_goes_without_a_question() {
 fn nobody_gets_around_the_question() {
     let (mut s, _) = begun();
     let thing = here(&s);
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     let mine = view(&s).editor().doc().children(None)[0];
     let id = mine.to_string();
     let asked = |s: &mut Screen, what: Id, its: Value| {
@@ -2096,11 +2096,11 @@ fn all_that_one_ask_cleared_comes_back_with_one_press() {
     let is_agents = |s: &Screen, id: Id| replaced::is_agents(&s.window.nova, thing, &shapes(s, thing)[&id]);
     let follows = lines(&doc(&s))[0];
     assert!(is_agents(&s, follows) && is_agents(&s, id(&s, "Basket")));
-    presses(&mut s, thing, &drew, "Bring back");
+    presses(&mut s, thing, &drew, "Restore");
     assert_eq!(shapes(&s, thing), was);
     assert_ne!(was[&follows], new[&follows], "or it proves nothing");
     assert_eq!((is_agents(&s, follows), is_agents(&s, cart)), (true, false));
-    presses(&mut s, thing, &drew, "Take the new one");
+    presses(&mut s, thing, &drew, "Use new version");
     assert_eq!(shapes(&s, thing), new);
     assert_eq!((is_agents(&s, follows), is_agents(&s, id(&s, "Basket"))), (true, false));
 
@@ -2121,19 +2121,19 @@ fn all_that_one_ask_cleared_comes_back_with_one_press() {
     });
     s.run(300.0);
     let moved = shapes(&s, thing);
-    presses(&mut s, thing, &drew, "Bring back");
+    presses(&mut s, thing, &drew, "Restore");
     let now = shapes(&s, thing);
     assert_eq!((now[&cart].x, now[&cart].y), (was[&cart].x, was[&cart].y + 1_000.0), "where its frame is now");
     assert_eq!(now[&till], was[&till], "that one was on no frame");
     assert_eq!(now.len(), was.len() + 1, "what somebody drew on the new one went with it, and what is beside it stays");
     arrows_go_round(&doc(&s));
-    presses(&mut s, thing, &drew, "Take the new one");
+    presses(&mut s, thing, &drew, "Use new version");
     assert_eq!(shapes(&s, thing), moved);
 
     // Nothing of the new one is there any more.
     view(&s).edit(&mut s.window.ui, |it, m| it.batch(m).delete(&ids)).unwrap();
     s.run(300.0);
-    presses(&mut s, thing, &drew, "Bring back");
+    presses(&mut s, thing, &drew, "Restore");
     let now = shapes(&s, thing);
     assert!([cart, till].iter().all(|it| now.contains_key(it)) && frames::all(&doc(&s)).len() == 1);
     assert_eq!(replaced::offers(&s.window.nova, thing, &drew), None, "there is nothing to take");
@@ -2166,7 +2166,7 @@ fn what_comes_back_covers_nothing_either() {
         json!([{"add": "box", "at": [900, 0], "words": "Van"}, {"add": "box", "at": [300, 0], "words": "Tax"}]),
     );
     let van = solid(&doc(&s));
-    presses(&mut s, thing, &drew.unwrap(), "Bring back");
+    presses(&mut s, thing, &drew.unwrap(), "Restore");
     let all = doc(&s);
     none_covers(&all);
     arrows_go_round(&all);
@@ -2202,7 +2202,7 @@ fn what_comes_back_covers_nothing_either() {
     sketch::takes(&mut s.window.nova, thing);
     s.until("it is taken", |s| !shapes(s, thing).contains_key(&door));
     s.run(100.0);
-    presses(&mut s, thing, &taken, "Bring back");
+    presses(&mut s, thing, &taken, "Restore");
     assert_eq!(shapes(&s, thing), was);
 }
 
@@ -2225,7 +2225,7 @@ fn what_comes_back_is_on_nothing_that_came_since() {
     let [cart, door, till] = ["Cart", "Door", "Till"].map(|it| says(&doc(&s), it));
     let (_, drew) = asks(&mut s, thing, json!([{"remove": door.to_string()}]));
     let drew = drew.unwrap();
-    for (command, says) in [(Command::Undo, None), (Command::Redo, Some("Bring back"))] {
+    for (command, says) in [(Command::Undo, None), (Command::Redo, Some("Restore"))] {
         view(&s).run(&mut s.window.ui, command);
         s.run(100.0);
         assert_eq!(replaced::offers(&s.window.nova, thing, &drew), says);
@@ -2236,7 +2236,7 @@ fn what_comes_back_is_on_nothing_that_came_since() {
         {"add": "box", "in": "Garage", "words": "Van"},
     ]);
     asks(&mut s, thing, its);
-    presses(&mut s, thing, &drew, "Bring back");
+    presses(&mut s, thing, &drew, "Restore");
     let all = doc(&s);
     none_covers(&all);
     let delivery = frames::all(&all).into_iter().find(|it| frames::called(&all, it) == "Delivery").unwrap();
@@ -2245,7 +2245,7 @@ fn what_comes_back_is_on_nothing_that_came_since() {
 
     let (_, drew) =
         asks(&mut s, thing, json!([{"change": till.to_string(), "at": [0, 0]}, {"remove": cart.to_string()}]));
-    presses(&mut s, thing, &drew.unwrap(), "Bring back");
+    presses(&mut s, thing, &drew.unwrap(), "Restore");
     assert_eq!(settle::lies(&doc(&s), till).origin(), DVec2::ZERO);
     none_covers(&doc(&s));
 
@@ -2265,7 +2265,7 @@ fn what_comes_back_is_on_nothing_that_came_since() {
     sketch::takes(&mut s.window.nova, thing);
     s.until("it is taken", |s| !shapes(s, thing).contains_key(&bill));
     s.run(100.0);
-    presses(&mut s, thing, &drew.unwrap(), "Bring back");
+    presses(&mut s, thing, &drew.unwrap(), "Restore");
     assert_eq!(shapes(&s, thing), before);
     let was = settle::lies(&doc(&s), bill);
     let (_, drew) = asks(&mut s, thing, json!([{"remove": [bill.to_string(), slip.to_string()]}]));
@@ -2273,14 +2273,14 @@ fn what_comes_back_is_on_nothing_that_came_since() {
     s.until("it is taken", |s| !shapes(s, thing).contains_key(&bill));
     s.run(100.0);
     moves(&mut s, desk, 610.0);
-    presses(&mut s, thing, &drew.unwrap(), "Bring back");
+    presses(&mut s, thing, &drew.unwrap(), "Restore");
     assert_eq!(settle::lies(&doc(&s), bill), was);
     none_covers(&doc(&s));
 
     let was = shapes(&s, thing);
     let (heard, drew) = asks(&mut s, thing, json!([{"remove": "Delivery"}]));
     assert!(frames::all(&doc(&s)).is_empty(), "{heard}");
-    presses(&mut s, thing, &drew.unwrap(), "Bring back");
+    presses(&mut s, thing, &drew.unwrap(), "Restore");
     assert_eq!(shapes(&s, thing), was);
 }
 
@@ -2307,7 +2307,7 @@ fn an_arrow_that_comes_back_leads_to_where_its_boxes_are_now() {
     let (_, drew) = asks(&mut s, thing, json!([{"remove": door.to_string()}]));
     view(&s).edit(&mut s.window.ui, |it, m| it.batch(m).translate(&[cart], DVec2::new(0.0, 60.0))).unwrap();
     s.run(100.0);
-    presses(&mut s, thing, &drew.unwrap(), "Bring back");
+    presses(&mut s, thing, &drew.unwrap(), "Restore");
     assert_eq!(lines(&doc(&s)).len(), 2);
     arrows_go_round(&doc(&s));
 
@@ -2323,7 +2323,7 @@ fn an_arrow_that_comes_back_leads_to_where_its_boxes_are_now() {
         {"add": "box", "at": [400, 2_950], "words": "Van"},
     ]);
     asks(&mut s, thing, its);
-    presses(&mut s, thing, &drew.unwrap(), "Bring back");
+    presses(&mut s, thing, &drew.unwrap(), "Restore");
     let all = doc(&s);
     assert_eq!((lines(&all).len(), all.bound_to(cart).len()), (2, 1));
     arrows_go_round(&all);
@@ -2360,7 +2360,7 @@ fn what_comes_back_is_on_its_frame_wherever_that_is() {
         let by = DVec2::new(3_000.0, 500.0);
         view(&s).edit(&mut s.window.ui, |it, m| it.batch(m).translate(&left, by)).unwrap();
         s.run(100.0);
-        presses(&mut s, thing, &drew.unwrap(), "Bring back");
+        presses(&mut s, thing, &drew.unwrap(), "Restore");
         let now = shapes(&s, thing);
         assert_eq!(now.keys().collect::<Vec<_>>(), was.keys().collect::<Vec<_>>(), "{what}");
         let (is, before) = (doc(&s), Doc::new(Snapshot { shapes: was.into_values().collect(), ..Snapshot::default() }));
@@ -2398,7 +2398,7 @@ fn a_picture_that_was_cleared_comes_back_with_its_pixels() {
     let mut s = s.again();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     ready(&mut s);
-    presses(&mut s, thing, &drew.unwrap(), "Bring back");
+    presses(&mut s, thing, &drew.unwrap(), "Restore");
     assert_eq!((shapes(&s, thing), has(&s)), (was.clone(), true));
 }
 
@@ -2425,7 +2425,7 @@ fn a_drawing_that_nobody_opened_is_cleared_and_brought_back_in_its_file() {
     let (heard, drew) = asks(&mut s, page, its);
     assert!(!heard.contains("asked first") && by_name(&s.window.ui, page).is_none(), "{heard}");
     assert_eq!(is().snapshot().shapes.iter().filter_map(|it| it.kind.text()).filter(|it| *it == "Cart").count(), 0);
-    presses(&mut s, page, &drew.unwrap(), "Bring back");
+    presses(&mut s, page, &drew.unwrap(), "Restore");
     s.until("its file has it", |_| is().snapshot().shapes == was);
 }
 
@@ -2433,7 +2433,7 @@ fn a_drawing_that_nobody_opened_is_cleared_and_brought_back_in_its_file() {
 #[test]
 fn what_an_agent_adds_covers_nothing() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2540,7 +2540,7 @@ fn a_frame_takes_the_place_of_another_and_the_old_one_comes_back() {
 
     let brings = |s: &Screen| {
         let its = s.all(".work-head .act").into_iter();
-        its.filter(|it| s.window.ui.text_content(*it) == "Bring back").collect::<Vec<_>>()
+        its.filter(|it| s.window.ui.text_content(*it) == "Restore").collect::<Vec<_>>()
     };
     let mut s = s.again();
     s.until("the button", |s| !brings(s).is_empty());
@@ -2565,7 +2565,7 @@ fn a_frame_takes_the_place_of_another_and_the_old_one_comes_back() {
 #[test]
 fn an_agent_takes_away_only_what_agents_drew() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2593,8 +2593,7 @@ fn an_agent_takes_away_only_what_agents_drew() {
     assert_eq!(holds_on(&s), 1);
     drawn_by_agent(&mut s, thing, json!([{"remove": [till.to_string()]}]));
     assert!(doc(&s).shape(till).is_none());
-    let its =
-        |s: &Screen| s.all(".work-head .act").into_iter().find(|it| s.window.ui.text_content(*it) == "Bring back");
+    let its = |s: &Screen| s.all(".work-head .act").into_iter().find(|it| s.window.ui.text_content(*it) == "Restore");
     s.until("the button", |s| its(s).is_some());
     let it = its(&s).unwrap();
     s.press_with(it, PointerButton::Primary);
@@ -2608,7 +2607,7 @@ fn an_agent_takes_away_only_what_agents_drew() {
 #[test]
 fn an_agent_puts_a_frame_around_what_is_there() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2626,7 +2625,7 @@ fn an_agent_puts_a_frame_around_what_is_there() {
 #[test]
 fn an_arrow_of_an_agent_goes_round_what_lies_between() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2665,7 +2664,7 @@ fn an_arrow_of_an_agent_goes_round_what_lies_between() {
 #[ignore = "pictures to look at"]
 fn pictures_of_what_covers_nothing() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2727,10 +2726,10 @@ fn pictures_of_arrows_beside_each_other() {
     let arrows = [("Page", "Bank"), ("Shop", "Mail"), ("Till", "Store"), ("Store", "Shop"), ("Page", "Shop")];
     its.extend(arrows.map(|(from, to)| json!({"add": "arrow", "from": from, "to": to})));
     let rows = ["Orders", "Lines", "Goods", "People", "Places", "Bills"];
-    its.push(json!({"add": "frame", "at": [0, 760], "size": [2_000, 700], "words": "What it keeps"}));
+    its.push(json!({"add": "frame", "at": [0, 760], "size": [2_000, 700], "words": "What is saved"}));
     its.extend(rows.iter().enumerate().map(|(n, it)| {
         let at = [160 + n % 3 * 700, 80 + n / 3 * 360];
-        json!({"add": "box", "id": it, "in": "What it keeps", "at": at, "words": it})
+        json!({"add": "box", "id": it, "in": "What is saved", "at": at, "words": it})
     }));
     let same = [("Orders", "Lines"), ("Lines", "Goods"), ("Orders", "People"), ("Lines", "Bills"), ("Goods", "Places")];
     its.extend(same.map(|(from, to)| json!({"add": "line", "from": from, "to": to})));

@@ -166,7 +166,7 @@ fn split(place: &str) -> Result<(&str, Option<&str>), Fault> {
     if good(channel) && thread.is_none_or(good) {
         Ok((channel, thread))
     } else {
-        Err(says("There is no such place in Slack."))
+        Err(says("Couldn't find this conversation in Slack."))
     }
 }
 
@@ -311,7 +311,7 @@ impl Address {
             let user = text(&it, "user");
             let known = self.name(user);
             let robot = known.robot || user.is_empty() || !it["bot_id"].is_null();
-            let own = [known.name.as_str(), text(&it, "username"), user, "Somebody"];
+            let own = [known.name.as_str(), text(&it, "username"), user, "Someone"];
             let who = own.into_iter().find(|it| !it.is_empty()).unwrap_or_default();
             let (name, kind) = self.place_name(&it["channel"]);
             let ts = text(&it, "ts");
@@ -384,7 +384,7 @@ impl Address {
         let came = self.calls("auth.test", &[]).await?;
         let me = text(&came, "user_id").to_owned();
         if me.is_empty() {
-            return Err(says("Slack did not say who you are."));
+            return Err(says("Slack didn't say which account this is."));
         }
         *slack.me.lock().unwrap_or_else(PoisonError::into_inner) = Some(me.clone());
         Ok(me)
@@ -404,20 +404,20 @@ impl Address {
                 let wait =
                     came.headers().get("Retry-After").and_then(|it| it.to_str().ok()?.parse().ok()).unwrap_or(60);
                 if waited || wait > PATIENCE {
-                    return Err(says("Slack was asked too often. Try again in a minute."));
+                    return Err(says("Too many requests to Slack. Try again in a minute."));
                 }
                 waited = true;
                 sleep(Duration::from_secs(wait)).await;
                 continue;
             }
             if !came.status().is_success() {
-                return Err(Fault::Lost(format!("Slack answers with the error {}.", came.status().as_u16())));
+                return Err(Fault::Lost(format!("Slack returned error {}.", came.status().as_u16())));
             }
             let mut bytes = Vec::new();
             while let Some(more) = came.chunk().await.map_err(|e| Fault::Lost(plain(&e)))? {
                 bytes.extend_from_slice(&more);
                 if bytes.len() > LONGEST {
-                    return Err(says("The answer was too long."));
+                    return Err(says("The response was too long."));
                 }
             }
             let mut came: Value = serde_json::from_reader(unzipped(&bytes, LONGEST as u64)).unwrap_or_default();
@@ -433,12 +433,12 @@ impl Address {
                     self.renewed(&access, renew).await?;
                     continue;
                 }
-                "missing_scope" => says("Slack has not allowed this yet. Sign in again."),
-                "not_in_channel" => says("You are not in this channel."),
-                "channel_not_found" | "thread_not_found" => says("There is no such place in Slack."),
-                "is_archived" => says("This channel is closed."),
-                "" => Fault::Lost("Slack gave no answer that Nova can read.".into()),
-                why => says(format!("Slack says no: {}.", why.replace('_', " "))),
+                "missing_scope" => says("Slack hasn't allowed this yet. Sign in again."),
+                "not_in_channel" => says("You're not in this channel."),
+                "channel_not_found" | "thread_not_found" => says("Couldn't find this conversation in Slack."),
+                "is_archived" => says("This channel is archived."),
+                "" => Fault::Lost("Couldn't read Slack's response.".into()),
+                why => says(format!("Slack refused: {}.", why.replace('_', " "))),
             });
         }
     }

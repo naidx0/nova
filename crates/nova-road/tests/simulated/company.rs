@@ -149,7 +149,7 @@ async fn three_writers_and_a_slow_reader_removed_in_the_middle() {
         timeout(Duration::ZERO, c.step()).await.expect("the reason for removal").expect("reader");
         assert_eq!(c.byes, byes + 1);
     }
-    assert_eq!(c.desk.computers()[0].words, "The other computer did not let you in. Ask for a new code.");
+    assert_eq!(c.desk.computers()[0].words, "The other computer refused the connection. Ask for a new code.");
     assert_eq!((c.pieces.len(), c.welcomes), before);
     assert!(!c.here() && !c.has(shared, &reply) && !c.has(shared, "still here"));
     assert!(timeout(Duration::from_secs(1), c.step()).await.is_err());

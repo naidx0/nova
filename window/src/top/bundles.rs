@@ -74,7 +74,7 @@ pub fn hue(it: &Bundle) -> String {
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, head: &Head) -> NodeId {
     let (it, id) = (&head.it, head.first);
     let naming = change::is_naming(nova, it);
-    let (tabs, does) = (super::many(head.count, "tab"), if head.folded { "Open the group" } else { "Fold the group" });
+    let (tabs, does) = (super::many(head.count, "tab"), if head.folded { "Expand group" } else { "Collapse group" });
     let (folds, asks, enters, held) = (it.clone(), it.clone(), it.clone(), it.name.clone());
     ui!(retain doc, at =>
         <div id={format!("bundle-{id}")} class="bundle" class:folded={head.folded} class:small={head.small} role="button" tabindex="-1" aria-expanded={(!head.folded).to_string()}
@@ -119,28 +119,28 @@ fn menu(nova: &mut Nova, it: &Bundle, at: Under) {
     let folded = nova.desk.is_folded(it);
     let (paints, under) = (it.clone(), at.clone());
     let does = press(move |n: &mut Nova| colours(n, &paints, under.clone()));
-    let mut paint = MenuItem::new("Another colour").on_click(move |doc| does.now(doc));
+    let mut paint = MenuItem::new("Change color").on_click(move |doc| does.now(doc));
     paint.lead = Some(dot(it, false));
     let all = vec![
         item(Icon::Pencil, "Rename", with(|n, it| change::name(n, Named::Bundle(it.clone())))),
         paint,
         item(
             if folded { Icon::ChevronRight12 } else { Icon::ChevronDown12 },
-            if folded { "Open it" } else { "Fold it" },
+            if folded { "Expand" } else { "Collapse" },
             with(|n, it| n.act(|d| d.fold_bundle(it))),
         ),
         MenuItem::separator(),
         item(
             Icon::X,
-            "Close its tabs, keep the group",
+            "Close tabs, keep group",
             with(|n, it| {
                 n.act_then_type(|d| d.close_bundle(it));
-                n.tell(format!("{} is kept under Saved groups", it.name));
+                n.tell(format!("{} is in Saved groups", it.name));
             }),
         ),
-        item(Icon::Undo, "Remove the group, keep its tabs", with(|n, it| n.act(|d| d.drop_bundle(it)))),
+        item(Icon::Undo, "Ungroup tabs", with(|n, it| n.act(|d| d.drop_bundle(it)))),
     ];
-    nova.menu(at, "What to do with the group", all);
+    nova.menu(at, "Group options", all);
 }
 
 fn colours(nova: &mut Nova, it: &Bundle, at: Under) {
@@ -151,7 +151,7 @@ fn colours(nova: &mut Nova, it: &Bundle, at: Under) {
         line.lead = Some(lead);
         line
     };
-    nova.menu(at, "The colour of the group", (0..COLOURS).zip(COLOUR).map(one).collect());
+    nova.menu(at, "Group color", (0..COLOURS).zip(COLOUR).map(one).collect());
 }
 
 /// Into which group this page goes.
@@ -169,9 +169,9 @@ pub fn into(nova: &mut Nova, page: ThingId, at: Under) {
         }
     }));
     if is.is_some() {
-        all.push(item(Icon::X, "Out of its group", move |n| n.act(|d| d.bundle(tab, None))));
+        all.push(item(Icon::X, "Remove from group", move |n| n.act(|d| d.bundle(tab, None))));
     }
-    nova.menu(at, "Into which group", all);
+    nova.menu(at, "Choose a group", all);
 }
 
 /// The tab of the browser that this page is.
@@ -203,7 +203,7 @@ fn forgets(nova: &mut Nova, it: &Bundle) {
     let pages: Vec<ThingId> = all.into_iter().flatten().map(|page| page.id).collect();
     let it = it.clone();
     nova.act(|d| d.drop_bundle(&it));
-    nova.tell_with(format!("{} is forgotten", it.name), words::UNDO, move |n| n.act(|d| d.keep_bundle(&it, &pages)));
+    nova.tell_with(format!("{} deleted", it.name), words::UNDO, move |n| n.act(|d| d.keep_bundle(&it, &pages)));
 }
 
 fn one(doc: &mut Document, at: NodeId, it: &Bundle, pages: &[&str]) -> NodeId {
@@ -220,7 +220,7 @@ fn one(doc: &mut Document, at: NodeId, it: &Bundle, pages: &[&str]) -> NodeId {
                 crate::pages::End::says(&pages.len().to_string()),
                 press(move |n| n.act_then_type(|d| d.open_bundle(&opens))),
             )}
-            <button class="icon small bundle-forget" title="Forget the group" aria-label={format!("Forget the group {}", it.name)} on:click={press(move |n| forgets(n, &gone))}><i:x/></button>
+            <button class="icon small bundle-forget" title="Delete group" aria-label={format!("Delete group {}", it.name)} on:click={press(move |n| forgets(n, &gone))}><i:x/></button>
         </div>
     )
 }

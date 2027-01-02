@@ -4,19 +4,19 @@
 use crate::{Desk, connected::here};
 use nova_model::{Act, DoDoor, door::Door};
 
-pub const PROGRAMS: &str = "Other programs";
-pub const OPEN: &str = "Let programs on this computer start sessions";
+pub const PROGRAMS: &str = "Other apps";
+pub const OPEN: &str = "Let apps on this computer start sessions";
 /// What a yes means, in full.
-pub const OPEN_ABOUT: &str = "Each one asks you first. It sees all of the sessions that it started, and no others.";
-pub const TAKE_BACK: &str = "Take back";
-pub const LET_IN: &str = "Let it in";
+pub const OPEN_ABOUT: &str = "Each app asks you first. It can see every session it started, and no others.";
+pub const TAKE_BACK: &str = "Remove";
+pub const LET_IN: &str = "Allow";
 /// Where the person says yes.
-pub const GETS_NONE: &str = "Its sessions get neither your Inbox nor your connected services.";
-pub const HERE_NOW: &str = "Here now";
-pub const NOTHING_YET: &str = "It did nothing yet";
+pub const GETS_NONE: &str = "Its sessions can't use your Inbox or connected services.";
+pub const HERE_NOW: &str = "Connected now";
+pub const NOTHING_YET: &str = "No activity yet";
 
 pub fn asks(code: &str) -> String {
-    format!("Asks to start sessions. Only if it shows {code}")
+    format!("Wants to start sessions. Allow only if it shows {code}")
 }
 
 /// Over what it says, so that no name of a program can be taken for a person.

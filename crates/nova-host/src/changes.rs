@@ -244,7 +244,7 @@ impl Host {
             let copy = thing.copy.as_ref().filter(|it| it.there());
             copy.map_or_else(|| tools::project_in(self, w, &thing), |copy| Ok(copy.folder.clone().into())).map(Some)
         });
-        found.map_err(failed)?.ok_or_else(|| no(NoCode::Missing, "This session is not there any more."))
+        found.map_err(failed)?.ok_or_else(|| no(NoCode::Missing, "This session no longer exists."))
     }
 
     /// Where its agent works now, and the branch that was noted there.
@@ -310,7 +310,7 @@ impl Host {
             if same {
                 return Err(Error::No(no(
                     NoCode::Invalid,
-                    "An agent works in this folder. Change the branch when it is done.",
+                    "An agent is working in this folder. Switch branches when it's done.",
                 )));
             }
         }
@@ -691,7 +691,7 @@ fn small(folder: &Path, path: &str) -> Result<Paper, No> {
 fn read(folder: &Path, path: &str) -> Result<(Paper, Vec<u8>), No> {
     let named = path.replace('\\', "/");
     let name = named.rsplit('/').next().unwrap_or_default();
-    let missing = || no(NoCode::Missing, format!("There is no file {} there.", words::clip(name, 80)));
+    let missing = || no(NoCode::Missing, format!("File not found: {}.", words::clip(name, 80)));
     let whole = files::within(folder, &named).ok_or_else(missing)?;
     let real = files::real(whole).map_err(|_| missing())?;
     let about = real.metadata().map_err(|_| missing())?;
@@ -719,7 +719,7 @@ fn read(folder: &Path, path: &str) -> Result<(Paper, Vec<u8>), No> {
         it.holds = Holds::Large;
         return Ok((it, vec![]));
     }
-    let bytes = std::fs::read(&real).map_err(|e| no(NoCode::Failed, format!("{name} cannot be read: {e}")))?;
+    let bytes = std::fs::read(&real).map_err(|e| no(NoCode::Failed, format!("Couldn't read {name}: {e}")))?;
     it.holds = if picture {
         Holds::Picture
     } else if bytes.contains(&0) {
@@ -731,7 +731,7 @@ fn read(folder: &Path, path: &str) -> Result<(Paper, Vec<u8>), No> {
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, No> + Send + 'static) -> Result<T, No> {
-    spawn_blocking(work).await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova failed at this. Nothing was changed.")))
+    spawn_blocking(work).await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Something went wrong. Nothing was changed.")))
 }
 
 #[cfg(test)]

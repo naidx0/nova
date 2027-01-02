@@ -88,6 +88,13 @@ CREATE TABLE IF NOT EXISTS clearing (key INTEGER PRIMARY KEY, until INTEGER NOT 
 
 -- Names (at the key of the item with place 0), messages and answers. Holds the index only, not the words.
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
+-- What messages and answers say that is not in `words` yet: see `Store::indexes`.
+CREATE TABLE IF NOT EXISTS words_wait (key INTEGER PRIMARY KEY, text TEXT NOT NULL);
+-- For earlier versions, which do not know of that. Each of them notes its start so, and after a kill its search finds this all the same.
+CREATE TRIGGER IF NOT EXISTS words_wait_over AFTER INSERT ON starts WHEN new.last IS NULL BEGIN
+    INSERT OR REPLACE INTO words (rowid, text) SELECT key, text FROM words_wait;
+    DELETE FROM words_wait;
+END;
 
 -- What a thread waits for: the end of what another thread (`upon`) does about message `id`, or the person's answer to
 -- question `id`. `held`: a call of its agent is still there to take it. `answer` is there once it is known; a row goes in

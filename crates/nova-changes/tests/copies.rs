@@ -638,7 +638,7 @@ fn an_old_git_makes_no_copy_and_says_why() {
         Shelf::new(w.room.path().join("other"), move || Some(tools.clone())).copies(&w.root)
     };
     let no = says("git version 2.37.3").unwrap_err();
-    assert!(no.contains("older than 2.38"), "{no}");
+    assert!(no.contains("needs Git 2.38 or later"), "{no}");
     for new in
         ["git version 2.38.0", "git version 2.51.1.windows.1", "git version 3.0", "git version 2.39.5 (Apple Git-154)"]
     {

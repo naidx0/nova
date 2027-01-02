@@ -259,7 +259,7 @@ fn a_folder_that_is_no_repository() {
     let look = w.look(Span::Last);
     assert_eq!((look.count, look.added), (2, 2));
     // Said once, where one would commit; it stood above the list as well.
-    assert!(look.commit.no.unwrap().contains("no history yet"));
+    assert!(look.commit.no.unwrap().contains("a Git repository yet"));
     assert_eq!(look.notes, Vec::<String>::new());
     w.book.put_back(w.thing, Span::Last, &all(&look.files[0])).unwrap();
     assert_eq!(w.read("a.txt"), b"one\n");
@@ -281,7 +281,7 @@ fn in_the_middle_of_a_merge() {
     assert_eq!(look.count, 1);
     w.book.keep(w.thing, SPAN, &all(&look.files[0]), true).unwrap();
     let no = w.book.commit(w.thing, SPAN, "Mine", 1).unwrap_err();
-    assert!(no.words.starts_with("A merge is not finished here."), "{}", no.words);
+    assert!(no.words.starts_with("A merge is in progress."), "{}", no.words);
     assert_eq!((w.read("a.txt"), w.git(&["ls-files", "-s"])), (now, index));
     assert!(w.root.join(".git/MERGE_HEAD").exists());
 }
@@ -389,7 +389,7 @@ fn links_and_programs() {
     assert_eq!(fs::read_link(w.root.join("link")).unwrap().to_str(), Some("a.txt"));
     fs::set_permissions(w.root.join("a.txt"), fs::Permissions::from_mode(0o755)).unwrap();
     let file = w.file(SPAN, "a.txt");
-    assert_eq!(file.note.as_deref(), Some("It can be run as a program now."));
+    assert_eq!(file.note.as_deref(), Some("Now executable."));
     w.book.put_back(w.thing, SPAN, &all(&file)).unwrap();
     assert_eq!(fs::metadata(w.root.join("a.txt")).unwrap().permissions().mode() & 0o777, 0o644);
     // A folder that became a link leads out of here: nothing is written through it.
@@ -409,7 +409,7 @@ fn links_and_programs() {
     w.book.put_back(w.thing, SPAN, &all(&w.file(SPAN, "in/x.txt"))).unwrap();
     fs::rename(w.root.join("in"), &out).unwrap();
     symlink(&out, w.root.join("in")).unwrap();
-    assert!(w.book.undo().unwrap_err().words.contains("is a link now"));
+    assert!(w.book.undo().unwrap_err().words.contains("is now a link"));
     assert_eq!(fs::read(out.join("x.txt")).unwrap(), b"one\n");
 }
 

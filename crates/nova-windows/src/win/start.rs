@@ -320,6 +320,6 @@ mod tests {
         link(&file, &system.join("charmap.exe"));
         let it = inside(&[folder.path().into()]).remove(0);
         link(&file, &system.join("cmd.exe"));
-        assert_eq!(starts(&it).unwrap_err(), "Letters is not there any more.");
+        assert_eq!(starts(&it).unwrap_err(), "Letters no longer exists.");
     }
 }

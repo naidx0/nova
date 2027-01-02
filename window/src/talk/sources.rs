@@ -56,7 +56,7 @@ pub fn pages(
 /// has from it.
 fn more(read: &Read, it: &Cited) -> String {
     let how = it.page.page.map_or_else(
-        || if it.only_named { String::new() } else { "Opened by the agent itself".to_owned() },
+        || if it.only_named { String::new() } else { "Opened by the agent".to_owned() },
         |page| {
             let on = page.on.as_ref().map(|it| format!("on {it}"));
             let signed = page.signed.then(|| "with a sign-in".to_owned());
@@ -76,7 +76,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, read: &Read, (it, numbers): 
     let page = &it.page;
     // One that has only its address says that once.
     let site = if it.only_named {
-        "Only named"
+        "Not opened"
     } else if page.name == sources::bare(page.address) {
         ""
     } else {
@@ -134,7 +134,8 @@ fn all(doc: &mut Document, at: NodeId, nova: &Nova, (thing, id): (ThingId, RowId
     let unread = RowId { part: nova_desk::Part::Unread, ..id };
     let cites = Cites::of(nova.desk.whole_answer(thing, id.item).unwrap_or_default());
     let list = cited(read, &cites);
-    let numbers = list.iter().any(|it| it.numbered);
+    // Two are told from each other without one.
+    let numbers = list.len() > 2 && list.iter().any(|it| it.numbered);
     let long = list.iter().any(|it| it.n > 99);
     // Then the searches are all there is, and one press is enough.
     let alone = list.is_empty() && read.unread().next().is_none();
@@ -161,7 +162,7 @@ pub fn draw(
     [open, rest]: [bool; 2],
 ) -> NodeId {
     ui!(retain doc, node =>
-        <div class="read-for" role="group" aria-label="What was read">
+        <div class="read-for" role="group" aria-label="Sources">
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| all(doc, at, nova, of, read, rest))}
         </div>
     )

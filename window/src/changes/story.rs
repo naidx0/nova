@@ -58,9 +58,11 @@ pub fn plain(words: &str) -> String {
 fn by_words(by: By) -> &'static str {
     match by {
         By::Any | By::Agent => "",
-        By::Unclear => "Changed while the agent worked. It did not say so: a command, you, or another program.",
-        By::Other => "Another session changed this.",
-        By::Later => "Changed after the job had ended.",
+        By::Unclear => {
+            "Changed while the agent was working, but not reported by it. Could be a command, you, or another app."
+        }
+        By::Other => "Changed by another session.",
+        By::Later => "Changed after the session finished.",
     }
 }
 
@@ -75,7 +77,7 @@ pub fn draw(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId) {
     let folds = steps.len() > MANY && !story.unfolded;
     let shown = |i: &usize| !folds || *i + 1 < MANY || at_step == Some(*i);
     ui!(retain doc, at =>
-        <div class="ch-map" role="group" aria-label="What was done">
+        <div class="ch-map" role="group" aria-label="Summary of changes">
             if !steps.is_empty() { <div class="ch-story">
                 for i in (0..steps.len()).filter(shown), key = i { <div>{|doc: &mut Document, at| one(doc, at, thing, &steps[i], i, (steps.len() > 1, at_step == Some(i)))}</div> }
                 if folds { <button class="ch-step" on:click={press(move |n| with(n, thing, |it| it.unfolded = true))}>

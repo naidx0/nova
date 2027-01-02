@@ -472,7 +472,7 @@ async fn what_ends_with_an_agent_after_four_hours_is_said_in_its_talk() {
     let mut w = Window::open(folder.path());
     let other = |name: &str| Tool::Other(name.into());
     let (running, done) = (CallState::Running, CallState::Done);
-    let ended = |what: &str| vec![format!("{LONG_REST} {what}. Say something to go on.")];
+    let ended = |what: &str| vec![format!("{LONG_REST} {what}. Send a message to continue.")];
     let all = [
         (vec![(other("ScheduleWakeup"), done)], ended("a timer")),
         (
@@ -480,7 +480,7 @@ async fn what_ends_with_an_agent_after_four_hours_is_said_in_its_talk() {
             ended("a browser and 2 timers"),
         ),
         (vec![(Tool::Agent, running)], ended("a helper")),
-        (vec![(other("watch"), running)], ended("something that still ran")),
+        (vec![(other("watch"), running)], ended("something that was still running")),
         (vec![(other("weather"), done)], vec![]),
         // However often it was used it is one, and that alone is nothing that one waits for.
         (vec![(other("Chrome"), done); 3], ended("a browser")),
@@ -536,8 +536,8 @@ fn used(name: &str) -> Call {
     Call { tool: Tool::Other(name.into()), state: CallState::Done, ..Call::default() }
 }
 
-const LONG_REST: &str = "After 4 hours without work the agent's program has ended, and with it";
-const ENDED: &str = "The agent's program has ended, and with it";
+const LONG_REST: &str = "The agent closed after 4 hours without activity. This stopped with it:";
+const ENDED: &str = "The agent closed. This stopped with it:";
 
 /// Claude Code and OMP say that nothing runs on, and mean commands and helpers. A timer and a browser they do not count, so
 /// "look again in 5 minutes" was lost when one looked at another session for two.
@@ -609,7 +609,7 @@ async fn what_ends_a_timer_before_its_time_says_so_in_the_talk() {
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
     let _host = Here::with(folder.path(), &[&a], Limits::default());
     let mut w = Window::open(folder.path());
-    let ended = format!("{ENDED} a timer. Say something to go on.");
+    let ended = format!("{ENDED} a timer. Send a message to continue.");
     let says = vec![&*ended];
     let timer = [used("ScheduleWakeup")];
 

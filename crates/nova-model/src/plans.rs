@@ -321,10 +321,10 @@ pub enum Holds {
 
 type Done = Result<(), &'static str>;
 
-const GONE: &str = "This step is not there any more.";
-const AT_WORK: &str = "It is at work. Stop it first.";
-const LOOP: &str = "Then these steps would wait for each other.";
-const LONG: &str = "This is too long for a step. Put it in a file and name that.";
+const GONE: &str = "This step no longer exists.";
+const AT_WORK: &str = "This step is running. Stop it first.";
+const LOOP: &str = "These steps would wait for each other.";
+const LONG: &str = "This is too long for a step. Put it in a file and link to that.";
 
 impl PlanId {
     pub fn of(thing: ThingId) -> Self {
@@ -424,7 +424,7 @@ impl Step {
         if let Some(wish) = self.wishes.iter_mut().filter(own).find(|wish| wish.what == *was) {
             wish.what = what;
         } else if self.wishes.len() >= WISHES {
-            return Err("Too much stands beside this step already. Take it or leave it first.");
+            return Err("This step has too many suggestions. Accept or dismiss some first.");
         } else {
             self.wishes.push(Wish { from: None, what });
         }
@@ -477,7 +477,7 @@ impl Plan {
     pub fn open(self) -> Result<Self, &'static str> {
         match self.gone {
             false => Ok(self),
-            true if self.at_work() => Err("The plan before is still being stopped. Try again in a moment."),
+            true if self.at_work() => Err("The previous plan is still stopping. Try again in a moment."),
             true => Ok(Self { rev: self.rev, starts: self.starts, ..Self::new(self.thing, self.made) }),
         }
     }
@@ -686,21 +686,21 @@ impl Plan {
             }
             DoPlan::Rules { at_once, together, .. } => {
                 if !(1..=MOST_AT_ONCE).contains(at_once) {
-                    return Err("At least one step at a time, and at most eight.");
+                    return Err("Choose between one and eight steps at a time.");
                 }
                 (self.at_once, self.together) = (*at_once, *together);
             }
-            DoPlan::Start { .. } => return Err("Update Nova and open the plan again before starting it."),
+            DoPlan::Start { .. } => return Err("Update Nova and reopen the plan before starting it."),
             DoPlan::Begin { times, seen, .. } => {
                 // Two devices can approve the same run. A late duplicate must not start another one.
                 if *times < self.starts {
                     return Ok(());
                 }
                 if seen.is_nil() || *act != self.start() {
-                    return Err("The plan changed. Look again");
+                    return Err("The plan changed. Review it again");
                 }
                 if self.real().next().is_none() {
-                    return Err("There is no step in it yet.");
+                    return Err("This plan has no steps yet.");
                 }
                 if self.can_start() {
                     self.starts += 1;
@@ -726,15 +726,15 @@ impl Plan {
                 self.gone = true;
             }
             DoPlan::Keep { .. } if self.gone => self.gone = false,
-            DoPlan::Keep { .. } => return Err("There is another plan by now."),
+            DoPlan::Keep { .. } => return Err("There is a newer plan."),
             DoPlan::Again { step, times, .. } => {
                 let at = self.place(*step)?;
                 let step = &mut self.steps[at];
                 if step.before.len() != *times as usize || step.then == Some(Then::Again) {
-                    return Err("It was started again already.");
+                    return Err("It was already restarted.");
                 }
                 match step.state {
-                    State::Todo => return Err("It has not begun yet."),
+                    State::Todo => return Err("It hasn't started yet."),
                     State::Works | State::Waits => step.then = Some(Then::Again),
                     State::Done | State::Stopped(_) => step.anew(),
                 }
@@ -748,10 +748,10 @@ impl Plan {
     fn set(&mut self, id: StepId, set: &Set) -> Done {
         if let Set::New { words, after } = set {
             if self.step(id).is_some() {
-                return Err("This step is already there.");
+                return Err("This step already exists.");
             }
             if self.steps.len() >= STEPS {
-                return Err("A plan has sixty steps at most.");
+                return Err("A plan can have up to 60 steps.");
             }
             let mut step = Step { yours: true, ..Step::new(id, words) };
             if words.len() > WORDS {
@@ -807,7 +807,7 @@ impl Plan {
             Set::By(by) => step.by = by.clone(),
             Set::Folder(folder) => {
                 if folder.len() > TITLE {
-                    return Err("This folder has too long a name.");
+                    return Err("The folder name is too long.");
                 }
                 step.folder = folder.trim().into();
             }
@@ -842,7 +842,7 @@ impl Plan {
     fn wish(&mut self, id: StepId, what: &What, take: bool) -> Done {
         let at = self.place(id)?;
         let Some(one) = self.steps[at].wishes.iter().position(|wish| wish.what == *what) else {
-            return Err("This is not proposed here any more.");
+            return Err("This suggestion is no longer available.");
         };
         match (what, take) {
             (What::Gone, true) if self.steps[at].at_work() => return Err(AT_WORK),

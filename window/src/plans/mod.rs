@@ -11,7 +11,7 @@ pub mod strokes;
 mod tests;
 mod view;
 
-pub use comes::{Dismissed, actions, changed, draw as comes, offered, put_off, stands, start_id, way};
+pub use comes::{Dismissed, actions, aside, changed, draw as comes, named, offered, put_off, stands, start_id, way};
 pub use glass::list;
 pub use view::{Page, SHEET, page_id, reads};
 
@@ -26,6 +26,7 @@ use stencil_ui::ScrollBlock;
 
 use crate::nova::Nova;
 use crate::panes;
+use crate::signs::Stands;
 use crate::talk::sees;
 
 /// Words that stand still for so long are handed on, also when one is still in them.
@@ -446,14 +447,12 @@ fn focus_is(nova: &mut Nova, thing: ThingId, key: Option<u32>) {
     }
 }
 
-/// The helper who does this step of the plan, and how far it is. Nobody: the session does it itself.
-pub fn who_does(nova: &Nova, thing: ThingId, at: usize) -> Option<(Option<ThingId>, Far)> {
-    nova.desk
-        .plan(thing)?
-        .real()
-        .nth(at)
-        .filter(|step| step.by != By::Here)
-        .map(|step| (step.thing, nova_desk::far(step)))
+/// The agent of the helper who does this step of the plan, and how that goes. Nobody: the session does it itself.
+pub fn who_does(nova: &Nova, thing: ThingId, at: usize) -> Option<(&str, Stands)> {
+    let step = nova.desk.plan(thing)?.real().nth(at)?;
+    let agent = nova.desk.helps_with(thing, step)?;
+    let held = step.thing.is_some_and(|it| nova.desk.waits_for_plan(it).is_some());
+    Some((agent, if held { Stands::Limit } else { nova_desk::far(step).into() }))
 }
 
 /// The keyboard goes to this place.

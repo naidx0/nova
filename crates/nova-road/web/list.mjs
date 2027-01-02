@@ -65,14 +65,14 @@ function actions(row, thread, groups, press) {
     const act = (action, fields) => { if (press(action, {thread:thread.id, ...fields})) lower() }
     const move = (group, create = false) => act("group", {was:thread.in, group, create})
     const rename = () => ask("Name", thread.name, "Save", name => act("rename", {was:thread.name, name}))
-    const make = () => ask("New group", "", "Move there", name => move(name, true))
+    const make = () => ask("New group", "", "Move", name => move(name, true))
     const destinations = () => sheet("Move to",
         ...thread.in ? [button("Default", () => move(null))] : [],
         ...groups.filter(name => name !== thread.in).map(name => button(name, () => move(name))), button("New group", make))
     shut()
-    if (thread.settled) return sheet(thread.name, button("Bring back", () => act("settle", {settled:false})))
+    if (thread.settled) return sheet(thread.name, button("Reopen", () => act("settle", {settled:false})))
     sheet(thread.name, button(thread.pinned ? "Unpin" : "Pin", () => act("pin", {pinned:!thread.pinned})),
-        button("Rename", rename), button("Move to a group", destinations),
+        button("Rename", rename), button("Move to group", destinations),
         button("Settle", () => { if (settle(row, thread, press)) lower() }))
 }
 
@@ -109,7 +109,7 @@ function session(thread, view, open, groups, press) {
     const item = entry(thread, open, absent(view))
     if (!view.owner || thread.new || view.saved) return item
     const more = () => actions(row, thread, groups, press)
-    const done = button(thread.settled ? "Bring back" : "Settle", () => { if (settle(row, thread, press)) shut() }, "main")
+    const done = button(thread.settled ? "Reopen" : "Settle", () => { if (settle(row, thread, press)) shut() }, "main")
     const row = slides(item, button("More", more), ...thread.state === "asks" ? [] : [done])
     item.oncontextmenu = event => { event.preventDefault(); more() }
     return row
@@ -151,7 +151,7 @@ export function sessions(view, open, choose, press) {
         }
     } else view.threads.forEach(add)
     if (!rows.length) {
-        const words = view.reach === "Here" ? "Nothing here yet. The plus begins a session." : "Nothing is saved here yet"
+        const words = view.reach === "Here" ? "No sessions yet. Tap + to start one." : "Nothing saved here yet"
         put("empty", words, () => node("p", "quiet", words))
     }
     if (view.others.length) put("others", view.others, () => {

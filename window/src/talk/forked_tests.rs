@@ -126,7 +126,7 @@ fn over_the_box_of_a_fork_stands_what_waits_in_its_copy() {
     s.run(400.0);
     s.press(".helper-acts .act:first-child");
     s.until("in the project", |_| std::fs::read_to_string(at.join("till.ts")).unwrap() == "sum(round)\n");
-    s.until("it says so", |s| s.says(".crew-switch") == "1 file in the project now");
+    s.until("it says so", |s| s.says(".crew-switch") == "1 file applied");
     assert_eq!(s.window.nova.here(), Some(new));
 }
 

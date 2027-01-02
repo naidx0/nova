@@ -77,7 +77,7 @@ pub(crate) trait Speak: Send + 'static {
     }
     /// Its memory is to become shorter. As with `say`, what comes of it ends in `Desk::ended` or `Desk::refused`.
     fn shorten(&mut self, desk: &mut Desk) {
-        desk.refused(Why::Failed(format!("{} cannot do that when it is asked.", self.label())));
+        desk.refused(Why::Failed(format!("{} can't do that on request.", self.label())));
     }
     /// What to call a talk that begins with these words. It ends in `Desk::named`.
     fn name(&mut self, _text: &str, desk: &mut Desk) {
@@ -1012,8 +1012,8 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
     let speaks = async move {
         let label = speak.label().to_owned();
         let begin = |args: &[String]| match &program {
-            None => Err(format!("{label} is not installed on this computer.")),
-            Some(_) if !start.folder.is_dir() => Err(format!("The folder {} is not there.", start.folder.display())),
+            None => Err(format!("{label} isn't installed on this computer.")),
+            Some(_) if !start.folder.is_dir() => Err(format!("The folder {} doesn't exist.", start.folder.display())),
             Some(program) => Process::speaks(
                 program,
                 args,
@@ -1021,7 +1021,7 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
                 start.tools.as_ref().map_or(&[], |t| &t.env),
                 short.clone(),
             )
-            .map_err(|error| format!("{label} could not be started: {error}")),
+            .map_err(|error| format!("Couldn't start {label}: {error}")),
         };
         match begin(&args) {
             Ok(process) => {
@@ -1249,7 +1249,7 @@ async fn speak_with(
             },
             () = async move { sleep_until(deadline.unwrap_or_else(Instant::now)).await }, if deadline.is_some() => {
                 if desk.known.is_none() {
-                    desk.gone(Why::Failed(format!("{} did not answer when it was started.", speak.label())));
+                    desk.gone(Why::Failed(format!("{} didn't respond when it started.", speak.label())));
                 } else {
                     desk.gone(Why::Stopped);
                 }
@@ -1291,7 +1291,7 @@ async fn speak_with(
                     }
                     let known = speak.why_it_ended(&process.complaints());
                     desk.gone(Why::Failed(
-                        known.unwrap_or_else(|| format!("{} ended by itself{words}", speak.label())),
+                        known.unwrap_or_else(|| format!("{} stopped unexpectedly{words}", speak.label())),
                     ));
                 }
             },

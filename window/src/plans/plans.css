@@ -105,7 +105,8 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 .plan-glass.of-rules { width: min(400px, calc(100vw - 16px)); }
 .over-slot .plan-glass { width: auto; max-height: var(--half, 50vh); padding: 10px 8px 6px; }
 .over-slot .plan-of-list { padding: 6px 10px; }
-.over-slot #make-plan { margin-top: 6px; padding-left: 35px; font: var(--second); color: var(--link); }
+/* On glass the blue of a link is too faint over a white page. */
+.over-slot #make-plan { margin-top: 6px; padding-left: 35px; font: var(--second); color: var(--on-glass); }
 .plan-items { min-height: 0; }
 .plan-list-all { --head-out: -10px -8px 0; }
 .plan-list-all { min-height: 0; display: flex; flex-direction: column; }

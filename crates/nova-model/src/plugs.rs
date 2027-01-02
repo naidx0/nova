@@ -49,7 +49,7 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub fn fits(bytes: u64) -> io::Result<()> {
-    let why = || format!("it is larger than {} MB, the most that Nova opens", LARGEST >> 20);
+    let why = || format!("it's larger than {} MB, the most Nova can open", LARGEST >> 20);
     if bytes > LARGEST { Err(io::Error::new(io::ErrorKind::FileTooLarge, why())) } else { Ok(()) }
 }
 
@@ -107,7 +107,7 @@ mod tests {
         File::options().write(true).open(&at).unwrap().set_len(u64::from(u32::MAX)).unwrap();
         let why = read(&at).unwrap_err();
         assert_eq!(why.kind(), io::ErrorKind::FileTooLarge);
-        assert_eq!(why.to_string(), "it is larger than 64 MB, the most that Nova opens");
+        assert_eq!(why.to_string(), "it's larger than 64 MB, the most Nova can open");
         assert!(fits(LARGEST).is_ok() && fits(LARGEST + 1).is_err());
         assert_eq!(read(&room.path().join("gone")).unwrap_err().kind(), io::ErrorKind::NotFound);
     }

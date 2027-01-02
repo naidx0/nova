@@ -21,7 +21,7 @@ pub struct Pasted {
 pub const FOLDER: &str = "${workspaceFolder}";
 const NAME: usize = 32;
 const MOST: usize = 50;
-const NOT_READ: &str = "Nova cannot read this. Paste a command, an address, or the config of a server.";
+const NOT_READ: &str = "Nova can't read this. Paste a command, a URL, or a server config.";
 
 type Read<T> = Result<T, String>;
 
@@ -34,7 +34,7 @@ pub fn read(text: &str) -> Read<Vec<Pasted>> {
         // Many pages show only the inner part.
         let whole = serde_json::from_str(text)
             .or_else(|_| serde_json::from_str(&format!("{{{}}}", text.trim_end_matches(','))));
-        return config(&whole.map_err(|_| "This config is not whole, or not JSON.")?);
+        return config(&whole.map_err(|_| "This config is incomplete or isn't valid JSON.")?);
     }
     let words = split(text.strip_prefix("$ ").unwrap_or(text));
     line(words).map(|one| vec![one])
@@ -57,7 +57,7 @@ fn config(whole: &Value) -> Read<Vec<Pasted>> {
         }
     };
     if all.is_empty() || all.len() > MOST {
-        return Err("There is no server in this config.".into());
+        return Err("No server found in this config.".into());
     }
     all.into_iter().map(|(name, one)| entry(name, &one)).collect()
 }
@@ -176,7 +176,7 @@ fn by_program(name: Option<String>, mut words: Vec<String>, with: Vec<(String, S
 
 fn by_address(name: Option<String>, url: &str, head: Vec<(String, String)>) -> Read<Pasted> {
     if !is_address(url) || url.contains(char::is_whitespace) {
-        return Err("This is no address that Nova can call.".into());
+        return Err("Nova can't connect to this address.".into());
     }
     let mut keys = filled(head)?;
     if let Some(missing) = open(url, &[]) {
@@ -248,7 +248,7 @@ fn filled(all: Vec<(String, String)>) -> Read<Vec<(String, String)>> {
 }
 
 fn no_value(name: &str) -> String {
-    format!("{name} has no value yet. Put it in and add this again.")
+    format!("{name} has no value yet. Fill it in and add this again.")
 }
 
 /// `<like this>`, as in instructions.
@@ -489,7 +489,7 @@ mod tests {
 
     #[test]
     fn what_is_missing_is_said() {
-        let missing = "TOKEN has no value yet. Put it in and add this again.";
+        let missing = "TOKEN has no value yet. Fill it in and add this again.";
         for value in ["", "<your token>", "YOUR_TOKEN", "${input:token}", "your-token-here"] {
             assert_eq!(
                 seen(&format!(r#"{{"command": "npx", "args": ["shop"], "env": {{"TOKEN": "{value}"}}}}"#)),
@@ -497,8 +497,8 @@ mod tests {
             );
         }
         assert_eq!(seen("npx shop --token ${TOKEN}"), missing);
-        assert_eq!(seen("{\"mcpServers\": {"), "This config is not whole, or not JSON.");
-        assert_eq!(seen("{\"mcpServers\": {}}"), "There is no server in this config.");
+        assert_eq!(seen("{\"mcpServers\": {"), "This config is incomplete or isn't valid JSON.");
+        assert_eq!(seen("{\"mcpServers\": {}}"), "No server found in this config.");
         assert_eq!(seen("  "), NOT_READ);
     }
 }

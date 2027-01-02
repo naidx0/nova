@@ -822,7 +822,7 @@ fn a_session_at_work_whose_tab_is_closed_goes_on_and_that_is_said_once() {
     s.app.desk.go(View::Thing(all[0]));
     s.app.desk.run(Command::Close);
     let it = s.desk().take_going_on().unwrap();
-    assert_eq!((it.says().as_str(), s.desk().take_going_on()), ("The till works on", None));
+    assert_eq!((it.says().as_str(), s.desk().take_going_on()), ("The till is working in", None));
     s.desk().end_going_on(&it);
     assert!(s.desk().stopping(all[0]));
     s.rest();
@@ -830,7 +830,7 @@ fn a_session_at_work_whose_tab_is_closed_goes_on_and_that_is_said_once() {
     let tabs: Vec<_> = s.desk().tabs().iter().map(|it| it.id).collect();
     tabs.into_iter().for_each(|it| s.desk().close_tab(it));
     let it = s.desk().take_going_on().unwrap();
-    assert_eq!((it.says().as_str(), s.desk().take_going_on()), ("2 sessions work on", None));
+    assert_eq!((it.says().as_str(), s.desk().take_going_on()), ("2 sessions are working in", None));
     s.desk().end_going_on(&it);
     assert_eq!(all.map(|it| s.desk().stopping(it)), [true, true, false]);
 }
@@ -846,7 +846,7 @@ fn what_goes_on_after_its_tab_is_closed_is_said_once_and_can_be_stopped() {
     assert_eq!(s.desk().take_going_on(), None, "nothing goes on in a page that one reads");
     s.desk().shut_tool(View::Thing(page));
     let it = s.desk().take_going_on().expect("its agent has it");
-    assert_eq!((it.says().as_str(), s.desk().take_going_on()), ("An agent still works on b.example.", None));
+    assert_eq!((it.says().as_str(), s.desk().take_going_on()), ("An agent is still working on b.example.", None));
     let terminal = s.agent(shop, Kind::Terminal { shell: None }, "npm run dev", false);
     let job = nova_model::Job {
         id: JobId::new(),
@@ -865,7 +865,7 @@ fn what_goes_on_after_its_tab_is_closed_is_said_once_and_can_be_stopped() {
     s.app.desk.hear(&road(0), Down::Jobs(vec![job.clone()]));
     s.desk().shut_tool(View::Thing(terminal));
     let it = s.desk().take_going_on().expect("the server runs");
-    assert!(it.says().ends_with(" still runs."), "{}", it.says());
+    assert!(it.says().ends_with(" is still running."), "{}", it.says());
     assert!(matches!(&it, GoesOn::Job { talk, job: its, .. } if (*talk, *its) == (shop, job.id)));
 }
 

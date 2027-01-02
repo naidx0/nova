@@ -87,7 +87,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     <div class="now-rests">
                         if let Some(who) = &it.absent { <span class="now-gone fades">{|doc: &mut Document, at| signs::gone(doc, at, who, true)}</span> }
                         else { <i:{marks::computer(it.made)}/><span class="fades">{it.on}</span>
-                            <span class="now-state">{if matches!(it.sign, Sign::Works(_)) { "Works" } else { "Rests" }}</span> }
+                            <span class="now-state">{if matches!(it.sign, Sign::Works(_)) { "Working" } else { "Idle" }}</span> }
                     </div>
                 }
             </div>

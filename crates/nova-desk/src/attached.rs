@@ -90,7 +90,7 @@ impl Desk {
     /// The person wants to see this one.
     pub fn wants_attached(&mut self, letter: Id, file: Attached) {
         if let Some(away) = self.is_of(letter) {
-            return self.say_note(&format!("{away} is away"));
+            return self.say_note(&format!("{away} is offline"));
         }
         let key = (letter, file.part.clone());
         if !self.files.wanted.contains_key(&key) {
@@ -110,7 +110,7 @@ impl Desk {
         let soon = self.now() - since <= SOON && self.reads_letter(of.0);
         match got {
             // Whoever is elsewhere by now stays there. It lies here, so the next press opens it at once.
-            Ok(_) if !soon => self.say_note(&format!("{name} is here")),
+            Ok(_) if !soon => self.say_note(&format!("{name} is downloaded")),
             Ok(path) => self.files.here = self.nova_with(of.0).map(|nova| (nova, path)),
             Err(no) => self.say_note(&no.words),
         }

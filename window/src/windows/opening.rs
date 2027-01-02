@@ -105,7 +105,7 @@ pub fn starts(nova: &mut Nova, ask: AskId, to: ThingId, whole: bool) {
     let Some(it) = fits(nova, ask).cloned() else { return };
     let many = seen(nova).lent.iter().filter(|it| it.window().is_some()).count();
     if many >= nova_windows::MOST {
-        return nova.tell(format!("{many} windows are lent already. Take one back first."));
+        return nova.tell(format!("{many} windows are already shared. Stop sharing one first."));
     }
     let before = open(nova).iter().map(|it| it.id).collect();
     let (until, next) = (nova.clock + MOST, nova.clock + AGAIN);
@@ -170,7 +170,7 @@ fn looks(nova: &mut Nova, ask: AskId) {
         }
         None if late => {
             if let Some(now) = lending(nova).opening.now.remove(&ask) {
-                nova.tell(format!("{} showed no window that Nova can lend. Open one yourself.", now.it.name));
+                nova.tell(format!("{} has no window Nova can use. Open one yourself.", now.it.name));
             }
         }
         _ => {}

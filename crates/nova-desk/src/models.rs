@@ -818,7 +818,7 @@ impl Desk {
             let goes = agent.and_then(|it| it.retires.iter().find(|it| Some(&it.model) == m.id.as_ref()));
             let retires = goes.zip(agent).map(|(it, agent)| self.retiring(agent, it)).unwrap_or_default();
             let pick = Pick { agent: m.agent.clone(), model: m.id.clone(), effort: None };
-            let full = self.used_up(h, &pick).map_or_else(String::new, |it| format!("at its limit until {it}"));
+            let full = self.used_up(h, &pick).map_or_else(String::new, |it| format!("limit reached until {it}"));
             Model { retires, full, ..m }
         };
         models(agents).into_iter().map(of).collect()
@@ -834,7 +834,7 @@ impl Desk {
             let wrong = it.is() == Is::Wrong;
             let says = match wrong {
                 true if it.catalog_failed => words::without_models(it).into(),
-                true => "has not answered yet".into(),
+                true => "hasn't responded yet".into(),
                 false => String::new(),
             };
             let press =
@@ -859,7 +859,7 @@ impl Desk {
             let says = match (it.is(), &stands.does) {
                 (Is::SignedOut, Some((_, Way::Run(_)))) => String::new(),
                 (Is::Missing, Some(_)) => {
-                    let about = stands.about.strip_prefix("not on this computer").unwrap_or(&stands.about);
+                    let about = stands.about.strip_prefix("not installed").unwrap_or(&stands.about);
                     about.trim_start_matches(", ").to_owned()
                 }
                 _ => stands.about,
@@ -890,8 +890,8 @@ impl Desk {
         let (name, effort) = self.pick_said(thing, Some(pick.clone()));
         let says = match (agent, self.agents(thing)) {
             (_, None) => String::new(),
-            (None, _) => "is not on this computer".into(),
-            (Some(it), _) if it.version.is_none() => "is not on this computer".into(),
+            (None, _) => "isn't installed on this computer".into(),
+            (Some(it), _) if it.version.is_none() => "isn't installed on this computer".into(),
             (Some(it), _) if it.signed_in == Some(false) => "not signed in".into(),
             (Some(it), _) if it.catalog_failed => words::without_models(it).into(),
             (Some(it), _) => self.no_more(thing, it, pick).unwrap_or_default(),

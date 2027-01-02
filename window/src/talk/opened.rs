@@ -304,7 +304,7 @@ fn whole(doc: &mut Document, at: NodeId, it: &Now, lacks: Option<&str>) -> NodeI
                     node
                 }}</div>
             } else if !it.runs {
-                <p>"Nothing came out of it"</p>
+                <p>"No output"</p>
             }
         </div>
     )
@@ -455,7 +455,7 @@ pub fn thinks(
 ) -> NodeId {
     let fresh = doc.children(node).is_empty();
     let it = ui!(retain doc, node =>
-        <div class="told-thought thought" class:open={open} class:live={live} role="button" aria-expanded={open.to_string()} aria-label="All of the thought" on:click={move |doc: &mut Document, ev: &mut Event| {
+        <div class="told-thought thought" class:open={open} class:live={live} role="button" aria-expanded={open.to_string()} aria-label="Full reasoning" on:click={move |doc: &mut Document, ev: &mut Event| {
             if stencil_ui::input::selection_text(doc).is_empty() {
                 unfold(doc, ev, thing, id);
             }
@@ -591,7 +591,7 @@ pub fn step(
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="told-came" class:thought={it.thought}>
                     if let Some(lacks) = lacks(nova, thing, id).filter(|_| it.open) { <p>{lacks}</p> }
-                    if it.thought { {|doc: &mut Document, at| thinks::says(doc, at, nova, thing, out, None)} } else if none { <p>"Nothing came out of it"</p> } else { <pre class="scrolls">{out}</pre> }
+                    if it.thought { {|doc: &mut Document, at| thinks::says(doc, at, nova, thing, out, None)} } else if none { <p>"No output"</p> } else { <pre class="scrolls">{out}</pre> }
                 </div>
             ))}
         </div>

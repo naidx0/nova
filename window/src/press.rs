@@ -10,6 +10,7 @@ use stencil_ui::css::Property;
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Atom, Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
 
+use crate::float::by;
 use crate::nova::Nova;
 use crate::signs::boxed::{Of, sign_of};
 use crate::start::Icon;
@@ -422,6 +423,7 @@ pub fn listen(doc: &mut Document) {
         true
     });
     doc.on_capture_event(root, EventKind::PointerDown, |doc, ev| {
+        by::begins(doc, ev.target, Some(ev.x));
         let first = ev.button == PointerButton::Primary && ev.pointer.kind == PointerType::Mouse;
         // A screen reader presses what lies out of sight as well. No pointer is there, so none can miss it.
         let button = doc
@@ -468,6 +470,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::Click, |doc, ev| {
         let root = doc.root();
+        by::begins(doc, ev.target, Some(ev.x));
         if doc.state::<Pressed>(root).is_some_and(|it| it.stray) && ev.clicks > 1 {
             return taken(ev);
         }
@@ -487,6 +490,12 @@ pub fn listen(doc: &mut Document) {
         }
     });
     doc.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
+        // A letter that is typed opens nothing.
+        if matches!(ev.key, Some(Key::Char(_))) && !ev.mods.primary && !ev.mods.secondary {
+            by::ends(doc);
+        } else {
+            by::begins(doc, ev.target, None);
+        }
         soon(doc, |n| {
             (n.presses, n.typed, n.hand) = (1, n.clock, crate::nova::now());
             n.act(nova_desk::Desk::somebody_is_here);
@@ -511,6 +520,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::PointerUp, |doc, ev| {
         let root = doc.root();
+        by::begins(doc, ev.target, Some(ev.x));
         soon(doc, |n| (n.pressed, n.hand) = (n.clock, crate::nova::now()));
         if ev.button == PointerButton::Auxiliary
             && let Some(Middle(Some(it))) = doc.take_state::<Middle>(root)
@@ -596,6 +606,14 @@ fn words_on(doc: &Document, button: NodeId) -> String {
     doc.children(button).iter().filter(|it| !is_key(it)).map(|it| doc.text_content(*it)).collect()
 }
 
+/// What finds this button again after it was drawn anew, where it has a name.
+pub fn named(doc: &Document, button: NodeId) -> Option<String> {
+    match same_button(doc, button)? {
+        Same::Button(selector, _) => Some(selector),
+        Same::Link(..) => None,
+    }
+}
+
 fn same_button(doc: &Document, button: NodeId) -> Option<Same> {
     let safe = |node, name| {
         let s = doc.attr(node, name)?.text()?;
@@ -673,6 +691,10 @@ pub fn soon(doc: &mut Document, job: impl FnOnce(&mut Nova) + 'static) {
 
 fn wait(doc: &mut Document, job: Job, now: bool) {
     let root = doc.root();
+    let job = match by::now(doc) {
+        Some(by) => Box::new(move |nova: &mut Nova| nova.as_pressed(Some(by), job)),
+        None => job,
+    };
     if doc.state::<Waiting>(root).is_none() {
         doc.set_state(root, Waiting::default());
     }
@@ -690,6 +712,7 @@ pub fn urgent(doc: &Document) -> bool {
 
 /// Everything that was handed over since the last time.
 pub fn take(doc: &mut Document) -> Vec<Job> {
+    by::ends(doc);
     let root = doc.root();
     doc.state_mut::<Waiting>(root).map_or(vec![], |waiting| std::mem::take(waiting).jobs)
 }

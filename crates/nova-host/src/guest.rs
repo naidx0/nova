@@ -17,7 +17,7 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 pub fn forbidden() -> No {
-    no(NoCode::Forbidden, "This is not in the room.")
+    no(NoCode::Forbidden, "This isn't shared in this session.")
 }
 
 /// The one who sits at a window that came in by an invitation.
@@ -341,9 +341,7 @@ impl Guest {
                         Who::Person(by) if by.id == self.id => Who::Me,
                         Who::Person(by) => Who::Person(by.clone()),
                         Who::Agent(_) => Who::Person(Person { id: PersonId(Uuid::nil()), name: ANOTHER.into() }),
-                        Who::Caller(_) => {
-                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another program".into() })
-                        }
+                        Who::Caller(_) => Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another app".into() }),
                     };
                 }
                 // What a command printed can hold anything. That it ran is enough, and its key stays with the owner.
@@ -375,7 +373,7 @@ impl Guest {
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {
-                    item.body = Body::Note("Only the owner can see this action.".into());
+                    item.body = Body::Note("Only the owner can see this.".into());
                 }
                 Body::Ask(a) if !a.is_for_a_room() => {
                     item.body = Body::Note("The owner needs to review this request.".into());

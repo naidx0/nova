@@ -38,7 +38,7 @@ use crate::start::Icon;
 
 pub const NAME: &str = "Set up this computer";
 /// In the settings, where the rest stands around it.
-const SHORT: &str = "Bring over from a browser";
+const SHORT: &str = "Import from a browser";
 /// So many dots a side has the sign of a program: enough on a fine screen with large words.
 const SIDE: u32 = 48;
 /// Between it and what was pressed, the edge of the window, and its own line on both sides.
@@ -91,7 +91,7 @@ impl Many {
     fn says(&self) -> String {
         let all = [(self.marked.len(), "bookmarks"), (self.sites.len(), "sites")];
         let all: Vec<_> = all.into_iter().filter(|it| it.0 > 0).map(|(many, what)| count(many, what)).collect();
-        if all.is_empty() { "Nothing there".into() } else { all.join(", ") }
+        if all.is_empty() { "Nothing found".into() } else { all.join(", ") }
     }
 }
 
@@ -293,10 +293,10 @@ pub fn has_all(nova: &Nova) -> bool {
 pub fn sum(nova: &Nova) -> Option<String> {
     let all = &its(nova).browsers;
     if its(nova).reads() {
-        return Some("Bookmarks come over".into());
+        return Some("Bookmarks will be imported".into());
     }
     if let Some(it) = all.iter().find(|it| matches!(it.is, Is::Wrong(_))) {
-        return Some(format!("{} did not come over", it.other.name));
+        return Some(format!("{} couldn't be imported", it.other.name));
     }
     let came = all.iter().filter_map(|it| if let Is::Came(many) = &it.is { Some(many) } else { None });
     Some(came.cloned().reduce(|all, it| all.and(&it))?.says())
@@ -537,7 +537,7 @@ fn goes_to(nova: &mut Nova, name: &'static str, program: PathBuf, address: &'sta
         let post = nova.post();
         std::thread::spawn(move || {
             if nova_pages::programs::opens(&program, address).is_err() {
-                post.send(move |n: &mut Nova| n.tell(format!("{name} did not open. The address is copied")));
+                post.send(move |n: &mut Nova| n.tell(format!("Couldn't open {name}. The address was copied")));
             }
         });
     }
@@ -563,7 +563,7 @@ fn takes_file(nova: &mut Nova) {
         let got = from_file(&file).map(|it| it.logins.map_or(vec![], |it| it.0));
         post.send(move |n: &mut Nova| match got {
             Err(why) => mine(n).keys = Keys::Wrong(why),
-            Ok(all) if all.is_empty() => mine(n).keys = Keys::Wrong("There are no passwords in that file.".into()),
+            Ok(all) if all.is_empty() => mine(n).keys = Keys::Wrong("There are no passwords in this file.".into()),
             Ok(all) => {
                 let many = all.len();
                 signed::seals(n, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
@@ -660,10 +660,10 @@ fn asks_about_the_file(nova: &mut Nova) {
             if there {
                 n.yes_or_no(Ask {
                     sign: Icon::Key,
-                    title: concat!("Move the file with your passwords to the ", bin!(), "?").into(),
-                    line: format!("{} is still there. Anybody at this computer can read it.", left.name()),
-                    yes: "Move it",
-                    no: Some(("Keep it", Rc::new(|n| stays(n, None)))),
+                    title: concat!("Move your passwords file to the ", bin!(), "?").into(),
+                    line: format!("Anyone using this computer can read {}.", left.name()),
+                    yes: "Move",
+                    no: Some(("Keep", Rc::new(|n| stays(n, None)))),
                     by_itself: true,
                     does: Box::new(|n, yes| {
                         throws(n);
@@ -696,8 +696,8 @@ struct Glass {
     _alive: Arc<()>,
 }
 
-const MISSED: &str = "Not all could be read. Close it and try again";
-const AGAIN: &str = "Sites ask you to sign in again";
+const MISSED: &str = "Some data couldn't be read. Close the browser and try again";
+const AGAIN: &str = "You'll need to sign in to sites again";
 
 impl Area for Glass {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
@@ -721,9 +721,9 @@ impl Area for Glass {
                 if several { <div class="set-more">{|doc: &mut Document, at| everything(doc, at, nova)}</div> }
                 for it in all.browsers.iter(), key = it.other.name { <div class="set-more">{|doc: &mut Document, at| one(doc, at, nova, it, several && all.came().is_some())}</div> }
                 {|doc: &mut Document, at| passwords(doc, at, nova)}
-                <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-file", |doc, at| boxed(doc, at, Of::Files, Icon::FileText), "A file", End::Says("Bookmarks or passwords".into()), chooses)}</div>
+                <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-file", |doc, at| boxed(doc, at, Of::Files, Icon::FileText), "From a file", End::Says("Bookmarks or passwords".into()), chooses)}</div>
                 if !short {
-                    <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-sessions", |doc, at| boxed(doc, at, Of::Agents, Icon::ArrowDown), crate::left::bring::NAME, End::Says("From other programs".into()), crate::left::bring::open_alone)}</div>
+                    <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-sessions", |doc, at| boxed(doc, at, Of::Agents, Icon::ArrowDown), crate::left::bring::NAME, End::Says("From other apps".into()), crate::left::bring::open_alone)}</div>
                     <div class="set-apart"></div>
                     for (n, (sign, name, does)) in sessions.into_iter().enumerate(), key = name.clone() {
                         <div class="set-more">{|doc: &mut Document, at| {
@@ -805,10 +805,10 @@ fn everything(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     };
     let end = match all.came() {
         Some(many) => End::Tick(many.says(), more_of(nova, &many)),
-        None if all.reads() => End::Works("Comes in"),
+        None if all.reads() => End::Works("Importing"),
         None => End::Says(names),
     };
-    row(doc, at, "set-all", |doc, at| boxed(doc, at, Of::Web, Icon::ArrowDown), "Bring over everything", end, takes_all)
+    row(doc, at, "set-all", |doc, at| boxed(doc, at, Of::Web, Icon::ArrowDown), "Import everything", end, takes_all)
 }
 
 /// Something is new on another computer. One press brings it, and one shows all of it first, so the line itself is no press.
@@ -837,7 +837,7 @@ fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &carries::Line) -> N
     let end = match next {
         Some(next) => End::More(vec![it.says.clone()], next.says()),
         None if it.came => End::Tick(it.says.clone(), None),
-        None if it.works => End::Works("Comes in"),
+        None if it.works => End::Works("Importing"),
         None => End::Says(it.says.clone()),
     };
     let (road, does) = (it.road.clone(), next.or(it.old.then_some(carries::Does::Passwords(""))));
@@ -865,7 +865,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Browser, together: bool
     let name = it.other.name;
     let end = match &it.is {
         Is::Rests => End::Says("Bookmarks and sites".into()),
-        Is::Reads => End::Works("Comes in"),
+        Is::Reads => End::Works("Importing"),
         Is::Came(many) => End::Tick(many.says(), more_of(nova, many).filter(|_| many.missed || !together)),
         Is::Wrong(why) => End::More(vec![why.clone()], "Try again"),
     };
@@ -888,11 +888,11 @@ fn passwords(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let all = its(nova);
     let from = all.from().map(|it| it.other.name);
     let end = match &all.keys {
-        Keys::Takes => End::Works("Comes in"),
+        Keys::Takes => End::Works("Importing"),
         Keys::Came(many, Some(from)) => End::Tick(format!("{}from {from}", count(*many, "")), None),
         Keys::Came(many, None) => End::Tick(count(*many, "passwords"), None),
         Keys::Wrong(why) => End::More(vec![why.clone()], "Try again"),
-        _ => End::Says(from.map_or_else(|| "From a file".into(), |it| format!("Opens {it}"))),
+        _ => End::Says(from.map_or_else(|| "From a file".into(), |it| format!("In {it}"))),
     };
     let left = seen(nova).brings.left.as_ref().filter(|_| matches!(all.keys, Keys::Came(..)));
     let open = matches!(all.keys, Keys::Waits { .. }) || left.is_some();
@@ -906,21 +906,21 @@ fn passwords(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     if let Keys::Waits { sees, came } = &all.keys {
                         if let Some(came) = came {
                             <p class="set-found"><b>{count(came.many, "passwords")}</b><span class="set-under">{brings::name(&came.file)}</span></p>
-                            <div class="set-ways"><button id="set-bring" class="act main" on:click={press(takes_file)}>"Bring in"</button></div>
+                            <div class="set-ways"><button id="set-bring" class="act main" on:click={press(takes_file)}>"Import"</button></div>
                         } else {
                             if all.several() { {|doc: &mut Document, at| which(doc, at, all, asks_of)} }
                             <ol class="set-steps">
-                                <li>{format!("Paste the address in {from}. It is copied")}</li>
-                                <li>{format!("Press \"{does}\" there")}</li>
-                                <li>{if *sees { "Nova sees the file and asks you" } else { "Choose the file here" }}</li>
+                                <li>{format!("Paste the copied address in {from}")}</li>
+                                <li>{format!("Click \"{does}\"")}</li>
+                                <li>{if *sees { "Nova finds the file and asks you" } else { "Choose the file here" }}</li>
                             </ol>
-                            <div class="set-ways"><button id="set-choose" class="act" class:bare={*sees} on:click={press(chooses)}>"Choose the file"</button></div>
+                            <div class="set-ways"><button id="set-choose" class="act" class:bare={*sees} on:click={press(chooses)}>"Choose file"</button></div>
                         }
                     }
                     if let Some(left) = left {
-                        <p class="set-found"><b>"The file is still there"</b><span class="set-under">{format!("Anybody at this computer can read it: {}", left.name())}</span></p>
+                        <p class="set-found"><b>"Your passwords file is still on this computer"</b><span class="set-under">{format!("Anyone using this computer can read it: {}", left.name())}</span></p>
                         <div class="set-ways">
-                            <button id="set-keep" class="act bare" on:click={press(|n| stays(n, None))}>"Keep it"</button>
+                            <button id="set-keep" class="act bare" on:click={press(|n| stays(n, None))}>"Keep"</button>
                             <button id="set-throw" class="act main" on:click={press(throws)}>{concat!("Move to ", bin!())}</button>
                         </div>
                     }

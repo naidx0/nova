@@ -9,7 +9,7 @@ let browser
 before(async () => { browser = await chromium.launch({executablePath:process.env.CHROMIUM}) })
 after(async () => browser?.close())
 
-const CANNOT = "This phone can’t reach the relay."
+const CANNOT = "Can’t connect right now."
 const said = {id:"1", text:"The signs are up.", md:true}
 const view = more => ({current:"one", draft:"", rows:{from:0, gone:0, fresh:[said]}, computer:"Desk", owner:true, reach:"Here",
     threads:[{id:"one", name:"River"}], others:[], settled:[], inbox:{count:[0, 0, 0, 0], rows:[], works:[], learned:[], done:[]}, ...more})
@@ -25,7 +25,7 @@ async function opens(t, first) {
         if (path === "vault.mjs") return js("export function unlock(){return {}} export function open(){} export function seal(){}")
         if (path === "dots.mjs") {
             const drawings = ["mark", "icons"].map(it => readFileSync(join(root, "docs/ideas/third", it + ".js"), "utf8"))
-            return js(drawings.join("\n") + "\nexport {ICONS,mark}; export const CELL='', WHO=[], INKS=[]")
+            return js(drawings.join("\n") + "\nexport {ICONS,mark}; export const MAKERS={'':''}")
         }
         const file = [join(root, "crates/nova-road/web", path), join(root, "assets", path), join(root, "assets/fonts", path),
             ...["own", "carbon", "material"].map(kit => join(root, "window/icons", kit, path.split("/").pop()))].find(existsSync)
@@ -102,7 +102,7 @@ test("a guest reads the same and can leave then", async t => {
     assert.equal(await page.isDisabled("#leaveRoom"), true, "it may be there in a moment")
     await page.clock.runFor(6000)
     assert.equal(await notice(), CANNOT)
-    assert.equal(await page.textContent("#roomNote"), "Leave to remove this room from your phone.")
+    assert.equal(await page.textContent("#roomNote"), "Leave to remove this session from your phone.")
     await shot(page, "guest-cannot-reach")
     await page.click("#leaveRoom")
     assert.deepEqual((await sent()).map(it => it.action), ["leave"])

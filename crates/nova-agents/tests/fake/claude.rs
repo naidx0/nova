@@ -362,7 +362,7 @@ impl Fake for Claude {
                     } else {
                         json!({"backgroundTaskId": "b7"})
                     };
-                    self.result("job", "It goes on", false, more);
+                    self.result("job", "Resuming", false, more);
                     return Some(In::Behind);
                 }
             }

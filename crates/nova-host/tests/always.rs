@@ -370,7 +370,7 @@ async fn an_address_that_was_allowed_opens_beside_the_session_and_is_the_persons
         assert!(pages(&w).is_empty(), "nothing opens before the person says so");
         let kind = AskKind::Permission { tool: Tool::Web, target: target.into(), always: false };
         let key = format!("{}{at}", nova_agents::OPENS);
-        let (text, why) = ("Open this address?".to_owned(), String::new());
+        let (text, why) = ("Allow opening this address?".to_owned(), String::new());
         p.tell(Event::Ask { key: key.clone(), kind, text, why, wants: Wants::Leave, helper: None, site: None }).await;
         w.until("a question", |w| w.asks(thing).len() > at).await;
         let ask = w.asks(thing).last().unwrap().id;
