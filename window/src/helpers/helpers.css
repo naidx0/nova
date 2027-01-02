@@ -39,6 +39,7 @@
 .helpers-name { font: var(--name); color: var(--words); }
 .helpers-on { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .helpers-on > .ico { flex: none; width: 16px; height: 16px; }
+.helpers-on > .computer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .helpers-model { min-width: 0; color: var(--words2); }
 .helpers-word { display: flex; min-width: 0; }
 .helpers-line > :last-child { text-align: right; white-space: nowrap; }
@@ -46,10 +47,10 @@
 .helpers-line.broke .helpers-word { color: var(--stopped); }
 /* In a narrow list the model stays beside the name and computer. Now has the second line, so names keep their room. */
 @container pane (max-width: 640px) {
-  .helpers-table { --line-on: 20px; --line-gap: 8px; --line-name: clamp(56px, var(--names) * .01em + 6px, calc(100% - 190px)); }
-  .helpers-on :is(.computer-name, .fades), .helpers-col-on { visibility: hidden; }
+  .helpers-table { --line-gap: 8px; --line-name: clamp(56px, var(--names) * .01em + 6px, calc(100% - 162px)); }
+  .helpers-table.says-where { --line-name: clamp(56px, var(--names) * .01em + 6px, calc(100% - 170px - var(--line-on))); }
   .helpers-line, .helpers-cols, .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) minmax(56px, 1fr) 62px; }
-  .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) 20px minmax(56px, 1fr) 62px; }
+  .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) var(--line-on) minmax(56px, 1fr) 62px; }
   .helpers-cols > :nth-last-child(2) { display: none; }
   .helpers-line { grid-template-rows: 18px 18px; row-gap: 0; }
   .helpers-line > .helper-sign { grid-column: 1; grid-row: 1 / 3; }
@@ -59,6 +60,11 @@
   .helpers-line > .helpers-on { grid-column: 3; grid-row: 1; }
   .helpers-line > .helpers-word { grid-column: 2 / -2; grid-row: 2; }
   .helpers-line > .helper-time { grid-column: -2; grid-row: 1 / 3; }
+}
+/* Only the smallest panes replace computer names with their signs. */
+@container pane (max-width: 500px) {
+  .helpers-table { --line-on: 20px; }
+  .helpers-on :is(.computer-name, .fades), .helpers-col-on { visibility: hidden; }
 }
 /* What one can do for it comes with the pointer, over the end of the line. */
 .helpers-starts { position: absolute; display: flex; align-items: center; top: 0; right: 0; height: 38px; padding: 0 10px 0 24px; border-radius: 10px; background: linear-gradient(var(--soft), var(--soft)), var(--kind); opacity: 0; pointer-events: none; }
