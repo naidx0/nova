@@ -9,7 +9,6 @@
 use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -51,9 +50,8 @@ pub struct Over {
     beats: f64,
     /// How many changes there were.
     changes: Cell<u64>,
-    /// The last of them that left stills there, and up to which one they were taken away.
-    stills: Cell<u64>,
-    gone: Arc<AtomicU64>,
+    /// No picture went out yet behind that of the last one.
+    newest: Cell<bool>,
     one: One,
 }
 
@@ -78,7 +76,6 @@ struct Given {
     moved: Vec<IDCompositionVisual2>,
     /// Which change it is.
     n: u64,
-    gone: Arc<AtomicU64>,
     one: One,
 }
 // SAFETY: this part of the system can be used from any thread, and `one` lets no two do so at once.
@@ -138,8 +135,7 @@ impl Over {
                     known: RefCell::default(),
                     beats: beats as f64,
                     changes: Cell::default(),
-                    stills: Cell::default(),
-                    gone: Arc::default(),
+                    newest: Cell::default(),
                     one: One::default(),
                 })
             }
@@ -168,15 +164,12 @@ impl Over {
         waits: bool,
     ) -> (Option<With>, Option<Behind>, Option<Does>) {
         let stills = !come.is_empty() || !go.is_empty();
-        // What lies there for the picture before goes behind this one. A change that went out with that picture took nothing away,
-        // so this is asked of what is gone and not of how many changes there were.
-        if !stills && moved.is_empty() && self.gone.load(Relaxed) >= self.stills.get() {
+        // What lies there for the picture before goes behind this one.
+        if !stills && moved.is_empty() && !self.newest.take() {
             return (None, None, None);
         }
         self.changes.update(|it| it + 1);
-        if stills {
-            self.stills.set(self.changes.get());
-        }
+        self.newest.set(stills);
         let hangs = |it: &Plays| (it.clip.clone(), it.at.get());
         let given = Arc::new(Given {
             device: self.device.clone(),
@@ -186,7 +179,6 @@ impl Over {
             go: go.iter().map(hangs).collect(),
             moved: moved.iter().map(|it| it.clip.clone()).collect(),
             n: self.changes.get(),
-            gone: self.gone.clone(),
             one: self.one.clone(),
         });
         let (then, last) = (given.clone(), given.clone());
@@ -319,8 +311,6 @@ impl Given {
     /// What was there for this picture goes, and for those before it: none of them can come any more. And so do these.
     fn leave(&self, picture: u64, moved: &[IDCompositionVisual2]) -> Result<()> {
         let mut leaves = self.one.lock().unwrap_or_else(PoisonError::into_inner);
-        // Also when it fails: then the card was lost, and nobody is to ask for this with each picture.
-        self.gone.fetch_max(picture, Relaxed);
         // SAFETY: as above.
         unsafe {
             moved.iter().try_for_each(|it| self.all.RemoveVisual(it))?;
