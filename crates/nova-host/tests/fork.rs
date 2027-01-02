@@ -305,3 +305,50 @@ async fn when_its_program_opens_no_copy_it_is_told_what_was_said() {
     assert_eq!(w.notes(new), ["Forked from Shop. a gets a summary."]);
     assert!(w.decisions.iter().all(|it| it.state != Decided::Open));
 }
+
+/// Its program reads all of a long session before it is there, and that can take longer than anybody waits.
+#[tokio::test]
+async fn when_a_copy_takes_too_long_it_is_told_what_was_said() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, _p) = shop(&mut w, &mut programs, "a", Some("p1")).await;
+    let new = fork(&mut w, thing).await;
+    a.slow.store(8_000, std::sync::atomic::Ordering::SeqCst);
+    w.say(new, "What was the number?").await;
+    w.wait(1_000).await;
+    a.slow.store(0, std::sync::atomic::Ordering::SeqCst);
+    let mut it = programs.next().await;
+    assert!(it.resume.is_none() && it.about.contains("4711"), "{:?} {}", it.resume, it.about);
+    it.answer("4711.").await;
+    w.ended(new, 2).await;
+    assert_eq!(w.notes(new), ["Forked from Shop. a gets a summary."]);
+}
+
+/// Each has the same file in what was said, and it goes with neither of them.
+#[tokio::test]
+async fn what_the_person_gave_the_first_one_stays_when_that_one_is_deleted() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    let given = folder.path().join("pasted").join("one");
+    std::fs::create_dir_all(&given).unwrap();
+    let file = given.join("bill.txt");
+    std::fs::write(&file, "twelve").unwrap();
+    let files = vec![file.display().to_string()];
+    let (item, mut act) = say(thing, "Read it");
+    let Act::Say { files: with, .. } = &mut act else { unreachable!() };
+    with.clone_from(&files);
+    w.ok(act).await;
+    programs.next().await.answer("Twelve.").await;
+    w.ended(thing, 1).await;
+    let new = fork(&mut w, thing).await;
+    w.ok(Act::Delete { id: thing }).await;
+    w.wait(300).await;
+    assert!(file.exists() && w.all(new).all(|it| it.id != item));
+    let said = w.all(new).find_map(|it| if let Body::Said(it) = &it.body { Some(it.files.clone()) } else { None });
+    assert_eq!(said, Some(files));
+}
