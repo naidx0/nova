@@ -281,7 +281,8 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
     }
 }
 
-/// This one first, then the way to the others, and what takes Nova away is the last of all.
+/// What is newest, then each computer, this one first, and the way to add one. Then what is about this one alone, and what takes
+/// Nova away is the last of all.
 #[test]
 fn computers_says_which_one_this_is_and_leads_to_the_others() {
     let mut s = opened();
@@ -292,10 +293,12 @@ fn computers_says_which_one_this_is_and_leads_to_the_others() {
     let text = s.says(".settings-page");
     let mut last = 0;
     for says in [
+        "What is new",
         &*here,
-        concat!("Nova ", env!("CARGO_PKG_VERSION")),
+        env!("CARGO_PKG_VERSION"),
+        "Add another computer",
+        "This computer",
         "Your work is kept in",
-        "Your other computers",
         "No telemetry",
         "Tell us what broke",
     ] {

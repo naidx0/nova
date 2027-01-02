@@ -66,8 +66,6 @@ struct All {
     full: HashMap<(String, Option<String>), Met>,
     /// Sessions whose next message waits for its plan, and for whom that is.
     own: HashMap<ThingId, Pick>,
-    /// Nobody waited for room, so who looks after them sleeps until somebody calls, or for as long as a plan is closed.
-    sleeps: bool,
 }
 
 /// The limit of a plan, as a turn met it.
@@ -159,13 +157,12 @@ impl All {
     }
 
     /// When it is looked at once more. Nothing: nobody waits.
-    fn next_look(&mut self, plans: &[Used]) -> Option<Duration> {
+    fn next_look(&self, plans: &[Used]) -> Option<Duration> {
         let line = self.line.values().map(|(_, pick)| self.full(pick, plans));
         let own = self.own.values().map(|pick| self.met(pick).map(|met| met.tries));
         // Who waits for room, or can go now, is looked at soon. A plan is not open before it is tried again.
-        let soonest = line.chain(own).map(|at| at.unwrap_or(0)).min();
-        self.sleeps = soonest != Some(0);
-        Some(match soonest? {
+        let soonest = line.chain(own).map(|at| at.unwrap_or(0)).min()?;
+        Some(match soonest {
             0 if self.unknown => SOON,
             0 => EVERY,
             at => Duration::from_millis((at - now()).max(0) as u64),
@@ -296,13 +293,12 @@ impl Swarm {
         all.works.insert(thing);
     }
 
-    /// A person wants it to begin now. One that stands in no line has begun, or soon does. Those behind it move up.
+    /// A person wants it to begin now. One that stands in no line has begun, or soon does.
     pub fn begins(&self, thing: ThingId) {
         let mut all = self.all();
         if all.steps_out(thing) {
             all.works.insert(thing);
             all.room.takes();
-            self.moves.notify_one();
         }
     }
 
@@ -466,8 +462,9 @@ impl Host {
         loops::held(self, "gives", name);
         // Or one that asked at the same moment was quicker, and gave it to this one.
         let mine = self.gives_places().contains(&thing) || self.swarm.all().works.contains(&thing);
-        // Two can have come in the same moment, so nobody can tell by the line that it was the first.
-        if !mine && self.swarm.all().sleeps {
+        // Who looks after the line sleeps while it is empty, and until the plan opens when all in it wait for that. Two that come at
+        // the same moment both find the other one there, so it is told of each.
+        if !mine {
             self.swarm.moves.notify_one();
         }
         mine

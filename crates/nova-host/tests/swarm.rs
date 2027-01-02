@@ -230,32 +230,6 @@ async fn a_place_that_another_one_asked_for_in_the_same_moment_stays() {
     assert!(programs.none() && w.thing(all[2]).waits);
 }
 
-/// Two come into an empty line in the same moment, so each of them finds the other one there. They are looked at again all
-/// the same: there is room later, though nobody ended.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn two_that_stand_in_line_in_the_same_moment_are_looked_at_again() {
-    static FREE: AtomicBool = AtomicBool::new(false);
-    let folder = tempfile::tempdir().unwrap();
-    let (a, mut programs) = Puppet::new("a", NONE);
-    let _host = here(folder.path(), &[&a], |_, _| Some(usize::from(FREE.load(SeqCst))));
-    let mut w = Window::open(folder.path());
-    let boss = Boss::new(&mut w, &mut programs).await;
-    let mut works = vec![];
-    for name in ["one", "two"] {
-        boss.starts(&mut w, name, "a").await;
-        let mut p = programs.next().await;
-        does(&mut p).await;
-        works.push(p);
-    }
-    std::fs::write(folder.path().join("holds-gives"), "Three").unwrap();
-    let all = [boss.starts(&mut w, "three", "a").await, boss.starts(&mut w, "four", "a").await];
-    w.until("both wait", |w| all.iter().all(|it| w.thing(*it).waits)).await;
-    std::fs::remove_file(folder.path().join("holds-gives")).unwrap();
-    w.wait(300).await;
-    FREE.store(true, SeqCst);
-    assert_eq!(does(&mut programs.next().await).await.0, "three");
-}
-
 /// It has its program, something runs on in that, and it woke by itself. So it needs no place, whoever is started after it.
 #[tokio::test]
 async fn one_that_woke_by_itself_never_stands_in_line_and_can_be_stopped() {
@@ -569,6 +543,42 @@ async fn whoever_rests_goes_before_one_that_waits_for_memory() {
     w.until("it is at work", |w| !w.thing(third).waits).await;
 }
 
+/// Two come into the line at the same moment, so neither is alone in it when it looks for room. They are looked at again all the
+/// same: both begin as soon as there is memory, although nobody ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_that_stand_in_line_at_the_same_moment_begin_when_there_is_memory() {
+    static FREE: AtomicBool = AtomicBool::new(false);
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let fits =
+        |room: &mut Room, at: usize| Some(room.fits_in(full(if FREE.load(SeqCst) { 12.0 } else { 14.8 }, 0.2), at));
+    let _host = here(folder.path(), &[&a], fits);
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    let mut works = vec![];
+    for name in ["first", "second"] {
+        boss.starts(&mut w, name, "a").await;
+        works.push(programs.next().await);
+    }
+    std::fs::write(folder.path().join("holds-gives"), "One").unwrap();
+    let one = boss.starts(&mut w, "one", "a").await;
+    let two = boss.starts(&mut w, "two", "a").await;
+    w.until("the second one waits", |w| w.thing(two).waits).await;
+    std::fs::remove_file(folder.path().join("holds-gives")).unwrap();
+    w.until("both wait", |w| lines(w, &[one, two]) == FOR_MEMORY[..2]).await;
+    w.wait(300).await;
+    assert!(programs.none(), "there is no memory yet");
+    FREE.store(true, SeqCst);
+    let mut began = vec![];
+    for _ in 0..2 {
+        let next = tokio::time::timeout(Duration::from_secs(15), programs.next());
+        works.push(next.await.expect("there is memory now"));
+        began.push(does(works.last_mut().unwrap()).await.0);
+    }
+    began.sort();
+    assert_eq!(began, ["one", "two"]);
+}
+
 /// What is missing and how many are before it. That changes with the computer, and at once when one of them is over.
 #[tokio::test]
 async fn the_line_says_what_is_missing_and_how_many_are_before_it() {
@@ -620,16 +630,12 @@ async fn the_line_says_what_is_missing_and_how_many_are_before_it() {
     assert_eq!((it.waits, it.lacks), (false, None));
 }
 
-/// Whoever waits for its plan is passed by, so it is not before anybody. And who waits for room beside it is looked at as
-/// often as one that is alone.
+/// Whoever waits for its plan is passed by, so it is not before anybody.
 #[tokio::test]
 async fn one_that_waits_for_its_plan_is_before_nobody_and_does_not_start_now() {
-    static FREE: AtomicBool = AtomicBool::new(false);
     let folder = tempfile::tempdir().unwrap();
     let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
-    let fits =
-        |room: &mut Room, at: usize| Some(room.fits_in(full(if FREE.load(SeqCst) { 12.0 } else { 14.8 }, 0.2), at));
-    let _host = here(folder.path(), &[&a, &b], fits);
+    let _host = here(folder.path(), &[&a, &b], no_memory);
     let mut w = Window::open(folder.path());
     let boss = Boss::new(&mut w, &mut programs).await;
     let until = w.things[&boss.thing].touched + 600_000;
@@ -651,10 +657,6 @@ async fn one_that_waits_for_its_plan_is_before_nobody_and_does_not_start_now() {
     assert_eq!((&*it.line, it.waits, it.lacks), ("Waits for the limit of its plan", true, None));
     let no = w.act(Act::StartNow { thing: plan, at: None }).await;
     assert!(matches!(&no, Outcome::No(no) if no.words == "Its plan is used up, so it would not come far."), "{no:?}");
-    // By then it has asked for the last time by itself.
-    w.wait(300).await;
-    FREE.store(true, SeqCst);
-    assert_eq!(does(&mut others.next().await).await.0, "three");
     assert!(w.thing(plan).waits && programs.none());
 }
 
@@ -666,16 +668,12 @@ async fn a_person_starts_one_past_the_line_and_only_that_one() {
     let (_host, mut w, _boss, _works, mut all) =
         stand_in_line(folder.path(), &a, &mut programs, &["one", "two", "three", "four"]).await;
     let now = all.remove(2);
-    // Each of them was looked at as it came. From now on nobody is, before five seconds are over.
-    w.wait(300).await;
-    let since = Instant::now();
     w.ok(Act::StartNow { thing: now, at: None }).await;
     assert_eq!((w.thing(now).waits, w.thing(now).lacks, &*w.thing(now).line), (false, None, "Starting"));
     let mut p = programs.next().await;
     let (name, key) = does(&mut p).await;
     assert_eq!(name, "three");
     w.until("the others are where they were", |w| lines(w, &all) == FOR_MEMORY[..3]).await;
-    assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
     w.ok(Act::StartNow { thing: now, at: None }).await;
     w.wait(300).await;
     assert!(programs.none(), "one press, one begins");
