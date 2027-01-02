@@ -572,6 +572,12 @@ fn a_plan_that_was_put_aside_waits_behind_the_next_message_too() {
         says(&mut world, "Never mind.");
         assert_eq!(is(&world), (false, false), "{aside}: who writes on past an open one is done with it");
         world.app.desk.puts_aside(home, &[plan], true);
+        for (settled, there) in [(true, false), (false, true)] {
+            world.app.desk.settle(home, settled);
+            world.act();
+            world.rest();
+            assert_eq!(is(&world).0, there, "settled: {settled}");
+        }
         world.writes(0, "List all prices");
         assert!(!is(&world).1, "what is written in it makes it another one, and nobody has seen that");
     }

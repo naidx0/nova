@@ -136,3 +136,36 @@ fn an_answered_card_waits_no_more() {
     w.rest();
     assert_eq!(w.app.desk.loose(t), None);
 }
+
+/// Its agent asks the same once more, in other words or with more in it: the older one is over, also when the person writes past
+/// the newer one. What is about something else waits on.
+#[test]
+fn a_card_that_was_put_aside_goes_when_its_agent_asks_the_same_anew() {
+    const ANEW: &str = "```ask\ntitle Before I begin\nWhich boxes do you want? | any of Small, *Large\n```";
+    const SAME: &str = "```ask\ntitle One more time\nWhich boxes? | any of Small, *Family\nOrder until | a day\n```";
+    const OTHER: &str = "```ask\ntitle The pictures\nWho takes them? | *You, A friend\n```";
+    for (newer, waits) in [(ANEW, false), (SAME, false), (OTHER, true)] {
+        let (mut w, t) = session();
+        let item = adds(&mut w, t, wrote(CARD));
+        w.app.desk.puts_aside(t, &[AtBox::Card(item, 0)], true);
+        said(&mut w, t, "And the prices?");
+        adds(&mut w, t, wrote(newer));
+        said(&mut w, t, "Later.");
+        assert_eq!(w.app.desk.loose(t).map(|it| it.0), waits.then_some(item), "{newer}");
+    }
+}
+
+/// Who settles a session is done with what it asked.
+#[test]
+fn in_a_settled_session_no_card_waits() {
+    let (mut w, t) = session();
+    let item = adds(&mut w, t, wrote(CARD));
+    w.app.desk.puts_aside(t, &[AtBox::Card(item, 0)], true);
+    said(&mut w, t, "And the prices?");
+    assert!(w.app.desk.loose(t).is_some());
+    w.app.desk.settle(t, true);
+    w.act();
+    w.rest();
+    assert!(w.app.desk.thing(t).unwrap().settled);
+    assert_eq!(w.app.desk.loose(t), None);
+}
