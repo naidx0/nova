@@ -22,6 +22,7 @@ const LINES: usize = 7;
 #[derive(Default)]
 pub struct Rests {
     on: Option<ThingId>,
+    /// When it comes, and once it is there since when.
     due: f64,
     said: bool,
     /// Since when nobody is on it any more.
@@ -94,7 +95,14 @@ pub fn beat(doc: &mut Document, nova: &Nova, thing: ThingId) -> Option<f64> {
         return Some(due);
     }
     let lies = doc.top_layer().is_some();
-    soon(doc, move |n| if lies { hush(n, thing) } else { n.my::<Rests>().said = true });
+    soon(doc, move |n| {
+        if lies {
+            return hush(n, thing);
+        }
+        let clock = n.clock;
+        let it = n.my::<Rests>();
+        (it.said, it.due) = (true, clock);
+    });
     None
 }
 
