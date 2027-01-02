@@ -6378,9 +6378,10 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
     assert!(quiet >= 4.5, "quiet words over white: {quiet}");
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        // What opens is as clear on both systems as 0.0.10 had it on a Mac.
+        // What opens is as clear on both systems, with the grey and the tint that it has where nobody chose.
         let y = behind / 255.0;
-        let clear = 255.0 * (0.035 + 0.965 * (0.045 + 0.295 * y * (1.3 - 0.3 * y)));
+        let (own, part) = (0.05 * 40.4 + 0.95 * 0.14 * 120.0, 0.05 + 0.95 * 0.14);
+        let clear = own + (1.0 - part) * 255.0 * (0.045 + 0.295 * y * (1.3 - 0.3 * y));
         assert!((f32::from(is) - clear).abs() < 3.0, "{ground} comes through as {is}, not as {clear}");
     }
 }
