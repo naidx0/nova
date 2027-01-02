@@ -442,6 +442,12 @@ impl Desk {
         }
     }
 
+    /// What was sent, in the talk of the one who hears it, when that talk is here: all its words, and how it stands.
+    pub fn heard_there(&self, it: &Passed) -> Option<&Said> {
+        let said = self.chat(it.to).filter(|_| !it.answer)?.item(it.id)?;
+        if let Body::Said(said) = &said.body { Some(said) } else { None }
+    }
+
     /// "Till to Prices", and in the talk of one of them, `me`, only the other one: "To Prices", "From Till".
     pub fn between(&self, it: &Passed, me: Option<ThingId>) -> String {
         match me {

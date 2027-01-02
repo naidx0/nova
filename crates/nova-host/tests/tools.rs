@@ -4573,3 +4573,85 @@ async fn a_fork_may_read_what_the_first_one_may_at_the_press_and_no_more() {
         assert!(said[0].contains("name the page again with @") && p.w.pages.is_empty(), "{said:?}");
     }
 }
+
+/// How long the words of an agent are on their way, beside those of the person: until they stand in the other talk, and until
+/// that agent has them. Only a measure, with nothing that it asks for.
+#[tokio::test]
+#[ignore = "a measure"]
+async fn how_long_words_are_on_their_way() {
+    const MANY: usize = 40;
+    let mut p = Place::new();
+    let shop = p.project("shop").await;
+    let (search, boss) = (p.thread(shop, "Speed up the search").await, p.thread(shop, "Boss").await);
+    let to = short(search.0);
+    // Talks as long as those of a working day.
+    let long: usize = std::env::var("NOVA_LONG").map_or(0, |it| it.parse().unwrap());
+    for thing in [search, boss].into_iter().filter(|_| long > 0) {
+        for part in 0..long.div_ceil(500) {
+            let all: Vec<_> = (0..250).map(|n| format!("say Words {part} {n}\nread file{n}.ts")).collect();
+            p.w.say(thing, &all.join("\n")).await;
+            p.w.until("it is long", |w| w.ends(thing).len() > part).await;
+        }
+    }
+    let middle = |mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        format!("{:.0} ms, worst {:.0}", all[all.len() / 2], all[all.len() - 1])
+    };
+    let has = |w: &desk::Window, text: &str| w.all(search).any(|it| matches!(&it.body, Body::Said(said) if said.text.contains(text)));
+    let reads = |w: &desk::Window, text: &str| w.words(search).iter().any(|it| it.contains(text));
+    for busy in [true, false] {
+        if busy {
+            p.w.say(search, "say at it\nwait").await;
+            p.w.until("its work", |w| w.words(search).last() == Some(&"at it")).await;
+        }
+        let (mut stands, mut read) = (vec![], vec![]);
+        for n in 0..MANY {
+            let (word, begun) = (format!("person{busy}{n}."), Instant::now());
+            p.w.ok(say_now(search, &format!("say {word}")).1).await;
+            p.w.until("it stands there", |w| has(w, &word)).await;
+            stands.push(begun.elapsed().as_secs_f64() * 1000.0);
+            p.w.until("it is read", |w| reads(w, &word)).await;
+            read.push(begun.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("busy {busy}, person: stands {}, read {}", middle(stands), middle(read));
+        let (mut stands, mut read, mut told) = (vec![], vec![], vec![]);
+        for n in 0..MANY {
+            let (word, go) = (format!("agent{busy}{n}."), format!("go{busy}{n}."));
+            let say = tool("say", json!({"to": to, "words": format!("say {word}")}));
+            p.w.say(boss, &format!("say {go}\n{say}\nsay told{go}")).await;
+            p.w.until("it begins", |w| w.words(boss).iter().any(|it| *it == go)).await;
+            let begun = Instant::now();
+            p.w.until("it stands there", |w| has(w, &word)).await;
+            stands.push(begun.elapsed().as_secs_f64() * 1000.0);
+            p.w.until("it is read", |w| reads(w, &word)).await;
+            read.push(begun.elapsed().as_secs_f64() * 1000.0);
+            p.w.until("it went on", |w| !w.busy(boss)).await;
+            told.push(begun.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("busy {busy}, agent: stands {}, read {}, its turn ends {}", middle(stands), middle(read), middle(told));
+        if busy {
+            p.w.act(Act::Stop { thing: search }).await;
+            p.w.until("it stopped", |w| !w.busy(search)).await;
+        }
+    }
+    // And an answer: from its last word until it stands in the talk of who asked and had ended its turn.
+    for many in [1, 2] {
+        let mut back = vec![];
+        for n in 0..10 {
+            let word = format!("answer{many}{n}.");
+            let ask = tool("say", json!({"to": to, "words": format!("sleep 300\nsay {word}"), "wait": true}));
+            p.w.say(boss, &if many == 1 { "say first".into() } else { format!("{ask}\nsay asked") }).await;
+            if many == 1 {
+                p.w.until("it rests", |w| !w.busy(boss)).await;
+                p.w.say(boss, &ask).await;
+            }
+            p.w.until("its answer", |w| reads(w, &word)).await;
+            let begun = Instant::now();
+            let came = |w: &desk::Window| w.all(boss).any(|it| matches!(&it.body, Body::Said(said) if !said.answers.is_empty() && said.text.contains(&word)) || matches!(&it.body, Body::Words { text, .. } if text.contains(&word)));
+            p.w.until("it came", came).await;
+            back.push(begun.elapsed().as_secs_f64() * 1000.0);
+            p.w.until("both rest", |w| !w.busy(boss) && !w.busy(search)).await;
+        }
+        println!("an answer, way {many}: {}", middle(back));
+    }
+}

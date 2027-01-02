@@ -986,12 +986,15 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
                 |it: &(Passed, &str)| if it.1.is_empty() { it.0.line.to_string() } else { it.1.trim_end().into() };
             let one = |it: &Talk| {
                 let name = nova.desk.name_then(it.other, it.newest.name);
+                let to = if it.asked.is_some() { "To " } else { "" };
                 let says = if *open {
                     it.all.iter().map(whole).collect::<Vec<_>>().join("\n\n")
                 } else {
-                    it.newest.line.to_string()
+                    let back = it.answer().into_iter();
+                    it.asked.iter().chain(back).map(|it| &*it.line).collect::<Vec<_>>().join("\n")
                 };
-                format!("{name}: {says}")
+                let says = if says.is_empty() { it.newest.line.to_string() } else { says };
+                format!("{to}{name}: {says}")
             };
             all.iter().map(one).collect::<Vec<_>>().join("\n")
         }
@@ -2042,10 +2045,15 @@ fn brings(nova: &Nova, it: &Line) -> Option<(ThingId, uuid::Uuid, &'static str)>
     Some((page, drew.went?, crate::canvas::replaced::offers(nova, page, drew)?))
 }
 
-/// Another number whenever a line between agents looks different.
+/// Another number whenever a line between agents looks different by something that is not in this talk.
 fn names(nova: &Nova, all: &[Talk]) -> u64 {
     let mut hash = DefaultHasher::new();
-    all.iter().for_each(|it| nova.desk.name_then(it.other, it.newest.name).hash(&mut hash));
+    for it in all {
+        nova.desk.name_then(it.other, it.newest.name).hash(&mut hash);
+        super::passed::stands(nova, it).hash(&mut hash);
+        // All of what was sent can be read where the other talk has come.
+        it.all.iter().for_each(|it| nova.desk.heard_there(&it.0).is_some().hash(&mut hash));
+    }
     hash.finish()
 }
 

@@ -486,13 +486,15 @@
 .hop-line > .hop-says { position: absolute; inset: 0; line-height: 22px; animation: hop-comes var(--slides) var(--lands); }
 .hop-line > .hop-says.bye { opacity: 0; transform: translateY(-20px); transition: transform var(--slides) var(--lands), opacity var(--slides) var(--lands); }
 @keyframes hop-comes { from { opacity: 0; transform: translateY(20px); } }
-/* Its words end where the other figures do. */
-.hop-many { flex: none; margin-right: -10px; font: var(--second); color: var(--words3); }
-.hop-many:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--words); }
+.hop-many, .hop-at { flex: none; font: var(--second); color: var(--words3); }
+/* What came back stands under what it answers, its words under the name there. */
+.hops .hop-back .hop-who { display: grid; place-items: center; width: 15px; }
+.hop-back .hop-says { color: var(--words2); }
 .hop-never { color: var(--bad); }
 .hop-one + .hop-one { margin-top: 12px; }
-.hop-every { width: max-content; margin: 10px 0 0 -10px; font: var(--second); color: var(--words3); }
-.hop-every:hover { color: var(--words); }
+.hop-ways { display: flex; flex-wrap: wrap; margin: 10px 0 0 -10px; }
+.hop-ways > .act { font: var(--second); color: var(--words3); }
+.hop-ways > .act:hover { color: var(--words); }
 .hop-by > .hop-all { margin-left: auto; }
 .hop-by { display: flex; align-items: center; gap: 10px; margin: 0; font: var(--second); color: var(--words3); }
 .hop-when:empty { display: none; }

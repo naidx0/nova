@@ -310,7 +310,7 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
                 s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.5).collect::<Vec<_>>()
             };
             let (hops, work) = (of(&mut s, ".row-hops .work-head"), of(&mut s, ".told-does"));
-            assert!(hops.len() == 2 && !work.is_empty(), "{wide}: {}", s.text());
+            assert!(hops.len() == 6 && !work.is_empty(), "{wide}: {} {}", hops.len(), s.text());
             let (left, right) = (hops[0][0], hops[0][0] + hops[0][2]);
             // The part that they came into is folded, and they stay (99, #743): at the edge of the words, over the steps of the next.
             let same = |it: &[f32; 4]| {
@@ -319,11 +319,10 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
             };
             assert!(hops.iter().chain(&work).all(same), "{wide}: {hops:?} and {work:?}");
             // Its words end there, and not the room around them that is lit under the hand.
-            let many = of(&mut s, ".row-hops .hop-many > *");
-            assert!(
-                many.len() == 2 && many.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6),
-                "{wide}: {many:?} and {right}"
-            );
+            let ends = of(&mut s, ".row-hops .hop-at");
+            let waits = s.all(".row-hops .work-head > .hop-all").len();
+            let at = |it: &&[f32; 4]| (it[0] + it[2] - right).abs() < 0.6;
+            assert!(ends.iter().filter(at).count() == 6 - waits && waits == 1, "{wide}: {ends:?} and {right}");
             let failed = of(&mut s, ".told-now .told-wrong");
             assert!(!failed.is_empty(), "the step that failed says so in its line, also when the turn is opened");
             assert!(failed.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6), "{wide}: {failed:?} and {right}");
@@ -331,7 +330,7 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
             assert!(says.iter().all(|it| it[2] > 60.0), "{wide}: nothing of its words is left: {says:?}");
             // Nothing in a row lies on something else there.
             for row in s.all(".row-hops .work-head") {
-                let ids: Vec<_> = [".hop-names", ".hop-line", ".hop-when", ".hop-all", ".hop-many"]
+                let ids: Vec<_> = [".hop-names", ".hop-line", ".hop-many", ".hop-when", ".hop-at", ".hop-all"]
                     .iter()
                     .flat_map(|what| s.window.ui.query_all_in(row, what).unwrap())
                     .collect();
@@ -340,14 +339,14 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
                 let apart = parts.windows(2).all(|it| it[0].x + it[0].w <= it[1].x + 0.6);
                 assert!(apart, "{wide}: {parts:?}");
             }
-            s.press_with(s.all(".hop-many")[1], PointerButton::Primary);
+            s.press_with(s.all(".row-hops .work-line")[1], PointerButton::Primary);
             s.run(400.0);
-            let (every, one) = (of(&mut s, ".hop-every"), of(&mut s, ".hop-one"));
+            let (every, one) = (of(&mut s, ".hop-there"), of(&mut s, ".hop-one"));
             assert!(
                 (every[0][0] + 10.0 - one[0][0]).abs() < 0.6 && every[0][2] < 160.0,
                 "{wide}: {every:?} under {one:?}"
             );
-            s.press_with(s.all(".hop-many")[1], PointerButton::Primary);
+            s.press_with(s.all(".row-hops .work-line")[1], PointerButton::Primary);
             s.run(400.0);
         }
     }
@@ -372,13 +371,13 @@ fn the_way_to_the_messages_of_a_helper_ends_with_the_numbers() {
             let all = s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.5);
             all.map(|it| it[0] + it[2]).collect::<Vec<_>>()
         };
-        let (way, many) = (ends(&mut s, ".job-one > .hop-all > *"), ends(&mut s, ".row-hops .hop-many > *"));
+        let (way, many) = (ends(&mut s, ".job-one > .hop-all > *"), ends(&mut s, ".row-hops .hop-at"));
         assert!(!way.is_empty() && !many.is_empty(), "{wide}: {}", s.text());
         assert!((way[way.len() - 1] - many[0]).abs() < 0.6, "{wide}: {way:?} and {many:?}");
     }
 }
 
-/// When it is the very first thing in a talk, the buttons in the corner do not lie on its count.
+/// When it is the very first thing in a talk, the buttons in the corner do not lie on its hour.
 #[test]
 fn messages_that_stand_first_leave_the_buttons_their_room() {
     let (mut s, _, other) = three();
@@ -395,7 +394,7 @@ fn messages_that_stand_first_leave_the_buttons_their_room() {
         let first = s.all(".talk-row")[0];
         assert!(s.window.ui.has_class(first, "row-hops"), "{wide}: {}", s.text());
         let ([x, _, w, _], [left, ..]) =
-            (s.rect(s.one(".row-hops .hop-many")), s.rect(s.one(".pane.on .head-floats > .pane-head")));
+            (s.rect(s.all(".row-hops .hop-at")[0]), s.rect(s.one(".pane.on .head-floats > .pane-head")));
         assert!(x + w <= left + 0.6, "{wide}: it ends at {} and the buttons begin at {left}", x + w);
     }
 }
@@ -409,8 +408,8 @@ fn what_failed_is_red_beside_the_messages_of_a_turn_that_is_shut() {
     let it = thing(&s);
     s.window.nova.act(|d| d.stand(it, u64::MAX));
     s.run(600.0);
-    assert_eq!((s.all(".hops .hop-line").len(), s.each(".row-fold .told-wrong")), (2, vec!["2 failed".to_owned()]));
-    assert!(s.each(".hop-line")[1].starts_with("It went wrong"), "{:?}", s.each(".hop-line"));
+    assert_eq!((s.all(".hops .hop-line").len(), s.each(".row-fold .told-wrong")), (6, vec!["2 failed".to_owned()]));
+    assert!(s.each(".hop-line")[4].starts_with("It went wrong"), "{:?}", s.each(".hop-line"));
 }
 
 /// `NOVA_PICTURES=<folder>`: messages in a turn that works, that is shut and that is opened, and all of theirs.
