@@ -6,7 +6,7 @@ exclude = ["vendor"]
 [package]
 name = "nova-window"
 description = "Nova's window: it draws what `nova-desk` knows and hands presses over."
-version = "0.0.12"
+version = "0.0.15"
 edition = "2024"
 license = "MIT"
 publish = false
