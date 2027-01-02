@@ -327,7 +327,7 @@ fn sign_out(at: usize, agent: String, it: Account) -> MenuItem {
     item(Icon::X, "Sign out", move |n| signs_out(n, at, &agent, &it.id, &it.sign_out))
 }
 
-/// Of several accounts only this one goes. On the other computers it is the one that the person calls the same.
+/// Of several accounts only this one goes, here and on the other computers.
 pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, id: &str, command: &str) {
     nova.shut_over();
     let (d, what) = (&nova.desk, nova.desk.account_at(at, agent, id));

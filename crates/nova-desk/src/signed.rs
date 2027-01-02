@@ -11,7 +11,7 @@ use crate::{
     works::{self, Same},
 };
 use nova_model::{
-    Act, AgentInfo, Get, HostId, Ms, OutOf, Server, ServerId, SignOut, Signed, SignedSite, account_key,
+    Account, Act, AgentInfo, Get, HostId, Ms, OutOf, Server, ServerId, SignOut, Signed, SignedSite, account_key,
     health::{Is, Part},
     of_account,
     servers::{Login, NO_KEY, NO_PASSWORD, WANTS_KEY, Works},
@@ -31,9 +31,10 @@ const WHEN: [[&str; 2]; 4] = [
 pub enum What {
     /// Whatever it is.
     All,
+    /// With all of its accounts on each computer, so only for a press that says so.
     Agent(String),
-    /// One of several accounts of an agent, by what the person calls it: Nova does not know whose it is. Never in the list.
-    Account(String, String),
+    /// The one account that a press was about, see `Desk::account_at`. Never in the list.
+    Account(String, One),
     /// One of the plans that an agent works with, as `OutOf::Plan` has it. Never in the list.
     Plan(String, String),
     GitHub,
@@ -41,6 +42,38 @@ pub enum What {
     Server(ServerId),
     /// See `nova_model::site_of`.
     Site(String),
+}
+
+/// Which account of an agent it is, in what other computers can know of it too.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct One {
+    /// Whose it is, see `nova_model::health::Used::of`.
+    mark: Option<u16>,
+    /// What the person calls it.
+    name: Option<String>,
+    /// Its agent has no other one there.
+    only: bool,
+}
+
+impl One {
+    /// Whose they are says most, then how the person calls them. Where that is not known of both, each has to be the only one.
+    fn is(&self, it: &Self) -> bool {
+        match (self.mark, it.mark, &self.name, &it.name) {
+            (Some(one), Some(other), ..) => one == other,
+            (.., Some(one), Some(other)) => one == other,
+            _ => self.only && it.only,
+        }
+    }
+}
+
+/// An account on one computer.
+struct There {
+    /// As `account_key` writes it.
+    key: String,
+    one: One,
+    signed_in: Option<bool>,
+    /// Its maker has a command that signs out of it.
+    can: bool,
 }
 
 /// How it stands on one computer.
@@ -84,7 +117,7 @@ struct Leaves<'a> {
     sites: HashMap<&'a str, Ms>,
     every_site: Option<Ms>,
     servers: HashSet<ServerId>,
-    agents: HashSet<&'a str>,
+    accounts: HashSet<&'a str>,
     github: bool,
 }
 
@@ -99,7 +132,7 @@ impl<'a> Leaves<'a> {
                 }
                 OutOf::Site(site) => _ = it.sites.insert(site, out.at),
                 OutOf::Service(id) => _ = it.servers.insert(*id),
-                OutOf::Account(key) => _ = it.agents.insert(of_account(key).0),
+                OutOf::Account(key) => _ = it.accounts.insert(key),
                 OutOf::Github => it.github = true,
                 // No line has one plan alone.
                 OutOf::Plan(..) | OutOf::Unknown(_) => {}
@@ -186,7 +219,7 @@ pub fn signs(d: &Desk) -> Signs {
     for it in on.iter().filter_map(|h| d.agents_at(*h)).flatten().filter(|it| known.insert(&*it.name)) {
         let of = |h: &usize| d.agents_at(*h)?.iter().find(|one| one.name == it.name);
         let how = |(h, leaves): (&usize, &Leaves)| match of(h).map(of_agent) {
-            Some(How::In) => leaves.of(leaves.agents.contains(&*it.name)),
+            Some(How::In) => leaves.of(leaves.accounts.iter().any(|key| of_account(key).0 == it.name)),
             Some(how) => how,
             None if d.agents_at(*h).is_some() => How::Lacks,
             None => How::Unknown,
@@ -271,10 +304,8 @@ impl Desk {
                 let accounts: Vec<&str> = accounts.unwrap_or_else(|| vec![""]);
                 accounts.into_iter().map(|id| (OutOf::Account(account_key(name, id)), 0)).collect()
             }
-            What::Account(agent, name) => {
-                let all = self.accounts(h, agent).into_iter().flat_map(|it| &it.all);
-                let all = all.filter(|it| it.name == *name && !it.sign_out.is_empty());
-                all.map(|it| (OutOf::Account(account_key(agent, &it.id)), 0)).collect()
+            What::Account(agent, one) => {
+                self.its(h, agent, one).into_iter().map(|it| (OutOf::Account(it.key), 0)).collect()
             }
             What::Plan(agent, plan) => {
                 let all = self.agents_at(h).into_iter().flatten();
@@ -299,27 +330,63 @@ impl Desk {
         }
     }
 
-    /// The account of an agent that a press at that computer is about.
-    pub fn account_at(&self, h: usize, agent: &str, id: &str) -> What {
-        let one = self.accounts(h, agent).filter(|it| it.several()).and_then(|it| it.get(id));
-        one.map_or_else(|| What::Agent(agent.into()), |it| What::Account(agent.into(), it.name.clone()))
+    /// The accounts of an agent on that computer.
+    fn ones(&self, h: usize, agent: &str) -> Vec<There> {
+        let mut all = self.agents_at(h).into_iter().flatten();
+        let Some(it) = all.find(|it| it.name == agent && it.version.is_some() && !it.out) else { return vec![] };
+        let there = |id: &str, name: Option<&str>, only, signed_in, can| {
+            let key = account_key(agent, id);
+            let mark = self.hosts[h].plans.iter().find(|it| it.agent == key).and_then(|it| it.of);
+            There { key, one: One { mark, name: name.map(Into::into), only }, signed_in, can }
+        };
+        let Some(all) = &it.accounts else { return vec![there("", None, true, it.signed_in, it.can.signs_out)] };
+        let one =
+            |it: &Account| there(&it.id, all.called(&it.id), !all.several(), it.signed_in, !it.sign_out.is_empty());
+        all.all.iter().map(one).collect()
     }
 
-    /// Of which computers the question speaks when it is pressed at this one.
+    /// What this account is on that computer. Where more than one could be meant nobody is signed out on a guess.
+    fn its(&self, h: usize, agent: &str, one: &One) -> Vec<There> {
+        let mut all: Vec<_> = self.ones(h, agent).into_iter().filter(|it| one.is(&it.one)).collect();
+        if all.len() > 1 {
+            all.retain(|it| one.mark.is_some() && it.one.mark == one.mark);
+        }
+        all.retain(|it| it.can);
+        all
+    }
+
+    /// The account of an agent that a press at that computer is about. Each other computer looks for the same one: it can have
+    /// more of them, or call it something else.
+    pub fn account_at(&self, h: usize, agent: &str, id: &str) -> What {
+        let key = account_key(agent, id);
+        let one = self.ones(h, agent).into_iter().find(|it| it.key == key || it.one.only).map(|it| it.one);
+        What::Account(agent.into(), one.unwrap_or_default())
+    }
+
+    /// Of which computers the question speaks when it is pressed at this one. Where another account stays that it could be taken
+    /// to be about too, it names those that it is about.
     pub fn asks_on(&self, what: &What, at: usize) -> Vec<usize> {
-        if self.in_too(what, at).is_empty() { vec![at] } else { own(self) }
+        let (others, own) = (self.in_too(what, at), own(self));
+        let stays = |h: &usize| {
+            let What::Account(agent, one) = what else { return false };
+            let its = self.its(*h, agent, one);
+            let mut all = self.ones(*h, agent).into_iter().filter(|it| one.only || it.one.name == one.name);
+            *h != at && all.any(|it| it.signed_in != Some(false) && !its.iter().any(|its| its.key == it.key))
+        };
+        if others.is_empty() || own.iter().any(stays) { [vec![at], others].concat() } else { own }
     }
 
     /// The other computers on which somebody is in there as well, or which did not say that nobody is.
     pub fn in_too(&self, what: &What, at: usize) -> Vec<usize> {
-        let all = signs(self);
+        let (all, outs) = (signs(self), self.outs());
         let first = if let What::Server(id) = what { Same::new(self).first(*id).map(What::Server) } else { None };
         let line = all.lines.iter().find(|it| it.what == *first.as_ref().unwrap_or(what));
         let is_in = |(n, h): &(usize, usize)| match what {
             What::All | What::Plan(..) => true,
-            What::Account(agent, name) => {
-                let mut its = self.accounts(*h, agent).into_iter().flat_map(|it| &it.all);
-                its.any(|it| it.name == *name && it.signed_in != Some(false))
+            What::Account(agent, one) => {
+                let leaves = Leaves::new(self, *h, &outs);
+                let is_in = |it: &There| it.signed_in != Some(false) && !leaves.accounts.contains(&*it.key);
+                !leaves.all && self.its(*h, agent, one).iter().any(is_in)
             }
             _ => line.is_some_and(|it| matches!(it.how[*n], How::In | How::Unknown)),
         };
