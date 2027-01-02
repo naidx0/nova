@@ -446,3 +446,27 @@ fn what_can_be_in_a_group_does_not_depend_on_what_one_sees() {
     assert_eq!([plain, closed, pinned, boss, worker].map(can), [true; 5]);
     assert_eq!([settled, helper, inside, nova, ThingId::new()].map(can), [false; 5]);
 }
+
+/// The last valid millisecond must remain a manual order after another move or rename.
+#[test]
+fn heads_at_the_last_valid_millisecond_stay_valid() {
+    for rename in [false, true] {
+        let mut w = world(1);
+        let nova = w.app.desk.nova().unwrap();
+        let last = 253_402_300_799_999;
+        let order = Sorted { by: SortedBy::Hand, hand: vec!["Print".into()], at: last };
+        w.all[0].change(nova, |it| it.heads = Some(order));
+        w.rest();
+        if rename {
+            w.app.desk.rename_group("Print", "Zebra");
+            w.act();
+        } else {
+            puts(&mut w, "Website", Some("Print"));
+        }
+        w.rest();
+        let order = kept(&w, 0).expect("the engine kept the manual order");
+        assert_eq!(order.at, last, "rename {rename}: clamp below the invalid sentinel");
+        assert!(order.rank().is_some(), "rename {rename}: a manual order still counts");
+        assert!(order.hand.iter().any(|it| it == if rename { "Zebra" } else { "Website" }));
+    }
+}

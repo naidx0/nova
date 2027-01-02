@@ -965,3 +965,60 @@ fn what_an_order_costs() {
     }
     crate::tests::notes("what-an-order-costs", &says);
 }
+
+/// A collapsed browser bundle can carry sessions beside its pages. All eligible sessions go together.
+#[test]
+fn a_collapsed_bundle_begins_a_new_group_with_all_its_sessions() {
+    use nova_desk::{Bundle, Hold, Onto, Side, Strip};
+    use nova_model::{Kind, Profile};
+
+    let (mut s, all) = sessions(&["Till", "Receipt", "Outside"]);
+    let bundle = Bundle { name: "Receipts".into(), colour: 2 };
+    let mut tabs = vec![];
+    for n in 0..2 {
+        let page = s.window.nova.act(|d| d.new_tab(Strip::Browser));
+        s.window.nova.act(|d| {
+            d.start(
+                page,
+                Kind::Page { url: format!("https://receipt{n}.example/"), profile: Profile::Mine },
+                "Receipt page",
+            );
+        });
+        s.until("the page tab", |s| s.window.nova.desk.tabs().iter().any(|t| t.main.thing() == Some(page)));
+        let tab = s.window.nova.desk.tabs().iter().find(|t| t.main.thing() == Some(page)).unwrap().id;
+        s.window.nova.act(|d| d.bundle(tab, Some(&bundle)));
+        tabs.push(tab);
+    }
+    assert!(!super::can_begin(&s.window.nova, Some(Hold::Bundle(tabs[0]))), "pages alone cannot begin one");
+    for (tab, session) in tabs.iter().zip(&all) {
+        s.window.nova.act(|d| {
+            d.go_tab(*tab);
+            let pane = d.tab().unwrap().at;
+            d.put_down(Hold::Thing(*session), Onto::Pane(pane, Side::Right));
+        });
+    }
+    s.window.nova.act(|d| {
+        d.pin(all[0], true);
+        d.fold_bundle(&bundle);
+    });
+    s.run(600.0);
+    assert!(super::can_begin(&s.window.nova, Some(Hold::Bundle(tabs[0]))), "sessions beside the pages are groupable");
+    let head = s.one(".bundle.folded");
+    let from = s.middle(head);
+    let to = s.middle(s.one(".left .list"));
+    s.carries(from, to);
+    s.run(200.0);
+    let to = s.middle(s.one(NEW));
+    moves(&mut s, to);
+    moves(&mut s, to);
+    assert_eq!(s.says(".gives-to"), "Into a new group");
+    lets_go(&mut s, to);
+    for id in &all[..2] {
+        let it = s.window.nova.desk.thing(*id).unwrap();
+        assert_eq!(it.group.as_deref(), Some("New group"));
+        assert!(!it.pinned);
+    }
+    assert_eq!(s.window.nova.desk.thing(all[2]).unwrap().group, None);
+    assert_eq!(s.all("#naming").len(), 1);
+    assert!(s.all(NEW).is_empty());
+}
