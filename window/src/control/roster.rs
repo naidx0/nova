@@ -431,7 +431,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                 <h3 class="shop-head">"Add provider"</h3>
                 for (id, label, sign, does) in adds.iter(), key = id.clone() {
                     <div class="roster-row">
-                        <span class="shop-line roster-still"><i class="shop-sign"><i:{*sign}/></i><b class="roster-of">{label}</b></span>
+                        <span class="shop-line roster-still"><i class="shop-sign"><i:{*sign}/></i><b class="roster-of">{label}</b><span class="roster-whose fades">"Works with many providers"</span></span>
                         <span class="roster-end"><button id={id.clone()} class="act" data-does="provider" aria-label={format!("Add provider to {label}")} on:click={Press::clone(does)}>"Add"</button></span>
                     </div>
                 }
