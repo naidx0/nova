@@ -7,6 +7,8 @@
 //!
 //! `NOVA_PICTURES=<folder>` and `look_tests:: --ignored`. The names are entry, thing, moment, look and width.
 
+#[path = "look_agents_tests.rs"]
+mod agents_page;
 #[path = "look_icons_tests.rs"]
 mod icons;
 
