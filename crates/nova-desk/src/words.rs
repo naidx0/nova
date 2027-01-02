@@ -1312,6 +1312,10 @@ pub fn left(steps: usize) -> String {
     if steps == 1 { "1 step left".into() } else { format!("{steps} steps left") }
 }
 
+pub fn done(steps: usize) -> String {
+    format!("{steps} done")
+}
+
 pub fn plan(done: usize, all: usize) -> String {
     format!("{done} of {all}")
 }
