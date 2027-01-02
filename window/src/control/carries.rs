@@ -43,15 +43,17 @@ pub enum Does {
     All(Next),
     Things(Next),
     Passwords(&'static str),
-    /// What another computer changed here is as it was before.
-    Changed,
+    /// What another computer changed here is as it was before. `long`: also what is no news any more.
+    Changed {
+        long: bool,
+    },
 }
 
 impl Does {
     pub fn says(self) -> &'static str {
         match self {
             Self::All(next) | Self::Things(next) => next.says(),
-            Self::Changed => Next::Back.says(),
+            Self::Changed { .. } => Next::Back.says(),
             Self::Passwords(says) => says,
         }
     }
@@ -130,22 +132,25 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
     all
 }
 
-fn news(nova: &Nova) -> Vec<Line> {
-    let changed = nova.desk.carry_changed().into_iter().map(|(by, says)| Line {
+fn changed(nova: &Nova, long: bool) -> impl Iterator<Item = Line> {
+    nova.desk.carry_changed(long).into_iter().map(move |(by, says)| Line {
         road: by.clone(),
         name: by,
         made: Kind::default(),
         says,
         whole: true,
         passwords: false,
-        next: Some(Does::Changed),
+        next: Some(Does::Changed { long }),
         came: false,
         works: false,
         old: false,
         news: true,
         chooses: false,
-    });
-    lines(nova).into_iter().filter(|it| it.news).chain(changed).collect()
+    })
+}
+
+fn news(nova: &Nova) -> Vec<Line> {
+    lines(nova).into_iter().filter(|it| it.news).chain(changed(nova, false)).collect()
 }
 
 /// Something is new on another computer, or came just now.
@@ -156,6 +161,11 @@ pub fn any(nova: &Nova) -> bool {
 /// All of it that is news, each with its press.
 pub fn over(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     draws(doc, at, &news(nova), "over", None)
+}
+
+/// On the page of this computer: what was changed here, for as long as it can come back.
+pub fn on_this(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    draws(doc, at, &changed(nova, true).collect::<Vec<_>>(), "kept", None)
 }
 
 /// `back`: so many that came from there can go again, and the line says what of it.
@@ -214,7 +224,7 @@ pub fn goes(nova: &mut Nova, road: &str, does: Does) {
             extensions::brings_over(nova, road, None);
         }
         Does::Passwords(_) => crossing::bring(nova, road),
-        Does::Changed => nova.desk.carry_changed_back(road),
+        Does::Changed { long } => nova.desk.carry_changed_back(road, long),
         Does::Things(Next::Bring | Next::Sync) => extensions::brings_over(nova, road, None),
         Does::Things(Next::Cancel) => nova.desk.carry_shut(road),
         Does::Things(Next::Again) => asks(nova, road, true),

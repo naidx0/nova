@@ -157,8 +157,11 @@ pub struct Swapped {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Words {
     pub path: String,
-    /// Empty: there is nothing in it that one can read.
+    /// Empty and not cut: there is nothing in it that one can read.
     pub lines: Vec<Line>,
+    /// More of it is not the same than what is in here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// What came of taking one back.
@@ -168,9 +171,12 @@ pub struct Undone {
     /// Why it stays as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    /// That computer is away, and one can try again.
+    /// That computer is away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// Nothing of it is kept any more. Else one can try again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 /// A window of this computer to its own engine, and nobody else.
@@ -235,8 +241,8 @@ pub enum FromCarry {
         decided: Vec<Uuid>,
     },
     Files(Vec<CarriedFile>),
-    /// By this the one before it comes back.
-    Put(Uuid),
+    /// By this the one before it comes back. None: it stood there already, and nothing made room for it.
+    Put(Option<Uuid>),
     Undone(Vec<Undone>),
 }
 

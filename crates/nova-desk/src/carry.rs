@@ -421,7 +421,7 @@ pub(crate) struct Carry {
     set: Vec<Uuid>,
     /// What is being put back, by its number, and with which computer.
     undoes: Vec<(u64, String)>,
-    compares: Option<differs::Compares>,
+    compares: Vec<differs::Compares>,
     /// Something of it can be another one.
     pub news: bool,
 }
@@ -652,7 +652,7 @@ impl Desk {
             let (_, road) = self.carry.undoes.remove(at);
             let got = got.and_then(|it| if let GotCarry::Undone(all) = it { Ok(all) } else { Err(MISSED.into()) });
             self.swaps_undone(&road, got);
-        } else if let Some(it) = self.carry.compares.as_mut().filter(|it| it.asked == id) {
+        } else if let Some(it) = self.carry.compares.iter_mut().find(|it| it.asked == id) {
             it.got = Some(got.and_then(|it| if let GotCarry::Words(all) = it { Ok(all) } else { Err(MISSED.into()) }));
         } else if let Some(at) = all.iter().position(|it| it.looks == Some(id)) {
             self.carry_looked(at, got);

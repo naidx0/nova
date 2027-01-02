@@ -255,7 +255,7 @@ async fn one_reads_what_is_different_in_two_skills() {
     {
         let ask = AskCarry::Words { road: ROAD.into(), one: says(stays, one).remove(0) };
         let Ok(GotCarry::Words(all)) = asks_for(&mut near, ask).await else { panic!("no words") };
-        let [Words { path, lines }] = &all[..] else { panic!("{all:?}") };
+        let [Words { path, lines, cut: false }] = &all[..] else { panic!("{all:?}") };
         assert_eq!(path, "SKILL.md");
         let of = |is| lines.iter().filter(|it| it.is == is).map(|it| it.text.clone()).collect::<Vec<_>>();
         use nova_model::changes::Is;
@@ -417,4 +417,29 @@ async fn a_file_for_which_there_is_no_room_says_so() {
     };
     let said: Vec<_> = all.iter().map(|it| (&*it.path, it.lines.is_empty(), json!(it)["cut"] == true)).collect();
     assert_eq!(said, [("SKILL.md", false, false), ("a.md", false, true), ("z.md", true, true)]);
+}
+
+/// What did not go back because the person changed it since can go once it is as it came. After thirty days nothing is kept.
+#[tokio::test]
+async fn what_could_not_go_back_is_kept_until_the_thirty_days_are_over() {
+    let Both { mut it, mut near, far: _far, _keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    let all = looks(&mut near).await;
+    let id = swaps(&brings(&mut near, says(Stays::There, std::slice::from_ref(the(&all, "notes")))).await)[0];
+    let mine = home.join(".agents/skills/notes/mine.md");
+    fs::write(&mine, "My own.").unwrap();
+    let back = undoes(&mut near, vec![id], vec![]).await;
+    assert_eq!(back[0].why.as_deref(), Some("notes stays, for you changed it here since."));
+    assert!(!back[0].gone && mine.exists() && swapped(&mut near).await.len() == 1);
+    fs::remove_file(mine).unwrap();
+    it.ends(0);
+    let mut left = written(&home, id).unwrap();
+    // The engine clears it an hour later, for whoever pressed in the last moment.
+    left["at"] = (nova_store::now() - 30 * 86_400_000 - 60_000).into();
+    leaves(&home, id, &left);
+    it.starts(0);
+    near = it.seat(0).await;
+    assert!(swapped(&mut near).await.is_empty());
+    let back = undoes(&mut near, vec![id], vec![]).await;
+    assert!(back[0].gone && back[0].why.is_some(), "{back:?}");
 }

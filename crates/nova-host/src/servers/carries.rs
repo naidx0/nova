@@ -12,8 +12,17 @@ fn holds_key(it: &Server) -> bool {
 }
 
 fn stamp(it: &Carried) -> Uuid {
-    let whole = (&it.key, &it.starts, &it.wants, it.signs_in, it.off);
+    stamp_of((&it.key, &it.starts, &it.wants, it.signs_in, it.off))
+}
+
+fn stamp_of(whole: (&str, &[Reach], &[String], bool, bool)) -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, &serde_json::to_vec(&whole).unwrap_or_default())
+}
+
+/// Whether the person made nothing else of it. That one signs in to it a server can say later, and that is no change of theirs.
+pub(crate) fn is_still(it: &Server, is: Uuid) -> bool {
+    let of = |signs_in| stamp_of((&it.name, std::slice::from_ref(&it.reach), &it.keys, signs_in, !it.on));
+    of(true) == is || of(false) == is
 }
 
 /// A folder or a file by its whole name, as either system says it.

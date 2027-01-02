@@ -1,7 +1,7 @@
 //! A plugin on its way to another computer of the person: what it is made of, and only the files that it came with.
 use super::*;
 use nova_model::{
-    Server,
+    Server, ServerId,
     carry::{Beside, Carried, CarriedFile, Carries},
 };
 use nova_store::Write;
@@ -94,6 +94,14 @@ impl Aside {
 
 fn told_all(w: &mut Write) -> nova_store::Result<()> {
     w.workspaces()?.into_iter().try_for_each(|space| skills::changed(w, space.id))
+}
+
+/// Its services that are off. None: it is not here.
+pub(crate) fn off(w: &Write, name: &str) -> nova_store::Result<Option<Vec<ServerId>>> {
+    let all = w.all_kept::<Installed>(PLUGINS)?;
+    let Some((_, plugin)) = all.into_iter().find(|(_, it)| it.view.name == name) else { return Ok(None) };
+    let of = w.servers()?.into_iter().filter(|it| !it.on && plugin.servers.contains(&it.id));
+    Ok(Some(of.map(|it| it.id).collect()))
 }
 
 pub(crate) fn goes(w: &mut Write, name: &str) -> nova_store::Result<Option<Aside>> {

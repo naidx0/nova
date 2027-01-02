@@ -255,8 +255,10 @@ impl Host {
         while let Some(one) = ticked.next() {
             let it = all.iter().find(|it| (it.kind, &it.key) == (one.kind, &one.key));
             let went = match (it, &one.over) {
-                // It went there already, and only the answer was lost.
-                (Some(it), Some(Over { here, stays: Stays::Here })) if it.stamp == *here => Ok((None, None)),
+                // That computer knows whether it stands there already, for the answer can have been lost.
+                (Some(it), Some(over)) if over.stays == Stays::Here => {
+                    self.settles_two(&mut pipe, it, &one, over).await.map(|swap| (None, swap))
+                }
                 (Some(it), over) if it.stamp == one.stamp => match over {
                     None => self.lands(&mut pipe, it.clone(), &one).await.map(|id| (id, None)),
                     Some(over) => self.settles_two(&mut pipe, it, &one, over).await.map(|swap| (None, swap)),
@@ -285,7 +287,7 @@ impl Host {
             Stays::Both => self.decides_two(pair(over.here, one.stamp)).map(|()| None),
             Stays::There => {
                 let files = if it.files > 0 { fetches(pipe, one).await? } else { vec![] };
-                self.swaps_in(it.clone(), files, over.here, None).await.map(Some)
+                self.swaps_in(it.clone(), files, over.here, None).await
             }
             Stays::Here => {
                 let (host, kind, key, is) = (self.clone(), one.kind, one.key.clone(), over.here);
@@ -300,7 +302,7 @@ impl Host {
                 let put = Carry::CarryPut { computer, it: Box::new(it), over: one.stamp, files };
                 let asks = pipe.asks::<FromCarry>(&put, SILENT);
                 match timeout(FETCHES, asks).await.map_err(|_| failed(SILENT))?? {
-                    FromCarry::Put(id) => Ok(Some(id)),
+                    FromCarry::Put(id) => Ok(id),
                     _ => Err(failed(ANOTHER)),
                 }
             }
@@ -322,7 +324,7 @@ impl Host {
         it: Carried,
         over: Uuid,
         files: Vec<CarriedFile>,
-    ) -> Came<Uuid> {
+    ) -> Came<Option<Uuid>> {
         let it = clean(it);
         if let Some(why) = it.stays {
             return Err(failed(why));
@@ -343,7 +345,7 @@ impl Host {
         };
         asks.await.unwrap_or_else(|no: No| {
             let waits = LATER.contains(&&*no.words);
-            ids.into_iter().map(|id| Undone { id, why: Some(no.words.clone()), waits }).collect()
+            ids.into_iter().map(|id| Undone { id, why: Some(no.words.clone()), waits, gone: false }).collect()
         })
     }
 
@@ -369,9 +371,10 @@ impl Host {
                 (!same).then(|| {
                     let both = text(old).zip(text(new));
                     let mut lines = both.map(|(old, new)| nova_changes::compare(&old, &new)).unwrap_or_default();
+                    let cut = lines.len() > left;
                     lines.truncate(left);
                     left -= lines.len();
-                    Words { path, lines }
+                    Words { path, lines, cut }
                 })
             };
             Ok(files.into_iter().filter_map(differs).collect())

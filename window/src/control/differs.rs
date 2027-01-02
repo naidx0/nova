@@ -107,10 +107,11 @@ fn reads(nova: &mut Nova, (g, n): (usize, usize)) {
 
 /// Before each picture: what the other computer said stands where somebody asked for it.
 pub fn turn(nova: &mut Nova) {
-    let Some((one, got)) = nova.desk.carry_compared() else { return };
-    let mut got = Some(got.map_or_else(Seen::Wrong, Seen::There));
-    for it in sides(nova).filter(|it| it.one == one && !matches!(it.seen, Seen::No)) {
-        it.seen = got.take().unwrap_or(Seen::No);
+    while let Some((one, got)) = nova.desk.carry_compared() {
+        let asked = sides(nova).find(|it| it.one == one && !matches!(it.seen, Seen::No));
+        if let Some(it) = asked {
+            it.seen = got.map_or_else(Seen::Wrong, Seen::There);
+        }
     }
 }
 
@@ -157,8 +158,9 @@ fn words(doc: &mut Document, at: NodeId, seen: &Seen) -> NodeId {
             for it in all, key = it.path.clone() {
                 <div>
                     <p class="differs-does fades">{&it.path}</p>
-                    if it.lines.is_empty() { <p class="differs-does">"This file has no words to show"</p> }
+                    if it.lines.is_empty() { <p class="differs-does">{if it.cut { "Too long to show here" } else { "This file has no words to show" }}</p> }
                     for (n, line) in it.lines.iter().enumerate(), key = n { <div>{|doc: &mut Document, at| changes::reads(doc, at, line)}</div> }
+                    if it.cut && !it.lines.is_empty() { <p class="differs-does">"The rest is too long to show here"</p> }
                 </div>
             }
         </div>

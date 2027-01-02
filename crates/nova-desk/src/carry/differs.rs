@@ -153,13 +153,14 @@ impl Desk {
         let Some(home) = here(self) else { return };
         let ask = AskCarry::Words { road: road.into(), one: one.clone() };
         let asked = self.ask(home, Asked::Carry, Get::Carry(ask));
-        self.carry.compares = Some(Compares { asked, one, got: None });
+        self.carry.compares.retain(|it| (it.one.kind, &it.one.key) != (one.kind, &one.key));
+        self.carry.compares.push(Compares { asked, one, got: None });
     }
 
-    /// Once, when it is here.
+    /// Each once, when it is here.
     pub fn carry_compared(&mut self) -> Option<(Ticked, Result<Vec<Words>, String>)> {
-        self.carry.compares.as_ref()?.got.as_ref()?;
-        let it = self.carry.compares.take()?;
+        let at = self.carry.compares.iter().position(|it| it.got.is_some())?;
+        let it = self.carry.compares.remove(at);
         it.got.map(|got| (it.one, got))
     }
 
@@ -207,17 +208,33 @@ impl Desk {
         }
     }
 
-    /// What was changed here from another computer within a day: the name of that one, and what is said of it.
-    pub fn carry_changed(&self) -> Vec<(String, String)> {
+    /// Who changed this here. Without a name: this computer, and no press of it knows that any more, for its window ended
+    /// before the answer. None: it is not to be said.
+    fn changed_by<'a>(&self, it: &'a Swapped, long: bool) -> Option<&'a str> {
+        let known = |press: &Brought| press.all.iter().any(|one| one.swap.as_ref().is_some_and(|had| had.id == it.id));
+        let comes = self.carry.there.iter().any(|it| it.is == Is::Comes);
+        let mut presses = self.carry.brought.iter().chain(self.carry.there.iter().filter_map(|it| it.press.as_ref()));
+        let mut lost = || long && !comes && it.sets.is_none() && !presses.any(known);
+        let by = it.by.as_deref().or_else(|| lost().then_some(""));
+        by.filter(|_| it.at > self.now - if long { KEPT } else { DAY })
+    }
+
+    /// What another computer changed here: its name, and what is said of it. As news for a day, and `long` for as long as it
+    /// can come back.
+    pub fn carry_changed(&self, long: bool) -> Vec<(String, String)> {
         let mut all: Vec<(&str, Vec<String>)> = vec![];
-        for it in self.carry.swaps.iter().filter(|it| it.at > self.now - DAY) {
-            let Some(by) = it.by.as_deref() else { continue };
+        for it in &self.carry.swaps {
+            let Some(by) = self.changed_by(it, long) else { continue };
             match all.iter_mut().find(|it| it.0 == by) {
                 Some(of) => of.1.push(self.swap_name(it)),
                 None => all.push((by, vec![self.swap_name(it)])),
             }
         }
-        all.into_iter().map(|(by, all)| (by.into(), format!("{by} changed {}", named(all)))).collect()
+        let says = |by: &str, all| match by {
+            "" => format!("You changed {}", named(all)),
+            by => format!("{by} changed {}", named(all)),
+        };
+        all.into_iter().map(|(by, all)| (by.into(), says(by, all))).collect()
     }
 
     /// A setting is called here as on its page.
@@ -226,10 +243,10 @@ impl Desk {
         own.map_or_else(|| it.name.clone(), |own| own.whole())
     }
 
-    /// All that this computer changed here within a day is as it was before.
-    pub fn carry_changed_back(&mut self, by: &str) {
+    /// All that this line says is as it was before.
+    pub fn carry_changed_back(&mut self, by: &str, long: bool) {
         let Some(home) = here(self) else { return };
-        let of = |it: &&Swapped| it.by.as_deref() == Some(by) && it.at > self.now - DAY;
+        let of = |it: &&Swapped| self.changed_by(it, long) == Some(by);
         let all = self.carry.swaps.iter().filter(of).map(|it| it.id).collect();
         self.takes_over_back(home, String::new(), all, vec![]);
     }
@@ -240,7 +257,7 @@ impl Desk {
         self.carry.undoes.push((asked, road));
     }
 
-    /// What is back is said once. What the other computer could not do yet can be tried again.
+    /// What is back is said once. What did not go can be tried again, for as long as its computer has it.
     pub(super) fn swaps_undone(&mut self, road: &str, got: Result<Vec<Undone>, String>) {
         let all = match got {
             Ok(all) => all,
@@ -251,7 +268,7 @@ impl Desk {
             let one = |one: &One| one.swap.as_ref().is_some_and(|swap| swap.id == it.id);
             let own = self.carry.brought.iter().flat_map(|it| &it.all).find(|it| one(it)).map(|it| it.name.clone());
             let name = own.or_else(|| self.carry.swaps.iter().find(|had| had.id == it.id).map(|it| self.swap_name(it)));
-            if !it.waits {
+            if it.why.is_none() || it.gone {
                 self.carry.brought.iter_mut().for_each(|press| press.all.retain(|it| !one(it)));
             }
             match it.why {

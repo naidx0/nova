@@ -397,7 +397,7 @@ fn what_differs_is_settled_with_one_press_and_comes_back_on_both_computers() {
     assert_eq!([is(&a, "lines"), is(&b, "lines")], ["3", "1"]);
 
     // The page stands still once it is there, so its window hears of it first.
-    a.until("the word of it", |s| !s.window.nova.desk.carry_changed().is_empty());
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed(false).is_empty());
     // It stands on the page of the pairing still.
     a.press("#connections");
     a.press("#overview");
@@ -505,7 +505,7 @@ fn what_another_computer_changed_goes_back_from_the_page_of_this_one() {
     visits(&mut b, "1 only on Studio, 3 different");
     b.press("#over-0");
     b.until("all of it", |s| line(s).0.contains("soup went there"));
-    a.until("the word of it", |s| !s.window.nova.desk.carry_changed().is_empty());
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed(false).is_empty());
     a.press("#connections");
     a.press("#this-computer");
     a.run(600.0);
@@ -784,7 +784,7 @@ fn pictures_of_what_both_have_differently() {
     b.until("all of it", |s| line(s).0.contains("came from"));
     b.run(600.0);
     shots(&mut b, "night-5-came");
-    a.until("the word of it", |s| !s.window.nova.desk.carry_changed().is_empty());
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed(false).is_empty());
     a.press("#connections");
     a.press("#overview");
     a.until("what was changed", |s| line(s).0 == "Laptop changed Lines per session");

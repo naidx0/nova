@@ -1088,7 +1088,7 @@ fn what_another_computer_changed_here_is_said_and_goes_back_from_here() {
     two.rest();
     assert_eq!(two.app.desk.setting("frame").unwrap().now, "black");
     assert_eq!(two.app.desk.setting("visits").unwrap().now, may);
-    let said = two.app.desk.carry_changed();
+    let said = two.app.desk.carry_changed(false);
     assert_eq!((said.len(), &*said[0].0), (1, "Studio"));
     assert!(said[0].1.starts_with("Studio changed tea, Theme and "), "{said:?}");
     // First what it is now, and then that it is set.
@@ -1096,7 +1096,9 @@ fn what_another_computer_changed_here_is_said_and_goes_back_from_here() {
     let set = asked.iter().position(|it| matches!(it, AskCarry::Set(all) if all.len() == 2)).expect("it is set");
     let has = |it: &AskCarry| matches!(it, AskCarry::Has(all) if all.iter().any(|it| it.key == "frame" && it.value.as_deref() == Some("black")));
     assert!(asked[..set].iter().any(has), "{asked:?}");
-    two.app.desk.carry_changed_back("Studio");
+    // After a day it is no news, and goes back all the same.
+    assert!(two.app.desk.carry_changed(true)[0].1.ends_with("changed 4"));
+    two.app.desk.carry_changed_back("Studio", false);
     two.rest();
     assert!(
         two.asked()
@@ -1128,6 +1130,50 @@ fn what_could_not_go_back_can_be_tried_again() {
     two.rest();
     assert_eq!(two.app.notes, ["tea is as before."]);
     assert_eq!(two.app.desk.carried(&road), None);
+}
+
+/// What no computer keeps any more is not offered once more.
+#[test]
+fn what_is_kept_no_more_does_not_stay_to_be_tried() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    two.looks(vec![twice(carried(Carries::Skill, "tea"), now, [Some(72), Some(0)])]);
+    two.brings();
+    two.rest();
+    let road = two.app.road(1);
+    (two.all[MAC].carry_stuck, two.all[MAC].carry_gone) = (Some("tea can no longer be brought back.".into()), true);
+    two.app.desk.carry_back(&road, &[]);
+    two.rest();
+    assert_eq!(two.app.desk.carried(&road), None);
+}
+
+/// The window ended before it heard what came of the press. The engine has the one from before, so the page of this computer
+/// offers it, and of what a press still knows it says nothing twice.
+#[test]
+fn what_no_press_knows_any_more_goes_back_from_the_page_of_this_computer() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    let of = |key: &str, id| {
+        let (kind, name) = (Carries::Skill, key.into());
+        Swapped { id, kind, key: key.into(), name, at: now, by: None, sets: None }
+    };
+    let tea = twice(carried(Carries::Skill, "tea"), now, [Some(72), Some(0)]);
+    let known = Uuid::new_v5(&tea.here.as_ref().unwrap().stamp, b"swap");
+    two.looks(vec![tea]);
+    two.brings();
+    two.rest();
+    two.all[MAC].carry_swaps = vec![of("tea", known), of("soup", Uuid::now_v7())];
+    two.app.desk.carry_extensions(vec![]);
+    two.app.close_and_open(&mut two.all);
+    two.app.desk.carry_extensions(vec![]);
+    two.rest();
+    assert!(two.app.desk.carry_changed(false).is_empty());
+    assert_eq!(two.app.desk.carry_changed(true), [(String::new(), "You changed soup".to_owned())]);
+    two.asked();
+    two.app.desk.carry_changed_back("", true);
+    two.rest();
+    let back = two.asked().into_iter().any(|it| matches!(it, AskCarry::Undo { here, .. } if here.len() == 1));
+    assert!(back);
 }
 
 /// Whoever opens the second one before the first has answered reads both, and when the engine is lost both say so.
