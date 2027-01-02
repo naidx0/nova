@@ -1595,7 +1595,13 @@ impl Desk {
         self.tell_missed(h);
     }
 
-    fn row_in(&mut self, h: usize, row: Said, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
+    fn row_in(&mut self, h: usize, mut row: Said, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
+        // The engine says it as older windows know it.
+        if let Said::Thing(it) = &mut row
+            && it.line == nova_model::SHORTENS
+        {
+            it.line = words::SHORTENS.into();
+        }
         let Some(id) = same::place(self.hosts[h].id, &row) else { return };
         let first = self.hosts[h].named.as_mut().is_some_and(|named| named.insert(id));
         let gone = matches!(row, Said::Gone(_));
@@ -3654,7 +3660,7 @@ impl Desk {
 
     /// When the program of this session made its memory shorter last, as far as that is here.
     pub fn shortened(&self, thing: ThingId) -> Option<Ms> {
-        let is = |it: &&nova_model::Item| matches!(&it.body, Body::Note(it) if it == nova_model::SHORTENED);
+        let is = |it: &&nova_model::Item| matches!(&it.body, Body::Compacted(_));
         self.chat(thing)?.newest().find(is).map(|it| it.at)
     }
 

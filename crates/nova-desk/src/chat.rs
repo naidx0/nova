@@ -1848,6 +1848,10 @@ impl Chat {
             Body::Said(said) => {
                 said.by == Who::Agent(self.thing) && (self.nova || self.before(item.n).next().is_some())
             }
+            // Between two turns it stands alone, also where there is more than one, or one that failed.
+            Body::Compacted(_) => self
+                .before(item.n)
+                .any(|i| !matches!(i.body, Body::Note(_) | Body::Compacted(_) | Body::Shared(_) | Body::Speaks(_))),
             _ => is_work(item),
         }
     }
@@ -2327,10 +2331,6 @@ impl Chat {
         }
         // Nobody could do anything with it. The engine says it no more, and older talks still hold it.
         if matches!(&item.body, Body::Note(it) if it.contains(words::RESTED)) {
-            return true;
-        }
-        // It is said where one looks for how full its memory is.
-        if matches!(&item.body, Body::Note(it) if it == nova_model::SHORTENED) {
             return true;
         }
         // The row of the first one says it, or that of the helper, unless one went to this one to read it.
@@ -3559,8 +3559,9 @@ impl Chat {
     pub fn now(&self) -> Option<(Ms, String)> {
         let last = self.items.back().filter(|i| !is_end(i) || self.said_last(true))?;
         // What is said meanwhile, or noted by Nova, stands last and is nothing that the agent does.
-        let came =
-            self.turn().find(|i| !matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Shared(_) | Body::Speaks(_)));
+        let came = self.turn().find(|i| {
+            !matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Shared(_) | Body::Speaks(_))
+        });
         let idle = if came.is_some() { words::AT_WORK } else { words::WAITS };
         if self.nova {
             let words = |i: &&Item| matches!(i.body, Body::Words { .. });
@@ -3660,7 +3661,9 @@ impl Chat {
 
     /// Between two steps of its own. After one that sent somebody it waits, whether its program says so or not.
     pub fn goes_on(&self) -> bool {
-        let last = self.turn().find(|i| !matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Shared(_)));
+        let last = self
+            .turn()
+            .find(|i| !matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Shared(_)));
         last.is_some_and(|i| match &i.body {
             Body::Call(call) => call.tool != Tool::Agent && !call.behind,
             Body::Did(did) => did.what != What::Helper,
@@ -3671,7 +3674,7 @@ impl Chat {
 
     /// All of it was asked for, and until the answer comes its last turn has no end here. One who works has none either.
     pub fn lacks_end(&self) -> bool {
-        let waits = |i: &Item| matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Shared(_));
+        let waits = |i: &Item| matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Shared(_));
         self.asked != 0 && (self.items.is_empty() || self.turn().any(|i| !waits(i)))
     }
 
