@@ -1070,3 +1070,19 @@ async fn a_session_goes_into_another_project_only_with_an_empty_copy_and_gets_a_
     let its = shop.copy(idle);
     shop.w.until("its copy is of that one", |_| its.join("till.ts").exists() && !its.join("pay.ts").exists()).await;
 }
+
+/// Its copy is that of the moment at which the person pressed, or as near to it as can be.
+#[tokio::test]
+async fn a_copy_that_was_not_made_when_nova_ended_is_made_at_the_next_start() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    fs::write(shop.room.path().join("nova/holds"), "a copy").unwrap();
+    let new = shop.forks(shop.home, false).await;
+    shop.w.wait(200).await;
+    assert!(!shop.copy(new).exists());
+    shop.kill().await;
+    fs::remove_file(shop.room.path().join("nova/holds")).unwrap();
+    shop.w.until("its copy", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.there())).await;
+    assert_eq!(fs::read_to_string(shop.copy(new).join("half.md")).unwrap(), "a thought\n");
+}

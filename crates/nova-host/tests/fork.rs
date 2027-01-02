@@ -3,10 +3,12 @@
 
 use crate::desk::{puppet::*, *};
 use nova_agents::{Event, Tell};
+use nova_host::Limits;
 use nova_model::*;
 use std::time::Duration;
 
 const NONE: Duration = Duration::ZERO;
+const ENDS: &str = "It ends with the last finished answer.";
 
 /// What a person reads there, in its order.
 fn read(w: &Window, thing: ThingId) -> Vec<String> {
@@ -209,9 +211,10 @@ async fn its_agent_begins_in_a_copy_that_ends_where_that_turn_ended() {
         assert!(!p.about.contains("4711"), "it knows that already: {}", p.about);
         p.answer("On.").await;
         w.ended(fork, if fork == late { 3 } else { 2 }).await;
-        assert_eq!(left(&w, fork), "");
+        let works = if fork == between || fork == early || fork == other { ENDS } else { "" };
+        assert_eq!(left(&w, fork), works);
     }
-    assert_eq!(line(&w, between), "Forked from Shop, up to its last finished answer");
+    assert_eq!(line(&w, between), "Forked from Shop while it was working");
     assert_eq!(line(&w, late), "Forked from Shop");
     assert!(programs.none());
     drop(host);
@@ -379,4 +382,117 @@ async fn of_a_settled_one_and_of_a_fork_and_never_with_more_rights() {
     it.answer("4711.").await;
     w.ended(second, 2).await;
     assert!(w.words(new).len() == w.words(thing).len(), "nothing of it is said anywhere else");
+}
+
+/// A project with one commit, and a session of each of these in it that knows something.
+async fn git_shop(w: &mut Window, at: &std::path::Path) -> WorkspaceId {
+    std::fs::create_dir_all(at).unwrap();
+    std::fs::write(at.join("till.ts"), "round()\n").unwrap();
+    let own = ["-c", "user.name=Kim", "-c", "user.email=kim@example.com"];
+    for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-qm", "First"]] {
+        assert!(std::process::Command::new("git").args(own).args(args).current_dir(at).status().unwrap().success());
+    }
+    let id = WorkspaceId::new();
+    w.ok(Act::MakeWorkspace { id, name: "Shop".into(), folder: Some(at.display().to_string()) }).await;
+    id
+}
+
+/// However full the disk of this machine is.
+fn roomy() -> Limits {
+    Limits { room: 0, ..Limits::default() }
+}
+
+/// The words of this message, as the driver of its program gets them, and then an answer.
+async fn hears(w: &mut Window, thing: ThingId, p: &mut Program, said: &str) -> String {
+    let ends = w.ends(thing).len();
+    w.say(thing, said).await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.words(&key, "Good.").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, ends + 1).await;
+    text
+}
+
+/// All that it read there has the paths of the first one's folder, and with them it would go on writing in that.
+#[tokio::test]
+async fn its_agent_hears_that_it_is_in_another_folder_whether_it_has_a_copy_or_a_summary() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut copies) = Puppet::new("a", NONE);
+    let (b, mut told) = Puppet::new("tells", NONE);
+    let _host = Here::with(&folder.path().join("nova"), &[&a, &b], roomy());
+    let mut w = Window::open(&folder.path().join("nova"));
+    let at = folder.path().join("shop");
+    let space = git_shop(&mut w, &at).await;
+    for (agent, programs) in [("a", &mut copies), ("tells", &mut told)] {
+        let thing = ThingId::new();
+        let kind = Kind::Thread { pick: Some(pick_of(agent)) };
+        w.ok(Act::Make { id: thing, workspace: space, kind, name: Some("Shop".into()) }).await;
+        w.look_at(thing).await;
+        w.say(thing, "The number is 4711").await;
+        let mut p = programs.next().await;
+        p.answer("I keep that.").await;
+        w.ended(thing, 1).await;
+        let new = fork(&mut w, thing).await;
+        let (said, old) = ("go on", at.display().to_string());
+        w.say(new, said).await;
+        let mut it = programs.next().await;
+        let Tell::Say { key, text, .. } = it.hear().await else { panic!("not a message") };
+        let here = w.thing(new).copy.as_ref().unwrap_or_else(|| panic!("{}", left(&w, new))).folder.clone();
+        for is in [
+            format!("You were forked from another session and work in {here} now."),
+            format!("Each path that you know from before in {old} is at the same place in this folder."),
+            format!("{old} belongs to that other session: never write there."),
+        ] {
+            assert!(text.contains(&is), "{agent}: {text}");
+        }
+        assert!(text.starts_with(said) && !text.contains("middle of its work"), "{text}");
+        it.tell(Event::Began(Some(key.clone()))).await;
+        it.end(key, Why::Done).await;
+        w.ended(new, 2).await;
+        let text = hears(&mut w, new, &mut it, "and now").await;
+        assert!(!text.contains("forked"), "once is enough: {text}");
+
+        // At work, so its files may be half done. And where both are in one folder there is nothing to say of paths.
+        w.say(thing, "second").await;
+        let key = p.begin().await;
+        let (busy, same) = (fork(&mut w, thing).await, fork(&mut w, thing).await);
+        w.ok(Act::InCopy { thing: same, on: false }).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 2).await;
+        for fork in [busy, same] {
+            assert!(line(&w, fork).starts_with("Forked from Shop while it was working"), "{}", line(&w, fork));
+            assert!(left(&w, fork).contains(ENDS), "{}", left(&w, fork));
+            w.say(fork, "go on").await;
+            let mut it = programs.next().await;
+            let Tell::Say { text, .. } = it.hear().await else { panic!("not a message") };
+            assert!(text.contains("was in the middle of its work, so files here may have half of it."), "{text}");
+            assert_eq!(text.contains("never write there"), fork == busy, "{text}");
+        }
+    }
+}
+
+/// Behind `/` its program takes all that follows for its own words, so it hears that with the one after it.
+#[tokio::test]
+async fn a_command_first_does_not_keep_it_from_hearing_where_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(&folder.path().join("nova"), &[&a], roomy());
+    let mut w = Window::open(&folder.path().join("nova"));
+    let space = git_shop(&mut w, &folder.path().join("shop")).await;
+    let (thing, kind) = (ThingId::new(), Kind::Thread { pick: Some(pick_of("a")) });
+    w.ok(Act::Make { id: thing, workspace: space, kind, name: Some("Shop".into()) }).await;
+    w.look_at(thing).await;
+    w.say(thing, "one").await;
+    programs.next().await.answer("One.").await;
+    w.ended(thing, 1).await;
+    let new = fork(&mut w, thing).await;
+    w.say(new, "/review").await;
+    let mut it = programs.next().await;
+    let Tell::Say { key, text, .. } = it.hear().await else { panic!("not a message") };
+    assert_eq!(text, "/review");
+    it.tell(Event::Began(Some(key.clone()))).await;
+    it.end(key, Why::Done).await;
+    w.ended(new, 2).await;
+    assert!(hears(&mut w, new, &mut it, "and now").await.contains("never write there"));
 }
