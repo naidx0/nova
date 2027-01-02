@@ -92,7 +92,7 @@ jobs:
               git fetch -q --unshallow origin
               git checkout -q "$before"; build before; git checkout -q "$second"
               # Only on this branch: the version between the two stands beside them, in the same job.
-              git checkout -q a86433198; build third; git checkout -q "$second"
+              git checkout -q 6f451d07c; build third; git checkout -q "$second"
               exes+=("$RUNNER_TEMP/before.exe" "$RUNNER_TEMP/third.exe")
             else more="$ONLY"; fi
             build this
