@@ -393,18 +393,23 @@ impl Device {
         let mut anew = self.access.anew.subscribe();
         let mut network = self.endpoint.watch_addr();
         let before = places(&network.get());
-        let mut moved = false;
+        let (mut moved, mut freed) = (false, false);
         loop {
             if self.access.astray(host) {
                 tokio::time::sleep(crate::access::FORGETS).await;
             }
             {
                 let attempt = dial::reopen(&self.endpoint, &self.relays, host, &self.access.broke);
-                tokio::pin!(attempt);
+                let late = tokio::time::sleep(dial::SPARE);
+                tokio::pin!(attempt, late);
                 loop {
                     tokio::select! {
                         biased;
                         result = &mut attempt => return result,
+                        () = &mut late, if !freed => {
+                            freed = true;
+                            self.access.frees(host);
+                        }
                         Ok(id) = anew.recv() => if id == host { break },
                         Ok(addr) = network.updated(), if !moved => if places(&addr) != before && !addr.addrs.is_empty() {
                             moved = true;
