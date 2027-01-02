@@ -59,7 +59,10 @@ pub const KEYS: [(&str, &str); 7] = [
         ada.focus();
         chrome.runtime.sendMessage('has').then((has) => {
           says(`listed-${has}`);
-          requestAnimationFrame(() => requestAnimationFrame(() => says(`drawn-${has}`)));
+          const drawn = () => says(`drawn-${has}`);
+          requestAnimationFrame(() => requestAnimationFrame(drawn));
+          // macOS 26 draws no frame in a window that stands on no screen, as in the tests. By then it lies where it will lie.
+          setTimeout(drawn, 1000);
         });",
     ),
     ("small.html", "<!doctype html><style>body { width: 200px; height: 80px }</style><script src=small.js></script><body>"),
