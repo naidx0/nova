@@ -1130,7 +1130,8 @@ mod tests {
     }
 
     /// Each rule of the sheets held room for what most of them never ask for, lists of one or two had room for four, and a table
-    /// stayed that is only needed while they come in: 3.4 MB in every window.
+    /// stayed that is only needed while they come in: 3.4 MB in every window. Then each had its selectors taken apart, and room for
+    /// what one in fourteen reads from its declarations: 2.3 MB more.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for() {
@@ -1146,7 +1147,7 @@ mod tests {
         let with = holds() - before;
         let rules: usize = ui.sheets().iter().map(|it| it.rules).sum();
         println!("{with} bytes for {rules} rules");
-        assert!(with / rules < 700, "{} bytes for each of {rules} rules", with / rules);
+        assert!(with / rules < 600, "{} bytes for each of {rules} rules", with / rules);
     }
 
     /// Each of some thousand rules lay there taken apart for matching, and what a window shows asks for the parts of one in

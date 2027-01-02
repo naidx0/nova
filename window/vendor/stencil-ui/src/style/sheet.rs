@@ -265,15 +265,15 @@ pub(super) struct Rule {
 	/// `selectors`: what [`Document::cascade`] shows.
 	pub source:    css::CssList<css::Selector>,
 	/// Materialized at registration for runtime CSS, on demand for compiled
-	/// sheets.
-	parsed:        OnceCell<Parsed>,
+	/// sheets. Nova: behind a pointer, for most rules never match.
+	parsed:        OnceCell<Box<Parsed>>,
 	/// Immutable declarations, shared until this rule first matches.
 	compiled:      Option<&'static [Declaration]>,
 	/// What its declarations declare is in [`Styles`] ([`note`]): from
 	/// registration, or a compiled sheet's rule's first match.
 	noted:         Cell<bool>,
-	/// Enclosing `@media` condition.
-	pub media:     Option<MediaQuery>,
+	/// Enclosing `@media` condition. Nova: behind a pointer, for few have one.
+	pub media:     Option<Box<MediaQuery>>,
 	pub starting:  bool,
 	/// From a scoped sheet ([`Document::replace_scoped_sheet`]): what its
 	/// `var()` declarations resolve to, and what its custom properties give
@@ -463,7 +463,7 @@ impl Rule {
 			let declarations = self
 				.compiled
 				.expect("uninitialized rules have static declarations");
-			Parsed::new(css::CssList::Static(declarations), self.origin)
+			Box::new(Parsed::new(css::CssList::Static(declarations), self.origin))
 		})
 	}
 
@@ -989,6 +989,7 @@ impl RuleIndex {
 		self.selectors.add(rule, selectors, values);
 		if rule
 			.media
+			.as_ref()
 			.is_some_and(|m| m.max_width.is_some() || m.max_height.is_some())
 		{
 			self.viewport.push(Rc::clone(rule));
@@ -1043,6 +1044,7 @@ pub(super) fn media_changes(
 		.filter(|rule| {
 			rule
 				.media
+				.as_ref()
 				.is_some_and(|m| m.matches(before) != m.matches(now))
 		})
 		.peekable();
@@ -1189,7 +1191,7 @@ fn add_parsed(
 			groups.compile(styles, rule.conditions, component, &rule.selectors);
 		let (parsed, pending) = match rule.declarations {
 			css::CssList::Static(declarations) => (OnceCell::new(), Some(declarations)),
-			owned => (OnceCell::from(Parsed::new(owned, origin)), None),
+			owned => (OnceCell::from(Box::new(Parsed::new(owned, origin))), None),
 		};
 		let layer = rule
 			.layer
@@ -1200,7 +1202,7 @@ fn add_parsed(
 			parsed,
 			compiled: pending,
 			noted: Cell::new(false),
-			media: rule.media,
+			media: rule.media.map(Box::new),
 			starting: rule.starting,
 			confined,
 			conditions,
