@@ -2221,14 +2221,15 @@ fn helped(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: Row
         () if aside || it.result == nova_model::STOPPED => Stands::Stopped,
         () => Stands::Done.told(to.is_some_and(|it| nova.desk.is_unseen(it))),
     };
+    let named = marks::listed(&[&it.thing, &nova.desk.runs_as(to.unwrap_or(thing))]);
     ui!(retain doc, node =>
         <div class="work">
-            <button class="work-line helped" class:broke={broke} aria-expanded={to.is_none().then(|| it.open.to_string())} aria-label={marks::listed(&[&it.thing, &came, it.took.as_deref().unwrap_or("")])}
+            <button class="work-line helped" title={named.clone()} class:broke={broke} aria-expanded={to.is_none().then(|| it.open.to_string())} aria-label={marks::listed(&[&it.thing, &came, it.took.as_deref().unwrap_or("")])}
                 on:click={move |doc: &mut Document, ev: &mut Event| match to {
                     None => unfold(doc, ev, thing, id),
                     Some(to) => open(doc, move |n| crate::helpers::shows(n, thing, to)),
                 }}>
-                <span class="helper-sign">{|doc: &mut Document, at| crate::signs::helps(doc, at, agent, stands)}</span>
+                <span class="helper-sign">{|doc: &mut Document, at| crate::signs::named(doc, at, agent, stands, &named)}</span>
                 <span class="helper-name"><span class="fades">{&it.thing}</span></span>
                 <span class="helper-now fades">{came}</span>
                 <span class="helper-time digits">{it.took.as_deref().unwrap_or("")}</span>

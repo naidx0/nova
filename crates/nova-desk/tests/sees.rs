@@ -19720,11 +19720,22 @@ fn one_that_follows_and_one_in_the_cloud_never_ran_here() {
     w.rest();
     assert!(w.app.desk.all_ran_on(t).unwrap().starts_with("All on "));
     let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).unwrap()));
-    let is = |says: &str, nick: &str| RanOn { says: says.into(), nick: nick.into(), away: None };
+    let is =
+        |says: &str, nick: &str| RanOn { host_id: None, says: says.into(), nick: nick.into(), made: None, away: None };
     w.app.shows.clear();
     w.all[0].change(all[0], |it| it.follows = Some("DESKTOP".into()));
     w.rest();
-    assert_eq!((says(&w).0, &says(&w).1[0]), (None, &is("Follows DESKTOP", "Desktop")));
+    assert_eq!(
+        (says(&w).0, &says(&w).1[0]),
+        (
+            None,
+            &RanOn {
+                host_id: Some(w.all[0].me.id),
+                made: Some(nova_model::computer::Kind::Desktop),
+                ..is("Follows DESKTOP", "Desktop")
+            }
+        )
+    );
     assert!(w.app.shows.contains(&Show::Thing(t)), "the list is drawn again");
     // It is known before it begins.
     for mark in [Mark::Working { work: Work::Think }, Mark::Idle] {
@@ -20516,4 +20527,21 @@ fn where_one_sits_an_unrelated_new_tab_of_another_kind_stays_local() {
         let next = d.new_tab(if first == Strip::Agent { Strip::Browser } else { Strip::Agent });
         assert_eq!(d.host_for(next), 0);
     }
+}
+
+#[test]
+fn a_follower_with_an_ambiguous_computer_name_has_no_guessed_identity() {
+    let mut all: Vec<_> = (0..2).map(|n| Engine::new("Shared", 7 + n)).collect();
+    for host in &mut all {
+        (host.calm, host.part) = (true, 1000);
+        host.space("Shop");
+    }
+    let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
+    w.rest();
+    let t = w.thread(0, "Till");
+    w.all[0].change(t, |it| it.follows = Some("Shared".into()));
+    w.rest();
+    assert_eq!(w.app.desk.own_computers().len(), 2);
+    let on = w.app.desk.where_it_ran(t).unwrap();
+    assert_eq!(on.host_id, None);
 }

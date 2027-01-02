@@ -25,7 +25,7 @@ use crate::start::Icon;
 pub use cells::Cells;
 use cells::{Arc, Hexagon};
 pub use face::{Face, Form, Mood};
-pub use helps::{BOX, HEAD, MOST, One, ROW, Stands, helps, nobody, split, together};
+pub use helps::{BOX, HEAD, MOST, One, ROW, Stands, helps, named, nobody, split, together};
 use nova_desk::{Absent, Shape, Sign, words};
 use small::Dots;
 

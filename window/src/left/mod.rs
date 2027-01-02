@@ -1093,7 +1093,7 @@ fn crew(doc: &mut Document, at: NodeId, nova: &Nova, all: &[(ThingId, Fares)], g
         key: id.to_string(),
         agent: nova.desk.provider(id),
         stands: helper(fares, gone),
-        name: nova.desk.thing(id).map_or_else(String::new, |it| it.name.clone()),
+        name: crate::talk::crew::named_of(nova, id),
         thing: None,
     };
     let seen: Vec<_> = all.iter().take(many).map(one).collect();
