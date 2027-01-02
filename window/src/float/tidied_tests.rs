@@ -145,7 +145,7 @@ fn never_and_close_are_one_press_each() {
     let all = three(&mut s);
     went(&mut s, &all[..1]);
     later(&mut s, 5_000);
-    s.press(&format!("{LINE} [aria-label^=Never]"));
+    s.press(&format!("{LINE} [aria-label=\"Never settle sessions or close tabs\"]"));
     s.run(400.0);
     assert_eq!((s.window.nova.desk.closes_tabs_after(), s.window.nova.desk.settles_after()), (0, 0));
     assert!(s.says(LINE).starts_with("Settled 1 session and closed 1 tab"), "{}", s.says(LINE));

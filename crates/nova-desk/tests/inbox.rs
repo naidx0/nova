@@ -1252,7 +1252,7 @@ fn the_first_answer_at_a_service_asks_once_and_says_who_gets_it() {
         asked_in_linear(|it| (it.presses, it.apart, it.login) = (true, true, Some(servers::Login::Waiting)));
     assert_eq!(w.card(Need::Decision(id)).answers.len(), 1);
     let mut it = w.app.desk.decision(id).unwrap().clone();
-    (it.came, it.draft) = ("Click Allow to continue.".into(), "Yes [on Friday]".into());
+    (it.came, it.draft) = ("Click Allow in your browser, and it's sent.".into(), "Yes [on Friday]".into());
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.wait(&mut t, 0);
     assert_eq!(does(&w.card(Need::Decision(id)).answers), [("Not now", Press::NotNow(service))]);

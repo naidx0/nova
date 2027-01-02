@@ -1087,7 +1087,7 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
     };
     // While it is tried again there is no tick yet.
     let tried = seen(id, "https://mcp.linear.app/mcp", Works::Trying, Some(true), vec![one("issues", wants())]);
-    let changed = |name: &str| format!("{name} changed its tools. This needs a Nova update");
+    let changed = |name: &str| format!("{name} changed its tools. This will work again after a Nova update");
     assert_eq!((tried.0, tried.1), (changed("Linear"), true));
     let mut says = |at: &str, mail, brings| seen(id, at, Works::Yes, mail, brings);
     let (linear, wispr) = ("https://mcp.linear.app/mcp", "https://api.wisprflow.ai/connect/mcp");
@@ -1800,6 +1800,8 @@ fn a_card_says_what_a_plan_counts_in_a_unit_of_its_own() {
         Amount { until: Some(now - 1), ..of("Monthly limit", "credits", [Some(9_000), Some(40_000), None]) },
         of("Extra usage", "chf", [Some(0), None, None]),
         of("Nobody said", "credits", [None; 3]),
+        of("", "usd", [Some(12_000), Some(50_000), None]),
+        of("", "usd", [None, None, Some(5_000)]),
     ];
     let theirs =
         Theirs { of: "Codex".into(), amounts: vec![of("", "credits", [None, None, Some(7_000)])], ..Theirs::default() };
@@ -1817,7 +1819,9 @@ fn a_card_says_what_a_plan_counts_in_a_unit_of_its_own() {
             "Credits 1,042.5 left",
             "Week 120 of 300 requests",
             "Monthly limit up to 40 credits has reset",
-            "Extra usage 0 CHF used"
+            "Extra usage 0 CHF used",
+            "Spending $12 of $50",
+            "Balance $5 left"
         ]
     );
     assert_eq!(says(&plans[0].others[0].extras), ["Credits 7 left"]);

@@ -198,7 +198,7 @@ async fn takes_back(away: bool) {
     until_row(&mut far, old, "it is stopped there", |it| matches!(it.stands(0), Fares::Stopped { .. })).await;
     it.wire.mend();
     let row = until_row(&mut near, old, "it is known here", |it| it.on.as_ref().unwrap().lost).await;
-    assert_eq!((row.mark, &*row.line, row.relay.done), (Mark::Stopped, "Desk is not paired any more", 4));
+    assert_eq!((row.mark, &*row.line, row.relay.done), (Mark::Stopped, "Desk was removed from Nova", 4));
     near.open(old);
     until(&mut near, "what came until then", |s| answers(s).contains("Four costs 4 euros")).await;
     asks(&mut near, it.boss, &starts("More", "say No")).await;
