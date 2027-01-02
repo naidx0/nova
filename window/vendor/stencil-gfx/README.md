@@ -56,8 +56,8 @@ it can go to a newer kit, or to them.
   parses and translates each at every start, only to learn under what name the finished one lies on the disk, and keeps the 4 MB. So
   that file is named by a digest of its source here, and not by the source.
 - The compiler of Windows is loaded when something is compiled, and not for its name alone (`IDENTITY` in `gpu/d3d11/fxc.rs`): it is a
-  library of 5 MB. And what makes a solid window opaque is kept on the disk as all others are (`gpu/d3d11/seal.rs`). Theirs compiles
-  it at every start.
+  library of 5 MB. And what makes a solid window opaque is brought along finished (`gpu/d3d11/seal.rs`). Theirs compiles it at every
+  start.
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
 `Test: windows:kit:test(name)`; without that feature the nodes of others are
