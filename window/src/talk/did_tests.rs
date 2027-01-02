@@ -143,6 +143,37 @@ fn no_line_has_the_name_of_a_tool_in_it() {
     assert!(first >= all, "each has a sign: {first} for {all}");
 }
 
+/// "subagent sometimes too long, fix, it goes beyond boundaries" (the owner, 1 January, #753). A line for several steps says the name of a
+/// site and of a file and no address, and ends where the words of the talk end, also in a narrow window.
+#[test]
+fn no_line_of_steps_is_longer_than_the_talk_or_says_a_whole_address() {
+    use super::stream_tests::{Told, read};
+    let far = "https://vercel.com/docs/deployments/environments/preview-environment-pre-production/with-a-very-long-name?from=search";
+    let other = "https://docs.railway.com/guides/deployments/healthchecks-and-restarts/and-all-that-belongs-to-it/in-one-page";
+    for wide in [480.0, 860.0] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(wide, 900.0, 1.0);
+        t.puts(did(What::Opened, far), 0);
+        t.puts(did(What::Opened, other), 0);
+        for n in 0..4 {
+            t.does(read(&format!("/home/a/shop/src/in/a/folder/that/lies/very/deep/part-{n}.ts")));
+        }
+        let end = {
+            let [x, _, w, _] = t.s.rect(t.s.one(".row-quiet"));
+            x + w - 28.0
+        };
+        let says = t.s.says(".told-quiet");
+        assert!(says.contains("vercel.com") || says.contains("2 pages"), "{says}");
+        for short in ["/docs", "/guides", "https:", "/home"] {
+            assert!(!says.contains(short), "{says}");
+        }
+        for it in [t.s.all(".told-quiet > *"), t.s.all(".told-now .told-does")].concat() {
+            let [x, _, w, _] = t.s.rect(it);
+            assert!(x + w <= end + 0.5, "{wide}: {} ends at {} and the talk at {end}", t.s.window.ui.text_content(it), x + w);
+        }
+    }
+}
+
 /// Steps with a sentence of their agent, and one without.
 fn with_why() -> Vec<Body> {
     let of = |tool: Tool, target: &str, why: &str, state| {
