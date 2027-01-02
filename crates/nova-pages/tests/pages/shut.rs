@@ -375,6 +375,7 @@ fn a_small_page_says_one_press_and_no_forged_one() {
          };
          addEventListener('message', () => forge('forged'), true);
          const button = document.querySelector('button');
+         button.onfocus = () => document.body.style.height = '51px';
          button.click();
          button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
          forge('forged');
@@ -383,11 +384,14 @@ fn a_small_page_says_one_press_and_no_forged_one() {
     let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
     high(&w, id, 50.0);
     w.looks(id);
-    // On a Mac the first one goes into the frame, and the next to the button.
-    for _ in 0..if cfg!(target_os = "macos") { 2 } else { 1 } {
+    // The page says by its height that the button is reached. By the version of the Mac that takes one or more, and one too many
+    // goes past it.
+    let reached = (0..5).any(|_| {
         w.touch(id, Touch::Key("Tab".into()));
-        w.wait(Duration::from_millis(200));
-    }
+        w.wait(Duration::from_millis(500));
+        last(&w, id).is_some_and(|it| it.high == 51.0)
+    });
+    assert!(reached, "the keyboard does not reach the button");
     assert_eq!(last(&w, id).expect("it said").said.0, 0, "nobody pressed the button");
     w.touch(id, Touch::Key("Enter".into()));
     w.until("the press", || last(&w, id).is_some_and(|it| it.said.0 > 0));
