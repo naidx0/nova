@@ -642,11 +642,13 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
                 "robot" => ("onsubmit=\"event.preventDefault();who.hidden=false\"", "<button>Sign in</button><iframe id=who hidden width=300 height=300 src='/hcaptcha.com'></iframe>"),
                 "wrong" => ("onsubmit=\"event.preventDefault();p.setAttribute('aria-invalid','true')\"", "<button>Sign in</button>"),
                 "words" => ("onsubmit=\"event.preventDefault();out.textContent='We do not know you.'\"", "<button>Sign in</button><p id=out></p>"),
-                "hides" => ("onsubmit=\"event.preventDefault();this.hidden=true;fetch('/single')\"", "<button>Sign in</button>"),
+                "hides" => ("onsubmit=\"event.preventDefault();this.hidden=true;fetch('/shop-in')\"", "<button>Sign in</button>"),
                 _ => ("onsubmit='event.preventDefault()'", "<button>Sign in</button>"),
             };
             page(&format!("<form {form}><label>Name <input name=user></label><label>Password <input id=p name=pass type=password></label>{last}</form><script>setInterval(()=>{{if(window.p)document.title='letters '+p.value.length}},100)</script>"))
         }
+        // One joins in two steps. The first is only hidden, and the last one sends all of it.
+        "/joins" => page("<form method=post action=/took onsubmit=\"if(two.hidden){event.preventDefault();one.hidden=true;two.hidden=false;town.focus();fetch('/shop-in')}\"><div id=one><label>Name <input name=user autofocus onfocus=\"document.title='name'\"></label><label>Password <input name=pass type=password></label></div><div id=two hidden><label>Town <input id=town name=town onfocus=\"document.title='town'\"></label></div><button>Next</button></form>"),
         // After a no it has the name in its address and in its field.
         "/tells-name" => page(&format!("<form method=post action=/tells-name-no><label>Name <input name=user value='{}'></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>", field(query, "user"))),
         "/tells-name-no" => (format!("Location: /tells-name?user={}\r\n", field(body, "user")), String::new()),

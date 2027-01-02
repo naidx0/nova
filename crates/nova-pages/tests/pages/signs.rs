@@ -24,6 +24,7 @@ pub const ALL: &[(&str, fn())] = &[
         what_is_sent_while_another_site_loads_is_never_kept_for_that_one,
     ),
     ("a_password_in_a_form_that_stays_hidden_was_taken", a_password_in_a_form_that_stays_hidden_was_taken),
+    ("what_i_wrote_stays_in_a_form_that_goes_on_in_steps", what_i_wrote_stays_in_a_form_that_goes_on_in_steps),
     ("what_no_site_took_is_not_offered_when_i_leave", what_no_site_took_is_not_offered_when_i_leave),
     (
         "a_link_beside_the_form_or_a_form_that_stands_is_no_sign_in",
@@ -424,6 +425,22 @@ fn a_password_in_a_form_that_stays_hidden_was_taken() {
     h.w.touch(page, Touch::Words("bob-word".into()));
     h.w.touch(page, Touch::Key("Enter".into()));
     h.w.until("the offer", || h.offer(page).is_some());
+}
+
+/// The first step is out of sight and the site knows me by then. The last one still sends what I wrote in the first.
+#[cfg_attr(windows, test)]
+fn what_i_wrote_stays_in_a_form_that_goes_on_in_steps() {
+    let (_data, h) = here();
+    let page = h.opens("/joins");
+    h.writes(page, "eve", "made-up-steps");
+    h.keys_go(page, "town");
+    // So Nova has looked at it by now.
+    h.w.until("the offer", || h.offer(page).is_some());
+    h.w.wait(Duration::from_secs(1));
+    let sent = || h.w.site.asked().iter().any(|it| it.contains("town=Lund") && it.contains("made-up-steps"));
+    h.w.touch(page, Touch::Words("Lund".into()));
+    h.w.touch(page, Touch::Key("Enter".into()));
+    h.w.until("all of it to be sent", sent);
 }
 
 /// The person gives up after a wrong one, or only wrote something, and goes elsewhere.
