@@ -109,9 +109,9 @@ impl Shop {
                 }
                 Delete | TakeBack | SendAgain | SendAgainWith | SendNow | WaitingHold | WaitingKeep | WaitingLetGo
                 | WaitingTooLate | WaitingOrder | WaitingJoin | WaitingBack | PhoneNow | Stop | StopCall | Answer
-                | Decide | PhoneChoose | PhonePicks | PhoneLetter | PhoneOlderLetters | PhoneSteer | PhoneStop
-                | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneStopCall | PhonePrints | PhoneGoesOn | PhoneStays
-                | Later | InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo | InboxHalt
+                | Decide | PhoneChoose | PhonePicks | PhoneAside | PhoneLetter | PhoneOlderLetters | PhoneSteer
+                | PhoneStop | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneStopCall | PhonePrints | PhoneGoesOn
+                | PhoneStays | Later | InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo | InboxHalt
                 | ControlAskAgain | Shorten => {
                     let broken = matches!(step.verb, SendAgain | SendAgainWith | PhoneAgain);
                     // A turn of another one with the same model that goes well would end the limit at once.
@@ -126,8 +126,8 @@ impl Shop {
                     slot.thread = Some(t);
                     let words;
                     let text = match step.verb {
-                        PhoneChoose | PhonePicks | Answer | Later | InboxTurn | InboxPress | InboxTicked
-                        | InboxUndo | ControlAskAgain | InboxReply => {
+                        PhoneChoose | PhonePicks | PhoneAside | Answer | Later | InboxTurn | InboxPress
+                        | InboxTicked | InboxUndo | ControlAskAgain | InboxReply => {
                             questions.push(t);
                             let free = if step.verb == InboxReply { "free" } else { "choose" };
                             // No two ask the same, so what an agent hears belongs to one of them.
@@ -249,8 +249,8 @@ impl Shop {
                     planning::finish(slot, t, &book, &mut owner.desk)?;
                     owner.flush("")?;
                 }
-                PhoneChoose | PhonePicks | Answer | Later | InboxTurn | InboxPress | InboxReply | InboxTicked
-                | InboxUndo | ControlAskAgain => {
+                PhoneChoose | PhonePicks | PhoneAside | Answer | Later | InboxTurn | InboxPress | InboxReply
+                | InboxTicked | InboxUndo | ControlAskAgain => {
                     let ask = book
                         .items
                         .iter()

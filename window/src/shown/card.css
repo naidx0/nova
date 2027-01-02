@@ -59,7 +59,7 @@ button.ask-line:hover { background: var(--under); }
 .ask-one { flex: none; display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 32px; padding: 6px 14px 6px 10px; border-radius: 16px; background: var(--under); color: var(--words); text-align: left; overflow-wrap: anywhere; }
 .ask-one:hover { background: var(--soft-on); }
 .ask-one b { min-width: 0; color: inherit; font: inherit; }
-.ask-tick { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--words3); font: var(--count); font-style: normal; }
+.ask-tick { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--words2); font: var(--count); font-style: normal; }
 .ask-tick .ico { width: 12px; height: 12px; }
 /* A price stays whole, and a sentence breaks between its words. */
 .ask-note { flex: none; max-width: 50%; color: var(--words3); overflow-wrap: break-word; }
@@ -106,10 +106,10 @@ button.ask-line:hover { background: var(--under); }
 .ask-pull.is-nothing :is(.ask-lit, .ask-knob) { opacity: 0; }
 .ask-ends { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; color: var(--words3); font: var(--second); }
 
-.ask-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; margin-top: 6px; padding-left: 2px; }
+.ask-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 36px; margin-top: 6px; padding-left: 2px; }
 /* It stands at the button that it is about. */
 .ask-later { flex: 1; min-width: 0; color: var(--words3); text-align: right; }
-.ask-only { padding: 0 10px; color: var(--words3); }
+.ask-only { margin-right: auto; padding: 0 10px; color: var(--words3); }
 /* What is written in the box goes with Enter, so no other button looks as if it did. */
 .box-has-words :is([data-does="send-card"], [data-does="send-picks"]) { background: var(--soft); color: var(--words); }
 .box-has-words :is([data-does="send-card"], [data-does="send-picks"]).act:hover { background: var(--soft-on); }
@@ -121,7 +121,7 @@ button.ask-line:hover { background: var(--under); }
    what stands around it, and the lines over it go out into that as they do over the box. */
 .over-cards { position: relative; }
 .over-card { position: relative; padding: 0 12px 8px; transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
-.over-card::before { content: ""; position: absolute; z-index: -1; top: -22px; left: -16px; right: -16px; bottom: -30px; background: linear-gradient(to bottom, transparent, var(--page) 28px, var(--page) calc(100% - 22px), transparent); pointer-events: none; }
+.over-card::before { content: ""; position: absolute; z-index: -1; top: -22px; left: -16px; right: -16px; bottom: -30px; background: linear-gradient(to bottom, transparent, var(--page) 28px, var(--page) calc(100% - 22px), transparent); mask-image: var(--soft-sides); pointer-events: none; }
 @starting-style { .over-card:not(.was-seen) { opacity: 0; transform: translateY(8px); } }
 .over-card.card-goes { position: absolute; left: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .over-card .ask-card { display: flex; flex-direction: column; max-height: calc(var(--third, 33vh) * 1.75); }

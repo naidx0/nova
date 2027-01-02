@@ -601,8 +601,9 @@ impl Area for Watch {
         None
     }
 
-    #[cfg(windows)]
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        tiny::fit(doc, nova);
+        #[cfg(windows)]
         glass::fit(doc, nova);
     }
 }

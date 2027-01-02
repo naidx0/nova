@@ -182,6 +182,7 @@ fn compare(world: &mut World, store: &Shop, steps: &[Step], books: &[Book], day:
             step.verb,
             Verb::PhoneChoose
                 | Verb::PhonePicks
+                | Verb::PhoneAside
                 | Verb::InboxPress
                 | Verb::InboxReply
                 | Verb::Answer
@@ -193,7 +194,7 @@ fn compare(world: &mut World, store: &Shop, steps: &[Step], books: &[Book], day:
                 _ => None,
             });
             let choice = u32::from(step.verb != Verb::PhoneChoose);
-            let expected = if matches!(step.verb, Verb::Later | Verb::InboxUndo) {
+            let expected = if matches!(step.verb, Verb::Later | Verb::InboxUndo | Verb::PhoneAside) {
                 nova_model::AskState::Open
             } else if step.verb == Verb::InboxReply {
                 nova_model::AskState::Answered(nova_model::Answer::Words(step.words()))

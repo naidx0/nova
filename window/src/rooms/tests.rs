@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use iroh::address_lookup::memory::MemoryLookup;
 use nova_desk::{Is, words};
 use nova_model::rooms::{Share, Shared};
-use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton};
+use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use super::*;
 use crate::control::came::tests::{boat, opens, row_of};
@@ -206,6 +206,37 @@ fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
     two.go("its agent has that too", |t| {
         t.a.log().lines().any(|it| it.contains("The blue one") && !it.contains("choice"))
     });
+}
+
+/// Who puts a question aside does it for their own window alone. It stands at the others as it was, and opened
+/// again it has what it had, whatever this guest may do.
+#[test]
+fn a_question_is_put_aside_in_ones_own_window_alone() {
+    for may in ["#may-ask", "#may-write"] {
+        let mut two = Two::new();
+        two.comes(&[may], "Visitor");
+        escape(&mut two.a);
+        let thing = two.thing;
+        two.a.say("@agent choose Which paper? White, Cream");
+        two.here("the question at its owner", |s| s.all(".question .pill").len() == 2);
+        two.there("and at the guest", |s| s.text().contains("Which paper?"));
+        two.b.run(600.0);
+        let is = |s: &Screen| {
+            let can = |it: &NodeId| s.window.ui.attr(*it, "disabled").is_none();
+            (s.says(".question"), s.all(".question .pill").iter().filter(|it| can(it)).count())
+        };
+        let had = is(&two.b);
+        assert!(had.0.contains("Which paper?"), "{may}: {}", two.b.text());
+        two.b.press("[data-does=minimize]");
+        two.b.run(400.0);
+        assert_eq!(two.b.says(".aside-line"), "Which paper?");
+        two.a.run(400.0);
+        assert!(two.a.all(".aside-line").is_empty() && two.a.all(".question .pill").len() == 2);
+        assert_eq!(two.a.window.nova.desk.questions(thing).len(), 1);
+        two.b.press(".aside-line");
+        two.b.run(600.0);
+        assert_eq!(is(&two.b), had);
+    }
 }
 
 #[test]
