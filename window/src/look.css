@@ -140,10 +140,12 @@ button.head:hover, button.head.here { background: var(--raised); }
 .who-mark.runs > .glyph { color: var(--words2); }
 .who-turned > .who-mark:not(.runs) { animation: turns-to var(--turns) var(--lands); }
 @media (prefers-reduced-motion: reduce) { .who-turned > .who-mark { animation: none !important; } }
-/* Several of them, one over the other as faces are. Each has an edge in the colour of the row along its own shape. */
+/* Several of them, side by side: the small sign of each lies over the next one. `--apart` is from one to the next. Each has an edge
+   in the colour of the row along its own shape. */
+:root { --apart: 14px; }
 .together, .pile { flex: none; display: flex; align-items: center; }
 .pile-one { flex: none; position: relative; width: 14px; height: 14px; }
-.pile-one + .pile-one { margin-left: -2px; }
+.pile-one + .pile-one { margin-left: calc(var(--apart) - 14px); }
 .pile-one > .who { width: 14px; height: 14px; }
 .who .who-edge { inset: -25%; width: 150% !important; height: 150% !important; color: var(--ground, var(--page)) !important; }
 .pile-one:not(:last-child) .runs::before { content: ""; position: absolute; inset: -1px; border-radius: 50%; background: var(--ground, var(--page)); }

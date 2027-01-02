@@ -236,7 +236,7 @@ pub const BOX: Place = ["", "stack-signs", "waits-one", "stack-more"];
 /// In the head of a job in a talk that is folded.
 pub const HEAD: Place = ["", "job-pile", "", ""];
 
-/// All who help in one sign, for one, two, three and more of them. Each lies over the next, a third of which it covers, with an edge
+/// All who help in one sign, for one, two, three and more of them. The small sign of each lies over the next, with an edge
 /// along its own shape. The first is on top: whoever needs the person stands there, and the sign at its foot is never covered.
 /// `more`: those that are not among `seen`, see `split`.
 pub fn together(doc: &mut Document, at: NodeId, [all, signs, one, number]: Place, seen: &[One], more: usize) -> NodeId {

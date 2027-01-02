@@ -506,13 +506,13 @@
 /* When all are done their signs come together before the name. Nothing here moves but by its place, and only where one saw the
    lines: `job-folds` and `job-opens` are of that moment. */
 .job-who { flex: none; }
-.job-pile { width: calc(var(--of) * 12px + 2px); height: 18px; }
+.job-pile { width: calc(var(--of) * var(--apart)); height: 18px; }
 .job-folds > .job .job-pile > span { animation: job-gathers var(--slides) var(--lands); }
 .job-folds > .job .job-head > :not(.job-who) { animation: job-makes-room var(--slides) var(--lands); }
 .job-opens > .job .job-head > :not(.job-who) { animation: job-takes-room var(--slides) var(--lands); }
-@keyframes job-gathers { from { opacity: 0; transform: translateX(calc(var(--n) * -12px)); } }
-@keyframes job-makes-room { from { transform: translateX(calc(var(--of) * -12px - 9px)); } }
-@keyframes job-takes-room { from { transform: translateX(calc(var(--of) * 12px + 9px)); } }
+@keyframes job-gathers { from { opacity: 0; transform: translateX(calc(var(--n) * -1 * var(--apart))); } }
+@keyframes job-makes-room { from { transform: translateX(calc(var(--of) * -1 * var(--apart) - 7px)); } }
+@keyframes job-takes-room { from { transform: translateX(calc(var(--of) * var(--apart) + 7px)); } }
 :root.by-key :not(.job-itself) > .job :is(.job-pile > span, .job-head > *) { animation: none; }
 /* Nobody pressed a key for it. */
 .job-itself { --unrolls: var(--slides); }
@@ -1150,10 +1150,10 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 @container pane (max-width: 640px) { .comb { --wide: 12px; } }
 /* Who helps. They stand still: the one light is that of the words beside them. */
 .helper-stack { display: flex; align-items: center; flex: none; }
-.stack-signs { position: relative; z-index: 0; width: calc(var(--of) * 12px + 2px); height: 18px; }
+.stack-signs { position: relative; z-index: 0; width: calc(var(--of) * var(--apart)); height: 18px; }
 /* Each has its place by number, from the end at which the line is held, so that the others close up when one goes. */
-.stack-signs .waits-one { --at: calc(var(--n) * 12px); position: absolute; top: 2px; left: 0; margin: 0; transform: translateX(var(--at)); transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
-.over-sign .stack-signs .waits-one { --at: calc((var(--n) + 1 - var(--of)) * 12px); left: auto; right: 0; }
+.stack-signs .waits-one { --at: calc(var(--n) * var(--apart)); position: absolute; top: 2px; left: 0; margin: 0; transform: translateX(var(--at)); transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
+.over-sign .stack-signs .waits-one { --at: calc((var(--n) + 1 - var(--of)) * var(--apart)); left: auto; right: 0; }
 @starting-style { .stack-signs .waits-one, .stack-by { opacity: 0; } }
 /* Over the open glass their edge is as bright as that, and on a lit button as that one. */
 .over-view.open + .talk-now { --ground: color-mix(in srgb, var(--page) 95%, #fff); }
