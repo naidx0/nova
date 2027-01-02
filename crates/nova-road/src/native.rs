@@ -253,6 +253,7 @@ impl Device {
 
     async fn confirm(&self, peer: Connection, to: SendStream, from: RecvStream) -> io::Result<Road> {
         let host = peer.remote_id();
+        self.learns(&peer);
         self.access.change(Change::Remember(host)).await?;
         let live = self.access.attach(peer, false)?;
         let first = Some(self.checked(live, from, to));
@@ -405,7 +406,7 @@ impl Device {
                 loop {
                     tokio::select! {
                         biased;
-                        result = &mut attempt => return result,
+                        result = &mut attempt => return result.inspect(|line| self.learns(line)),
                         () = &mut late, if !freed => {
                             freed = true;
                             self.access.frees(host);
@@ -537,16 +538,30 @@ impl Device {
         };
         let peer = peer.ok()?;
         self.failed.works(&way);
-        // The kit opens another way beside this one only after a full packet went there and a full one came back.
-        let (failed, mut ways) = (self.failed.clone(), peer.path_events());
+        self.learns(&peer);
+        Some(peer)
+    }
+
+    /// The kit opens a way of a line only after a full packet went there and a full one came back. Whatever was noted of it is over
+    /// then, also by who opened the line. This does not hold the line.
+    fn learns(&self, line: &Connection) {
+        if self.relays.is_empty() {
+            return;
+        }
+        let (failed, weak, mut ways) = (self.failed.clone(), line.weak_handle(), line.path_events());
+        let all =
+            |failed: &Failed, line: &Connection| line.paths().iter().for_each(|it| failed.works(it.remote_addr()));
+        all(&failed, line);
         tokio::spawn(async move {
             while let Some(event) = ways.next().await {
-                if let PathEvent::Opened { remote_addr, .. } = event {
-                    failed.works(&remote_addr);
+                match event {
+                    PathEvent::Opened { remote_addr, .. } => failed.works(&remote_addr),
+                    // More came than was heard.
+                    PathEvent::Lagged { .. } => weak.upgrade().iter().for_each(|line| all(&failed, line)),
+                    _ => {}
                 }
             }
         });
-        Some(peer)
     }
 
     /// Who may not come in hears why.
