@@ -1724,7 +1724,8 @@ impl Talk {
     /// What someone who just types something gets to see.
     async fn show(&mut self, said: &str) -> Result<(), End> {
         self.tell(Event::Thought { part: "thought".into(), more: "They want to see something happen.".into() }).await?;
-        self.rest(Some(400)).await?;
+        // Less than `--quick` lets it be silent. Just as long was a race, and on Windows it was lost twice in a row.
+        self.rest(Some(300)).await?;
         for command in ["cargo check", "cargo test"] {
             self.call(command, true, 1).await?;
             self.rest(Some(400)).await?;

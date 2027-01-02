@@ -470,7 +470,9 @@ fn what_an_agent_read_is_known_with_what_the_server_answered() {
 fn no_site_writes_into_the_log_as_if_it_were_a_console() {
     let (_data, w) = world();
     let page = w.open("/pretends");
-    w.until("it", || w.heard(page, |n| *n == News::Title("ready".into())));
+    // Nobody sees this page, and there an engine lets the clocks of a page run once a second: its lines alone take 12 s.
+    let most = std::time::Duration::from_secs(60);
+    w.until_within(most, "its last line", || w.heard(page, |n| *n == News::Title("ready".into())));
     w.wait(std::time::Duration::from_millis(300));
     let all = w.does(page, r#"return log("all")"#);
     assert!(all.contains("console log: from here"), "{all}");
