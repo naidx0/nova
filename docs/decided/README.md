@@ -3,6 +3,116 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 207. Making an agent's memory compact takes less time and comes less often
+
+**Not like this**, 1 January 2027. Long sessions, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> It's taking a very long time to compact very often so see how we can fix that as well.
+
+**So:** First it is measured how often it happens and how long it takes, for each agent. Then what fills the context for nothing goes: long output of commands, pages read twice, what Nova itself puts in. It goes on from 187.
+
+**Where it stands:** Looked at on the Mac, for 0.0.15 or the version after it
+
+## 206. Helpers that were done long ago are not shown, and those that only wait say so once
+
+**Not like this**, 1 January 2027. The list of helpers beside a session, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> We need some efficiency factor. What I mean by that is seeing a lot of 66 agents and they're waiting for some tests to run or finish. Kind of weird. […] how the actual text overlaps the icons on this page. You can just see how heavy it is too. It shows all these done subagents from some time ago, where that's not really necessary
+
+**So:** What works now is shown, with what was done in the last minutes. All before that is one line with a number. Many that wait for the same thing are one line, too. No words lie over a sign, at any width. It goes into the third round of 185.
+
+**Where it stands:** With 185, for 0.0.15
+
+## 205. A message from another session is seen when it comes, and a click opens it
+
+**Not like this**, 1 January 2027. Agents that write to each other, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> Make sure it's easy to see when stuff comes in. […] When one chat messages another chat, like the agent-to-agent communication, I just want it to be a little bit clearer. Maybe when you click it, you can expand on that by just being able to see some type of format.
+
+**So:** One line says who wrote and what about, with the sign of that session. A click opens the whole message with its form, and from there one goes to the other session. The same for what one's own session sends. Nothing waits longer for a message than for a word of a person.
+
+**Where it stands:** Next for the lane that builds the stream of work (182), after 0.0.15
+
+## 204. A name never stands at another session
+
+**Not like this**, 1 January 2027. The list and the line over the box, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> I'm seeing another working chat start taking that name accidentally for some reason so it bounces to that name and then it jitters. […] it kind of jittered above the chat box and it switched the name.
+
+**So:** When rows of the list go to other places nothing of them stays behind, not for one picture. What stands over the box is always of the session under it.
+
+**Where it stands:** Both found. In the list a still picture of a name stayed behind on Windows while its row slid away: mended for 0.0.15. Over the box it said for a moment to whom the session writes: with 182 that line stands still
+
+## 203. How clear the glass is can be chosen
+
+**Asked for**, 1 January 2027. The pop-ups of 0.0.13, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> The glass is pretty good. The blur is clean. I think we just need to make it a little bit less transparent, a tad bit less. […] We need to have two main defaults but if we can have literally Apple, in their iOS apps, let you choose how much glass you want, that'd be really cool. […] I'm on dusk but the glass looks a little bit darker than dusk mode.
+
+**So:** Two to begin with, Clear and Tinted, and a slider between them. The one that holds without a choice is a touch less clear than today. In each look the glass is as light as that look.
+
+**Where it stands:** Being built on the Mac, for 0.0.15
+
+## 202. A page that one comes back to goes on at once
+
+**Not like this**, 1 January 2027. A page on Windows, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> I went back to a Twitter thread or the Twitter tab and it's just hyper-unresponsive, doesn't refresh, kind of stuck, stuff like that.
+
+**So:** A tab that was away for a while answers the first click when one comes back. Where the page itself does not answer Nova says so and has "Reload".
+
+**Where it stands:** Being mended on the PC, for 0.0.15
+
+## 201. One page for agents
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> agents need a central agents page where you can see better ways to update, better ways to view, add, pass, and add accounts. You can have multiple accounts in the same provider, stuff like that. Use it for new sessions and add new agents. I don't see where you would add a new agent or a new provider […] what agents may do under memory needs a lot of work as well.
+
+**So:** One list with every agent: its version and "Update", who is signed in, more than one account for each, which of them a new session takes, and "Add" for an agent or a provider. What agents may do stands there, too. Which agent is used when a plan is at its limit stays a choice of the person (96).
+
+**Where it stands:** Next for the lane that builds Connections (180), after 0.0.15
+
+## 200. One computer leads, and all else is the same on every computer
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> let's make MacBook the parent thing. We should be some parent or some tethered power thing. Everything should be kind of synced across devices pretty much. Obviously visuals don't need to be synced […] I brought over, pressed Sync, and there's a second trying it on and it's not working.
+
+**So:** One computer is the one that the others follow: for connections, skills, settings and what is signed in. Looks stay with each computer. What already works through another computer is not offered as missing. Sync says what it does and when it is done. It goes on from 165 and 183, and their limits hold: no password, cookie or key goes over by itself.
+
+**Where it stands:** Being built on the Mac, for 0.0.15 and the version after it
+
+## 199. Memory has its three hexagons again, and Library is sorted into groups
+
+**Asked for**, 1 January 2027. The sign of Memory, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> I love the three hexagons for the memory icon before so if we can kind of go back to that, that'd be pretty cool. Find ways to group together as well, if we can, the library, just to make it a little bit nicer.
+
+**So:** The sign of 0.0.10, as 143 already said. Library puts together what belongs together: by session or by project, and by what it is.
+
+**Where it stands:** The sign is being built on the Mac for 0.0.15. Library after it
+
+## 198. Memory is only for Nova's own agent
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> I see agent performance does a lot better without memory. Memory is only for NovaBot. Only one thing: only NovaBot. Without NovaBot we don't need memory whatsoever. Stop collecting so much memory. Even in the box right now it just looks super dense.
+
+**So:** Other agents get nothing of it with their work, and nothing is collected from their sessions. Nova keeps little: what the person told it to keep and what it needs for its own tasks. Its page and its box show a few lines. What is there already stays until the person removes it.
+
+**Where it stands:** Being built on the Mac, for 0.0.15
+
+## 197. A session can be forked
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
+
+> If you can fork a session with some context, that way, if you have a session that's a really good understanding and you want it to continue from a certain baseline […] It would kind of be a clone and doesn't need to be tethered. Just kind of copy-paste context plus session if possible and carry on […] Does that have to redo the work? It just clones over the context transcribed, all that stuff, and then you can go from there.
+
+**So:** "Fork" at a session makes a new one beside it that knows all that the first one knows and begins at once, without doing anything again. The first one goes on as if nothing had happened, and neither waits for the other. Where an agent cannot do that, one short line says so and what goes along instead. Rights never get wider by it.
+
+**Where it stands:** Next for the lane that builds the pop-ups (179), after 0.0.15
+
 ## 196. Themes: Grok Build's look for work, Aside's for the browser
 
 **Liked**, 1 January 2027. Other apps, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8292980358)
