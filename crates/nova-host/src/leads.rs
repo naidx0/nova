@@ -4,7 +4,7 @@
 use crate::{
     Host, can,
     opened::ROW,
-    tools::{plain, put_did, refuse, step},
+    tools::{opens, plain, put_did, refuse, step},
 };
 use nova_model::{
     Down, ItemId, Kind, NoCode, Thing, ThingId, What, plugs,
@@ -73,7 +73,7 @@ impl Host {
             self.comes(call, DoHere { id, deed: Deed::Show, place: None, what: Some(it.id), on: None, to: None })
                 .await?;
         }
-        self.row(call, Did { shown: !read, ..step(What::Opened, Some(it.id), it.name.clone()) })?;
+        self.row(call, opens(&it, !read))?;
         Ok(told(&format!("{} \"{}\"", short(it.id.0), plain(&it.name)), asked))
     }
 

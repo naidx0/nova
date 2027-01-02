@@ -32,6 +32,12 @@ pub struct Told {
     pub ran: String,
 }
 
+/// Of a file and of a site of this computer. What else an agent opens did not come out of its work.
+pub fn address(kind: &Kind) -> Option<String> {
+    let Kind::Page { url, .. } = kind else { return None };
+    files::local(url).or_else(|| url.starts_with("file:").then(|| url.clone()))
+}
+
 /// `items`: the last ones of its session, the newest first.
 pub fn told(w: &Write, items: Vec<Item>, run: RunId) -> Result<Told> {
     let (mut told, mut ends) = (Told::default(), false);
@@ -42,11 +48,9 @@ pub fn told(w: &Write, items: Vec<Item>, run: RunId) -> Result<Told> {
                 ends = true;
                 if did.what == What::Opened
                     && did.shown
-                    && let Some(Kind::Page { url, .. }) =
-                        did.thing.map_or(Ok(None), |id| w.thing(id))?.map(|it| it.kind)
-                    && (url.starts_with("file:") || files::local(&url).is_some())
+                    && let Some(it) = did.thing.map_or(Ok(None), |id| w.thing(id))?
                 {
-                    told.shown.push(files::local(&url).unwrap_or(url));
+                    told.shown.extend(address(&it.kind));
                 }
             }
             Body::Call(call) => {

@@ -347,6 +347,8 @@ pub(crate) enum Made {
     /// Those that help. `away`: under the line that holds the
     /// steps of the turn, and that is closed.
     Job { who: Vec<ThingId>, away: bool, open: bool },
+    /// What the agent showed last, in a turn that goes on.
+    Shows(Box<Ended>),
     /// How the turn ended that did not end well, and whether anything was done in it: an older page can tell more of that.
     Ends(Option<Close>, bool),
 }
@@ -481,6 +483,8 @@ pub(crate) struct Chat {
     looks: Option<ItemId>,
     /// The first and last place of the work that goes on, and that nothing was said behind.
     run: Option<(u64, u64)>,
+    /// Where its agent showed the person something last, while it works.
+    shows: Option<u64>,
     /// From here on somebody is at it. The very first place: nothing folds at all.
     hand: Option<u64>,
     /// Where the open chapter of the turn that goes on begins. Those before it are folded.
@@ -731,6 +735,15 @@ fn tool_of(item: &Item) -> Option<&Tool> {
 
 fn runs_behind(item: &Item) -> bool {
     matches!(&item.body, Body::Call(call) if call.behind && call.tool == Tool::Run) && is_live(item)
+}
+
+/// What this step showed the person, as the end of its turn will say it.
+fn shown_in(item: &Item) -> Option<(RowId, Ended)> {
+    let Body::Did(did) = &item.body else { return None };
+    let url = did.url.as_ref().filter(|_| did.shown && did.no.is_none())?;
+    let sites = nova_model::files::door(url).map(|port| nova_model::Site { port, name: did.name.clone() });
+    let ended = Ended { shown: Some(url.clone()), sites: sites.into_iter().collect(), ..Ended::default() };
+    Some((RowId { item: item.id, part: Part::Made }, ended))
 }
 
 fn words_of(body: &mut Body) -> Option<&mut String> {
@@ -2119,6 +2132,12 @@ impl Chat {
         over.is_none().then_some((first.n, last))
     }
 
+    /// Where the agent showed the person something last, in the turn that goes on. Nova's own talk has that at its end.
+    fn shows_now(&self) -> Option<u64> {
+        let mut turn = self.items.iter().rev().take_while(|i| !is_end(i));
+        turn.find(|i| i.run.is_some() && shown_in(i).is_some()).filter(|_| !self.nova).map(|i| i.n)
+    }
+
     /// It goes into the line of the steps around it. What agents say to each other is read, and not counted.
     fn folds(&self, i: &Item) -> bool {
         let own = match &i.body {
@@ -2519,6 +2538,12 @@ impl Chat {
             all.dedup();
             &all
         };
+        // What it showed before makes room for what it shows now.
+        let shows = self.shows_now();
+        let was = std::mem::replace(&mut self.shows, shows);
+        if was != shows {
+            (first, last) = was.into_iter().chain(shows).fold((first, last), |it, n| (it.0.min(n), it.1.max(n)));
+        }
         let run = self.at_it();
         let was = std::mem::replace(&mut self.run, run);
         // It is one piece, and once it is over or another it looks another way.
@@ -2800,6 +2825,17 @@ impl Chat {
         let cut = |id: &RowId| matches!(made.get(id), Some(Made::Before(_))) && heads.iter().all(|it| it.0 != *id);
         new.iter_mut().filter(|it| cut(&it.id)).for_each(|it| it.version = version);
         now_made.extend(heads);
+        // It stands behind the line of its step, whatever that is in.
+        if let Some(n) = shows.filter(|n| (first..=last).contains(n))
+            && let Some((id, is)) = self.at(n).and_then(shown_in)
+        {
+            let is = Made::Shows(Box::new(is));
+            let stays = before.get(&id).filter(|_| made.get(&id) == Some(&is)).copied();
+            let at = new.partition_point(|it| it.n <= n);
+            let (version, order) = (stays.unwrap_or(version), u32::MAX);
+            new.insert(at, Slot { n, order, id, version, inside: 0, headed: false });
+            now_made.push((id, is));
+        }
         // A step that went into a line has no row, and what its row said goes with it. Else it would stay for as long as the talk.
         let shown: HashSet<_> = new.iter().map(|it| it.id).collect();
         now_made.retain(|it| it.0.part == Part::Item || shown.contains(&it.0));
@@ -4810,8 +4846,8 @@ mod tests {
             PASSED.set(0);
             chat.take_older((0..300).rev().map(any).collect());
             assert_eq!(chat.from(), 0);
-            // The end of the last turn is looked at three times, and its newest step is found from there.
-            assert_eq!(PASSED.get(), 6, "entries passed by for a page, {here} were here");
+            // The end of the last turn is looked at four times, and its newest step is found from there.
+            assert_eq!(PASSED.get(), 7, "entries passed by for a page, {here} were here");
         }
     }
 
