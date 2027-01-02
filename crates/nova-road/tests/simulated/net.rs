@@ -130,6 +130,9 @@ struct State {
     /// From these nothing arrives that is larger than so many bytes.
     #[cfg(test)]
     stopped: (Vec<u8>, usize),
+    /// The second way lets everything through and is so many milliseconds longer.
+    #[cfg(test)]
+    longer: Option<u64>,
     #[cfg(test)]
     silent: Option<u8>,
     #[cfg(test)]
@@ -186,6 +189,8 @@ impl Net {
             #[cfg(test)]
             stopped: Default::default(),
             #[cfg(test)]
+            longer: None,
+            #[cfg(test)]
             silent: None,
             #[cfg(test)]
             damage: None,
@@ -225,6 +230,14 @@ impl Net {
     #[cfg(feature = "relay-test")]
     pub fn stop_large(&self, sources: &[u8]) {
         self.stop_over(sources, 48);
+    }
+
+    /// The same, and not on the second way. That one is a little longer, so a call is heard first where its answer gets lost.
+    #[cfg(test)]
+    #[cfg(feature = "relay-test")]
+    pub fn stop_large_on_the_first(&self, sources: &[u8]) {
+        self.stop_large(sources);
+        self.state().longer = Some(5);
     }
 
     #[cfg(test)]
@@ -375,7 +388,10 @@ impl Port {
             return;
         }
         #[cfg(test)]
-        let one_way = (state.stopped.0.contains(&self.at) && state.day.direct()).then_some(state.stopped.1);
+        let longer = state.longer.filter(|_| to.data()[1] == SECOND);
+        #[cfg(test)]
+        let one_way =
+            (state.stopped.0.contains(&self.at) && state.day.direct() && longer.is_none()).then_some(state.stopped.1);
         #[cfg(test)]
         let (held, forgets) = (state.held, state.forgets);
         let State { day, dice, nodes, cut, epoch, count, .. } = &mut *state;
@@ -426,7 +442,7 @@ impl Port {
         let jitter = if fixed { 0 } else { dice.below(1 + delay / 4) };
         let due = source.free + Duration::from_millis(delay + extra + jitter);
         #[cfg(test)]
-        let due = due.max(held);
+        let due = due.max(held) + Duration::from_millis(longer.unwrap_or_default());
         let double = !fixed && dice.below(23) == 0;
         count.doubled += usize::from(double);
         for i in 0..=u64::from(double) {

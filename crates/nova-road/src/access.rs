@@ -8,7 +8,7 @@ use crate::{
     stands::Stand,
 };
 use iroh::{
-    EndpointId,
+    EndpointId, TransportAddr,
     endpoint::{Connection, WeakConnectionHandle},
 };
 use nova_model::ThingId;
@@ -340,6 +340,13 @@ impl Access {
         let Ok(book) = locked(&self.book) else { return 0 };
         let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade).filter(|line| line.remote_id() == id);
         all.map(|line| line.stats().udp_rx.bytes).sum()
+    }
+
+    /// Whether a line stands on that way.
+    pub fn goes_on(&self, way: &TransportAddr) -> bool {
+        let Ok(book) = locked(&self.book) else { return false };
+        let mut all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
+        all.any(|line| line.close_reason().is_none() && line.paths().iter().any(|it| it.remote_addr() == way))
     }
 
     /// Says goodbye on every line of the person's own. Until this computer is `back`, or for a while when it stays after all,

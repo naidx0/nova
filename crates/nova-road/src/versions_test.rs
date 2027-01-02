@@ -148,6 +148,7 @@ async fn a_greeting_that_hung_sets_its_way_aside_for_a_while_only() {
     let (slow, bad) = (way(4000), way(4001));
     let relay = TransportAddr::Relay("https://relay.example".parse().expect("a relay"));
     let (failed, who) = (Failed::default(), SecretKey::generate().public());
+    let leaves = |way: &TransportAddr| failed.leaves(way, true, || false);
     let after = |s| tokio::time::sleep(Duration::from_secs(s));
     failed.mark(&bad, who);
     for round in 0..2 {
@@ -155,12 +156,12 @@ async fn a_greeting_that_hung_sets_its_way_aside_for_a_while_only() {
             failed.doubts(&slow);
             failed.doubts(&bad);
             after(lasts - 1).await;
-            assert!(failed.leaves_to_relay(&slow), "{round}: not for {lasts} s");
+            assert!(leaves(&slow), "{round}: not for {lasts} s");
             after(1).await;
-            assert!(!failed.leaves_to_relay(&slow), "{round}: for longer than {lasts} s");
-            assert!(!failed.leaves_to_relay(&relay));
-            failed.came(Some(who));
-            assert!(failed.leaves_to_relay(&bad), "there an answer got lost");
+            assert!(!leaves(&slow), "{round}: for longer than {lasts} s");
+            assert!(!leaves(&relay));
+            failed.came(who);
+            assert!(leaves(&bad), "there an answer got lost");
         }
         failed.works(&slow);
     }
@@ -174,41 +175,92 @@ async fn a_call_on_a_way_that_lost_an_answer_is_left_to_the_relay_as_long_as_tha
     let relay = TransportAddr::Relay("https://relay.example".parse().expect("a relay"));
     let (bad, good, beside) = (way(4000), way(4001), way(4002));
     let (failed, who) = (Failed::default(), SecretKey::generate().public());
+    let leaves = |way: &TransportAddr| failed.leaves(way, true, || false);
     let after = |ms| tokio::time::sleep(Duration::from_millis(ms));
-    assert!(!failed.leaves_to_relay(&bad), "nothing is known of it");
+    assert!(!leaves(&bad), "nothing is known of it");
     failed.mark(&bad, who);
     after(2500).await;
-    assert!(failed.leaves_to_relay(&beside), "who just missed an answer calls again, and here it can come first");
+    assert!(leaves(&beside), "who just missed an answer calls again, and here it can come first");
     after(2500).await;
     for _ in 0..5 {
         // The kit sends the first packet several times, and again after one second.
-        assert!(failed.leaves_to_relay(&bad) && failed.leaves_to_relay(&bad) && !failed.leaves_to_relay(&good));
+        assert!(leaves(&bad) && leaves(&bad) && !leaves(&good));
         after(1000).await;
-        assert!(failed.leaves_to_relay(&bad));
+        assert!(leaves(&bad));
         after(900).await;
-        assert!(!failed.leaves_to_relay(&relay));
-        failed.came(Some(who));
+        assert!(!leaves(&relay));
+        failed.came(who);
         after(900).await;
     }
     // Another way takes it, and the relay brings nobody for that reason.
-    assert!(failed.leaves_to_relay(&bad));
+    assert!(leaves(&bad));
     after(1000).await;
-    assert!(!failed.leaves_to_relay(&good));
-    failed.came(Some(who));
+    assert!(!leaves(&good));
+    failed.came(who);
     after(1500).await;
-    assert!(failed.leaves_to_relay(&bad), "it was taken elsewhere");
+    assert!(leaves(&bad), "it was taken elsewhere");
     after(60_000).await;
     // The relay brings nobody.
-    assert!(failed.leaves_to_relay(&bad));
+    assert!(leaves(&bad));
     after(1000).await;
-    assert!(failed.leaves_to_relay(&bad));
+    assert!(leaves(&bad));
     after(2000).await;
-    assert!(!failed.leaves_to_relay(&bad), "it has no other way");
-    assert!(failed.leaves_to_relay(&bad), "one of them is enough");
+    assert!(!leaves(&bad), "it has no other way");
+    assert!(leaves(&bad), "one of them is enough");
     after(60_000).await;
-    assert!(failed.leaves_to_relay(&bad), "a minute later it is another call");
+    assert!(leaves(&bad), "a minute later it is another call");
     failed.works(&bad);
-    assert!(!failed.leaves_to_relay(&bad));
+    assert!(!leaves(&bad));
+}
+
+/// The kit sends the first packet of a call again after one second, and after two more. By then it is let in when nobody else
+/// brought it: later where an answer got lost and the relay is there, at once where a line stands and the answer got lost elsewhere.
+#[tokio::test(start_paused = true)]
+async fn a_call_is_left_to_others_only_as_long_as_they_may_bring_it() {
+    let way = |port| TransportAddr::Ip(SocketAddr::from(([192, 168, 1, 7], port)));
+    let (here, elsewhere, who) = (way(4000), way(4001), SecretKey::generate().public());
+    for (missed, relay, stands, at) in [
+        (&here, true, false, 3),
+        (&here, true, true, 3),
+        (&here, false, false, 1),
+        (&elsewhere, true, false, 1),
+        (&elsewhere, true, true, 0),
+        (&elsewhere, false, false, 0),
+    ] {
+        let (failed, began, mut comes_in) = (Failed::default(), Instant::now(), None);
+        let leaves = || failed.leaves(&here, relay, || stands);
+        failed.mark(missed, who);
+        for after in [0, 1, 2] {
+            tokio::time::sleep(Duration::from_secs(after)).await;
+            if !leaves() {
+                comes_in = Some(began.elapsed().as_secs());
+                break;
+            }
+        }
+        let missed = missed == &here;
+        assert_eq!(comes_in, Some(at), "missed here {missed}, relay {relay}, a line stands {stands}");
+        // Another call that began in the same moment. Where an answer got lost one of them is enough.
+        assert_eq!(leaves(), missed, "the second of two, relay {relay}, a line stands {stands}");
+    }
+}
+
+/// Nobody said yet who calls there. It waits no longer for others who come, nor when one of its packets gets lost. After a longer
+/// silence it is another call.
+#[tokio::test(start_paused = true)]
+async fn a_call_waits_no_longer_for_others_and_after_a_silence_it_is_another_one() {
+    let way = TransportAddr::Ip(SocketAddr::from(([192, 168, 1, 7], 4000)));
+    let (failed, other) = (Failed::default(), SecretKey::generate().public());
+    failed.doubts(&way);
+    let left = async |after| {
+        tokio::time::sleep(Duration::from_secs(after)).await;
+        failed.came(other);
+        failed.leaves(&way, true, || false)
+    };
+    assert_eq!([left(0).await, left(1).await, left(2).await], [true, true, false], "nobody brought it");
+    assert_eq!([left(1).await, left(3).await], [true, false], "the second one got lost");
+    assert!(left(1).await);
+    // The relay brought that one.
+    assert_eq!([left(4).await, left(1).await, left(2).await], [true, true, false], "four seconds later");
 }
 
 /// The kit tries how large a packet may be, three times each size, and counts what it loses so as lost.
@@ -354,36 +406,79 @@ async fn without_a_relay() -> Endpoint {
 }
 
 /// A call there is left to the relay for two seconds, then one is let in. Those two seconds are theirs, whoever else comes over the
-/// relay meanwhile.
+/// relay meanwhile, also when nobody knows yet who calls there.
 #[cfg(feature = "relay-test")]
 #[tokio::test]
 async fn who_has_only_the_direct_way_does_not_wait_longer_because_others_come_over_the_relay() {
     let (_relay, host, window) = two_and_a_relay().await;
     let _door = host.door();
-    let alone = without_a_relay().await;
-    host.failed.mark(&TransportAddr::Ip(alone.bound_sockets()[0]), alone.id());
     let over = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
-    let others = async {
-        loop {
-            let other = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(window.relays.clone()));
-            let other = other.clear_ip_transports().bind().await.expect("only the relay");
-            let line = other.connect(EndpointAddr::from_parts(host.id(), over.clone()), ALPN).await.expect("a line");
-            line.close(0u32.into(), b"");
-            other.close().await;
+    for known in [true, false] {
+        let alone = without_a_relay().await;
+        let way = TransportAddr::Ip(alone.bound_sockets()[0]);
+        if known {
+            host.failed.mark(&way, alone.id());
+        } else {
+            host.failed.doubts(&way);
         }
-    };
-    let call = alone.connect(EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]), ALPN);
-    tokio::select! {
-        () = others => {}
-        line = timeout(Duration::from_secs(6), call) => drop(line.expect("kept waiting").expect("a line")),
+        let others = async {
+            loop {
+                let other = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(window.relays.clone()));
+                let other = other.clear_ip_transports().bind().await.expect("only the relay");
+                let to = EndpointAddr::from_parts(host.id(), over.clone());
+                other.connect(to, ALPN).await.expect("a line").close(0u32.into(), b"");
+                other.close().await;
+            }
+        };
+        let call = alone.connect(EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]), ALPN);
+        tokio::select! {
+            () = others => {}
+            line = timeout(Duration::from_secs(6), call) => drop(line.expect("kept waiting").expect("a line")),
+        }
     }
     tokio::join!(host.close(), window.close());
 }
 
-/// Without its relay a computer hears of nobody there, so a call on any direct way is taken at once.
+/// Somebody missed an answer a moment ago. Who it was calls again, and can come on another way first. So a call on any direct way
+/// is left to the relay, but nobody waits long for that: who has nothing else is let in after a second, when they call again. A
+/// computer that wakes makes two calls at once.
 #[cfg(feature = "relay-test")]
 #[tokio::test]
-async fn who_has_lost_its_relay_leaves_nobody_to_it() {
+async fn who_has_only_the_direct_way_waits_for_a_second_when_somebody_else_missed_an_answer() {
+    let (_relay, host, window) = two_and_a_relay().await;
+    let (_door, alone) = (host.door(), without_a_relay().await);
+    host.failed.mark(&TransportAddr::Ip(window.sockets()[0]), window.id());
+    let (began, to) = (Instant::now(), EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
+    let (one, two) = tokio::join!(alone.connect(to.clone(), ALPN), alone.connect(to, ALPN));
+    let _both = (one.expect("a line"), two.expect("a line"));
+    assert!(began.elapsed() < Duration::from_millis(2500), "{:?}", began.elapsed());
+    tokio::join!(host.close(), window.close());
+}
+
+/// The kit sends a call only where a line to that computer stands already. Who missed an answer elsewhere says nothing of that way.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn a_call_on_a_way_on_which_a_line_stands_does_not_wait_when_somebody_else_missed_an_answer() {
+    let (_relay, host, window) = two_and_a_relay().await;
+    let mut door = host.door();
+    let offer = host.invite().await.expect("offer");
+    let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+    let _line = (road.dial().await.expect("a line"), door.ready.recv().await.expect("the same"));
+    until(|| relayed(&window, &host) == Some(false), "nobody took the direct way").await;
+    until(|| relayed(&host, &window) == Some(false), "nobody took the direct way").await;
+    let (elsewhere, other) = (SocketAddr::from(([192, 0, 2, 7], 4000)), SecretKey::generate().public());
+    host.failed.mark(&TransportAddr::Ip(elsewhere), other);
+    let (began, to) = (Instant::now(), EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
+    drop(window.endpoint.connect(to, ALPN).await.expect("a line"));
+    // It calls again after one second and after three.
+    assert!(began.elapsed() < Duration::from_millis(900), "{:?}", began.elapsed());
+    tokio::join!(host.close(), window.close());
+}
+
+/// Without its relay a computer hears of nobody there. Another of their ways may still be good, so a call is left for a second.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn who_has_lost_its_relay_leaves_a_call_for_a_second_only() {
     let (relay, host, window) = two_and_a_relay().await;
     let (_door, alone) = (host.door(), without_a_relay().await);
     host.failed.mark(&TransportAddr::Ip(alone.bound_sockets()[0]), alone.id());
@@ -396,48 +491,32 @@ async fn who_has_lost_its_relay_leaves_nobody_to_it() {
     tokio::join!(host.close(), window.close());
 }
 
-/// Sixteen others are being greeted, and for more there is no place. What comes on a way that lost an answer is let go of all the
-/// same, before the relay brings that call too. Else both go at once, and nothing of it is left when there is a place.
+/// Sixteen others did not say yet what they want, and for more there is no place. What comes on a way that lost an answer is let go
+/// of all the same, before the relay brings that call too. Else both go at once, and nothing of it is left when there is a place.
 #[cfg(feature = "relay-test")]
 #[tokio::test]
 async fn what_the_relay_brings_of_a_call_waits_for_a_place_and_is_not_thrown_away() {
     let (_relay, host, window) = two_and_a_relay().await;
     let _door = host.door();
-    let (alone, hole) = (without_a_relay().await, tokio::net::UdpSocket::bind("127.0.0.1:0").await.expect("socket"));
-    let (there, only_there) = (host.sockets()[0], hole.local_addr().expect("address"));
-    let never_back = async {
-        let mut packet = [0; 2048];
-        loop {
-            let (size, from) = hole.recv_from(&mut packet).await.expect("packet");
-            if from != there {
-                hole.send_to(&packet[..size], there).await.expect("sent on");
-            }
-        }
+    let (alone, there, mut others) = (without_a_relay().await, host.sockets()[0], vec![]);
+    for _ in 0..16 {
+        others.push(alone.connect(EndpointAddr::new(host.id()).with_ip_addr(there), ALPN).await.expect("a line"));
+    }
+    host.failed.mark(&TransportAddr::Ip(window.sockets()[0]), window.id());
+    let mut ways = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
+    ways.push(TransportAddr::Ip(there));
+    let (began, line) = (Instant::now(), window.endpoint.connect(EndpointAddr::from_parts(host.id(), ways), ALPN));
+    let leave = async {
+        // It calls again after one second, after three and after six.
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        others.clear();
+        std::future::pending::<()>().await
     };
-    let calls = async {
-        let mut others = tokio::task::JoinSet::new();
-        for _ in 0..16 {
-            let (alone, to) = (alone.clone(), EndpointAddr::new(host.id()).with_ip_addr(only_there));
-            others.spawn(async move { drop(alone.connect(to, ALPN).await) });
-        }
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        host.failed.mark(&TransportAddr::Ip(window.sockets()[0]), window.id());
-        let mut ways = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
-        ways.push(TransportAddr::Ip(there));
-        let (began, line) = (Instant::now(), window.endpoint.connect(EndpointAddr::from_parts(host.id(), ways), ALPN));
-        let goes = async {
-            // It calls again after one second, after three and after six.
-            tokio::time::sleep(Duration::from_millis(3500)).await;
-            others.shutdown().await;
-            std::future::pending::<()>().await
-        };
-        tokio::select! {
-            line = line => drop(line.expect("a line")),
-            () = goes => {}
-        }
-        began.elapsed()
-    };
-    let took = tokio::select! { took = calls => took, () = never_back => unreachable!() };
+    tokio::select! {
+        line = line => drop(line.expect("a line")),
+        () = leave => {}
+    }
+    let took = began.elapsed();
     assert!(took > Duration::from_secs(3), "there was a place all the time: {took:?}");
     assert!(took < Duration::from_secs(5), "in only with the next call: {took:?}");
     tokio::join!(host.close(), window.close());
