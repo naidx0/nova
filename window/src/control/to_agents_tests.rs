@@ -47,6 +47,12 @@ fn agents_in_the_settings_is_the_way_to_their_page_and_no_second_place() {
     s.press("#settings");
     s.run(400.0);
     assert_eq!(s.says("#to-agents-page"), "Agents");
+    let arrow = |s: &mut Screen, id: &str| s.rect(s.one(&format!("{id} .ico:not(.set-mark)")))[0];
+    assert_eq!(
+        arrow(&mut s, "#to-agents-page"),
+        arrow(&mut s, "#to-connections"),
+        "both arrows stand at the same edge"
+    );
     s.press("#to-agents-page");
     leads(&mut s, "the settings");
     for key in FOR_ALL {

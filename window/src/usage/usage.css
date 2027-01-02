@@ -134,7 +134,8 @@
 .usage-does { flex: none; font: var(--second); color: var(--words3); }
 .usage-join:hover .usage-does, .usage-join:focus-visible .usage-does { color: var(--words); }
 .usage-seats > .usage-more { margin: 6px 0 0 -10px; }
-.usage-manages { display: flex; margin: 12px 0 0 -10px; }
+.usage-seats:has(+ .usage-manages) { margin-bottom: 12px; }
+.usage-manages { display: flex; margin: 0 0 44px -10px; }
 .usage-besides { display: flex; gap: 10px; margin: 18px 0 0; font: var(--second); color: var(--words3); }
 .usage-besides { flex-wrap: wrap; row-gap: 4px; align-items: center; }
 .usage-beside-one > span { display: flex; align-items: center; gap: 6px; }

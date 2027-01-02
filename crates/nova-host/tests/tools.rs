@@ -3325,8 +3325,8 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("inbox", "`inbox` with words"),
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
-        ("settings", "Settings, General, Agents"),
-        ("permissions", "What agents may do"),
+        ("settings", "Connections, Agents"),
+        ("permissions", "Agent permissions"),
         ("window", "`borrow` asks"),
     ] {
         for (name, given) in [("find", json!({"words": words})), ("read", json!({"what": words}))] {

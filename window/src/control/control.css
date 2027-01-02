@@ -30,7 +30,7 @@
 .set-finds input { flex: 1; min-width: 0; height: 100%; font: var(--row-still); color: var(--words); caret-color: var(--words); }
 .set-finds input::placeholder { color: var(--words3); }
 .set-list.on { font: var(--name); }
-#to-connections .ico:not(.set-mark) { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
+:is(#to-connections, #to-agents-page) .ico:not(.set-mark) { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
 .set-count { margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); }
 /* "Set up": one card is wide, it is the next press, and the others stand under it, as many beside each other as fit. */
 .cards { display: grid; gap: 12px; padding-top: 6px; }

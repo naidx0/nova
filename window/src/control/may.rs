@@ -1,4 +1,4 @@
-//! What agents may do: one choice for all of them, on all computers of the person. First in the settings.
+//! What agents may do: one choice for all of them, on all computers of the person. At the end of the page for agents.
 
 use nova_desk::settings::{AGENTS_MAY, STILL, may, ways};
 use nova_desk::{connected::here, words};
