@@ -834,7 +834,7 @@ git.shop.example
                 Ok(nova_changes::Heard { code: 1, out: String::new(), err: err.into() })
             }
         }
-        let old = "github.com\n  X Failed to log in to github.com account an-other (keyring)";
+        let old = "github.com\n  X Failed to log in to github.com account an-other (keyring)\n  - The token in keyring is invalid.";
         let both = "github.com\n  \u{2713} Logged in to github.com account someone (keyring)
   X Failed to log in to github.com account an-other (keyring)";
         assert_eq!(at(Stuck(both)).signs_out().map(|it| it.is), Some(Is::Good));
@@ -856,6 +856,9 @@ git.shop.example
             "Could not resolve host: api.github.com",
             "TLS handshake failed",
             "unexpected response from proxy",
+            "github.com\nX Failed to log in to github.com account someone (keyring)\nconnectex: A connection attempt failed because the connected party did not properly respond after a period of time",
+            "github.com\nX Failed to log in to github.com account someone (keyring)\nread: unexpected EOF",
+            "github.com\nX Failed to log in to github.com account someone (keyring)",
         ] {
             assert_eq!(at(Failed(error)).stands().map(|it| it.is), Some(Is::Wrong), "{error}");
         }
