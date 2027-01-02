@@ -5,9 +5,9 @@ use nova_desk::{
     Desk, HERE, Reach, Show,
     accounts::{Other, Row},
     connected::here,
-    known::{self as programs, known},
+    known as programs,
 };
-use nova_model::{Account, DoAccount, Pick, ThingId, account_folder, health::Part, of_account};
+use nova_model::{Account, AgentInfo, DoAccount, Pick, ThingId, account_folder, health::Part, of_account};
 use std::{path::PathBuf, rc::Rc};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
@@ -305,6 +305,9 @@ pub(super) fn of_one(nova: &mut Nova, at: usize, agent: String, it: &Row, under:
         open(n, at, its.clone(), Under::Below(beside.clone()), None);
         n.my::<Names>().0 = Some(id.clone());
     })];
+    let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
+    let folder = info.and_then(|info| folder(nova, info, &it.is.id));
+    all.extend(folder.map(|it| item(Icon::Folder, "Show in folder", move |n| n.file(it.clone(), true))));
     all.extend(leaves(at, agent, it, under.clone()));
     nova.menu(Under::Node(under), "More", all);
 }
@@ -360,20 +363,14 @@ pub(super) fn used_up(d: &Desk, at: usize, agent: &str, under: String) -> Option
 #[derive(Default)]
 struct Gone(Option<String>);
 
-/// All that one does with a provider, the same behind each of its dots and in the same order. What it cannot do is not there.
-/// `key`: the agent with the account. `name`: of the agent.
+/// What one does with a plan, the same behind each of its dots and in the same order. What it cannot do is not there, and all
+/// else of an agent stands on its page. `key`: the agent with the account. `name`: of the agent.
 pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String) {
     let ((agent, id), d, button) = (of_account(key), &nova.desk, under.clone());
-    let (agent, id, key) = (agent.to_owned(), id.to_owned(), key.to_owned());
-    // At another computer nothing can be typed, and its folders cannot be shown.
+    let (agent, key) = (agent.to_owned(), key.to_owned());
     let local = here(d) == Some(at);
-    let info = d.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent)).filter(|_| local);
-    let accounts = d.accounts(at, &agent);
-    let own = accounts.and_then(|it| it.get(&id)).filter(|_| local);
-    let signed_in = own.map_or(info.and_then(|it| it.signed_in), |it| it.signed_in);
-
     let again = {
-        let (agent, key) = (agent.clone(), key.clone());
+        let agent = agent.clone();
         item(Icon::RefreshCw, "Check again", move |n| {
             crate::usage::minute(n);
             n.act(|d| {
@@ -382,103 +379,31 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
             });
         })
     };
-    let says = if signed_in == Some(false) { "Sign in" } else { "Sign in again" };
-    let sign_in = match own.filter(|it| !it.sign_in.is_empty()).cloned() {
-        Some(it) => {
-            let agent = agent.clone();
-            Some(item(Icon::ArrowRight, says, move |n| signs_in(n, at, &agent, &it)))
-        }
-        None if programs::takes_others(&agent) => info.map(|_| {
-            let (agent, under) = (agent.clone(), under.clone());
-            item(Icon::Plus, "Add a plan", move |n| first::offers(n, &agent, Under::Below(under.clone())))
-        }),
-        None => info.filter(|it| known(&it.name).is_some() || !it.sign_in.is_empty()).map(|it| {
-            let command = programs::signs_in(it);
-            item(Icon::ArrowRight, says, move |n| {
-                n.shut_over();
-                first::go(n, &command);
-            })
-        }),
-    };
-    let out = match own {
-        Some(it) => Some(it.sign_out.clone()).filter(|it| !it.is_empty() && signed_in != Some(false)),
-        None => info.filter(|_| signed_in == Some(true)).and_then(programs::signs_out),
-    };
-
-    // Its program keeps one sign-in, so another one takes its place.
-    let sign_in = match &out {
-        Some(_) if own.is_none() => {
-            let agent = agent.clone();
-            Some(item(Icon::Users, CHANGE, move |n| first::change::asks(n, at, &agent, None)))
-        }
-        _ => sign_in,
-    };
-    let out = out.map(|command| match own {
-        Some(_) => signs_out(command),
-        None => {
-            let agent = agent.clone();
-            item(Icon::X, "Sign out", move |n| first::change::signs_out(n, at, &agent, &command))
-        }
-    });
-
-    let names = own.map(|_| {
-        let (agent, id, under) = (agent.clone(), id.clone(), under.clone());
-        item(Icon::Pencil, "Rename account", move |n| {
-            open(n, at, agent.clone(), Under::Below(under.clone()), None);
-            n.my::<Names>().0 = Some(id.clone());
-        })
-    });
-    let switch = accounts.filter(|it| it.several()).map(|_| {
+    let switch = d.accounts(at, &agent).filter(|it| it.several()).map(|_| {
         let (agent, under) = (agent.clone(), under.clone());
         item(Icon::Users, SWITCH, move |n| open(n, at, agent.clone(), Under::Below(under.clone()), None))
     });
     let then =
         used_up(d, at, &agent, under.clone()).map(|(_, says, does)| item(Icon::ArrowRight, says, move |n| does(n)));
-    let add = accounts.filter(|_| local).map(|it| it.next.clone()).map(|next| {
-        let agent = agent.clone();
-        item(Icon::Plus, "Add another account", move |n| signs_in(n, at, &agent, &next))
-    });
-
-    let there = info.filter(|it| it.version.is_some());
-    let update = there.filter(|it| !it.renewing).and_then(|it| {
-        if it.renew.is_empty() && !it.newer.is_empty() {
-            let name = it.name.clone();
-            return Some(item(Icon::ArrowDown, "Update", move |n| n.act(|d| d.renew(at, &name))));
-        }
-        let (words, command) = if it.renew.is_empty() {
-            (super::connected::LOOKS, programs::updates(it)?)
-        } else {
-            ("Update", it.renew.clone())
-        };
-        Some(item(Icon::ArrowDown, words, move |n| first::go(n, &command)))
-    });
-    let kept = match &*id {
-        "" => info.map(|it| PathBuf::from(&it.kept)).filter(|it| !it.as_os_str().is_empty()),
-        _ => own.map(|_| nova.data.join(account_folder(&agent, &id))),
-    };
-    let kept = kept.map(|it| item(Icon::Folder, "Show in folder", move |n| n.file(it.clone(), true)));
-
-    let uses = accounts.is_some_and(|it| it.uses == id);
-    let removes = match own {
-        // One in use stays, so one switches first.
-        Some(it) if !id.is_empty() => (!uses).then(|| {
-            let (agent, account) = (agent.clone(), id.clone());
-            asks(under, format!("Remove {}", it.name), "You stay signed in", move |n| {
-                let (agent, account) = (agent.clone(), account.clone());
-                n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
-            })
-        }),
-        // Of an account at another computer only that one can be meant, and it is removed there.
-        _ => (local || id.is_empty()).then(|| {
+    // The page is about the agents of this computer. One that is only at another is taken out of Nova from here.
+    let last = match local {
+        true => Some(item(Icon::Cell, "Manage agents", super::connected::all_agents)),
+        // Of an account there only that one can be meant, and it is removed there.
+        false => id.is_empty().then(|| {
             let name = name.to_owned();
             let says = "The app itself stays installed";
             asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
-    let page = Some(item(Icon::Cell, "Manage agents", super::connected::all_agents));
-    let all =
-        [vec![Some(again), sign_in, out], vec![names, switch, then, add], vec![update, kept, page], vec![removes]];
-    nova.menu(Under::Node(button), "More", in_groups(all));
+    nova.menu(Under::Node(button), "More", in_groups([vec![Some(again)], vec![switch, then], vec![last]]));
+}
+
+/// Where its program keeps what it knows, or Nova for it where there are several accounts.
+pub(super) fn folder(nova: &Nova, agent: &AgentInfo, id: &str) -> Option<PathBuf> {
+    match id {
+        "" => Some(PathBuf::from(&agent.kept)).filter(|it| !it.as_os_str().is_empty()),
+        _ => Some(nova.data.join(account_folder(&agent.name, id))),
+    }
 }
 
 /// It asks once, and says what stays.
@@ -491,7 +416,8 @@ fn asks(under: String, sure: String, stays: &'static str, does: impl Fn(&mut Nov
     })
 }
 
-fn forgets(nova: &mut Nova, agent: &str, name: &str) {
+/// Nova does not use it any more, on any computer, and one press brings it back.
+pub(super) fn forgets(nova: &mut Nova, agent: &str, name: &str) {
     nova.act(|d| d.take_out(agent));
     nova.quiet::<Gone>().0 = Some(agent.to_owned());
     nova.tell_undo(format!("{name} removed. The app itself stays installed"), |n| {

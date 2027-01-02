@@ -878,7 +878,8 @@ pub(super) fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(
         here(d).filter(|_| there).and_then(|home| may_one::one(d, home, it, format!("more-{}", id_of(Row::Agent(at))))),
     );
     if there {
-        first.push(way("remove", "Remove", move |n| uses(n, at, Some(""))));
+        let (name, label) = (it.name.clone(), it.label.clone());
+        first.push(way("remove", "Remove", move |n| accounts::forgets(n, &name, &label)));
     }
     (first, ways)
 }

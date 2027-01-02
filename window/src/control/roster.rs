@@ -322,6 +322,12 @@ fn part(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, line
     let seen = said.as_ref().map(|it| it.1.clone()).unwrap_or_default();
     let said = said.filter(|_| line.bad);
     if let Some((h, it)) = agent {
+        // Of several accounts each has its own, behind its dots.
+        let folder = accounts::folder(nova, it, "").filter(|_| it.accounts.is_none());
+        more.extend(folder.map(|at| {
+            let does = move |n: &mut Nova| n.file(at.clone(), true);
+            (Icon::Folder, row::way("folder", "Show in folder", does))
+        }));
         more.extend(accounts::used_up(d, h, &it.name, format!("more-{id}")).map(|it| (Icon::ArrowRight, it)));
     }
     ui!(retain doc, at =>
