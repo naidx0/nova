@@ -660,6 +660,17 @@ mod tests {
         assert!(!words.contains("secret") && !words.contains("Private"), "{words}");
     }
 
+    /// Why the account of the owner was refused is theirs.
+    #[test]
+    fn no_item_tells_a_guest_the_reason_of_a_refusal() {
+        use nova_model::{Ended, Reason};
+        let thing = ThingId::new();
+        let body = Body::Ended(Ended { reason: Some(Reason::NoPlan), ..Ended::default() });
+        let item = Item { id: ItemId::new(), thing, n: 4, rev: 1, at: 0, run: None, stands: None, body };
+        let (_, items) = guest(thing, 1).items(vec![item]);
+        assert!(matches!(&items[0].body, Body::Ended(it) if it.reason.is_none()), "{items:?}");
+    }
+
     /// A whole plan is told under its last step, with the files of all of them. Who came in between sees only what was done since:
     /// each step says that for itself.
     #[test]

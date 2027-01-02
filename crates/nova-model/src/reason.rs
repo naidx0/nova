@@ -336,6 +336,35 @@ mod tests {
         }
     }
 
+    /// A store that an engine before 0.0.15 wrote, and a computer with an older Nova.
+    #[test]
+    fn what_nova_said_of_it_before_has_the_same_reason_as_what_it_says_now() {
+        for (before, now, is) in [
+            ("Your plan does not open this model, or it is gone.", NO_MODEL, Reason::NoModel),
+            ("No connection to the model. Is this computer online?", OFFLINE, Reason::Offline),
+            ("You are signed out.", OUT, Reason::SignedOut),
+            ("You are signed out of Grok.", "You're signed out of Grok.", Reason::SignedOut),
+        ] {
+            assert_eq!([before, now].map(|it| Reason::of(None, it)), [is; 2], "{before}");
+            assert_eq!(is.says("Codex", now), now);
+        }
+    }
+
+    /// A fresh start because of it costs the session what it knew, so the name of a file is not enough.
+    #[test]
+    fn only_a_pdf_that_the_program_refused_is_one_of_the_history() {
+        for said in [
+            "PDF too large (max 100 pages, 20MB). Try reading the file a different way",
+            "PDF is password protected. Try using a CLI tool to extract or convert the PDF.",
+            "The PDF file was not valid. Try converting it to text first (e.g., pdftotext).",
+        ] {
+            assert_eq!(Reason::of(None, said), Reason::History, "{said}");
+        }
+        for said in ["Could not open report.pdf", "pdftoppm is not installed. Install poppler-utils"] {
+            assert_eq!(Reason::of(None, said), Reason::Other, "{said}");
+        }
+    }
+
     #[test]
     fn what_a_program_says_keeps_its_sense_and_loses_who_it_is_about() {
         for (said, is) in [
