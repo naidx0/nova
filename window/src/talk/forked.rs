@@ -26,7 +26,7 @@ pub fn offers(nova: &Nova, id: ThingId) -> Option<MenuItem> {
 pub fn line(doc: &mut Document, node: NodeId, whole: &str, it: &Forked) -> NodeId {
     let (from, left) = (it.from, (!it.left.is_empty()).then(|| it.left.clone()));
     ui!(retain doc, node =>
-        <p class="ended"><button class="forked-from" title={left} on:click={press(move |n| opens(n, from))}>{whole.to_owned()}</button></p>
+        <p class="ended"><button class="from forked-from" title={left} on:click={press(move |n| opens(n, from))}>{whole.to_owned()}</button></p>
     )
 }
 

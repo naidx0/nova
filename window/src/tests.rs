@@ -3735,7 +3735,7 @@ fn leaving_fill_from_the_menu_returns_the_keyboard_to_the_talk() {
 fn the_lower_pane_menu_stays_inside_when_it_opens_upwards_at_zoom() {
     let mut s = two_order_talks(true);
     s.window.nova.act(|d| d.show_size(150));
-    s.window.ui.set_viewport(1440.0, 1350.0, 1.0);
+    s.window.ui.set_viewport(1440.0, 1440.0, 1.0);
     s.run(400.0);
     let more = ".pane.on .pane-head [title=More]";
     let [left, top, _, height] = s.rect(s.one(more));
@@ -3751,7 +3751,7 @@ fn the_lower_pane_menu_stays_inside_when_it_opens_upwards_at_zoom() {
         rect
     };
     let down = open(0.0, "zoom-more-down");
-    let up = open(450.0, "zoom-more-up");
+    let up = open(540.0, "zoom-more-up");
     let [x, y, w, h] = up;
     assert!(top + height < 900.0 && left + w > 1440.0, "button at {left}, {top}");
     assert!(down[1] >= top + height && down[0] + down[2] <= 1440.0, "down {down:?}, up {up:?}");
