@@ -3,6 +3,16 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 217. Two computers show the same, and neither is silent without saying so
+
+**Not like this**, 2 January 2027. Seen on 0.0.13, a Mac beside a Windows computer, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8301018849)
+
+> I don't see a lot of stuff. The [helpers] don't show as subagents. They show as real new session threads on the Mac so that's all big bugs. Desktop's not answering so I don't know where that's even coming from. […] it says Nova 0.0.11 for desktop. That's not true.
+
+**So:** A computer that is there is found again within seconds, whatever happened to the line before. While it doesn't answer, its helpers stand together under one line that names it, never as sessions of their own. Of a computer that doesn't answer Nova says when it was last seen, and never tells an old version as today's.
+
+**Where it stands:** The door of the engine that closed for good is mended in 0.0.14. The rest is in 0.0.15, [#750](https://github.com/naidx0/nova/issues/750) and [#755](https://github.com/naidx0/nova/issues/755), part 8. Several direct ways beside each other: 0.0.16
+
 ## 216. Nova knows what to do when a model fails, when context is full and when the provider changes
 
 **Asked for**, 2 January 2027. Work that stops for reasons nobody explains, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
@@ -11,7 +21,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One table of reasons for all agents. For each one there is one short true line, one safe thing that Nova does by itself, once, and one button if that did not help. A session that is too long is made compact or goes on with a summary. An agent that became slow from many compactions starts fresh between two turns, and the session stays the same one. What another provider gets fits into its model.
 
-**Where it stands:** Being built in the cloud since 2 January, [the order](https://github.com/naidx0/nova/issues/757), for the version after 0.0.15
+**Where it stands:** Built in the cloud and read twice, [#757](https://github.com/naidx0/nova/issues/757). For 0.0.16
 
 ## 215. Where an agent is meant, its logo stands, also in menus
 
@@ -21,7 +31,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Every menu, list and card that names an agent has the logo of its maker. The hexagon is left for Nova itself. It is the same piece as 178.
 
-**Where it stands:** Joined for 0.0.15, all places looked at once more
+**Where it stands:** In 0.0.15
 
 ## 214. Memory for Nova alone, its three hexagons, and the computer one sits at
 
@@ -31,7 +41,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** All three go in as they are. The third one counts as a fault that is mended, not as a look.
 
-**Where it stands:** Built on the Mac, in their last reading, for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 213. A group that is dragged leaves no empty gap
 
@@ -39,9 +49,13 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 > Empty gap when dragging a group header... Probably maybe there shouldn't be empty gaps.
 
-**So:** The list stays closed while a group is in the hand. Only a thin line says where it will go.
+**Later**, 2 January 2027. Groups by hand as built, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8300490290)
 
-**Where it stands:** On the Mac with 192, for 0.0.15
+> If you want to drag it, it should always be pinned at the top, obviously settled at the bottom, but that's it.
+
+**So:** The list stays closed while a group is in the hand. Only a thin line says where it will go. What is pinned stays on top and "Settled" stays at the bottom, wherever a group goes.
+
+**Where it stands:** In 0.0.15
 
 ## 212. The slider for glass is one calm grey, and it is for pop-ups and menus
 
@@ -49,9 +63,13 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 > Why is there a rainbow spectrum on glass? Not sure how I feel about that... […] Is it for the pop-ups only? The chat box glass, the chat box is good actually. I don't really want to touch it that much.
 
+**Later**, 2 January 2027. The neutral slider as built, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8300490290)
+
+> Desk Glass system, neutral slider... grayscale it, that's the right way to go about it. Just say "for menus and popups," that's it. You don't have to say "not the chat box." That's intuitive.
+
 **So:** The track goes from clear to solid in the grey of the look. The setting says "Pop-ups and menus". The chat box stays as it is.
 
-**Where it stands:** Built on the Mac, for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 211. Over the chat box stands no name of a model
 
@@ -61,7 +79,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** The logos stand there, and nothing else. Which model it is and what it does stands under the pointer and in the list that opens. In the box itself one chooses the model as before.
 
-**Where it stands:** On the Mac with the page of helpers, for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 210. The sign of how a helper stands lies in the corner of its logo
 
@@ -71,7 +89,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** In the corner, as 178 was built. Several lie one behind the other, at most three, then a number. Nothing goes around a logo, and no logo moves.
 
-**Where it stands:** Joined for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 209. The page of helpers is filters and one table, computers first
 
@@ -79,9 +97,13 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 > Filters is okay. The table view is fine. Sections, not as much, computers first. Filters is fine and works perfectly good. Icons everywhere. I'm not seeing the tooltip when you hover but I want to see the model name there if possible.
 
-**So:** Filters on top and one table under them, by computer. Each row begins with the logo. The model's name stands under the pointer on every logo and every row. What was done long ago is folded (206).
+**Later**, 2 January 2027. The table as built, with three things to change, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8300490290)
 
-**Where it stands:** Being built on the Mac, for 0.0.15
+> I want to see the model still. Next to helper computer... show model […] it's small font, I can't really see it
+
+**So:** Filters on top and one table under them, by computer. Each row begins with the logo. The model's name stands under the pointer on every logo and every row. What was done long ago is folded (206). The model has a column of its own. What is finished says "Done" and how long ago. The words under the pointer are larger.
+
+**Where it stands:** In 0.0.15
 
 ## 208. Nova answers as clearly as the best, and what one should look at stands in the answer
 
@@ -89,9 +111,13 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 > how can we make our bot answer as nice as grokbot, also please show me and tell me all the information and things i should view visually to approve or review because im just seeing infinite links to htmls and so on, we need previews or strong artifact embed links for things im supposed to pay attention to so maybe see how we can bake that in as well
 
+**Later**, 2 January 2027. Nova's answers and tables as built, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8300490290)
+
+> very nice and appealing to look at and interact with
+
 **So:** Nova may use headings, bold words, lists, tables, comparisons and pictures where they help. A page or picture to look at is never a link alone: its picture stands in the answer, and a click opens it beside the session. Links to other sites have the sign of their site. It goes together with 184.
 
-**Where it stands:** Being built on the Mac, for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 207. Making an agent's memory compact takes less time and comes less often
 
@@ -101,7 +127,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** First it is measured how often it happens and how long it takes, for each agent. Then what fills the context for nothing goes: long output of commands, pages read twice, what Nova itself puts in. It goes on from 187.
 
-**Where it stands:** A session that became slow starts fresh: in the cloud with 216. The line and its words: on the Mac with 187
+**Where it stands:** Its one line and its words are in 0.0.15. That a session that became slow starts fresh comes with 216, in 0.0.16
 
 ## 206. Helpers that were done long ago are not shown, and those that only wait say so once
 
@@ -111,7 +137,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** What works now is shown, with what was done in the last minutes. All before that is one line with a number. Many that wait for the same thing are one line, too. No words lie over a sign, at any width. It goes into the third round of 185.
 
-**Where it stands:** With 209, for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 205. A message from another session is seen when it comes, and a click opens it
 
@@ -121,7 +147,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One line says who wrote and what about, with the sign of that session. A click opens the whole message with its form, and from there one goes to the other session. The same for what one's own session sends. Nothing waits longer for a message than for a word of a person.
 
-**Where it stands:** Next for the lane that builds the stream of work (182), after 0.0.15
+**Where it stands:** For 0.0.16, [#756](https://github.com/naidx0/nova/issues/756), after the stream of work (182)
 
 ## 204. A name never stands at another session
 
@@ -131,7 +157,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** When rows of the list go to other places nothing of them stays behind, not for one picture. What stands over the box is always of the session under it.
 
-**Where it stands:** All three found and mended. The still picture of a name in the list on Windows: in the base of 0.0.15. The card beside the list: goes in with 192. The line over the box: with 182
+**Where it stands:** In 0.0.15
 
 ## 203. How clear the glass is can be chosen
 
@@ -141,7 +167,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Two to begin with, Clear and Tinted, and a slider between them. The one that holds without a choice is a touch less clear than today. In each look the glass is as light as that look.
 
-**Where it stands:** Built on the Mac with the slider of 212, for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 202. A page that one comes back to goes on at once
 
@@ -151,7 +177,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** A tab that was away for a while answers the first click when one comes back. Where the page itself does not answer Nova says so and has "Reload".
 
-**Where it stands:** Being mended on the PC, for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 201. One page for agents
 
@@ -161,7 +187,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One list with every agent: its version and "Update", who is signed in, more than one account for each, which of them a new session takes, and "Add" for an agent or a provider. What agents may do stands there, too. Which agent is used when a plan is at its limit stays a choice of the person (96).
 
-**Where it stands:** Next for the lane that builds Connections (180), after 0.0.15
+**Where it stands:** Built and read twice, [#756](https://github.com/naidx0/nova/issues/756), part 2. For 0.0.16
 
 ## 200. One computer leads, and all else is the same on every computer
 
@@ -171,7 +197,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One computer is the one that the others follow: for connections, skills, settings and what is signed in. Looks stay with each computer. What already works through another computer is not offered as missing. Sync says what it does and when it is done. It goes on from 165 and 183, and their limits hold: no password, cookie or key goes over by itself.
 
-**Where it stands:** Being built on the Mac, for 0.0.15 and the version after it
+**Where it stands:** What differs is seen and chosen item by item: in 0.0.15. Signing out on all computers is the first piece of 0.0.16
 
 ## 199. Memory has its three hexagons again, and Library is sorted into groups
 
@@ -181,7 +207,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** The sign of 0.0.10, as 143 already said. Library puts together what belongs together: by session or by project, and by what it is.
 
-**Where it stands:** The sign is being built on the Mac for 0.0.15. Library after it
+**Where it stands:** The sign is in 0.0.15. The Library in groups is built, [#756](https://github.com/naidx0/nova/issues/756), part 4, for 0.0.16
 
 ## 198. Memory is only for Nova's own agent
 
@@ -191,7 +217,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Other agents get nothing of it with their work, and nothing is collected from their sessions. Nova keeps little: what the person told it to keep and what it needs for its own tasks. Its page and its box show a few lines. What is there already stays until the person removes it.
 
-**Where it stands:** Being built on the Mac, for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 197. A session can be forked
 
@@ -201,7 +227,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** "Fork" at a session makes a new one beside it that knows all that the first one knows and begins at once, without doing anything again. The first one goes on as if nothing had happened, and neither waits for the other. Where an agent cannot do that, one short line says so and what goes along instead. Rights never get wider by it.
 
-**Where it stands:** Next for the lane that builds the pop-ups (179), after 0.0.15
+**Where it stands:** Built and read twice, [#756](https://github.com/naidx0/nova/issues/756), part 1. For 0.0.16
 
 ## 196. Themes: Grok Build's look for work, Aside's for the browser
 
@@ -211,7 +237,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Both are drawn beside what Nova looks like today, in the same window with the same content: Grok Build for sessions, steps and plans, Aside for pages, tabs and the address line. Only what they pick is built. No colour or letter of others is taken over as it is.
 
-**Where it stands:** Drawings after the other pieces of 0.0.15
+**Where it stands:** Two drawings stand on their page as a question. Nothing is built before they choose
 
 ## 195. What lies over a page or a picture in a session can always be read
 
@@ -221,7 +247,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Whatever opens over a live page or a picture has its glass from its first moment, in all four looks. Over the box everything fades, and no upright edge is seen at its sides (156).
 
-**Where it stands:** Being built for 0.0.15, [#755](https://github.com/naidx0/nova/issues/755), part 6
+**Where it stands:** In 0.0.15
 
 ## 194. The computer that one sits at comes first, and the foot shows the one that one looks at
 
@@ -231,7 +257,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** A new tab begins at the computer that it is opened on. The name, the disk and the memory at the foot are always those of the computer that the tab belongs to, also for a page.
 
-**Where it stands:** Being built for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 193. A question can be put aside, and nothing is sent by it
 
@@ -241,7 +267,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** "Minimize" makes one line over the box out of it, with what was picked kept, and a click opens it again. It is no yes and no no. "Not now" is gone there. One way for a question, a card, a permission and a plan. It goes on from 55 and 90.
 
-**Where it stands:** Being built for 0.0.15, #755, part 6
+**Where it stands:** In 0.0.15
 
 ## 192. Groups in the list can be dragged into another order
 
@@ -251,7 +277,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** The head of a group is taken and put elsewhere, by hand and with the keys, and the order is the same in every window.
 
-**Where it stands:** Being built for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 191. A long line stays inside its column
 
@@ -261,7 +287,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** It fades at the edge of its column, and the arrow and what failed stay in sight. In one line for many steps a site says its name and never its address.
 
-**Where it stands:** Built, comes with 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 190. What they like, and it stays
 
@@ -271,7 +297,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** All of that stays. Colour goes where it says something: done, needs you, failed, added and taken away. It is no decoration.
 
-**Where it stands:** In 0.0.14
+**Where it stands:** In 0.0.14, and it stayed in 0.0.15
 
 ## 189. The brand rests
 
@@ -291,7 +317,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One filled "Sign in" in each place, and right beside it the account, never only in a hint. It holds for 164 and for 165.
 
-**Where it stands:** In the vault, #752, and in the page with the sign-ins of all computers
+**Where it stands:** In 0.0.15 where a site asks for a password (164). On the page with the sign-ins of all computers in 0.0.16 (165)
 
 ## 187. "Compact memory" in one line, and while a session rests where an agent can
 
@@ -301,7 +327,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One quiet line with these words for all agents. Whether it can go by itself while a session rests is measured for each agent first, with what it costs.
 
-**Where it stands:** Being built for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 186. The plan: a small list under the pointer, and quieter when it opens
 
@@ -311,7 +337,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Whoever rests the pointer on the line of a plan sees its steps in a small list. Opened, it has fewer lines and less text.
 
-**Where it stands:** Being built for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 185. The view of helpers, third round: a card that opens into a table
 
@@ -325,7 +351,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** While helpers run there is one card with the task and its helpers in line. It opens into a table in which one sees at once which computer each one runs on. Nothing stands there twice, and what has an arrow opens. It goes on from 173.
 
-**Where it stands:** Third round of drawings, nothing is built before they say yes
+**Where it stands:** In 0.0.15
 
 ## 184. What an agent made is a card that one presses
 
@@ -333,9 +359,13 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 > Make sure, the same way Claude dumps artifacts, it's very easy for me to see these things. Now we can artifact output somewhere where I can click it because sometimes you hide it behind an embedded link and it's hard to follow along with.
 
-**So:** A page, a document or a picture that an agent made stands as a card with its name and sign, also when it lies outside the project, came by a command, or is only named in a sentence.
+**Later**, 2 January 2027. A card for each file that an agent made, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8300490290)
 
-**Where it stands:** Being built for 0.0.15
+> No, not always... make a card for every .txt file, every Markdown file, every other little thing. We said only the main output should get highlighted there... some kind of artifact system, preview if possible, for example on the HTML.
+
+**So:** A page, a document or a picture that an agent made stands as a card with its name and sign, also when it lies outside the project, came by a command, or is only named in a sentence. Only the main result of a turn has a card, with a preview. Every other file stays a link in the line that says so. When it is not clear what the main result is, there is no card.
+
+**Where it stands:** One card for the main result, with a preview: being built for 0.0.16, [#755](https://github.com/naidx0/nova/issues/755), part 7
 
 ## 183. Two computers: what differs is found before the press, each with a proposal
 
@@ -345,7 +375,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** Before anything goes over, Nova has found what both computers have in different versions. Each has a proposal for which one stays, and why. It goes on from 113.
 
-**Where it stands:** Being built for 0.0.15
+**Where it stands:** In 0.0.15
 
 ## 182. What one watches while an agent works is as light as in 0.0.10
 
@@ -355,7 +385,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** A step is said once, in one place, in words that do not change. The last three stay in sight, older ones go into one line that counts. What one opens afterwards is what stood there. The same turn played through both versions is the measure: 189 new words in 0.0.10, 422 in 0.0.14. The folds with the agent's own sentence stay. It stands above 99 and 139 where they say otherwise.
 
-**Where it stands:** Being built for 0.0.15, [#755](https://github.com/naidx0/nova/issues/755), part 5
+**Where it stands:** Built, [#755](https://github.com/naidx0/nova/issues/755), part 5, in its last tests. For 0.0.16, among its first pieces
 
 ## 181. A press on what is done opens it there and takes nobody away
 
@@ -365,7 +395,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** What somebody brought opens under the line that one pressed. The way to their session is a small "Open" beside it, and it opens beside what one reads, never in its place.
 
-**Where it stands:** Being built for 0.0.15
+**Where it stands:** In 0.0.15. A press in the table of helpers comes after it
 
 ## 180. Connections that one follows at once, and two pages with less text
 
@@ -375,7 +405,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** Fewer sections, one line for each thing with its icon, its name and one button, words only where something is wrong. The versions of the computers with half of their words. The sources of an answer on one grid. It goes on from 147, 160 and 161.
 
-**Where it stands:** Being built for 0.0.15, #755, part 4
+**Where it stands:** In 0.0.15
 
 ## 179. What opens, opens where one pressed
 
@@ -385,7 +415,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** What a press opens stands at the thing that was pressed and covers neither it nor its line. In the middle is only the search, and what comes without a press.
 
-**Where it stands:** Being built for 0.0.15, #755, part 3
+**Where it stands:** In 0.0.15
 
 ## 178. A helper has the icon of its provider, and several are stacked
 
@@ -397,7 +427,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** Only the maker's logo, in its own colours, also when it is done: no cell, no circle and no ground around it. At its corner a small sign says the state: works, waits, stopped, failed, done, asleep. Several overlap, three at most, and from four on it is two and "+2" (118). Whether there is colour stands in one place, as they are not sure of it.
 
-**Where it stands:** Being built for 0.0.15, #755, part 2
+**Where it stands:** In 0.0.15
 
 ## 177. Normal words in the whole app, and fewer of them
 
@@ -407,7 +437,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** Every word that a person reads is one that they know from every other app: Resume, Restart, Skip, Allow, Cancel, Undo, offline, email. One thing has one word everywhere. The list is `docs/words.md`, and whoever writes a new word looks there first.
 
-**Where it stands:** Being built for 0.0.15, #755, part 1
+**Where it stands:** In 0.0.15
 
 ## 176. A computer that was updated shows its models with their numbers
 
@@ -427,7 +457,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** One page with the same screens of both versions side by side, each with what one looks at and what it means, and the measurements as bars. What got worse stands there like all else. With each version the right side becomes the new one.
 
-**Where it stands:** The page is there since 1 January. It shows 0.0.14 once that is out
+**Where it stands:** The page is there since 1 January. It always shows the newest version that is out
 
 ## 174. Nova says which tasks it gave out, and who worked on them
 
@@ -447,7 +477,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** Three or four drawings to choose from: by the time they worked, with the signs of their makers (28, 71). It is built once one is chosen.
 
-**Where it stands:** The drawings come after 0.0.14
+**Where it stands:** It became 185 and 209, in 0.0.15
 
 ## 172. What was stopped looks like every other row, and what is done in a plan is one light blue
 
@@ -507,7 +537,7 @@ And of the second round, [their words](https://github.com/naidx0/nova/issues/753
 
 **So:** It goes on from 139. An agent often sends a note whole, in one moment. Such a one comes about a line at a time, and what follows it waits for that, two seconds and a half at the most. Whoever sends small and often is not touched.
 
-**Where it stands:** Right behind 0.0.14. In 0.0.10 such a note was there at once, too
+**Where it stands:** The pace of the words is built on the Mac. It comes with 182, in 0.0.16
 
 ## 166. Every session has two lines, with the folder it is in
 
@@ -531,7 +561,7 @@ And once more on the same day, of Nova 0.0.13:
 
 **So:** Where one is signed in stands in one place for all computers, and one press signs out everywhere. It goes on from 113 and stays the first wish. What is a secret of one computer stays there.
 
-**Where it stands:** Its first part is in 0.0.13, "Your computers alike": plugins, skills, extensions and settings come over with one press. Sign-ins come next. Four ways with pictures are before the owner. What fills in a sign-in by itself comes with the vault (164), in three steps ([8290142818](https://github.com/naidx0/nova/issues/753#issuecomment-8290142818)).
+**Where it stands:** Out of all computers with one press: built and read, the first piece of 0.0.16. Plugins, skills, extensions and settings on all computers are there since 0.0.13. Signing in by itself on the next computer comes with 164
 
 ## 164. The vault comes next
 
@@ -541,7 +571,7 @@ And once more on the same day, of Nova 0.0.13:
 
 **So:** Nothing of it is in 0.0.13. First a plan with pictures, and it is built once the owner has seen that. The password programs that one has stay usable (79, 104).
 
-**Where it stands:** [#752](https://github.com/naidx0/nova/issues/752). The plan is before the owner.
+**Where it stands:** [#752](https://github.com/naidx0/nova/issues/752). In 0.0.15: passwords lock with the computer, a recovery code, one click signs in to a site. For 0.0.16: an agent asks to be signed in and never gets the password. Then the table
 
 ## 163. What got heavier is taken back
 
