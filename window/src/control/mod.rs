@@ -77,6 +77,8 @@ mod skills;
 pub mod table;
 #[cfg(test)]
 pub mod tests;
+#[cfg(test)]
+mod to_agents_tests;
 mod ways;
 mod writing;
 
