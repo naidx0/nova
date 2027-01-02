@@ -64,6 +64,8 @@ fn host(other: bool) -> Host {
 fn stands(it: &mut Thing, (name, (agent, model, _), other, is, line, long): One, began: i64) {
     let pick = Pick { agent: agent.into(), model: Some(model.into()), effort: None };
     (it.name, it.line, it.answers) = (name.into(), line.into(), Some(pick.clone()));
+    // Who was asked to do it is who does it.
+    (it.kind, it.at_it) = (nova_model::Kind::Thread { pick: Some(pick.clone()) }, None);
     (it.made, it.touched) = (began, began + long * 60_000);
     let (folder, at) = ("/work/shop".into(), began);
     it.ran = vec![Ran { at, host: host(other), pick, model: None, folder, lies: None, rights: None, account: None }];
