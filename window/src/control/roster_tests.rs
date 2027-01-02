@@ -1,9 +1,9 @@
 //! The one page for agents: a row for each, and under the one that was pressed all that one can do about it.
 
 use nova_desk::HERE;
-use nova_model::{DoAccount, Down, health::Used};
+use nova_model::{AgentInfo, DoAccount, Down, Rights, health::Used};
 use serde_json::{Value, json};
-use stencil_ui::{Key, Modifiers};
+use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use super::connected;
 use crate::plenty::{is_in, signs_in};
@@ -12,6 +12,11 @@ use crate::usage::tests::plan;
 
 /// All seven as they are: two can have several accounts, and two take the plans of others.
 pub fn seven() -> Screen {
+    seven_and(None)
+}
+
+/// And one more that this computer has.
+fn seven_and(more: Option<Value>) -> Screen {
     let one = |name: &str, label: &str, models: &[&str], more: Value| {
         let models: Vec<_> = models.iter().map(|it| json!({"name": it, "efforts": ["low", "high"]})).collect();
         let mut it = json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models,
@@ -19,7 +24,7 @@ pub fn seven() -> Screen {
         it.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         it
     };
-    let all = [
+    let mut all = vec![
         one("claude", "Claude Code", &["Opus 5.6", "Sonnet 5.6"], json!({"accounts": true})),
         one("codex", "Codex", &["GPT-6.3 Astra"], json!({"accounts": true, "newer": "1.1.0"})),
         one("antigravity", "Antigravity", &["Gemini 4 Neon"], json!({"accounts": false})),
@@ -38,6 +43,7 @@ pub fn seven() -> Screen {
             json!({"accounts": false, "signed_in": null, "works_without_sign_in": true, "says_who": false, "can": {"signs_out": false}}),
         ),
     ];
+    all.extend(more);
     let mut s = Screen::with(|data| {
         for it in ["absent", "only-those"] {
             std::fs::write(data.join(it), "").unwrap();
@@ -131,6 +137,7 @@ fn end(s: &Screen, label: &str) -> String {
 fn ready() -> Screen {
     let mut s = seven();
     page(&mut s);
+    answered(&mut s);
     plans(&mut s);
     s
 }
@@ -271,12 +278,35 @@ fn the_folder_of_an_account_and_of_an_agent_opens_from_here() {
     assert_eq!(s.window.nova.went, shows("/made-up/antigravity".into()));
 }
 
+/// The engine says this of one of them from now on.
+fn changes(s: &mut Screen, agent: &str, does: impl Fn(&mut AgentInfo)) {
+    let mut all = s.window.nova.desk.agents_at(0).unwrap().to_vec();
+    does(all.iter_mut().find(|it| it.name == agent).unwrap());
+    crate::usage::tests::said_agents(s, all);
+}
+
+/// What the part of this one says of each computer. It is open from then on.
+fn computers(s: &mut Screen, label: &str) -> Vec<String> {
+    press(s, label);
+    let open = part(s, label);
+    s.each(&format!("{open} :is([aria-label=\"Computers\"], [aria-label=\"Version\"]) .seat"))
+}
+
+fn title(s: &Screen, it: NodeId) -> String {
+    s.window.ui.attr(it, "title").and_then(|it| it.text().map(Into::into)).unwrap_or_default()
+}
+
+/// The plans that were asked for are here. What a test says of them stays from then on.
+fn answered(s: &mut Screen) {
+    s.until("the plans were said", |s| s.window.nova.desk.seats().plans.iter().all(|it| !it.asks));
+}
+
 /// The dots of this account of an agent whose part is open.
 fn dots_of(s: &mut Screen, agent: &str, name: &str) {
     let seats = s.all(&format!("{} .seat", part(s, agent)));
     let it = seats.into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).unwrap();
     let dots = s.part(it, "[data-does=dots]");
-    s.press_with(dots, stencil_ui::PointerButton::Primary);
+    s.press_with(dots, PointerButton::Primary);
     s.run(300.0);
 }
 
@@ -327,8 +357,25 @@ fn an_agent_that_is_removed_comes_back_with_one_press() {
 
 /// Another computer with these agents, each with its version and with a newer one where there is any.
 fn beside(s: &mut Screen, link: &str, name: &str, agents: &[(&str, &str, Option<&str>, &str)]) {
+    let one = |(name, label, version, newer): &(&str, &str, Option<&str>, &str)| there(name, label, *version, newer);
+    beside_with(s, link, name, Some(agents.iter().map(one).collect()));
+}
+
+fn there(name: &str, label: &str, version: Option<&str>, newer: &str) -> AgentInfo {
+    AgentInfo {
+        name: name.into(),
+        label: label.into(),
+        version: version.map(Into::into),
+        signed_in: Some(true),
+        newer: newer.into(),
+        ..AgentInfo::default()
+    }
+}
+
+/// The same with all that it says of them. Nothing: it has not said yet whom it has.
+fn beside_with(s: &mut Screen, link: &str, name: &str, agents: Option<Vec<AgentInfo>>) {
     use nova_desk::Out;
-    use nova_model::{AgentInfo, Get, Got, Up};
+    use nova_model::{Get, Got, Up};
     let now = s.window.nova.desk.now();
     let d = &mut s.window.nova.desk;
     crate::crowd::elsewhere(d, link, name, false, 0..1, 1, now);
@@ -337,16 +384,8 @@ fn beside(s: &mut Screen, link: &str, name: &str, agents: &[(&str, &str, Option<
         _ => None,
     };
     let ids: Vec<_> = d.take().into_iter().filter_map(asks).collect();
-    let one = |(name, label, version, newer): &(&str, &str, Option<&str>, &str)| AgentInfo {
-        name: (*name).into(),
-        label: (*label).into(),
-        version: version.map(Into::into),
-        signed_in: Some(true),
-        newer: (*newer).into(),
-        ..AgentInfo::default()
-    };
-    for id in ids {
-        d.hear(link, Down::Got { id, got: Ok(Got::Agents(agents.iter().map(one).collect())) });
+    for (id, all) in ids.into_iter().zip(agents.iter().cycle()) {
+        d.hear(link, Down::Got { id, got: Ok(Got::Agents(all.clone())) });
     }
     s.run(300.0);
 }
@@ -403,7 +442,7 @@ fn update_is_one_press_for_one_computer_for_one_agent_and_for_all() {
     let open = part(&s, "Claude Code");
     let all = s.all(&format!("{open} [data-does=renew]"));
     assert_eq!(all.len(), 1, "only where there is something newer: {}", s.says(&open));
-    s.press_with(all[0], stencil_ui::PointerButton::Primary);
+    s.press_with(all[0], PointerButton::Primary);
     s.run(200.0);
     assert_eq!(renewed(&mut s, "claude"), 1, "on that one");
     press(&mut s, "Claude Code");
@@ -434,6 +473,282 @@ fn what_an_agent_cannot_do_is_one_short_line_in_its_part() {
     press(&mut s, "Claude Code");
     let open = part(&s, "Claude Code");
     assert!(!s.says(&open).contains("at a time") && !s.says(&open).contains("available"), "{}", s.says(&open));
+}
+
+/// "Remove" reaches every computer, and says so where there are several.
+#[test]
+fn remove_says_that_it_is_for_all_computers_and_undo_leaves_out_what_was_out() {
+    let mut s = ready();
+    let removes = |s: &mut Screen| {
+        press(s, "Antigravity");
+        let it = s.one(&format!("{} [data-does=remove]", part(s, "Antigravity")));
+        (it, title(s, it))
+    };
+    let (_, says) = removes(&mut s);
+    assert_eq!(says, "", "with one computer there is nothing to add");
+    press(&mut s, "Antigravity");
+    // There the person had taken it out some other day.
+    let out = AgentInfo { out: true, ..there("antigravity", "Antigravity", None, "") };
+    beside_with(&mut s, "desk", "Desk", Some(vec![out, there("codex", "Codex", Some("1.0.0"), "")]));
+    let (it, says) = removes(&mut s);
+    assert_eq!(says, "From Nova on all computers");
+    s.press_with(it, PointerButton::Primary);
+    s.until("it can be undone", |s| s.window.nova.way().is_some());
+    let said = "Antigravity removed on all computers. The app itself stays installed";
+    assert_eq!(s.window.nova.note(), Some(said));
+    s.until("it stands with those to add", |s| end(s, "Antigravity") == "Add");
+    let (_, undoes) = s.window.nova.way().unwrap();
+    undoes(&mut s.window.nova);
+    s.until("it is back", |s| end(s, "Antigravity") != "Add");
+    let all = computers(&mut s, "Antigravity");
+    assert!(all[1].contains("Desk") && all[1].contains("Removed"), "it was out before this press: {all:?}");
+}
+
+/// Numbers say how old they are, and who comes to the page asks for new ones as the page for usage does.
+#[test]
+fn old_numbers_are_asked_again_and_say_from_when_they_are() {
+    use nova_model::{Get, Up};
+    let asked = |s: &mut Screen| {
+        let all = std::mem::take(&mut s.window.nova.asked);
+        all.iter().filter(|up| matches!(up, Up::Get { get: Get::Plans, .. })).count()
+    };
+    let mut s = seven();
+    let old = |s: &mut Screen, ms: i64| {
+        let now = s.window.nova.desk.now();
+        let mut all = vec![plan(now, "claude", "max", 34, 61), plan(now, "antigravity", "", 0, 20)];
+        all[0].at = now - ms;
+        all[0].no = "Claude Code didn't say it. Try again later.".into();
+        s.window.nova.desk.hear(HERE, Down::Plans(all));
+        s.run(300.0);
+    };
+    old(&mut s, 12 * 60_000);
+    asked(&mut s);
+    page(&mut s);
+    assert_eq!(asked(&mut s), 1, "they were old");
+    answered(&mut s);
+    s.press("#shop-shut");
+    s.run(300.0);
+    page(&mut s);
+    assert_eq!(asked(&mut s), 0, "and were asked just now");
+
+    old(&mut s, 12 * 60_000);
+    assert!(end(&s, "Claude Code").starts_with("39% left"), "{}", end(&s, "Claude Code"));
+    let figure = |s: &Screen, label: &str| title(s, s.one(&format!("#need-{} .roster-end > span", row(s, label))));
+    assert!(figure(&s, "Claude Code").ends_with(", 12 min ago"), "{}", figure(&s, "Claude Code"));
+    assert!(!figure(&s, "Antigravity").contains("ago"), "{}", figure(&s, "Antigravity"));
+    press(&mut s, "Claude Code");
+    let says = s.says(&part(&s, "Claude Code"));
+    assert!(says.contains("Claude Code didn't say it. Try again later."), "why none came: {says}");
+    press(&mut s, "Claude Code");
+    old(&mut s, 26 * 3_600_000);
+    assert_eq!(end(&s, "Claude Code"), "", "what was so yesterday is no number for today");
+}
+
+/// What may do more than the others is seen without a press.
+#[test]
+fn an_agent_that_may_do_more_shows_it_in_its_row_and_under_what_agents_may_do() {
+    let mut s = ready();
+    s.window.nova.act(|d| d.let_agents(0, Rights::Asks));
+    s.window.nova.act(|d| _ = d.let_agent("antigravity", Some(Rights::All)));
+    s.until("its row says it", |s| end(s, "Antigravity").starts_with("Bypass"));
+    assert!(end(&s, "Antigravity").contains("80% left"), "{}", end(&s, "Antigravity"));
+    s.window.nova.act(|d| _ = d.let_agent("codex", Some(Rights::All)));
+    s.until("beside its press", |s| end(s, "Codex") == "BypassUpdate");
+    assert!(!end(&s, "Claude Code").contains("Bypass"));
+    assert_eq!(s.says(".may-do .may-differs"), "Codex: Bypass, Antigravity: Bypass");
+    s.window.nova.act(|d| _ = d.let_agent("codex", None));
+    s.until("as the others", |s| end(s, "Codex") == "Update");
+    assert_eq!(s.says(".may-do .may-differs"), "Antigravity: Bypass");
+}
+
+/// An account that is not in use can go, signed in or not, and it says what stays.
+#[test]
+fn an_account_that_is_not_in_use_can_be_removed_and_says_what_stays() {
+    let mut s = ready();
+    press(&mut s, "Claude Code");
+    for (name, id, stays) in [("Studio", "2", "You stay signed in"), ("Old", "3", "Its folder stays on this computer")]
+    {
+        dots_of(&mut s, "Claude Code", name);
+        s.choose("Remove account");
+        s.run(300.0);
+        let sure = s.says(".pop:not(.closing)");
+        assert!(sure.contains(&format!("Remove {name}")) && sure.contains(stays), "{sure}");
+        s.choose(&format!("Remove {name}{stays}"));
+        s.until("it is gone", |s| s.window.nova.desk.accounts(0, "claude").unwrap().get(id).is_none());
+        assert!(s.folder().join(format!("accounts/claude-{id}")).is_dir(), "its folder stays");
+    }
+    assert!(s.folder().join("accounts/claude-2/in").exists(), "and so does its sign-in");
+}
+
+/// Whatever the press at its row is, the newer version has one of its own.
+#[test]
+fn an_agent_that_is_signed_out_can_be_updated_with_one_computer_too() {
+    let mut s = ready();
+    changes(&mut s, "grok", |it| it.newer = "1.1.0".into());
+    assert_eq!(end(&s, "Grok Build"), "Sign in");
+    let all = computers(&mut s, "Grok Build");
+    assert!(all.len() == 1 && all[0].contains("1.1.0 available"), "{all:?}");
+    renewed(&mut s, "grok");
+    s.press(&format!("{} [data-does=renew]", part(&s, "Grok Build")));
+    s.run(200.0);
+    assert_eq!(renewed(&mut s, "grok"), 1);
+}
+
+/// One that waits says so, and one that failed has a way to try again, on each computer.
+#[test]
+fn an_update_that_waits_or_failed_is_seen_in_the_row() {
+    const FAILED: &str = "The update couldn't be downloaded. Nova tries again in an hour.";
+    let waits = "Version 1.1.0 installs when no session is using this one.";
+    let mut s = ready();
+    let whose = |s: &Screen| s.says(&format!("#{} .roster-whose", row(s, "Codex")));
+    changes(&mut s, "codex", |it| it.stuck = waits.into());
+    assert_eq!((whose(&s), end(&s, "Codex").contains("Check again")), ("Updates when idle".into(), false));
+    let all = computers(&mut s, "Codex");
+    assert!(all[0].contains("Updates when idle"), "{all:?}");
+    let says = s.says(&part(&s, "Codex"));
+    assert!(says.contains(waits) && !says.contains("Check again") && !says.contains("Retry"), "{says}");
+    press(&mut s, "Codex");
+
+    changes(&mut s, "codex", |it| it.stuck = FAILED.into());
+    assert_eq!((whose(&s), end(&s, "Codex")), ("Update failed".into(), "Retry".into()));
+    renewed(&mut s, "codex");
+    s.press(&format!("#does-{}", row(&s, "Codex")));
+    s.run(200.0);
+    assert_eq!(renewed(&mut s, "codex"), 1);
+
+    changes(&mut s, "codex", |it| (it.stuck, it.newer) = Default::default());
+    let failed = AgentInfo { stuck: FAILED.into(), ..there("codex", "Codex", Some("0.9.0"), "1.1.0") };
+    beside_with(&mut s, "desk", "Desk", Some(vec![failed]));
+    assert_eq!((whose(&s), end(&s, "Codex")), ("Update failed".into(), "Retry".into()), "on another one too");
+    let all = computers(&mut s, "Codex");
+    assert!(all[1].contains("Update failed") && all[1].contains("Retry"), "{all:?}");
+    assert!(s.says(&part(&s, "Codex")).contains(FAILED), "{}", s.says(&part(&s, "Codex")));
+    s.press(&format!("{} [data-does=retry]", part(&s, "Codex")));
+    s.run(200.0);
+    assert_eq!(renewed(&mut s, "codex"), 1, "there");
+}
+
+/// One press makes it the one for new sessions, and only then its model is chosen.
+#[test]
+fn whoever_is_not_the_one_for_new_sessions_has_one_press_that_makes_it_so() {
+    let mut s = ready();
+    press(&mut s, "Codex");
+    let new = |s: &Screen| format!("{} [aria-label=\"New sessions\"]", part(s, "Codex"));
+    assert_eq!(s.each(&format!("{} button", new(&s))), ["Use for new sessions"]);
+    s.press(&format!("{} [data-does=usual]", new(&s)));
+    s.until("its model can be chosen", |s| !s.all(&format!("{} [data-does=model]", new(s))).is_empty());
+    assert_eq!(s.window.nova.desk.begins_with(0), Some("codex"));
+    assert!(s.says(&new(&s)).ends_with("Used for new sessions"), "{}", s.says(&new(&s)));
+    assert!(s.all(&format!("{} [data-does=usual]", new(&s))).is_empty());
+}
+
+/// "Not installed" is said only where a computer said so.
+#[test]
+fn a_computer_says_removed_checking_or_that_it_is_away_and_not_that_nothing_is_installed() {
+    let mut s = ready();
+    let out = AgentInfo { out: true, ..there("codex", "Codex", None, "") };
+    beside_with(&mut s, "desk", "Desk", Some(vec![out]));
+    beside_with(&mut s, "shed", "Shed", None);
+    beside_with(&mut s, "attic", "Attic", Some(vec![there("codex", "Codex", Some("0.9.0"), "1.1.0")]));
+    beside_with(&mut s, "barn", "Barn", Some(vec![there("codex", "Codex", None, "")]));
+    s.window.nova.desk.hear("attic", Down::Bye { words: nova_model::AWAY.into() });
+    s.run(300.0);
+    let of = |all: &[String], name: &str| all.iter().find(|it| it.starts_with(name)).cloned().unwrap_or_default();
+    let all = computers(&mut s, "Codex");
+    assert_eq!(of(&all, "Desk"), "DeskRemovedAdd");
+    assert_eq!(of(&all, "Shed"), "ShedChecking");
+    assert_eq!(of(&all, "Attic"), "AtticOffline");
+    assert_eq!(of(&all, "Barn"), "BarnNot installedInstall it in Nova on Barn");
+    s.press(&format!("{} [data-does=back]", part(&s, "Codex")));
+    s.run(200.0);
+    let seats = s.each(&format!("{} [aria-label=\"Computers\"] .seat", part(&s, "Codex")));
+    assert!(!of(&seats, "Desk").contains("Removed"), "{seats:?}");
+}
+
+/// Who goes by keys is at the row once what they pressed there is gone.
+#[test]
+fn the_keys_stay_at_the_row_when_what_was_pressed_goes() {
+    let mut s = ready();
+    let by_key = |s: &mut Screen, what: &str| {
+        let it = s.one(what);
+        s.window.ui.focus(it);
+        s.key(Key::Enter, Modifiers::default());
+    };
+    let at = |s: &Screen| {
+        let it = s.window.ui.focused()?;
+        Some(s.window.ui.attr(it, "id")?.text()?.into_owned())
+    };
+    press(&mut s, "Claude Code");
+    let (open, claude) = (part(&s, "Claude Code"), row(&s, "Claude Code"));
+    by_key(&mut s, &format!("{open} [data-does=use]"));
+    s.run(400.0);
+    assert_eq!(at(&s), Some(claude.clone()), "after Use");
+    let remove = s.one(&format!("{open} [data-does=remove]"));
+    s.window.ui.focus(remove);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(600.0);
+    assert!(s.all(".roster-part").is_empty());
+    assert_eq!(at(&s), Some(claude), "after Escape");
+    press(&mut s, "Antigravity");
+    let (open, it) = (part(&s, "Antigravity"), row(&s, "Antigravity"));
+    by_key(&mut s, &format!("{open} [data-does=remove]"));
+    s.until("it stands with those to add", |s| end(s, "Antigravity") == "Add");
+    s.run(600.0);
+    assert_eq!(at(&s), Some(it), "after Remove");
+}
+
+/// However one came, those to add are there, and back is where one came from.
+#[test]
+fn add_agent_is_there_however_one_came_and_back_leads_there() {
+    let mut s = seven();
+    super::open(&mut s.window.nova, super::List::Connected);
+    super::shop::shows(&mut s.window.nova, super::At::Connected(nova_desk::connected::Row::Agent(0)));
+    s.run(500.0);
+    assert_eq!(s.each("#open-agents h3").first().map(|it| &**it), Some("Add agent"));
+    s.press("#shop-shut");
+    s.run(300.0);
+    assert_eq!(s.says(".shop h2"), "Connections");
+    s.press("#shop-add");
+    s.run(300.0);
+    s.press("#add-agent");
+    s.run(500.0);
+    s.one("#open-agents");
+    s.press("#shop-shut");
+    s.run(300.0);
+    assert_eq!(s.says(".shop h2"), "Add");
+    // From elsewhere the way back is the list.
+    page(&mut s);
+    s.press("#shop-shut");
+    s.run(300.0);
+    assert_eq!(s.says(".shop h2"), "Connections");
+}
+
+/// Its program knows no way to sign out, so nothing led to its sign-in any more.
+#[test]
+fn github_copilot_can_sign_in_again_from_here() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let copilot = json!({"name": "copilot", "label": "GitHub Copilot", "version": "1.0.0", "signed_in": true,
+        "models": [], "accounts": false, "sign_in": "echo login copilot", "can": {"signs_out": false}});
+    let mut s = seven_and(Some(copilot));
+    page(&mut s);
+    press(&mut s, "GitHub Copilot");
+    let open = part(&s, "GitHub Copilot");
+    s.press(&format!("{open} .seat [data-does=dots]"));
+    s.run(300.0);
+    s.choose("Sign in again");
+    s.run(300.0);
+    let first = crate::terminal::tests::first(&s);
+    assert!(first.iter().any(|it| it.contains("login copilot")), "{first:?}");
+}
+
+/// With one computer its name says nothing.
+#[test]
+fn update_names_the_computer_only_where_there_are_several() {
+    let mut s = ready();
+    let hint = |s: &Screen| title(s, s.one(&format!("#does-{}", row(s, "Codex"))));
+    assert_eq!(hint(&s), "");
+    beside(&mut s, "desk", "Desk", &[("codex", "Codex", Some("1.1.0"), "")]);
+    assert!(hint(&s).starts_with("On "), "{}", hint(&s));
 }
 
 /// A figure that comes late finds its room: nothing of the page moves for it.
