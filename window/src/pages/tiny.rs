@@ -17,7 +17,7 @@ use stencil_markdown_view::{Builder, Embed, EmbedFence, register_embed};
 use stencil_ui::gfx::{ImageData, ImageFormat, Rect, Sampling};
 use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, Tag, ui};
 
-use super::glass::{glass_over_pages, lies_over_small};
+use super::glass::{lies_over_small, over_pages};
 use super::small::unpacked;
 use super::{AGENTS, Pixels, seat, seen, start, web, whole};
 use crate::lately::{Kept, Lately};
@@ -1202,7 +1202,7 @@ pub fn fit(doc: &mut Document, nova: &Nova) {
     }
     let mut layers = vec![];
     doc.native_layers(&mut layers, &mut vec![]);
-    let over = glass_over_pages(doc, &layers);
+    let over = over_pages(doc, &layers);
     for (id, at) in all {
         let [hole, button] = [".inlay-hole", ".inlay-use"].map(|it| crate::press::drawn_in(doc, at, it));
         let still = button.and_then(|it| doc.painted::<Still>(it));
@@ -1620,7 +1620,11 @@ pub(super) mod tests {
             let image = s.image();
             let ([x, y, wide, _], [_, to, ..]) = (s.rect(s.one(".over-view.open")), s.rect(s.one(".box")));
             let [_, from, _, high] = s.rect(s.one(".inlay"));
-            assert!(y + 30.0 < from + high && from + high < to, "the page ends behind the list: {y}, {}, {to}", from + high);
+            assert!(
+                y + 30.0 < from + high && from + high < to,
+                "the page ends behind the list: {y}, {}, {to}",
+                from + high
+            );
             // Between the names and the times nothing is said.
             let at = (x + wide * 0.62) as u32;
             let grounds = || (y as u32 + 4..to as u32 - 4).map(|y| image.pixel(at, y).0[1]);
