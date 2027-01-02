@@ -126,7 +126,6 @@ const BUT: &[(&str, &str)] = &[
     ("what is not named here", "a panic"),
     ("a row stands in the talk twice", "a panic"),
     ("what is kept beside the rows is not what they say", "a panic"),
-    ("Nova does not know {word:?}", "a command line"),
     ("a home that is not its own", "a panic"),
     ("it lay there and nobody could start it", "a panic"),
     ("nobody knows how much there is", "a panic"),

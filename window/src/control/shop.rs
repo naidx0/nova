@@ -393,7 +393,7 @@ fn others(nova: &Nova, page: &Page) -> Vec<Else> {
         ("add-mailbox", Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox)),
         ("add-agent", Icon::Cell, "Agent", |n| to(n, Side::Agents)),
         ("add-meetings", Icon::Mic, "Folder of meeting notes", came::adds_meetings),
-        ("setup-here", Icon::Globe, "Import from another browser", crate::pages::setup),
+        ("setup-here", Icon::Globe, "Import from a browser", crate::pages::setup),
     ];
     if cfg!(target_os = "macos") && !came::has(nova, "messages") {
         all.insert(4, ("add-messages", Icon::MessageSquare, "Messages on this Mac", came::adds_messages));

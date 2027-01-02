@@ -130,7 +130,7 @@ impl Shed {
 
     async fn begins(&mut self, words: &str) {
         self.w.say(self.it, &format!("/goal {words}")).await;
-        self.presses("Begin").await;
+        self.presses("Start").await;
     }
 
     /// Begins with at most so many turns and so much of the plan.
@@ -204,7 +204,7 @@ async fn an_agent_that_says_done_while_the_command_is_red_is_sent_on() {
         (0, Stage::Asks(ask.id)),
         "nothing runs before the person begins"
     );
-    shed.presses("Begin").await;
+    shed.presses("Start").await;
     shed.until("it is reached", |it| it.is == Stage::Done).await;
     let states: Vec<_> = shed.checks().iter().map(|it| it.state).collect();
     assert_eq!(
@@ -466,7 +466,7 @@ async fn a_check_that_the_agent_wrote_is_said_to_be_its_own() {
     ] {
         assert!(ask.why.contains(says), "{says}: {ask:?}");
     }
-    shed.presses("Begin").await;
+    shed.presses("Start").await;
     shed.until("it is so already", |it| it.is == Stage::Done).await;
     assert_eq!(shed.w.notes(shed.it).last(), Some(&"Goal reached before any work."));
 }
@@ -490,7 +490,7 @@ async fn a_command_that_changes_its_own_check_cannot_win() {
     let mut shed = Shed::open(&goal("echo changed > limits.txt", "", &[])).await;
     shed.w.say(shed.it, "/goal the tests are green").await;
     let first = shed.asked().await.id;
-    shed.presses("Begin").await;
+    shed.presses("Start").await;
     shed.until("the check ended", |g| g.over() || matches!(g.is, Stage::Asks(id) if id != first)).await;
     assert_ne!(shed.goal().is, Stage::Done);
     assert!(shed.asked().await.text.contains("The check was changed: limits.txt"));
@@ -702,11 +702,23 @@ async fn matrix_both_ends_die_between_goal_rounds() {
     assert_eq!((shed.heard(1), shed.heard(2), shed.sent_on().len()), (1, 1, 2));
 }
 
-/// "Begin" starts a command and all the turns behind it. No rule of the person presses that, and nothing that Nova knows.
+/// What the button was called before 0.0.15 is still understood when it is typed.
+#[tokio::test]
+async fn begin_that_is_typed_starts_it_too() {
+    for says in ["Begin", "begin"] {
+        let mut shed = Shed::open(&goal("echo fine", "", &[])).await;
+        shed.w.say(shed.it, "/goal it says fine").await;
+        let ask = shed.asked().await.id;
+        shed.w.ok(Act::Answer { ask, answer: Answer::Words(says.into()) }).await;
+        shed.until("it is so already", |it| it.is == Stage::Done).await;
+    }
+}
+
+/// "Start" starts a command and all the turns behind it. No rule of the person presses that, and nothing that Nova knows.
 #[tokio::test]
 async fn no_rule_begins_a_goal() {
     let mut shed = Shed::open(&speed(&["say No"])).await;
-    let text = "\"right check\" means \"Begin\"";
+    let text = "\"right check\" means \"Start\"";
     shed.w.ok(Act::Control(DoControl::Rule { id: RuleId::new(), text: text.into() })).await;
     shed.w.say(shed.it, "/goal start under 300 ms").await;
     let ask = shed.asked().await;
