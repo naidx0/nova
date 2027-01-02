@@ -69,6 +69,9 @@ fn stands(it: &mut Thing, (name, (agent, model, _), other, is, line, long): One,
     (it.made, it.touched) = (began, began + long * 60_000);
     let (folder, at) = ("/work/shop".into(), began);
     it.ran = vec![Ran { at, host: host(other), pick, model: None, folder, lies: None, rights: None, account: None }];
+    if matches!(is, Fails | Stops | Done) {
+        it.times.last = vec![nova_model::times::Stretch { from: began, until: Some(it.touched), waits: false }];
+    }
     it.waits = is == Waits;
     it.lacks = (is == Waits).then_some(nova_model::Lacks::Memory);
     it.mark = match is {
@@ -213,6 +216,8 @@ fn what_is_over_is_one_line_until_one_opens_it() {
         assert_eq!(s.window.ui.query_all_in(*it, ".pile-one").unwrap().len(), 2, "two, and the number of the others");
         assert!(s.window.ui.text_content(*it).contains("+2"), "{}", s.window.ui.text_content(*it));
     }
+    let day = &s.each(".helpers-when")[2];
+    assert!(!day.is_empty() && !day.contains(':'), "the day on which it ended: {day:?}");
     presses(&mut s, ".helpers-of", 1);
     assert_eq!((open(&s), names(&s).len()), (["true", "true", "false"].map(String::from).into(), 12));
     presses(&mut s, ".helpers-of", 1);
@@ -278,7 +283,7 @@ fn the_model_of_each_is_under_the_pointer_in_every_list() {
         let all = MARKET.iter().chain(&CENT).chain(&LETTER);
         all.clone().any(|it| says.contains(it.0) && says.contains(it.1.2))
     };
-    for place in [".helpers-mission .pile-one", ".box-above .pile-one", ".left .pile-one"] {
+    for place in [".helpers-mission .pile-one", ".box-above .pile-one"] {
         let all: Vec<_> = s.all(place).into_iter().map(|it| attr(&s, it, "title")).collect();
         assert!(!all.is_empty() && all.iter().all(|it| of_one(it)), "{place}: {all:?}");
     }
@@ -322,7 +327,10 @@ fn no_model_stands_in_words_over_the_box() {
         let says = s.says(closed);
         assert!(!says.contains("Sol") && !says.contains("GPT"), "{closed}: {says:?}");
     }
-    assert_eq!(s.all(".box-above .pile-one").len(), 2, "their signs stand there");
+    for place in [".box-above .pile-one", ".left .pile-one"] {
+        let all: Vec<_> = s.all(place).into_iter().map(|it| attr(&s, it, "title")).collect();
+        assert!(all.len() == 2 && all.iter().all(|it| it.contains("GPT-6.2 Sol")), "{place}: {all:?}");
+    }
     // The same at every later moment.
     s.run(6_000.0);
     assert!(!s.says(".box-above").contains("Sol"), "{:?}", s.says(".box-above"));
@@ -379,6 +387,45 @@ fn no_word_lies_over_a_sign_in_any_look() {
                 let (name, [x, _, w, _], when) = (letters(&mut s, name), s.rect(pile), letters(&mut s, at_end));
                 assert!(name[1] <= x && x + w + 2.0 <= when[0], "{at}: {name:?}, {x} {w}, {when:?}");
             }
+        }
+    }
+}
+
+/// What one message sent lies within its own ground, and the next one begins below it, also while two are open.
+#[test]
+fn no_mission_lies_over_another() {
+    for wide in [1440.0, 480.0] {
+        let mut s = Screen::new();
+        three(&mut s, wide);
+        for opens in [false, true] {
+            if opens {
+                presses(&mut s, ".helpers-of", 1);
+            }
+            let mut from = 0.0;
+            for it in s.all(".helpers-mission") {
+                let [_, y, _, h] = s.rect(it);
+                assert!(y >= from, "{wide} {opens}: begins at {y}, and the one before ends at {from}");
+                from = y + h;
+                for inner in
+                    s.window.ui.query_all_in(it, ".helpers-of, .helpers-pills, .helpers-line, .helpers-stop").unwrap()
+                {
+                    let [_, top, _, high] = s.rect(inner);
+                    assert!(
+                        high == 0.0 || (top >= y && top + high <= from),
+                        "{wide} {opens}: {top} {high} in {y} {from}"
+                    );
+                }
+            }
+        }
+        // The button begins below the names, and the number stands clear of the last small sign.
+        let (stop, name) = (s.one(".helpers-stop"), s.all(".helpers-name")[0]);
+        let (stop, name) = (letters(&mut s, stop), letters(&mut s, name));
+        assert!((stop[0] - name[0]).abs() <= 1.0, "{wide}: {stop:?} below {name:?}");
+        for more in s.all(".helpers-of .pile-more") {
+            let pile = s.window.ui.closest(more, ".together").unwrap();
+            let ends = s.window.ui.query_all_in(pile, ".who-mark").unwrap().into_iter().map(|it| s.rect(it));
+            let ends = ends.map(|it| it[0] + it[2]).fold(0.0, f32::max);
+            assert!(ends + 3.0 <= s.rect(more)[0], "{wide}: {ends}, then {:?}", s.rect(more));
         }
     }
 }
