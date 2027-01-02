@@ -3377,18 +3377,21 @@ fn a_session_that_is_forked() {
         }
         it.leaves();
         it.listed("6-list");
-        if it.press(&[&format!("#says-folder-{new}")]) {
-            it.shot("7-folder");
-            let same = it.s.all(".pop:not(.closing) .mi");
-            let same = same.into_iter().find(|one| it.s.window.ui.text_content(*one).trim() == "Same folder").unwrap();
-            it.s.press_with(same, PointerButton::Primary);
-            it.s.until("the same folder", |s| s.says(".forked-from").contains("same folder"));
-            it.shot("8-same-folder");
-            it.s.window.nova.act(|d| d.works_in_copy(new, true));
-            it.s.until("its copy", |s| {
-                s.window.nova.desk.thing(new).is_some_and(|it| it.copy.as_ref().is_some_and(|it| it.there()))
-            });
-        }
+        let chooses = |it: &mut Look, says: &str| {
+            let all = it.s.all(".pop:not(.closing) .mi");
+            let line = all.into_iter().find(|one| it.s.window.ui.text_content(*one).trim() == says).unwrap();
+            it.s.press_with(line, PointerButton::Primary);
+        };
+        let under = format!("#says-folder-{new}");
+        assert!(it.press(&[&under]));
+        it.shot("7-folder");
+        chooses(it, "Same folder");
+        it.s.until("the same folder", |s| s.says(".forked-from").contains("same folder"));
+        it.shot("8-same-folder");
+        assert!(it.press(&[&under]));
+        it.s.run(400.0);
+        chooses(it, "Separate copy");
+        it.s.until("its copy", |s| !s.says(".forked-from").contains("same folder"));
         it.s.say(more);
         it.s.until("its answer", |s| {
             s.says(".answer").contains("rounded twice") && !s.window.nova.desk.paper(new).works

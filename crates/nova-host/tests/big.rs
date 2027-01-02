@@ -391,3 +391,38 @@ fn owned_bytes(pid: u32) -> Option<u64> {
 fn owned_bytes(pid: u32) -> Option<u64> {
     nova_host::takes::programs().into_iter().find(|p| p.id == pid).map(|p| p.bytes)
 }
+
+/// All of a talk of years stands in its fork. It is written down before anybody else has to wait for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fork_of_a_long_talk_has_all_of_it_and_holds_up_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let thing = talk_of(folder.path(), ITEMS);
+    let _host = Engine::start(folder.path());
+    let (mut w, mut other) = (Window::open(folder.path()), Window::open(folder.path()));
+    for w in [&mut w, &mut other] {
+        w.until("the long talk", |w| w.things.contains_key(&thing)).await;
+    }
+    let id = ThingId::new();
+    let mut watch = Watch(Instant::now());
+    let forks = async {
+        w.ok(Act::Fork { id, from: thing }).await;
+        watch.lap("a fork", 20_000);
+    };
+    // Somebody else goes on meanwhile.
+    let renames = async {
+        let mut longest = 0;
+        for n in 0..20 {
+            let from = Instant::now();
+            other.ok(Act::Rename { id: thing, name: format!("Name {n}") }).await;
+            longest = longest.max(from.elapsed().as_millis());
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        longest
+    };
+    let (_, longest) = tokio::join!(forks, renames);
+    println!("another act waited at most {longest} ms");
+    assert!(longest < 5_000, "{longest} ms");
+    w.look_at(id).await;
+    let last = w.all(id).map(|it| it.n).max();
+    assert_eq!(last, Some(ITEMS as u64 + 1), "all of it, and the line behind it");
+}
