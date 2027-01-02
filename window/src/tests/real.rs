@@ -345,6 +345,33 @@ fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Milliseconds of a processor that the system has used for showing windows, since it began.
+fn taken() -> f64 {
+    let asks =
+        "(Get-Process dwm | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum";
+    let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", asks]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().replace(',', ".").parse().unwrap_or(-1.0)
+}
+
+/// What the system itself takes to show them, by the way in which a title and words are put together.
+#[test]
+fn what_the_system_takes_to_play_them() {
+    let mut told = String::new();
+    for round in 0..5 {
+        for how in [0, 7, 8] {
+            nova_windows::HOW.store(how, std::sync::atomic::Ordering::Relaxed);
+            let Some(mut it) = Real::new(1.0) else { return };
+            let (from, at) = (taken(), clock());
+            it.lives(12_000);
+            let (to, gone) = (taken(), clock() - at);
+            told +=
+                &format!("SYSTEM round {round}, way {how}: {:.1} ms of a processor each second\n", (to - from) / gone);
+        }
+    }
+    println!("{told}");
+    notes("what-the-system-takes", &told);
+}
+
 /// While the system plays them the window comes to a screen with other dots and gets another ground, its graphics card goes away
 /// and Nova draws with another one. Each time the system has them again, each once and where it belongs.
 #[test]
