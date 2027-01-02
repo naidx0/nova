@@ -1,7 +1,7 @@
 //! What one reads stands still while an agent works, whatever comes, opens, folds or is left in the meantime (99, 130, #743).
 
 use nova_desk::View;
-use nova_model::{Body, Call, Ended, ItemId, RunId, Why};
+use nova_model::{Body, Call, Ended, ItemId, RunId, ThingId, Why};
 use stencil_ui::{NodeId, PointerButton};
 
 use super::rows::line_of;
@@ -69,7 +69,7 @@ fn hides(t: &mut Told) -> f32 {
 /// What stands there to be pressed: the lines of the work, whole in sight.
 fn lines(t: &mut Told) -> Vec<NodeId> {
     let ([_, top, ..], dock) = (t.s.rect(t.s.one(".talk-scroll")), t.s.rect(t.s.one(".dock"))[1]);
-    let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does, .told-head, .took)");
+    let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does, .told-head, .took, .row-hops .work-line)");
     // Who reads further up has the round button over the last of it, and a press there goes to the end.
     let [x, above, wide, tall] = t.s.rect(t.s.one(".to-end"));
     let over = |[left, y, w, high]: [f32; 4]| {
@@ -483,7 +483,9 @@ fn storm(seed: u64, worst: &mut Worst) {
     // Who opened a line while they read the end, and shuts it again, reads the end.
     let mut from_end = false;
     let mut line_open = None;
-    for step in 0..60 {
+    // Two other sessions write to this one meanwhile, now one and now the other (#756).
+    let others = [ThingId::new(), ThingId::new()];
+    for step in 0..60_u64 {
         let what = any(12);
         let when = format!("storm {seed}, step {step}, did {what}");
         t.s.over_nothing();
@@ -529,6 +531,10 @@ fn storm(seed: u64, worst: &mut Worst) {
                         t.run = Some(RunId::new());
                         hears(&mut t, super::film_tests::said("And now the next thing."));
                     }
+                }
+                if (step + seed) % 3 == 0 {
+                    let text = format!("Part {step} is right.\n\n{}", "The till says so. ".repeat(step as usize % 40));
+                    hears(&mut t, super::passed_tests::from(others[step as usize / 6 % 2], &text));
                 }
                 dump(&mut t, &when, "before");
                 for picture in 0..40 {

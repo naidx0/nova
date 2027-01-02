@@ -255,7 +255,9 @@ fn guess(nova: &Nova, around: &rows::Around, i: usize) -> f32 {
             }
         }
         Is::Live { .. } | Is::Head { .. } | Is::Quiet { .. } => opened::LINE,
-        Is::End(_) | Is::Over(..) | Is::Speaks(_) | Is::Passed { .. } | Is::Rest { .. } => LINE,
+        // An answer has a line of its own under what it answers.
+        Is::Passed { all, .. } => all.iter().map(|it| if it.answer().is_some() { 2.0 * LINE } else { LINE }).sum(),
+        Is::End(_) | Is::Over(..) | Is::Speaks(_) | Is::Rest { .. } => LINE,
         Is::Fold { .. } => LINE - 2.0,
         Is::Files(_) => LINE - 5.0,
         Is::Thinks { text, .. } => 8.0 + 22.0 * lines(&text),
@@ -924,8 +926,7 @@ impl Talk {
         {
             return Some((it.0, it.2));
         }
-        let steps =
-            |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads");
+        let steps = |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads");
         if let Some(gone) = all.iter().position(|it| !stands(it)).filter(|gone| all[*gone..].iter().all(steps)) {
             all.truncate(gone);
         }

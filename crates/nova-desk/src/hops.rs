@@ -106,6 +106,18 @@ pub(crate) fn others(item: &Item) -> Vec<ThingId> {
     }
 }
 
+/// Each message that the item is, with the other session of it. An answer has the name of what it answers.
+pub(crate) fn names_of(item: &Item) -> Vec<(ThingId, ItemId)> {
+    let others = others(item);
+    match &item.body {
+        Body::Did(Did { said: Some(it), .. }) => others.into_iter().map(|other| (other, it.id)).collect(),
+        Body::Said(said) if said.by == Who::Agent(item.thing) => {
+            others.into_iter().zip(&said.answers).map(|(other, it)| (other, it.to)).collect()
+        }
+        _ => others.into_iter().map(|other| (other, item.id)).collect(),
+    }
+}
+
 /// The questions that this item brings the answers to.
 pub(crate) fn answers(item: &Item) -> impl Iterator<Item = ItemId> {
     let all = if let Body::Said(said) = &item.body { &said.answers[..] } else { &[] };
@@ -176,10 +188,13 @@ fn words_of<'a>(item: &'a Item, of: &nova_model::Answered) -> &'a str {
     its.strip_prefix("is done. It says:").map_or(its, str::trim)
 }
 
-/// What this talk and another session said to each other in one turn: one row, however much it is.
+/// One row of what this talk and another session said to each other: what was sent with the answers to it, or what came, and what
+/// came right behind that.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Talk<'a> {
     pub other: ThingId,
+    /// What this session said, when the row is about that. What came back stands under it.
+    pub asked: Option<Passed<'a>>,
     pub newest: Passed<'a>,
     pub many: usize,
     /// Since when an answer of the other one is waited for.
@@ -191,40 +206,39 @@ pub struct Talk<'a> {
 }
 
 impl<'a> Talk<'a> {
-    /// `items`: those that have a message with the other one, the oldest first.
+    /// `items`: the messages of the row with what they are in, the oldest first.
+    /// `called`: what the other one was called, for when these do not say it.
     /// `answered`: whether the answer to a question is in the talk already, also in a later turn.
     pub(crate) fn of(
         other: ThingId,
-        items: &[&'a Item],
+        items: &[(&'a Item, ItemId)],
+        called: &'a str,
         open: bool,
         answered: impl Fn(ItemId) -> bool,
     ) -> Option<Self> {
-        let mut newest = items.last().and_then(|it| letters(it, other).pop())?.0;
-        // An answer does not say what the one was called that is gone since, and the question before it does.
-        let name = items.iter().rev().flat_map(|it| letters(it, other)).map(|it| it.0.name).find(|it| !it.is_empty());
-        let named =
-            |it: &mut Passed<'a>| it.name = Some(it.name).filter(|it| !it.is_empty()).or(name).unwrap_or_default();
-        named(&mut newest);
-        let many = items.iter().map(|it| others(it).iter().filter(|it| **it == other).count()).sum();
-        let all = || items.iter().flat_map(|it| letters(it, other)).map(|it| it.0);
-        let waits = all().rfind(|it| it.is == Arrived::Waits && !answered(it.id));
+        let mut all: Vec<_> =
+            items.iter().flat_map(|(it, id)| letters(it, other).into_iter().filter(move |it| it.0.id == *id)).collect();
+        // An answer does not say what the one was called that is gone since, and a question before it does.
+        let name = all.iter().rev().map(|it| it.0.name).find(|it| !it.is_empty()).unwrap_or(called);
+        for (it, _) in &mut all {
+            it.name = Some(it.name).filter(|it| !it.is_empty()).unwrap_or(name);
+        }
+        let newest = all.last()?.0.clone();
+        let waits = all.iter().map(|it| &it.0).rfind(|it| it.is == Arrived::Waits && !answered(it.id)).map(|it| it.at);
         Some(Self {
             other,
+            asked: all.first().map(|it| &it.0).filter(|it| !it.answer && it.to == other).cloned(),
             newest,
-            many,
-            waits: waits.map(|it| it.at),
-            late: all().filter(Passed::cancels).collect(),
-            all: if open {
-                let all = items.iter().flat_map(|it| letters(it, other));
-                let named = |(mut it, whole)| {
-                    named(&mut it);
-                    (it, whole)
-                };
-                all.map(named).collect()
-            } else {
-                vec![]
-            },
+            many: all.len(),
+            waits,
+            late: all.iter().map(|it| &it.0).filter(|it| it.cancels()).cloned().collect(),
+            all: if open { all } else { vec![] },
         })
+    }
+
+    /// What came back to what was sent, the newest.
+    pub fn answer(&self) -> Option<&Passed<'a>> {
+        self.asked.as_ref().and(Some(&self.newest)).filter(|it| it.answer)
     }
 
     /// Where a press on it goes: into the talk of the other one, to the message that is the newest here.
@@ -233,38 +247,63 @@ impl<'a> Talk<'a> {
     }
 }
 
+/// The messages of a row, each with its place and its name.
+pub(crate) type Letters = Vec<(u64, ItemId)>;
+
 /// Which row of a talk says what sessions said to each other, by the places of these items.
 #[derive(Default)]
 pub(crate) struct Talks {
-    /// The first of each turn with another session stands for all of them, whose places these are.
-    pub rows: BTreeMap<u64, Vec<(ThingId, Vec<u64>)>>,
+    /// The first of each row stands for all of it.
+    pub rows: BTreeMap<u64, Vec<(ThingId, Letters)>>,
     /// Those that have no row, with the place that has it. Nothing: whoever helps in this turn has a row already.
     pub told: BTreeMap<u64, Option<u64>>,
+    /// What the others were called when something was said to them, for those that are gone since.
+    pub called: HashMap<ThingId, String>,
 }
 
 impl Talks {
-    /// Reads one turn again. `helps`: those that were put on something in it. Their row says what they said, but for what
-    /// nobody heard yet: the person can cancel that, so it stands there.
-    pub fn read<'a>(&mut self, turn: impl Iterator<Item = &'a Item>, helps: &HashSet<ThingId>) {
-        let mut rows: HashMap<ThingId, u64> = HashMap::new();
+    /// Reads one turn again. Each message has its row where it came, so that it is seen. An answer stands under what it answers,
+    /// and what comes from one right behind another one, with nothing `apart` but steps, is counted in the row of that.
+    /// `helps`: those that were put on something in it. Their row says what they said, but for what nobody heard yet: the person
+    /// can cancel that, so it stands there.
+    pub fn read<'a>(
+        &mut self,
+        turn: impl Iterator<Item = &'a Item>,
+        helps: &HashSet<ThingId>,
+        apart: impl Fn(u64, u64) -> bool,
+    ) {
+        let mut asked: HashMap<ItemId, u64> = HashMap::new();
+        let mut came: HashMap<ThingId, (u64, u64)> = HashMap::new();
         for item in turn {
-            let (n, all) = (item.n, others(item));
+            let (n, all) = (item.n, names_of(item));
             let late = matches!(&item.body, Body::Said(it) if it.sent == Sent::Waiting);
-            let has_row = |it: &ThingId| !late && helps.contains(it);
-            let mut its = all.iter().filter(|it| !has_row(it));
-            for (i, other) in all.iter().enumerate() {
-                if has_row(other) || all[..i].contains(other) {
+            let comes = matches!(&item.body, Body::Said(it) if it.by != Who::Agent(item.thing));
+            if let Body::Did(Did { thing: Some(to), name, .. }) = &item.body
+                && !name.is_empty()
+            {
+                self.called.insert(*to, name.clone());
+            }
+            let mut told = None;
+            for (other, id) in &all {
+                if !late && helps.contains(other) {
                     continue;
                 }
-                let first = *rows.entry(*other).or_insert(n);
+                let first = if comes {
+                    let first = came.get(other).filter(|it| !apart(it.1, n)).map_or(n, |it| it.0);
+                    came.insert(*other, (first, n));
+                    first
+                } else {
+                    *asked.entry(*id).or_insert(n)
+                };
+                told = told.or(Some(first));
                 let row = self.rows.entry(first).or_default();
                 match row.iter_mut().find(|it| it.0 == *other) {
-                    Some(it) => it.1.push(n),
-                    None => row.push((*other, vec![n])),
+                    Some(it) => it.1.push((n, *id)),
+                    None => row.push((*other, vec![(n, *id)])),
                 }
             }
             if !all.is_empty() && !self.rows.contains_key(&n) {
-                self.told.insert(n, its.next().and_then(|it| rows.get(it)).copied());
+                self.told.insert(n, told);
             }
         }
     }
@@ -401,6 +440,12 @@ impl Desk {
             None if was.is_empty() => "a deleted session",
             None => was,
         }
+    }
+
+    /// What was sent, in the talk of the one who hears it, when that talk is here: all its words, and how it stands.
+    pub fn heard_there(&self, it: &Passed) -> Option<&Said> {
+        let said = self.chat(it.to).filter(|_| !it.answer)?.item(it.id)?;
+        if let Body::Said(said) = &said.body { Some(said) } else { None }
     }
 
     /// "Till to Prices", and in the talk of one of them, `me`, only the other one: "To Prices", "From Till".

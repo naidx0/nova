@@ -1361,7 +1361,11 @@ fn a_step_that_went_wrong_is_quiet_and_says_why_on_a_press() {
     assert!(r == g && g == b, "it goes on another way, so nothing is red");
     s.press(".told-does");
     s.run(300.0);
-    assert!(s.says(".told-came").len() > 20 && !s.says(".told-came").contains("Nothing came"), "{}", s.says(".told-came"));
+    assert!(
+        s.says(".told-came").len() > 20 && !s.says(".told-came").contains("Nothing came"),
+        "{}",
+        s.says(".told-came")
+    );
 }
 
 /// "Looked for canvas" had an empty box under it: "Nothing came out of it". All of that is in the line now, at its right end.
@@ -3396,8 +3400,7 @@ fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     for width in [1440.0, 900.0, 640.0, 420.0] {
         s.window.ui.set_viewport(width, 800.0, 1.0);
         s.run(300.0);
-        let [row, thing, count] =
-            [".talk-row.row-live", ".told-what", ".told-does .told-result"].map(|it| s.one(it));
+        let [row, thing, count] = [".talk-row.row-live", ".told-what", ".told-does .told-result"].map(|it| s.one(it));
         let [row, thing, count] = [row, thing, count].map(|it| s.rect(it));
         assert!(count[0] + count[2] <= row[0] + row[2] - 28.0 + 0.6, "{count:?} in {row:?} at {width}");
         // The figure has its distance to the words within it.
@@ -3407,7 +3410,7 @@ fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     assert!(wide.iter().all(|it| (it - wide[0]).abs() < 0.6), "cut: {wide:?}");
 }
 
-/// What another agent sends is one line, with whose it is and its beginning, and a press on how much it is shows all of it.
+/// What another agent sends is one line, with whose it is and its beginning, and a press on it shows all of it.
 #[test]
 fn a_message_of_another_agent_is_one_line_and_opens() {
     let mut s = talk("say The first one");
@@ -3449,9 +3452,7 @@ fn a_message_of_another_agent_is_one_line_and_opens() {
     assert!(s.all(".row-hops .gave").is_empty());
     let line = s.one(".row-hops .work-line");
     let was = s.rect(line)[1];
-    let many = s.one(".row-hops .hop-many");
-    assert_eq!(s.window.ui.text_content(many), "1 message");
-    s.press_with(many, PointerButton::Primary);
+    s.press_with(line, PointerButton::Primary);
     s.run(300.0);
     assert!(s.says(".row-hops .gave").contains("Line 9 of what it found out"), "{}", s.says(".row-hops"));
     assert_eq!(s.rect(s.one(".row-hops .work-line"))[1], was, "it opens under the pointer");
@@ -3495,9 +3496,8 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
         "{says}"
     );
     let buttons: Vec<_> = s.all(".row-hops button.act").into_iter().map(|it| s.window.ui.text_content(it)).collect();
-    assert_eq!(buttons, ["Cancel", "1 message"], "neither Take back nor Send now");
-    let many = s.one(".row-hops .hop-many");
-    s.press_with(many, PointerButton::Primary);
+    assert_eq!(buttons, ["Cancel"], "neither Take back nor Send now");
+    s.press_with(line, PointerButton::Primary);
     s.run(300.0);
     assert!(
         s.says(".row-hops .gave .pl-reads").contains("Please leave the other shops"),
@@ -3524,7 +3524,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
 fn pictures_of_a_message_that_waits() {
     let (mut s, _, _) = waits_for_it();
     s.shots("hop-waits", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
-    let line = s.one(".row-hops .hop-many");
+    let line = s.one(".row-hops .work-line");
     s.press_with(line, PointerButton::Primary);
     s.shots("hop-open", &[(900.0, 900.0), (1500.0, 900.0)], 500.0);
     let cancel = s.one(".row-hops .hop-all");
@@ -6819,9 +6819,9 @@ fn who_was_stopped_is_not_counted_as_done() {
         // Those that help lay over them until now. The messages of one session are open on a press, and the way to all of them
         // stands under those.
         s.run(400.0);
-        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+        s.press_with(s.all(".row-hops .work-line")[0], PointerButton::Primary);
         s.until("a way to all", |s| s.says(".hop-every").ends_with(" messages"));
-        s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+        s.press_with(s.all(".row-hops .work-line")[0], PointerButton::Primary);
     }
 }
 
@@ -6844,7 +6844,7 @@ fn both_answers_that_come_in_the_turn_that_began_them_can_be_read_from_its_block
     s.until("both answered", |s| s.each(".job .hop-all") == ["4 messages"]);
     std::fs::write(s.folder().join("over"), "").unwrap();
     s.until("all are done", |s| s.window.nova.desk.running().is_empty());
-    assert_eq!((s.each(".job .hop-all"), s.all(".hop-many").len()), (vec!["4 messages".to_owned()], 0));
+    assert_eq!((s.each(".job .hop-all"), s.all(".row-hops").len()), (vec!["4 messages".to_owned()], 0));
     s.run(400.0);
     s.press(".job .hop-all");
     s.until("all four", |s| s.all(".trace-row").len() == 4);
@@ -6864,10 +6864,10 @@ fn the_messages_of_a_block_are_its_own_and_all_of_the_session_are_one_press_away
     s.until("only they work", |s| s.window.nova.desk.thing(here).is_some_and(|it| it.mark == rests));
     std::fs::write(s.folder().join("go"), "").unwrap();
     // Under the messages of one of them, once they are open, the way leads to all.
-    s.until("both answered", |s| s.all(".hop-many").len() == 2 && s.window.nova.desk.running().is_empty());
+    s.until("both answered", |s| s.all(".row-hops .work-head").len() == 2 && s.window.nova.desk.running().is_empty());
     let lines = s.each(".hop-line");
     assert!(ANSWERS.iter().all(|it| lines.iter().any(|line| line.contains(it))), "{lines:?}");
-    s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
+    s.press_with(s.all(".row-hops .work-line")[0], PointerButton::Primary);
     s.until("a way to all", |s| s.says(".hop-every") == "All 4 messages");
     let waits = serde_json::json!({"words": "wait", "name": "Letter"});
     s.window.nova.focus_box();
@@ -7966,7 +7966,12 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
     );
     opens_work(&mut s);
     assert_eq!(
-        (s.all(".told-chapter").len(), s.all(".told-quiet").len(), s.all(".told-thought").len(), s.all(".helped").len()),
+        (
+            s.all(".told-chapter").len(),
+            s.all(".told-quiet").len(),
+            s.all(".told-thought").len(),
+            s.all(".helped").len()
+        ),
         (3, 1, 3, 2),
         "a name and what it thought for each stretch, three of a kind in one line, and who helped: {:?}",
         s.each(".talk-row:not(.row-mine)")
@@ -11197,8 +11202,9 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
     s.window.ui.set_viewport(1440.0, 1000.0, 1.0);
     s.run(100.0);
     let lines = |s: &Screen| s.each(".told-chapter");
-    let open =
-        |s: &Screen| s.all(".told-chapter").into_iter().map(|it| s.window.ui.matches(it, "[aria-expanded=true]")).collect::<Vec<_>>();
+    let open = |s: &Screen| {
+        s.all(".told-chapter").into_iter().map(|it| s.window.ui.matches(it, "[aria-expanded=true]")).collect::<Vec<_>>()
+    };
     s.press(".took");
     s.run(400.0);
     let chapters = lines(&s);
@@ -11468,7 +11474,11 @@ fn a_picture_that_is_still_read_is_only_its_place() {
     }
     s.until("it is read", |s| super::sees::drawn(&s.window.ui, s.all(".seen-stage")[2]).is_some());
     assert!(shows(&mut s, &mut renderer) > 1);
-    assert_eq!((s.rect(s.all(".seen-pane")[2]), s.rect(*s.all(".answer").last().unwrap())), (at, below), "nothing moves");
+    assert_eq!(
+        (s.rect(s.all(".seen-pane")[2]), s.rect(*s.all(".answer").last().unwrap())),
+        (at, below),
+        "nothing moves"
+    );
 }
 
 /// Its read ends when nothing else moves, or while its row is folded. No place waits for good.
@@ -11607,7 +11617,12 @@ fn an_opened_turn_shows_its_pictures_and_why_a_command_failed() {
     let chapter = s.all(".told-chapter")[1];
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
-    assert!(s.window.ui.text_content(chapter).ends_with("5 images") && tiles(&mut s).is_empty(), "{} {:?}", s.text(), tiles(&mut s));
+    assert!(
+        s.window.ui.text_content(chapter).ends_with("5 images") && tiles(&mut s).is_empty(),
+        "{} {:?}",
+        s.text(),
+        tiles(&mut s)
+    );
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
     assert_eq!(tiles(&mut s), three);
@@ -12021,7 +12036,11 @@ fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
             // For as long as all of it. What runs says its row (#755, number 182).
             ("Working".into(), "1 h".into(), quiet.into())
         );
-        assert_eq!(s.each(".told-now .told-what"), ["npm run import", "Build the project"], "each by its name, or as it is");
+        assert_eq!(
+            s.each(".told-now .told-what"),
+            ["npm run import", "Build the project"],
+            "each by its name, or as it is"
+        );
         s.still(&format!("command-{name}"));
         s.press("[id^=runs-on-]");
         s.run(300.0);
@@ -12225,7 +12244,8 @@ fn a_picture_that_goes_into_the_line_moves_nothing_one_reads() {
         );
         if up == 0.0 {
             assert!(
-                s.all(".seen-shot").is_empty() && s.says(".talk-rows").contains("Look at The tillRead next.tsRead next.ts"),
+                s.all(".seen-shot").is_empty()
+                    && s.says(".talk-rows").contains("Look at The tillRead next.tsRead next.ts"),
                 "{:?} {:?}",
                 s.all(".seen-shot").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>(),
                 s.each(".told-what")

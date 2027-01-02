@@ -2,7 +2,7 @@
 //! To the right it asks or tells, to the left an answer comes back.
 
 use nova_desk::{Arrived, Passed, RowId, Talk, words};
-use nova_model::ThingId;
+use nova_model::{Sent, ThingId};
 use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
 
 use super::crew::{self, Crew};
@@ -47,11 +47,26 @@ pub fn cancel(doc: &mut Document, at: NodeId, it: &Passed) -> NodeId {
 
 /// So long ago at most a message came just now.
 const JUST: i64 = 3_000;
-/// How long ago one was is said only from then on: until then the work around it says when.
-const LATER: i64 = 3_600_000;
 
-/// What this talk and others said to each other in one turn, a line for each of those. A press goes there, and one on how
-/// many it is shows all of them here.
+/// So many of each were there when somebody opened it.
+#[derive(Default)]
+struct Had(Option<Vec<(ThingId, usize)>>);
+
+/// The newest first, because the line over it says that one. What comes while somebody reads there goes under all of it, and moves
+/// nothing. An answer stays under what it answers.
+fn in_order<'a>(had: &[(ThingId, usize)], of: &'a Talk<'a>) -> impl Iterator<Item = &'a (Passed<'a>, &'a str)> {
+    let old = had.iter().find(|it| it.0 == of.other).map_or(0, |it| it.1).min(of.all.len());
+    let (old, new) = of.all.split_at(if of.asked.is_none() { old } else { 0 });
+    old.iter().rev().chain(new)
+}
+
+/// Whether the one who looks can go to that session: it is there, and its computer answers. Who is a guest has only this one.
+pub fn leads(nova: &Nova, thing: ThingId, other: ThingId) -> bool {
+    !nova.desk.is_guest(thing) && nova.desk.thing(other).is_some() && nova.desk.absent_from(other).is_none()
+}
+
+/// What this talk and others said to each other here, a line for each of those. A press shows all of it in its place, and another
+/// one shuts it. What came back to what was sent stands under that.
 pub fn draw(
     doc: &mut Document,
     node: NodeId,
@@ -60,46 +75,103 @@ pub fn draw(
     all: &[Talk],
     open: bool,
 ) -> NodeId {
+    let alone = all.iter().map(|it| it.many).sum::<usize>() == 1;
+    let had = doc.state::<Had>(node).and_then(|it| it.0.clone()).filter(|_| open);
+    let had = had.or_else(|| open.then(|| all.iter().map(|it| (it.other, it.all.len())).collect()));
+    doc.set_state(node, Had(had.clone()));
+    let had = had.unwrap_or_default();
     ui!(retain doc, node =>
         <div class="work hops" class:just={all.iter().any(|it| now() - it.newest.at < JUST)}>
-            for (it, place) in all.iter().map(|it| (it, it.place())), key = it.other.0 {
-                <div class="work-head">
-                    <button class="work-line" data-tab-thing={it.other.to_string()} on:click={move |doc: &mut Document, _: &mut Event| press::open(doc, move |n| n.act_then_type(|d| d.go_to_talk(place)))}>
-                        {|doc: &mut Document, at| one(doc, at, nova, it)}
-                    </button>
-                    // Each of several has its own beside its words.
-                    if let [late] = &it.late[..] { {|doc: &mut Document, at| cancel(doc, at, late)} }
-                    <button class="act bare hop-many digits" aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>{|doc: &mut Document, at| crate::count::bare(doc, at, &words::messages(it.many))}</button>
+            for it in all, key = it.other.0 {
+                <div class="hop-pair">
+                    <div class="work-head">
+                        <button class="work-line" data-tab-thing={it.other.to_string()} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
+                            {|doc: &mut Document, at| one(doc, at, nova, it, open)}
+                        </button>
+                        // Each of several has its own beside its words.
+                        if let [late] = &it.late[..] { {|doc: &mut Document, at| cancel(doc, at, late)} }
+                    </div>
+                    if let Some(back) = it.answer().filter(|_| !open) {
+                        <button class="work-line hop-back" aria-expanded="false" on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
+                            <span class="hop">
+                                <span class="hop-who"><i:{Icon::ArrowLeft}/></span>
+                                <span class="hop-says fades">{&*back.line}</span>
+                                {|doc: &mut Document, at| hour(doc, at, back.at)}
+                            </span>
+                        </button>
+                    }
                 </div>
             }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="gave hop-whole"><div class="gave-out scrolls">
-                for (it, whole, several) in all.iter().flat_map(|of| of.all.iter().map(move |it| (&it.0, it.1, of.late.len() > 1))), key = (it.id, it.answer) {
+                for (it, whole, several) in all.iter().flat_map(|of| in_order(&had, of).map(move |it| (&it.0, whole(nova, it), of.late.len() > 1))), key = (it.id, it.answer) {
                     <div class="hop-one">
-                        <p class="hop-by"><span class="fades">{if it.from == thing { "This session" } else { nova.desk.name_then(it.from, it.name) }}</span><span class="digits">{|doc: &mut Document, at| clock::ago(doc, at, it.at)}</span>if several && it.cancels() { {|doc: &mut Document, at| cancel(doc, at, it)} }</p>
-                        {|doc: &mut Document, at| crate::plans::reads(doc, at, if whole.is_empty() { &it.line } else { whole.trim_end() })}
+                        // One alone has its name and its hour in the line over it.
+                        if !alone { <p class="hop-by"><span class="fades">{if it.from == thing { "This session" } else { nova.desk.name_then(it.from, it.name) }}</span>{|doc: &mut Document, at| hour(doc, at, it.at)}if several && it.cancels() { {|doc: &mut Document, at| cancel(doc, at, it)} }</p> }
+                        {|doc: &mut Document, at| crate::plans::reads(doc, at, whole)}
                     </div>
                 }
-            </div><button class="act bare hop-every" on:click={press(move |n| n.act(|d| d.follow_all(thing)))}>{nova.desk.follows(thing)}</button></div>))}
+            </div><div class="hop-ways">
+                for (other, place) in all.iter().filter(|it| leads(nova, thing, it.other)).map(|it| (it.other, it.place())), key = other.0 {
+                    <button class="act bare hop-there" data-tab-thing={other.to_string()} on:click={move |doc: &mut Document, _: &mut Event| press::open(doc, move |n| n.act_then_type(|d| d.go_to_talk(place)))}>{there(nova, other, all.len())}</button>
+                }
+                <button class="act bare hop-every" on:click={press(move |n| n.act(|d| d.follow_all(thing)))}>{nova.desk.follows(thing)}</button>
+            </div></div>))}
         </div>
     )
 }
 
-/// Its sign, its name and the newest between the two. One that comes takes the place of the last: that goes up.
-fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk) -> NodeId {
-    let newest = &it.newest;
-    let agent = nova.desk.provider(it.other);
+/// The way to the other session. Of several each says its name.
+fn there(nova: &Nova, other: ThingId, many: usize) -> String {
+    if many > 1 { format!("Open {}", nova.desk.name_then(other, "")) } else { "Open session".into() }
+}
+
+/// All of a message. Of what was sent only the beginning is here, and all of it where the other talk is here as well.
+fn whole<'a>(nova: &'a Nova, (it, whole): &'a (Passed, &str)) -> &'a str {
+    match whole.trim_end() {
+        "" => nova.desk.heard_there(it).map_or(&*it.line, |said| said.text.trim_end()),
+        all => all,
+    }
+}
+
+/// The hour of the day at which it came. These words never change.
+fn hour(doc: &mut Document, at: NodeId, then: nova_model::Ms) -> NodeId {
+    ui!(retain doc, at => <span class="hop-at digits">{words::hour(then + crate::control::wall())}</span>)
+}
+
+/// How a line stands, when it did not simply arrive.
+pub fn stands(nova: &Nova, it: &Talk) -> &'static str {
+    match &it.asked {
+        // It says so by what stands under it.
+        Some(_) if it.answer().is_some() => "",
+        Some(asked) if asked.is == Arrived::There || asked.is == Arrived::Waits => match nova.desk.heard_there(asked) {
+            Some(said) if said.sent == Sent::Waiting => "Not delivered yet",
+            Some(said) if said.sent == Sent::Taken && it.waits.is_none() => "Read",
+            _ => "",
+        },
+        Some(asked) => asked.stands(),
+        None => it.newest.stands(),
+    }
+}
+
+/// Its sign, its name, the newest from it or what was said to it, and how that stands. One that comes right behind takes the place
+/// of the last: that goes up. Open, its words stand under it and not here as well.
+fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk, open: bool) -> NodeId {
+    let says = it.asked.as_ref().unwrap_or(&it.newest);
+    let (agent, name) = (nova.desk.provider(it.other), nova.desk.name_then(it.other, it.newest.name));
+    let stands = stands(nova, it);
     ui!(retain doc, at =>
         <span class="hop">
             <span class="hop-who">{|doc: &mut Document, at| signs::named(doc, at, agent, Stands::Named, &crew::named_of(nova, it.other))}</span>
-            <span class="hop-names fades">{nova.desk.name_then(it.other, newest.name)}</span>
+            <span class="hop-names fades">{if it.asked.is_some() { format!("To {name}") } else { name.to_owned() }}</span>
             <span class="hop-line">
-                for (id, says) in [((newest.id, newest.answer), &*newest.line)], key = id { <span class="hop-says fades" exit={ExitTransition::class("bye")}>{says}</span> }
+                for (id, says) in Some(((says.id, says.answer), &*says.line)).filter(|_| !open), key = id { <span class="hop-says fades" exit={ExitTransition::class("bye")}>{says}</span> }
             </span>
-            <span class="hop-when digits" class:hop-never={newest.is == Arrived::Never} class:hop-ago={newest.is == Arrived::There && it.waits.is_none()}>
-                {newest.stands()}
-                if let Some(since) = it.waits { {|doc: &mut Document, at| clock::waits(doc, at, since)} }
-                if it.waits.is_none() && newest.is == Arrived::There && now() - newest.at >= LATER { {|doc: &mut Document, at| clock::ago(doc, at, newest.at)} }
+            if it.asked.is_none() && it.many > 1 { <span class="hop-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &words::messages(it.many))}</span> }
+            <span class="hop-when digits" class:hop-never={says.is == Arrived::Never}>
+                {stands}
+                if let Some(since) = it.waits.filter(|_| stands.is_empty()) { {|doc: &mut Document, at| clock::waits(doc, at, since)} }
             </span>
+            {|doc: &mut Document, at| hour(doc, at, says.at)}
         </span>
     )
 }
