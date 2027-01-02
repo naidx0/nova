@@ -218,7 +218,7 @@ fn a_press_on_a_file_opens_the_page_of_changes() {
 fn what_is_not_right_is_said_first_and_what_nobody_knows_is_grey() {
     for (last, says, classes) in [
         (Last::Failed, "2 tests failed", ["wrong", "proof-tests"]),
-        (Last::Before, "Changed after the tests", ["quiet", "proof-tests"]),
+        (Last::Before, "Changed since the tests ran", ["quiet", "proof-tests"]),
         (Last::Never, "No tests ran", ["quiet", "proof-never"]),
     ] {
         let mut s = worked(last);

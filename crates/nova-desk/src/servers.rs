@@ -145,7 +145,7 @@ impl Desk {
     pub(crate) fn server_lost(&mut self, h: usize) {
         let waits = matches!(self.asked.get(&self.adding), Some((at, Asked::Server)) if *at == h);
         if waits && self.added == Some(Added::Asked) {
-            self.added = Some(Added::No("The connection broke. Try again".into()));
+            self.added = Some(Added::No("Connection lost. Try again".into()));
             self.show(Show::Control);
         }
     }
@@ -169,7 +169,7 @@ impl Desk {
         self.shut_allow.remove(&id);
         let Some(h) = self.host_of(id.0) else { return };
         if self.hosts[h].road.as_deref() != Some(local) || self.hosts[h].reach != Reach::Here {
-            self.say_note("Sign in on its computer");
+            self.say_note("Sign in on that computer");
             return;
         }
         if self.server(id).is_some_and(|it| it.reach.is_slack()) {

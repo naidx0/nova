@@ -70,20 +70,17 @@ impl Asks<'_> {
             Some(it)
         };
         let Some(here) = self.branch() else {
-            return not(it, "No branch is chosen in this folder, so there is nothing to send.");
+            return not(it, "No branch is checked out in this folder, so there's nothing to push.");
         };
         let Some(remote) = self.remote(&here) else {
-            return not(it, "This repository has no other place to send to. Add a remote first.");
+            return not(it, "This repository has no remote. Add one first.");
         };
         it.remote.clone_from(&remote);
         let there = format!("refs/remotes/{remote}/{here}");
         let without = if self.commit(&there) { there } else { format!("--remotes={remote}") };
         it.push = Some(self.log(&["HEAD", "--not", &without]));
         let Some(into) = self.main_of(&remote) else {
-            return not(
-                it,
-                "Nova does not know yet which branch a pull request would go into. Fetch once, then look again.",
-            );
+            return not(it, "Nova doesn't know the target branch for a pull request yet. Fetch once, then try again.");
         };
         it.into.clone_from(&into);
         let new = format!("refs/remotes/{remote}/{into}..{head}");
@@ -95,7 +92,7 @@ impl Asks<'_> {
             _ => all.iter().rev().map(|c| format!("- {c}\n")).collect(),
         };
         if all.is_empty() {
-            return not(it, "Everything here is already there. Commit something first.");
+            return not(it, "Everything is already pushed. Commit something first.");
         }
         let sent = format!("refs/remotes/{remote}/{}", it.to);
         it.commits = if self.commit(&sent) { self.log(&[&new, "--not", &sent]) } else { all };

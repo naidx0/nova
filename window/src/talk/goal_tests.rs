@@ -109,7 +109,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     assert!(s.says(".goal-limits").contains("% of your week."), "{}", s.says(".goal-limits"));
     let why = s.says(".question .why");
     assert!(
-        why.contains("Nobody may change bench. speed.txt may change."),
+        why.contains("No one can change bench. speed.txt can change."),
         "what is below bench is a part of it: {why}"
     );
 
@@ -135,7 +135,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     s.until("its end", |s| s.says(".crew-glass").contains("Reached after 2 turns, 480 to 290"));
     // As for other helpers, the copy is named under the pointer and Undo stays after Take over.
     assert!(
-        s.all(".goal-now").is_empty() && s.says(".crew-glass").contains("1 file changedTake overLookThrow away"),
+        s.all(".goal-now").is_empty() && s.says(".crew-glass").contains("1 file changedApplyReviewDiscard"),
         "{}",
         s.says(".crew-glass")
     );
@@ -147,8 +147,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     s.until("it is in the project", |s| there() && s.says(".helper-acts") == "Undo");
     s.press(".helper-acts .act");
     s.until("it is back in the copy", |s| {
-        fs::read_to_string(work.join("speed.txt")).unwrap() == "480\n"
-            && s.says(".helper-acts") == "Take overLookThrow away"
+        fs::read_to_string(work.join("speed.txt")).unwrap() == "480\n" && s.says(".helper-acts") == "ApplyReviewDiscard"
     });
 }
 
@@ -187,7 +186,7 @@ fn between_two_turns_it_says_that_it_checks() {
     fs::write(s.folder().join("goal"), format!("tool goal {given}\n---\nhold")).unwrap();
     gives(&mut s);
     starts(&mut s);
-    s.until("it says so", |s| s.says(".talk-says").contains("Checks how far it is"));
+    s.until("it says so", |s| s.says(".talk-says").contains("Checking progress"));
     assert!(s.says(".goal-now").contains("0 of 20"), "{}", s.says(".goal-now"));
     s.until("since when", |s| goal(s, it).since.is_some());
     assert!(!s.all(".talk-does .talk-since .clock").is_empty(), "{}", s.says(".box-above"));
@@ -205,11 +204,11 @@ fn a_goal_is_in_the_list_and_needs_words() {
     let mut s = Screen::new();
     s.types("/goa");
     s.run(100.0);
-    assert!(s.text().contains("Work on until a command says that it is reached"), "{}", s.text());
+    assert!(s.text().contains("Keep working until a check passes"), "{}", s.text());
     // Enter takes it from the list, and the second one is for the message.
     s.key(Key::Enter, Modifiers::default());
     s.key(Key::Enter, Modifiers::default());
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("Write it behind /goal")), "{}", s.text());
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Type it after /goal")), "{}", s.text());
 }
 
 #[test]
@@ -251,7 +250,7 @@ fn pictures_of_a_goal() {
     gives(&mut s);
     limit(&mut s, 0, "3");
     starts(&mut s);
-    s.until("the limit", |s| s.says(".question").contains("Turn 3 of 3 is over"));
+    s.until("the limit", |s| s.says(".question").contains("Turn 3 of 3 is done"));
     takes(&mut s, "4-limit");
     s.press(".question .pill:not(.main)");
     s.watch();

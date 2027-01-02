@@ -15,7 +15,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: nova_model::Thin
     ui!(retain doc, at =>
         <div class="behind-place">
             for it in left.iter(), key = it.job.id {
-                <div class="left-behind" role="group" aria-label="Runs on" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| line(doc, at, nova, it)}</div>
+                <div class="left-behind" role="group" aria-label="Still running" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| line(doc, at, nova, it)}</div>
             }
         </div>
     )
@@ -26,7 +26,7 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &nova_desk::LeftBehind)
     let far = nova.desk.entry(talk).and_then(|it| it.computer).filter(|_| !nova.desk.is_here(talk));
     let name = far.map_or_else(|| it.name.clone(), |far| format!("{} on {far}", it.name));
     let rest = match it.job.state {
-        JobState::Runs => format!(" holds {} for ", it.holds),
+        JobState::Runs => format!(" uses {} for ", it.holds),
         JobState::Stopping => format!(": {}", words::STOPPING),
         JobState::Stopped => " stopped".into(),
     };

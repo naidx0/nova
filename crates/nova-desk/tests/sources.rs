@@ -63,7 +63,7 @@ fn an_answer_that_was_looked_up_has_one_more_thing_in_its_line_and_a_list_that_i
     let list: Vec<_> = sources::list(read).iter().map(|it| (it.name, it.site, it.page.is_some())).collect();
     let is = [("site1.example/ferry", "site1.example", true), ("site2.example/ferry", "site2.example", true)];
     assert_eq!(list, [is[0], is[1], ("sea.example/a", "sea.example", false)]);
-    assert_eq!(sources::rest(read).as_deref(), Some("1 could not be read, 2 searches"));
+    assert_eq!(sources::rest(read).as_deref(), Some("Couldn't read 1, 2 searches"));
     let (_, id, open) = w.app.desk.looked_up(t, 0).unwrap();
     assert!(!open);
     assert!(w.app.desk.looked_up(t, 1).is_none() && w.app.desk.told(t, 1).is_none(), "the list has no line of its own");

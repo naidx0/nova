@@ -17,12 +17,12 @@
     <form id="pair" autocomplete="off">
         <canvas data-size="64" width="64" height="64" aria-hidden="true"></canvas>
         <h1>Open Nova</h1>
-        <p id="hint">Use the link and six digits on your other computer. This device will ask you to unlock a passkey.</p>
+        <p id="hint">Enter the link and six-digit code from your other computer. You'll confirm with a passkey.</p>
         <p id="error" role="alert"></p>
         <div id="invite">
             <label for="link">Link</label>
             <input id="link" type="password" autocomplete="off" placeholder="Paste your Nova link" maxlength="160" required>
-            <label for="digits">Six digits</label>
+            <label for="digits">Six-digit code</label>
             <input id="digits" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required>
         </div>
         <button id="connect" disabled>Connect</button>
@@ -43,15 +43,15 @@
         <p id="notice" role="status"></p>
         <section id="list" aria-label="Sessions" hidden><div id="sessions"></div></section>
         <section id="control" aria-label="Inbox" hidden>
-            <div id="counts" role="group" aria-label="Show only">
+            <div id="counts" role="group" aria-label="Filter">
                 <button>Needs you<span></span></button><button>In progress<span></span></button>
                 <button>Learned<span></span></button><button>Done today<span></span></button>
                 <button>Sent<span></span></button>
             </div>
             <div id="cards"></div>
             <form id="create" autocomplete="off">
-                <textarea id="sentence" rows="2" placeholder="Say in a sentence what should happen by itself"
-                          aria-label="Say in a sentence what should happen by itself"></textarea>
+                <textarea id="sentence" rows="2" placeholder="Describe a routine, such as every day at 8:00, summarize my email"
+                          aria-label="Describe a routine, such as every day at 8:00, summarize my email"></textarea>
                 <button id="add" type="submit" disabled>Add</button>
             </form>
         </section>
@@ -60,7 +60,7 @@
             <div id="plan" role="region" aria-label="Plan" tabindex="0" hidden></div>
         </section>
         <footer id="writer">
-            <button id="down" aria-label="To the end" hidden><i data-icon="open"></i></button>
+            <button id="down" aria-label="Jump to latest" hidden><i data-icon="open"></i></button>
             <div id="foot" hidden></div>
             <div id="above"><div id="now"></div><div id="helping"></div><div id="runs"></div><button id="doing" aria-controls="plan" hidden></button></div>
             <div id="away" class="settled" role="status" hidden></div>
@@ -68,10 +68,10 @@
             <div id="told"></div>
             <div id="also" role="group" hidden></div>
             <div id="places" hidden></div>
-            <div id="names" role="group" aria-label="What fits" hidden></div>
+            <div id="names" role="group" aria-label="Suggestions" hidden></div>
             <div id="box">
                 <div id="tray"></div>
-                <textarea id="draft" aria-label="Message" placeholder="Say something" rows="1" autocomplete="off" disabled></textarea>
+                <textarea id="draft" aria-label="Message" placeholder="Ask a follow-up" rows="1" autocomplete="off" disabled></textarea>
                 <button id="model" aria-haspopup="dialog"></button>
                 <span id="saving" role="status"></span>
                 <button id="later" hidden>Queue</button>
@@ -84,7 +84,7 @@
     </main>
     <dialog id="sheet" autofocus tabindex="-1"><section><div></div></section></dialog>
     <dialog id="room" aria-labelledby="roomTitle" closedby="any">
-        <div><span id="roomTitle">People here</span><button id="closeRoom" aria-label="Close"><i class="stopped"></i></button></div>
+        <div><span id="roomTitle">People in this session</span><button id="closeRoom" aria-label="Close"><i class="stopped"></i></button></div>
         <section id="roomBody">
             <div id="members"></div>
             <div id="roomActions">
@@ -92,13 +92,13 @@
                 <button id="leaveRoom" hidden>Leave</button>
             </div>
             <div id="discard" hidden>
-                <p>Leaving removes your unsent words from this phone.</p>
+                <p>Leaving deletes your unsent text from this phone.</p>
                 <div class="answers"><button id="stay">Stay</button><button id="go">Leave</button></div>
             </div>
             <form id="calling" autocomplete="off" hidden>
-                <label for="myName">Your name in this room</label>
+                <label for="myName">Your name in this session</label>
                 <input id="myName" required maxlength="40" dir="auto" enterkeyhint="done">
-                <div class="answers"><button id="useName">Use this name</button>
+                <div class="answers"><button id="useName">Save</button>
                     <button type="button" id="cancelName">Cancel</button></div>
             </form>
             <p id="roomNote" role="status"></p>

@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 pub const SEND_IT_AGAIN: &str = "Send it again";
 /// What Nova writes to an agent that was cut off in its work.
 pub const GO_ON: &str = "Go on where you stopped.";
-const FOLDER: (&str, &str) = ("The folder ", " is not there any more.");
+const FOLDER: (&str, &str) = ("The folder ", " no longer exists.");
+/// What was kept, and what older hosts say.
+const FOLDER_BEFORE: &str = " is not there any more.";
 
 /// Why nothing could begin: there is nowhere to work.
 pub fn no_folder(path: &str) -> String {
@@ -17,12 +19,13 @@ pub fn no_folder(path: &str) -> String {
 
 /// Which folder that was about.
 pub fn folder_gone(words: &str) -> Option<&str> {
-    words.strip_prefix(FOLDER.0)?.strip_suffix(FOLDER.1)
+    let path = words.strip_prefix(FOLDER.0)?;
+    path.strip_suffix(FOLDER.1).or_else(|| path.strip_suffix(FOLDER_BEFORE))
 }
 
 pub const ANOTHER_ACCOUNT: &str = "Another account is signed in now. This session was with the one before.";
 
-pub const WHICH_ACCOUNT: &str = "Nova cannot tell whether the same account is signed in as before.";
+pub const WHICH_ACCOUNT: &str = "Nova can't tell if the same account is still signed in.";
 
 /// A program did not go on with a talk because another account is signed in now than the one it was with. Known by how its
 /// sentence begins, and by nothing behind that.

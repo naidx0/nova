@@ -93,7 +93,7 @@ fn what_is_said_for_a_moment_stands_over_the_foot_where_nothing_is_read() {
             s.press(opens);
             s.run(400.0);
         }
-        s.window.nova.tell("Paper Hat is on. Open pages have it when they load again.");
+        s.window.nova.tell("Paper Hat is on. Reload open pages to use it.");
         s.run(400.0);
         let note = s.one(".note:not(.bye)");
         let (top, over) = (s.rect(note)[1], s.all(".sheet:not(.bye)").len());

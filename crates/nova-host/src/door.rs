@@ -683,11 +683,11 @@ impl Core {
 
     fn asks(&mut self, line: u64, name: &str) -> Result<Asking> {
         if self.door.asks.len() >= ASKING {
-            return refuse(NoCode::Late, "Too many programs ask already. Answer those in Nova first.");
+            return refuse(NoCode::Late, "Too many programs are asking already. Answer those in Nova first.");
         }
         let all = self.store.write(Keep::Soon, |w| w.all_kept::<May>(PROGRAM))?.0;
         if all.len() >= PROGRAMS {
-            return refuse(NoCode::Late, "Nova knows too many programs already. Take back one that you do not need.");
+            return refuse(NoCode::Late, "Too many programs are connected to Nova. Remove one that you don't need.");
         }
         let asks = self.door.asks.iter().map(|(_, it)| it.name.clone());
         let taken: Vec<_> = all.into_iter().map(|(_, it)| it.name).chain(asks).collect();

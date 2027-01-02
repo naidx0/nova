@@ -738,7 +738,7 @@ fn a_program_that_opens_after_the_question() {
         it.s.run(300.0);
         it.shot("2-opens");
         lies_open(&mut it.s, vec![of(22, "Book of 2026", "Excel", 30)]);
-        it.s.until("it has it", |s| s.text().contains("Nova may use this window") || s.text().contains("rent is paid"));
+        it.s.until("it has it", |s| s.text().contains("Nova can use this window") || s.text().contains("rent is paid"));
         it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
         it.shot("3-lent");
     });
@@ -1431,15 +1431,15 @@ fn a_helper_that_goes_on_elsewhere() {
         it.shot("4-after");
 
         // One wants a window of that computer.
-        let asks = helper("Bills of last week", Mark::Asks, "May I use the window \"Invoices\"?", on(None));
+        let asks = helper("Bills of last week", Mark::Asks, "Let this agent use the window \"Invoices\"?", on(None));
         let asks = Thing { rev: rev + 3, ..asks };
         let ask = json!({"ask": {
             "id": uuid::Uuid::from_u128(77),
             "kind": {"choice": {"options": [
-                {"label": "Lend this window", "note": ""},
+                {"label": "Share window", "note": ""},
                 {"label": "Not now", "note": ""},
             ], "many": false, "free": false}},
-            "text": "May I use the window \"Invoices\"?",
+            "text": "Let this agent use the window \"Invoices\"?",
             "why": "The numbers of last week are only in there.",
             "window": "Invoices",
             "state": "open",
@@ -1694,8 +1694,8 @@ fn a_helper_that_waits_for_room() {
             // What the engine of each version says.
             one.line = match (serde_json::to_value(&*one).unwrap()["lacks"].is_null(), n) {
                 (true, _) => "Waits, its computer is busy",
-                (_, 3) => "Waits for memory",
-                _ => "Waits for memory, 1 before it",
+                (_, 3) => "Waiting for free memory",
+                _ => "Waiting for free memory, 1 ahead",
             }
             .into();
             one.mark = Mark::Working { work: Work::Think };
@@ -2725,7 +2725,7 @@ fn memory_as_it_was() {
         it.s.over_nothing();
         it.shot("5-one-of-many");
         it.s.run(6_000.0);
-        it.to(&["section[aria-label=\"What agents may do\"]"]);
+        it.to(&["section[aria-label=\"Agent permissions\"]"]);
         it.shot("6-ways");
         it.to(&["#remember"]);
         it.press(&["#remember"]);
@@ -2954,7 +2954,7 @@ fn the_plan_at_the_right_side_of_its_talk() {
         // It comes to the right side by itself where there is room, else its step stands over the box.
         let line = format!("#doing-{of}");
         let stands = move |s: &Screen| [&line, ".plan-of-list"].iter().any(|it| !s.all(it).is_empty());
-        s.until("its list", |s| stands(s) && s.text().contains("Building it"));
+        s.until("its list", |s| stands(s) && s.text().contains("Building"));
         let (space, now) = (s.window.nova.desk.thing(of).unwrap().workspace, crate::nova::now());
         let more = [
             ("Opening hours for the spring", "The page has the new hours", 25),
@@ -3315,6 +3315,67 @@ fn over_page(it: &mut Look, moment: &str, page: &[stencil_ui::color::Rgba8], wid
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join(format!("{}-{moment}-{}-{}.png", it.entry, it.look, it.wide));
     stencil_image::write_png(&file, shown.width, shown.height, &shown.pixels).unwrap();
+}
+
+/// What Nova did for somebody, as one sees it after a press on "Done in …" under its last words (181).
+#[test]
+#[ignore = "pictures for the owner"]
+fn what_nova_did() {
+    let makes = || {
+        let mut s = starts(|_| ());
+        talks(&mut s);
+        let of = s.window.nova.desk.nova().unwrap();
+        crate::reach::come(&mut s.window.nova);
+        s.run(400.0);
+        let (rev, now) = (s.window.nova.desk.thing(of).map_or(0, |it| it.rev) + 1000, crate::nova::now());
+        let said = |asked: &str, answer: &str| {
+            let Down::Items { items, .. } = talk(of, rev, now, asked, answer) else { unreachable!() };
+            items.into_iter().map(|it| it.body).collect::<Vec<_>>()
+        };
+        let words = |text: &str| Body::Words { text: text.into(), done: true };
+        let read = |file: &str| {
+            let (tool, state) = (nova_model::Tool::Read, nova_model::CallState::Done);
+            Body::Call(nova_model::Call {
+                tool,
+                state,
+                target: file.into(),
+                result: "48 lines".into(),
+                took: Some(900),
+                ..nova_model::Call::default()
+            })
+        };
+        let mut all = said(
+            "What needs me today?",
+            "Two things. The plumber wants to know if 4 o'clock works, and the tax office needs a form by Friday. Everything else can wait until Monday.",
+        );
+        all.extend(said(
+            "Tell the plumber that 4 is fine.",
+            "I wrote the reply. Click Send when it looks right. It says 4 o'clock is fine and your neighbor has the key.",
+        ));
+        all.extend(said("Were the three invoices from December paid?", "").into_iter().take(1));
+        all.extend([
+            words("I'll check the bank statement first, then each invoice."),
+            read("bank/december.csv"),
+            read("invoices/2026-118.pdf"),
+            read("invoices/2026-121.pdf"),
+            read("invoices/2026-124.pdf"),
+            words("Yes, all three are paid. The last one, 2026-124 from Harbour Print, arrived on December 30."),
+            Body::Ended(Ended { took: 41_000, ..Ended::default() }),
+        ]);
+        let item =
+            |(body, n)| Item { id: ItemId::new(), thing: of, n, rev, at: now - MINUTE, run: None, stands: None, body };
+        let items = all.into_iter().zip(1..).map(item).collect();
+        s.window.nova.act(|d| d.hear(HERE, Down::Items { thing: of, rev, items, older: Some(false), anew: true }));
+        s.run(2_000.0);
+        s
+    };
+    each_of(&["night"], "181", makes, |it| {
+        it.shot("1-before");
+        let line = *it.s.all(".from-nova .told .took").last().unwrap();
+        it.s.press_with(line, PointerButton::Primary);
+        it.s.run(900.0);
+        it.shot("2-pressed");
+    });
 }
 
 /// 754, part 3: Nova gives two things away, one leaves and comes back, and reads what came of them.

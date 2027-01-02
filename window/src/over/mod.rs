@@ -469,7 +469,7 @@ pub fn sign() -> Menus {
     let menu = Menu::new()
         .item(one("over", "Nova over every program"))
         .item(one("open", "Open Nova"))
-        .item(one("quit", "End Nova"));
+        .item(one("quit", "Quit Nova"));
     menus.set_tray(may("bar").then(|| Tray {
         icon: icon.map(|it| Image {
             width: it.width,

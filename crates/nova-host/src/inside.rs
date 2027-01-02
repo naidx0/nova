@@ -276,7 +276,7 @@ pub fn over(w: &mut Write, thing: ThingId, call: &mut Call, stopped: bool) -> Re
         CallState::Done => Why::Done,
         _ if stopped => Why::Stopped,
         CallState::Failed => {
-            Why::Failed(if call.out.is_empty() { "It did not get to its end.".into() } else { words::line(&call.out) })
+            Why::Failed(if call.out.is_empty() { "It didn't finish.".into() } else { words::line(&call.out) })
         }
         _ => Why::CutOff,
     };

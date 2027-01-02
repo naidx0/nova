@@ -120,7 +120,7 @@ pub fn load_meters(it: &Load, fact: Fact) -> Vec<Meter> {
         Fact::Disk => {
             let part = |[free, all]: [f32; 2]| {
                 one(
-                    "Free on the disk",
+                    "Free disk space",
                     format!("{} of {}", size(free), size(all)),
                     Some(1.0 - free / all.max(0.1)),
                     None,
@@ -133,7 +133,7 @@ pub fn load_meters(it: &Load, fact: Fact) -> Vec<Meter> {
             .into_iter()
             .flat_map(|fact| load_meters(it, fact))
             .collect(),
-        Fact::Network => vec![one("Comes in", down, None, None), one("Goes out", up, None, None)],
+        Fact::Network => vec![one("Receiving", down, None, None), one("Sending", up, None, None)],
         _ => vec![],
     }
 }
@@ -159,7 +159,7 @@ impl Desk {
             all.push(plain(Fact::Folder, "folder", folder.into(), format!("Works in {}", whole.unwrap_or(folder))));
         }
         if let Some(branch) = &row.branch {
-            all.push(plain(Fact::Branch, "branch", branch.clone(), format!("On the branch {branch}")));
+            all.push(plain(Fact::Branch, "branch", branch.clone(), format!("On branch {branch}")));
         }
         if let Some(it) = self.memory(thing) {
             let context = plain(Fact::Talk, "context", String::new(), words::context(&it));
@@ -223,7 +223,7 @@ impl Desk {
             all.push(plain(Fact::Processor, "processor", busy.clone(), format!("Processor {busy}")));
             all.push(plain(Fact::Memory, "memory", used.clone(), format!("{used} of memory in use")));
             if let Some([room, whole]) = load.disk {
-                let disk = plain(Fact::Disk, "disk", format!("{free} free"), format!("{free} free on the disk"));
+                let disk = plain(Fact::Disk, "disk", format!("{free} free"), format!("{free} of disk space free"));
                 all.push(Number { nearly: is_full([room, whole]), ..disk });
             }
             all.push(plain(Fact::Network, "network", net.clone(), format!("Network {net}")));

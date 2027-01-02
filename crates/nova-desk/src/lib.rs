@@ -523,7 +523,7 @@ impl Host {
     /// The session of one of the person's helpers can still be in what it has not said. Not in a room of somebody else, and
     /// nobody waits for one that lets this window in no more.
     fn may_say(&self) -> bool {
-        let closed = self.reach != Reach::Here && self.trouble == nova_model::CLOSED;
+        let closed = self.reach != Reach::Here && self.trouble == words::CLOSED;
         self.road.is_some() && !self.over && !self.room() && !self.refused() && !closed
     }
 
@@ -1433,6 +1433,7 @@ impl Desk {
         if words == nova_model::COMING {
             return self.comes_again(h);
         }
+        let words = words::of_note(&words).to_owned();
         let host = &mut self.hosts[h];
         match std::mem::replace(&mut host.reach, Reach::Away) {
             // Not let in, and it says why already.
@@ -4137,7 +4138,7 @@ impl Desk {
         let (lines, no) = Some(self.lines_to_come(thing, row)).filter(|it| it.0 > 0)?;
         let away = self.comes_when(thing);
         let comes = away.is_none() && !no;
-        let why = away.unwrap_or_else(|| if no { "could not be read" } else { "are on their way" }.into());
+        let why = away.unwrap_or_else(|| if no { "couldn't be loaded" } else { "are loading" }.into());
         Some((format!("{} {why}", words::many(lines, "more line", "more lines")), comes))
     }
 
@@ -4145,7 +4146,7 @@ impl Desk {
     pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
         // While only its line is made anew nobody knows that it is away.
-        (host.reach == Reach::Away).then(|| format!("come when {} is back", host.called()))
+        (host.reach == Reach::Away).then(|| format!("load when {} is back online", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.

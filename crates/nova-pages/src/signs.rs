@@ -99,8 +99,9 @@ pub enum Opened {
     Changed,
 }
 
-const LOCKED: &str = concat!(hello!(), " sealed this password and did not open it. Write it yourself.");
-const OTHER: &str = concat!("Another ", hello!(), " sealed this password. Write it yourself, and keep it again.");
+const LOCKED: &str = concat!(hello!(), " couldn't unlock this password. Type it yourself.");
+const OTHER: &str =
+    concat!("This password was saved with a different ", hello!(), ". Type it yourself, then save it again.");
 
 /// One entry for each site, with everybody who signs in there. A site is an origin here: the scheme, the name and the
 /// port, so that nothing goes to one that only looks like it. Only what was kept before a site had a lock goes to the same one

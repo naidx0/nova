@@ -62,7 +62,7 @@ async fn gate_a_guest_who_presses_stop_ends_no_command_on_another_computer() {
     // And once it rests, it says why.
     until_row(&mut near, there, "it rests here", waits).await;
     let no = ada.act(Act::Stop { thing: there }).await;
-    assert!(matches!(&no, Outcome::No(no) if no.words == "Only its owner can end what runs there."), "{no:?}");
+    assert!(matches!(&no, Outcome::No(no) if no.words == "Only the owner can stop what runs there."), "{no:?}");
     near.does(Act::Stop { thing: there }).await;
     until_row(&mut far, there, "the owner ends it", |it| it.commands.is_empty()).await;
 }

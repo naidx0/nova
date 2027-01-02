@@ -77,7 +77,7 @@ fn it_says_what_is_new_gone_renamed_and_takes_something_else() {
         // What others can use comes first.
         "New Id, fresh",
         "Renamed shut to close",
-        "Gone old",
+        "Deleted old",
         // Its first line is out of sight, and it stands in a block: git itself says its name.
         "Changed total",
     ];
@@ -143,7 +143,8 @@ fn tests_are_told_by_themselves() {
     w.write("tests/pay.rs", format!("{}\n{new}", one.replace("pay();", "pay(1);")));
     w.write("web/pay.test.ts", "it('says what one pays', () => {\n  pay()\n})\n");
     let all: Vec<_> = w.look(Span::Folder).steps.iter().map(said).collect();
-    let old = ["New tests a cart that is empty costs nothing", "Gone nobody pays for it twice", "Tests one_pays_once"];
+    let old =
+        ["New tests a cart that is empty costs nothing", "Deleted nobody pays for it twice", "Tests one_pays_once"];
     assert_eq!(all, [&old[..], &["New pay.test.ts", "New tests says what one pays"]]);
 }
 
@@ -202,7 +203,7 @@ fn where_nothing_can_be_said_nothing_is_said() {
     // Two types that have nothing but their place in common are not one that was renamed.
     w.git(&["checkout", "-q", "."]);
     w.write("pay.rs", PAY.replace("fn old(all: u32) -> u32 {\n    all + 1", "fn new(all: u32) -> u32 {\n    all * 8"));
-    assert_eq!(facts(&w), ["New new", "Gone old"]);
+    assert_eq!(facts(&w), ["New new", "Deleted old"]);
 }
 
 /// Two agents at work in one folder. What the other one moves is not told here, nor told as this one's.
@@ -254,7 +255,7 @@ fn files_are_told_too() {
     let mut all: Vec<_> = w.look(Span::Folder).steps.iter().flat_map(said).collect();
     all.sort();
     let want = [
-        "Gone old.rs",
+        "Deleted old.rs",
         "Moved from notes/a.txt to kept/a.txt: a.txt",
         "New look.css, .pay, .cart, .pay:hover",
         "New read.md, Paying",

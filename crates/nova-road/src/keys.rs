@@ -82,7 +82,7 @@ impl Record {
     }
 
     fn decode(bytes: &[u8]) -> io::Result<Self> {
-        let bad = || io::Error::new(io::ErrorKind::InvalidData, "Nova could not read its devices.");
+        let bad = || io::Error::new(io::ErrorKind::InvalidData, "Couldn't read the device list.");
         if bytes.len() > LIMIT {
             return Err(bad());
         }

@@ -67,15 +67,15 @@ const fn it(key: &'static str, name: &'static str, about: &'static str, tool: &'
 }
 
 pub const ALL: [Does; 9] = [
-    it(CANVAS, "Canvas", "Draw beside the talk", "draw"),
-    it("browser", "Browser", "Open and use pages", "open"),
+    it(CANVAS, "Canvas", "Draw beside the session", "draw"),
+    it("browser", "Browser", "Open and use websites", "open"),
     it("terminal", "Terminal", "Run commands you see", "open"),
-    it("library", "Library", "What agents made", "start"),
-    it("inbox", "Inbox", "Look through what came", "inbox"),
-    it("memory", "Memory", "Keep something for later", "remember"),
-    it("plan", "Plan", "Write steps to follow", "plan"),
-    it("helper", "Helper", "Give a part away", "start"),
-    it(WINDOW, "Window", "Work in another program", "borrow"),
+    it("library", "Library", "Files agents made", "start"),
+    it("inbox", "Inbox", "Search your inbox", "inbox"),
+    it("memory", "Memory", "Remember something for later", "remember"),
+    it("plan", "Plan", "Write a step-by-step plan", "plan"),
+    it("helper", "Helper", "Hand off a subtask", "start"),
+    it(WINDOW, "Window", "Work in another app", "borrow"),
 ];
 
 pub fn of(key: &str) -> Option<&'static Does> {

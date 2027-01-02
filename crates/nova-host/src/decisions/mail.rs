@@ -275,12 +275,12 @@ impl Mailbox {
     async fn read(&self, host: &Arc<Host>, it: &Server) -> Result<Vec<Found>, String> {
         let _one = host.at_mailbox_that_works(it).await?;
         let client = self.calls.client(host, it).await?;
-        let (name, given) = lists(&client.tools).ok_or("It offers no mail any more.")?;
+        let (name, given) = lists(&client.tools).ok_or("It no longer provides email.")?;
         let came = self.calls.call(it, &client, name, &given).await.map_err(Fault::words)?;
         let found = |mail: Mail| {
             let (from, to) = who(&mail.from);
             let subject = clean(&mail.subject, 200);
-            let title = if subject.is_empty() { "Without a subject".into() } else { subject.clone() };
+            let title = if subject.is_empty() { "No subject".into() } else { subject.clone() };
             let mut card = Decision::new(DecisionId(Uuid::nil()), MAIL, title, clean(&mail.first, FIRST), 0);
             (card.from, card.url) = (from, mail.url);
             // By this it is the same letter as in the talks of the Inbox, and on another computer.
@@ -345,20 +345,20 @@ impl Source for Mailbox {
     }
 
     fn answer(&self, out: &Out) -> Result<(), String> {
-        let Out::Say { url, text } = out else { return Err("A mail cannot do this.".into()) };
+        let Out::Say { url, text } = out else { return Err("You can't do this with an email.".into()) };
         let go = async {
-            let letter: Letter = serde_json::from_str(url).map_err(|_| Fault::Says("This is no mail.".into()))?;
-            let host = self.host.upgrade().ok_or_else(|| Fault::Says("Nova ends now.".into()))?;
+            let letter: Letter = serde_json::from_str(url).map_err(|_| Fault::Says("This isn't an email.".into()))?;
+            let host = self.host.upgrade().ok_or_else(|| Fault::Says("Nova is closing.".into()))?;
             let it = self
                 .servers(&host)
                 .ok()
                 .into_iter()
                 .flatten()
                 .find(|it| it.id == letter.server)
-                .ok_or_else(|| Fault::Says("Its server is switched off or gone.".into()))?;
+                .ok_or_else(|| Fault::Says("Its server is turned off or was removed.".into()))?;
             let client = self.calls.client(&host, &it).await.map_err(Fault::Says)?;
             let (name, given) = answers(&client.tools, &letter, text)
-                .ok_or_else(|| Fault::Says("Its server cannot answer any more.".into()))?;
+                .ok_or_else(|| Fault::Says("Its server can no longer send replies.".into()))?;
             self.calls.call(&it, &client, name, &given).await.map(drop)
         };
         Handle::current().block_on(go).map_err(|fault| {

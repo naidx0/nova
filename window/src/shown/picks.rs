@@ -122,12 +122,12 @@ fn cards(doc: &mut Document, at: NodeId, title: &str, all: &[Pick]) -> NodeId {
             <div class="pick-cards" role="group" aria-label={title}>
                 for (n, (it, (is, more))) in all.iter().filter(|it| it.is_card()).filter_map(|it| Some((it, it.amount()?))).enumerate(), key = n {
                     <div class="pick-card" class:pick-star={it.advice} class:pick-past={n % 2 == 1} role="group" aria-label={&it.name}>
-                        <span class="pick-top">if coloured { <i class="pick-colour" aria-hidden="true"></i> }<b>{&it.name}</b>if it.advice { <span class="pick-advice">"My advice"</span> }</span>
+                        <span class="pick-top">if coloured { <i class="pick-colour" aria-hidden="true"></i> }<b>{&it.name}</b>if it.advice { <span class="pick-advice">"Recommended"</span> }</span>
                         <span class="pick-amount digits"><strong>{|doc: &mut Document, at| told(doc, at, is)}</strong>if !more.is_empty() { <span class="pick-more">{more}</span> }</span>
                         for (n, (name, is)) in it.says[1..].iter().filter(|it| !it.is_empty()).map(|it| labelled(it)).enumerate(), key = n {
                             <span class="pick-row">if !name.is_empty() { <span>{name}</span> }<span class="pick-is digits">{|doc: &mut Document, at| told(doc, at, is)}</span></span>
                         }
-                        <button class="act large part-takes" class:main={it.advice} data-is={&it.name} aria-label={format!("Take this one: {}", it.name)} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| takes(doc, ev.current)}><span class="pick-take">"Take this one"</span><span class="pick-taken"><i:{Icon::Check}/>"Taken"</span></button>
+                        <button class="act large part-takes" class:main={it.advice} data-is={&it.name} aria-label={format!("Choose {}", it.name)} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| takes(doc, ev.current)}><span class="pick-take">"Choose"</span><span class="pick-taken"><i:{Icon::Check}/>"Chosen"</span></button>
                     </div>
                 }
             </div>
@@ -165,7 +165,7 @@ pub fn draw(doc: &mut Document, at: NodeId, title: &str, all: &[Pick], (many, wh
                     <button class="part-pick part-takes" role={role} aria-checked="false" title={(n >= rove::NUMBERED).then_some(rove::LETTERS)} data-is={&it.name} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| picks(doc, ev.current)}>
                         <i class="part-tick" aria-hidden="true">if n < rove::NUMBERED { <span class="part-digit digits">{(n + 1).to_string()}</span> }<i:{Icon::Check}/></i>
                         <span class="part-about">
-                            <span class="part-top"><b>{&it.name}</b>if it.advice { <span class="part-advice">"My advice"</span> }</span>
+                            <span class="part-top"><b>{&it.name}</b>if it.advice { <span class="part-advice">"Recommended"</span> }</span>
                             if it.notes().next().is_some() {
                                 <span class="part-note">for (n, it) in it.notes().enumerate(), key = n { <span>if n > 0 { ", " }{|doc: &mut Document, at| told(doc, at, it)}</span> }</span>
                             }

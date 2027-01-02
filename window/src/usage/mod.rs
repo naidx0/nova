@@ -161,7 +161,7 @@ impl Area for Page {
         ui!(retain doc, self.at =>
             <div class="usage scrolls soft-end">
                 <div class="usage-in">
-                    <div class="usage-head"><h2>"Limits"</h2>if !plans.is_empty() { <button id="usage-again" class="icon" title="Ask all again" aria-label="Ask all again" on:click={press(refresh)}><i:refresh-cw/></button> }</div>
+                    <div class="usage-head"><h2>"Limits"</h2>if !plans.is_empty() { <button id="usage-again" class="icon" title="Refresh all" aria-label="Refresh all" on:click={press(refresh)}><i:refresh-cw/></button> }</div>
                     <div class="usage-seats digits">
                         if plans.is_empty() { <p class="usage-none">{if joins.iter().any(signs_in) { words::NO_PLAN_YET.into() } else { nova.desk.no_plan() }}</p> }
                         if !first.is_empty() { {|doc: &mut Document, at| cards(doc, at, nova, its, first, if rest.is_empty() { &joins[..] } else { &[] })} }
@@ -172,7 +172,7 @@ impl Area for Page {
                             {|doc: &mut Document, at| more(doc, at, its, "seats", rest.len())}
                         }
                         if !joins.is_empty() && (first.is_empty() || !rest.is_empty()) { <section class="usage-plan usage-joins usage-wide" aria-label={ADD}>{|doc: &mut Document, at| add(doc, at, its, &joins, plans.is_empty())}</section> }
-                        if !besides.is_empty() && !(plans.is_empty() && joins.is_empty()) { <p class="usage-besides"><span>"Also set up"</span>for it in besides.iter(), key = it.says.clone() { <span class="usage-beside-one">{|doc: &mut Document, at| beside(doc, at, it)}</span> }</p> }
+                        if !besides.is_empty() && !(plans.is_empty() && joins.is_empty()) { <p class="usage-besides"><span>"Also connected"</span>for it in besides.iter(), key = it.says.clone() { <span class="usage-beside-one">{|doc: &mut Document, at| beside(doc, at, it)}</span> }</p> }
                     </div>
                     if was_used(nova, nobody) { {|doc: &mut Document, at| activity(doc, at, nova)} }
                 </div>
@@ -322,18 +322,18 @@ struct Kind {
 fn kinds(it: &Much) -> Vec<Kind> {
     let kind = |id, name, many, misses| Kind { id, name, many, misses };
     let mut all = vec![
-        kind("again", "Read again from cache", it.again, it.misses.cached),
-        kind("untold", "Read and written", it.untold, false),
-        kind("read", "Read new", it.read, false),
-        kind("kept", "Kept in cache", it.kept, it.misses.kept),
+        kind("again", "Input from cache", it.again, it.misses.cached),
+        kind("untold", "Input and output", it.untold, false),
+        kind("read", "Input", it.read, false),
+        kind("kept", "Written to cache", it.kept, it.misses.kept),
         // Where nobody told it apart it is in "Read and written".
-        kind("wrote", "Written", it.wrote, it.misses.wrote && it.wrote > 0),
+        kind("wrote", "Output", it.wrote, it.misses.wrote && it.wrote > 0),
     ];
     all.retain(|it| it.many > 0 || it.misses);
     if all.len() > 1 { all } else { vec![] }
 }
 
-const NOT_TOLD: &str = "not told";
+const NOT_TOLD: &str = "not reported";
 const AT_LEAST: &str = "at least";
 
 fn part_of(count: u64, sum: u64) -> String {
@@ -357,7 +357,7 @@ fn without(much: &Much) -> String {
     if much.unpriced == 0 || much.costs().is_none() {
         return String::new();
     }
-    format!(". {} tokens are not in it, as nobody knows their price.", words::tokens(much.unpriced))
+    format!(". Not included: {} tokens with no known price.", words::tokens(much.unpriced))
 }
 
 fn share(count: u64, sum: u64) -> f64 {
@@ -494,7 +494,7 @@ fn activity(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let cost = sums[index].costs();
     let of = if index > 0 { format!(", {}", rows[index].name) } else { String::new() };
     let missing = without(&sums[index]);
-    let plan = format!("Price by the token, without a plan{}", if missing.is_empty() { "." } else { &missing });
+    let plan = format!("What this would cost at pay-per-use prices{}", if missing.is_empty() { "." } else { &missing });
     let here =
         if nova.desk.own_computers().len() > 1 { "elsewhere on your computers" } else { "elsewhere on this computer" };
     ui!(retain doc, at =>
@@ -513,13 +513,13 @@ fn activity(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             }
             if let Some(plot) = &plot {
                 <div class="usage-chart">{|doc: &mut Document, at| chart::draw(doc, at, plot)}</div>
-                if let Some(since) = &since { <p class="usage-counts usage-since" title="Its program had deleted what was before that">{format!("Known in full: {since}")}</p> }
+                if let Some(since) = &since { <p class="usage-counts usage-since" title="The agent had already deleted older logs">{format!("Complete since {since}")}</p> }
                 {|doc: &mut Document, at| by_kind(doc, at, &sums[index])}
                 if divides {
                     <p class="usage-counts usage-where">
                         if sum > elsewhere { <span class="usage-in-nova">{format!("{} in Nova", words::tokens(sum - elsewhere))}</span> }
                         if elsewhere > unsure { <span class="usage-elsewhere" title="From the agents' own logs">{format!("{} {here}", words::tokens(elsewhere - unsure))}</span> }
-                        if unsure > 0 { <span class="usage-unsure" title="From before. Some may count twice">{format!("{} of unknown origin", words::tokens(unsure))}</span> }
+                        if unsure > 0 { <span class="usage-unsure" title="From older logs. Some may be counted twice">{format!("{} of unknown origin", words::tokens(unsure))}</span> }
                     </p>
                 }
                 <div class="usage-providers" on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| points(n, ""))}>
@@ -533,7 +533,7 @@ fn activity(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 </div>
                 {|doc: &mut Document, at| breakdown(doc, at, its, &rows, &dates, all)}
             } else if known && nova.desk.logs_read().is_none() {
-                <p class="usage-none">{format!("No agent used any in the last {}.", ["24 hours", "7 days", "month", "90 days"][range as usize])}</p>
+                <p class="usage-none">{format!("No usage in the last {}.", ["24 hours", "7 days", "month", "90 days"][range as usize])}</p>
             }
         </section>
     )
@@ -545,7 +545,7 @@ fn by_kind(doc: &mut Document, at: NodeId, much: &Much) -> NodeId {
     let all = kinds(much);
     let thinks = share(much.thought, much.wrote);
     let of_it = (much.thought > 0 || much.misses.thought).then(|| match much.thought {
-        0 => "thinking not told".to_owned(),
+        0 => "thinking not reported".to_owned(),
         some if much.misses.thought => format!("{AT_LEAST} {} of it thinking", words::tokens(some)),
         some => format!("{} of it thinking", words::tokens(some)),
     });
@@ -647,7 +647,7 @@ fn breakdown(
     let choices = [("usage-by-models", "Models", By::Models), ("usage-by-days", days, By::Days)];
     ui!(retain doc, at =>
         <div class="usage-breakdown">
-            {|doc: &mut Document, at| several(doc, at, "Listed by", "several", choices.map(|(id, says, it)| (id.into(), says.into(), it)), by, |n, it| n.my::<Provider>().by = it)}
+            {|doc: &mut Document, at| several(doc, at, "Group by", "several", choices.map(|(id, says, it)| (id.into(), says.into(), it)), by, |n, it| n.my::<Provider>().by = it)}
             for list in [list], key = list {
                 <div class="usage-list" class:usage-to-end={rows.len() == 2}>
                     for it in first.iter(), key = key(it) { <div>{|doc: &mut Document, at| line(doc, at, it)}</div> }
@@ -744,7 +744,7 @@ fn card(doc: &mut Document, at: NodeId, nova: &Nova, it: &Seat) -> NodeId {
                 <b>{&it.name}</b>
                 if it.switches.is_some() { <span class="usage-uses" title="In use"><i:{Icon::Check12} class="small"/></span> }
                 <span class="usage-about" title={if it.switches.is_some() { format!("{}, in use", it.about) } else { it.about.clone() }}>{&it.about}</span>
-                <span class="usage-old" role={it.asks.then_some("status")}>if it.asks { "Asking" } else if !bare(it) { {|doc: &mut Document, at| clock::said(doc, at, it.said)} }</span>
+                <span class="usage-old" role={it.asks.then_some("status")}>if it.asks { "Checking" } else if !bare(it) { {|doc: &mut Document, at| clock::said(doc, at, it.said)} }</span>
                 if let Some((on, account)) = &it.takes { <button id={format!("use-{}", it.id)} class="act bare usage-use" aria-label={format!("Use {}", account.name)} title={format!("Use {} from the next message on", account.name)} on:click={{
                     let (on, agent, account) = (*on, it.agent.clone(), account.clone());
                     press(move |n| control::accounts::uses_from_now(n, on, agent.clone(), &account))
@@ -796,7 +796,7 @@ fn stretches(doc: &mut Document, at: NodeId, all: &[Limit]) -> NodeId {
                     {|doc: &mut Document, at| called(doc, at, (if model.is_empty() { &one.name } else { &one.stretch }, ""))}
                     {|doc: &mut Document, at| pace::bar(doc, at, one, "usage-full", true)}
                     <span class="usage-of" title={one.even.as_ref().map_or("Used", |it| &it.says).to_owned()}>{if one.anew { String::new() } else { format!("{}%", one.percent) }}</span>
-                    <span class="usage-until">{if one.anew { "new again" } else { &one.until }}</span>
+                    <span class="usage-until">{if one.anew { "has reset" } else { &one.until }}</span>
                 </div>
             }
             </div> }

@@ -17,7 +17,7 @@ fn a_settled_session_says_so_over_its_box_and_at_its_tab_and_comes_back_with_a_p
     s.window.nova.act(|d| d.settle(boss, true));
     s.run(300.0);
     assert_eq!(s.all(".list .session").len(), 0, "its helper went with it");
-    for (it, says) in [(boss, "A new message brings it back"), (helper, "With ")] {
+    for (it, says) in [(boss, "Settled"), (helper, "Settled with ")] {
         s.window.nova.act(|d| d.go(View::Thing(it)));
         s.until("it says so", |s| s.says(".pane.on .talk-settled").contains(says));
         assert!(s.says(".pane.on .talk-settled").starts_with("Settled"), "{}", s.says(".pane.on .talk-settled"));

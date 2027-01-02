@@ -656,8 +656,8 @@ impl Desk {
         let lacks = |it: &&Letter| !matches!(self.to_agents.texts.get(&it.about), Some(Text::Here { .. }));
         let Some(it) = all.iter().find(lacks) else { return true };
         match self.lies(it) {
-            Lies::Away(says) => self.say_note(&format!("Not sent: {says}, and \"{}\" is there.", it.says)),
-            Lies::Gone => self.say_note(&format!("Not sent: \"{}\" is not in the Inbox any more.", it.says)),
+            Lies::Away(says) => self.say_note(&format!("Not sent: {says}, and \"{}\" is stored there.", it.says)),
+            Lies::Gone => self.say_note(&format!("Not sent: \"{}\" is no longer in the Inbox.", it.says)),
             _ => self.to_agents.goes = Some(Goes { thing, how, until: self.now + WAITS }),
         }
         false
@@ -714,7 +714,7 @@ impl Desk {
     }
 
     fn says_unsent(&mut self, it: &Letter) {
-        self.say_note(&format!("Not sent: the words of \"{}\" did not come.", it.says));
+        self.say_note(&format!("Not sent: couldn't load \"{}\".", it.says));
     }
 
     /// When the message that waits for its letters stops waiting.

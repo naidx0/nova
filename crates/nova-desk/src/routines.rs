@@ -39,7 +39,7 @@ impl Changed<'_> {
     pub fn says(&self) -> Option<String> {
         let many = |n| words::many(n, "routine", "routines");
         match (self.gone.len(), self.now.len()) {
-            (0, 0) if !self.all.is_empty() => Some("The routines are as before".into()),
+            (0, 0) if !self.all.is_empty() => Some("Undone. Your routines are restored".into()),
             (0, 0 | 1) => None,
             (0, now) => Some(many(now)),
             (gone, 0) => Some(format!("{} removed", many(gone))),
@@ -148,9 +148,9 @@ impl Desk {
             return Err(format!("Needs {}", service.name));
         }
         if it.paused.is_none() && self.waits_in(it) {
-            return Err("Waits for you".into());
+            return Err("Waiting for you".into());
         }
-        if self.went_wrong(it) { Err("Went wrong".into()) } else { Ok(words::due(&it.when)) }
+        if self.went_wrong(it) { Err("Failed".into()) } else { Ok(words::due(&it.when)) }
     }
 
     /// It did not do it the last time. One that the person turned off is at rest, whatever came of it.
@@ -173,8 +173,8 @@ impl Desk {
                 let due = words::due(&it.when);
                 due.strip_prefix("Every day at ").map(Into::into).unwrap_or(due)
             }
-            _ if self.waits_in(it) => "Waits for you".into(),
-            _ if it.runs.iter().any(|run| run.came == Came::Runs) => "At it now".into(),
+            _ if self.waits_in(it) => "Waiting for you".into(),
+            _ if it.runs.iter().any(|run| run.came == Came::Runs) => "Running now".into(),
             (_, Some(at)) => return Ok((at, self.ahead)),
             _ => words::due(&it.when),
         })

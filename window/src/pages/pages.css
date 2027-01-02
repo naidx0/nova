@@ -161,7 +161,7 @@
 .inlay-lives .inlay-use { visibility: hidden; }
 .inlay-none { height: auto; }
 .inlay-none .inlay-use { display: none; }
-.inlay-none::after { content: 'This small page needs the browser of Nova, which is not here.'; color: var(--words3); font: var(--second); }
+.inlay-none::after { content: "This page needs Nova's browser, which isn't available here."; color: var(--words3); font: var(--second); }
 
 /* Whose page it is where a service asks for the person's Allow. It is read there and not typed over. */
 p.allow-site { user-select: none; }

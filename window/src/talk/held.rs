@@ -20,11 +20,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 <div class="lacks talk-held" role="status">
                     if let Some(mark) = marks::maker(&it.name) { <i:{mark}/> }
                     <div class="held-says">
-                        <b>{format!("{} would not answer", it.label)}</b>
+                        <b>{format!("{} can't reply", it.label)}</b>
                         <span>{words::held_back(rights)}</span>
                     </div>
                     <div class="lacks-acts">
-                        <button class="act lacks-yes" data-does="other" on:click={press(move |n| super::models::open(n, thing))}>"Another model"</button>
+                        <button class="act lacks-yes" data-does="other" on:click={press(move |n| super::models::open(n, thing))}>"Choose another model"</button>
                         if let Some(next) = next {
                             <button class="act bare" data-does="lets" on:click={press(move |n| lets(n, thing, next))}>{words::lets(next).0}</button>
                         }

@@ -220,7 +220,7 @@ fn the_words_that_the_box_offers_are_read_where_they_lie() {
 /// The kit kept the last 32 that were drawn, also of talks that were closed long ago, until Nova was closed: 8 MB after a day.
 #[test]
 fn diagrams_that_nobody_sees_go() {
-    let mut s = crate::shown::tests::answer("Good");
+    let mut s = crate::shown::tests::answer("OK");
     let mut shows = |from: usize, to: usize| {
         let row = s.one(".row-answer");
         let at = s.window.ui.create(Tag::Div);

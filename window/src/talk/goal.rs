@@ -37,12 +37,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, q: &Que
     let (turns, share) = (turns.unwrap_or(it.turns.to_string()), share.unwrap_or(it.share.to_string()));
     ui!(retain doc, at =>
         <div class="goal-begins">
-            {|doc: &mut Document, at| field(doc, at, thing, id, (0, "The command that decides"), &command)}
+            {|doc: &mut Document, at| field(doc, at, thing, id, (0, "Command that checks the goal"), &command)}
             <p class="why">{why}</p>
-            <p class="goal-limits">"Then the agent goes on by itself, at most"
-                <span>{|doc: &mut Document, at| field(doc, at, thing, id, (1, "Turns at most"), &turns)}</span>
+            <p class="goal-limits">"The agent keeps going on its own, for up to"
+                <span>{|doc: &mut Document, at| field(doc, at, thing, id, (1, "Turn limit"), &turns)}</span>
                 <span>{if plan.is_some() { "turns and" } else { "turns." }}</span>
-                if let Some(plan) = plan { <span>{|doc: &mut Document, at| field(doc, at, thing, id, (2, "Percent of the plan at most"), &share)}</span> <span>{format!("% of {plan}")}</span> }
+                if let Some(plan) = plan { <span>{|doc: &mut Document, at| field(doc, at, thing, id, (2, "Plan limit in percent"), &share)}</span> <span>{format!("% of {plan}")}</span> }
             </p>
         </div>
     )
@@ -85,7 +85,7 @@ pub fn begins(nova: &mut Nova, thing: ThingId, ask: AskId) -> bool {
     let [command, turns, share] = written(nova, thing, ask);
     let number = |it: Option<String>, was| it.map_or(Some(was), |it| it.trim().parse().ok().filter(|it| *it > 0));
     let (Some(turns), Some(share)) = (number(turns, was[0]), number(share, was[1])) else {
-        nova.tell("Both limits have to be numbers from 1 on.");
+        nova.tell("Both limits must be 1 or higher.");
         return true;
     };
     nova.act(|d| d.fills_card(thing, ItemId(ask.0), WRITTEN, None));
@@ -96,8 +96,8 @@ pub fn begins(nova: &mut Nova, thing: ThingId, ask: AskId) -> bool {
 /// At the right over the box: what it works towards, its numbers and the turn that it is at. A press shows what changed.
 pub fn line(doc: &mut Document, at: NodeId, thing: ThingId, it: &Goal) -> NodeId {
     let (numbers, wished) = (goals::numbers(it), it.is == Stage::Wished);
-    let far = if wished { "looks for a check".into() } else { format!("{} of {}", it.turn, it.turns) };
-    let heard = format!("Goal: {}, {numbers}, {far}. What it changed", it.words);
+    let far = if wished { "finding a check".into() } else { format!("{} of {}", it.turn, it.turns) };
+    let heard = format!("Goal: {}, {numbers}, {far}. Show changes", it.words);
     ui!(retain doc, at =>
         <button class="step-now goal-now" aria-label={heard} on:click={press(move |n| n.act(|d| d.go(View::Changes(thing))))}>
             <span class="fades">{&it.words}</span>

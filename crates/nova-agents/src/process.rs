@@ -1049,7 +1049,7 @@ impl Tree {
     }
 
     pub fn members(&self) -> io::Result<Vec<u32>> {
-        runs::under(self.0 as u32, self.2).ok_or_else(|| io::Error::other("Could not list running commands."))
+        runs::under(self.0 as u32, self.2).ok_or_else(|| io::Error::other("Couldn't list running commands."))
     }
 
     pub fn born(&self) -> Option<i64> {

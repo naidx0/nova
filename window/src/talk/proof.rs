@@ -75,7 +75,7 @@ pub fn draw(
     };
     ui!(retain doc, node =>
         <div class="proof">
-            <div class="proof-line digits" role="group" aria-label="What proves this work">
+            <div class="proof-line digits" role="group" aria-label="Checks for this work">
                 <div class="proof-three">
                     if let Some(says) = &it.plan { <span class="proof-one proof-plan">{says}</span> }
                     match &it.tests {
@@ -173,7 +173,7 @@ fn measured(doc: &mut Document, at: NodeId, all: &[Measured]) -> NodeId {
         <div class="proof-box">
             for of in commands, key = of.to_owned() {
                 <div class="proof-by">
-                    {|doc: &mut Document, at| command(doc, at, &nova_model::shown_command(of), "ran before and after the change")}
+                    {|doc: &mut Document, at| command(doc, at, &nova_model::shown_command(of), "run before and after the change")}
                     for (n, it) in all.iter().filter(|it| it.command == of).enumerate(), key = n { <div class="proof-each">{|doc: &mut Document, at| number(doc, at, it)}</div> }
                 </div>
             }
@@ -237,7 +237,7 @@ fn files_of(
                 </div>
             }
             if more > 0 { <p class="proof-rest beside">{words::many(more, "more file", "more files")}</p> }
-            if plan { <button class="act pill proof-read" on:click={press(move |n| changes::open_plan(n, thing, item))}>"Read and commit"</button> }
+            if plan { <button class="act pill proof-read" on:click={press(move |n| changes::open_plan(n, thing, item))}>"Review and commit"</button> }
             if let Some(lacks) = lacks { <p class="proof-rest proof-lacks">{lacks}</p> }
         </div>
     )

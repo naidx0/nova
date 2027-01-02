@@ -453,7 +453,7 @@ pub fn look(w: &mut Write, nova: ThingId) -> Result<(Then, Option<Ms>)> {
             Some(Why::Limit { until: Some(until) }) if *until > w.now => return Ok((None, Some(*until))),
             Some(Why::Stopped) => Some("You stopped it.".into()),
             Some(Why::Failed(why)) => Some(words::line(why)),
-            Some(Why::Limit { until: None }) => Some("The plan's limit is reached.".into()),
+            Some(Why::Limit { until: None }) => Some("Plan limit reached.".into()),
             _ if w.kept::<u32>(REMINDED, it.id.0)?.unwrap_or(0) >= TWICE => Some(SILENT.into()),
             _ => None,
         };

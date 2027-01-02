@@ -16,12 +16,11 @@ use crate::press::{hand, press, taken};
 
 const TWO_STEPS: &str = "https://myaccount.google.com/signinoptions/two-step-verification";
 const STEPS: [&str; 3] =
-    ["1. Sign in at Google", "2. Write Nova as the name and press Create", "3. Use the password here"];
-const NONE: &str = "Google makes such a password only when you sign in there in two steps. Switch that on, then come back. An \
-                    account from work or school may not have them at all.";
+    ["1. Sign in to Google", "2. Enter Nova as the name and click Create", "3. Use the password here"];
+const NONE: &str = "Google only offers app passwords with 2-Step Verification. Turn it on, then come back. Work or school accounts may not offer them.";
 const ADDRESS: &str = "makes-address";
-const WHOSE: &str = "Write your whole address, with the @.";
-const GONE: &str = "The password is not on the page any more. Make a new one.";
+const WHOSE: &str = "Enter your full email address.";
+const GONE: &str = "The password is no longer on the page. Create a new one.";
 
 pub struct Makes {
     pub(super) thing: ThingId,
@@ -101,7 +100,7 @@ pub fn turn(nova: &mut Nova) {
         && server(nova, it).is_some_and(|it| it.works == Works::Yes)
     {
         let says =
-            format!("{} is connected. New mail comes to the Inbox.", it.address.as_deref().unwrap_or("Your inbox"));
+            format!("{} is connected. New email shows up in the Inbox.", it.address.as_deref().unwrap_or("Your inbox"));
         web(nova).makes = None;
         nova.act(|d| d.settle(thing, true));
         nova.act(|d| d.go(View::Control));
@@ -165,12 +164,12 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         <div class="page-signs">
             if let Some(it) = it {
                 <div class="page-sign">
-                    <div class="glass floats page-yours page-makes" role="group" aria-label="Connect your inbox">
+                    <div class="glass floats page-yours page-makes" role="group" aria-label="Connect your email">
                         <b class="fades">{it.address.as_deref().unwrap_or("Gmail")}</b>
                         if let Some(why) = wrong {
                             <p role="status">{why}</p>
                         } else if it.sent {
-                            <p role="status">"Trying it"</p>
+                            <p role="status">"Connecting"</p>
                         } else if it.far == Some(Making::Nothing) {
                             <p role="status">{NONE}</p>
                         } else {
@@ -187,12 +186,12 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                         <span class="page-sign-acts">
                             <button id="makes-no" class="act page-way" on:click={press(move |n| web(n).makes = None)}>"Not now"</button>
                             if it.far == Some(Making::Nothing) {
-                                <button id="makes-steps" class="act page-way main" on:click={press(move |n| goes(n, thing, TWO_STEPS, true))}>"Switch it on"</button>
+                                <button id="makes-steps" class="act page-way main" on:click={press(move |n| goes(n, thing, TWO_STEPS, true))}>"Turn on"</button>
                             } else if it.far.is_none() && it.steps {
-                                <button id="makes-back" class="act page-way main" on:click={press(move |n| goes(n, thing, GOOGLE, false))}>"It is on"</button>
+                                <button id="makes-back" class="act page-way main" on:click={press(move |n| goes(n, thing, GOOGLE, false))}>"It's on"</button>
                             }
                             if it.usable() {
-                                <button id="makes-use" class="act page-way main" title="Into the key store of this computer" on:click={move |doc: &mut Document, _: &mut Event| uses(doc, thing)}>"Use this for my inbox"</button>
+                                <button id="makes-use" class="act page-way main" title="Saved on this computer" on:click={move |doc: &mut Document, _: &mut Event| uses(doc, thing)}>"Use this password"</button>
                             }
                         </span>
                     </div>

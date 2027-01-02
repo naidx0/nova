@@ -110,7 +110,7 @@ impl Host {
                 other => crate::failed(other),
             })?;
         let begin = tokio::select! {
-            () = self.once(|| (!self.signs_in(id)).then_some(())) => return Err(failed("Sign-in was cancelled.")),
+            () = self.once(|| (!self.signs_in(id)).then_some(())) => return Err(failed("Sign-in was canceled.")),
             result = sign_in::begin(&address, more, app.as_deref()) => result,
         };
         let (visit, pending) = begin.map_err(|why| {

@@ -13,9 +13,9 @@ use crate::control::{self, connect, connected};
 use crate::nova::Nova;
 use crate::press::{hand, press, taken};
 
-const STEPS: [&str; 3] = ["1. Sign in at Slack", "2. Choose your workspace, press Next, then Create", "3. Press Allow"];
+const STEPS: [&str; 3] = ["1. Sign in to Slack", "2. Choose your workspace, click Next, then Create", "3. Click Allow"];
 const NUMBER: &str = "slack-number";
-const NONE: &str = "A Client ID is two numbers with a dot";
+const NONE: &str = "A Client ID is two numbers separated by a dot";
 
 pub struct Own {
     thing: ThingId,
@@ -213,9 +213,9 @@ pub(super) fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) 
                             if let Some(why) = &wrong {
                                 <p class="now" role="status">{why}</p>
                             } else if it.app.is_some() {
-                                <p class="now" role="status">"Slack asks for your Allow next"</p>
+                                <p class="now" role="status">"Click Allow in Slack next"</p>
                             } else if it.writes {
-                                <p class="now">"Copy it from Basic Information"</p>
+                                <p class="now">"Copy the Client ID from Basic Information"</p>
                             } else {
                                 for (n, step) in STEPS.iter().enumerate(), key = n { <p class="now">{*step}</p> }
                             }
@@ -227,9 +227,9 @@ pub(super) fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) 
                         if it.app.is_none() || wrong.is_some() {
                             <span class="page-sign-acts">
                                 <button id="slack-no" class="act page-way" on:click={press(move |n| n.act(|d| d.settle(thing, true)))}>"Not now"</button>
-                                if it.again && lost(nova, it) { <button id="slack-again" class="act page-way" on:click={press(fills_in)}>"Fill it in again"</button> }
+                                if it.again && lost(nova, it) { <button id="slack-again" class="act page-way" on:click={press(fills_in)}>"Fill in again"</button> }
                                 if it.writes {
-                                    <button id="slack-use" class="act page-way main" on:click={move |doc: &mut Document, _: &mut Event| uses(doc)}>"Use it"</button>
+                                    <button id="slack-use" class="act page-way main" on:click={move |doc: &mut Document, _: &mut Event| uses(doc)}>"Connect"</button>
                                 } else {
                                     <button id="slack-writes" class="act page-way" on:click={press(writes)}>"Paste the Client ID"</button>
                                 }

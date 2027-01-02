@@ -29,8 +29,8 @@ async fn two_wait(it: &Two, near: &mut Seat) -> [ThingId; 2] {
         asks(near, it.boss, &tool("start", json!({"name": name, "words": words}))).await;
         all.push(helper(near, it.boss, name).await.id);
     }
-    until_row(near, all[2], "it waits", |it| it.line == "Waits for memory").await;
-    until_row(near, all[3], "it waits behind it", |it| it.line == "Waits for memory, 1 before it").await;
+    until_row(near, all[2], "it waits", |it| it.line == "Waiting for free memory").await;
+    until_row(near, all[3], "it waits behind it", |it| it.line == "Waiting for free memory, 1 ahead").await;
     [all[2], all[3]]
 }
 
@@ -58,7 +58,7 @@ async fn one_that_waits_begins_on_a_computer_with_room() {
     until_row(&mut far, new, "it is there", |_| true).await;
     let row = until_row(&mut near, new, "it is done there", |it| !it.busy()).await;
     assert_eq!((&*row.on.unwrap().host.name, row.from, row.relay.from), ("Desk", Some(it.boss), Some(old)));
-    until_row(&mut near, last, "it moved up", |it| it.line == "Waits for memory").await;
+    until_row(&mut near, last, "it moved up", |it| it.line == "Waiting for free memory").await;
     until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;
     FULL[0].store(false, SeqCst);
     until_row(&mut near, last, "it works", |it| !it.waits).await;
@@ -85,7 +85,7 @@ async fn one_that_has_just_begun_is_not_taken_away() {
     let (act, _) = at_desk(&mut near, old).await;
     near.does(Act::StartNow { thing: old, at: None }).await;
     let no = near.act(act).await;
-    assert!(matches!(&no, Outcome::No(no) if no.words == "It has just begun here."), "{no:?}");
+    assert!(matches!(&no, Outcome::No(no) if no.words == "It just started here."), "{no:?}");
     until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;
     assert!(came(&near, it.boss)[0].contains("The price is 7 euros"));
     assert_eq!(helpers(&near, it.boss).len(), 4);
@@ -147,7 +147,7 @@ async fn one_that_waits_elsewhere_starts_there_now() {
         asks(&mut near, it.boss, &starts(name, words)).await;
         all.push(helper(&mut far, it.boss, name).await.id);
     }
-    let row = until_row(&mut near, all[2], "it waits there", |it| it.line == "Waits for memory").await;
+    let row = until_row(&mut near, all[2], "it waits there", |it| it.line == "Waiting for free memory").await;
     assert_eq!((row.waits, row.lacks), (true, Some(Lacks::Memory)));
     near.does(Act::StartNow { thing: all[2], at: None }).await;
     until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;

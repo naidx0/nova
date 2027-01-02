@@ -345,7 +345,7 @@ fn it_says_which_version_comes_and_how_much_of_it_is_here() {
 fn an_empty_place_answers_with_words() {
     let t = Try::new(Wrong::Nothing);
     let no = t.look().unwrap_err();
-    assert_eq!(no.to_string(), "Could not look for a new Nova: the server says 404.");
+    assert_eq!(no.to_string(), "Couldn't check for updates: the server says 404.");
     let gone = |_: &str, _: Option<(u64, u64)>| -> Result<Reply, String> { Err("nobody is there".into()) };
     assert_eq!(t.source.look(&t.home, &gone, &|_| ()).unwrap_err(), No::Away("nobody is there".into()));
 }

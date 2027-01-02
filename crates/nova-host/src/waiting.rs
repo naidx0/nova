@@ -15,8 +15,8 @@ use crate::tools::refuse;
 use crate::turn::{Attempt, Order};
 use crate::words;
 
-const READ: &str = "It was read already.";
-const ELSEWHERE: &str = "It is being changed in another window.";
+const READ: &str = "It was already read.";
+const ELSEWHERE: &str = "It's being edited in another window.";
 
 /// A message of the person in this session.
 fn own(w: &Write, thing: ThingId, item: ItemId) -> Result<(Item, Said)> {
@@ -26,7 +26,7 @@ fn own(w: &Write, thing: ThingId, item: ItemId) -> Result<(Item, Said)> {
     {
         return Ok((it, said));
     }
-    refuse(NoCode::Invalid, "This is not a message of yours.")
+    refuse(NoCode::Invalid, "This isn't your message.")
 }
 
 fn put(w: &mut Write, item: Item, said: Said) -> Result<()> {
@@ -73,10 +73,10 @@ fn says(said: &mut Said, words: Words) {
 
 fn fits(words: &Words) -> Result<()> {
     if words.text.trim().is_empty() && words.files.is_empty() {
-        return refuse(NoCode::Invalid, "There is nothing to send.");
+        return refuse(NoCode::Invalid, "Nothing to send.");
     }
     if words.text.len() + words::files_size(&words.files) > LONG {
-        return refuse(NoCode::Invalid, "This is too long to send. Put it in a file and send that.");
+        return refuse(NoCode::Invalid, "This message is too long. Put it in a file and attach that.");
     }
     Ok(())
 }
@@ -246,7 +246,7 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
                 return goes(w, thing, id);
             }
             if said.sent != Sent::TakenBack {
-                return refuse(NoCode::Late, "It is back already.");
+                return refuse(NoCode::Late, "It's already back.");
             }
             said.sent = Sent::Waiting;
             let n = it.n;

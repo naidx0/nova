@@ -1,4 +1,4 @@
-import {Again, cut, happened, isCut, stands} from "./again.mjs"
+import {Again, cut, happened, isCut, reachWord, stands} from "./again.mjs"
 import {unlock} from "./vault.mjs"
 import {database, read} from "./storage.mjs"
 import {devices, paired} from "./computers.mjs"
@@ -41,7 +41,7 @@ let home, saves = false
 function reason() {
     if (!online) return offline
     if (relay === undefined) return ""
-    return relay ? "" : "This phone can’t reach the relay."
+    return relay ? "" : "Can’t connect right now."
 }
 let wake = 0, heard = 0, sent = 0, reading = false
 const leavingRoom = () => current?.leaving || input.waiting?.action === "leave" || input.next?.action === "leave"
@@ -86,7 +86,7 @@ function stop(words) {
     main.inert = false
     if (leaving?.release) tabs.postMessage("unsaved")
     el("error").textContent = words
-    el("reach").textContent = el("reach").dataset.state = "Away"
+    el("reach").textContent = reachWord(el("reach").dataset.state = "Away")
     draft.readOnly = true
     sentence.readOnly = true
     main.querySelectorAll("button").forEach(button => button.disabled = true)
@@ -129,14 +129,14 @@ function controls() {
     sentence.dataset.saved = routine.saved ? "yes" : "no"
     el("add").disabled = busy || !current?.owner || reach() !== "Here" || !sentence.value.trim()
     el("saving").textContent = !input.saved ? "Saving" :
-        read && words ? reach() === "Here" ? "You can read here" : "Draft on this device" : ""
+        read && words ? reach() === "Here" ? "View only" : "Draft on this device" : ""
 }
 
 function press(action, extra) {
     if (!failed && !changing && !adding && !leaving && !leavingRoom() && input.press(action, extra)) {
         if (action === "leave") main.inert = true
         if (action === "send") sends()
-        el("note").textContent = action === "leave" ? "Leaving room" : ""
+        el("note").textContent = action === "leave" ? "Leaving session" : ""
         controls()
         return true
     }
@@ -244,7 +244,7 @@ async function whenSaved() {
             el("digits").value = ""
             nextScan = null
             invite(true)
-            el("retry").textContent = "Open saved work"
+            el("retry").textContent = "Open saved sessions"
         }
         return
     }
@@ -300,7 +300,7 @@ function live({view:changes, goes, note, ack, awake, words, copy, small}) {
     })
     if (sent?.action === "recover" && ack === sent.serial) {
         if (note) unsent(sent.text)
-        else note = "Your draft from the previous session is in the Inbox."
+        else note = "Your last draft is in the Inbox."
     }
     if (sent?.action === "routine" && ack === sent.serial && !note && sentence.value === sent.text) {
         sentence.value = ""
@@ -314,7 +314,7 @@ function live({view:changes, goes, note, ack, awake, words, copy, small}) {
     current = {...view, note}
     if (departing || view.leaving) {
         main.inert = !!leavingRoom()
-        el("note").textContent = leavingRoom() ? "Leaving room" : note || ""
+        el("note").textContent = leavingRoom() ? "Leaving session" : note || ""
     }
     if (sent?.action === "read" && ack === sent.serial && note && !copy) copy = {request:sent.request, text:null}
     if (moves) {
@@ -382,10 +382,10 @@ function invite(show) {
     el("digits").required = el("link").required = show
     connect.textContent = show ? "Connect" : "Unlock"
     el("hint").textContent = scanned
-        ? "Enter the six digits on your computer. Your passkey will protect this device."
+        ? "Enter the six-digit code from your computer. Your passkey protects this device."
         : show
-        ? "Use the link and six digits on your other computer. This device will ask you to unlock a passkey."
-        : "Use your passkey to open " + (history.state?.opens ?? "the work saved on this device") + "."
+        ? "Enter the link and six-digit code from your other computer. You'll confirm with a passkey."
+        : "Use your passkey to open " + (history.state?.opens ?? "the sessions saved on this device") + "."
 }
 
 async function ready(retry = false) {
@@ -395,7 +395,7 @@ async function ready(retry = false) {
     const scanned = !!el("link").value
     invite(!saved || scanned)
     el("retry").hidden = !saved
-    el("retry").textContent = scanned ? "Open saved work" : retry ? "Use a new invitation" : "Add a computer"
+    el("retry").textContent = scanned ? "Open saved sessions" : retry ? "Use a new invitation" : "Add a computer"
     connect.disabled = false
     whenSaved()
 }
@@ -410,7 +410,7 @@ async function cannotOpen(others, isCut) {
     clearTimeout(waiting)
     worker?.terminate()
     worker = undefined
-    if (current) return stop("Nova stopped saving. Copy any unsaved words before reopening this tab.")
+    if (current) return stop("Nova can't save. Copy any unsaved text, then reopen this tab.")
     try {
         // It may have got as far as a device of its own, which goes on without the invitation.
         const {request} = again
@@ -428,13 +428,13 @@ async function cannotOpen(others, isCut) {
             return holds()
         }
         if (others?.length && el("invite").hidden) {
-            el("error").textContent = "Nova couldn’t open this computer. Try again or choose another computer below."
+            el("error").textContent = "Couldn’t connect to this computer. Try again or choose another one below."
             connect.textContent = "Try again"
             el("others").append(computers(others, start))
-        } else el("error").textContent = "Nova could not connect. Check your passkey and the invitation, then try again."
+        } else el("error").textContent = "Couldn't connect. Check your passkey and the link, then try again."
     } catch {
         again.end()
-        stop("Nova cannot read this device's saved work.")
+        stop("Couldn't read the sessions saved on this device.")
     }
 }
 
@@ -445,7 +445,7 @@ el("retry").onclick = () => {
     el("link").value = el("digits").value = ""
     invite(add)
     el("retry").hidden = !saves
-    el("retry").textContent = add ? "Open saved work" : "Add a computer"
+    el("retry").textContent = add ? "Open saved sessions" : "Add a computer"
     el(add ? "link" : "connect").focus()
 }
 
@@ -483,7 +483,7 @@ async function start(selected, kept) {
             cannotOpen(undefined, !event.message)
         }
         worker.onmessage = ({data}) => {
-            if (data.kept) return stop("Nova could not clear this room. Reopen the phone page and try leaving again.")
+            if (data.kept) return stop("Couldn't leave this session. Reopen this page and try again.")
             if (data.failed) return cannotOpen(data.others, data.cut)
             if (data.connected !== undefined) {
                 relay = data.connected
@@ -509,7 +509,7 @@ async function start(selected, kept) {
                     if (adding && routine.saved) {
                         adding = false
                         if (current.owner && reach() === "Here") press("routine", {text:sentence.value})
-                        else el("note").textContent = "Routine not added. Your draft is saved here."
+                        else el("note").textContent = "Routine not added. Your draft is saved."
                     }
                     controls()
                     return whenSaved()
@@ -523,7 +523,7 @@ async function start(selected, kept) {
                 worker.postMessage(null)
             } catch (error) {
                 console.error(error)
-                stop("Nova could not save this change. Copy your words before reopening this tab.")
+                stop("Couldn't save this change. Copy your text before reopening this tab.")
             }
         }
         // `splices`: this page can take a part of the sessions. A worker sends all of them to one that does not say so.
@@ -539,8 +539,8 @@ const tabs = typeof BroadcastChannel === "function" && new BroadcastChannel("nov
 function waitHere(words) {
     elsewhere = true
     invite(false)
-    el("hint").textContent = words || "Nova is open in another tab. Moving here will save your drafts and close the other view."
-    connect.textContent = "Open here"
+    el("hint").textContent = words || "Nova is open in another tab. If you continue here, your drafts are saved and the other tab closes."
+    connect.textContent = "Use here"
     connect.disabled = false
 }
 
@@ -549,9 +549,9 @@ function openHere() {
     connect.disabled = true
     connect.textContent = "Waiting for the other tab"
     const request = new AbortController()
-    const timer = setTimeout(() => request.abort("Open the other Nova tab and let it finish saving. Then try again here."), 10000)
+    const timer = setTimeout(() => request.abort("Open the other Nova tab so it can finish saving, then try again here."), 10000)
     if (tabs) tabs.onmessage = ({data}) => {
-        if (data === "unsaved") request.abort("Copy your unsaved words from the other tab. Then close it and open Nova here.")
+        if (data === "unsaved") request.abort("Copy your unsaved text from the other tab, then close it and open Nova here.")
     }
     navigator.locks.request("nova-road", {signal:request.signal}, lock => {
         clearTimeout(timer)
@@ -560,13 +560,13 @@ function openHere() {
     }).catch(() => {
         clearTimeout(timer)
         if (request.signal.aborted) waitHere(request.signal.reason)
-        else stop("Nova cannot open this device's saved work.")
+        else stop("Couldn't open the sessions saved on this device.")
     })
     if (tabs) tabs.postMessage("open")
 }
 
 async function hold(lock) {
-    if (!lock) return waitHere(tabs ? null : "Close the other Nova tab before continuing here.")
+    if (!lock) return waitHere(tabs ? null : "Close the other Nova tab to continue here.")
     elsewhere = false
     db = await database()
     await ready()
@@ -587,10 +587,10 @@ async function hold(lock) {
 }
 addEventListener("pageshow", event => { if (event.persisted) location.reload() })
 if (navigator.locks) {
-    navigator.locks.request("nova-road", {ifAvailable:true}, hold).catch(() => stop("Nova cannot open this device's saved work."))
-} else stop("Open Nova in a browser with secure storage.")
+    navigator.locks.request("nova-road", {ifAvailable:true}, hold).catch(() => stop("Couldn't open the sessions saved on this device."))
+} else stop("Open Nova in a browser that supports secure storage.")
 
 // Storage and a live session still work if this browser cannot save the site itself.
 const registration = navigator.serviceWorker?.register("./sw.js", {updateViaCache:"none"}).catch(() => {
-    if (!navigator.serviceWorker.controller) el("note").textContent = "Reopen Nova online to save an offline copy."
+    if (!navigator.serviceWorker.controller) el("note").textContent = "Reopen Nova while online to use it offline."
 })

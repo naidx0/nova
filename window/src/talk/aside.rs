@@ -95,9 +95,9 @@ impl Line {
 
     pub fn draw(&self, doc: &mut Document, at: NodeId, to: ThingId) -> NodeId {
         let more = if self.more > 0 { format!("{} more", self.more) } else { String::new() };
-        let heard = marks::listed(&[&self.says, &self.far, &more, "Open it again"]);
+        let heard = marks::listed(&[&self.says, &self.far, &more, "Open"]);
         ui!(retain doc, at =>
-            <button id={line_id(to)} class="aside-line" title="Open it again" aria-label={heard} aria-expanded="false" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
+            <button id={line_id(to)} class="aside-line" title="Open" aria-label={heard} aria-expanded="false" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| leaves(doc, ev, to)}
                 on:click={move |doc: &mut Document, _: &mut Event| {
                     let by_key = doc.focused() == doc.get_element_by_id(&line_id(to));

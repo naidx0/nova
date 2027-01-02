@@ -315,8 +315,8 @@ fn what_one_saw_before_says_that_it_is_not_the_page() {
     s.run(2000.0);
     s.still("page-says-that-it-is-a-picture");
     assert_eq!(there(&s), 1.0);
-    assert_eq!(s.says(".page-was"), "This is how you left it. The page is still loading.");
-    super::tests::hears(&mut s, thing, News::Failed("The page could not be loaded: this computer is offline.".into()));
+    assert_eq!(s.says(".page-was"), "Showing the last version while the page loads");
+    super::tests::hears(&mut s, thing, News::Failed("Couldn't load the page: this computer is offline.".into()));
     s.run(100.0);
     assert!(s.all(".page-was").is_empty(), "the line above says it");
     super::tests::hears(&mut s, thing, News::Loading);
@@ -341,7 +341,7 @@ fn a_page_that_finds_no_connection_keeps_what_one_saw_under_the_line() {
     let mut picture = vec![];
     stencil_image::encode_png(16, 8, &[Rgba8([40, 90, 160, 255]); 128], &mut picture).unwrap();
     was(&mut s.window.ui, node, &picture);
-    let why = "The page could not be loaded: this computer is offline.";
+    let why = "Couldn't load the page: this computer is offline.";
     super::tests::hears(&mut s, thing, News::Failed(why.into()));
     super::tests::hears(&mut s, thing, News::Loaded { ok: false });
     s.run(300.0);

@@ -76,7 +76,7 @@ pub(super) fn leaves_out(nova: &mut Nova, name: &str) {
 fn stops(nova: &mut Nova, name: &str) {
     leaves_out(nova, name);
     let name = name.to_owned();
-    nova.tell_with(format!("Not filled in on {name}"), words::UNDO, move |n| {
+    nova.tell_with(format!("Autofill is off for {name}"), words::UNDO, move |n| {
         change(n, |it| _ = it.not.remove(&name));
     });
 }
@@ -85,9 +85,9 @@ fn stops(nova: &mut Nova, name: &str) {
 pub(super) fn asks(nova: &mut Nova, origin: &str, under: Under) {
     let Some((site, own)) = names(origin) else { return };
     let finer = (own != site).then(|| own.clone());
-    let mut all = vec![item(Icon::X, "Not on this site", move |n| stops(n, &site))];
-    all.extend(finer.map(|own| item(Icon::X, format!("Not on {own}"), move |n| stops(n, &own))));
-    nova.menu(under, "Where to fill in", all);
+    let mut all = vec![item(Icon::X, "Turn off for this site", move |n| stops(n, &site))];
+    all.extend(finer.map(|own| item(Icon::X, format!("Turn off for {own}"), move |n| stops(n, &own))));
+    nova.menu(under, "Autofill options", all);
 }
 
 /// In the menu of a page where there is something to fill in, or where it was switched off.
@@ -97,7 +97,7 @@ pub fn here(nova: &Nova, thing: ThingId) -> Option<MenuItem> {
     let not = fills.is_not(&page.address);
     let any = not || page.form.as_ref().is_some_and(|it| !it.names.is_empty()) || signed::keeps_at(nova, &site);
     (any && !fills.off).then(|| {
-        choice("Fill in here", !not, move |n| {
+        choice("Autofill on this site", !not, move |n| {
             change(n, |it| {
                 if not {
                     it.not.remove(&site);
@@ -125,10 +125,10 @@ fn all(nova: &Nova) -> BTreeMap<String, (bool, bool)> {
 
 fn says(it: (bool, bool)) -> &'static str {
     match it {
-        (true, true) => "Not filled in, not kept",
+        (true, true) => "Autofill and saving off",
         // The heading says it.
         (true, false) => "",
-        _ => "New passwords not kept",
+        _ => "Saving passwords off",
     }
 }
 
@@ -143,7 +143,7 @@ fn takes_out(nova: &mut Nova, name: &str, was: (bool, bool)) {
     };
     sets(nova, name, false);
     let site = name.to_owned();
-    nova.tell_with(format!("{name} is out of the list"), words::UNDO, move |n| sets(n, &site, true));
+    nova.tell_with(format!("{name} removed from the list"), words::UNDO, move |n| sets(n, &site, true));
 }
 
 fn adds(nova: &mut Nova, on: bool) {
@@ -163,7 +163,7 @@ fn added(nova: &mut Nova, text: &str) {
             leaves_out(nova, &own);
             adds(nova, false);
         }
-        None => nova.tell("Write a site, as example.com."),
+        None => nova.tell("Enter a website, such as example.com."),
     }
 }
 
@@ -175,10 +175,10 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let some: Vec<_> = all.into_iter().filter(|(name, _)| !many || name.contains(&words)).collect();
     ui!(retain doc, at =>
         <div class="fills">
-            {|doc: &mut Document, at| switch_line(doc, at, "connected-line", ("Fill in on sites", None), ("fills-on", "Fill in on sites"), on, move |n| change(n, |it| it.off = on))}
+            {|doc: &mut Document, at| switch_line(doc, at, "connected-line", ("Autofill passwords", None), ("fills-on", "Autofill passwords"), on, move |n| change(n, |it| it.off = on))}
             if on {
-                <div class="fills-not" role="group" aria-label="Not on these">
-                    if !some.is_empty() || many { <p class="fills-title">"Not on these"</p> }
+                <div class="fills-not" role="group" aria-label="Turned off for">
+                    if !some.is_empty() || many { <p class="fills-title">"Turned off for"</p> }
                     if many {
                         <div>{|doc: &mut Document, at| {
                             let types = |n: &mut Nova, text: &str| web(n).fills.finds = text.into();
@@ -191,7 +191,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     if fills.adds {
                         <div>{|doc: &mut Document, at| Entry { id: ADDS, name: "example.com", begins: "", secret: false, types: None, enter: Rc::new(added), leave: Some(|n| adds(n, false)) }.draw(doc, at)}</div>
                     } else {
-                        <button id="fills-adds" class="act bare need-quiet" on:click={press(|n| adds(n, true))}><i:plus/>"Leave out a site"</button>
+                        <button id="fills-adds" class="act bare need-quiet" on:click={press(|n| adds(n, true))}><i:plus/>"Add a website"</button>
                     }
                 </div>
             }
@@ -202,7 +202,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, name: &str, not: (bool, bool)) -> NodeId {
     let mut place = NodeId::default();
     let icon = seen(nova).known.icon(&format!("https://{name}/"));
-    let (site, out) = (name.to_owned(), format!("Take {name} out"));
+    let (site, out) = (name.to_owned(), format!("Remove {name}"));
     let node = ui!(retain doc, at =>
         <div class="connected-line fills-one">
             <i class="plug-mark">if icon.is_some() { <i ref={&mut place} class="plug-site-icon"></i> } else { <i:globe/> }</i>

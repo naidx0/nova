@@ -194,7 +194,7 @@ pub fn chosen(w: &mut Write, act: ActId, of: Option<ThingId>) -> Result<()> {
     let of = of.map_or(Uuid::nil(), |it| it.0);
     let last = w.kept::<Ms>(CHOSEN, of)?.max(w.kept(CHOSEN, Uuid::nil())?);
     if last.is_some_and(|last| at + SLOW < last) {
-        let words = "An older choice of what agents may do came too late. What was chosen after it still counts.";
+        let words = "An older permission setting arrived late and was ignored. Your latest choice still applies.";
         return refuse(NoCode::Late, words);
     }
     w.keep(CHOSEN, of, Some(&last.map_or(at, |last| last.max(at))))
@@ -247,7 +247,7 @@ fn looked(name: &Path) -> String {
         }
     }
     let all: Vec<String> = all.iter().map(|folder| short(folder)).collect();
-    format!("Nova looked for {} in {}.", name.display(), all.join(", "))
+    format!("Nova searched for {} in {}.", name.display(), all.join(", "))
 }
 
 impl Host {
@@ -304,27 +304,27 @@ impl Host {
             Part::Agent(name) => {
                 let program = self.agents.iter().find(|a| a.name() == name).and_then(|a| a.program());
                 let there = program.and_then(process::find).is_some();
-                let front = if there { "Its program is on this computer and starts, but" } else { "It" };
-                format!("{front} did not answer {time}.")
+                let front = if there { "The app is installed and starts, but" } else { "It" };
+                format!("{front} didn't respond {time}.")
             }
-            Part::Server(_) => format!("It did not answer {time}. Nova goes on trying."),
-            Part::Github => format!("Its program gh is on this computer, but did not answer {time}."),
-            Part::Here => format!("The disk of this computer did not answer {time}."),
-            Part::Relay => format!("None of the relays answered {time}. {FAR}"),
+            Part::Server(_) => format!("It didn't respond {time}. Nova keeps trying."),
+            Part::Github => format!("GitHub CLI (gh) is installed, but didn't respond {time}."),
+            Part::Here => format!("This computer's disk didn't respond {time}."),
+            Part::Relay => format!("None of the relays responded {time}. {FAR}"),
         };
         Seen::new(Is::Silent, words)
     }
 
     async fn agent(self: &Arc<Self>, name: &str, by: By) -> Seen {
         let Some(agent) = self.agents.iter().find(|a| a.name() == name).cloned() else {
-            return Seen::new(Is::Missing, "Nova does not know this agent.");
+            return Seen::new(Is::Missing, "Nova doesn't support this agent.");
         };
         if agent.program().is_some_and(process::is_out) {
             let there = agent.program().is_some_and(process::lies_here);
             let words = if !agent.waits_to_be_added() {
-                "You took it out of Nova. Its program is still on this computer."
+                "You removed it from Nova. The app is still installed."
             } else if there {
-                "Its program is on this computer. Nova does not start it before you add it."
+                "The app is installed. Nova won't start it until you add it."
             } else {
                 return Seen::new(Is::Missing, agent.program().map(looked).unwrap_or_default());
             };
@@ -350,25 +350,25 @@ impl Host {
         let version = info.version.unwrap_or_default();
         let words = match is {
             Is::Missing => agent.program().map(looked).unwrap_or_default(),
-            Is::SignedOut => "Its program answers, and says that nobody is signed in.".into(),
-            Is::Wrong if info.catalog_failed => "The program could not load its models. Try again.".into(),
+            Is::SignedOut => "The app works, but you aren't signed in.".into(),
+            Is::Wrong if info.catalog_failed => "The app couldn't load its models. Try again.".into(),
             Is::Wrong if version.is_empty() => {
-                "A program of that name is there, but it does not answer as this agent does.".into()
+                "An app with that name is installed, but it doesn't respond like this agent.".into()
             }
-            Is::Wrong => "Its program answers, but does not say whether somebody is signed in.".into(),
+            Is::Wrong => "The app works, but doesn't report if you're signed in.".into(),
             _ if info.signed_in == Some(true) && agent.help().no_model => nova_model::works_with(&info.models),
-            _ if info.signed_in == Some(true) => "Its program answers, and says that you are signed in.".into(),
-            _ => "Its program answers.".into(),
+            _ if info.signed_in == Some(true) => "The app works and you're signed in.".into(),
+            _ => "The app works.".into(),
         };
         Seen { is, words, version }
     }
 
     /// Starts it once more, and waits for what came of that.
     async fn server(self: &Arc<Self>, id: ServerId) -> Seen {
-        let gone = || Seen::new(Is::Missing, "This is not there any more.");
+        let gone = || Seen::new(Is::Missing, "This no longer exists.");
         let look = |w: &mut Write| w.server(id);
         match self.write(Keep::Soon, look) {
-            Ok(Some(it)) if !it.on => return Seen::new(Is::Unused, "It is switched off."),
+            Ok(Some(it)) if !it.on => return Seen::new(Is::Unused, "It's turned off."),
             Ok(Some(_)) => {}
             _ => return gone(),
         }
@@ -382,13 +382,13 @@ impl Host {
             return Seen::new(Is::Wrong, words);
         }
         let tools = if it.tools.len() == 1 { "1 tool".into() } else { format!("{} tools", it.tools.len()) };
-        Seen::new(Is::Good, format!("It answers with {tools}."))
+        Seen::new(Is::Good, format!("It works, with {tools}."))
     }
 
     async fn github(&self) -> Seen {
         let sources = crate::lock(&self.control.sources).clone();
         let asks = spawn_blocking(move || sources.iter().find_map(|source| source.stands()));
-        asks.await.ok().flatten().unwrap_or_else(|| Seen::new(Is::Unused, "Nova does not look at GitHub here."))
+        asks.await.ok().flatten().unwrap_or_else(|| Seen::new(Is::Unused, "Nova doesn't check GitHub here."))
     }
 
     async fn here(self: &Arc<Self>) -> Seen {
@@ -396,34 +396,34 @@ impl Host {
         let asks = spawn_blocking(move || {
             let wrote = host.write(Keep::Disk, |w| w.keep("health", Uuid::nil(), Some(&now())));
             if let Err(why) = wrote {
-                return Seen::new(Is::Wrong, format!("Nova cannot write in its folder: {why}"));
+                return Seen::new(Is::Wrong, format!("Nova can't write to its folder: {why}"));
             }
             match free(&host.folder) {
                 Ok(bytes) => room(bytes as f64 / GIGA),
-                Err(_) => Seen::new(Is::Good, "Nova can write here. How much room is left it could not find out."),
+                Err(_) => Seen::new(Is::Good, "Nova can write here, but couldn't check the free disk space."),
             }
         });
-        asks.await.unwrap_or_else(|_| Seen::new(Is::Wrong, "Nova could not look at its folder."))
+        asks.await.unwrap_or_else(|_| Seen::new(Is::Wrong, "Nova couldn't check its folder."))
     }
 
     async fn relay(&self) -> Seen {
-        let unused = || Seen::new(Is::Unused, "No phone and no other computer uses this one yet.");
+        let unused = || Seen::new(Is::Unused, "No phone or other computer is connected to this one yet.");
         let Some(outside) = &self.outside else { return unused() };
         match outside.look().await {
             Ok(None) => unused(),
-            Ok(Some(Way { relays: 0, .. })) => Seen::new(Is::Good, "Devices come in directly, without a relay."),
+            Ok(Some(Way { relays: 0, .. })) => Seen::new(Is::Good, "Devices connect directly, without a relay."),
             Ok(Some(Way { open: true, .. })) => {
-                Seen::new(Is::Good, "A relay answers, so phones and other computers can get here.")
+                Seen::new(Is::Good, "A relay responds, so phones and other computers can connect.")
             }
             Ok(Some(Way { relays, .. })) => {
                 let which = if relays == 1 {
-                    "The relay did not answer.".into()
+                    "The relay didn't respond.".into()
                 } else {
-                    format!("None of {relays} relays answered.")
+                    format!("None of {relays} relays responded.")
                 };
                 Seen::new(Is::Wrong, format!("{which} {FAR}"))
             }
-            Err(_) => Seen::new(Is::Wrong, "Nova could not open the key store of this computer, or its network."),
+            Err(_) => Seen::new(Is::Wrong, "Nova couldn't open this computer's credential store or its network."),
         }
     }
 
@@ -466,15 +466,14 @@ impl Host {
     }
 }
 
-const FAR: &str = "This computer has no network, or lets nothing out. Work here goes on without it; phones and other \
-                   computers do not get here until it is back.";
+const FAR: &str = "This computer is offline, or its network blocks Nova. Work here continues, but phones and other computers can't connect until it's back online.";
 
 fn room(free: f64) -> Seen {
     if free < ROOM {
-        let words = format!("Only {free:.1} GB are free. Make room: with a full disk nothing can be kept.");
+        let words = format!("Only {free:.1} GB free. Free up space: Nova can't save anything when the disk is full.");
         return Seen::new(Is::Wrong, words);
     }
-    Seen::new(Is::Good, format!("Nova can write here, and {free:.0} GB are free."))
+    Seen::new(Is::Good, format!("Nova can write here, with {free:.0} GB free."))
 }
 
 /// Bytes that this person can still write there.
