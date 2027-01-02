@@ -714,7 +714,7 @@ fn a_sealed_one_is_filled_in_only_after_hello() {
     begins(&mut h);
     let page = h.door();
     assert_eq!(h.form(page).map(|f| f.names), Some(vec!["ada".into()]), "who it is one sees before");
-    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} didn't open it"))));
+    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} couldn't unlock"))));
     h.signs_in(page, "ada", PASS);
     h.w.wait(Duration::from_secs(5));
     assert_eq!(h.offer(page), None, "it is kept, and nobody can say whether it is another");

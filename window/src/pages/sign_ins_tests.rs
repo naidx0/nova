@@ -324,9 +324,7 @@ fn a_no_to_the_last_question_brings_nothing_either() {
     opened(&mut s);
     asked(&mut s);
     s.press("#set-signs");
-    s.until("it says why", |s| {
-        s.says("#set-passwords").contains("This response wasn't for this window, so nothing was saved. Try again.")
-    });
+    s.until("it says why", |s| s.says("#set-passwords").contains("didn't confirm, so nothing was saved."));
     assert!(web(&mut s.window.nova).brings.signs.took.is_some(), "the engine was not even asked");
     assert!(signed_at(&s).is_empty() && s.window.nova.note().is_none());
     assert!(signed::logins(&mut s.window.nova).names(DOOR).unwrap().is_empty());
@@ -451,6 +449,7 @@ fn a_password_that_my_recovery_code_opens_does_not_come_from_a_browser() {
     asked(&mut s);
     let another = Hello::Signed(zeroize::Zeroizing::new(b"signed by two".to_vec()));
     super::tests::hello(&mut s, [another]);
+    web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
     s.press("#set-signs");
     s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
     let says = s.says("#set-passwords");
@@ -494,7 +493,7 @@ fn without_the_switch_passwords_come_over_a_file_and_sites_ask_again() {
         let says = s.says("#set-chrome");
         s.key(Key::Escape, PLAIN);
         s.run(600.0);
-        says.contains("sign in again")
+        says.contains("sign in to sites again")
     };
     assert!(!said(&mut s), "they come along, so no site has to ask");
     s.window.nova.act(|d| _ = d.set("brings", "off"));

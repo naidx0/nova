@@ -4556,7 +4556,8 @@ fn another_hello_is_said_and_the_new_password_is_kept_with_it() {
     forms(&mut s, &["ada"]);
     s.press(".page-sign .page-way");
     settles(&mut s);
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("was reset.")), "{:?}", s.window.nova.note());
+    let says = if cfg!(target_os = "macos") { "can't open passwords you saved before." } else { "was reset." };
+    assert!(s.window.nova.note().is_some_and(|it| it.contains(says)), "{:?}", s.window.nova.note());
     assert_eq!(after(&s), (1, 1), "the engine says what became of this one");
 }
 
