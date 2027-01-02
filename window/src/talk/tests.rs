@@ -3702,24 +3702,28 @@ fn a_finished_helper_ticks_once_and_leaves_the_stack() {
     let mut s = talk(&format!("{}run npm test\nsleep 1500\nhelp h1 done Fine.\nwait", many(3).1));
     s.until("the tick", |s| s.all(".helper-stack .sign-done").len() == 1);
     assert_eq!(s.all(".helper-stack .waits-one").len(), 3);
+    // It comes up to its size.
+    s.run(300.0);
     let tick = s.one(".helper-stack .sign-done");
-    assert_eq!(s.rect(tick)[2..], [16.0, 16.0], "as large as the sign it takes the place of");
+    let (tick, whose) = (s.rect(tick), s.rect(s.one(".helper-stack .who.done")));
+    assert!(tick[2] < 12.0 && whose[2..] == [14.0, 14.0], "{tick:?} at the foot of its icon, {whose:?}");
+    assert!(tick[0] + tick[2] > whose[0] + whose[2] && tick[1] + tick[3] > whose[1] + whose[3], "{tick:?} {whose:?}");
     s.shot("background-done");
     s.until("it goes", |s| s.all(".helper-stack .waits-one").len() == 2);
     assert!(s.all(".helper-stack .sign-done").is_empty() && s.all(".stack-more").is_empty());
 }
 
-/// Whether the session works on or only waits for them, their signs lie over each other in the same way, and there are never
-/// more than three: of more than three there are two and how many more (decided 118).
+/// Whether the session works on or only waits for them, their signs stand side by side in the same way, and there are never
+/// more than three: of more than three there are two and how many more (#755).
 #[test]
-fn who_helps_lies_in_one_stack_wherever_it_is_said() {
+fn who_helps_stands_in_one_pile_wherever_it_is_said() {
     for then in ["wait", "run npm test\nwait"] {
         let mut s = talk(&format!("{}{then}", many(12).1));
         s.until("their signs", |s| s.each(".stack-more") == ["+10"]);
         s.run(500.0);
         assert_eq!((s.all(".talk-now .waits-one").len(), s.each(".stack-more")), (2, vec!["+10".to_owned()]), "{then}");
         let at: Vec<_> = s.all(".talk-now .waits-one").into_iter().map(|it| s.rect(it)).collect();
-        assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 11.0 && it[0][2] == 16.0), "{at:?}");
+        assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 14.0 && it[0][2] == 14.0), "{at:?}");
     }
 }
 
@@ -3776,7 +3780,9 @@ fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
             let working = s.rect(s.one(".talk-runs .glyph"));
             for face in &faces {
                 let badge = s.rect(*face);
-                assert_eq!(&badge[2..], &working[2..]);
+                // On one line with what runs.
+                let middle = |it: [f32; 4]| it[1] + it[3] / 2.0;
+                assert_eq!((&badge[2..], middle(badge)), (&[14.0, 14.0][..], middle(working)));
             }
             // Three at most, and of more than three two (decided 118).
             assert_eq!(faces.len(), if count > 3 { 2 } else { count });
@@ -3786,7 +3792,10 @@ fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
             );
             if count > 1 {
                 let (first, second) = (s.rect(faces[0]), s.rect(faces[1]));
-                assert!(first[0] + first[2] > second[0] && second[0] > first[0] + 6.0, "{first:?} {second:?}");
+                assert_eq!(first[0] + first[2], second[0], "{first:?} {second:?}");
+                // Only the small sign of the first lies over the second.
+                let mark = s.rect(s.window.ui.query_all_in(faces[0], ".who-mark").unwrap()[0]);
+                assert_eq!(mark[0] + mark[2], second[0] + 2.0, "{mark:?} {second:?}");
             }
             let [x, _, w, h] = s.rect(s.one(".crew-switch"));
             let [left, _, width, _] = s.rect(s.one(".box"));
@@ -3905,7 +3914,7 @@ fn the_block_of_those_who_help_says_what_each_does_now() {
             && lines[3].contains("Found 2 places"),
         "{lines:?}"
     );
-    assert_eq!((s.all(".job .who").len(), s.all(".job .sign-done").len()), (4, 4));
+    assert_eq!((s.all(".job .who").len(), s.all(".job .sign-done").len()), (8, 4));
     // One takes a step.
     let mut it = s.window.nova.desk.thing(who[6]).unwrap().clone();
     (it.rev, it.line) = (700, "Reading till.ts".into());
@@ -3980,54 +3989,6 @@ fn one_that_helps_is_one_line_and_a_folder_is_no_name() {
     };
     assert_eq!(parts(&mut s, "The contracts", 700), "The contracts");
     assert_eq!(parts(&mut s, "/home/ada/dev/wt-contracts", 701), "2 helpers");
-}
-
-/// Each that helps has a sign of its own, the same in the talk, over the box and on its page. None is grey, and thirty beside
-/// each other are all different.
-#[test]
-fn each_that_helps_has_a_sign_of_its_own_everywhere() {
-    use std::collections::{BTreeMap, BTreeSet};
-    let ink = |s: &Screen, it: NodeId| {
-        let who = *s
-            .window
-            .ui
-            .query_all_in(it, ".who")
-            .unwrap()
-            .first()
-            .unwrap_or_else(|| panic!("no sign in {}", s.window.ui.text_content(it)));
-        s.window.ui.node(who).style().computed.color(stencil_ui::css::Property::Color).to_rgba8().rgb().0
-    };
-    let named = |s: &Screen, of: &str| -> BTreeMap<String, _> {
-        s.all(of).into_iter().map(|it| (s.window.ui.text_content(it).chars().take(9).collect(), ink(s, it))).collect()
-    };
-    let mut s = Screen::new();
-    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    let (home, who) = job(&mut s, 8, 0);
-    let block = named(&s, ".job .helper");
-    let inks: BTreeSet<_> = block.values().copied().collect();
-    assert!(
-        inks.len() == 8 && inks.iter().all(|it| it.iter().max().unwrap() - it.iter().min().unwrap() > 60),
-        "no two and no grey: {inks:?}"
-    );
-    s.watch();
-    assert_eq!(named(&s, ".crew-glass .helper"), block);
-    let name: String = s.window.nova.desk.thing(who[4]).unwrap().name.chars().take(9).collect();
-    s.window.nova.act(|d| d.view_beside(home, nova_desk::View::Helpers(home)));
-    s.run(300.0);
-    let all = s.all(".helpers-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(&name)).unwrap();
-    assert_eq!(ink(&s, all), block[&name]);
-    // Whoever only knows which one it is draws the same, and somebody that nobody is yet has none.
-    let body = s.window.ui.body();
-    let here = crate::signs::helper(&mut s.window.ui, body, Some(who[4]), nova_desk::Far::Works);
-    let nobody = crate::signs::helper(&mut s.window.ui, body, None, nova_desk::Far::ToCome);
-    s.window.ui.update(s.window.ui.now + 10.0);
-    let colour = |it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color).to_rgba8().rgb().0;
-    assert_eq!((colour(here), block.values().any(|it| *it == colour(nobody))), (block[&name], false));
-    assert_eq!((0..30).map(|it| crate::signs::WHO[it].name()).collect::<BTreeSet<_>>().len(), 30);
-    assert!(
-        (0..60).all(|it| nova_desk::ink(it) != nova_desk::ink(it + crate::signs::WHO.len())),
-        "the second with a drawing has another colour"
-    );
 }
 
 /// Whom the session waits for costs no more pictures than any work does, and with less movement eight a second for all of them:
@@ -4168,9 +4129,12 @@ fn a_helper_that_the_agent_names_has_its_sign_and_its_name() {
         "{:?}",
         s.each(".answer")
     );
-    let place = s.window.nova.desk.helper(who[1]).unwrap().who;
     let sign = s.window.ui.query_all_in(s.one(".helper-named"), ".who").unwrap();
-    assert_eq!(sign.len(), 1, "of {place}");
+    assert_eq!(sign.len(), 1);
+    assert_eq!(
+        s.window.ui.attr(sign[0], "data-agent").and_then(|it| Some(it.text()?.into_owned())).as_deref(),
+        Some("pretend")
+    );
     s.press_with(sign[0], PointerButton::Auxiliary);
     s.run(300.0);
     assert_eq!(s.window.nova.here(), Some(home));
@@ -6820,36 +6784,6 @@ fn who_was_stopped_is_not_counted_as_done() {
     }
 }
 
-/// Both ways in which they could move, 120 pictures a second: `NOVA_PICTURES=<folder>`, run with `--ignored`.
-#[test]
-#[ignore = "a film"]
-fn film_of_helpers_at_work() {
-    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-    std::fs::create_dir_all(&folder).unwrap();
-    let mut s = talk(&format!("{}wait", many(5).1));
-    s.until("all five", |s| s.says(".talk-says") == "Waiting for 5 helpers");
-    s.window.ui.set_viewport(860.0, 520.0, 2.0);
-    s.over_nothing();
-    s.window.rate.screen = 120.0;
-    s.run(600.0);
-    for way in ["shines", "turns"] {
-        if way == "turns" {
-            for it in s.all(".gleam") {
-                s.window.ui.painted_mut::<crate::signs::Gleam>(it).unwrap().turns = true;
-            }
-            s.window.ui.add_sheet("turns", ".who:has(> .gleam) > .ico:first-child { opacity: 0 }");
-        }
-        // From the beginning of a round.
-        let before = crate::clock::light(&s.window.ui);
-        s.run(crate::clock::WORDS - before - 100.0);
-        for n in 0..300 {
-            s.pictures.invalidate();
-            s.moment();
-            s.picture(&folder.join(format!("{way}-{n:04}.png")));
-        }
-    }
-}
-
 const ANSWERS: [&str; 2] = ["Prices is right.", "Till is right."];
 
 /// Two that help answer in the same moment, when the test says so. `more`: what the talk does after it began them.
@@ -7678,8 +7612,8 @@ fn asks(all: &[&str]) -> String {
         .collect()
 }
 
-/// Who needs the person has the hexagon everywhere, on the line of a helper too, and who works the seven cells. A light
-/// goes over those.
+/// Who needs the person has the blue question everywhere, on the line of a helper too, there at the foot of its icon. Who works has
+/// an arc there.
 #[test]
 fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
     let start = |name: &str, words: &str| format!("tool start {{\"words\": \"{words}\", \"name\": \"{name}\"}}\n");
@@ -7695,15 +7629,15 @@ fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
     s.until("one asks", |s| s.all(".crew-glass .helps").len() == 3 && s.all(".crew-glass .helps.calls-you").len() == 1);
     assert_eq!(
         (
-            s.all(".crew-glass .calls-you .needs .ico").len(),
-            s.all(".crew-glass .calls-you .who").len(),
+            s.all(".crew-glass .calls-you .who > .needs").len(),
+            s.all(".crew-glass .who > .runs").len(),
             s.all(".crew-glass .who").len()
         ),
-        (1, 0, 2)
+        (1, 2, 3)
     );
     assert!(s.says(".crew-glass .calls-you").contains("Needs you"));
     s.run(600.0);
-    let looks = s.rect(s.all(".crew-glass .who")[0]).map(|v| v as usize * 2);
+    let looks = s.rect(s.all(".crew-glass .who.works")[0]).map(|v| v as usize * 2);
     let mut seen = std::collections::BTreeSet::new();
     for _ in 0..12 {
         let (image, [x, y, w, h]) = (s.image(), looks);
@@ -7715,9 +7649,9 @@ fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
         );
         s.run(210.0);
     }
-    assert!(seen.iter().all(|it| it.iter().any(|v| *v > 100)), "the cells are seen");
-    // Until 28 December they stood still. Now a light goes over each that is at work: "let those guys move".
-    assert!(seen.len() > 1, "the light goes over them");
+    assert!(seen.iter().all(|it| it.iter().any(|v| *v > 100)), "the icons are seen");
+    // Until 28 December they stood still: "let those guys move". Now an arc goes round at the foot of each that is at work.
+    assert!(seen.len() > 1, "the arc goes round");
 }
 
 /// A helper that broke says so with its sign and its reason, and the ones that are well do not.

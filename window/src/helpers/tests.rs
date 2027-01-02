@@ -205,7 +205,8 @@ fn a_line_says_who_it_is_and_what_it_does_in_one_word() {
     assert!(s.all(".helpers-all .helpers-head").is_empty());
     assert_eq!(s.each(".helpers-line .helpers-model")[2], "GPT-6.3 Astra");
     assert!(s.each(".helpers-line").iter().all(|it| !it.contains("Claude Code")), "{:?}", s.each(".helpers-line"));
-    assert_eq!(s.all(".helpers-line .helpers-model > .ico").len(), 5, "whose it is says its sign");
+    assert_eq!(s.all(".helpers-line .helper-sign > .who[data-agent]").len(), 5, "whose it is says its sign");
+    assert!(s.all(".helpers-line .helpers-model .ico").is_empty(), "and nothing says it once more");
     assert!(s.all(".helpers-line .helper-time").iter().all(|it| !s.window.ui.text_content(*it).is_empty()));
     let lines = s.all(".helpers-line");
     assert!(
@@ -1283,7 +1284,7 @@ fn who_one_goes_on_without_is_quiet_in_the_list_and_starts_again_from_its_page()
         (s.each(".helpers-word").last().cloned(), s.all(".helpers .broke").len()),
         (Some("Dismissed".into()), 0)
     );
-    assert!(s.all(".helpers-list :is(.sign-wrong, .sign-done)").is_empty());
+    assert!(s.all(".helpers-list .sign-wrong").is_empty());
     let mut s = s.again();
     // Nova begins without the list, as with every view that belongs to a talk.
     super::sees(&mut s.window.nova, of);

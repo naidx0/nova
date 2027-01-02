@@ -83,16 +83,17 @@
 .list > .line.bye { order: var(--was); }
 /* The ground of a line while it goes over another (`passes` in glide.rs): that of the list, and on glass one that hides. */
 .left { --lifts: var(--window); }
-.left:is(.glass, .over) { --lifts: var(--raised); }
+/* `--glass-ground` is what one sees of its glass over the page, for what has to look as the list does. */
+.left:is(.glass, .over) { --lifts: var(--raised); --glass-ground: color-mix(in srgb, var(--solid) 88%, var(--page)); }
 .line.holds { --high: calc(var(--tall) * 1px); --gap: 0px; height: calc(var(--high) + var(--gap)); padding-top: var(--gap); overflow: hidden; }
 .holds + .line.holds { --gap: 2px; }
 .line.bye { height: 0; overflow: visible; opacity: 0; transition: opacity var(--row) var(--lands); }
 .line.bye .session { background: none; }
 .line.holds.bye { height: 0; padding-top: 0; overflow: visible; }
 
-.session { position: relative; height: var(--high); border-radius: var(--r-row); }
-.session:hover { background: var(--raised); }
-.session.on { background: var(--chosen); }
+.session { position: relative; height: var(--high); border-radius: var(--r-row); --ground: var(--glass-ground, var(--lifts)); }
+.session:hover { background: var(--raised); --ground: var(--raised); }
+.session.on { background: var(--chosen); --ground: var(--chosen); }
 .what { display: flex; flex-direction: column; justify-content: center; gap: 5px; width: 100%; height: 100%; padding: 0 12px 0 28px; border-radius: var(--r-row); }
 .what:has(.at-foot) { gap: 4px; }
 /* With two lines a row is as high as what it says. The name, its sign and what one can do stand at the top of it, so none of
@@ -200,12 +201,8 @@
 .where-it-works > .fades { margin-right: 0; }
 .unsent { flex: none; display: grid; }
 .unsent .ico { width: 14px; height: 14px; color: var(--row-works); }
-/* Who helps, one over the edge of the other: what lies under the next one ends 1.5 before it, on every ground. */
-.crew { flex: none; display: flex; align-items: center; height: 14px; transition: opacity var(--row) var(--lands); }
-.crew-one { flex: none; width: 14px; height: 14px; }
-.crew-one + .crew-one { margin-left: -5px; }
-.crew-one:has(+ .crew-one) { clip-path: polygon(0 0, 100% 0, 100% 4%, 65% 24%, 65% 76%, 100% 96%, 100% 100%, 0 100%); }
-.crew-one > *, .crew-one .ico { width: 14px; height: 14px; }
+/* Who helps. Its ground is that of the row. */
+.crew { flex: none; display: flex; align-items: center; height: 14px; margin-right: -2px; transition: opacity var(--row) var(--lands); }
 .crew-more { margin-left: 5px; }
 .wants { color: var(--words); }
 .asks .wants { color: var(--ask-words); }

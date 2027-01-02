@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use nova_desk::came::Id;
 use nova_desk::notice::About;
+use nova_desk::through::At;
 use nova_desk::{Hold, Onto, Show, Side, TabId, View};
 use nova_model::brain::Kind as Came;
 use nova_model::{How, Kind, Letter, MAIL, Ms, PersonId, ThingId, WorkspaceId, rooms::May};
@@ -27,6 +28,7 @@ use crate::pages;
 use crate::press::{drawn_in, item, press};
 use crate::reach;
 use crate::rooms;
+use crate::signs;
 use crate::start::Icon;
 use crate::table::{self, Does, Place, Taken, What};
 use crate::top;
@@ -113,10 +115,10 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
 
 impl Taken for Given {
     fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-        let feed = self.letters.first().map_or("", |it| &it.feed);
+        let (feed, about) = self.letters.first().map_or(("", ""), |it| (&it.feed, &it.about));
         match &self.source {
             Some((kind, name)) if nova.desk.came().feed(feed).is_none() => came::logo(doc, at, feed, *kind, name),
-            _ => sign(doc, at, nova, feed),
+            _ => sign(doc, at, nova, feed, about),
         }
     }
 
@@ -991,8 +993,13 @@ impl Taken for Held {
     }
 }
 
-/// The sign of its source, by its key.
-pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, feed: &str) -> NodeId {
+/// The sign of its source, by its key. What a session asks has the icon of its provider. `about`: what it is of (`went::about_of`).
+pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, feed: &str, about: &str) -> NodeId {
+    if let Some(About::Need(need)) = nova_desk::went::about_of(about)
+        && let Some(agent) = crate::control::inbox::asker(nova, At::Need(need))
+    {
+        return signs::helps(doc, at, agent, signs::Stands::Named);
+    }
     if feed.is_empty() {
         return ui!(retain doc, at => <span class="logo"><i:{Icon::Cell}/></span>);
     }

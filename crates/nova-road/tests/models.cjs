@@ -18,7 +18,7 @@ test("after a tap on a model all rows stay under the finger", async t => {
         if (path === "client.mjs") return route.fulfill({contentType:"text/javascript", body:""})
         if (path === "dots.mjs") {
             const drawings = ["mark", "icons"].map(it => readFileSync(join(root, "docs/ideas/third", it + ".js"), "utf8"))
-            return route.fulfill({contentType:"text/javascript", body:drawings.join("\n") + "\nexport {ICONS,mark}; export const CELL='', WHO=[], INKS=[]"})
+            return route.fulfill({contentType:"text/javascript", body:drawings.join("\n") + "\nexport {ICONS,mark}; export const MAKERS={'':''}"})
         }
         const file = [join(web, path), join(root, "assets", path), join(root, "assets/fonts", path),
             ...["own", "carbon"].map(kit => join(root, "window/icons", kit, path.split("/").pop()))].find(existsSync)

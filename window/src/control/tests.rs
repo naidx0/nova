@@ -673,7 +673,8 @@ fn those_that_are_settled_one_after_the_other_are_one_line_with_one_undo() {
     s.until("all of them again", |s| s.window.nova.desk.all_agents().len() == 3);
 }
 
-/// What failed is red and what is at its limit rests, here as in the list. Blue is a question and nothing else.
+/// What failed is red and what is at its limit rests, here as in the list, at the foot of the icon of whoever asks (#755). Blue is a
+/// question and nothing else.
 #[test]
 fn what_failed_has_the_sign_of_the_list_and_not_that_of_a_question() {
     let mut s = Screen::new();
@@ -694,7 +695,7 @@ fn what_failed_has_the_sign_of_the_list_and_not_that_of_a_question() {
         // On its line, and beside the table when it is read.
         let line = format!("#mail-{}", super::inbox::id_of(nova_desk::through::At::Need(need)));
         let has = |s: &Screen, at| {
-            [".needs", ".cut", ".held"].map(|it| !s.window.ui.query_all_in(at, it).unwrap().is_empty())
+            [".needs", ".sign-wrong", ".held"].map(|it| !s.window.ui.query_all_in(at, it).unwrap().is_empty())
         };
         let on_line = has(&s, s.one(&format!("{line} .mail-sign")));
         s.press(&line);
@@ -2743,7 +2744,10 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     assert!(s.all(&format!("{row} .needs")).is_empty(), "no question");
     inbox(&mut s);
     let card = s.says(".need-in");
-    assert!(!s.all(".need-in .need-mark .cut").is_empty() && s.all(".need-in .needs").is_empty(), "red there, too");
+    assert!(
+        !s.all(".need-in .need-mark .who > .sign-wrong").is_empty() && s.all(".need-in .needs").is_empty(),
+        "red there, too"
+    );
     assert!(!card.contains("stopped trying"), "stuck card should not say stopped trying beside Try again: {card}");
     assert!(card.contains("Try again"), "{card}");
 

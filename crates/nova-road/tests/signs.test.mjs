@@ -51,7 +51,7 @@ test("with less motion the light stays in its place and gets brighter and darker
 async function kit(calm) {
     const all = {sees: undefined, next: undefined, now: 0, lights: new Map()}
     const node = tag => {
-        const it = {tagName: tag.toUpperCase(), dataset: {}, style: {}, isConnected: true, classList: {toggle() {}}, append() {}, setAttribute() {}, addEventListener() {}}
+        const it = {tagName: tag.toUpperCase(), dataset: {}, style: {}, isConnected: true, classList: {toggle() {}}, append(...its) { this.its = its }, setAttribute() {}, addEventListener() {}}
         if (tag !== "canvas") return it
         it.getContext = () => ({clearRect() {}, beginPath() {}, lineTo() {}, fill() { all.lights.set(it, [...all.lights.get(it) ?? [], this.globalAlpha]) }})
         return it
@@ -61,7 +61,7 @@ async function kit(calm) {
         IntersectionObserver: class { constructor(sees) { all.sees = its => sees(its.map(target => ({target, isIntersecting: true}))) } observe() {} unobserve() {} },
         document: {hidden: false, addEventListener() {}, querySelectorAll: () => [], getElementById: () => ({...node("div"), firstChild: node("div")}), createElement: node},
     })
-    const dots = "data:text/javascript,export const CELL = 1, ICONS = {}, INKS = {}, WHO = {}, mark = it => it.getContext('2d')"
+    const dots = "data:text/javascript,export const ICONS = {}, MAKERS = {claude:'claude', '':'other'}, mark = it => it.getContext('2d')"
     const words = readFileSync(new URL("../web/kit.mjs", import.meta.url), "utf8")
         .replace(/from "\.\/(\w+)\.mjs"/g, (_, name) => `from "${name === "dots" ? dots : new URL(`../web/${name}.mjs`, import.meta.url)}"`)
     all.kit = await import("data:text/javascript;base64," + Buffer.from(words + `\n// ${calm}`).toString("base64"))
@@ -81,6 +81,18 @@ test("a sign that is made anew has the light that all the others have at that mo
     const second = all.kit.logo(14, "ring")
     assert.ok(all.lights.get(first)[0] < .7, "in the middle of a breath")
     assert.deepEqual(all.lights.get(second), all.lights.get(first))
+})
+
+test("who helps has the icon of whoever makes its agent, and how it stands at its foot", async () => {
+    const {who} = (await kit(0)).kit, looks = (...of) => { const it = who(...of); return [it.innerHTML, it.className, it.its?.[0].className] }
+    assert.equal(who("claude", "working").its[0].dataset.busy, "ring", "the arc that whoever works has")
+    assert.deepEqual(looks("claude", "asleep"), ["claude", "who", "foot asleep"])
+    assert.deepEqual(looks("claude", "seen"), ["claude", "who", "foot done seen"])
+    assert.deepEqual(looks("claude", ""), ["claude", "who", undefined])
+    assert.deepEqual(looks("claude", "asks"), ["claude", "who", "foot asks"])
+    assert.deepEqual(looks("claude", "stopped"), ["claude", "who", "foot wrong"])
+    assert.deepEqual(looks("claude", "halted"), ["claude", "who", "foot stopped"])
+    for (const none of ["mine", "", undefined, "constructor"]) assert.equal(looks(none, "fresh")[0], "other", "a quiet sign of its own")
 })
 
 test("the sign of a computer that is away does not stop the others", async () => {

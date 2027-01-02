@@ -231,7 +231,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                 if !crew.is_empty() { <div class="about-crew">
                                     for (id, fares) in crew.iter().copied().take(shown), key = id {
                                         <p>
-                                            {|doc: &mut Document, at| super::helper(doc, at, id, fares, gone.is_some())}
+                                            {|doc: &mut Document, at| signs::helps(doc, at, nova.desk.provider(id), super::helper(fares, gone.is_some()))}
                                             {|doc: &mut Document, at| helps(doc, at, nova, id, &it.nick)}
                                         </p>
                                     }
@@ -267,7 +267,7 @@ fn helps(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, home: &str) -
     ui!(retain doc, at => <span class="about-helps">
         <span class="about-who fades">{nova.desk.thing(id).map_or("", |it| &*it.name)}</span>
         <span class="about-with">
-            if !agent.is_empty() { <i:{marks::agent(&agent)}/> }
+            if !agent.is_empty() { <i:{marks::agent(&agent)} style={marks::colour(&agent)}/> }
             if let Some(model) = model { <span class="about-model">{model}</span> }
             if let Some(on) = on { <span class="about-on">{on}</span> }
         </span>
