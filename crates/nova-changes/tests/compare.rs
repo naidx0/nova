@@ -28,3 +28,21 @@ fn only_what_is_different_is_there_with_two_lines_around_it() {
     assert!(!all[3].marks.is_empty(), "the word that is another one is marked");
     assert!(compare("a\nb", "a\nb").is_empty());
 }
+
+/// A program writes a whole file in one line. One reads how it begins, and is told how much more of it there is.
+#[test]
+fn of_a_very_long_line_only_the_beginning_is_there() {
+    let long = |end: &str| format!("{}{end}", "é".repeat(500_000));
+    let all = compare(&format!("a\n{}", long("one")), &format!("b\n{}", long("three")));
+    let says: Vec<_> = all.iter().map(|it| (it.is, it.n, it.text.len(), it.cut)).collect();
+    let want = [
+        (Is::Removed, 1, 1, 0),
+        (Is::Removed, 2, 2_000, 499_003),
+        (Is::Added, 1, 1, 0),
+        (Is::Added, 2, 2_000, 499_005),
+    ];
+    assert_eq!(says, want);
+    // What is marked lies in what is there.
+    let all = compare(&format!("cold {}", long("")), &format!("warm {}", long("")));
+    assert_eq!(all.iter().map(|it| &it.marks[..]).collect::<Vec<_>>(), [[(0, 4)], [(0, 4)]]);
+}

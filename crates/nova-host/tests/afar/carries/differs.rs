@@ -443,3 +443,321 @@ async fn what_could_not_go_back_is_kept_until_the_thirty_days_are_over() {
     let back = undoes(&mut near, vec![id], vec![]).await;
     assert!(back[0].gone && back[0].why.is_some(), "{back:?}");
 }
+
+/// A setting that both have, each with its own.
+async fn frames() -> (Two, Seat, Seat) {
+    let (it, mut near, mut far) = Two::new().await;
+    for (seat, value) in [(&mut near, "night"), (&mut far, "black")] {
+        asks_for(seat, AskCarry::Has(vec![setting("frame", value)])).await.unwrap();
+    }
+    (it, near, far)
+}
+
+/// The one of the other computer takes the place of this one.
+async fn takes(seat: &mut Seat, key: &str) -> Uuid {
+    let all = looks(seat).await;
+    swaps(&brings(seat, says(Stays::There, std::slice::from_ref(the(&all, key)))).await)[0]
+}
+
+/// It goes back, or why it does not.
+async fn back(seat: &mut Seat, id: Uuid) -> Option<String> {
+    undoes(seat, vec![id], vec![]).await.remove(0).why
+}
+
+/// What a window still has to set.
+async fn waits(seat: &mut Seat) -> Vec<String> {
+    swapped(seat).await.into_iter().filter_map(|it| it.sets).collect()
+}
+
+fn frame(value: &str) -> Vec<(String, String)> {
+    vec![("frame".into(), value.into())]
+}
+
+/// The file of an engine, while that one works in it.
+fn beside_it(home: &Path) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(home.join("nova.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db
+}
+
+/// The disk says no to one kind of word, as a full one does to all of them, until `allows`.
+fn denies(home: &Path, what: &str) {
+    let says = format!("CREATE TRIGGER denied BEFORE {what} BEGIN SELECT RAISE(ABORT, 'the disk says no'); END");
+    beside_it(home).execute_batch(&says).unwrap();
+}
+
+fn allows(home: &Path) {
+    beside_it(home).execute_batch("DROP TRIGGER denied").unwrap();
+}
+
+/// A window set what came, and its word of that is still on the way when the person takes it back. That word is about the one
+/// that came, so the way back stays.
+#[tokio::test]
+async fn a_late_word_that_it_is_set_ends_no_undo() {
+    let (_it, mut near, _far) = frames().await;
+    let id = takes(&mut near, "frame").await;
+    asks_for(&mut near, AskCarry::Has(vec![setting("frame", "black")])).await.unwrap();
+    assert_eq!(back(&mut near, id).await, None);
+    asks_for(&mut near, AskCarry::Set(vec![id])).await.unwrap();
+    assert_eq!(sets(&mut near).await, frame("night"));
+    assert!(swapped(&mut near).await.is_empty());
+}
+
+/// No window was open, so nobody has set any of it. Only what was said last is to be set, also when both go back.
+#[tokio::test]
+async fn a_setting_that_came_twice_is_set_to_what_was_said_last() {
+    for at_once in [true, false] {
+        let (_it, mut near, mut far) = frames().await;
+        let first = takes(&mut near, "frame").await;
+        asks_for(&mut far, AskCarry::Has(vec![setting("frame", "paper")])).await.unwrap();
+        let second = takes(&mut near, "frame").await;
+        assert_eq!(waits(&mut near).await, ["paper"]);
+        if at_once {
+            let came = undoes(&mut near, vec![first, second], vec![]).await;
+            let came: Vec<_> = came.into_iter().map(|it| (it.id, it.why)).collect();
+            assert_eq!(came, [(first, None), (second, None)], "each gets its answer, in the order of the question");
+        } else {
+            assert_eq!((back(&mut near, second).await, back(&mut near, first).await), (None, None));
+        }
+        assert_eq!(waits(&mut near).await, ["night"]);
+        // What was to be set before means nothing any more.
+        asks_for(&mut near, AskCarry::Set(vec![first, second])).await.unwrap();
+        assert_eq!(sets(&mut near).await, frame("night"));
+        assert!(swapped(&mut near).await.is_empty());
+    }
+}
+
+/// Of each kind another one took the place two times. One press for both brings what was here first, and not the one between.
+#[tokio::test]
+async fn what_came_twice_goes_back_to_the_first_with_one_press() {
+    let Both { it, mut near, mut far, _keeps } = both().await;
+    let (home, there) = (it.folders[0].path().to_owned(), it.folders[1].path().to_owned());
+    let (own, was) = (plugins(&mut near).await, args(&shop(&near)));
+    let whole = files(&home.join(".agents/skills"));
+    let all = looks(&mut near).await;
+    let mut ids = swaps(&brings(&mut near, says(Stays::There, &all)).await);
+
+    // Each of them is another one over there by now.
+    skill(&there, "notes", "As it is later");
+    asks_for(&mut far, AskCarry::Has(vec![setting("frame", "paper")])).await.unwrap();
+    let (later, other) = (tempfile::tempdir().unwrap(), Shop::new());
+    let tea = plugins(&mut far).await[0].id;
+    gets(&mut far, Get::Server(AskServer::RemovePlugin { id: tea })).await.unwrap();
+    plugs(&mut far, later.path(), "tea", NOVA).await;
+    let before = shop(&far).id;
+    far.does(Act::Server(DoServer::Drop { id: before })).await;
+    add(&there, &text(&other, "KEY-of-the-desk-s3cret-9876543210")).await.unwrap();
+    until(&mut far, "the other shop", |s| shop(s).id != before).await;
+    let all = looks(&mut near).await;
+    assert!(all.len() == 4 && all.iter().all(|it| it.here.is_some()), "{all:#?}");
+    ids.extend(swaps(&brings(&mut near, says(Stays::There, &all)).await));
+    assert!(notes(&home).contains("As it is later"));
+
+    let came = undoes(&mut near, ids.clone(), vec![]).await;
+    assert!(came.iter().all(|it| it.why.is_none()), "{came:?}");
+    assert_eq!(came.iter().map(|it| it.id).collect::<Vec<_>>(), ids);
+    assert_eq!(files(&home.join(".agents/skills")), whole);
+    assert_eq!(plugins(&mut near).await, own);
+    let works = |s: &Seat| servers(s).get("shop").is_some_and(|it| args(it) == was && it.works == Works::Yes);
+    until(&mut near, "its own service with its own key", works).await;
+    assert_eq!(sets(&mut near).await, frame("night"));
+    assert!(swapped(&mut near).await.is_empty());
+}
+
+/// A kill in the middle of an undo, and a start at which Nova may not write there. The one from before waits for the next try,
+/// be it a start or a press, and the person can see that there is something to do.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_undo_that_a_start_cannot_end_is_not_given_up() {
+    // Nothing is forbidden to root.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let Both { mut it, mut near, far: _far, _keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    let skills = home.join(".agents/skills");
+    let may = |mode| {
+        fs::set_permissions(&skills, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    };
+    for by in ["a start", "a press"] {
+        let id = takes(&mut near, "notes").await;
+        it.ends(0);
+        let mut left = written(&home, id).unwrap();
+        (left["moving"], left["undone"]) = (true.into(), true.into());
+        leaves(&home, id, &left);
+        fs::remove_dir_all(skills.join("notes")).unwrap();
+        may(0o555);
+        it.starts(0);
+        near = it.seat(0).await;
+        let listed = swapped(&mut near).await.len();
+        let no = undoes(&mut near, vec![id], vec![]).await;
+        if by == "a start" {
+            it.ends(0);
+            may(0o755);
+            it.starts(0);
+            near = it.seat(0).await;
+        } else {
+            may(0o755);
+            assert_eq!(back(&mut near, id).await, None);
+        }
+        assert!(notes(&home).contains("As I like it"), "{by}: {}", notes(&home));
+        assert!(no[0].why.is_some() && !no[0].gone && listed == 1, "{by}: {listed}, {no:?}");
+        assert!(swapped(&mut near).await.is_empty());
+        assert!(the(&looks(&mut near).await, "notes").decided);
+    }
+}
+
+/// The folder went aside, and the disk took no word of that. It is here again at once, on the way there as on the way back.
+#[tokio::test]
+async fn a_skill_that_went_aside_without_a_word_of_it_is_here_again() {
+    let Both { it, mut near, far: _far, _keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    let skills = home.join(".agents/skills");
+    let before = files(&skills);
+    let all = looks(&mut near).await;
+    let one = says(Stays::There, std::slice::from_ref(the(&all, "notes")));
+    let aside = "INSERT ON kept WHEN new.kind = 'skills gone' AND json_extract(new.json, '$.moving') = 0";
+    denies(&home, aside);
+    let came = brings(&mut near, one.clone()).await;
+    allows(&home);
+    assert!(came[0].why.is_some() && came[0].swap.is_none(), "{came:?}");
+    assert_eq!(files(&skills), before);
+    assert!(swapped(&mut near).await.is_empty());
+
+    let id = swaps(&brings(&mut near, one).await)[0];
+    assert!(notes(&home).contains("As it is now"));
+    denies(&home, aside);
+    let why = back(&mut near, id).await;
+    allows(&home);
+    assert!(!notes(&home).is_empty(), "one of the two is here: {why:?}");
+    assert_eq!(back(&mut near, id).await, None);
+    assert_eq!(files(&skills), before);
+}
+
+/// The disk takes no word that they went back. All four are as they were, and the next press brings each of them.
+#[tokio::test]
+async fn an_undo_that_cannot_be_written_down_can_be_pressed_again() {
+    let Both { it, mut near, far: _far, _keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    let (own, was) = (plugins(&mut near).await, args(&shop(&near)));
+    let whole = files(&home.join(".agents/skills"));
+    let all = looks(&mut near).await;
+    let ids = swaps(&brings(&mut near, says(Stays::There, &all)).await);
+    denies(&home, "DELETE ON kept WHEN old.kind = 'carries-swapped'");
+    let no = undoes(&mut near, ids.clone(), vec![]).await;
+    let (plugin, sets_it) = (plugins(&mut near).await, waits(&mut near).await);
+    allows(&home);
+    assert!(no.iter().all(|it| it.why.is_some() && !it.gone), "{no:?}");
+    assert!(plugin.len() == 1 && plugin != own && sets_it == ["black"], "{plugin:?} {sets_it:?}");
+
+    let came = undoes(&mut near, ids, vec![]).await;
+    assert!(came.iter().all(|it| it.why.is_none()), "{came:?}");
+    assert_eq!(files(&home.join(".agents/skills")), whole);
+    assert_eq!(plugins(&mut near).await, own);
+    let works = |s: &Seat| servers(s).get("shop").is_some_and(|it| args(it) == was && it.works == Works::Yes);
+    until(&mut near, "its own service with its own key", works).await;
+    assert_eq!(sets(&mut near).await, frame("night"));
+    assert!(looks(&mut near).await.iter().all(|it| it.decided), "and nobody offers the two again");
+}
+
+/// At the start one row cannot be read, so nobody can tell which plugins are here. That is not the same as none: the one that
+/// came stays the only one, and as soon as one can look again it goes back as always.
+#[tokio::test]
+async fn what_nobody_can_look_at_is_not_taken_for_missing() {
+    let (mut it, mut near, mut far) = Two::new().await;
+    let home = it.folders[0].path().to_owned();
+    // No service comes with these, so nothing but their name keeps two of them apart.
+    let bundles = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    for (seat, at, words) in [(&mut near, &bundles[0], "Hot"), (&mut far, &bundles[1], "Cold")] {
+        let brew = at.path().join("skills/brew");
+        fs::create_dir_all(&brew).unwrap();
+        fs::write(brew.join("SKILL.md"), format!("---\nname: brew\ndescription: {words}\n---\n{words}.\n")).unwrap();
+        fs::create_dir_all(at.path().join(".claude-plugin")).unwrap();
+        fs::write(at.path().join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
+        adds(seat, at.path(), "tea").await;
+    }
+    let own = plugins(&mut near).await;
+    let id = takes(&mut near, "tea").await;
+    let came = plugins(&mut near).await;
+    assert!(came.len() == 1 && came != own, "{came:?}");
+    it.ends(0);
+    let mut left = written(&home, id).unwrap();
+    left["moving"] = true.into();
+    leaves(&home, id, &left);
+    let row = "INSERT INTO kept VALUES ('plugins', x'00', '{}')";
+    beside_it(&home).execute_batch(row).unwrap();
+    it.starts(0);
+    near = it.seat(0).await;
+    beside_it(&home).execute_batch("DELETE FROM kept WHERE kind = 'plugins' AND id = x'00'").unwrap();
+    assert_eq!(plugins(&mut near).await, came);
+    assert_eq!(swapped(&mut near).await.len(), 1);
+    assert_eq!(back(&mut near, id).await, None);
+    assert_eq!(plugins(&mut near).await, own);
+}
+
+/// A kill in the middle, and something else of the person has the name by then. Theirs stays, and so does the way back.
+#[tokio::test]
+async fn what_stands_in_the_way_after_a_kill_hides_no_way_back() {
+    let Both { mut it, mut near, far: _far, _keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    let was = shop(&near);
+    let id = takes(&mut near, "shop").await;
+    until(&mut near, "the other one", |s| shop(s).id != was.id).await;
+    let other = shop(&near).id;
+    near.does(Act::Server(DoServer::Drop { id: other })).await;
+    let mine = Shop::new();
+    add(&home, &text(&mine, "KEY-of-my-own-s3cret-5555555555")).await.unwrap();
+    it.ends(0);
+    let mut left = written(&home, id).unwrap();
+    left["moving"] = true.into();
+    leaves(&home, id, &left);
+    it.starts(0);
+    near = it.seat(0).await;
+    until(&mut near, "a shop", |s| servers(s).contains_key("shop")).await;
+    let now = shop(&near);
+    assert!(now.id != was.id && now.id != other, "{now:?}");
+    assert_eq!(swapped(&mut near).await.len(), 1);
+    let no = undoes(&mut near, vec![id], vec![]).await;
+    assert!(no[0].why.is_some() && !no[0].gone, "{no:?}");
+    near.does(Act::Server(DoServer::Drop { id: now.id })).await;
+    assert_eq!(back(&mut near, id).await, None);
+    let works = |s: &Seat| {
+        let it = servers(s).remove("shop");
+        it.is_some_and(|it| it.id == was.id && args(&it) == args(&was) && it.works == Works::Yes)
+    };
+    until(&mut near, "the one from before with its own key", works).await;
+}
+
+/// Only how the lines end is another one, or whether there is one more end. That is no file that one cannot read.
+#[tokio::test]
+async fn a_file_of_which_only_the_line_ends_differ_says_so() {
+    let Both { it, mut near, far: _far, _keeps } = both().await;
+    let put = |at: usize, name: &str, body: &[u8]| {
+        fs::write(it.folders[at].path().join(".agents/skills/notes").join(name), body).unwrap();
+    };
+    for (name, here, there) in [
+        ("ends.md", &b"one\ntwo\n"[..], &b"one\r\ntwo\r\n"[..]),
+        ("image.png", b"\x89PNG\r\n\x1a\n\x00one", b"\x89PNG\r\n\x1a\n\x00two"),
+        ("last.md", b"one\ntwo", b"one\ntwo\n"),
+        ("words.md", b"one\r\ntwo\r\n", b"one\nthree\n"),
+    ] {
+        put(0, name, here);
+        put(1, name, there);
+    }
+    put(1, "empty.md", b"");
+    let all = looks(&mut near).await;
+    let one = says(Stays::There, std::slice::from_ref(the(&all, "notes"))).remove(0);
+    let Ok(GotCarry::Words(all)) = asks_for(&mut near, AskCarry::Words { road: ROAD.into(), one }).await else {
+        panic!("no words")
+    };
+    let said: Vec<_> = all.iter().map(|it| (&*it.path, it.lines.is_empty(), json!(it)["ends"] == true)).collect();
+    let want = [
+        ("SKILL.md", false, false),
+        ("empty.md", true, false),
+        ("ends.md", true, true),
+        ("image.png", true, false),
+        ("last.md", true, true),
+        ("words.md", false, false),
+    ];
+    assert_eq!(said, want);
+}

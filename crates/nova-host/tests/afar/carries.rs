@@ -85,6 +85,11 @@ async fn plugs(seat: &mut Seat, at: &Path, name: &str, server: &str) -> Plugin {
     put(".mcp.json", json!({"mcpServers": {name: {"command": server, "args": ["pretend-server", at]}}}).to_string());
     let hook = json!({"type": "command", "command": "echo ran > ran.txt"});
     put("hooks/hooks.json", json!({"hooks": {"SessionStart": [{"hooks": [hook]}]}}).to_string());
+    adds(seat, at, name).await
+}
+
+/// What lies in this folder is added, all of it.
+async fn adds(seat: &mut Seat, at: &Path, name: &str) -> Plugin {
     let folder = at.display().to_string();
     let Got::Plugins(all) = gets(seat, Get::Server(AskServer::Preview { folder: folder.clone() })).await.unwrap()
     else {

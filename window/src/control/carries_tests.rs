@@ -502,6 +502,30 @@ fn a_file_that_is_too_long_for_the_sheet_says_so() {
     a.run(16.0);
 }
 
+/// Of a file with other line ends, and of a line that nobody reads to its end, one is told what there is to know.
+#[test]
+fn line_ends_and_very_long_lines_say_what_they_are() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    for (s, end, word) in [(&a, "\r\n", "there"), (&b, "\n", "here")] {
+        let tea = s.window.nova.data.join(".agents/skills/tea");
+        std::fs::write(tea.join("ends.md"), ["Warm the pot.", "Wait.", ""].join(end)).unwrap();
+        std::fs::write(tea.join("packed.js"), format!("{word} {}", "x".repeat(300_000))).unwrap();
+    }
+    visits(&mut b, "1 only on Studio, 3 different");
+    b.press("#over-choose-0");
+    b.run(500.0);
+    b.press("#side-0-1-see");
+    b.until("the files", |s| s.says(".differs-words").contains("packed.js"));
+    let says = b.says(".differs-words");
+    assert!(says.contains("ends.mdOnly the line ends are different"), "{says}");
+    let mut more = b.each(".differs-words .ch-after");
+    more.sort_unstable();
+    assert_eq!(more, ["298005 more characters", "298006 more characters"]);
+    assert!(b.each(".differs-words .ch-text").iter().all(|it| it.len() < 2_100), "no more than one reads");
+    a.run(16.0);
+}
+
 /// The line on the first page is news for a day. On the page of this computer it goes back for as long as it can.
 #[test]
 fn what_another_computer_changed_goes_back_from_the_page_of_this_one() {
