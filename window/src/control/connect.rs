@@ -51,6 +51,8 @@ pub struct Plugs {
     /// Somebody came back to add the next one while it was still on its way, and stays there.
     pub stays: bool,
     wants: Vec<(ServerId, Far)>,
+    /// The plugin that somebody just added, by its name, until it is said of all that came with it whether it works.
+    plugin: Option<String>,
     just: Vec<(ServerId, f64)>,
     /// The same of an agent, by its name.
     signed: Vec<(String, f64)>,
@@ -207,8 +209,8 @@ pub fn came(nova: &mut Nova) {
 impl Plugs {
     /// The page is gone, and with it what was typed. What is on its way goes on.
     pub fn leave(&mut self) -> Self {
-        let Self { wants, just, signed, by, outside, yes, asked, .. } = std::mem::take(self);
-        Self { wants, just, signed, by, outside, yes, asked, ..Self::default() }
+        let Self { wants, plugin, just, signed, by, outside, yes, asked, .. } = std::mem::take(self);
+        Self { wants, plugin, just, signed, by, outside, yes, asked, ..Self::default() }
     }
 
     /// They are there, and the person wants them to work.
@@ -221,8 +223,23 @@ impl Plugs {
     }
 
     /// Somebody connected it here, and it is not said yet whether it works.
-    pub fn is_coming(&self, at: At) -> bool {
-        matches!(at, At::Connected(Row::Server(id)) if self.wants.iter().any(|it| it.0 == id))
+    pub fn is_coming(&self, d: &Desk, at: At) -> bool {
+        match at {
+            At::Connected(Row::Server(id)) => self.wants.iter().any(|it| it.0 == id),
+            At::Plugin(id) => self.plugin_of(d).is_some_and(|it| it.id == id),
+            _ => false,
+        }
+    }
+
+    fn plugin_of(&self, d: &Desk) -> Option<works::Plugged> {
+        let name = self.plugin.as_ref()?;
+        works::plugins(d).into_iter().find(|it| it.name == *name)
+    }
+
+    /// Nothing of the plugin that was just added is tried any longer.
+    fn plugin_stands(&self, d: &Desk) -> bool {
+        let tried = |id: &ServerId| d.server(*id).is_some_and(|it| it.works != Works::Trying);
+        self.plugin_of(d).is_some_and(|it| it.servers.iter().all(tried))
     }
 
     pub fn is_just(&self, id: ServerId) -> bool {
@@ -262,12 +279,16 @@ impl Plugs {
     fn due(&self, d: &Desk, clock: f64) -> bool {
         self.just.iter().map(|it| it.1).chain(self.signed.iter().map(|it| it.1)).any(|until| clock >= until)
             || self.wants.iter().any(|(id, far)| Self::next(d, *id, *far).is_some())
+            || self.plugin_stands(d)
     }
 
     /// Gives whether somebody came back from the browser and it works, and the talks that waited for one that is there now.
     fn turn(&mut self, d: &mut Desk, clock: f64) -> (bool, Vec<(ThingId, &'static Service)>) {
         self.just.retain(|(_, until)| clock < *until);
         self.signed.retain(|(_, until)| clock < *until);
+        if self.plugin_stands(d) {
+            self.plugin = None;
+        }
         let (mut back, mut on) = (false, vec![]);
         for (id, far) in std::mem::take(&mut self.wants) {
             let Some(next) = Self::next(d, id, far) else {
@@ -869,12 +890,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                         }
                         <div class="plug-acts">
                             <button id="plugin-add" class="act main" disabled={!(0..plugin.parts.len()).any(|i| selected(plugin.defaults, i))} on:click={press({
-                                let (id, folder) = (plugin.id, unquoted(words).to_owned());
+                                let (id, name, folder) = (plugin.id, plugin.name.clone(), unquoted(words).to_owned());
                                 let chosen: Vec<_> = (0..plugin.parts.len()).filter(|&i| selected(plugin.defaults, i)).collect();
                                 move |n| links(n, |p, d| {
                                     p.plugs.words.clear();
                                     p.plugs.toggled.clear();
                                     p.plugs.came = true;
+                                    p.plugs.plugin = Some(name.clone());
                                     d.added = None;
                                     d.ask_server(AskServer::Install { folder: folder.clone(), id, selected: chosen.clone() });
                                 })
