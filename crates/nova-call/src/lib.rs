@@ -47,27 +47,27 @@ pub const LATER: u8 = 6;
 const PIECE: usize = 512 << 10;
 
 pub const HELP: &str = "\
-nova ask NAME [--key FILE]           ask the person for a key. It goes into FILE, or on the screen
+nova ask NAME [--key FILE]           ask the user for a key and save it to FILE, or print it
 nova new --agent AGENT WORDS         start a session in this folder
       [--folder FOLDER] [--model MODEL] [--effort EFFORT] [--name NAME] [--file FILE]...
-nova list                            the sessions that this program started
-nova follow ID                       what happens there, until it rests
-nova say ID WORDS [--file FILE]...   say more. With --now into the work that runs
-nova cancel ID                       stop what works there
+nova list                            list the sessions this program started
+nova follow ID                       show what a session does until it finishes
+nova say ID WORDS [--file FILE]...   send a message. --now: add it to the running task
+nova cancel ID                       stop a session
 
-new and say: --follow shows what happens, --wait only the answer at the end. For WORDS, - reads them from stdin.
-All: --json one line of JSON each, --key FILE or NOVA_KEY the key, --data FOLDER the folder of another Nova.
+new and say: --follow shows progress, --wait only the final answer. Use - as WORDS to read from stdin.
+All: --json prints one line of JSON per entry, --key FILE or NOVA_KEY sets the key, --data FOLDER uses another Nova's data.
 
-For the person, in a terminal of their own:
-nova door                            which programs may, what they did last, and who asks
-nova door open | close               programs can come, or none can
-nova door yes DIGITS [--may ask]     let the one in that shows these digits. It may read, ask, auto or all
-nova door no DIGITS
-nova door may NAME ask               the same for one that is in already
-nova door end NAME                   take the yes back
+For you, in your own terminal:
+nova door                            list connected programs, their last activity and new requests
+nova door open | close               allow other programs to connect, or block them all
+nova door yes DIGITS [--may ask]     allow the program that shows these digits: read, ask, auto or all
+nova door no DIGITS                  don't allow it
+nova door may NAME ask               change what a connected program can do
+nova door end NAME                   remove a program's access
 
-Ends with 0 done, 1 the work failed, 2 wrong words, 3 Nova is not there or closed to programs, 4 not allowed,
-5 stopped, 6 not now.";
+Exit codes: 0 done, 1 failed, 2 invalid command, 3 Nova isn't running or blocks other programs, 4 not allowed,
+5 stopped, 6 try again later.";
 
 /// Whether this first word is one for here.
 pub fn is_call(word: &str) -> bool {
@@ -94,9 +94,12 @@ pub fn program(args: impl Iterator<Item = String>, folder: Option<PathBuf>) -> E
 }
 
 fn runs(args: Vec<String>, folder: Option<PathBuf>, says: &mut Says) -> Result<u8, Stop> {
-    let words = Words::of(args).map_err(|words| Stop::new(WORDS, format!("{words} `nova new --help` says more.")))?;
-    let folder =
-        words.data.clone().or(folder).ok_or_else(|| Stop::new(WORDS, "Say with --data where Nova keeps its work."))?;
+    let words = Words::of(args).map_err(|words| Stop::new(WORDS, format!("{words} For help: nova new --help")))?;
+    let folder = words
+        .data
+        .clone()
+        .or(folder)
+        .ok_or_else(|| Stop::new(WORDS, "Can't find Nova's data folder. Set it with --data."))?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -192,10 +195,10 @@ fn may_write(file: &Path) -> Result<(), Stop> {
             if folder.is_dir() {
                 Ok(())
             } else {
-                Err(Stop::new(WORDS, format!("There is no folder {}.", folder.display())))
+                Err(Stop::new(WORDS, format!("The folder {} doesn't exist.", folder.display())))
             }
         }
-        _ => Err(Stop::new(WORDS, format!("{} is something else already.", file.display()))),
+        _ => Err(Stop::new(WORDS, format!("{} already exists and isn't a key. Choose another file.", file.display()))),
     }
 }
 
@@ -225,10 +228,7 @@ fn key(file: Option<&Path>) -> Result<String, Stop> {
     if !key.is_empty() {
         return Ok(key.into());
     }
-    Err(Stop::new(
-        FORBIDDEN,
-        "It has no key. `nova ask NAME --key FILE` asks the person for one, and --key FILE uses it.",
-    ))
+    Err(Stop::new(FORBIDDEN, "No key. Get one with `nova ask NAME --key FILE`, then use --key FILE."))
 }
 
 /// `-` is what comes on stdin.
@@ -237,7 +237,7 @@ fn given(text: String) -> Result<String, Stop> {
         return Ok(text);
     }
     let mut text = String::new();
-    io::stdin().read_to_string(&mut text).map_err(|e| Stop::new(WORDS, format!("The words did not come: {e}.")))?;
+    io::stdin().read_to_string(&mut text).map_err(|e| Stop::new(WORDS, format!("Couldn't read from stdin: {e}.")))?;
     Ok(text)
 }
 

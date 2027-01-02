@@ -117,11 +117,11 @@ impl Words {
                 None => (arg, None),
             };
             if !["--data", "--key", "--json"].contains(&&*flag) && !takes(&word).contains(&&*flag) {
-                return Err(format!("`{word}` does not know {flag}."));
+                return Err(format!("Unknown option for `{word}`: {flag}."));
             }
             if ["--json", "--follow", "--wait", "--now"].contains(&&*flag) {
                 if with.is_some() {
-                    return Err(format!("{flag} takes nothing."));
+                    return Err(format!("{flag} doesn't take a value."));
                 }
                 match &*flag {
                     "--follow" => flags.follow = true,
@@ -132,7 +132,7 @@ impl Words {
                 continue;
             }
             let Some(with) = with.or_else(|| args.next()).filter(|it| !it.is_empty()) else {
-                return Err(format!("{flag} needs a word behind it."));
+                return Err(format!("{flag} needs a value."));
             };
             match &*flag {
                 "--data" => flags.data = Some(with.into()),
@@ -147,7 +147,7 @@ impl Words {
             }
         }
         if flags.follow && flags.wait {
-            return Err("Either --follow or --wait.".into());
+            return Err("Use either --follow or --wait, not both.".into());
         }
         let hears = match (flags.follow, flags.wait) {
             (true, _) => Hears::All,
@@ -162,14 +162,14 @@ impl Words {
 fn does(word: &str, plain: Vec<String>, flags: &mut Flags) -> Result<Does, String> {
     let mut plain = plain.into_iter();
     let thing = |id: Option<String>| -> Result<ThingId, String> {
-        let id = id.ok_or(format!("`{word}` needs the id of a session. `nova list` says them."))?;
+        let id = id.ok_or(format!("`{word}` needs a session ID. To see them: nova list."))?;
         // The link of a session that Nova copies is the same.
-        id.trim_start_matches("nova://").parse().map(ThingId).map_err(|_| format!("{id} is no id of a session."))
+        id.trim_start_matches("nova://").parse().map(ThingId).map_err(|_| format!("{id} isn't a session ID."))
     };
     let text = |rest: Vec<String>| {
         let text = rest.join(" ");
         if text.trim().is_empty() {
-            Err(format!("`{word}` needs words, or - to read them from stdin."))
+            Err(format!("`{word}` needs a message, or - to read it from stdin."))
         } else {
             Ok(text)
         }
@@ -178,7 +178,7 @@ fn does(word: &str, plain: Vec<String>, flags: &mut Flags) -> Result<Does, Strin
         "ask" => Does::Ask { name: text(plain.by_ref().collect())? },
         "new" => Does::Start {
             folder: flags.folder.take().unwrap_or_else(|| ".".into()),
-            agent: flags.agent.take().ok_or("Say with --agent who should do it.")?,
+            agent: flags.agent.take().ok_or("Choose an agent with --agent.")?,
             model: flags.model.take(),
             effort: flags.effort.take(),
             name: flags.name.take(),
@@ -195,10 +195,10 @@ fn does(word: &str, plain: Vec<String>, flags: &mut Flags) -> Result<Does, Strin
         },
         "cancel" => Does::Cancel { thing: thing(plain.next())? },
         "door" => Does::Door(door(&mut plain, flags.may)?),
-        _ => return Err(format!("Nova does not know {word:?}.")),
+        _ => return Err(format!("Unknown command: {word:?}.")),
     };
     match plain.next() {
-        Some(more) => Err(format!("`{word}` does not know {more:?}.")),
+        Some(more) => Err(format!("Unknown argument for `{word}`: {more:?}.")),
         None => Ok(does),
     }
 }
@@ -209,7 +209,7 @@ const RIGHTS: [(&str, Rights); 4] =
 
 pub fn rights(word: &str) -> Result<Rights, String> {
     let all = RIGHTS.map(|it| it.0).join(", ");
-    RIGHTS.iter().find(|it| it.0 == word).map(|it| it.1).ok_or(format!("What it may is one of {all}."))
+    RIGHTS.iter().find(|it| it.0 == word).map(|it| it.1).ok_or(format!("Choose one of: {all}."))
 }
 
 pub fn word_of(rights: Rights) -> &'static str {
@@ -219,7 +219,7 @@ pub fn word_of(rights: Rights) -> &'static str {
 fn door(plain: &mut impl Iterator<Item = String>, may: Option<Rights>) -> Result<Door, String> {
     let does = plain.next();
     if may.is_some() && does.as_deref() != Some("yes") {
-        return Err("--may goes with `door yes`.".into());
+        return Err("--may only works with `door yes`.".into());
     }
     let mut next =
         |what: &str| plain.next().ok_or(format!("`door {}` needs {what}.", does.as_deref().unwrap_or_default()));
@@ -230,9 +230,9 @@ fn door(plain: &mut impl Iterator<Item = String>, may: Option<Rights>) -> Result
         // Without a word about it, it asks first.
         Some("yes") => Door::Yes { code: next("the four digits")?, may: may.unwrap_or(Rights::Asks) },
         Some("no") => Door::No { code: next("the four digits")? },
-        Some("may") => Door::May { name: next("the name of a program")?, may: rights(&next("what it may")?)? },
+        Some("may") => Door::May { name: next("the name of a program")?, may: rights(&next("what it can do")?)? },
         Some("end") => Door::End { name: next("the name of a program")? },
-        Some(other) => return Err(format!("`door` does not know {other:?}.")),
+        Some(other) => return Err(format!("Unknown argument for `door`: {other:?}.")),
     })
 }
 

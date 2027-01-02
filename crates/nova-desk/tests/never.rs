@@ -276,7 +276,15 @@ fn what_a_person_reads_has_none_of_the_words_that_only_nova_used() {
         ]
     );
     let mut all = vec![];
-    for of in ["window/src", "crates/nova-desk/src", "crates/nova-setup/src", "crates/nova-road/web"] {
+    for of in [
+        "window/src",
+        "crates/nova-desk/src",
+        "crates/nova-setup/src",
+        "crates/nova-call/src",
+        "crates/nova-server/src",
+        "crates/nova-keys/src",
+        "crates/nova-road/web",
+    ] {
         files(&top().join(of), &mut all);
     }
     assert!(all.len() > 200, "they were found: {}", all.len());

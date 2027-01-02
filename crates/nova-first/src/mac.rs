@@ -111,7 +111,7 @@ pub fn awake() -> Option<Awake> {
     // SAFETY: both words live until the call returns, and an `NSString` is a `CFString`.
     let no = unsafe {
         let what = ns_string!("PreventUserIdleSystemSleep");
-        IOPMAssertionCreateWithName(what, ON, ns_string!("An agent works in Nova"), &mut id)
+        IOPMAssertionCreateWithName(what, ON, ns_string!("An agent is working in Nova"), &mut id)
     };
     (no == 0).then_some(Awake(id))
 }
@@ -159,7 +159,7 @@ pub struct Work(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 pub fn work() -> Work {
     let what = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep | NSActivityOptions::LatencyCritical;
     Work(
-        NSProcessInfo::processInfo().beginActivityWithOptions_reason(what, ns_string!("Something moves in the window")),
+        NSProcessInfo::processInfo().beginActivityWithOptions_reason(what, ns_string!("Something is moving in the window")),
     )
 }
 
