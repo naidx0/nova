@@ -1115,7 +1115,7 @@ fn what_another_computer_changed_here_is_said_and_goes_back_from_here() {
     let has = |it: &AskCarry| matches!(it, AskCarry::Has(all) if all.iter().any(|it| it.key == "frame" && it.value.as_deref() == Some("black")));
     assert!(asked[..set].iter().any(has), "{asked:?}");
     // After a day it is no news, and goes back all the same.
-    assert!(two.app.desk.carry_changed(true)[0].1.ends_with("changed 4"));
+    assert!(two.app.desk.carry_changed(true)[0].1.ends_with("changed 4 items"));
     two.app.desk.carry_changed_back("Studio", false);
     two.rest();
     assert!(
