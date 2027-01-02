@@ -250,7 +250,7 @@ async fn nobody_waits_for_the_look_whether_there_is_room() {
     assert!(programs.none(), "it was started twice");
 }
 
-/// The agent hears the sentences at its start. One that was written down after that would be missing.
+/// Other rights make it begin anew. What is remembered does not: no session is told that.
 #[tokio::test]
 async fn what_changed_while_it_waited_it_knows_all_the_same() {
     let folder = tempfile::tempdir().unwrap();
@@ -264,15 +264,15 @@ async fn what_changed_while_it_waited_it_knows_all_the_same() {
         count += 1;
         w.until("the program", |_| starts() == count).await;
         if let Some(act) = changes {
+            count += usize::from(matches!(act, Act::Rights(_)));
             w.ok(act).await;
-            count += 1;
         }
         sends(&mut w, &soon, "say Hello").await;
         w.until("the answer", |w| w.words(soon.thing) == ["Hello"]).await;
         assert_eq!(starts(), count);
     }
     let all = told(folder.path());
-    assert!(all.iter().any(|line| line.contains("Red is the colour of the house.")), "{all:?}");
+    assert!(!all.iter().any(|line| line.contains("Red is the colour of the house.")), "{all:?}");
     assert!(all.iter().any(|line| line == "rights Asks"), "{all:?}");
 }
 

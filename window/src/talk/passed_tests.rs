@@ -8,7 +8,6 @@ use super::opened_tests::{a_turn, failed, puts, whole};
 use super::tests::{hears_in, thing};
 use crate::tests::Screen;
 
-const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
 const PATTERNS: [&str; 3] = [r"apiKey\.resolve|getApiKey|resolveAuth", "getApiKey", r"modelOf\(|\.own\b"];
 
 const LOOKS: [&str; 4] = ["black", "ultra", "night", "dusk"];
@@ -89,7 +88,7 @@ fn busy_turn(helper: ThingId, other: ThingId) -> Vec<Body> {
             all.push(from(other, SAYS[(n / 8 + 2) % 7]));
         }
         if n == 20 || n == 44 {
-            all.push(Body::Note(SHORTENED.into()));
+            all.push(Body::Compacted(Default::default()));
         }
     }
     all
@@ -120,13 +119,13 @@ fn many_messages_of_others_are_one_row_each_and_the_work_goes_on_as_one() {
     let here = thing(&s);
     let all = busy_turn(helper, other);
     let (quiet, _): (Vec<_>, Vec<_>) =
-        all.clone().into_iter().partition(|it| !matches!(it, Body::Said(_) | Body::Note(_)));
+        all.clone().into_iter().partition(|it| !matches!(it, Body::Said(_) | Body::Compacted(_)));
     hears_in(&mut s, here, quiet);
     let had = rows(&s);
     hears_in(&mut s, here, all.clone());
     assert_eq!(rows(&s), had + 1, "one row for the one that has none yet: {}", s.text());
     let says = s.text();
-    assert!(!says.contains("shortened its memory"), "{says}");
+    assert!(!says.contains("shortened its memory") && !says.contains("Memory compacted"), "{says}");
     assert!(!says.contains("resolveAuth") && !says.contains(r"\b"), "a raw pattern: {says}");
     let row = s.says(".row-hops");
     assert!(row.contains("Old receipts") && row.contains("7 messages"), "{row}");
@@ -312,8 +311,7 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
             let of = |s: &mut Screen, what: &str| {
                 s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.5).collect::<Vec<_>>()
             };
-            let (hops, work) =
-                (of(&mut s, ".row-hops .work-head"), of(&mut s, if over { ".told-quiet" } else { ".told-does" }));
+            let (hops, work) = (of(&mut s, ".row-hops .work-head"), of(&mut s, ".told-does"));
             assert!(hops.len() == 2 && !work.is_empty(), "{wide}: {}", s.text());
             let (left, right) = (hops[0][0], hops[0][0] + hops[0][2]);
             // The part that they came into is folded, and they stay (99, #743): at the edge of the words, over the steps of the next.
@@ -329,7 +327,7 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
                 "{wide}: {many:?} and {right}"
             );
             let failed = of(&mut s, ".told-now .told-wrong");
-            assert_eq!(failed.is_empty(), over, "the step that failed says so in its line");
+            assert!(!failed.is_empty(), "the step that failed says so in its line, also when the turn is opened");
             assert!(failed.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6), "{wide}: {failed:?} and {right}");
             let says = of(&mut s, ".row-hops .hop-line");
             assert!(says.iter().all(|it| it[2] > 60.0), "{wide}: nothing of its words is left: {says:?}");

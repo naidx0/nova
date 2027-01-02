@@ -27,7 +27,7 @@ fn arrives(out: usize) -> Screen {
         tells(data, "agents.json", &json!(all.into_iter().enumerate().map(one).collect::<Vec<_>>()));
     });
     connected(&mut s);
-    s.until("the agents", |s| s.all(".shop-side :is(.shop-line, .shop-need)").len() > 6);
+    s.until("the agents", |s| s.all("#to-agents .shop-logos .ico").len() > 6);
     s.over_nothing();
     s.run(400.0);
     s
@@ -59,7 +59,7 @@ fn comes_to_all(s: &mut Screen) {
 #[test]
 fn what_needs_the_person_stands_at_the_top_once_and_opens() {
     let mut s = arrives(1);
-    assert_eq!(s.each(".shop-side h3"), ["Needs you", "Services", "Agents", "Computers"]);
+    assert_eq!(s.each(".shop-side h3"), ["Needs you", "Services", "Computers"]);
     assert_eq!(s.each(".shop-needs .shop-need b"), ["Devin"]);
     assert_eq!(s.says(".shop-needs .shop-need .act"), "Sign in");
     assert!(!s.each(".shop-yours .shop-line b").contains(&"Devin".to_owned()), "once is enough");
@@ -68,21 +68,26 @@ fn what_needs_the_person_stands_at_the_top_once_and_opens() {
     // A press on its name opens it, and the way back leads to the list.
     s.press("#program-1");
     s.run(300.0);
-    assert_eq!(s.says(".shop-side h2"), "Devin");
-    assert!(s.all(".shop-needs").is_empty());
+    assert_eq!(s.says(".shop-side h2"), "Agents");
+    assert!(s.all(".shop-needs").is_empty() && s.all("#open-program-1").len() == 1);
     s.press("#shop-shut");
     s.run(300.0);
     assert_eq!(s.says(".shop-side h2"), "Connections");
 }
 
 #[test]
-fn what_works_is_one_line_each_and_says_nothing_but_its_name() {
+fn the_agents_are_one_line_that_comes_first_and_leads_to_their_page() {
     let mut s = arrives(0);
     assert!(s.all(".shop-needs").is_empty());
-    assert!(s.works("#program-3") && s.says("#program-3") == "Codex", "{}", s.says(".shop-side"));
-    s.press("#program-3");
+    assert!(s.works("#to-agents") && s.says("#to-agents") == "Agents", "{}", s.says(".shop-side"));
+    assert!(s.all(".shop-side [id^=\"program-\"]").is_empty(), "each of them once, on that page");
+    let first = s.all(".shop-side .shop-line")[0];
+    assert_eq!(first, s.one("#to-agents"));
+    assert_eq!(s.all("#to-agents .shop-logos .ico").len(), 8, "one sees whom it is about");
+    s.press("#to-agents");
     s.run(300.0);
-    assert_eq!(s.says(".shop-side h2"), "Codex");
+    assert_eq!(s.says(".shop-side h2"), "Agents");
+    assert_eq!(s.says("#program-3"), "Codex");
 }
 
 #[test]
@@ -170,6 +175,44 @@ fn what_one_just_connected_and_does_not_work_gets_its_line_under_the_pointer_too
     });
     let mut s = arrives(0);
     super::tests::connects(&mut s, &link);
+    s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
+    s.run(400.0);
+    s.over_nothing();
+    s.run(100.0);
+    s.over(s.one(".shop-side .shop-in"));
+    s.run(100.0);
+    assert!(s.all(".shop-needs").is_empty(), "nobody knows yet: {}", s.says(".shop-side"));
+    waits.store(false, std::sync::atomic::Ordering::SeqCst);
+    s.until("it does not answer", |s| {
+        matches!(s.window.nova.desk.servers()[0].works, nova_model::servers::Works::No(_))
+    });
+    s.run(400.0);
+    assert_eq!(s.all(".shop-needs .shop-need").len(), 1, "{}", s.says(".shop-side"));
+}
+
+/// And for a plugin, whose row tells how the server in it stands. It stood in the list with its fault, and the part that needs
+/// the person did not come until the pointer went away.
+#[test]
+fn a_plugin_that_one_just_added_and_does_not_work_gets_its_line_under_the_pointer_too() {
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let link = format!("http://{}/mcp", door.local_addr().unwrap());
+    let waits = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let it = Arc::clone(&waits);
+    super::orchard::serve(door, move |_, _, _| {
+        while it.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
+    });
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::create_dir(bundle.path().join(".claude-plugin")).unwrap();
+    std::fs::write(bundle.path().join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
+    let servers = json!({"mcpServers": {"tea": {"type": "http", "url": link}}});
+    std::fs::write(bundle.path().join(".mcp.json"), servers.to_string()).unwrap();
+    let mut s = arrives(0);
+    super::tests::connects(&mut s, bundle.path().to_str().unwrap());
+    s.until("the preview", |s| s.all("#plugin-add").len() == 1);
+    s.press("#plugin-add");
     s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
     s.run(400.0);
     s.over_nothing();

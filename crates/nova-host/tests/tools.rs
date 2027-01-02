@@ -516,13 +516,13 @@ async fn what_is_remembered_is_there_in_the_same_folder_and_not_elsewhere() {
     assert!(p.does(same, &find).await[0].contains("We never charge twice"));
     let elsewhere = p.does(away, &find).await;
     assert!(!elsewhere[0].contains("We never"), "{elsewhere:?}");
-    // At the start it is simply there: the only difference between the two.
+    // At its start no session is told of it, in the same folder as little as elsewhere.
     let abouts: Vec<usize> = told(p.folder.path())
         .iter()
         .filter_map(|l| l.strip_prefix("start fine resume=None about=")?.parse().ok())
         .collect();
     assert_eq!(abouts.len(), 3);
-    assert!(abouts[1] > abouts[2] + "We never charge twice".len() && abouts[0] == abouts[2], "{abouts:?}");
+    assert!(abouts.iter().all(|it| *it == abouts[0]), "{abouts:?}");
 
     // A better one takes its place and says so.
     let id = p.w.memories.values().next().unwrap().id;
@@ -3177,6 +3177,22 @@ fn the_first_words_have_a_place_for_what_only_the_person_says() {
     }
 }
 
+/// "No headings, no bold" made Nova cram sentences into a table with five columns, without one link. And whoever was to show a
+/// change of a look gave links to pages, because the two fences for that stood only in what one asks for.
+#[test]
+fn the_first_words_say_how_a_list_reads_and_where_a_look_is_shown() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    assert!(!nova.contains("No headings") && !nova.contains("no bold"), "{nova}");
+    for word in ["bold headings", "bullets", "https", "4 columns"] {
+        assert!(nova.contains(word), "{word}: {nova}");
+    }
+    for (who, text) in [("a session", first), ("Nova itself", nova)] {
+        for word in ["`compare`", "`pictures`", "target/proof/", ".png | Before", "HTML"] {
+            assert!(text.contains(word), "{who}, {word}: {text}");
+        }
+    }
+}
+
 /// Its own answers need no word of it. Who draws a page asks for its parts, and hears all of them once.
 #[tokio::test]
 async fn show_says_what_a_page_is_made_of_when_it_is_asked_for() {
@@ -3495,8 +3511,8 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("inbox", "`inbox` with words"),
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
-        ("settings", "Settings, General, Agents"),
-        ("permissions", "What agents may do"),
+        ("settings", "Connections, Agents"),
+        ("permissions", "Agent permissions"),
         ("window", "`borrow` asks"),
     ] {
         for (name, given) in [("find", json!({"words": words})), ("read", json!({"what": words}))] {
@@ -4026,6 +4042,14 @@ fn the_standing_text_is_short() {
     let words = |text: &str| text.split_whitespace().count();
     assert!(words(include_str!("../src/nova.md")) < 340);
     assert!(words(include_str!("../src/thread.md")) < 160);
+}
+
+/// "Stop collecting so much memory": a session keeps a sentence when the person asks for that, and Nova as it sees fit.
+#[test]
+fn a_session_is_told_to_keep_only_what_it_is_asked_to() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    assert!(first.contains("Only when they ask: remember.") && !first.contains("How they want"));
+    assert!(nova.contains("How they want things, and your role: remember."));
 }
 
 /// A question waits a week for a reply without keeping a program running.
@@ -4703,7 +4727,7 @@ async fn while_the_passwords_are_locked_the_talk_says_where_they_are_opened() {
         let page = p.w.pages[pages + 1].page;
         let tells = |opens: Option<&str>, signed_in| {
             let tells = OnItsWay { page, opens: opens.map(Into::into), signed_in };
-            Up::Paged { id: Uuid::new_v4(), answer: PageAnswer { tells: Some(tells), ..Default::default() } }
+            Up::Paged { id: uuid::Uuid::new_v4(), answer: PageAnswer { tells: Some(tells), ..Default::default() } }
         };
         let waits = "Waiting for Windows Hello on Desk.";
         p.w.send(tells(Some("Windows Hello on Desk"), false));
@@ -4747,4 +4771,44 @@ async fn a_no_to_a_sign_in_holds_until_the_person_writes_something_new() {
     assert!(p.w.words(one).iter().any(|it| it.contains("The person said no")), "{:?}", p.w.words(one));
     goes(&mut p, true).await;
     assert_eq!(p.w.asks(one).len(), 2);
+}
+
+/// A fork has of it what the first one has at the press: a page where it was given, and nothing that the person took back.
+#[tokio::test]
+async fn a_fork_may_read_what_the_first_one_may_at_the_press_and_no_more() {
+    let mut p = Place::new();
+    let (shop, blog) = (p.project("shop").await, p.project("blog").await);
+    let one = p.thread(shop, "Clerk").await;
+    let (diary, prices) = (p.thread(blog, "Diary").await, p.thread(blog, "Prices").await);
+    p.does(diary, "say My diary words.").await;
+    p.does(prices, "say My price words.").await;
+    let page = ThingId::new();
+    let kind = Kind::Page { url: "https://news.example/".into(), profile: Profile::Mine };
+    p.w.ok(Act::Make { id: page, workspace: shop, kind, name: Some("News".into()) }).await;
+    p.w.send(Up::Pages(vec![page]));
+    let (_, mut act) = say(one, "say I have them");
+    if let Act::Say { files, .. } = &mut act {
+        *files = [diary, prices, page].iter().map(|it| format!("nova:{}", it.0)).collect();
+    }
+    p.w.ok(act).await;
+    p.w.ended(one, 1).await;
+    let no = "Do not ask Diary any more.";
+    std::fs::write(p.folder.path().join("plays.json"), json!({no: "say Good"}).to_string()).unwrap();
+    let (_, mut act) = say(one, no);
+    if let Act::Say { by_hand, text, .. } = &mut act {
+        *by_hand = vec![(0, text.len())];
+    }
+    p.w.ok(act).await;
+    p.w.ended(one, 2).await;
+    p.w.ok(Act::Went { id: page, url: "https://bank.example/".into(), title: "Bank".into() }).await;
+    let new = ThingId::new();
+    p.w.ok(Act::Fork { id: new, from: one }).await;
+    p.w.look_at(new).await;
+    let read = |id: ThingId| tool("read", json!({"what": short(id.0)}));
+    for thing in [one, new] {
+        assert!(p.does(thing, &read(diary)).await[0].starts_with("No: "), "{:?}", p.w.words(thing));
+        assert!(p.does(thing, &read(prices)).await[0].contains("My price words."), "{:?}", p.w.words(thing));
+        let said = p.does(thing, &read(page)).await;
+        assert!(said[0].contains("name the page again with @") && p.w.pages.is_empty(), "{said:?}");
+    }
 }

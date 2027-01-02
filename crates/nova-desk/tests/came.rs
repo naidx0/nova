@@ -592,6 +592,47 @@ fn the_same_thing_on_both_computers_is_there_once_and_done_on_both() {
     assert!(back(0) && back(1), "and it is taken back on both");
 }
 
+/// "Not important" goes to both, and its line leaves the list on both. Undo then knew only the one that was pressed, and on the
+/// other computer it stayed not important.
+#[test]
+fn the_same_thing_that_was_not_important_on_both_computers_is_taken_back_on_both() {
+    let mut w = World::both_have_linear();
+    let told = |w: &World, at: usize| -> Vec<_> {
+        let all = w.all[at].came_did.iter();
+        all.filter_map(|it| if let AskBrain::Worth { talk, worth, .. } = it { Some((*talk, *worth)) } else { None })
+            .collect()
+    };
+    w.looks();
+    let shown = w.app.desk.came().shown(w.id(0, 5));
+    w.app.desk.not_worth(&[shown], "1 thing not important");
+    assert_eq!(w.shows(), ["Only here yet", "Of the Studio", "Of the Laptop"], "at once");
+    w.rest();
+    w.app.desk.undo_came();
+    w.rest();
+    assert_eq!((told(&w, 0), told(&w, 1)), (vec![(5, false), (5, true)], vec![(6, false), (6, true)]));
+    w.looks();
+    assert!(w.shows().contains(&"Ship it?"), "{:?}", w.shows());
+}
+
+/// Undo takes back the last press: also while the answer to the one before it is on its way, and when it came meanwhile.
+#[test]
+fn what_was_not_important_is_taken_back_and_not_what_was_done_before_it() {
+    for answered in [false, true] {
+        let mut w = World::new(1);
+        w.all[0].came.push(talk(2, "The second", 20));
+        w.looks();
+        w.app.desk.do_talks(vec![w.id(0, 1)], DoTalk::Done, "Done");
+        w.app.desk.not_worth(&[w.id(0, 2)], "1 thing not important");
+        if answered {
+            w.rest();
+        }
+        w.app.desk.undo_came();
+        w.rest();
+        w.looks();
+        assert_eq!((w.done(0), w.shows()), (1, vec!["The second"]), "answered: {answered}");
+    }
+}
+
 /// One of the two is away: the thing is still there once, and that one hears of it when it is back, once.
 #[test]
 fn what_is_done_with_the_same_thing_reaches_the_one_that_was_away_too() {

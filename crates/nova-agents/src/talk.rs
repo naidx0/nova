@@ -11,8 +11,8 @@ use crate::{
 };
 use nova_model::health::Span;
 use nova_model::{
-    Answer, AskKind, Call, CallState, Choice, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Spent, Step, Tool,
-    Wants, Why,
+    Answer, AskKind, Call, CallState, Choice, Compacted, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Reason,
+    Spent, Step, Tool, Wants, Why,
 };
 use serde_json::Value;
 use std::{
@@ -137,6 +137,10 @@ enum Turn {
 #[derive(Default)]
 pub(crate) struct Desk {
     pub folder: Folder,
+    /// The name of the agent, for the person.
+    label: String,
+    /// Why the request failed that ends this turn, when its driver knows more of it than the words say.
+    reason: Option<Reason>,
     out: Vec<Value>,
     events: Vec<Event>,
     turn: Turn,
@@ -167,6 +171,8 @@ pub(crate) struct Desk {
     shortens: bool,
     /// The prompt that was handed over last asked for nothing else.
     told_to: bool,
+    /// Its memory was compacted, and the next line of the talk has what it still knows.
+    pub compacted: Option<Compacted>,
     /// The call that started the helper whose request is read now.
     pub asker: Option<String>,
     /// The next question is about another browser, and this is the address there. Empty: it does not say one.
@@ -558,14 +564,13 @@ impl Desk {
         }
     }
 
-    pub fn shortened(&mut self) {
+    pub fn shortened(&mut self, it: Compacted) {
         self.shortens(false);
-        self.events.push(Event::Shortened);
+        self.events.push(Event::Shortened(it));
     }
 
-    pub fn summed(&mut self, name: &str) {
-        self.shortens(false);
-        self.events.push(Event::Summed(name.into()));
+    pub fn measured(&mut self, used: u64) {
+        self.events.push(Event::Measured(used));
     }
 
     pub fn left(&mut self, count: usize, names: Vec<String>) {
@@ -818,6 +823,11 @@ impl Desk {
         }
     }
 
+    /// Said right before a turn ends: what its program calls this place in the talk.
+    pub fn place(&mut self, place: &str) {
+        self.events.extend((!place.is_empty()).then(|| Event::Place(place.into())));
+    }
+
     /// Said before the turn ends at a limit, when that is not surely the everyday one: nothing may go on by itself and pay.
     pub fn pays(&mut self, pays: bool) {
         self.events.extend(pays.then_some(Event::Pays));
@@ -855,9 +865,10 @@ impl Desk {
         let why = match why {
             Why::Done => Why::Done,
             _ if self.stopping => Why::Stopped,
-            Why::Failed(words) => Why::Failed(plain(&words)),
+            Why::Failed(words) => self.failed(&words),
             why => why,
         };
+        self.reason = None;
         self.flush_previews();
         // The program said that the turn is over and not that they are.
         if why == Why::Done {
@@ -893,12 +904,30 @@ impl Desk {
         }
     }
 
+    /// A request failed: the status of the answer, where its program tells it, its name for the error, and its words.
+    pub fn refuses(&mut self, status: Option<u64>, name: &str, words: &str) -> Why {
+        self.reason = Some(Reason::of(status, &format!("{name} {words}")));
+        Why::Failed(words.into())
+    }
+
+    /// In the words that a person reads, and the reason before it.
+    fn failed(&mut self, words: &str) -> Why {
+        let reason = self.reason.unwrap_or_else(|| Reason::of(None, words));
+        if reason != Reason::Other {
+            self.events.push(Event::Refused(reason));
+        }
+        Why::Failed(plain(&reason.says(&self.label, words)))
+    }
+
     /// The program is of no use any more.
     pub fn gone(&mut self, why: Why) {
         if self.gone {
             return;
         }
         self.gone = true;
+        if let Some(it) = self.compacted.take() {
+            self.shortened(it);
+        }
         self.own_ended(None, Why::CutOff);
         self.ended(None, Why::CutOff);
         // Without a receipt the turn ends with these marked unsure.
@@ -909,7 +938,7 @@ impl Desk {
         for (key, first) in std::mem::take(&mut self.outs) {
             self.events.extend(first.map(|taken| Event::Steered { key, taken }));
         }
-        let why = if let Why::Failed(words) = why { Why::Failed(plain(&words)) } else { why };
+        let why = if let Why::Failed(words) = why { Why::Failed(plain(&nova_model::plainly(&words))) } else { why };
         self.events.push(Event::Gone(why));
     }
 }
@@ -1020,7 +1049,7 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
         };
         match begin(&args) {
             Ok(process) => {
-                let desk = Desk::new(Folder::new(&start.folder));
+                let desk = Desk { label: label.clone(), ..Desk::new(Folder::new(&start.folder)) };
                 let tree = speak_with(process, (args, begin), speak, desk, tells, (into.clone(), short.clone())).await;
                 // As long as this holds `into`, whoever waits for its end does.
                 tree.gone().await;

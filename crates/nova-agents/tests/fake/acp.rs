@@ -76,8 +76,14 @@ pub fn known(who: &'static str) {
     if env::args().skip(1).eq(["usage", "--json"]) {
         return usage();
     }
+    let args: Vec<_> = env::args().skip(1).collect();
+    if args.last().is_some_and(|it| it == "logout") {
+        // With that beside it, it says that nobody is signed in.
+        let place = env::current_exe().unwrap_or_default().with_file_name("signed out");
+        return std::fs::write(place, args.join(" ")).unwrap_or_default();
+    }
     let start = start();
-    if env::args().skip(1).collect::<Vec<_>>().ends_with(&["login".into(), "--status".into()]) {
+    if args.ends_with(&["login".into(), "--status".into()]) {
         let out = start == "signed out" || beside_it("signed out").is_some();
         std::process::exit(i32::from(who != "antigravity" || out));
     }
@@ -769,6 +775,7 @@ impl Fake for Acp {
                     End::Stopped => ("cancelled", ""),
                     End::Failed(words) => ("error", words),
                     End::Limit => ("rate_limit", ""),
+                    End::NoAnswer(_) => ("error", ""),
                 };
                 let usage = json!({"inputTokens": 7, "outputTokens": 2, "totalTokens": 9});
                 let end = json!({"sessionUpdate": "turn_completed", "prompt_id": "task-completed-7",
@@ -794,6 +801,10 @@ impl Fake for Acp {
             End::Failed(words) => {
                 self.running = false;
                 fail(&self.prompt, -32603, words);
+            }
+            End::NoAnswer(says) => {
+                self.running = false;
+                send(json!({"jsonrpc": "2.0", "id": self.prompt, "error": says}));
             }
             // As OpenCode says it.
             End::Limit => send(json!({"jsonrpc": "2.0", "id": self.prompt, "error": {

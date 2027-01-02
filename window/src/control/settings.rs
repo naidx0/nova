@@ -3,7 +3,9 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::door::PROGRAMS;
-use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, LEARNS, MAY, SEARCH, Setting, TELLS_NOBODY, Way};
+use nova_desk::settings::{
+    AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, GLASS, LEARNS, MAY, SEARCH, Setting, Sheet, TELLS_NOBODY, Way,
+};
 use nova_desk::{BOX_KEYS, BROKE, Command, Ground, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
@@ -17,7 +19,7 @@ use crate::float::Under;
 use crate::nova::Nova;
 use crate::over::rights::{self, ALLOWS};
 use crate::pages::IMPORTED;
-use crate::press::{choice, hand, press, taken, typing};
+use crate::press::{along_with, choice, hand, press, taken, typing};
 use crate::rove::{several, several_drawn};
 use crate::setup::OFF;
 use crate::signs::boxed::{AT_HEADS, Of, boxed};
@@ -29,15 +31,16 @@ const SHOW: &str = "Show in Finder";
 const SHOW: &str = "Show in Explorer";
 
 /// What is no setting of the desk, with other words for it, and where it stands. Rare: under "More".
-const OTHERS: [(&str, &str, List, bool, &str); 15] = [
+const OTHERS: [(&str, &str, List, bool, &str); 16] = [
     ("Set up", "start begin onboarding", List::SetUp, false, ""),
     (
         "Connections",
-        "services agents accounts computers devices pair phone skills plugins mcp servers mail email gmail slack github passwords websites sign login log out",
+        "services accounts computers devices pair phone skills plugins mcp servers mail email gmail slack github passwords websites sign login log out",
         List::Connected,
         false,
         "",
     ),
+    ("Agents", "providers accounts models plans install add update sign login log out", List::Agents, false, ""),
     ("Shortcuts", "shortcuts keyboard hotkeys keybindings", List::Keys, false, ""),
     // As it was called before its pages had names of their own.
     ("General", "", List::Appearance, false, ""),
@@ -64,11 +67,11 @@ const OTHERS: [(&str, &str, List, bool, &str); 15] = [
     (
         crate::left::bring::NAME,
         "old continue resume history bring over other programs t3 code claude codex omp grok",
-        List::Agents,
+        List::Sessions,
         false,
         "#import-sessions",
     ),
-    (PROGRAMS, "scripts ask door start sessions cli", List::Agents, true, "#programs-open"),
+    (PROGRAMS, "scripts ask door start sessions cli", List::Sessions, true, "#programs-open"),
     (super::came::SORTS, "inbox letters mail rules model", List::Notifications, true, "#came-reader"),
 ];
 const KEPT_IN: &str = "Your data is stored in";
@@ -118,7 +121,7 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
         words.iter().all(|part| its.split([' ', ',']).any(|word| word.starts_with(part)))
     };
     let there = |list: List, name: &str| {
-        (list == List::Connected || super::SETTINGS.iter().any(|it| it.0 == list))
+        (super::AWAY.iter().any(|it| it.0 == list) || super::SETTINGS.iter().any(|it| it.0 == list))
             && (name != super::came::SORTS || super::came::has_reader(&nova.desk))
             && (name != PROGRAMS || !nova.desk.doors().is_empty())
             && (name != ALLOWS || cfg!(target_os = "macos"))
@@ -128,12 +131,37 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
     let ways: Vec<_> = OTHERS.into_iter().filter(|it| there(it.2, it.0) && fits(it.0, it.1)).collect();
     ui!(retain doc, at =>
         <div class="settings-page">
-            for it in all.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
+            for it in all.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.sheet() == Sheet::Agents { leads(doc, at, it) } else { own_line(doc, at, nova, page, it) }}</div> }
             for (name, _, list, rare, what) in ways.iter().copied(), key = name {
                 <button class="row settings-goes-there" on:click={press(move |n| super::to_row(n, list, rare, if what.is_empty() { ".set-list.on".into() } else { format!(".settings-page {what}") }))}>
                     <span class="fades">{name}</span><i:{Icon::ChevronRight12} class="caret"/></button>
             }
             if all.is_empty() && ways.is_empty() { <p class="settings-none" role="status">"No results"</p> }
+        </div>
+    )
+}
+
+/// It stands on the page for agents, and there alone.
+fn leads(doc: &mut Document, at: NodeId, it: &Setting) -> NodeId {
+    let key = it.key;
+    ui!(retain doc, at =>
+        <button class="row settings-goes-there" on:click={press(move |n| super::to_setting(n, key))}>
+            <span class="fades">{it.name}</span><i:{Icon::ChevronRight12} class="caret"/></button>
+    )
+}
+
+/// What is set once for all agents, at the end of their page.
+pub fn for_agents(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let mut all: Vec<_> = nova.desk.settings().into_iter().filter(|it| it.sheet() == Sheet::Agents).collect();
+    all.sort_by_key(Setting::place);
+    let (lets, all): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.key == MAY);
+    ui!(retain doc, at =>
+        <div class="roster-all">
+            if !lets.is_empty() { {|doc: &mut Document, at| may::draw(doc, at, nova)} }
+            if !all.is_empty() {
+                <h3 class="shop-head">"All agents"</h3>
+                for it in all.iter(), key = it.key { <div>{|doc: &mut Document, at| line(doc, at, nova, it, "")}</div> }
+            }
         </div>
     )
 }
@@ -145,7 +173,7 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
     all.sort_by_key(Setting::place);
     let stays = |it: &Setting| page.changed.as_ref().is_some_and(|all| all.contains(&it.key));
     let (rare, few): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.is_rare() && !stays(it));
-    let doors = if list == List::Agents { nova.desk.doors() } else { vec![] };
+    let doors = if list == List::Sessions { nova.desk.doors() } else { vec![] };
     // Somebody waits for a yes there.
     let asked = doors.iter().any(|it| !it.door.asks.is_empty());
     let programs = !asked && !doors.is_empty();
@@ -163,9 +191,9 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
     let more = page.more;
     ui!(retain doc, at =>
         <div class="settings-page">
-            for it in few.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
+            for it in few.iter(), key = it.key { <div>{|doc: &mut Document, at| own_line(doc, at, nova, page, it)}</div> }
             if list == List::Computers { {|doc: &mut Document, at| this(doc, at, nova)} }
-            if list == List::Agents {
+            if list == List::Sessions {
                 <div class="settings-line"><span>"Sessions from other apps"</span>
                     <button id="import-sessions" class="act" aria-label={crate::left::bring::NAME} on:click={press(crate::left::bring::open_alone)}>"Import"</button></div>
             }
@@ -258,7 +286,7 @@ pub fn head(doc: &mut Document, at: NodeId, name: &str) -> NodeId {
     let (of, sign) = match name {
         AGENTS_MAY => (Of::Agents, Icon::MayAsks),
         "Inbox" => (Of::Letters, Icon::Inbox),
-        "Typing help" => (Of::Memory, Icon::Brain),
+        "Typing help" => (Of::Memory, Icon::Memories),
         PROGRAMS => (Of::Computers, Icon::Terminal),
         // The lines that the window shows.
         _ => (Of::Looks, Icon::List),
@@ -290,7 +318,7 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
     }
     let says = if own(it) { nova.desk.searches().0 } else { it.says(&it.now).to_owned() };
     ui!(retain doc, at =>
-        <div class="settings-line"><span>{name}</span>
+        <div class="settings-line"><span>{name}if key == GLASS { <span class="settings-about glass-for">"For menus and pop-ups"</span><span class="settings-about glass-none">"This screen shows no glass"</span> }</span>
             if it.way == Way::Several {
                 {|doc: &mut Document, at| {
                     let all = it.all.iter().enumerate().map(|(n, (to, says))| (format!("{id}-{to}"), says.clone(), n));
@@ -303,6 +331,12 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
                     match key {
                         "size" => several(doc, at, name, "several settings-size digits", all, now, does),
                         "frame" => several_drawn(doc, at, name, "several look-row", all, now, does, Some(sample)),
+                        GLASS => ui!(retain doc, at =>
+                            <div class="glass-row">
+                                {|doc: &mut Document, at| several(doc, at, name, "several", all, now, does)}
+                                {|doc: &mut Document, at| slide(doc, at, &id, name, nova.desk.glass())}
+                            </div>
+                        ),
                         _ => several(doc, at, name, "several", all, now, does),
                     }
                 }}
@@ -320,6 +354,36 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
 fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
     let look = Ground::ALL[look].key();
     ui!(retain doc, at => <span class={format!("look-of {look}")} aria-hidden="true"><i><i></i></i></span>)
+}
+
+/// How much tint the glass has: what one pulls is a piece of it, over stripes, so one sees there what one gets.
+fn slide(doc: &mut Document, at: NodeId, id: &str, name: &str, is: u16) -> NodeId {
+    let sets = |n: &mut Nova, to: u16| _ = n.act(|d| d.set(GLASS, &to.to_string()));
+    let pulls = move |doc: &mut Document, ev: &mut Event| {
+        along_with(doc, ev, Some(".glass-knob"), move |n, to| sets(n, (to * 100.0).round() as u16));
+    };
+    let node = ui!(retain doc, at =>
+        <div id={format!("{id}-slide")} class="glass-slide" role="slider" tabindex="0" aria-label={name} aria-valuemin="0" aria-valuemax="100" aria-valuenow={is.to_string()} aria-valuetext={format!("{is}% tinted")}
+            on:pointerdown={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)} on:pointermove={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)} on:lostpointercapture={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)}
+            on:keydown={move |doc: &mut Document, ev: &mut Event| {
+                // From where it is when its turn comes: two keys can come between two pictures.
+                let to: fn(u16) -> u16 = match ev.key {
+                    Some(Key::Left | Key::Down) => |is| is.saturating_sub(5),
+                    Some(Key::Right | Key::Up) => |is| is + 5,
+                    Some(Key::PageDown) => |is| is.saturating_sub(20),
+                    Some(Key::PageUp) => |is| is + 20,
+                    Some(Key::Home) => |_| 0,
+                    Some(Key::End) => |_| 100,
+                    _ => return,
+                };
+                taken(ev);
+                hand(doc, move |n| sets(n, to(n.desk.glass()).min(100)));
+            }}>
+            <div class="glass-way"><i class="glass glass-knob"></i></div>
+        </div>
+    );
+    doc.style(node).var("--at", f32::from(is) / 100.0);
+    node
 }
 
 fn choose(nova: &mut Nova, key: &'static str, under: &str, on_page: bool) {

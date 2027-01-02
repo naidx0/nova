@@ -191,11 +191,11 @@ impl Page {
         let thing = self.thing;
         let style = to.as_ref().map_or_else(String::new, |(_, top)| format!("top: {top}px"));
         let says = to.as_ref().map(|(it, _)| match it.some {
-            0 => ("Undo".to_owned(), it.id.clone()),
-            n => (format!("Undo {n}"), it.id.clone()),
+            0 => ("Discard".to_owned(), it.id.clone()),
+            n => (format!("Discard {n}"), it.id.clone()),
         });
         let heard = to.as_ref().filter(|(it, _)| it.some > 0).map(|(it, _)| words::many(it.some, "line", "lines"));
-        let heard = heard.map(|it| format!("Undo {it}"));
+        let heard = heard.map(|it| format!("Discard {it}"));
         ui!(retain doc, self.to.undo =>
             <div class="ch-undo-at" style={style}>
                 if let Some((says, id)) = says {
@@ -845,6 +845,27 @@ fn draw(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
     }
 }
 
+/// A line that one only reads.
+pub fn reads(doc: &mut Document, at: NodeId, line: &Line) -> NodeId {
+    let (class, heard) = match line.is {
+        Is::Same => ("ch-code ch-slim same", None),
+        Is::Added => ("ch-code ch-slim came", Some("Added")),
+        Is::Removed => ("ch-code ch-slim went", Some("Removed")),
+    };
+    let more = (line.cut > 0).then(|| format!("{} more characters", line.cut));
+    ui!(retain doc, at =>
+        <div class={class} aria-label={heard.map(|it| format!("{it}: {}", line.text))}>
+            <span class="ch-number" aria-hidden="true">{line.n.to_string()}</span>
+            <span class="ch-text">
+                for (i, (range, marked)) in pieces(line).into_iter().enumerate(), key = i {
+                    <span class:ch-mark={marked}>{&line.text[range]}</span>
+                }
+                if let Some(it) = more { <span class="ch-after">{it}</span> }
+            </span>
+        </div>
+    )
+}
+
 /// One line of code. A press on its number writes on it.
 fn one(doc: &mut Document, at: NodeId, pane: &Pane, (f, p, n): (u32, u32, u32)) -> NodeId {
     let (Some((_, part)), line) = (pane.part(f, p), pane.line(f, p, n)) else { return at };
@@ -976,7 +997,7 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
                 if let Some(away) = &away { <span class="ch-folder ch-elsewhere fades">{away}</span> }
             </button>
             if can {
-                <button class="act ch-undo ch-undo-file" aria-label={format!("Undo {name}")} on:click={press(move |n| { drop_it(n, thing, &id); n.focus_box(); })}>"Undo"</button>
+                <button class="act ch-undo ch-undo-file" aria-label={format!("Discard {name}")} on:click={press(move |n| { drop_it(n, thing, &id); n.focus_box(); })}>"Discard"</button>
             }
             if picked(it) { <span class="ch-in" role="img" aria-label="Included in commit"><i:{Icon::Check12} class="small"/></span> }
             if it.added + it.removed + it.moved > 0 { {|doc: &mut Document, at| counts(doc, at, it.added, it.removed, it.moved)} }
@@ -1022,7 +1043,7 @@ fn about(doc: &mut Document, at: NodeId, it: &FileChange) -> NodeId {
             Became::New => "Empty file",
             _ => "No content changes",
         }),
-        Holds::Picture => Some("A picture."),
+        Holds::Picture => Some("An image."),
         Holds::Binary => Some("Binary file. No preview."),
         _ => None,
     };

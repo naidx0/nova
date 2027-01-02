@@ -5,9 +5,9 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, goals, health,
+    Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, fork, goals, health,
     history::History,
-    library, memory, opened, own, picks, plans, rooms, routines,
+    library, memory, mends, opened, own, picks, plans, rooms, routines,
     show::show,
     turn::{self, Order},
     visits,
@@ -48,6 +48,7 @@ use tokio::{
 use uuid::Uuid;
 
 pub mod afar;
+pub mod long;
 pub mod meant;
 pub mod moves;
 pub mod relay;
@@ -428,6 +429,17 @@ pub(crate) fn project_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBu
     }
 }
 
+/// Whether it works in a checkout that was there before.
+pub fn in_worktree(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.kept::<String>(WORKTREE, thing.0)?.is_some())
+}
+
+/// The other one works in the same.
+pub fn worktree_too(w: &mut Write, from: ThingId, to: ThingId) -> Result<()> {
+    let folder = w.kept::<String>(WORKTREE, from.0)?;
+    w.keep(WORKTREE, to.0, folder.as_ref())
+}
+
 /// Git records a linked checkout in both directions. A copied .git file is not a registration.
 fn repository(top: &Path) -> Option<PathBuf> {
     let git = files::within(top, ".git")?;
@@ -597,8 +609,7 @@ fn works_with(thing: &Thing) -> Option<String> {
     })
 }
 
-const ONLY_READS: &str =
-    "The person lets you only read. They change that in the settings, under What agents may do. Say what you would do.";
+const ONLY_READS: &str = "The person lets you only read. They change that in Connections, Agents, under Agent permissions. Say what you would do.";
 
 // The slot stays with the worker on early return and with its result until joined or discarded.
 type FileLookup = JoinHandle<(Vec<String>, SemaphorePermit<'static>)>;
@@ -963,7 +974,10 @@ impl Host {
             Want::FindTool { words } => self.find_tool(thing, &words).await.map(only),
             Want::UseTool { tool, arguments } => {
                 match self.use_tool(thing, &proof, it.id, &tool, arguments.into()).await {
-                    Ok(answer) => return Ok(Got::ToolResult(nova_model::tools::ToolResult(answer))),
+                    Ok(came) => {
+                        let came = long::answer(&self.folder, thing, it.id, came);
+                        return Ok(Got::ToolResult(nova_model::tools::ToolResult(came)));
+                    }
                     Err(e) => Err(e),
                 }
             }
@@ -1044,7 +1058,8 @@ impl Host {
                 Ok(only(String::new()))
             }
         };
-        done.map(|(text, pictures)| Got::Used { text, pictures }).map_err(|e| {
+        let cuts = |text| long::text(&self.folder, thing, it.id, text);
+        done.map(|(text, pictures)| Got::Used { text: cuts(text), pictures }).map_err(|e| {
             let Error::No(no) = e else { return crate::failed(e) };
             // Nothing was said, and it is no step.
             if speaks {
@@ -1382,6 +1397,15 @@ impl Host {
             let path = path.to_string_lossy();
             self.write(Keep::Soon, |w| did(w, &me, What::Read, None, &path))?;
             return self.says_how(thing, proof, drawn(&path)?);
+        }
+        if let Some(path) = long::named(&self.folder, thing, &what) {
+            let path = path?;
+            self.write(Keep::Soon, |w| did(w, &self.me(w, thing)?, What::Read, None, &what))?;
+            let folders = [path.parent().map(Path::to_owned).unwrap_or_default()];
+            let read = move || file(&folders[0], &folders, &path.to_string_lossy(), from.unwrap_or(1).max(1));
+            let (says, text) =
+                spawn_blocking(read).await.unwrap_or_else(|_| refuse(NoCode::Failed, "It could not be read."))?;
+            return Ok(format!("{says}\n{}", data(&plain(&what), &text)));
         }
         let id = Uuid::now_v7();
         let now = self.write(Keep::Soon, |w| stand(w, thing))?;
@@ -3297,7 +3321,7 @@ impl Host {
                 name: old.map(|it| it.name).unwrap_or_default(),
             };
             let id = it.id;
-            const OFF: &str = " On pages as you is off again: the words are new, so the person turns it on.";
+            const OFF: &str = " \"Use your sign-ins on websites\" is off again: the words are new, so the person turns it on.";
             let off = if old_as_you && !it.as_you { OFF } else { "" };
             did_set(w, &me, What::Routine, Some(ThingId(id.0)), &format!("{how}, {}: {}", it.when.words(), it.what), Some(set))?;
             Ok(format!(
@@ -4028,7 +4052,7 @@ impl Host {
         item: ItemId,
     ) -> std::result::Result<nova_model::FilePiece, No> {
         use base64::{Engine, engine::general_purpose::STANDARD};
-        let gone = || no(NoCode::Missing, "The picture is not there any more.");
+        let gone = || no(NoCode::Missing, "This image is no longer available.");
         let kept = self.write(Keep::Soon, |w| {
             Ok(w.item(item)?.filter(|it| it.thing == thing).and_then(|it| match it.body {
                 Body::Call(call) => call.picture,
@@ -5283,7 +5307,8 @@ pub fn told(
     front: &[ThingId],
     around: &Around,
 ) -> Result<memory::Text> {
-    let mut told = memory::Text::of(said_to(host, w, thing, item, said, agent)?);
+    let text = said_to(host, w, thing, item, said, agent)?;
+    let mut told = memory::Text::of(mends::told(w, thing, item, text)?);
     // Behind `/` a program does what nobody else may set off: some of it sends things out.
     let of_person = if said.by == Who::Me && !foreign::is_wrote(w, thing, item)? { &*said.text } else { "" };
     // A room and a goal leave out the word at its beginning.
@@ -5344,6 +5369,7 @@ pub fn told(
     // Behind `/` nothing else may stand.
     if !is_command(of_person) {
         crate::commands::append(w, thing, item, &mut told.text)?;
+        told.text += &fork::where_it_is(w, host, thing)?;
     }
     Ok(told)
 }
@@ -5499,6 +5525,15 @@ pub fn names_it(w: &mut Write, thing: ThingId, files: &[String]) -> Result<()> {
     let before = all.len();
     all.extend(named_in(files).filter(|it| !all.contains(it)).collect::<Vec<_>>());
     if all.len() > before { w.keep(NAMES, thing.0, Some(&all)) } else { Ok(()) }
+}
+
+/// A fork may read what the first one may now, each page where it was given there.
+pub fn names_too(w: &mut Write, from: ThingId, to: ThingId) -> Result<()> {
+    let names = names_of(w, from)?;
+    let mut places: Vec<(ThingId, String)> = w.kept(NAMED_AT, from.0)?.unwrap_or_default();
+    places.retain(|it| names.contains(&it.0));
+    w.keep(NAMED_AT, to.0, Some(&places).filter(|it| !it.is_empty()))?;
+    w.keep(NAMES, to.0, Some(&names).filter(|it| !it.is_empty()))
 }
 
 /// Kept of a thread: which list its agent heard last, and with which message.
@@ -5773,6 +5808,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                 format!("From here on: {}", who.model.as_deref().unwrap_or(nova_model::of_account(&who.agent).0))
             }
             Body::Note(text) => format!("Nova: {text}"),
+            Body::Compacted(_) => format!("Nova: {}", nova_model::SHORTENED),
             Body::Shared(it) => format!("Put into the room for everybody: {}", it.name),
             // Its own business, and it can be long.
             Body::Thought { .. } | Body::Unknown(_) => continue,

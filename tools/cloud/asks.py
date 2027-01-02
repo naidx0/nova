@@ -38,7 +38,8 @@ def jobs(text):
             continue
         if on not in ON or part not in ("engine", "window", "kit") or on == "linux" and part == "kit" or re.search(r"['\"`$\\\\]", only):
             sys.exit(f"not a test that can run: {line}")
-        what = "--workspace" if part == "engine" else ""
+        # Many tests of the road bring a relay of their own.
+        what = "--workspace --features nova-road/relay-test" if part == "engine" else ""
         if (on, part) == ("linux", "engine"):
             what += " " + NO_LINUX
         if on == "linux":

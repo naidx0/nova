@@ -785,3 +785,41 @@ fn a_sheet_opened_again_at_once_has_its_names_for_itself() {
     assert_ne!(new, before);
     assert_eq!(s.window.ui.get_element_by_id("to-connections"), Some(new));
 }
+
+/// What comes into the list of a pop-up has its place in the next picture, also when something else in the window is laid out
+/// twice for that picture. "Import sessions" could stand there with its buttons and no session in it for as long as it was open.
+#[test]
+fn what_comes_into_a_pop_up_is_seen_when_something_else_is_laid_out_twice() {
+    use stencil_ui::top_layer::{Anchor, AnchorPlacement, InputTrap, LayerTier};
+    use stencil_ui::{Document, Tag};
+    let mut doc = Document::new();
+    doc.set_viewport(400.0, 300.0, 1.0);
+    let sheet = "body { margin: 0 } .room { container: room / inline-size; width: 100px } .said { height: 10px }
+        @container room (width > 150px) { .said { height: 20px } }
+        .up { display: flex; flex-direction: column; width: 200px; height: 120px }
+        .list { flex: 1; min-height: 0; overflow-y: auto } .row { height: 30px }";
+    assert!(doc.add_sheet("test.css", sheet).is_empty());
+    let one = |doc: &mut Document, under: NodeId, class: &str| {
+        let node = doc.create(Tag::Div);
+        doc.add_class(node, class);
+        doc.append(under, node);
+        node
+    };
+    let body = doc.body();
+    let room = one(&mut doc, body, "room");
+    let said = one(&mut doc, room, "said");
+    let up = one(&mut doc, body, "up");
+    let list = one(&mut doc, up, "list");
+    doc.show_top_layer(up, LayerTier::Popover, InputTrap::None);
+    let anchor = Anchor::Node(room);
+    let place = AnchorPlacement { anchor, prefer: stencil_ui::placement::Side::Below, gap: 4.0, margin: 8.0 };
+    doc.set_layer_anchor(up, Some(place));
+    doc.update(0.0);
+    // How wide the room is says how high its words are: that is the second time.
+    doc.set_style(room, "width: 200px");
+    let row = one(&mut doc, list, "row");
+    doc.update(16.0);
+    assert_eq!(doc.rect_now(said).raw().h, 20.0, "the room was laid out twice");
+    let (at, lies) = (doc.rect_now(up).raw(), doc.rect_now(row).raw());
+    assert_eq!([lies.x, lies.y, lies.w, lies.h], [at.x, at.y, 200.0, 30.0], "the row of the pop-up at {at:?}");
+}

@@ -83,14 +83,17 @@ mod tests {
     use std::path::Path;
 
     /// How each place moves that says of itself that it is open or not: so many in this file, and by what.
-    const FOLDS: [(&str, usize, &str); 38] = [
+    const FOLDS: [(&str, usize, &str); 42] = [
         ("changes/view.rs", 2, "the list: glide, .ch-rows"),
         ("control/came.rs", 2, "rolls"),
+        ("control/differs.rs", 1, "rolls"),
         ("control/itself.rs", 2, "rolls"),
         ("control/letter.rs", 1, "at once: the names under a field are others with each letter that one types"),
+        ("control/library.rs", 1, "a stack: its cards come out of it, and the others make room: glide::goes"),
         ("control/memory.rs", 1, "rolls"),
         ("control/looks.rs", 1, "a sheet"),
         ("control/mod.rs", 1, "at once, and its parts come in: in a narrow window they are a row that goes sideways"),
+        ("control/roster.rs", 1, "rolls"),
         ("control/row.rs", 1, "rolls"),
         ("control/settings.rs", 1, "rolls"),
         ("control/skills.rs", 1, "rolls"),
@@ -104,12 +107,13 @@ mod tests {
         ("foot/mod.rs", 1, "a sheet"),
         ("foot/sheet.rs", 1, "rolls"),
         ("fresh/going.rs", 1, "rolls"),
+        ("helpers/mod.rs", 1, "rolls"),
         ("left/mod.rs", 4, "rolls, and the list: glide::slide"),
         ("pages/does.rs", 1, "rolls"),
         ("pages/signed.rs", 2, "rolls"),
         ("panes/mod.rs", 1, "a menu"),
         ("plans/view.rs", 3, "the page: glide, .pl-in, and a sheet"),
-        ("plans/glass.rs", 1, "a sheet"),
+        ("plans/glass.rs", 2, "rolls, and a sheet"),
         ("reach/mod.rs", 2, "a sheet"),
         ("setup/mod.rs", 1, "rolls"),
         ("shown/card.rs", 2, "it stays as high as it is, and its lines go to their place: glide::goes"),
@@ -120,7 +124,7 @@ mod tests {
         ("talk/models.rs", 3, "rolls, and a sheet"),
         ("talk/passed.rs", 2, "rolls"),
         ("talk/proof.rs", 3, "rolls"),
-        ("talk/opened.rs", 8, "rolls, and rows that come: Talk::unfolds"),
+        ("talk/opened.rs", 5, "rolls, and rows that come: Talk::unfolds"),
         ("talk/rows.rs", 8, "rolls, and rows that come: Talk::unfolds"),
         ("talk/sees.rs", 2, "rolls"),
         ("talk/sources.rs", 2, "rolls"),

@@ -43,7 +43,7 @@ fn talks(turns: usize, steps: usize) -> Screen {
         s.does(stencil_ui::InputEvent::Text(format!("{all}say Turn {turn} is over.")));
         s.for_an_agent();
         s.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
-        s.until("a turn is over", |s| s.says(".answer").contains(&format!("Turn {turn} is over.")) && rests(s));
+        s.until_written("a turn is over", |s| s.says(".answer").contains(&format!("Turn {turn} is over.")) && rests(s));
     }
     s.window.ui.blur();
     s.run(1_000.0);

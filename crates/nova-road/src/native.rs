@@ -3,37 +3,44 @@ use crate::{
     access::{ACTIVE, Access, Change, Live},
     dial::{self, parse},
     exchange::{Handle, Unpaired, Verifier, binding, refused},
+    log::Log,
     wire::{self, ALPN, CONTINUE, OPEN, PAIR, READY, RESUME, SINGLE, gone},
 };
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
     address_lookup::memory::MemoryLookup,
     endpoint::{
-        Builder, Connection, IncomingAddr, QuicTransportConfig, RecvStream, RelayStatus, SendStream, Side, presets,
+        Builder, Connection, Incoming, IncomingAddr, PathEvent, PathStats, QuicTransportConfig, RecvStream,
+        RelayStatus, SendStream, Side, presets,
     },
 };
+use n0_future::StreamExt as _;
 use nova_link::{Later, Stream};
 use nova_model::ThingId;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     io,
     net::SocketAddr,
     pin::Pin,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex, MutexGuard, atomic::Ordering},
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     sync::{broadcast, mpsc},
     task::{JoinHandle, JoinSet},
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 /// For a relay to answer somebody new. Shorter than the engine waits, so that it hears a no and not nothing.
 const ANSWERS: Duration = Duration::from_secs(8);
 /// To say what one wants. A pairing that has begun may take as long as the other side waits for it.
 const ASKS: Duration = Duration::from_secs(60);
+/// So long after our answer a greeting is done, also far away.
+const HEARD: Duration = Duration::from_millis(500);
+
+const REFUSED: &str = "its request was refused";
 /// How long until a relay that is gone is asked again: each second for two minutes, then less and less.
 fn again(gone: Duration) -> Duration {
     Duration::from_secs(match gone.as_secs() {
@@ -249,6 +256,7 @@ impl Device {
 
     async fn confirm(&self, peer: Connection, to: SendStream, from: RecvStream) -> io::Result<Road> {
         let host = peer.remote_id();
+        self.learns(&peer);
         self.access.change(Change::Remember(host)).await?;
         let live = self.access.attach(peer, false)?;
         let first = Some(self.checked(live, from, to));
@@ -262,8 +270,14 @@ impl Device {
         Ok(Road { device: self.clone(), host, first: Arc::default() })
     }
 
+    /// What becomes of its lines is told there from now on, in words that name nobody.
+    pub fn logs_to(&self, to: nova_link::Says) {
+        self.access.log.to(to);
+    }
+
     fn checked(&self, live: Arc<Live>, from: RecvStream, to: SendStream) -> Checked {
-        let progress = (!self.relays.is_empty()).then(|| Progress::new(live.peer.clone(), self.failed.clone()));
+        let progress = (!self.relays.is_empty())
+            .then(|| Progress::new(live.peer.clone(), self.failed.clone(), self.access.log.clone()));
         Checked { live, from, to, progress }
     }
 
@@ -389,18 +403,25 @@ impl Device {
         let mut anew = self.access.anew.subscribe();
         let mut network = self.endpoint.watch_addr();
         let before = places(&network.get());
-        let mut moved = false;
+        let (mut moved, mut freed) = (false, false);
         loop {
             if self.access.astray(host) {
                 tokio::time::sleep(crate::access::FORGETS).await;
             }
             {
                 let attempt = dial::reopen(&self.endpoint, &self.relays, host, &self.access.broke);
-                tokio::pin!(attempt);
+                let late = tokio::time::sleep(dial::SPARE);
+                tokio::pin!(attempt, late);
                 loop {
                     tokio::select! {
                         biased;
-                        result = &mut attempt => return result,
+                        result = &mut attempt => return result.inspect(|line| self.learns(line)),
+                        () = &mut late, if !freed => {
+                            freed = true;
+                            if dial::seems(&self.endpoint) {
+                                self.access.frees(host);
+                            }
+                        }
                         Ok(id) = anew.recv() => if id == host { break },
                         Ok(addr) = network.updated(), if !moved => if places(&addr) != before && !addr.addrs.is_empty() {
                             moved = true;
@@ -443,7 +464,16 @@ impl Device {
             let ready = stands(&relay.get());
             let mut stood = (online || ready).then_some(ready);
             let back = tokio::sync::watch::Sender::new(());
+            let mut next = VecDeque::new();
             loop {
+                while waiting.len() < 16
+                    && let Some(incoming) = next.pop_front()
+                {
+                    let (device, queue, mut back) = (device.clone(), queue.clone(), back.subscribe());
+                    waiting.spawn(timeout(dial::JOIN_LIMIT, async move {
+                        device.receives(incoming, &queue, &mut back).await
+                    }));
+                }
                 tokio::select! {
                     Ok(all) = relay.updated() => {
                         let now = stands(&all);
@@ -472,37 +502,14 @@ impl Device {
                             known.spawn(async move { device.more(peer, queue).await });
                         }
                     }
-                    incoming=device.endpoint.accept(), if waiting.len()<16=>{
+                    incoming=device.endpoint.accept(), if next.len()<16=>{
                         let Some(incoming)=incoming else{break};
-                        if device.failed.recent(&incoming.remote_addr().into()){
+                        // At once, also when there is no place: what the relay brings of this call until then would go with it.
+                        if dial::seems(&device.endpoint)&&device.failed.leaves_to_relay(&incoming.remote_addr().into()){
                             incoming.ignore();
-                            continue;
+                        } else {
+                            next.push_back(incoming);
                         }
-                        let (device,queue)=(device.clone(),queue.clone());
-                        // The relay sends everything over the usual line once that is back, and the kit takes nothing from
-                        // another line before the greeting is done. To let go of it tells who calls at once.
-                        let mut back=back.subscribe();
-                        let beside=matches!(incoming.remote_addr(),IncomingAddr::Relay{url,..} if url.query().is_some());
-                        waiting.spawn(timeout(dial::JOIN_LIMIT,async move{
-                            let peer=tokio::select!{
-                                peer=timeout(ASKS,incoming)=>peer.ok()?.ok()?,
-                                Ok(())=back.changed(),if beside=>return None,
-                            };
-                            device.access.meets(&peer);
-                            // To drop the line without a no lets the other side try again.
-                            let stream=match device.accept(peer.clone()).await? {
-                                Ok(stream)=>stream,
-                                Err(error)=>{
-                                    if peer.close_reason().is_none() {
-                                        let spent=Unpaired::of(&error)==Some(Unpaired::Spent);
-                                        peer.close(1u32.into(),if spent {wire::SPENT} else {b""});
-                                    }
-                                    return None;
-                                }
-                            };
-                            queue.send(stream).await.ok()?;
-                            (peer.alpn()==ALPN).then_some(peer)
-                        }));
                     }
                 }
             }
@@ -510,10 +517,89 @@ impl Device {
         Door { task, ready }
     }
 
+    async fn receives(
+        &self,
+        incoming: Incoming,
+        queue: &mpsc::Sender<Checked>,
+        back: &mut tokio::sync::watch::Receiver<()>,
+    ) -> Option<Connection> {
+        // The relay sends everything over the usual line once that is back, and the kit takes nothing from another line before the
+        // greeting is done. To let go of it tells who calls at once.
+        let beside = matches!(incoming.remote_addr(), IncomingAddr::Relay { url, .. } if url.query().is_some());
+        let peer = tokio::select! {
+            peer = timeout(ASKS, self.greets(incoming)) => peer.ok()??,
+            Ok(()) = back.changed(), if beside => return None,
+        };
+        self.access.meets(&peer);
+        // To drop the line without a no lets the other side try again.
+        let stream = match self.accept(peer.clone()).await? {
+            Ok(stream) => stream,
+            Err(error) => {
+                if peer.close_reason().is_none() {
+                    let spent = Unpaired::of(&error) == Some(Unpaired::Spent);
+                    self.access.log.because(&peer, REFUSED);
+                    peer.close(1u32.into(), if spent { wire::SPENT } else { b"" });
+                }
+                return None;
+            }
+        };
+        queue.send(stream).await.ok()?;
+        (peer.alpn() == ALPN).then_some(peer)
+    }
+
+    /// Who calls on a direct way and hears nothing of the answer calls again, and that call has to come over the relay. A slow
+    /// way is not given up for that: it counts as good as soon as the greeting is done.
+    async fn greets(&self, incoming: Incoming) -> Option<Connection> {
+        if self.relays.is_empty() {
+            return incoming.await.ok();
+        }
+        let (way, began) = (TransportAddr::from(incoming.remote_addr()), SystemTime::now());
+        let mut greeting = std::pin::pin!(incoming.into_future());
+        let peer = tokio::select! {
+            biased;
+            peer = &mut greeting => peer,
+            () = tokio::time::sleep(HEARD), if !way.is_relay() => {
+                // When this computer slept in between, that says nothing of the way.
+                if began.elapsed().is_ok_and(|it| it < 6 * HEARD) {
+                    self.failed.doubts(&way);
+                }
+                greeting.await
+            }
+        };
+        let peer = peer.ok()?;
+        self.failed.works(&way);
+        self.failed.came(Some(peer.remote_id()));
+        self.learns(&peer);
+        Some(peer)
+    }
+
+    /// The kit opens a way of a line only after a full packet went there and a full one came back. Whatever was noted of it is over
+    /// then, also by who opened the line. This does not hold the line.
+    fn learns(&self, line: &Connection) {
+        if self.relays.is_empty() {
+            return;
+        }
+        let (failed, weak, mut ways) = (self.failed.clone(), line.weak_handle(), line.path_events());
+        let all =
+            |failed: &Failed, line: &Connection| line.paths().iter().for_each(|it| failed.works(it.remote_addr()));
+        all(&failed, line);
+        tokio::spawn(async move {
+            while let Some(event) = ways.next().await {
+                match event {
+                    PathEvent::Opened { remote_addr, .. } => failed.works(&remote_addr),
+                    // More came than was heard.
+                    PathEvent::Lagged { .. } => weak.upgrade().iter().for_each(|line| all(&failed, line)),
+                    _ => {}
+                }
+            }
+        });
+    }
+
     /// Who may not come in hears why.
     fn lets_in(&self, peer: &Connection) -> io::Result<Arc<Live>> {
         self.access.attach(peer.clone(), true).inspect_err(|error| {
             if error.kind() == io::ErrorKind::PermissionDenied {
+                self.access.log.because(peer, "that computer has no access here");
                 peer.close(wire::NO_ENTRY.into(), b"");
             }
         })
@@ -523,6 +609,7 @@ impl Device {
     async fn more(&self, peer: Connection, queue: mpsc::Sender<Checked>) {
         while let Ok((to, mut from)) = peer.accept_bi().await {
             if !matches!(timeout(Duration::from_secs(10), from.read_u8()).await, Ok(Ok(OPEN))) {
+                self.access.log.because(&peer, REFUSED);
                 peer.close(1u32.into(), b"");
                 return;
             }
@@ -789,34 +876,40 @@ impl Drop for Progress {
     }
 }
 impl Progress {
-    fn new(peer: Connection, failed: Arc<Failed>) -> Self {
+    fn new(peer: Connection, failed: Arc<Failed>, log: Arc<Log>) -> Self {
         let written = Arc::new(tokio::sync::Notify::new());
         let signal = written.clone();
         let worker = tokio::spawn(async move {
+            let looks = || {
+                let ways = peer.paths();
+                let way = ways.iter().find(|it| it.is_selected() && !it.is_relay());
+                (peer.stats(), way.map(|it| (it.remote_addr().clone(), it.stats())))
+            };
             loop {
                 signal.notified().await;
-                let mut last = peer.stats();
+                let mut last = looks();
                 loop {
                     tokio::time::sleep(Duration::from_secs(2)).await;
-                    let now = peer.stats();
-                    if now.frame_tx.stream == last.frame_tx.stream {
+                    let now = looks();
+                    let frames = now.0.frame_tx.stream.saturating_sub(last.0.frame_tx.stream);
+                    if frames == 0 {
                         break;
                     }
-                    let frames = now.frame_tx.stream.saturating_sub(last.frame_tx.stream);
-                    let lost = now.lost_packets.saturating_sub(last.lost_packets);
-                    let missing = now.lost_bytes.saturating_sub(last.lost_bytes);
-                    let sent = now.sent_bytes.saturating_sub(last.sent_bytes);
-                    if now.frame_rx.stream == last.frame_rx.stream
-                        && frames >= 3
-                        && lost >= 3
-                        && missing >= sent / 2
-                        && let Some(path) = peer.paths().iter().find(|path| path.is_selected() && !path.is_relay())
-                    {
-                        failed.mark(path.remote_addr().clone());
-                        peer.close(0u32.into(), b"");
-                        return;
+                    let silent = now.0.frame_rx.stream == last.0.frame_rx.stream;
+                    let lost = match (&last.1, &now.1) {
+                        (Some((before, then)), Some((way, now))) if before == way && silent => lost(then, now),
+                        _ => 0,
+                    };
+                    match &now.1 {
+                        Some((way, _)) if frames >= 3 && lost >= 3 => {
+                            failed.mark(way, peer.remote_id());
+                            log.ends(&peer, "large packets got lost on the direct way");
+                            return;
+                        }
+                        // Far away too few packets go in two seconds to tell. They count together with the next ones.
+                        Some(_) if lost > 0 => {}
+                        _ => last = now,
                     }
-                    last = now;
                 }
             }
         });
@@ -824,24 +917,119 @@ impl Progress {
     }
 }
 
-// A request can still reach us first over a path on which our replies get lost.
-// Let the relay win the next handshake. A different address can be used at once.
+/// How many packets with words got lost on one way, when they were at least half of all that was sent there. To find out how large
+/// they may be there the kit also tries some of 1,200 to 1,452 bytes. What it loses of those are no words: that way takes smaller
+/// ones only, as with a VPN, and all words arrive.
+fn lost(then: &PathStats, now: &PathStats) -> u64 {
+    let since = |it: fn(&PathStats) -> u64| it(now).saturating_sub(it(then));
+    let tries = since(|it| it.lost_plpmtud_probes);
+    let words = since(|it| it.lost_packets).saturating_sub(tries);
+    let missing = since(|it| it.lost_bytes).saturating_sub(1452 * tries);
+    let arrived = since(|it| it.sent_bytes).saturating_sub(since(|it| it.lost_bytes));
+    let arrived = arrived.saturating_sub(1200 * since(|it| it.sent_plpmtud_probes).saturating_sub(tries));
+    if missing >= arrived { words } else { 0 }
+}
+
+/// A direct way on which calls are left to the relay for now. A call can still reach us first there, and answered there it would
+/// hang.
+struct Bad {
+    way: TransportAddr,
+    /// Whose it is. Who did not finish its greeting did not say.
+    who: Option<EndpointId>,
+    /// When it counts again by itself, and how long that is this time. Where an answer got lost it has to work first.
+    ends: Option<(Instant, Duration)>,
+    /// Since when a call there is left to the relay.
+    since: Option<Instant>,
+}
+
 #[derive(Default)]
-struct Failed(Mutex<std::collections::VecDeque<(iroh::TransportAddr, tokio::time::Instant)>>);
+struct Failed {
+    ways: Mutex<VecDeque<Bad>>,
+    /// When an answer got lost last, or a greeting was not done in time.
+    missed: Mutex<Option<Instant>>,
+}
+
 impl Failed {
-    fn mark(&self, addr: iroh::TransportAddr) {
-        if let Ok(mut recent) = self.0.lock() {
-            if recent.len() >= 64 {
-                recent.pop_front();
-            }
-            recent.push_back((addr, tokio::time::Instant::now()));
-        }
+    fn ways(&self) -> MutexGuard<'_, VecDeque<Bad>> {
+        self.ways.lock().unwrap_or_else(|e| e.into_inner())
     }
-    fn recent(&self, addr: &iroh::TransportAddr) -> bool {
-        self.0.lock().is_ok_and(|mut recent| {
-            recent.retain(|(_, at)| at.elapsed() < Duration::from_secs(20));
-            recent.iter().any(|(a, _)| a == addr)
-        })
+
+    fn missed(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.missed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// An answer got lost there.
+    fn mark(&self, way: &TransportAddr, who: EndpointId) {
+        *self.missed() = Some(Instant::now());
+        self.adds(Bad { way: way.clone(), who: Some(who), ends: None, since: None });
+    }
+
+    /// A greeting there was not done in time. Whoever called can have left in that moment. So the way counts again by itself.
+    fn doubts(&self, way: &TransportAddr) {
+        *self.missed() = Some(Instant::now());
+        self.for_a_while(way);
+    }
+
+    /// Each time a little later.
+    fn for_a_while(&self, way: &TransportAddr) {
+        const LONGEST: Duration = Duration::from_secs(300);
+        let before = self.ways().iter().find(|it| it.way == *way).map(|it| it.ends);
+        let lasts = match before {
+            Some(None) => return,
+            Some(Some((end, lasted))) if end.elapsed() < LONGEST => (2 * lasted).min(LONGEST),
+            _ => Duration::from_secs(20),
+        };
+        self.adds(Bad { way: way.clone(), who: None, ends: Some((Instant::now() + lasts, lasts)), since: None });
+    }
+
+    fn adds(&self, bad: Bad) {
+        let mut ways = self.ways();
+        ways.retain(|it| it.way != bad.way);
+        if ways.len() >= 64 {
+            // What got lost says more than a greeting that was not done.
+            match ways.iter().position(|it| it.ends.is_some()) {
+                Some(at) => drop(ways.remove(at)),
+                None if bad.ends.is_some() => return,
+                None => drop(ways.pop_front()),
+            }
+        }
+        ways.push_back(bad);
+    }
+
+    fn works(&self, way: &TransportAddr) {
+        self.ways().retain(|it| it.way != *way);
+    }
+
+    /// That one is here now, by whichever way. What is left of that call on its other ways comes to nobody, and its next call there
+    /// is another one.
+    fn came(&self, who: Option<EndpointId>) {
+        let may_be = |it: &&mut Bad| it.who.is_none() || who.is_none() || it.who == who;
+        self.ways().iter_mut().filter(may_be).for_each(|it| it.since = None);
+    }
+
+    /// The same call comes over the relay as well, a moment later. Who still calls here after two seconds in which the relay did
+    /// not bring them has only this way, and one of their calls is let in.
+    fn leaves_to_relay(&self, way: &TransportAddr) -> bool {
+        const BRINGS: Duration = Duration::from_secs(2);
+        let is_bad = |it: &Bad| it.way == *way && it.ends.is_none_or(|(end, _)| Instant::now() < end);
+        // Who just missed our answer calls again, and that call can come first on another of their addresses.
+        let missed = self.missed().is_some_and(|at| at.elapsed() < dial::SPARE + BRINGS);
+        if missed && !way.is_relay() && !self.ways().iter().any(is_bad) {
+            self.for_a_while(way);
+        }
+        let who = {
+            let mut ways = self.ways();
+            let Some(bad) = ways.iter_mut().find(|it| is_bad(it)) else { return false };
+            // So much later it is another call.
+            let began = bad.since.filter(|at| at.elapsed() <= 10 * BRINGS).unwrap_or_else(Instant::now);
+            bad.since = Some(began);
+            if began.elapsed() < BRINGS {
+                return true;
+            }
+            bad.who
+        };
+        self.came(who);
+        false
     }
 }
 

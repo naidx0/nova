@@ -169,6 +169,8 @@ pub(super) fn not_all(nova: &mut Nova, took: &nova_pages::Took) -> bool {
         (0, 0, 0) => return false,
         (0, 0, unsure) => format!("{} you saved before can't be checked now", says(unsure)),
         (0, coded, _) => {
+            // It says what the reset means for them. Where many are kept they are counted only after this.
+            web(nova).locks.reset = false;
             nova.tell(format!("{}. Enter it, then import the file again.", coded_says(coded)));
             return true;
         }

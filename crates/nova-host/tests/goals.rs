@@ -477,10 +477,10 @@ async fn an_agent_that_fails_stops_it_and_go_on_goes_on_with_it() {
     let it = shed.it;
     shed.begins("start under 300 ms").await;
     shed.until("it stopped", |it| it.is == Stage::Stopped).await;
-    shed.w.until("a card", |w| w.decisions.iter().any(|d| d.choices.iter().any(|c| c.label.contains("on")))).await;
+    shed.w.until("a card", |w| w.decisions.iter().any(|d| d.choices.iter().any(|c| c.label == "Retry"))).await;
     assert_eq!(shed.w.thing(it).mark, Mark::Stopped);
-    let card = shed.w.decisions.iter().find(|d| d.choices.iter().any(|c| c.label.contains("on"))).unwrap();
-    let press = card.press(card.choices.iter().position(|c| c.label.contains("on")).unwrap() as u32).unwrap();
+    let card = shed.w.decisions.iter().find(|d| d.choices.iter().any(|c| c.label == "Retry")).unwrap();
+    let press = card.press(card.choices.iter().position(|c| c.label == "Retry").unwrap() as u32).unwrap();
     shed.w.ok(press).await;
     shed.until("it is reached", |it| it.is == Stage::Done).await;
 }

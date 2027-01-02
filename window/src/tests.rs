@@ -458,13 +458,30 @@ impl Screen {
 
     /// Goes on until it is so. The engine works in real time.
     pub fn until(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.goes_until(1, what, so);
+    }
+
+    /// The same where many long answers are read, each of which is written for up to two seconds: of three pictures one is
+    /// drawn.
+    pub fn until_written(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.goes_until(3, what, so);
+    }
+
+    fn goes_until(&mut self, pictures: u8, what: &str, so: impl Fn(&Self) -> bool) {
         self.draws_what_was_done();
         let end = Instant::now() + Duration::from_secs(20);
         while !so(self) {
             assert!(Instant::now() < end, "never: {what}\n{}\n{:?}", self.text(), self.window.nova.note());
-            self.frame();
+            self.pictures.invalidate();
+            self.frame_at(self.now + f64::from(pictures) * FRAME);
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Until all words that came are there. What comes in one piece is written a line at a time, a long one for two seconds.
+    pub fn reads_all(&mut self) {
+        self.frame();
+        self.until("all that it says is there", |s| s.window.nova.flow.next().is_none());
     }
 
     /// What was pressed in here goes out once the disk has it, and that is some pictures later on a Mac. For a second window that
@@ -723,6 +740,10 @@ impl Screen {
         if self.all(row).is_empty() {
             self.home();
         }
+        if self.all(row).is_empty() && !self.all("#to-agents").is_empty() {
+            self.press("#to-agents");
+            self.run(300.0);
+        }
         if self.all(row).is_empty() {
             self.every();
             if !self.all("#add-agent").is_empty() {
@@ -758,8 +779,27 @@ impl Screen {
         open
     }
 
+    /// One of the things that one can do with an agent, where it stands: a button in its part, or behind its dots.
+    pub fn manages(&mut self, row: &str, what: &str) {
+        let open = self.opens(row);
+        self.run(400.0);
+        let all = self.all(&format!("{open} button"));
+        if let Some(it) = all.into_iter().find(|it| self.window.ui.text_content(*it).trim() == what) {
+            return self.press_with(it, PointerButton::Primary);
+        }
+        self.press(&open.replacen("#open-", "#more-", 1));
+        self.choose(what);
+    }
+
     /// The one press of a line there: in the line itself while it needs the person, else where it is open.
     pub fn act_of(&mut self, row: &str) -> String {
+        // On the page for agents it stands in the line also while that is open.
+        if let Some(open) = self.open_of(row) {
+            let here = format!("{} [data-does=\"does\"]", open.replacen("#open-", "#need-", 1));
+            if !self.all(&here).is_empty() {
+                return here;
+            }
+        }
         if self.open_of(row).is_none() {
             let line = self.finds(row);
             let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
@@ -783,8 +823,14 @@ impl Screen {
 
     /// What its line there says, also what only the pointer is told, or all that stands there while it is open.
     pub fn told(&self, row: &str) -> String {
+        let line = row.replacen('#', "#need-", 1);
+        // On the page for agents its part lies under its line.
+        let line = if self.all(&format!("{line}.roster-row")).is_empty() { String::new() } else { self.says(&line) };
         if let Some(open) = self.open_of(row) {
-            return self.says(&open);
+            return line + &self.says(&open);
+        }
+        if !line.is_empty() {
+            return line;
         }
         let tip = |it: &NodeId| Some(self.window.ui.attr(*it, "title")?.text()?.into_owned());
         self.says(row) + &self.all(row).iter().filter_map(tip).map(|it| format!(" {it}")).collect::<String>()
@@ -818,6 +864,11 @@ impl Screen {
 
     /// The gear, and one page there with all that it has.
     pub fn sheet(&mut self, name: &str) {
+        if name == "agents" {
+            // What is set for all of them stands on their own page.
+            crate::control::connected::all_agents(&mut self.window.nova);
+            return self.run(500.0);
+        }
         self.general();
         // In a narrow window the row of them goes on sideways.
         let list = if name == "connected" { "#to-connections".into() } else { format!("#list-{name}") };
@@ -1621,7 +1672,7 @@ fn tokens_are_those_of_the_brand_page() {
         seen += 1;
     }
     assert!(seen > 40, "the page was read: {seen}");
-    // Of two things with one name the later one wins, and `letters.rs` says each colour once more.
+    // Of two things with one name the later one wins.
     for (name, _) in ours.split("--").filter_map(|it| it.split_once(": #")) {
         assert_eq!(ours.matches(&format!("--{name}: ")).count(), 1, "--{name}");
     }
@@ -1865,9 +1916,9 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 #[test]
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
-    const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one aside-line ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
-        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+    const OWN: &str = " told-chapter told-does told-line told-quiet account-one aside-line ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
+        given-picture goes helper helpers-line helpers-of hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
+        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plan-of-list plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -3598,9 +3649,9 @@ fn what_else_a_pane_can_do_is_under_its_three_dots() {
     choose(&mut s, "New session below");
     let [a, b] = [0, 1].map(|i| s.window.ui.rect(s.all(".pane")[i]).raw());
     assert!(b.y > a.y && a.x == b.x, "one over the other: {a:?} {b:?}");
-    choose(&mut s, "Full size");
+    choose(&mut s, "Maximize pane");
     assert_eq!(s.all(".pane").len(), 1);
-    choose(&mut s, "Exit full size");
+    choose(&mut s, "Restore pane");
     assert_eq!(s.all(".pane").len(), 2);
     choose(&mut s, "Settle");
     s.until("it is settled", |s| s.all(".list .session").is_empty());
@@ -3649,7 +3700,7 @@ fn show_from_fill(wide: f32) {
     s.press(".side-turns");
     s.run(400.0);
     assert_eq!(s.all(".tool.on").len(), 1);
-    pane_menu(&mut s, "Full size");
+    pane_menu(&mut s, "Maximize pane");
     s.window.ui.set_viewport(wide, 900.0, 1.0);
     s.run(400.0);
     assert!(s.window.nova.large());
@@ -3734,11 +3785,11 @@ fn leaving_fill_from_the_menu_returns_the_keyboard_to_the_talk() {
         assert_eq!(s.window.nova.large(), full);
         assert!(focused(&s));
     }
-    pane_menu(&mut s, "Full size");
+    pane_menu(&mut s, "Maximize pane");
     assert!(s.window.nova.large());
     let filled = focused(&s);
     s.still("fill-focus-before");
-    pane_menu(&mut s, "Exit full size");
+    pane_menu(&mut s, "Restore pane");
     let restored = focused(&s);
     s.types("Next order");
     s.still("fill-focus-after");
@@ -3751,7 +3802,7 @@ fn leaving_fill_from_the_menu_returns_the_keyboard_to_the_talk() {
 fn the_lower_pane_menu_stays_inside_when_it_opens_upwards_at_zoom() {
     let mut s = two_order_talks(true);
     s.window.nova.act(|d| d.show_size(150));
-    s.window.ui.set_viewport(1440.0, 1350.0, 1.0);
+    s.window.ui.set_viewport(1440.0, 1440.0, 1.0);
     s.run(400.0);
     let more = ".pane.on .pane-head [title=More]";
     let [left, top, _, height] = s.rect(s.one(more));
@@ -3767,7 +3818,7 @@ fn the_lower_pane_menu_stays_inside_when_it_opens_upwards_at_zoom() {
         rect
     };
     let down = open(0.0, "zoom-more-down");
-    let up = open(450.0, "zoom-more-up");
+    let up = open(540.0, "zoom-more-up");
     let [x, y, w, h] = up;
     assert!(top + height < 900.0 && left + w > 1440.0, "button at {left}, {top}");
     assert!(down[1] >= top + height && down[0] + down[2] <= 1440.0, "down {down:?}, up {up:?}");
@@ -4347,6 +4398,34 @@ fn the_outlines_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     assert!(holds > 0 && holds <= 1 << 19, "{holds} bytes for the signs of three pages");
 }
 
+/// Nothing in its picture lets through what lies behind the window, until a page of the web is open. So Windows needs no last draw
+/// over all of each picture that makes it so, and glass takes nothing out of the page before it lies over it.
+#[test]
+fn a_window_lets_nothing_through_by_itself() {
+    let mut s = Screen::new();
+    let mut lets = vec![];
+    let mut looks = |s: &mut Screen, what| {
+        s.run(600.0);
+        _ = s.draw();
+        if !s.card().frame_timings().opaque {
+            lets.push(what);
+        }
+    };
+    looks(&mut s, "a start");
+    s.say("say The till takes the order once now.");
+    s.until("an answer", |s| s.says(".answer").contains("once now") && s.window.nova.desk.running().is_empty());
+    looks(&mut s, "a talk");
+    s.types("/");
+    looks(&mut s, "the names over the box");
+    s.key(Key::Escape, Modifiers::default());
+    s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+    looks(&mut s, "the search");
+    s.key(Key::Escape, Modifiers::default());
+    s.general();
+    looks(&mut s, "the settings");
+    assert!(lets.is_empty(), "{lets:?} let something through");
+}
+
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.
 /// `cargo test -- --ignored --exact --nocapture tests::what_the_glass_costs`
 #[test]
@@ -4491,7 +4570,7 @@ fn pictures_of_the_rest() {
     shot(&mut s, "projects", &|_| ());
     shot(&mut s, "usage", &|s| s.press("#usage"));
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
-    for list in ["appearance", "agents", "browser", "notifications", "connected", "keys", "computers"] {
+    for list in ["appearance", "sessions", "browser", "notifications", "connected", "keys", "computers"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.general();
             s.press(&if list == "connected" { "#to-connections".into() } else { format!("#list-{list}") });

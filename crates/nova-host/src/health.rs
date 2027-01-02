@@ -7,7 +7,7 @@
 use crate::{
     By, Core, Host,
     decisions::clean,
-    routines, servers,
+    routines, servers, signed,
     tools::{plain, refuse},
 };
 use nova_agents::{Agent, process};
@@ -385,10 +385,15 @@ impl Host {
         Seen::new(Is::Good, format!("It works, with {tools}."))
     }
 
-    async fn github(&self) -> Seen {
+    pub(crate) async fn github(self: &Arc<Self>) -> Seen {
         let sources = crate::lock(&self.control.sources).clone();
         let asks = spawn_blocking(move || sources.iter().find_map(|source| source.stands()));
-        asks.await.ok().flatten().unwrap_or_else(|| Seen::new(Is::Unused, "Nova doesn't check GitHub here."))
+        let it = asks.await.ok().flatten();
+        let it = it.unwrap_or_else(|| Seen::new(Is::Unused, "Nova doesn't check GitHub here."));
+        if matches!(it.is, Is::Good | Is::SignedOut) {
+            _ = self.write(Keep::Soon, |w| signed::is_in(w, signed::GITHUB, it.is == Is::Good));
+        }
+        it
     }
 
     async fn here(self: &Arc<Self>) -> Seen {
@@ -423,7 +428,10 @@ impl Host {
                 };
                 Seen::new(Is::Wrong, format!("{which} {FAR}"))
             }
-            Err(_) => Seen::new(Is::Wrong, "Nova couldn't open this computer's credential store or its network."),
+            Err(_) => {
+                let place = nova_keys::PLACE;
+                Seen::new(Is::Wrong, format!("Nova couldn't open {place} or connect to the network."))
+            }
         }
     }
 

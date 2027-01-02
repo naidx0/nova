@@ -292,7 +292,7 @@ impl Orchard {
         json!({"content":[{"type":"text","text":answer.to_string()}]})
     }
 
-    async fn visit(&self, at: &Path, id: ServerId) -> Url {
+    pub(super) async fn visit(&self, at: &Path, id: ServerId) -> Url {
         self.visit_for(at, id, "fruit.read").await
     }
 
@@ -659,7 +659,7 @@ async fn cancel_switch_off_a_dead_port_and_a_locked_store_leave_no_sign_in() {
     let mut back = site.visit(at, id).await;
     back.query_pairs_mut().append_pair("code", &site.code);
     assert!(reply(&back).await);
-    fails(&mut w, id, "credential store").await;
+    fails(&mut w, id, nova_keys::NO_ROOM).await;
     assert_eq!(w.servers[&id].login, Some(Login::Needed));
     assert_eq!(site.codes.load(SeqCst), 1);
     site.private(at);

@@ -313,7 +313,7 @@ fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_ta
     borrows_unasked(&mut s, "Order form");
     assert_eq!(names(&s), ["Stock list", "Order form"]);
     assert!(did(&mut s).contains(&"warns"), "nobody chose this one by hand, so what it sends waits a moment");
-    assert!(s.text().contains("Took \"Order form\" of Shop"), "the talk says so: {}", s.text());
+    assert!(s.text().contains("Take \"Order form\" of Shop"), "the talk says so: {}", s.text());
 
     // One that only says that it is the same program, and another one.
     for other in ["Price tags", "Letters"] {
@@ -524,9 +524,9 @@ fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
     assert_eq!(s.says(".lent-pill"), "Nova is using this windowTake over");
 
     news(&mut s, News::Held(Holder::Person));
-    assert_eq!(s.says(".lent-pill"), "You're in controlHand back");
+    assert_eq!(s.says(".lent-pill"), "You're in controlResume");
     news(&mut s, News::YourTurn("Type your name, then I go on.".into()));
-    assert_eq!(s.says(".lent-pill"), "Your turnHand back");
+    assert_eq!(s.says(".lent-pill"), "Your turnResume");
     let _ = did(&mut s);
     s.press(".lent-pill button");
     assert_eq!(did(&mut s), ["give back"]);
@@ -577,7 +577,7 @@ fn a_window_that_i_took_waits_until_i_let_it_go_on() {
         s.window.nova.act(|d| d.stop(thing));
         s.until("it rests", |s| s.window.nova.desk.running().is_empty());
         s.run(100.0);
-        assert_eq!((s.says(".lent-pill"), did(&mut s)), ("You're in controlHand back".into(), vec![]));
+        assert_eq!((s.says(".lent-pill"), did(&mut s)), ("You're in controlResume".into(), vec![]));
         let answer = if says {
             s.say("say Something else");
             "Something else"
@@ -997,7 +997,7 @@ fn it_goes_on_after(press: &str) {
     news(&mut s, News::YourTurn("Type your name, then I go on.".into()));
     s.until("the question", |s| s.says(".question").contains("Type your name"));
     s.run(250.0);
-    assert_eq!(s.says(".lent-pill"), "Your turnHand back");
+    assert_eq!(s.says(".lent-pill"), "Your turnResume");
     assert_eq!(s.window.nova.desk.button(thing), nova_desk::Round::Rests, "nobody works, so there is nothing to stop");
     s.press(press);
     s.until("the agent hears it", |s| s.text().contains("I am done in the window. Go on."));
@@ -1494,7 +1494,7 @@ fn a_tab_of_chrome_goes_to_the_talk_that_is_open() {
     // As a page and a window: what I took stays mine after its turn, until I let it go on.
     s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     s.run(100.0);
-    assert_eq!(s.says(".tab-line"), "You're using TillHand back");
+    assert_eq!(s.says(".tab-line"), "You're using TillResume");
     s.press(".tab-does");
     s.until("it is free", |s| s.says(".tab-line") == "Can use TillStop sharing");
 
@@ -1801,7 +1801,7 @@ fn matching_windows_take_back_the_one_chosen_in_the_sheet() {
     s.press(".lent-pill button");
     assert_eq!(did(&mut s), ["take"]);
     news(&mut s, News::Held(Holder::Person));
-    assert_eq!(s.says(".lent-pill"), "You're in controlHand back");
+    assert_eq!(s.says(".lent-pill"), "You're in controlResume");
     s.window.nova.act(|d| d.stop(thing));
 }
 

@@ -11,8 +11,8 @@ use crate::{
     words::{self, list},
 };
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, ModelInfo, NOT_LET, Pick, Retires, Rights, Slash, Spent,
-    Tool, Wants, Why,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Compacted, ModelInfo, NOT_LET, Pick, Retires, Rights,
+    Slash, Spent, Tool, Wants, Why,
 };
 use nova_model::{
     files,
@@ -128,6 +128,17 @@ impl Agent for Codex {
             .await;
             info.signed_in
         })
+    }
+
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async {
+            let Some(program) = self.asked() else { return false };
+            program.says(&["logout"], &env::temp_dir()).await.is_ok()
+        })
+    }
+
+    fn forks(&self) -> bool {
+        true
     }
 
     fn look(&self) -> Later<'_, AgentInfo> {
@@ -329,11 +340,15 @@ impl Agent for Codex {
             if let Some(resume) = &start.resume {
                 open["threadId"] = words::original(resume).unwrap_or(resume).into();
                 open["excludeTurns"] = true.into();
+                if let Some(turn) = words::place(resume) {
+                    open["lastTurnId"] = turn.into();
+                }
             }
             let speak = Speaks {
                 open,
                 resumed: start.resume.is_some(),
                 original: start.resume.as_deref().and_then(words::original).map(Into::into),
+                copies: start.resume.clone().filter(|it| words::original(it).is_some()),
                 rights: start.rights,
                 keeps,
                 ..Speaks::default()
@@ -401,13 +416,20 @@ fn tells_all() -> Option<String> {
     Some(words)
 }
 
+/// Since then it copies a session up to a turn. An older one passes over that, and copies all there is:
+/// https://github.com/openai/codex/blob/rust-v0.143.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
+const COPIES_TO: (u32, u32) = (0, 143);
+
+/// As it says it with its first answer.
+fn version(agent: &str) -> Option<(u32, u32)> {
+    let mut numbers = agent.split(['/', ' ']).nth(1)?.split(['.', '-']).map(|it| it.parse().ok());
+    Some((numbers.next()??, numbers.next()??))
+}
+
 /// It asks nobody before what it does itself, and says what a server of its wants to ask: may it use this program, may it go to
 /// this site. Known since 0.115.0. An older one gets `on-request`, and what it asks beyond that has the same answer from here.
 fn asks_for_others(agent: &str) -> Option<Value> {
-    let version = agent.split(['/', ' ']).nth(1)?;
-    let mut numbers = version.split(['.', '-']).map(|it| it.parse::<u32>().ok());
-    let known = (numbers.next()??, numbers.next()??) >= (0, 115);
-    known.then(|| {
+    (version(agent)? >= (0, 115)).then(|| {
         json!({"granular": {"sandbox_approval": false, "rules": false, "skill_approval": false,
             "request_permissions": false, "mcp_elicitations": true}})
     })
@@ -528,6 +550,15 @@ fn retires(model: &Value) -> Option<Retires> {
     })
 }
 
+/// Its name for an error, and what the server answered: `"badRequest"`, `{"httpConnectionFailed": {"httpStatusCode": 503}}`.
+fn kind_of(error: &Value) -> (&str, Option<u64>) {
+    let kind = &error["codexErrorInfo"];
+    match kind.as_object().and_then(|it| it.iter().next()) {
+        Some((name, more)) => (name, more["httpStatusCode"].as_u64()),
+        None => (text(kind), None),
+    }
+}
+
 /// What we asked for and wait to hear about.
 enum Sent {
     Hello,
@@ -596,6 +627,8 @@ struct Speaks {
     resumed: bool,
     /// The session that it is to copy.
     original: Option<String>,
+    /// The same as it was told to this driver, with the place.
+    copies: Option<String>,
     /// The person chose `Auto` and it is not there: that is to be said, and the thread that is open still has to be told.
     no_auto: bool,
     asks_anew: bool,
@@ -612,6 +645,8 @@ struct Speaks {
     turn: Option<String>,
     /// The next turn is the one that we asked for to make its memory shorter.
     shortens: bool,
+    /// So much was in its memory before this turn, or when it began to make it shorter.
+    was: Option<u64>,
     /// The turn our prompt is in, once it said so.
     ours: Option<String>,
     /// A turn that was over before it said so. It may have been that one.
@@ -870,6 +905,7 @@ impl Speaks {
     fn anew(&mut self) {
         self.turns += 1;
         (self.ours, self.over, self.before) = (None, None, None);
+        self.was = self.memory().map(|it| it.0);
         self.now = Value::Null;
         self.said.clear();
         // What runs behind prints on, whatever is asked next.
@@ -966,6 +1002,12 @@ impl Speaks {
         let failed = line["error"]["message"].as_str();
         let result = &line["result"];
         match (sent, failed) {
+            (Sent::Hello, None)
+                if !self.open["lastTurnId"].is_null()
+                    && version(text(&result["userAgent"])).is_some_and(|it| it < COPIES_TO) =>
+            {
+                desk.gone(Why::Failed(words::not_copied(LABEL, "a newer version can.")));
+            }
             (Sent::Hello, None) => {
                 desk.send(json!({"jsonrpc": "2.0", "method": "initialized"}));
                 if self.keeps.is_some() {
@@ -1034,8 +1076,10 @@ impl Speaks {
                 let holds = result["sandbox"]["type"].as_str().filter(|_| free);
                 self.forbidden = holds.map(|it| it != "dangerFullAccess" || result["approvalPolicy"] == ASKS_FIRST);
                 // A copy in which nothing was said yet may not be kept, so it has its name with its first turn.
-                let copies = self.original.as_deref().map(words::copy_of);
-                desk.ready(copies.or_else(|| self.resumed.then(|| self.thread.clone())), self.model.clone());
+                desk.ready(
+                    self.copies.clone().or_else(|| self.resumed.then(|| self.thread.clone())),
+                    self.model.clone(),
+                );
             }
             (Sent::Thread, Some(error)) if self.resumed && error.contains("no rollout") => {
                 desk.gone(Why::Failed(format!("{LABEL} no longer has this session. Start a new one.")));
@@ -1045,6 +1089,9 @@ impl Speaks {
                     && let Some(open) = trusts_nobody(self.open.take()) =>
             {
                 self.opens(open, desk);
+            }
+            (Sent::Thread, Some(error)) if self.original.is_some() => {
+                desk.gone(Why::Failed(words::not_copied(LABEL, &error)));
             }
             (Sent::Hello | Sent::Config | Sent::Thread, Some(error)) => {
                 desk.gone(Why::Failed(words::no_start(LABEL, &error)));
@@ -1337,20 +1384,30 @@ impl Speaks {
                 desk.thought(part, text(&params["delta"]));
             }
             "item/reasoning/summaryPartAdded" if self.said.contains(part) => desk.thought(part, "\n\n"),
-            "item/started" if params["item"]["type"] == "contextCompaction" => desk.shortens(true),
+            "item/started" if params["item"]["type"] == "contextCompaction" => {
+                self.was = self.memory().map(|it| it.0).or(self.was);
+                desk.shortens(true);
+            }
             // Most of its models give no words for it.
             "item/started" if params["item"]["type"] == "reasoning" => desk.thinks(),
             "error" if params["willRetry"] == true => {
                 // "Reconnecting... 2/5". The kind of the error is the same one for nearly all of them.
-                let (error, kind) = (&params["error"], &params["error"]["codexErrorInfo"]);
-                let status = kind.as_object().and_then(|it| it.values().find_map(|it| it["httpStatusCode"].as_u64()));
-                let said = format!("{} {}", text(kind), text(&error["additionalDetails"]));
+                let error = &params["error"];
+                let (kind, status) = kind_of(error);
+                let said = format!("{kind} {}", text(&error["additionalDetails"]));
                 let nth = text(&error["message"]).rsplit(' ').next().and_then(|it| it.split_once('/'));
                 let nth = nth.and_then(|(nth, of)| Some((nth.parse().ok()?, of.parse().ok()?)));
                 desk.again(words::no_answer(status, &said), None, nth);
             }
             "item/started" => self.item(&params["item"], false, desk),
-            "item/completed" if params["item"]["type"] == "contextCompaction" => desk.shortened(),
+            "item/completed" if params["item"]["type"] == "contextCompaction" => {
+                let (was, now) = (self.was.take(), self.memory().map(|it| it.0));
+                desk.shortened(Compacted {
+                    was,
+                    now: now.filter(|now| was.is_none_or(|was| *now < was)),
+                    says: String::new(),
+                });
+            }
             "item/completed" => self.item(&params["item"], true, desk),
             "turn/plan/updated" => {
                 let steps = list(&params["plan"]).iter();
@@ -1673,7 +1730,10 @@ impl Speaks {
                 desk.pays(self.credits || !crate::limits::is_everyday(text(&error["message"])));
                 Why::Limit { until: self.limit }
             }
-            _ => Why::Failed(text(&error["message"]).into()),
+            _ => {
+                let (kind, status) = kind_of(error);
+                desk.refuses(status, kind, text(&error["message"]))
+            }
         };
         // It counts over the whole talk, and may say the same count twice.
         let spent = self.before.take().map(|before| {
@@ -1695,6 +1755,7 @@ impl Speaks {
         self.steers.drain(..).for_each(|key| desk.steered(&key, why == Why::Done));
         self.leaves(matches!(why, Why::Done), desk);
         self.pids.clear();
+        desk.place(text(&turn["id"]));
         if self.ours.as_deref() == Some(text(&turn["id"])) {
             desk.ended(spent, why);
         } else {
@@ -1962,5 +2023,26 @@ mod failed_lists {
         );
         assert!(!desk.told().iter().any(|e| matches!(e, Event::Call { call, .. } if call.exit_unknown)));
         assert!(agent.background.is_empty());
+    }
+
+    #[test]
+    fn a_turn_without_token_usage_clears_the_previous_compaction_baseline() {
+        let (mut agent, mut desk) = (Speaks::default(), Desk::default());
+        agent.hear(
+            json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"last": {"totalTokens": 105}, "modelContextWindow": 1000}}}),
+            &mut desk,
+        );
+        // Intervening turn supplies no token usage update.
+        agent.anew();
+        // Next turn compacts and reports 40.
+        agent.shorten(&mut desk);
+        agent.hear(json!({"method": "item/started", "params": {"item": {"type": "contextCompaction"}}}), &mut desk);
+        agent.hear(
+            json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"last": {"totalTokens": 40}, "modelContextWindow": 1000}}}),
+            &mut desk,
+        );
+        agent.hear(json!({"method": "item/completed", "params": {"item": {"type": "contextCompaction"}}}), &mut desk);
+        let got = desk.told().iter().find_map(|e| if let Event::Shortened(it) = e { Some((it.was, it.now)) } else { None });
+        assert_eq!(got, Some((None, Some(40))));
     }
 }

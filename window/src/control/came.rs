@@ -146,7 +146,7 @@ pub fn picture(kind: Kind) -> Icon {
         Kind::Mail => Icon::Inbox,
         Kind::Message => Icon::MessageSquare,
         Kind::Meeting => Icon::Mic,
-        Kind::Agent => Icon::Cell,
+        Kind::Agent => Icon::Agents,
         Kind::Service => Icon::Plug,
     }
 }
@@ -422,9 +422,9 @@ pub fn judges(d: &Desk, id: Id) -> Vec<MenuItem> {
         item(Icon::Star, "Mark this as important", says(true, false))
     });
     if !who.is_empty() {
-        all.push(item(Icon::Star, format!("Always important from {who}"), says(true, true)));
+        all.push(item(Icon::Star, format!("Messages from {who} are always important"), says(true, true)));
         if worth {
-            all.push(item(Icon::X, format!("Never important from {who}"), says(false, true)));
+            all.push(item(Icon::X, format!("Messages from {who} are never important"), says(false, true)));
         }
     }
     all

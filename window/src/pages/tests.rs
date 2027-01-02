@@ -486,7 +486,7 @@ fn an_address_becomes_a_page_that_says_where_it_is() {
     assert_eq!(s.all(".page-line-top .icon:disabled").len(), 1, "back, and not forward");
     says(&mut s, News::Failed("The site isn't responding.".into()));
     assert!(s.says(".page-trouble").contains("The site isn't responding."));
-    assert_eq!(keyboard(&s), None, "Tab leads to Try again");
+    assert_eq!(keyboard(&s), None, "Tab leads to Retry");
     s.press(".page-way:first-child");
     assert!(s.all(".page-trouble").is_empty(), "it is tried again");
 }
@@ -884,7 +884,7 @@ fn a_site_that_proves_nothing_is_opened_only_when_i_say_so() {
     assert!(s.all("[data-does=anyway]").is_empty());
     says(&mut s, News::Unproven);
     assert!(
-        s.says(".page-trouble").contains("Someone could be impersonating this site and read what you type."),
+        s.says(".page-trouble").contains("Someone could impersonate this site and read what you type."),
         "{}",
         s.says(".page-trouble")
     );
@@ -2358,8 +2358,8 @@ fn many_sites(s: &mut Screen) {
     for site in ["bank", "bread", "mail", "news", "salt", "shop"] {
         super::signed::came(&mut s.window.nova, &format!("https://{site}.example/home"), None, vec!["sid".into()]);
     }
-    for it in &mut web(&mut s.window.nova).signed.all {
-        it.signed = !matches!(&*it.site, "bank.example" | "shop.example");
+    for site in ["bank.example", "shop.example"] {
+        super::signed::stands(&mut s.window.nova, site, false);
     }
 }
 
@@ -2410,7 +2410,9 @@ fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
     // All are in again: one line.
     s.press("#all-on");
     s.run(600.0);
-    web(&mut s.window.nova).signed.all.iter_mut().for_each(|it| it.signed = true);
+    for site in ["bank.example", "shop.example"] {
+        super::signed::stands(&mut s.window.nova, site, true);
+    }
     s.window.nova.act(|_| ());
     s.run(300.0);
     assert!(rows(&s).is_empty());
@@ -2594,8 +2596,7 @@ fn pictures_of_a_site_that_wants_a_new_sign_in() {
 
 /// The site threw the person out: what says that they are in is gone.
 fn thrown_out(s: &mut Screen) {
-    let all = &mut web(&mut s.window.nova).signed.all;
-    all.iter_mut().find(|it| it.site == "shop.example").unwrap().signed = false;
+    super::signed::stands(&mut s.window.nova, "shop.example", false);
     says(s, News::Loaded { ok: true });
     s.run(300.0);
 }
@@ -3041,7 +3042,7 @@ fn brings(s: &mut Screen, words: &str) -> std::path::PathBuf {
 
 const ASKS: &str = ".sheet:not(.bye) .yes-in";
 
-fn says_yes(s: &mut Screen) {
+pub(super) fn says_yes(s: &mut Screen) {
     s.press("#yes");
     s.until("the tick", |s| s.says(".yes-done") == "Done");
     s.run(1_500.0);
@@ -3915,6 +3916,29 @@ fn what_i_give_out_of_a_page_stands_in_the_box_of_an_agent() {
     assert!(files.len() == 1 && std::fs::read(&files[0]).unwrap() == b"a picture", "{files:?}");
 }
 
+/// The agent reads the page where that is kept, also when a new session would go to another computer by itself.
+#[test]
+fn a_page_that_i_give_is_read_on_its_own_computer() {
+    let (mut s, [cart, ..]) = crate::devices::tests::only_the_macbook_answers();
+    let thing = s.window.nova.act(|d| {
+        d.go(View::Thing(cart));
+        let new = d.new_tab(nova_desk::Strip::Browser);
+        d.stays_here(new);
+        d.start(new, Kind::Page { url: "https://example.test/start".into(), profile: Profile::Mine }, "Start");
+        new
+    });
+    s.until("its page", |s| s.window.nova.desk.thing(thing).is_some());
+    s.run(48.0);
+    awake(&mut s, thing);
+    assert!(s.window.nova.desk.is_here(thing));
+    came(&mut s, "Bread");
+    says(&mut s, News::Gives(nova_pages::Given::Page));
+    s.run(64.0);
+    let (desk, new) = (&s.window.nova.desk, s.window.nova.desk.front().thing().unwrap());
+    assert_eq!(desk.paper(new).files, [format!("nova:{thing}")]);
+    assert!(desk.on_one_computer(thing, new));
+}
+
 #[test]
 fn what_i_give_beside_a_talk_goes_to_that_talk_and_behind_what_i_wrote() {
     let mut s = Screen::new();
@@ -4324,7 +4348,7 @@ fn an_agent_hears_that_its_page_went_elsewhere() {
     signs_in_for(&mut s, it, true);
     web(&mut s.window.nova).signed.came.push_back(Err(Stop::Moved("https://other.example".into())));
     let heard = signs_in_for(&mut s, it, false);
-    assert!(heard.text.contains("at another address now. Look at it again"), "{heard:?}");
+    assert!(heard.text.contains("at another address now. Look at the page again"), "{heard:?}");
     assert!(!heard.text.contains("takes over") && !heard.text.contains("other.example"), "{heard:?}");
     assert!(super::signed::wants_in(&mut s.window.nova, it.1).unwrap().free, "it did not fail");
 }
@@ -7086,9 +7110,10 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
     assert!(quiet >= 4.5, "quiet words over white: {quiet}");
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        // What opens is as clear on both systems as 0.0.10 had it on a Mac.
+        // What opens is as clear on both systems, with the grey and the tint that it has where nobody chose.
         let y = behind / 255.0;
-        let clear = 255.0 * (0.035 + 0.965 * (0.045 + 0.295 * y * (1.3 - 0.3 * y)));
+        let (own, part) = (0.05 * 40.4 + 0.95 * 0.14 * 120.0, 0.05 + 0.95 * 0.14);
+        let clear = own + (1.0 - part) * 255.0 * (0.045 + 0.295 * y * (1.3 - 0.3 * y));
         assert!((f32::from(is) - clear).abs() < 3.0, "{ground} comes through as {is}, not as {clear}");
     }
 }
@@ -7698,5 +7723,70 @@ fn pages_of_an_agent_before_and_after_its_work() {
         s.run(600.0);
         s.picture(&folder.join(format!("{wide}-3-closed.png")));
         crate::nova::WALL.set(None);
+    }
+}
+
+/// A page in front of a covered window falls asleep. Windows tells nobody that the others went away, and until the window saw it
+/// the page stood still in front of the person. Nobody does anything here: the window finds out by itself.
+#[test]
+fn a_window_with_a_page_in_front_sees_by_itself_that_it_is_uncovered() {
+    use crate::tests::asked;
+    use stencil_window::Doc;
+
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Start");
+    s.window.ui.blur();
+    asked(&mut s, 60_000.0);
+    for drawn in [true, false] {
+        s.window.rate.covered = Some(|_| true);
+        if drawn {
+            s.frame();
+        } else {
+            // No picture tells it, only what its engine says.
+            std::thread::sleep(Duration::from_millis(1_100));
+            s.window.refresh();
+        }
+        assert!(s.window.nova.unseen, "drawn {drawn}: somebody sees it");
+        let looks = asked(&mut s, 60_000.0);
+        assert!(s.window.nova.unseen && looks <= 300, "drawn {drawn}: {looks} looks in a minute");
+        s.window.rate.covered = Some(|_| false);
+        asked(&mut s, 1_000.0);
+        assert!(!s.window.nova.unseen, "drawn {drawn}: the page sleeps on");
+        asked(&mut s, 60_000.0);
+    }
+}
+
+/// Where the system itself says that nobody sees the window, it also says when somebody does again. A picture in between would
+/// wake the page for nobody.
+#[test]
+fn a_window_that_the_system_hides_is_not_woken_for_its_page() {
+    use crate::tests::asked;
+    use stencil_window::Doc;
+
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Start");
+    s.window.ui.blur();
+    s.window.rate.covered = Some(|_| false);
+    asked(&mut s, 60_000.0);
+    s.window.ui.set_occluded(true);
+    s.window.refresh();
+    assert!(s.window.nova.unseen, "somebody sees it");
+    let due = s.window.ui.next_app_timer_due();
+    assert!(due.is_none_or(|at| at > s.window.ui.now), "{due:?} at {}", s.window.ui.now);
+}
+
+/// On a desktop that nobody sees Windows calls a window covered, in its answer to the call that shows a picture. Who stands in for
+/// that call there (`unseen.rs`), and the meter behind it, know only the calls that stand in their table.
+#[test]
+fn each_call_that_shows_a_picture_on_windows_is_known_to_who_stands_in_for_it() {
+    let kit = include_str!("../../vendor/stencil-gfx/src/gpu/d3d11/surface.rs");
+    let here = include_str!("unseen.rs");
+    for call in ["Present", "Present1"].into_iter().filter(|it| kit.contains(&format!(".raw.{it}("))) {
+        assert!(
+            here.contains(&format!(".{call}), ")),
+            "the kit shows pictures with {call}, and nobody stands in for it"
+        );
     }
 }

@@ -438,7 +438,7 @@ fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
     s.until("the card", |s| !s.all(".made-one").is_empty());
     assert_eq!(s.all(".made-one").len(), 1, "{}", s.text());
     assert_eq!(s.says(".made-name"), "chart.svg");
-    s.until("what it is and how large", |s| s.each(FACTS)[..].starts_with(&["Picture".into(), "480 by 160".into()]));
+    s.until("what it is and how large", |s| s.each(FACTS)[..].starts_with(&["Image".into(), "480 by 160".into()]));
     let (card, answer) = (s.one(".made"), s.one(".row-answer .answer p"));
     let (card, answer) = (s.rect(card), s.rect(answer));
     assert!(card[1] >= answer[1] + answer[3], "under the words");
@@ -726,7 +726,7 @@ fn whatever_can_be_seen_shows_itself_small_and_says_what_it_is_and_how_large() {
     }
     assert_eq!(
         s.each(FACTS),
-        ["Picture", "480 by 160", "Document", "32 bytes", "Table", "21 bytes", "Document", "0 bytes"]
+        ["Image", "480 by 160", "Document", "32 bytes", "Table", "21 bytes", "Document", "0 bytes"]
     );
     let all: Vec<_> = s.all(".made-picture").into_iter().map(|it| s.rect(it)).collect();
     assert!(all.iter().all(|it| it[2..] == [132.0, 84.0]), "{all:?}");
@@ -866,14 +866,14 @@ fn the_small_picture_follows_when_the_file_is_written_again() {
         "I made [tea.svg](tea.svg) and [cups.svg](cups.svg).",
         &[("tea.svg", CHART.as_bytes()), ("cups.svg", CHART.as_bytes())],
     );
-    s.until("both pictures", |s| s.all(".made-shot").len() == 2 && s.each(".made-kind") == ["Picture480 by 160"; 2]);
+    s.until("both pictures", |s| s.all(".made-shot").len() == 2 && s.each(".made-kind") == ["Image480 by 160"; 2]);
     let row = s.one(".made");
     let was = s.rect(row);
     s.run(300.0);
     writes(&work.join("tea.svg"), &sized(300));
     writes(&work.join("cups.svg"), &sized(200));
     s.until("both as they are now", |s| {
-        s.all(".made-shot").len() == 2 && s.each(".made-kind") == ["Picture300 by 160", "Picture200 by 160"]
+        s.all(".made-shot").len() == 2 && s.each(".made-kind") == ["Image300 by 160", "Image200 by 160"]
     });
     assert_eq!(s.rect(row), was, "nothing moves");
 }
@@ -1414,7 +1414,7 @@ fn a_report_is_set_for_reading() {
     let text = s.one(".file-column .md");
     let wide = s.rect(text)[2];
     assert!((676.0..=720.0).contains(&wide), "a column to read in, and it is {wide}");
-    button(&mut s, "Full size");
+    button(&mut s, "Maximize pane");
     s.run(200.0);
     assert_eq!(s.all(".file-heading").len(), 7);
     assert_eq!(s.all(".file-column table").len(), 1);
@@ -1432,7 +1432,7 @@ fn a_markdown_file_stands_in_the_middle_of_its_pane_and_begins_with_its_title() 
     let says = format!("---\nname: shop\nowner: Kim\n---\n{REPORT}");
     let (mut s, _) = opened("report.md", says.as_bytes(), ".file-column h1");
     assert!(!s.says(".file-column").contains("owner"), "{}", s.says(".file-column"));
-    button(&mut s, "Full size");
+    button(&mut s, "Maximize pane");
     let mut beside = false;
     for wide in [900.0, 1440.0, 1700.0, 2200.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -1459,7 +1459,8 @@ fn set(s: &mut Screen, at: &str, parts: usize) -> Vec<String> {
     };
     let mut set = vec![];
     for part in all {
-        for it in [part].into_iter().chain(s.window.ui.query_all_in(part, "*").unwrap()) {
+        // The words that came last faded in, each in a span of its own.
+        for it in [part].into_iter().chain(s.window.ui.query_all_in(part, ":not(.comes)").unwrap()) {
             let r = s.rect(it);
             let is: Vec<_> = ["leads", "titled", "to-do", "even", "broad"]
                 .into_iter()
@@ -1540,7 +1541,7 @@ fn large_it_has_the_whole_window_with_its_talk_beside_it_and_escape_puts_all_bac
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let was = sizes(&mut s);
     // One movement: in every picture on the way one sees it nearer to where it ends. It is laid out there from the first.
-    s.press(".file-line [aria-label=\"Full size\"]");
+    s.press(".file-line [aria-label=\"Maximize pane\"]");
     let (mut from, mut wide) = (was[0][0], was[1][2]);
     for _ in 0..3 {
         s.frame();
@@ -1575,7 +1576,7 @@ fn escape_brings_a_large_page_back_too() {
     let (mut s, _) = opened("shop.html", b"Tea", ".file-room .web");
     let escape = nova_pages::Chord { key: 0x1b, ctrl: false, shift: false, alt: false };
     assert!(!crate::pages::ours(escape));
-    button(&mut s, "Full size");
+    button(&mut s, "Maximize pane");
     assert!(crate::pages::ours(escape));
     crate::pages::from_page(&mut s.window.nova, escape);
     s.run(100.0);
@@ -1980,7 +1981,7 @@ fn small_pictures_are_kept_by_their_weight() {
 #[test]
 fn a_picture_is_whole_at_first_and_comes_nearer_under_the_wheel() {
     let (mut s, _) = opened("chart.svg", CHART.as_bytes(), ".file-picture .file-stage");
-    assert_eq!(s.window.ui.attr(s.one(".file-icon"), "title").and_then(|it| it.text()).as_deref(), Some("Picture"));
+    assert_eq!(s.window.ui.attr(s.one(".file-icon"), "title").and_then(|it| it.text()).as_deref(), Some("Image"));
     let near = |s: &Screen| s.window.ui.painted::<super::picture::Stage>(s.one(".file-stage")).unwrap().near;
     assert_eq!(near(&s), 1.0);
     s.wheel(".file-stage", -200.0);
@@ -2267,10 +2268,10 @@ fn pictures() {
             s.run(600.0);
             s.picture(&folder.join(format!("{name}-further.png")));
             // Alone and wide its headings stand at the side.
-            button(&mut s, "Full size");
+            button(&mut s, "Maximize pane");
             s.run(400.0);
             s.picture(&folder.join(format!("{name}-large.png")));
-            button(&mut s, "Exit full size");
+            button(&mut s, "Restore pane");
             s.window.ui.set_viewport(1920.0, 1080.0, 2.0);
             s.press(".shuts");
             s.run(400.0);

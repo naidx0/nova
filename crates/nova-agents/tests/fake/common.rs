@@ -69,6 +69,13 @@ pub enum End {
     Stopped,
     Failed(&'static str),
     Limit,
+    /// As its maker words it, in the fields that its own protocol has for that.
+    NoAnswer(Value),
+}
+
+/// What the test wants it to say of a request that failed.
+pub fn no_answer() -> Value {
+    serde_json::from_str(&fs::read_to_string("no-answer").expect("what went wrong")).expect("its fields")
 }
 
 /// What kind of limit was reached, in the word of its maker, and its sentence. The everyday one when the test says nothing.
@@ -180,6 +187,8 @@ pub trait Fake {
     fn shortens(&mut self) {}
     /// Its memory got shorter in the middle of a turn, because it was full.
     fn was_full(&mut self) {}
+    /// The same, and it says no more than that before it ends.
+    fn ends_full(&mut self) {}
     /// Everything it was started with, as far as the protocol has it.
     fn about(&self) -> String;
     /// How it was told what it may do.
@@ -493,6 +502,10 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
         "die" => {
             fake.starts("c1", &Did::Test);
             eprintln!("disk on fire");
+            exit(7)
+        }
+        "full and die" => {
+            fake.ends_full();
             exit(7)
         }
         "die later" => {
@@ -874,6 +887,7 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
         }
         "limit" => return fake.end(End::Limit),
         "fail" => return fake.end(End::Failed("the servers are down")),
+        "no answer" => return fake.end(End::NoAnswer(no_answer())),
         "plugin probe" => {
             let about = fake.about();
             let yes = |ok| if ok { "yes" } else { "no" };

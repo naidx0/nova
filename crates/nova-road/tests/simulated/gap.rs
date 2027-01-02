@@ -15,28 +15,32 @@ async fn at(net: &Net, port: u8, relays: RelayMode) -> Device {
 
 // The test relay runs on this machine. Give it a longer trip than the direct route,
 // otherwise the loopback handshake can finish before the first simulated packet arrives.
-async fn slower(address: std::net::SocketAddr) -> (std::net::SocketAddr, tokio::task::JoinSet<()>) {
+async fn slower(address: std::net::SocketAddr, trip: u64) -> (std::net::SocketAddr, Leg) {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
     };
     let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("relay leg");
     let edge = listen.local_addr().expect("port");
-    let mut job = tokio::task::JoinSet::new();
+    let (mut job, without_first) = (tokio::task::JoinSet::new(), tokio::sync::watch::Sender::new(false));
+    let mut cut = without_first.subscribe();
     job.spawn(async move {
-        let mut pipes = tokio::task::JoinSet::new();
+        let (mut pipes, mut first) = (tokio::task::JoinSet::new(), None::<tokio::task::AbortHandle>);
         loop {
             tokio::select! {
                 Some(_)=pipes.join_next(), if !pipes.is_empty()=>{},
-                Ok((mut from,_))=listen.accept(), if pipes.len()<8=>{
-                    pipes.spawn(async move{
+                Ok(())=cut.changed()=>if *cut.borrow_and_update(){
+                    first.iter().for_each(|it|it.abort());
+                },
+                Ok((mut from,_))=listen.accept(), if pipes.len()<8=>if !*cut.borrow(){
+                    let pipe=pipes.spawn(async move{
                         let Ok(mut to)=TcpStream::connect(address).await else{return};
                         let (mut a,mut b)=from.split();
                         let (mut c,mut d)=to.split();
                         let delay=async {
                             let mut bytes=[0;8192];
                             while let Ok(n @ 1..)=a.read(&mut bytes).await{
-                                sleep(Duration::from_millis(10)).await;
+                                sleep(Duration::from_millis(trip)).await;
                                 if d.write_all(&bytes[..n]).await.is_err(){break;}
                             }
                         };
@@ -45,24 +49,47 @@ async fn slower(address: std::net::SocketAddr) -> (std::net::SocketAddr, tokio::
                             _=tokio::io::copy(&mut c,&mut b)=>{}
                         }
                     });
+                    first.get_or_insert(pipe);
                 }
             }
         }
     });
-    (edge, job)
+    (edge, Leg { without_first, _job: job })
 }
 
-async fn bridge(blocked: u8) {
+/// What lies between both computers and the relay.
+struct Leg {
+    /// Who came first cannot reach it, and nobody new.
+    without_first: tokio::sync::watch::Sender<bool>,
+    _job: tokio::task::JoinSet<()>,
+}
+
+/// Two computers on the direct way, and a relay that reaches both.
+struct Two {
+    net: Net,
+    relay: Server,
+    host: Host,
+    client: Device,
+    _leg: Leg,
+}
+
+/// A packet needs so many milliseconds from one to the other.
+async fn two(apart: u64) -> Two {
     let mut config = ServerConfig::default();
     config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
     let relay = Server::spawn(config).await.expect("private relay");
     let address = relay.http_addr().expect("listener");
-    let (address, _leg) = slower(address).await;
+    let (address, leg) = slower(address, apart + 9).await;
     let url: iroh::RelayUrl = format!("http://{address}").parse().expect("local URL");
     let mode = RelayMode::Custom(url.into());
-    let net = Net::new(55, Day { router: [Router::Open; 2], delay: 1, ..clear() });
-    let (server, client) = tokio::join!(at(&net, 0, mode.clone()), at(&net, 1, mode));
-    let host = Host::serve(server, "shared");
+    let net = Net::new(55, Day { router: [Router::Open; 2], delay: apart, ..clear() });
+    let server = at(&net, 0, mode.clone()).await;
+    let client = at(&net, 1, mode).await;
+    Two { net, relay, host: Host::serve(server, "shared"), client, _leg: leg }
+}
+
+async fn bridge(blocked: &[u8]) {
+    let Two { net, relay, host, client, _leg } = two(1).await;
     let mut reader = Window::new(host.pair(&client).await, Saved::new(), 73);
     reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
     let thread = reader.desk.new_tab(Strip::Agent);
@@ -86,6 +113,7 @@ async fn bridge(blocked: u8) {
     let mut moved = None;
     let mut first = None;
     let mut away = None;
+    let mut back = None;
     let mut absent = Duration::ZERO;
     let mut seen = 0;
     let script = "say this turn must arrive over the other route exactly once";
@@ -112,6 +140,8 @@ async fn bridge(blocked: u8) {
         }
         if route() == Some(true) {
             moved.get_or_insert_with(|| start.elapsed());
+        } else if moved.is_some() && route() == Some(false) {
+            back.get_or_insert_with(|| start.elapsed());
         }
         if reader.has(thread, &script[4..]) {
             first.get_or_insert_with(|| start.elapsed());
@@ -120,7 +150,7 @@ async fn bridge(blocked: u8) {
     resume();
     let count = net.count();
     eprintln!(
-        "direction {blocked}, direct large lost {}, small passed {}, relay {moved:?}, first reply {first:?}, away {absent:?}, disconnects {}, updates {seen}, really {:?}",
+        "from {blocked:?}, direct large lost {}, small passed {}, relay {moved:?}, first reply {first:?}, away {absent:?}, disconnects {}, updates {seen}, really {:?}",
         count.large,
         count.small,
         reader.byes,
@@ -129,6 +159,7 @@ async fn bridge(blocked: u8) {
     assert!(count.bytes > before.bytes && count.small > 0 && count.large > 0);
     assert!(count.peak <= SLOTS && !count.readable);
     assert!(moved.is_some() && first.is_some() && away.is_none() && reader.here());
+    assert_eq!(back, None, "it went the direct way again while nothing large gets through there");
     assert_eq!(
         reader.view(thread),
         [(true, "say ready".into()), (false, "ready".into()), (true, script.into()), (false, script[4..].into())]
@@ -145,10 +176,232 @@ async fn bridge(blocked: u8) {
 
 #[tokio::test]
 async fn a_ten_minute_gap_only_toward_the_host() {
-    bridge(1).await;
+    bridge(&[1]).await;
 }
 
 #[tokio::test]
 async fn a_ten_minute_gap_only_toward_the_window() {
-    bridge(0).await;
+    bridge(&[0]).await;
+}
+
+#[tokio::test]
+async fn a_ten_minute_gap_toward_both() {
+    bridge(&[0, 1]).await;
+}
+
+/// The other computer slept, and when it wakes the direct way lets only small packets through: it is in another network, or a
+/// VPN came up. Nobody noticed that before. The relay is there, so it is found over that.
+async fn wakes(blocked: &[u8], ways: u8) -> Duration {
+    let Two { net, relay, host, client, _leg } = two(1).await;
+    if ways == 2 {
+        net.two_ways(0);
+        net.two_ways(1);
+    }
+    let mut reader = Window::new(host.pair(&client).await, Saved::new(), 74);
+    reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    let thread = reader.desk.new_tab(Strip::Agent);
+    reader.say(thread, "say ready").expect("ask");
+    reader.until(|w| w.has(thread, "ready")).await.expect("first reply");
+    host.device.leaves();
+    reader.until(|w| !w.here()).await.expect("it says goodbye");
+    net.stop_large(blocked);
+    let at = Instant::now();
+    let awake = host.device.clone();
+    let _tells = tokio::spawn(async move { awake.back().await });
+    let back = timeout(Duration::from_secs(40), reader.until(|w| w.here())).await;
+    let took = at.elapsed();
+    eprintln!("from {blocked:?}, {ways} ways, there again after {took:?}: {back:?}");
+    back.expect("it is awake, and the relay reaches it").expect("updates");
+    assert_eq!(client.path(host.device.id()).expect("path").map(|p| p.relay), Some(true));
+    reader.say(thread, "say still here").expect("ask");
+    reader.until(|w| w.has(thread, "still here")).await.expect("reply");
+    drop(reader);
+    client.close().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
+    took
+}
+
+#[tokio::test]
+async fn a_computer_that_wakes_is_found_when_nothing_large_gets_from_it_to_the_window() {
+    wakes(&[0], 1).await;
+}
+
+#[tokio::test]
+async fn a_computer_that_wakes_is_found_when_nothing_large_gets_to_it() {
+    wakes(&[1], 1).await;
+}
+
+#[tokio::test]
+async fn a_computer_that_wakes_is_found_when_nothing_large_gets_through_at_all() {
+    wakes(&[0, 1], 1).await;
+}
+
+/// Most computers have two kinds of addresses. A call must not find out about one after the other.
+#[tokio::test]
+async fn a_computer_with_two_addresses_is_found_as_soon_as_one_with_a_single_one() {
+    let one = wakes(&[0], 1).await;
+    let two = wakes(&[0], 2).await;
+    assert!(two < 2 * one, "one address {one:?}, two addresses {two:?}");
+}
+
+/// Each of two computers that use each other has a line to the other, and the kit goes the same way with both. Nothing large is
+/// said on the second one, so nobody misses anything there, and it must not keep the first one from the relay.
+async fn use_each_other(blocked: &[u8], opens_later: bool, had_lost_the_relay: bool) {
+    let Two { net, relay, host, client, _leg: leg } = two(1).await;
+    let other = Host::serve(client.clone(), "other");
+    let mut far = Window::new(other.pair(&host.device).await, Saved::new(), 75);
+    far.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    drop(host.pair(&client).await);
+    let opens = || Window::new(client.road(host.device.id()).expect("paired"), Saved::new(), 76);
+    let mut near = None;
+    if !opens_later {
+        near.insert(opens()).until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    }
+    let direct = async {
+        while host.device.path(client.id()).expect("path").map(|p| p.relay) != Some(false) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(5), direct).await.expect("must start on the direct path");
+    if had_lost_the_relay {
+        leg.without_first.send_replace(true);
+        sleep(Duration::from_secs(40)).await;
+        leg.without_first.send_replace(false);
+        timeout(Duration::from_secs(40), host.device.wait_online()).await.expect("the relay is there again");
+    }
+    net.stop_large(blocked);
+    let at = Instant::now();
+    let mut near = near.unwrap_or_else(opens);
+    let answers = async {
+        near.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+        for (w, words) in [(&mut near, "over the relay"), (&mut far, "here as well")] {
+            let thread = w.desk.new_tab(Strip::Agent);
+            w.say(thread, &format!("say {words}")).expect("ask");
+            w.until(|w| w.has(thread, words)).await.expect("reply");
+            eprintln!("from {blocked:?}, opens later {opens_later}: {words} after {:?}", at.elapsed());
+        }
+    };
+    timeout(Duration::from_secs(40), answers).await.expect("the relay reaches both");
+    drop((near, far));
+    other.end().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
+}
+
+#[tokio::test]
+async fn two_that_use_each_other_are_found_when_nothing_large_gets_from_one_to_the_other() {
+    use_each_other(&[0], false, false).await;
+}
+
+#[tokio::test]
+async fn a_window_that_opens_finds_who_uses_this_computer_when_nothing_large_gets_to_the_window() {
+    use_each_other(&[0], true, false).await;
+}
+
+#[tokio::test]
+async fn a_window_that_opens_finds_who_uses_this_computer_when_nothing_large_gets_through_at_all() {
+    use_each_other(&[0, 1], true, false).await;
+}
+
+/// The line of who uses this computer loses its way over the relay then, and keeps the direct one.
+#[tokio::test]
+async fn a_window_that_opens_finds_who_uses_this_computer_also_when_that_one_had_lost_the_relay_for_a_while() {
+    use_each_other(&[0], true, true).await;
+}
+
+/// What is said here does not arrive on the direct way. So far away it is sent again only about once a second, and the loss has to
+/// be noticed all the same.
+#[tokio::test]
+async fn a_computer_on_the_other_side_of_the_world_hears_over_the_relay_what_is_said() {
+    let Two { net, relay, host, client, _leg } = two(250).await;
+    let logs = [&client, &host.device].map(|device| {
+        let all = Arc::<std::sync::Mutex<String>>::default();
+        let to = all.clone();
+        device.logs_to(Arc::new(move |words| *to.lock().unwrap() += &format!("{words}\n")));
+        all
+    });
+    let mut reader = Window::new(host.pair(&client).await, Saved::new(), 77);
+    reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    let thread = reader.desk.new_tab(Strip::Agent);
+    reader.say(thread, "say ready").expect("ask");
+    reader.until(|w| w.has(thread, "ready")).await.expect("first reply");
+    let relayed = || client.path(host.device.id()).expect("path").map(|p| p.relay);
+    assert_eq!(relayed(), Some(false), "must start on the direct path");
+    net.stop_large(&[1]);
+    let at = Instant::now();
+    reader.say(thread, "say this has to arrive over the other route").expect("ask");
+    let heard = reader.until(|w| w.has(thread, "this has to arrive over the other route"));
+    timeout(Duration::from_secs(20), heard).await.expect("nobody noticed that it was lost").expect("reply");
+    eprintln!("far away, reply after {:?}, over the relay {:?}", at.elapsed(), relayed());
+    let [here, there] = logs.map(|log| log.lock().unwrap().clone());
+    eprintln!("here:\n{here}there:\n{there}");
+    assert!(here.contains("Connection to computer 1 ended: large packets got lost on the direct way.\n"), "{here}");
+    assert!(there.contains("Connection from computer 1 ended: it was closed there.\n"), "{there}");
+    for (log, name) in [(here, "Connection to computer 1"), (there, "Connection from computer 1")] {
+        assert!(log.ends_with(&format!("{name} is up, over the relay.\n")), "{log}");
+    }
+    drop(reader);
+    client.close().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
+}
+
+/// A VPN takes packets of 1,280 bytes and no larger ones. The kit finds that out by trying larger ones, and what it loses so are no
+/// words. Here somebody only listens while the other side says a short word each second, and that line is good.
+#[tokio::test]
+async fn a_direct_way_that_takes_only_smaller_packets_is_kept() {
+    let Two { net, relay, host, client, _leg } = two(250).await;
+    net.stop_over(&[0, 1], 1252);
+    let mut reader = Window::new(host.pair(&client).await, Saved::new(), 79);
+    reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    let thread = reader.desk.new_tab(Strip::Agent);
+    let words: String = (0..40).map(|n| format!("say {n}\nsleep 1000\n")).collect();
+    reader.say(thread, &(words + "say over")).expect("ask");
+    let (mut went, mut by) = (vec![], None);
+    let talks = async {
+        while !reader.has(thread, "over") {
+            let _ = timeout(Duration::from_millis(50), reader.step()).await;
+            let now = client.path(host.device.id()).expect("path").map(|it| it.relay);
+            if now != by {
+                went.push(now);
+                by = now;
+            }
+        }
+    };
+    timeout(Duration::from_secs(90), talks).await.expect("it says all of it");
+    eprintln!("over the relay: {went:?}, {} packets were too large", net.count().large);
+    assert!(net.count().large >= 3, "the kit tried none");
+    let direct = went.iter().skip_while(|it| **it != Some(false)).count();
+    assert_eq!(direct, 1, "it left the direct way, which was good: {went:?}");
+    drop(reader);
+    client.close().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
+}
+
+/// A VPN often takes only 1,280 bytes, less than the line learned before. Its packets get smaller then, and it stays where it is.
+#[tokio::test]
+async fn a_line_that_learned_large_packets_goes_on_where_only_1280_bytes_pass() {
+    let Two { net, relay, host, client, _leg } = two(1).await;
+    let mut reader = Window::new(host.pair(&client).await, Saved::new(), 78);
+    reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    let thread = reader.desk.new_tab(Strip::Agent);
+    let long = |word: &str| format!("{word} ").repeat(1500).trim_end().to_owned();
+    for (word, narrow) in [("wide", false), ("narrow", true), ("still", true)] {
+        if narrow {
+            net.stop_over(&[0, 1], 1280 - 28);
+        }
+        reader.say(thread, &format!("say {}", long(word))).expect("ask");
+        let heard = timeout(Duration::from_secs(20), reader.until(|w| w.has(thread, &long(word)))).await;
+        heard.expect("the packets did not get smaller").expect("reply");
+        eprintln!("{word}: {} packets were too large", net.count().large);
+        assert_eq!(net.count().large > 0, narrow, "{word}");
+    }
+    assert_eq!(reader.byes, 0, "it was closed for that");
+    assert_eq!(client.path(host.device.id()).expect("path").map(|p| p.relay), Some(false));
+    drop(reader);
+    client.close().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
 }

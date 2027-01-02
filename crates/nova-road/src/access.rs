@@ -3,6 +3,7 @@ use crate::{
     Identity, KeyStore, Peer,
     exchange::{Binding, Handle, Reply, Unpaired, Verifier, refused},
     keys::Record,
+    log::Log,
     removal,
     stands::Stand,
 };
@@ -32,6 +33,11 @@ const TRIES: u8 = 3;
 pub(crate) const ACTIVE: usize = 64;
 /// A system that said it would sleep did so by then, or it stays awake.
 const STAYS: Duration = Duration::from_secs(20);
+/// So long after a line was closed for a call that got no answer, no other one is for a call to the same computer.
+const HELPED: Duration = Duration::from_secs(300);
+
+const LEAVES: &str = "this computer is going to sleep or Nova is quitting here";
+const SILENT: &str = "it stopped answering";
 
 /// Show the link and the digits separately. Neither is a bearer grant.
 pub struct Invitation {
@@ -161,7 +167,7 @@ impl Book {
         self.requested
     }
 
-    fn meets(&mut self, peer: &Connection, stand: &Arc<Stand>) {
+    fn meets(&mut self, peer: &Connection, stand: &Arc<Stand>, log: &Arc<Log>) {
         let mut known = false;
         self.lines.retain(|line| {
             let line = line.upgrade().filter(|line| line.close_reason().is_none());
@@ -171,6 +177,7 @@ impl Book {
         if !known {
             self.lines.push(peer.weak_handle());
             stand.listens(peer);
+            log.follows(peer);
         }
     }
 
@@ -210,8 +217,10 @@ pub(crate) struct Access {
     /// Who is there anew, or lost its old lines a moment ago. A call to it that is on its way begins once more.
     pub anew: broadcast::Sender<EndpointId>,
     stands: Mutex<HashMap<EndpointId, Arc<Stand>>>,
+    freed: Mutex<HashMap<EndpointId, Instant>>,
     /// This computer goes, since then by both clocks: one of them stands still while a Mac sleeps.
     left: Mutex<Option<(Instant, SystemTime)>>,
+    pub log: Arc<Log>,
 }
 
 fn locked<T>(lock: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
@@ -255,7 +264,9 @@ impl Access {
             broke: Default::default(),
             anew: broadcast::channel(64).0,
             stands: Default::default(),
+            freed: Default::default(),
             left: Default::default(),
+            log: Default::default(),
         })
     }
 
@@ -270,11 +281,11 @@ impl Access {
 
     // Iroh keeps the selected address until the last connection to this device closes.
     // Even a new incoming connection on a different address can pin the old one.
-    pub fn retire_path(&self, peer: &Connection) {
+    pub fn retire_path(&self, peer: &Connection, why: &'static str) {
         let Ok(book) = locked(&self.book) else { return };
         // Also one that may not stay any more: it would keep the old address too.
         let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
-        all.filter(|line| line.remote_id() == peer.remote_id()).for_each(|line| line.close(0u32.into(), b""));
+        all.filter(|line| line.remote_id() == peer.remote_id()).for_each(|line| self.log.ends(&line, why));
         // Whoever called while the last one was being closed went to its address, too.
         let (anew, id) = (self.anew.clone(), peer.remote_id());
         tokio::spawn(async move {
@@ -287,7 +298,28 @@ impl Access {
     /// one opens its own line again.
     pub fn astray(&self, id: EndpointId) -> bool {
         let line = locked(&self.book).ok().and_then(|book| book.astray(id));
-        line.inspect(|line| self.retire_path(line)).is_some()
+        line.inspect(|line| self.retire_path(line, "its way there was gone")).is_some()
+    }
+
+    /// As long as a line to it stands, also one that it opened itself, a call goes only where that one goes. When nothing comes
+    /// back there, large packets may be lost on that way, and the small ones of the line go on. Without that line the relay can
+    /// bring the call, also where the line itself had lost its way over the relay, which it never gets back. Or that computer is
+    /// busy. Then the line is good, and somebody waits for something on it, so this is tried only now and then.
+    pub fn frees(&self, id: EndpointId) {
+        let line = locked(&self.book).ok().and_then(|book| {
+            let mut all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
+            let direct = |line: &Connection| line.paths().iter().any(|it| it.is_selected() && !it.is_relay());
+            all.find(|line| line.remote_id() == id && direct(line))
+        });
+        let Some(line) = line else { return };
+        {
+            let mut freed = self.freed.lock().unwrap_or_else(|e| e.into_inner());
+            if freed.get(&id).is_some_and(|at| at.elapsed() < HELPED) {
+                return;
+            }
+            freed.insert(id, Instant::now());
+        }
+        self.retire_path(&line, "a new call on its way there got no answer");
     }
 
     /// The relay was gone: what went through it is over, and would pin everything new to the way that is gone.
@@ -295,7 +327,7 @@ impl Access {
         let Ok(book) = locked(&self.book) else { return };
         let direct = |line: &Connection| line.paths().iter().any(|p| p.is_selected() && !p.is_relay());
         let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
-        all.filter(|line| !direct(line)).for_each(|line| line.close(0u32.into(), b""));
+        all.filter(|line| !direct(line)).for_each(|line| self.log.ends(&line, "the relay was unreachable"));
     }
 
     /// What is known of whether that computer is away.
@@ -318,6 +350,7 @@ impl Access {
         let Ok(book) = locked(&self.book) else { return };
         for line in book.lines.iter().filter_map(WeakConnectionHandle::upgrade) {
             if book.record.guest(line.remote_id()).is_none() {
+                self.log.because(&line, LEAVES);
                 line.close(crate::wire::BYE.into(), b"");
             }
         }
@@ -352,10 +385,11 @@ impl Access {
         }
         let mut asked = tokio::task::JoinSet::new();
         for line in unread {
+            let log = self.log.clone();
             asked.spawn(async move {
                 let dead = !crate::dial::answers_on(&line).await;
                 if dead {
-                    line.close(0u32.into(), b"");
+                    log.ends(&line, SILENT);
                 }
                 dead
             });
@@ -478,7 +512,7 @@ impl Access {
         let id = peer.remote_id();
         let Ok(mut book) = locked(&self.book) else { return };
         if book.record.peers.iter().any(|p| p.id == id) {
-            book.meets(peer, &self.stand(id));
+            book.meets(peer, &self.stand(id), &self.log);
         }
     }
 
@@ -493,6 +527,7 @@ impl Access {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
         if thread.is_none() && self.leaves() {
+            self.log.because(&peer, LEAVES);
             peer.close(crate::wire::BYE.into(), b"");
             return Err(io::ErrorKind::NotConnected.into());
         }
@@ -511,11 +546,11 @@ impl Access {
             crate::dial::watch(&peer, move |peer| {
                 if let Some(access) = access.upgrade() {
                     access.broke.now();
-                    access.retire_path(peer);
+                    access.retire_path(peer, SILENT);
                 }
             })
         });
-        book.meets(&peer, &stand);
+        book.meets(&peer, &stand, &self.log);
         if incoming && book.astray(id).is_some() {
             let _ = self.anew.send(id);
         }
@@ -537,6 +572,7 @@ impl Access {
             let mut book = locked(&self.book)?;
             book.cancel();
             for live in book.live.iter().filter_map(Weak::upgrade).filter(|v| v.peer.remote_id() == id) {
+                self.log.because(&live.peer, "that computer was removed here");
                 live.stop();
             }
             book.record.forget(|it| it == id);
@@ -679,7 +715,7 @@ mod tests {
         let (_there, here) = tokio::join!(come, window.connect(host.id(), b"test"));
         let live = access.attach(here.expect("a way"), false)?;
         live.revoked.store(true, Ordering::Release);
-        access.retire_path(&live.peer);
+        access.retire_path(&live.peer, SILENT);
         assert!(live.peer.close_reason().is_some(), "it is still open and keeps the old address");
         tokio::join!(host.close(), window.close());
         Ok(())

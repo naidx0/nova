@@ -9,6 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -50,8 +51,9 @@ pub struct Over {
     beats: f64,
     /// How many changes there were.
     changes: Cell<u64>,
-    /// No picture went out yet behind that of the last one.
-    newest: Cell<bool>,
+    /// The last of them that left stills there, and up to which one they were taken away.
+    stills: Cell<u64>,
+    gone: Arc<AtomicU64>,
     one: One,
 }
 
@@ -76,6 +78,7 @@ struct Given {
     moved: Vec<IDCompositionVisual2>,
     /// Which change it is.
     n: u64,
+    gone: Arc<AtomicU64>,
     one: One,
 }
 // SAFETY: this part of the system can be used from any thread, and `one` lets no two do so at once.
@@ -90,7 +93,9 @@ type One = Arc<Mutex<Leaves>>;
 
 /// What is done with a picture right before it goes out.
 pub type With = Box<dyn FnOnce(&ID3D11Texture2D) + Send>;
-/// What is done right behind it, or once it is on the screen.
+/// What is done right behind it. It is told whether no other change went out with that picture before this one.
+pub type Behind = Box<dyn FnOnce(bool) + Send>;
+/// What is done once it is on the screen.
 pub type Does = Box<dyn FnOnce() + Send>;
 
 /// Until the system has what was told to it. The picture that goes out behind that can be on the screen a refresh before it, and
@@ -133,7 +138,8 @@ impl Over {
                     known: RefCell::default(),
                     beats: beats as f64,
                     changes: Cell::default(),
-                    newest: Cell::default(),
+                    stills: Cell::default(),
+                    gone: Arc::default(),
                     one: One::default(),
                 })
             }
@@ -160,14 +166,17 @@ impl Over {
         go: Vec<Plays>,
         moved: Vec<Plays>,
         waits: bool,
-    ) -> (Option<With>, Option<Does>, Option<Does>) {
+    ) -> (Option<With>, Option<Behind>, Option<Does>) {
         let stills = !come.is_empty() || !go.is_empty();
-        // What lies there for the picture before goes behind this one.
-        if !stills && moved.is_empty() && !self.newest.take() {
+        // What lies there for the picture before goes behind this one. A change that went out with that picture took nothing away,
+        // so this is asked of what is gone and not of how many changes there were.
+        if !stills && moved.is_empty() && self.gone.load(Relaxed) >= self.stills.get() {
             return (None, None, None);
         }
         self.changes.update(|it| it + 1);
-        self.newest.set(stills);
+        if stills {
+            self.stills.set(self.changes.get());
+        }
         let hangs = |it: &Plays| (it.clip.clone(), it.at.get());
         let given = Arc::new(Given {
             device: self.device.clone(),
@@ -177,6 +186,7 @@ impl Over {
             go: go.iter().map(hangs).collect(),
             moved: moved.iter().map(|it| it.clip.clone()).collect(),
             n: self.changes.get(),
+            gone: self.gone.clone(),
             one: self.one.clone(),
         });
         let (then, last) = (given.clone(), given.clone());
@@ -186,13 +196,18 @@ impl Over {
                 until_seen(given);
             }
         };
-        let behind = move || {
-            let _ = then.leave(then.n - 1, &then.moved);
+        // What the changes before have put there is for the picture before, or for this one when they went out with it.
+        let behind = move |first: bool| {
+            let _ = then.leave(if first { then.n - 1 } else { 0 }, &then.moved);
         };
         let seen = move || {
             let _ = last.leave(last.n, &[]);
         };
-        (stills.then(|| Box::new(before) as With), Some(Box::new(behind)), stills.then(|| Box::new(seen) as Does))
+        (
+            stills.then(|| Box::new(before) as With),
+            Some(Box::new(behind) as Behind),
+            stills.then(|| Box::new(seen) as Does),
+        )
     }
 
     fn alone(&self) -> MutexGuard<'_, Leaves> {
@@ -304,6 +319,8 @@ impl Given {
     /// What was there for this picture goes, and for those before it: none of them can come any more. And so do these.
     fn leave(&self, picture: u64, moved: &[IDCompositionVisual2]) -> Result<()> {
         let mut leaves = self.one.lock().unwrap_or_else(PoisonError::into_inner);
+        // Also when it fails: then the card was lost, and nobody is to ask for this with each picture.
+        self.gone.fetch_max(picture, Relaxed);
         // SAFETY: as above.
         unsafe {
             moved.iter().try_for_each(|it| self.all.RemoveVisual(it))?;

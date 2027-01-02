@@ -9,6 +9,7 @@ use crate::{
     chat::{Chat, State, Typed},
     control,
     drafts::Known,
+    fork,
     list::Project,
     places::{Strip, View},
     plans, routines,
@@ -169,6 +170,7 @@ impl Sending {
                     | Act::Face { .. }
                     | Act::Tidy { .. }
                     | Act::Panels { .. }
+                    | Act::Heads { .. }
                     | Act::Board { .. }
                     | Act::Names { .. }
                     | Act::Resumes { .. }
@@ -240,7 +242,7 @@ impl Slip {
 
 /// An act about a computer itself rather than a row on it.
 pub(crate) fn for_host(act: &Act) -> bool {
-    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::Door(_))
+    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::Door(_) | Act::SignOuts(_))
 }
 
 /// Worth nothing later, so it is never written down: it goes out now or not at all.
@@ -322,6 +324,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
         (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
+        (Act::Heads { heads, .. }, Row::Thing(thing)) => thing.heads = Some(heads.clone()),
         (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Resumes { on, .. }, Row::Thing(thing)) => thing.stays = !on,
@@ -365,7 +368,9 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
             (it.is, it.stuck) = (if *take { Copying::Goes(Who::Me) } else { out }, None);
         }
         (Act::Later { until, .. }, Row::Thing(thing)) if thing.mark == Mark::Asks => thing.times.later = *until,
+        (Act::InCopy { .. }, Row::Thing(thing)) => fork::apply(act, thing),
         (Act::Say { text, files, pick, .. }, Row::Thing(thing)) => {
+            fork::apply(act, thing);
             thing.settled = false;
             thing.touched = thing.touched.max(at);
             thing.moment = thing.moment.max(Some(at));
@@ -547,7 +552,7 @@ impl Desk {
     /// Somebody writes in a tab without a thread, or in a session: the agent that would answer there starts now, so that it
     /// is ready for the message. The computer hears it again as long as they write, and ends the program when it hears
     /// nothing more. Whether the one of a session has gone at all only the computer knows.
-    fn soon(&mut self, thing: ThingId) {
+    pub(crate) fn soon(&mut self, thing: ThingId) {
         if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty() && s.files.is_empty()) {
             return;
         }
@@ -1353,7 +1358,7 @@ impl Desk {
         self.agents(thing).is_some_and(can)
     }
 
-    /// Whether a press on "Shorten now" would do something: its agent can, it rests, and something is in its memory.
+    /// Whether a press on "Compact memory" would do something: its agent can, it rests, and something is in its memory.
     pub fn can_shorten(&self, thing: ThingId) -> bool {
         self.shortens(thing) && self.thing(thing).is_some_and(|it| !it.busy())
     }
@@ -1604,6 +1609,7 @@ impl Desk {
     }
 
     pub fn rename_project(&mut self, id: WorkspaceId, name: &str) {
+        self.folder_called(id, name);
         self.act(id.0, Act::RenameWorkspace { id, name: name.into() });
     }
 
@@ -1953,7 +1959,11 @@ impl Desk {
 
     /// The place of this computer among them. Kept from the last time, they stand in any order.
     pub(crate) fn home(&self) -> usize {
-        self.hosts.iter().position(|it| it.road.as_deref() == Some(crate::HERE)).unwrap_or(0)
+        self.hosts
+            .iter()
+            .position(|it| it.road.as_deref() == Some(crate::HERE))
+            .or_else(|| self.hosts.iter().position(|it| it.road.as_deref() == Some("web")))
+            .unwrap_or(0)
     }
 
     /// The place of its computer among those of the desk.
@@ -2030,7 +2040,7 @@ impl Desk {
     /// Its computer has it or hears of it with the next `take`. Before its engine is there nobody was told to make it, and
     /// what is said to it until then is lost.
     pub fn is_told(&self, thing: ThingId) -> bool {
-        let waits = |it: &Sending| !it.said && matches!(it.act, Act::Make { .. });
+        let waits = |it: &Sending| !it.said && matches!(it.act, Act::Make { .. } | Act::Fork { .. });
         !self.slips.get(&thing.0).is_some_and(|it| it.acts.iter().any(waits))
     }
 
@@ -2051,11 +2061,12 @@ impl Desk {
             let early = |s: &Sending| !known && s.needs_pick();
             let elsewhere = |id: &WorkspaceId| self.rows.get(&id.0).is_none_or(|r| r.h != h);
             let homeless = |s: &Sending| matches!(&s.act, Act::Make { workspace, .. } if elsewhere(workspace));
-            // What its agent may do is settled before it hears anything more: an older engine says no to that.
+            // What its agent may do is settled before it hears anything more: an older engine says no to that. And its computer
+            // lays down a fork beside everything else, so what is said in it waits until it is there.
             let mut asked = false;
             let mut settled = |s: &Sending| {
                 let before = asked;
-                asked |= !s.done && matches!(s.act, Act::RightsHere { .. });
+                asked |= !s.done && matches!(s.act, Act::RightsHere { .. } | Act::Fork { .. });
                 !before
             };
             let due_now = slip.acts.iter_mut().take_while(|s| !early(s) && !homeless(s)).take_while(|s| settled(s));
@@ -2115,6 +2126,11 @@ impl Desk {
         self.hand_over(h);
     }
 
+    /// The thread in which the person did this, while it is on its way.
+    pub fn acts_in(&self, id: ActId) -> Option<ThingId> {
+        self.acts.get(&id).copied().map(ThingId)
+    }
+
     pub(crate) fn done(&mut self, h: usize, id: ActId, outcome: Outcome) {
         let Some(about) = self.acts.get(&id).copied() else { return };
         // When it was refused the one that waits stands there as before, with what one can do for it.
@@ -2164,8 +2180,9 @@ impl Desk {
         let thing = ThingId(about);
         let item = item_of(&slip.acts[at].act);
         let held = self.chats.iter().find(|c| c.thing == thing).zip(item).and_then(|(c, i)| c.item(i));
-        let makes = matches!(slip.acts[at].act, Act::Make { .. } | Act::MakeWorkspace { .. });
+        let makes = matches!(slip.acts[at].act, Act::Make { .. } | Act::MakeWorkspace { .. } | Act::Fork { .. });
         let lets = matches!(slip.acts[at].act, Act::RightsHere { .. });
+        let forks = matches!(slip.acts[at].act, Act::Fork { .. });
         // One that came too late says nothing: what was chosen after it counts.
         let strict = lets && matches!(&outcome, Outcome::No(no) if no.code != NoCode::Late);
         let late = matches!(&outcome, Outcome::No(no) if no.code == NoCode::Late);
@@ -2198,7 +2215,7 @@ impl Desk {
                 slip.acts[at].no = Some(why);
             }
             // Nothing that the person did: it has a later word, or is too old to know this.
-            (Some(_), Act::Know(_) | Act::Board { .. }) => {
+            (Some(_), Act::Know(_) | Act::Board { .. } | Act::Heads { .. }) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
             }
@@ -2280,6 +2297,10 @@ impl Desk {
                     self.show(Show::Box(thing));
                     return;
                 }
+                if let Act::Fork { id, from } = act {
+                    self.overlay(about);
+                    self.no_fork(id, from);
+                }
                 match answered {
                     Some(ask) => self.answer_refused(thing, ask, &why),
                     None => self.say_note(&why),
@@ -2345,7 +2366,7 @@ impl Desk {
         self.overlay(about);
         self.touch(thing, item);
         self.show(Show::Box(thing));
-        if lets {
+        if lets || forks {
             self.keep_slip(about, true);
             self.hand_over(h);
         }
@@ -2383,7 +2404,13 @@ impl Desk {
             let mut row = self.under.entry(about).or_insert_with(|| shown.get(&about).map(|r| r.row.clone())).clone();
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
                 // All times in the row are by the clock of its computer.
-                row = apply(&sending.act, row, sending.at + self.hosts[h].fast);
+                let at = sending.at + self.hosts[h].fast;
+                row = match sending.act {
+                    Act::Fork { id, from } if row.is_none() => {
+                        self.thing(from).map(|it| Row::Thing(it.fork(id, u64::MAX, at)))
+                    }
+                    _ => apply(&sending.act, row, at),
+                };
             }
             // It asked more than this one thing, and goes on asking when this is answered.
             let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));

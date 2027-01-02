@@ -218,7 +218,7 @@ fn who_helps_in_every_state() {
         let doc = &mut it.s.window.ui;
         let all = doc.create(stencil_ui::Tag::Div);
         let place = "position: fixed; left: 20px; top: 60px; width: 420px; z-index: 999; padding: 16px; display: grid; \
-                     grid-template-columns: repeat(11, 16px); gap: 14px 20px; background: var(--page)";
+                     grid-template-columns: repeat(12, 16px); gap: 14px 20px; background: var(--page)";
         doc.set_style(all, place);
         let body = doc.body();
         doc.append(body, all);

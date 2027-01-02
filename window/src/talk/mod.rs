@@ -28,6 +28,9 @@ pub mod folders;
 mod folds_read_tests;
 #[cfg(test)]
 mod folds_tests;
+pub mod forked;
+#[cfg(test)]
+mod forked_tests;
 pub mod given;
 #[cfg(test)]
 mod given_tests;
@@ -62,7 +65,9 @@ mod models_tests;
 mod names;
 #[cfg(test)]
 mod names_tests;
-pub use models::{Models, NAME as MODELS, TALL, open as choose_model, open_for_new, turn as who_answers};
+pub use models::{
+    Models, NAME as MODELS, TALL, open as choose_model, open_for_new, open_for_new_in, turn as who_answers,
+};
 #[cfg(test)]
 mod afar_tests;
 #[cfg(test)]
@@ -121,6 +126,8 @@ pub use waits::uncovered;
 mod ask_tests;
 #[cfg(test)]
 mod chapters_tests;
+#[cfg(test)]
+mod compacts_tests;
 #[cfg(test)]
 mod opened_tests;
 #[cfg(test)]
@@ -247,7 +254,7 @@ fn guess(nova: &Nova, around: &rows::Around, i: usize) -> f32 {
                 185.0
             }
         }
-        Is::Live { .. } | Is::Head { .. } | Is::Chapter { .. } | Is::Service { .. } | Is::Quiet { .. } => opened::LINE,
+        Is::Live { .. } | Is::Head { .. } | Is::Quiet { .. } => opened::LINE,
         Is::End(_) | Is::Over(..) | Is::Speaks(_) | Is::Passed { .. } | Is::Rest { .. } => LINE,
         Is::Fold { .. } => LINE - 2.0,
         Is::Files(_) => LINE - 5.0,
@@ -282,7 +289,7 @@ struct Did {
 
 /// A line of what an agent did: a step, or one that stands for several.
 fn is_work(doc: &Document, row: NodeId) -> bool {
-    ["in-story", "told-under", "row-heads", "row-chapter", "row-live", "row-work", "row-thinks", "row-quiet"]
+    ["in-story", "told-under", "row-heads", "row-live", "row-work", "row-thinks", "row-quiet"]
         .iter()
         .any(|it| doc.has_class(row, it))
 }
@@ -308,6 +315,48 @@ struct Place {
     row: RowId,
     down: f32,
     size: [f32; 2],
+    edge: Option<Edge>,
+}
+
+/// What stands at the edge of the page in a long answer: which of its paragraphs, how much of that is gone over the edge, and so
+/// many points more.
+#[derive(Clone, Copy)]
+struct Edge {
+    which: usize,
+    gone: f32,
+    more: f32,
+}
+
+/// What the words of an answer stand in.
+const PARAGRAPHS: &str = "p, li, h1, h2, h3, h4, pre, tr";
+/// One that begins no further than this under the edge is what one reads first.
+const READS: f32 = 200.0;
+
+impl Edge {
+    /// `down`: so far down in the row the edge is. A paragraph that begins near it stays as far from it as it was. Of one that fills
+    /// the page it is a part.
+    fn of(doc: &mut Document, row: NodeId, down: f32, part: f32) -> Option<Self> {
+        let edge = doc.rect(row).raw().y + down * part;
+        let all = doc.query_all_in(row, PARAGRAPHS).ok()?;
+        let which = all.partition_point(|it| doc.rect(*it).raw().y < edge);
+        if let Some(it) = all.get(which) {
+            let under = (doc.rect(*it).raw().y - edge) / part;
+            if under < READS {
+                return Some(Self { which, gone: 0.0, more: -under });
+            }
+        }
+        let which = which.checked_sub(1)?;
+        let it = doc.rect(all[which]).raw();
+        let gone = (edge - it.y).min(it.h);
+        Some(Self { which, gone: gone / it.h.max(1.0), more: (edge - it.y - gone) / part })
+    }
+
+    /// How far down in the row that is now.
+    fn now(self, doc: &mut Document, row: NodeId, part: f32) -> Option<f32> {
+        let it = *doc.query_all_in(row, PARAGRAPHS).ok()?.get(self.which)?;
+        let [row, it] = [row, it].map(|it| doc.rect(it).raw());
+        Some(it.y - row.y + self.gone * it.h + self.more * part)
+    }
 }
 
 /// Which row was on top in the talks that went out of sight, and how far down in it one was. That row the desk keeps too.
@@ -805,7 +854,7 @@ impl Talk {
     }
 
     /// A step went into the line over it: all under it comes up from where it stood, in one movement.
-    fn comes_up(&mut self, doc: &mut Document, part: f32) {
+    fn comes_up(&mut self, doc: &mut Document) {
         let was = std::mem::take(&mut self.joins);
         if was.is_empty() || crate::pace::at_once(doc) {
             return;
@@ -820,7 +869,6 @@ impl Talk {
             }
             y += high;
         }
-        opened::joined(doc, self.list, opened::LINE * part);
     }
 
     /// What it said becomes the head of what it does now: its sign comes, and its words make room for it.
@@ -877,7 +925,7 @@ impl Talk {
             return Some((it.0, it.2));
         }
         let steps =
-            |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads") && !doc.has_class(it.1, "row-chapter");
+            |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads");
         if let Some(gone) = all.iter().position(|it| !stands(it)).filter(|gone| all[*gone..].iter().all(steps)) {
             all.truncate(gone);
         }
@@ -1335,8 +1383,7 @@ impl Area for Talk {
         }
         if !self.falls && !sent && did.is_none() && self.pressed.is_none() && self.all.windows(2).any(took) {
             self.joins = self.lines(doc);
-            let gone: Vec<_> = self.joins.iter().filter(|it| had(&it.0)).map(|it| it.1).collect();
-            opened::joins(doc, &gone);
+            opened::joins(doc);
         }
         let opens = std::mem::replace(&mut self.rows, count) == 0;
         if opens {
@@ -1513,15 +1560,17 @@ impl Area for Talk {
     /// counts it once more, and has the last word.
     fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
         self.ahead = None;
+        let near = crate::plans::near::beat(doc, nova, self.thing);
         let (y, since) = (doc.node(self.scroll).scroll.y, (nova.clock - self.clock).min(0.1));
-        let [end, high] = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova))?;
+        let goes = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova));
+        let Some([end, high]) = goes else { return near };
         let mut speed = self.speed;
         let left = glide((end - y).min(high), &mut speed, since);
         let to = if left > 0.5 { end - left } else { end };
         self.ahead = Some([y, to]);
         self.eye.y.set(to);
         doc.set_scroll(self.scroll, 0.0, to);
-        None
+        near
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
@@ -1572,11 +1621,13 @@ impl Area for Talk {
             doc.wake_at(doc.now);
             if let Some(row) = row {
                 // In a pane of another width its lines are longer or shorter, and the same line lies further up or down in it.
-                let top = doc.item_top(self.list, row);
-                let ([wide, high], [w, h]) = (place.size, self.row_size(doc, row, nova.larger()));
+                let (top, part) = (doc.item_top(self.list, row), nova.larger());
+                let ([wide, high], [w, h]) = (place.size, self.row_size(doc, row, part));
                 // One that got higher in as much room has something more under that line.
                 let other = (w - wide).abs() > 0.5 && place.down > 0.0 && high > 0.0 && h > 0.0;
-                let y = top + place.down * if other { h / high } else { 1.0 } * nova.larger();
+                let edge = place.edge.filter(|_| other).zip(doc.item_element(self.list, row));
+                let down = edge.and_then(|(edge, row)| edge.now(doc, row, part));
+                let y = top + down.unwrap_or(place.down * if other { h / high } else { 1.0 } * part);
                 self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
                 doc.set_scroll(self.scroll, 0.0, self.eye.y.get());
                 doc.rect(self.scroll);
@@ -1868,7 +1919,7 @@ impl Area for Talk {
             doc.set_scroll(self.scroll, 0.0, self.stood);
         }
         self.unfolds(doc, [rect.y, rect.y + rect.h], nova.clock < self.leaves);
-        self.comes_up(doc, part);
+        self.comes_up(doc);
         // Who shuts one part of a turn still reads the others, until somebody spoke under it.
         let reads = |doc: &Document, line| {
             let at = |it| doc.offset_in(it, self.list).y;
@@ -1932,7 +1983,7 @@ impl Area for Talk {
             self.began = self.began.filter(|row| (first..=first + 1).contains(row));
             let row = self.began.unwrap_or(first);
             let (down, size) = ((y - doc.item_top(self.list, row)) / part, self.row_size(doc, row, part));
-            self.stands = nova.desk.on_top(thing, row).map(|row| Place { row, down, size });
+            self.stands = nova.desk.on_top(thing, row).map(|row| Place { row, down, size, edge: None });
         }
         if let Some(from) = nova.desk.stands_from(thing, first) {
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
@@ -1998,9 +2049,17 @@ impl Area for Talk {
         }
     }
 
-    fn leaves(&mut self, _: &mut Document, nova: &Nova) {
+    fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        let thing = self.thing;
+        soon(doc, move |n| crate::plans::near::gone(n, thing));
+        // What stands at the edge is looked for only now, and not with each picture while one scrolls.
+        let stands = self.stands.map(|it| {
+            let row = nova.desk.row_ids(thing).position(|row| row.0 == it.row);
+            let row = row.and_then(|row| doc.item_element(self.list, row)).filter(|_| it.down > 0.0);
+            Place { edge: row.and_then(|row| Edge::of(doc, row, it.down, nova.larger())), ..it }
+        });
         let mut all = nova.see::<Places>().0.borrow_mut();
-        match self.back_to.or(self.stands) {
+        match self.back_to.or(stands) {
             Some(it) => _ = all.insert(self.thing, it),
             None => _ = all.remove(&self.thing),
         }

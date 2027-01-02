@@ -255,7 +255,7 @@ fn import_stands_where_one_looks_for_old_sessions() {
         s.press("#bring-close");
         s.run(400.);
     };
-    s.sheet("agents");
+    s.sheet("sessions");
     assert_eq!(s.says("#import-sessions"), "Import");
     s.window.ui.scroll_into_view(s.one("#import-sessions"), stencil_ui::ScrollBlock::Center);
     s.run(300.);
@@ -303,6 +303,8 @@ fn the_list_offers_them_until_one_came_or_it_was_closed() {
     let mut s = begins(Screen::new());
     s.press("#bring-old");
     s.until("the session", |s| s.all(".bring-row").len() == 1);
+    // It is there a picture before it has a place.
+    s.run(300.);
     s.press(".bring-row");
     s.press("#bring-now");
     s.until("its talk", |s| s.all(".bring-sheet").is_empty() && s.text().contains("Done: Mend the checkout"));
@@ -346,7 +348,7 @@ fn pictures_of_the_ways_to_old_sessions() {
     s.still("155-menu");
     s.key(Key::Escape, Modifiers::default());
     s.run(300.);
-    s.sheet("agents");
+    s.sheet("sessions");
     both(&mut s, "settings");
     s.window.nova.shut();
     s.run(300.);

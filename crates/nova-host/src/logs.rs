@@ -65,7 +65,8 @@ impl Host {
 
     fn had(&self) -> Result<(Finder, Known)> {
         let finder = self.core().store.finder()?;
-        let known = Known { nova: finder.sessions()?, named: finder.named_since()? };
+        let (nova, forks) = (finder.sessions()?, crate::fork::since(&finder)?);
+        let known = Known { nova, forks, named: finder.named_since()? };
         Ok((finder, known))
     }
 

@@ -27,7 +27,7 @@ use crate::talk::rows;
 const MOST: usize = 4;
 const HIGH: f32 = 210.0;
 /// The picture of the page beside the talk, among those of the files.
-const PAGE: &str = "Open page";
+const PAGE: &str = "Current page";
 
 /// Names, and where each lies as it was and as it is.
 type Places = VecDeque<(String, [String; 2])>;

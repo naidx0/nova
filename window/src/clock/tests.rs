@@ -222,8 +222,10 @@ fn in_a_window_at_rest_a_time_that_is_due_waits_for_the_others_whatever_wakes_it
 
 #[test]
 fn words_last_until_they_are_others() {
-    let all: [fn(Ms) -> String; 6] =
-        [words::ago, words::passed, words::said, words::quiet, words::last_seen, words::silent];
+    let all: [fn(Ms) -> String; 7] =
+        [words::ago, words::passed, words::said, words::quiet, words::last_seen, words::silent, |ms| {
+            words::last_had(ms, "0.0.13")
+        }];
     for says in all {
         for from in [-90_000, 0, 59_999, MINUTE, 17 * MINUTE + 5, HOUR, 30 * HOUR, 49 * HOUR, 400 * DAY] {
             let (was, until) = (says(from), lasts(from, &says(from), &says));
@@ -727,7 +729,7 @@ fn a_session_that_works_for_long_lets_a_still_window_rest() {
 #[test]
 fn words_that_are_held_come_with_the_next_second_and_wake_nobody_else() {
     let (mut s, without, place) = still();
-    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let node = super::holds(&mut s.window.ui, place, "one", 1_000, true);
     let says = |s: &Screen| s.window.ui.text_content(node);
     assert_eq!(says(&s), "one");
     let times = wakes_itself(&mut s, 10 * MINUTE, |_, _| ());
@@ -800,7 +802,7 @@ fn what_counts_is_not_late_after_a_small_step_of_the_wall() {
 #[test]
 fn words_that_are_held_do_not_come_sooner_for_a_small_step_of_the_wall() {
     let (mut s, _, place) = still();
-    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let node = super::holds(&mut s.window.ui, place, "one", 1_000, true);
     let says = |s: &Screen| s.window.ui.text_content(node);
     // In the middle of a second.
     let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
@@ -827,7 +829,7 @@ fn words_that_are_held_do_not_come_sooner_for_a_small_step_of_the_wall() {
 #[test]
 fn a_window_that_wakes_a_little_early_waits_for_its_second() {
     let (mut s, _, place) = still();
-    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let node = super::holds(&mut s.window.ui, place, "one", 1_000, true);
     let says = |s: &Screen| s.window.ui.text_content(node);
     let asked = |s: &Screen| s.window.ui.state::<Beat>(s.window.ui.root()).unwrap().asked.unwrap().0;
     let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
@@ -866,7 +868,7 @@ fn a_window_that_wakes_a_little_early_waits_for_its_second() {
 #[test]
 fn a_slow_picture_does_not_wake_the_window_before_its_second() {
     let (mut s, _, place) = still();
-    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let node = super::holds(&mut s.window.ui, place, "one", 1_000, true);
     let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
     let (from, begins) = (s.now + (second + 500 - crate::nova::now()) as f64, second + 500);
     WALL.set(Some(begins));

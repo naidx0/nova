@@ -82,7 +82,7 @@ impl Files {
 
     fn new_session(&self) -> String {
         match (&self.all.borrow()[..], self.many) {
-            ([one], _) if given::is_picture(&one.to_string_lossy()) => "New session with this picture".into(),
+            ([one], _) if given::is_picture(&one.to_string_lossy()) => "New session with this image".into(),
             ([_], _) => "New session with this file".into(),
             (_, 1) => "New session with this".into(),
             (_, many) => format!("New session with these {many}"),

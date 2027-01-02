@@ -98,7 +98,7 @@ test("an edit survives deletion between redraws and the same worker accepts the 
     await hear(7, {current:"room", threads:[{id:"room", name:"Pier"}], owner:false, room:"ask", inbox:null,
         rows:{...rows, fresh:[{...question, ask:"b", many:true}]}})
     await page.getByRole("checkbox", {name:"High"}).click()
-    await page.getByRole("button", {name:"Submit", exact:true}).click()
+    await page.getByRole("button", {name:"Answer", exact:true}).click()
     await page.fill("#draft", "At the pier")
     await hear(8, {current:null, threads:[], rows:{...rows, gone:1}}, "This changed in the meantime. Review it again.")
     assert.deepEqual((await sent()).slice(7), [{action:"picks", serial:8, thread:"room", ask:"b", picks:[0]}])

@@ -3,6 +3,7 @@
 //!
 //! The digits are shown or typed, never written down: they go with the list, with Cancel, and when their time is over.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::io;
 use std::time::Duration;
@@ -221,7 +222,10 @@ fn heard(nova: &mut Nova, peers: Vec<Peer>) {
 fn roads(nova: &mut Nova) {
     let Ok(control) = Control::of(&nova.data) else { return };
     let mine: Vec<_> = nova.see::<Devices>().peers.iter().filter(|p| p.outgoing).map(|p| p.id).collect();
-    for road in nova.roads() {
+    // One that another window took away can also be known here only from the disk.
+    let kept: Vec<_> = nova.desk.own_computers().into_iter().filter_map(|it| it.1.road.map(str::to_owned)).collect();
+    let kept = kept.into_iter().filter(|it| it.parse::<EndpointId>().is_ok());
+    for road in nova.roads().into_iter().chain(kept).collect::<BTreeSet<_>>() {
         if road != HERE && !mine.iter().any(|id| id.to_string() == road) {
             nova.unlink(&road);
         }
@@ -333,7 +337,7 @@ fn words(nova: &mut Nova, count: u64) {
 
 pub fn copies(nova: &mut Nova, link: String) {
     nova.copy(link);
-    nova.tell("Copied. Share the digits separately.");
+    nova.tell("Copied. Send the code another way, not with the link.");
 }
 
 /// What one line of "Set up this computer" does.
@@ -445,7 +449,7 @@ const SAYS_WHY: Duration = Duration::from_secs(15);
 /// So long the engine can take to find out whether there is any internet.
 const ASKS_WHY: Duration = Duration::from_secs(9);
 
-const NEEDS: &str = "Enter the words or link and all six digits";
+const NEEDS: &str = "Enter the words or link and the six-digit code";
 
 /// With the words or a link, and six digits, in their places.
 fn connect(nova: &mut Nova, link: &str, digits: &str) {
@@ -871,7 +875,7 @@ pub fn removes(doc: &mut Document, at: NodeId, nova: &Nova, road: &str) -> NodeI
             if let Some(keeps) = &keeps { <p class="connected-when device-keeps">{keeps}</p> }
             if let Some(id) = id {
                 <button data-does="remove" class="act bare need-quiet" class:device-sure={sure} on:click={press(move |n| remove(n, id))}>
-                    {if sure { "Confirm remove" } else { "Remove" }}
+                    {if sure { "Confirm removal" } else { "Remove" }}
                 </button>
             }
         </div>

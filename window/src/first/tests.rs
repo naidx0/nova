@@ -235,7 +235,7 @@ fn novas_own_talk_says_that_nobody_can_answer_yet() {
     for (all, says, press) in [
         (json!([]), "No agents on this computer yet", "Choose agent"),
         (codex(false), "Codex isn't signed in", "Sign in"),
-        (omp(Some("19.9.0"), &[]), "OMP needs a plan or model", "Choose"),
+        (omp(Some("19.9.0"), &[]), "OMP needs an account or model", "Choose"),
     ] {
         let mut s = Screen::with(|data| {
             std::fs::write(data.join("absent"), "").unwrap();
@@ -620,7 +620,7 @@ fn the_first_tab_leads_from_codex_to_omp_and_from_omp_to_codex() {
             omp(Some("19.9.0"), gpt),
             not_here("codex", "Codex"),
             "OMP is ready",
-            "Codex, not installed, uses your ChatGPT plan",
+            "Codex, not installed, works with a ChatGPT plan",
         ),
     ] {
         let mut s = Screen::with(|data| {
@@ -840,7 +840,7 @@ fn what_did_not_come_says_why_and_at_once_when_there_is_no_net() {
     let clock = s.window.nova.clock;
     s.until("it says so", |s| !s.all(".minute-why").is_empty());
     assert!(s.window.nova.clock < clock + 2.0 * super::AGAIN);
-    assert_eq!(minute(&s), ["Couldn't install Claude Code", "Try again", "Choose another plan"]);
+    assert_eq!(minute(&s), ["Couldn't install Claude Code", "Retry", "Choose another plan"]);
     assert!(s.all(".idea").is_empty(), "nobody is on the way");
     assert_eq!(s.says(".minute-why"), "You're offline");
     // Its shell writes the prompt anew for each size, and the page said "Installing" once more, for ever.
@@ -872,7 +872,7 @@ fn what_stopped_for_no_known_reason_shows_its_last_lines_with_one_press() {
         s.run(50.0);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(minute(&s), ["Couldn't install Claude Code", "Try again", "Choose another plan"]);
+    assert_eq!(minute(&s), ["Couldn't install Claude Code", "Retry", "Choose another plan"]);
     assert_eq!(s.says(".minute-why"), "The Claude Code installer stopped");
     assert_eq!(s.says(".minute-details"), "Show details");
     s.press(".minute-details");
@@ -917,7 +917,14 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     s.press("#connections");
     s.until("the agents", |s| !s.all("#shop-add").is_empty());
     s.adds("#add-agent");
-    let row = |s: &Screen| codex_row(s).map(|it| s.window.ui.text_content(it)).unwrap_or_default();
+    let row = |s: &Screen| {
+        codex_row(s)
+            .map(|it| {
+                let whole = s.window.ui.closest(it, ".roster-row").unwrap_or(it);
+                s.window.ui.text_content(whole)
+            })
+            .unwrap_or_default()
+    };
     s.until("its row", |s| row(s).contains("Install"));
     let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
     s.acts(&format!("#{id}"));
@@ -927,6 +934,9 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     std::fs::write(&go, "").unwrap();
     hears(&mut s, "Couldn't install Codex. The disk is full. Free up space");
     s.press("#connections");
+    // Back to what one could add, from where one came, and then to the list.
+    s.press("#shop-shut");
+    s.run(300.0);
     s.press("#shop-shut");
     s.until("why, in its row", |s| row(s).contains("The disk is full"));
     assert!(s.act_says(&format!("#{id}")).contains("Install"), "one can try it again: {}", s.says(".shop"));
@@ -1285,7 +1295,7 @@ fn omp_from_the_connections_asks_in_its_row_what_it_is_to_use() {
         agents(&folder, &omp(Some("19.9.0"), &[]));
         s.window.nova.act(nova_desk::Desk::look_again);
         if goes_on {
-            s.until("a word about it", |s| s.window.nova.note() == Some("OMP needs a plan or model"));
+            s.until("a word about it", |s| s.window.nova.note() == Some("OMP needs an account or model"));
             assert!(s.all(".pop").is_empty(), "nothing opens where one works");
             let (says, does) = s.window.nova.way().unwrap();
             assert_eq!(says, "Choose");
@@ -1654,7 +1664,7 @@ fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_termina
         );
     });
     s.until("the first question", |s| !minute(s).is_empty());
-    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Try again", "Choose another plan"]);
+    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Retry", "Choose another plan"]);
     s.shot("opencode-first-no-model");
     let no_terminal =
         |s: &Screen| !s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
@@ -1696,8 +1706,8 @@ fn opencode_without_a_model_can_be_signed_in_to_from_the_first_page() {
     assert!(minute(&s)[0].starts_with("Sign in to OpenCode"), "{:?}", minute(&s));
     s.jump(super::AGAIN);
     s.jump(2.0 * super::AGAIN);
-    s.until("both presses", |s| minute(s).iter().any(|it| it == "Try again"));
-    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Try again", "Choose another plan"]);
+    s.until("both presses", |s| minute(s).iter().any(|it| it == "Retry"));
+    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Retry", "Choose another plan"]);
     assert_eq!(s.says(".minute-why"), "The sign-in wasn't completed");
 }
 
@@ -1710,7 +1720,7 @@ fn an_unchanged_retry_does_not_draw_the_panes_again() {
             &json!([{"name":"opencode","label":"OpenCode","version":"2.7.0","signed_in":true,"catalog_failed":true,"models":[]}]),
         );
     });
-    s.until("the retry", |s| minute(s).iter().any(|text| text == "Try again"));
+    s.until("the retry", |s| minute(s).iter().any(|text| text == "Retry"));
     let n = &mut s.window.nova;
     let page = n.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let terminal = nova_model::ThingId::new();
@@ -2012,7 +2022,7 @@ fn opencode_that_came_without_a_model_says_so_under_the_question() {
             s.press("#minute-signs");
             s.until("its sign-in", |s| typed(s).contains("echo Welcome"));
         } else {
-            assert_eq!(line, ("OpenCode couldn't load models".into(), "Try again".into()));
+            assert_eq!(line, ("OpenCode couldn't load models".into(), "Retry".into()));
             let free = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "signed_in": true,
                 "says_who": true, "models": ["opencode/free"]}]);
             agents(s.folder(), &free);
@@ -2094,7 +2104,7 @@ fn what_went_wrong_waits_under_the_question_too() {
     let (mut s, go) = while_it_downloads();
     ends(&go, "curl: (6) Could not resolve host: maker.example\n");
     s.until("why", |s| s.says(".minute-line .minute-line-says") == "You're offline");
-    assert_eq!(s.says("#minute-signs"), "Try again");
+    assert_eq!(s.says("#minute-signs"), "Retry");
     assert_eq!(s.says(".minute .fresh-asks"), "Import your bookmarks and browsing history?");
     s.key(stencil_ui::Key::Char('4'), Default::default());
     s.run(400.0);

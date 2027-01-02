@@ -387,6 +387,30 @@ fn a_card_that_has_no_room_below_stands_higher() {
     assert!(card.y >= 8.0 && card.y + card.h <= foot.y, "{card:?} over {foot:?}");
 }
 
+/// What an agent does changes all the time, and its words take one line or two. The card beside a row low in the list goes up
+/// once to have room, and then it stands.
+#[test]
+fn a_card_low_in_the_list_does_not_go_up_and_down_with_each_step() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    let name = "Letter to all customers";
+    let works = || nova_model::Mark::Working { work: nova_model::Work::Write };
+    let low = s.window.ui.rect(row(&s, name)).raw();
+    s.window.ui.set_viewport(1000.0, low.y + low.h + 110.0, 1.0);
+    turns_to(&mut s, name, works(), "Reads till.ts");
+    s.over(row(&s, name));
+    s.run(1000.0);
+    let mut stood = vec![];
+    for n in 0..8 {
+        turns_to(&mut s, name, works(), if n % 2 == 0 { LONG } else { "Reads till.ts" });
+        let [card, foot] = ["#about", "#foot"].map(|it| s.window.ui.rect(s.one(it)).raw());
+        assert!(card.y >= 8.0 && card.y + card.h <= foot.y, "{card:?} over {foot:?}");
+        stood.push((card.y, card.h));
+    }
+    assert!(stood[0].1 != stood[1].1, "its words take one line or two: {stood:?}");
+    assert!(stood.iter().all(|it| it.0 == stood[0].0), "{stood:?}");
+}
+
 /// Those of the lists that fade at their end, because they go on there.
 fn fade(s: &Screen, what: &str) -> usize {
     // Further down it fades above too, so its last colour is what counts.
@@ -1806,12 +1830,12 @@ fn a_session_is_named_anew_from_its_menu_and_agents_name_none_when_it_is_off() {
     s.key(Key::Enter, Modifiers::default());
     s.until("the person's name", |s| row(s, "Mine").is_some() && row(s, &name).is_none());
     s.press_with(row(&s, "Mine").unwrap(), PointerButton::Secondary);
-    s.choose("Suggest a new name");
+    s.choose("Rename automatically");
     // Its agent has none, so it is the one of its first words.
     s.until("another name", |s| row(s, &name).is_some() && row(s, "Mine").is_none());
 
     assert!(s.window.nova.desk.names_sessions(), "agents do it by themselves");
-    s.sheet("agents");
+    s.sheet("sessions");
     s.run(300.0);
     s.press("#names");
     s.run(300.0);
@@ -1841,7 +1865,7 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
     assert_eq!(
         groups,
         [
-            vec!["RenameF2", "Suggest a new name", "Pin", "Copy link"],
+            vec!["RenameF2", "Rename automatically", "Pin", "Copy link", "Fork"],
             // Its tab is one of two, so it can go into a window of its own.
             vec!["Send to…", "Move to new window", "Open beside", "Add to group", "Lines per session"],
             vec![nova_desk::words::SETTLE, "Delete"]
@@ -2631,7 +2655,7 @@ fn rename_from_the_slim_list_when_a_settled_session_asks() {
 }
 
 /// So many sessions on another computer, the newest first, all of them read.
-fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
+pub fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
     use nova_model::{Down, Host, HostId, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);

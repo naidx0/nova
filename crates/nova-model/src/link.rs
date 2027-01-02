@@ -16,7 +16,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// The local notice when there is no reply. The host can send its own reason for closing instead.
-pub const AWAY: &str = "Nova isn't responding. Your messages send when it's back.";
+pub const AWAY: &str = "Nova isn't responding. Your messages will be sent when it's back.";
 /// Said only by the link in this program: the line broke, and nobody knows yet whether the computer there is away.
 pub const COMING: &str = "Connecting";
 /// The line broke after something that is said only once. See `Get::is_once`.
@@ -240,6 +240,9 @@ pub enum Down {
     /// The person wants the newest Nova on this computer, and said so at another one of theirs. The window that is open here
     /// gets it and changes over, and says how far it is with `Up::Newest`. An older window passes over this.
     ComesNewest,
+    /// Something took the place of another one on this computer, or came back: `AskCarry::Swaps` says which. Only to the
+    /// windows of this computer. An older one passes over this.
+    Swaps,
     /// `rev` covers everything up to it: ask from there after a break. An answer in several parts has it only in the last;
     /// the others repeat the one that was asked from. `anew`: this is the beginning of all that there
     /// is, and rows that the window had before are void.
@@ -344,6 +347,8 @@ pub enum Down {
     /// Of what came in all that waits for a word of the person, all of it each time. What is a question on a card of its
     /// own is not in it. Only to the owner.
     Waits(Vec<crate::brain::Talk>),
+    /// Where the person is signed in with Nova's own browser on this computer, all of it each time. Only to the owner.
+    Signed(crate::Signed),
     /// The program of an agent changed, or is about to. Only to the owner.
     Renewal(Renewal),
     /// How busy this computer is: at most once in two seconds, and only to a window of the owner that said `Up::Busy`.
@@ -658,6 +663,9 @@ pub enum Get {
     },
     /// What another computer of the person has and this one lacks. Only for a window of this computer.
     Carry(crate::carry::AskCarry),
+    /// What this window knows of where the person is signed in. Each of them says it, and of two that say something else of one
+    /// site the one counts of which it is so since later. Only for a window of this computer.
+    Signed(Vec<crate::SignedSite>),
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
@@ -782,6 +790,7 @@ pub enum Got {
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
     Carry(crate::carry::GotCarry),
+    Signed,
     Passwords(crate::passwords::GotPasswords),
     ServerUses(crate::ServerUses),
     Visit(Visit),
@@ -1056,6 +1065,11 @@ pub struct AgentInfo {
     /// The person took it out of Nova there, and its program may still be there. So it has no version.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,
+}
+
+/// Why the newer version is not there yet while something works with the one before. The engine says it in `stuck`.
+pub fn waits_for_idle(version: &str) -> String {
+    format!("Version {version} installs when no session is using this one.")
 }
 
 /// Of whom the models are that an agent names, for the sign-in that is in use.

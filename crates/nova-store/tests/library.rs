@@ -290,6 +290,7 @@ fn what_was_made_before_is_known_from_the_talks() {
         made: vec![at_shop("before.md"), "http://localhost:3000/".into()],
         sites: vec![],
         changed_at: None,
+        reason: None,
         seen: None,
         numbers: vec![],
     });

@@ -536,7 +536,7 @@ async fn a_page_that_a_rule_names_is_watched_until_the_rule_goes() {
     }
     assert!(w.decisions.is_empty(), "nothing has changed: {:?}", w.decisions);
     *says.lock().unwrap() = "<h1>Oat milk</h1><p>Back in <b>stock</b></p>".into();
-    let found = card(&mut w, "The page now says it").await;
+    let found = card(&mut w, "Found your text on the page").await;
     assert_eq!(found.why, "It now says: \"Back in stock\"");
     let changed = card(&mut w, "The page has changed").await;
     assert_eq!(changed.why, "New on it: \"Back in stock\"");
@@ -748,7 +748,7 @@ async fn what_stands_at_a_limit_goes_on_after_a_turn_that_began_later_and_not_af
     w.say(under_way, "say Begun\nsleep 2500\nsay Through").await;
     w.until("it works", |w| w.words(under_way) == ["Begun"]).await;
     w.say(full, "say I began\nlimit 90").await;
-    let it = card(&mut w, "Your plan limit reached").await;
+    let it = card(&mut w, "Plan limit reached").await;
     w.ended(under_way, 1).await;
     w.wait(500).await;
     assert_eq!(
@@ -1084,7 +1084,7 @@ async fn without_a_way_to_the_model_it_says_so_and_offers_to_try_again() {
     w.say(thing, "fail API Error: Unable to connect to API (FailedToOpenSocket)").await;
     let it = card(&mut w, "No connection").await;
     assert_eq!(w.ends(thing), [Why::Failed("No connection to the model. Is this computer online?".into())]);
-    w.ok(press(&it, "Try again")).await;
+    w.ok(press(&it, "Retry")).await;
     w.until("the agent goes on", |_| told(folder.path()).iter().any(|l| l.contains("Go on where you stopped."))).await;
 }
 
@@ -1977,7 +1977,7 @@ mod late_look {
         next(&mut it.looks).await.answer(false, "1.0.0").await;
         let one = card(&mut it.w, "Made isn't signed in").await;
         assert!(one.is_about(visible) && !one.is_about(hidden));
-        let saved = press(&one, "Try again");
+        let saved = press(&one, "Send it again");
         switch.tell(Event::Gone(Why::Failed(FAILED.into()))).await;
         switch.gone().await;
         it.w.ended(hidden, 2).await;
@@ -1987,7 +1987,7 @@ mod late_look {
         })
         .await;
         let both = open(&it.w).into_iter().find(|d| d.is_about(visible) && d.is_about(hidden)).unwrap();
-        let current = press(both, "Try again");
+        let current = press(both, "Send it again");
         assert_eq!(it.w.thing(hidden).kind, Kind::Thread { pick: Some(pick_of("first")) });
         assert_eq!([p, item].map(|id| it.w.sent(id)), [Some(Sent::NotSent); 2]);
         let outcome = it.w.act(if stale { saved } else { current }).await;
@@ -2028,7 +2028,7 @@ mod late_look {
             let mut it = Trial::failed(folder, None).await;
             next(&mut it.looks).await.answer(false, "1.0.0").await;
             let one = card(&mut it.w, "Made isn't signed in").await;
-            it.w.ok(press(&one, "Try again")).await;
+            it.w.ok(press(&one, "Send it again")).await;
             it.finish("P", it.thing, 2).await;
             assert_eq!(it.w.sent(it.p), Some(Sent::Taken));
             assert!(it.starts.is_empty());
@@ -2039,7 +2039,7 @@ mod late_look {
         let mut it = Trial::failed(folder, None).await;
         next(&mut it.looks).await.answer(false, "1.0.0").await;
         let one = card(&mut it.w, "Made isn't signed in").await;
-        it.w.ok(press(&one, "Try again")).await;
+        it.w.ok(press(&one, "Send it again")).await;
         (it, Act::Undo { decision: one.id })
     }
 
@@ -2056,7 +2056,7 @@ mod late_look {
             // It stands at its card as before, and the same press sends it.
             let one = card(&mut it.w, "Made isn't signed in").await;
             assert!(one.is_about(it.thing));
-            it.w.ok(press(&one, "Try again")).await;
+            it.w.ok(press(&one, "Send it again")).await;
             it.finish("P", it.thing, 2).await;
             assert_eq!(it.w.sent(it.p), Some(Sent::Taken));
         });
@@ -2142,7 +2142,7 @@ mod late_look {
             retry.words("w", "I began").await;
             retry.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
             retry.gone().await;
-            let later = card(&mut it.w, "Your plan limit reached").await;
+            let later = card(&mut it.w, "Plan limit reached").await;
             it.w.ok(press(&later, "Go on then")).await;
             advance(&mut it).await;
             let (program, key) = it.begin("Go on where you stopped.").await;
@@ -2222,7 +2222,7 @@ mod late_look {
         let later = it.w.thread_with(pick_of("made")).await;
         it.w.say(later, "later").await;
         it.finish("later", later, 1).await;
-        let manual = card(&mut it.w, "Choose who should reply").await;
+        let manual = card(&mut it.w, "Choose an agent and model").await;
         assert!(manual.is_about(thing));
         assert_eq!(it.w.thing(thing).kind, Kind::Thread { pick: Some(pick_of("first")) });
         assert_eq!(it.w.sent(p), Some(Sent::NotSent));

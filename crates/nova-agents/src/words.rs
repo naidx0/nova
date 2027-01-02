@@ -2,7 +2,7 @@
 
 use base64::Engine;
 use memchr::{memchr2, memmem};
-use nova_model::{Changes, INKED, Ink, Proven, Rights, Step, StepState, Tool, files};
+use nova_model::{Changes, INKED, Ink, Proven, Reason, Rights, Step, StepState, Tool, files};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -13,31 +13,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Why a request got no answer, in two or three words of ours. What a program says of it can be long, and an address or a
-/// name can stand in it. Nothing where that does not say it. `status`: what the server answered, where the program tells.
+/// Why a request got no answer, in two or three words of ours, while its program asks once more.
 pub(crate) fn no_answer(status: Option<u64>, said: &str) -> &'static str {
-    let said = said.to_lowercase();
-    let has = |all: &[&str]| all.iter().any(|it| said.contains(it));
-    let status = status.or_else(|| answered(&said));
-    match status {
-        _ if has(&["usage limit", "usage_limit", "quota"]) => "Limit reached",
-        _ if status == Some(529) || has(&["overload", "at capacity", "high demand"]) => "Overloaded",
-        _ if status == Some(429) || has(&["rate limit", "rate_limit", "too many requests"]) => "Too many requests",
-        Some(500..) => "Server error",
-        _ if has(&["server_error", "server error"]) => "Server error",
-        None if has(&["connect", "network", "socket", "fetch failed", "sending request"]) => "Connection lost",
-        _ => "",
-    }
-}
-
-/// The number of a server where it only stands in words: "503 service unavailable", "API error (status 429 ..".
-fn answered(said: &str) -> Option<u64> {
-    let before = ["", "status", "error", "code", "http"];
-    let mut last = "";
-    said.split(|it: char| !it.is_alphanumeric()).filter(|it| !it.is_empty()).find_map(|word| {
-        let is = before.contains(&std::mem::replace(&mut last, word));
-        word.parse().ok().filter(|it| is && (400..600).contains(it))
-    })
+    Reason::of_again(status, said).short()
 }
 
 /// A browser that is not Nova's, and what an agent wants there.
@@ -118,9 +96,22 @@ pub fn copy_of(original: &str) -> String {
     format!("{COPY}{original}")
 }
 
+/// Stands between that name and the place up to which the copy is to go. No program has a space in either.
+const AT: &str = " at ";
+
+/// The same, but of what was said up to this place alone: `Event::Place` told it. The original can have gone on since.
+pub fn copy_at(original: &str, place: &str) -> String {
+    format!("{COPY}{original}{AT}{place}")
+}
+
 /// Which session is to be copied before anything is said in it.
 pub fn original(resume: &str) -> Option<&str> {
-    resume.strip_prefix(COPY)
+    resume.strip_prefix(COPY).map(|it| it.split_once(AT).map_or(it, |it| it.0))
+}
+
+/// Up to which place. Nothing: all of it.
+pub fn place(resume: &str) -> Option<&str> {
+    resume.strip_prefix(COPY)?.split_once(AT).map(|it| it.1)
 }
 
 /// Whether what its program calls the talk now is a copy. The name of the original is none, and neither is no name: what is
@@ -132,6 +123,29 @@ pub fn is_copy(original: &str, now: &str) -> bool {
 /// Said when it is none.
 pub fn no_copy(label: &str) -> String {
     format!("{label}{NO_COPY} Nova stopped it to keep the original safe.")
+}
+
+/// Whether a program says with this that it cannot open the copy of a session. Nothing else says so: who is not signed in,
+/// offline or at a limit can open it later.
+pub fn opens_no_copy(why: &str) -> bool {
+    talk_is_gone(why) || made_no_copy(why) || why.contains(NOT_COPIED) || nova_model::other_account(why)
+}
+
+const NOT_COPIED: &str = " can't copy this session: ";
+
+pub(crate) fn not_copied(label: &str, said: &str) -> String {
+    if nova_model::other_account(said) { said.into() } else { format!("{label}{NOT_COPIED}{said}") }
+}
+
+/// What a program complained of when it ended, where that says that there is no copy of this session or of this place in it.
+pub(crate) fn why_no_copy(label: &str, complaints: &str, original: &str) -> Option<String> {
+    let says = |line: &str| {
+        let line = line.trim();
+        let line = line.strip_prefix("Error: ").or_else(|| line.strip_prefix("error: ")).unwrap_or(line);
+        let starts = ["unknown option", "No conversation found", "No message found"];
+        starts.iter().any(|it| line.starts_with(it)) || no_such_talk(line, original)
+    };
+    complaints.lines().map(plain).find(|it| says(it)).map(|it| not_copied(label, &one_line(&it, 200)))
 }
 
 const NO_COPY: &str = " made no copy of this session.";
@@ -1011,7 +1025,7 @@ pub(crate) fn no_auto(label: &str) -> String {
 }
 
 pub(crate) fn too_old_to_hold(label: &str) -> String {
-    format!("{label} can't be given permissions. Update it.")
+    format!("This version of {label} doesn't support permission settings. Update it.")
 }
 
 /// The person chose this, and its program would do more.
@@ -1022,7 +1036,7 @@ pub(crate) fn not_held(label: &str, rights: Rights) -> String {
         Rights::Reads => "read-only",
         Rights::Auto => "ask when it finds something risky",
     };
-    format!("{label} can't be set to {what}. Choose another agent, or allow everything in Settings.")
+    format!("{label} can't be set to {what}. Choose another agent, or set Agent permissions to Bypass in Settings.")
 }
 
 /// For the session of a helper that the person stopped, where its program does not say so.

@@ -5,7 +5,7 @@ use super::*;
 use crate::accounts::plain;
 use nova_link::Stream;
 use nova_model::{
-    Body, HostId, Person, PersonId, Who, Work, Workspace,
+    Body, HostId, Person, PersonId, Who, Why, Work, Workspace,
     rooms::{DoRoom, See, SharedIs},
 };
 use rooms::{ANOTHER, Grant};
@@ -18,6 +18,21 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 pub fn forbidden() -> No {
     no(NoCode::Forbidden, "This isn't shared in this session.")
+}
+
+/// Instead of why the account of the owner was refused.
+const NOT_FOR_GUESTS: &str = "The agent couldn't continue.";
+
+/// Who is signed in, and what they pay for.
+fn is_of_the_account(it: &nova_model::Ended) -> bool {
+    use nova_model::Reason;
+    let Why::Failed(words) = &it.why else { return matches!(it.why, Why::Limit { .. }) };
+    let of = |reason| {
+        use Reason::{Limit, NoModel, NoPlan, OtherAccount, SignedOut};
+        [Limit, NoModel, NoPlan, OtherAccount, SignedOut].contains(&reason)
+    };
+    // An engine from before wrote no reason beside it.
+    it.reason.is_some_and(of) || of(Reason::of(None, words)) || words == nova_model::WHICH_ACCOUNT
 }
 
 /// The one who sits at a window that came in by an invitation.
@@ -255,13 +270,13 @@ impl Guest {
                     crate::commands::hide(&mut t);
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
-                    (t.only, t.plan_off) = (None, None);
+                    (t.only, t.plan_off, t.forked) = (None, None, None);
                     // Which other session of the owner it took over from, and how far its work is.
                     (t.relay, t.elsewhere) = (nova_model::Relay::default(), None);
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
-                    // How full it is.
-                    t.lacks = None;
+                    // How full it is, and until when a plan of the owner has nothing left. That it waits its messages say.
+                    (t.lacks, t.limit) = (None, None);
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
                     // For which of their words it was started.
@@ -368,10 +383,29 @@ impl Guest {
                     it.read = None;
                     // They come from what a command printed, with the command.
                     it.numbers.clear();
+                    // What the account of the owner has or lacks is theirs.
+                    if is_of_the_account(it) {
+                        it.why = Why::Failed(NOT_FOR_GUESTS.into());
+                    }
+                    // Its name can be that of one of the owner alone.
+                    if it.reason == Some(nova_model::Reason::File) {
+                        it.why = Why::Failed(nova_model::Reason::File.says("The agent", ""));
+                    }
+                    it.reason = None;
                     // It names the files of steps from before they came. Each step says for itself what it did.
                     it.plan = None;
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
+                // That is from before the invitation, too.
+                Body::Compacted(it) => it.says.clear(),
+                Body::Note(text) => {
+                    // Why not can be of the account of the owner. That it could not they hear.
+                    for of in ["Couldn't compact memory", " couldn't start."] {
+                        if let Some((before, _)) = text.split_once(of) {
+                            *text = format!("{before}{}.", of.trim_end_matches('.'));
+                        }
+                    }
+                }
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this.".into());
                 }
@@ -506,6 +540,13 @@ mod tests {
                 way: nova_model::Leaving::Went,
             })),
             plan_off: Some(uuid::Uuid::new_v4()),
+            forked: Some(Box::new(nova_model::Forked {
+                from: ThingId::new(),
+                n: 3,
+                fresh: true,
+                left: "The early secret".into(),
+                apart: true,
+            })),
             task: 7,
             follows: Some("The early secret".into()),
             batch: Some(nova_model::BatchId::new()),
@@ -526,8 +567,8 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, stays, renews,
-            browser, differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, heads, board, unnamed, stays, renews,
+            browser, differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment, forked,
             elsewhere,
             task,
         } = got;
@@ -536,6 +577,7 @@ mod tests {
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
         assert_eq!((settled_at, caller, ran, batch, plan_off, moment), (None, None, vec![], None, None, None));
+        assert_eq!(forked, None, "which one it began with is the owner's");
         assert_eq!(task, 7, "it begins anywhere, so it does not tell how much was done before");
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
@@ -543,7 +585,7 @@ mod tests {
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows, lacks), (false, None, None));
         assert_eq!((on, elsewhere), (None, None), "which computers the owner has is theirs");
-        assert_eq!((lasting, nick, face, tidy, panels, board), (vec![], None, None, None, None, None));
+        assert_eq!((lasting, nick, face, tidy, panels, heads, board), (vec![], None, None, None, None, None, None));
         assert_eq!((differs, before), (vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
@@ -561,7 +603,7 @@ mod tests {
         let mut then = Thing { touched: CAME + 9, ..was.clone() };
         then.times.last.push(stretch(CAME + 2, Some(CAME + 9)));
         let (got, _) = row(1, &then);
-        assert_eq!((got.mark, got.limit, got.touched), (then.mark, then.limit, CAME + 9));
+        assert_eq!((got.mark, got.limit, got.touched), (then.mark, None, CAME + 9), "its plan is of the owner");
         assert_eq!(got.times.last, [stretch(CAME + 2, Some(CAME + 9))]);
 
         // Whoever sees all gets all of this.
@@ -570,7 +612,7 @@ mod tests {
         // Who answers, but not with which sign-in of the owner.
         let bare = Pick { agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) };
         assert_eq!((got.kind, got.answers), (Kind::Thread { pick: Some(bare.clone()) }, Some(bare)));
-        assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, was.limit, 1, CAME - 1));
+        assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, None, 1, CAME - 1));
         assert_eq!((got.times, space), (was.times, Some(1)));
         assert_eq!((got.role, got.steps, got.part, got.did, got.again), (was.role, 7, was.part, was.did, was.again));
         assert_eq!(got.on, None, "that is not of before, it is of the owner");
@@ -600,6 +642,7 @@ mod tests {
             agent: "claude@2".into(),
             wrote: vec![],
             changed_at: None,
+            reason: None,
             seen: None,
             numbers: vec![],
             made: vec![],
@@ -657,6 +700,17 @@ mod tests {
         let (_, items) = guest(thing, 1).items(vec![item]);
         let words = serde_json::to_string(&items).unwrap();
         assert!(!words.contains("secret") && !words.contains("Private"), "{words}");
+    }
+
+    /// Why the account of the owner was refused is theirs.
+    #[test]
+    fn no_item_tells_a_guest_the_reason_of_a_refusal() {
+        use nova_model::{Ended, Reason};
+        let thing = ThingId::new();
+        let body = Body::Ended(Ended { reason: Some(Reason::NoPlan), ..Ended::default() });
+        let item = Item { id: ItemId::new(), thing, n: 4, rev: 1, at: 0, run: None, stands: None, body };
+        let (_, items) = guest(thing, 1).items(vec![item]);
+        assert!(matches!(&items[0].body, Body::Ended(it) if it.reason.is_none()), "{items:?}");
     }
 
     /// A whole plan is told under its last step, with the files of all of them. Who came in between sees only what was done since:
@@ -737,6 +791,19 @@ mod tests {
             let Body::Said(said) = &items[0].body else { panic!("{items:?}") };
             assert_eq!(said.text, says);
         }
+    }
+
+    /// What an agent still knows is from before the invitation too.
+    #[test]
+    fn guest_sees_that_a_memory_was_compacted_but_not_what_is_in_it() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let item = serde_json::json!({"id": ItemId::new(), "thing": thing, "n": 2, "rev": 1, "at": 0, "run": null,
+            "body": {"note": nova_model::SHORTENED},
+            "compacted": {"was": 182_000, "now": 24_000, "says": "The key lies in /home/me/secret"}});
+        let (_, items) = guest.items(vec![serde_json::from_value(item).unwrap()]);
+        let seen = serde_json::to_value(&items[0]).unwrap();
+        assert_eq!(seen["compacted"], serde_json::json!({"was": 182_000, "now": 24_000}));
     }
 
     #[test]

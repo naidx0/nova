@@ -181,7 +181,7 @@ const PLACES: [(&str, When, &str, Offered); 23] = [
     ("ask", When::Never, "a question comes from the agent", nowhere),
     ("plan", When::Never, "a plan stands there when there is one", nowhere),
     ("pictures", When::Never, "one that cannot see it gets the path", nowhere),
-    ("shorten", When::Rests, "Shorten now, and /compact", |s, thing, _| s.window.nova.desk.can_shorten(thing)),
+    ("shorten", When::Rests, "Compact memory, and /compact", |s, thing, _| s.window.nova.desk.can_shorten(thing)),
     ("holds_asks", When::Rests, "nothing warns when agents ask first", |s, _, _| is_held(s, Rights::Asks)),
     ("holds_reads", When::Rests, "nothing warns when agents only read", |s, _, _| is_held(s, Rights::Reads)),
     ("holds_auto", When::Rests, "Auto, behind the three dots of its session", |s, _, _| {
@@ -211,7 +211,7 @@ const PLACES: [(&str, When, &str, Offered); 23] = [
     }),
     ("own_first", When::Never, "whoever has the default has the name of that model in the box", nowhere),
     ("slashes", When::Never, "what it lists is what stands there", nowhere),
-    ("names", When::Rests, "Suggest a new name", |s, _, _| in_menu(s, "Suggest a new name")),
+    ("names", When::Rests, "Rename automatically", |s, _, _| in_menu(s, "Rename automatically")),
     ("accounts", When::Rests, "Add another account", |s, _, agent| s.window.nova.desk.accounts(0, agent).is_some()),
     ("signs_out", When::Rests, "Sign out", |s, _, agent| known::signs_out(info(&s.window.nova.desk, agent)).is_some()),
 ];

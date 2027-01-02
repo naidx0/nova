@@ -155,7 +155,7 @@ async fn what_agents_of_a_program_start_counts_among_what_works_at_once() {
     let work = all.iter().filter(|it| it.state == State::Works).count();
     owner.until("some work", |s| busy(s) > 0).await;
     assert!((1..=AT_WORK).contains(&work) && busy(&owner) <= AT_WORK, "{work} work, {} are busy", busy(&owner));
-    assert!(house.log().contains("sessions of this program work already"), "{}", house.log());
+    assert!(house.log().contains("This program already has"), "{}", house.log());
 }
 
 #[tokio::test]

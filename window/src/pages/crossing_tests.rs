@@ -240,7 +240,7 @@ fn a_no_at_the_other_computer_brings_nothing_and_says_so() {
     asks(&mut a, &mut b);
     a.press("#yes-no");
     both(&mut a, &mut b, "the no", |_, b| b.says(LINE).contains("Desk gave none"));
-    assert!(b.says(LINE).contains("Try again") && nothing(&mut b), "{}", b.says(LINE));
+    assert!(b.says(LINE).contains("Retry") && nothing(&mut b), "{}", b.says(LINE));
     assert_eq!(web(&mut a.window.nova).signed.hello.1, 0);
 }
 
@@ -941,7 +941,7 @@ fn while_the_system_asks_here_a_second_press_takes_it_back() {
     };
     stands(&mut b);
     let says = press(&mut b);
-    assert!(says.contains("Cancel") && !says.contains("Try again"), "{says}");
+    assert!(says.contains("Cancel") && !says.contains("Retry"), "{says}");
     let says = press(&mut b);
     assert!(says.contains("4 passwords") && says.contains("Import"), "{says}");
     // The answer comes after that. It was a no, and nobody wants to know any more.
@@ -952,7 +952,7 @@ fn while_the_system_asks_here_a_second_press_takes_it_back() {
     stands(&mut b);
     for end in ["Cancel", "Import", "Cancel"] {
         let says = press(&mut b);
-        assert!(says.contains(end) && !says.contains("Try again"), "{end}: {says}");
+        assert!(says.contains(end) && !says.contains("Retry"), "{end}: {says}");
     }
     assert_eq!(brings(&b), 0, "nobody is asked before that");
     answers(&mut b, opens());
@@ -1040,7 +1040,7 @@ fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
     both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("passwords"));
     let wrong = |b: &Screen| {
         let says = b.says(LINE);
-        assert!(says.contains("Couldn't read the passwords on Desk") && says.contains("Try again"), "{says}");
+        assert!(says.contains("Couldn't read the passwords on Desk") && says.contains("Retry"), "{says}");
     };
     wrong(&b);
     let opens = keys.1.lock().unwrap().take();
@@ -1050,7 +1050,7 @@ fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
     *keys.1.lock().unwrap() = opens;
     can_lock(&mut b);
     b.press(LINE);
-    both(&mut a, &mut b, "how it ended", |_, b| b.says(LINE).contains("Try again"));
+    both(&mut a, &mut b, "how it ended", |_, b| b.says(LINE).contains("Retry"));
     wrong(&b);
     assert!(a.all("#yes-picks").is_empty() && nothing(&mut b));
     keys.1.lock().unwrap().take();
@@ -1201,7 +1201,7 @@ fn nothing_is_kept_while_the_system_does_not_say_whether_it_can_seal() {
         b.press(LINE);
         b.run(300.0);
         let says = b.says(LINE);
-        assert!(says.contains("nothing was saved") && says.contains("Try again"), "{before}: {says}");
+        assert!(says.contains("nothing was saved") && says.contains("Retry"), "{before}: {says}");
         assert_eq!(brings(&b), 0, "nobody is asked for what could not be kept");
         hello(&mut b, [opens()]);
         asks(&mut a, &mut b);
@@ -1383,7 +1383,7 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     both(&mut a, &mut b, "both", |_, b| b.text().contains("From Desk: soup and 1 new password"));
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("Also passwords".into(), "Import 1".into()));
+    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("Include passwords".into(), "Import 1".into()));
     b.press("#yes-along");
     b.press("#yes");
     both(&mut a, &mut b, "the soup", |_, b| b.text().contains("Imported soup"));

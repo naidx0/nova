@@ -298,7 +298,7 @@ fn sign(nova: &Nova, what: &str) -> Option<Icon> {
         "terminal" => Icon::Terminal,
         "library" => Icon::Library,
         "inbox" => Icon::Inbox,
-        "memory" => Icon::Brain,
+        "memory" => Icon::Memories,
         "plan" => Icon::Plan,
         "helper" => Icon::Users,
         does::WINDOW => Icon::Monitor,
@@ -316,7 +316,7 @@ fn kind(sign: Icon) -> Option<Of> {
         Icon::Globe | Icon::Plug => Of::Web,
         Icon::Terminal | Icon::Monitor => Of::Computers,
         Icon::Inbox => Of::Letters,
-        Icon::Brain => Of::Memory,
+        Icon::Memories => Of::Memory,
         Icon::Goal | Icon::Plan | Icon::Users => Of::Agents,
         _ => return None,
     })
@@ -460,6 +460,11 @@ fn does(nova: &mut Nova, thing: ThingId, wish: Wish) -> bool {
         Wish::Go(view) => nova.act(|d| d.go(view)),
         Wish::Run(command) => nova.act_then_type(|d| d.run(command)),
         Wish::Shorten => nova.act(|d| d.shorten(thing)),
+        Wish::Fork => super::forked::begins(nova, thing),
+        Wish::NoFork(why) => {
+            nova.tell(why);
+            return false;
+        }
         Wish::Routine(_) => control::itself::begins(nova),
         Wish::Words => {}
     }

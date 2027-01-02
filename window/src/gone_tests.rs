@@ -1,9 +1,10 @@
 //! A computer that is away is a sign and not a sentence: the same one at every place, with since when and what it means under
 //! the pointer and for who has the screen read aloud. `NOVA_PICTURES=<folder>` draws them, run with `--ignored`.
 
-use nova_desk::{Ground, HERE, Lines, View};
+use nova_desk::{Ground, HERE, Lines, Out, View};
 use nova_model::{
-    Down, Host, HostId, Kind, Mark, Ms, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
+    Down, Get, Got, Host, HostId, Kind, Mark, Ms, PROTOCOL, Row, StartId, Thing, ThingId, Up, Work, Workspace,
+    WorkspaceId,
 };
 use stencil_ui::NodeId;
 
@@ -11,7 +12,7 @@ use crate::looks_tests::wears;
 use crate::tests::Screen;
 
 const ROAD: &str = "ssh:studio";
-const SAYS: &str = "Studio is offline, last seen 5 min ago. Messages send when it's back online";
+const SAYS: &str = "Studio is offline, last seen 5 min ago. Messages will be sent when it's back online";
 
 fn mac(id: HostId) -> Host {
     let (name, system) = ("Mac Studio".into(), "macos".into());
@@ -209,7 +210,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     let once = |lacks: &mut Lacks, s: &Screen| {
         lacks.so(
             "one line",
-            s.each(".talk-relay") == ["Studio is offlineMessages send when it's back online"],
+            s.each(".talk-relay") == ["Studio is offlineMessages will be sent when it's back online"],
             s.each(".talk-relay"),
         );
         lacks.so("with its sign", s.all(".talk-relay .gone-mark").len() == 1, s.all(".talk-relay .gone-mark"));
@@ -250,7 +251,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     s.press("#new-tab");
     s.run(400.0);
     let foot = s.each(".foot-away");
-    lacks.so("the foot", foot == ["Mac Studio is offline. Messages send when it's back online"], foot);
+    lacks.so("the foot", foot == ["Mac Studio is offline. Messages will be sent when it's back online"], foot);
     s.window.nova.act(|d| d.go(View::Thing(rests)));
     s.run(400.0);
 
@@ -290,8 +291,8 @@ fn a_helper_that_is_looked_at_says_it_once_as_well() {
     s.run(400.0);
     let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
     let (line, foot) = (
-        "Studio is offlineMessages send when it's back online",
-        "Mac Studio is offline. Messages send when it's back online",
+        "Studio is offlineMessages will be sent when it's back online",
+        "Mac Studio is offline. Messages will be sent when it's back online",
     );
     // No talk of that computer is in sight in the list.
     assert_eq!(says(&s), (vec![], vec![foot.to_owned()]), "in the list: {}", s.text());
@@ -348,7 +349,7 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
     s.run(400.0);
     assert!(s.text().contains("Which jars?") && s.all(".talk-relay").is_empty(), "{}", s.text());
-    assert_eq!(s.each(".foot-away"), ["Mac Studio is offline. Messages send when it's back online"]);
+    assert_eq!(s.each(".foot-away"), ["Mac Studio is offline. Messages will be sent when it's back online"]);
 }
 
 /// In the list it is that sign, with one line at the end of the row and with two and three where the computer stands else. With
@@ -411,7 +412,7 @@ fn the_pages_have_that_sign_too() {
     let mut lacks = Lacks::default();
     s.window.nova.act_then_type(|d| d.view_beside(works, View::Helpers(works)));
     s.run(500.0);
-    lacks.signs(&s, ".helpers-word", 2, true);
+    lacks.signs(&s, ".helpers-on", 2, true);
 
     // What is open in a tab is not offered there.
     s.window.nova.act(|d| d.close_all());
@@ -552,4 +553,149 @@ fn pictures() {
         s.press("#connections");
         s.run(400.0);
     }
+}
+
+/// Desktop does not answer since `ago`, and what it began here goes on: six helpers of a session of which this one never heard.
+fn sent_from_desktop(ago: Ms) -> (Screen, Vec<ThingId>, ThingId) {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.until("agents", |s| s.all(".agents-come").is_empty());
+    let now = crate::nova::now();
+    let (there, here) =
+        ["Shop", "Till"].map(|name| Workspace::new(WorkspaceId::new(), name.into(), None, now - ago)).into();
+    let new = |space, name: &str, mark, line: &str| Thing {
+        mark,
+        line: line.into(),
+        ..Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), now - 5 * 60_000)
+    };
+    let (run, boss) = (Mark::Working { work: Work::Run }, ThingId::new());
+    let names = [
+        ("Check the addresses", run, "Running npm test"),
+        ("Write the letter", run, "Editing letter.md"),
+        ("Test the till", Mark::Asks, "Which printer should I use?"),
+        ("Draw the labels", run, "Reading labels.svg"),
+        ("Count the jars", Mark::Fresh, "212 jars in three sizes"),
+        ("Sort the photos", run, "Reading photos"),
+    ];
+    let helpers = names.map(|(name, mark, line)| Thing { from: Some(boss), ..new(here.id, name, mark, line) });
+    let own = new(here.id, "Prices for the spring", Mark::Seen, "All prices are in.");
+    let known = new(there.id, "Opening hours", Mark::Seen, "They stand on the page now.");
+    let (ids, mine) = (helpers.iter().map(|it| it.id).collect(), own.id);
+    let host = |id| Host { name: "Desktop".into(), system: "windows".into(), version: "0.0.13".into(), ..mac(id) };
+    let (host, start) = (host(HostId::new()), StartId::new());
+    s.window.nova.act(|d| {
+        d.link(ROAD);
+        d.time(now - ago - 1_000);
+        d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start, nova: ThingId::new() });
+        d.hear(ROAD, Down::Rows { rev: 9, rows: vec![Row::Workspace(there), Row::Thing(known)], anew: true });
+        // That was all of its list, and what it began since is not in it.
+        for out in d.take() {
+            if let Out::Say { road, up: Up::Get { id, get: Get::Older { .. } } } = out
+                && road == ROAD
+            {
+                d.hear(ROAD, Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
+            }
+        }
+        d.time(now - ago);
+        d.hear(ROAD, Down::Bye { words: nova_model::COMING.into() });
+        d.time(now - ago + 60_000);
+        d.time(now);
+        let rows = [Row::Workspace(here)].into_iter().chain(helpers.into_iter().chain([own]).map(Row::Thing));
+        d.hear(HERE, Down::Rows { rev: 9_000, rows: rows.collect(), anew: false });
+        d.go(View::Thing(mine));
+    });
+    s.run(600.0);
+    (s, ids, boss)
+}
+
+/// They stood there as six sessions of the person, and nobody knew where they came from.
+#[test]
+fn helpers_of_a_computer_that_does_not_answer_stand_under_one_line() {
+    let (mut s, all, boss) = sent_from_desktop(11 * 60_000);
+    let lines = |s: &Screen| all.iter().filter(|it| !s.all(&format!("#side-{it}, #in-{it}")).is_empty()).count();
+    let head = "[id=\"group-Helpers for Desktop\"]";
+    assert!(s.says(head).starts_with("Helpers for Desktop"), "{}", s.text());
+    let whole = s.window.ui.attr(s.one(head), "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(whole.as_deref(), Some(nova_desk::words::HELP_UNSEEN));
+    let name = s.one(&format!("{head} .fades"));
+    assert!(s.window.ui.scroll_size(name).w <= s.rect(name)[2] + 1.0, "the name of the computer is cut off");
+    assert_eq!(lines(&s), 1, "only who asks is seen: {}", s.text());
+    assert!(!s.all(&format!("#in-{}", all[2])).is_empty());
+    // It is no group: nothing can be done with it but to open it.
+    s.press_with(s.one(head), stencil_ui::PointerButton::Secondary);
+    s.run(300.0);
+    assert!(!s.text().contains("Remove group"), "{}", s.text());
+    s.key(stencil_ui::Key::Escape, Default::default());
+    s.run(300.0);
+    // No file, page or letter is let go there, and it lights up for none.
+    for on in [s.one(head), s.one(".group-head .stuck")] {
+        let at = s.middle(on);
+        let below = crate::gives::under(&mut s.window.ui, at);
+        assert!(below.is_none(), "{below:?}");
+    }
+    s.press(head);
+    s.run(600.0);
+    assert_eq!(lines(&s), 6, "{}", s.text());
+    s.press(head);
+    s.run(600.0);
+    assert_eq!(lines(&s), 1, "{}", s.text());
+    // It answers, and they are with their session.
+    let space = s.window.nova.desk.projects().iter().find(|it| it.name == "Shop").unwrap().id;
+    let host = Host { name: "Desktop".into(), ..mac(s.window.nova.desk.host_on(ROAD).unwrap()) };
+    let rests = Mark::Working { work: Work::Think };
+    let now = crate::nova::now();
+    let boss = Thing { mark: rests, ..Thing::new(boss, space, Kind::Thread { pick: None }, "Spring".into(), now) };
+    s.window.nova.act(|d| {
+        d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(ROAD, Down::Rows { rev: 10, rows: vec![Row::Thing(boss.clone())], anew: false });
+    });
+    s.run(900.0);
+    assert!(s.all(head).is_empty() && lines(&s) == 0, "{}", s.text());
+    assert!(!s.all(&format!("#side-{}", boss.id)).is_empty(), "{}", s.text());
+}
+
+/// The list, and the two places where that computer has a line of its own.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_computer_that_does_not_answer_and_of_its_helpers() {
+    let (mut s, all, _) = sent_from_desktop(11 * 60_000);
+    s.window.nova.act(|d| _ = d.set("frame", "night"));
+    s.run(700.0);
+    s.still("755-8-1-list");
+    if let Some(head) = s.all("[id^=\"group-Helpers\"]").first().copied() {
+        s.press_with(head, stencil_ui::PointerButton::Primary);
+        s.run(700.0);
+        s.still("755-8-2-list-open");
+        assert!(!s.all(&format!("#in-{}", all[5])).is_empty());
+    }
+    s.sheet("computers");
+    s.run(700.0);
+    s.still("755-8-3-computers");
+    s.key(stencil_ui::Key::Escape, Default::default());
+    s.sheet("connected");
+    if let Some(to) = s.all(".shop [aria-label=\"Computers\"]").first().copied() {
+        s.window.ui.scroll_into_view(to, stencil_ui::ScrollBlock::Start);
+    }
+    s.run(700.0);
+    s.still("755-8-4-connections");
+}
+
+/// Since when it does not answer stands in Connections, and is over with its first word.
+#[test]
+fn nothing_of_when_it_was_seen_stays_in_connections_once_it_is_back() {
+    let (mut s, ..) = sent_from_desktop(11 * 60_000);
+    s.sheet("connected");
+    s.run(600.0);
+    let hints = |s: &Screen| {
+        let all =
+            s.all("[title]").into_iter().filter_map(|it| Some(s.window.ui.attr(it, "title")?.text()?.into_owned()));
+        all.filter(|it| it.starts_with("Last seen")).collect::<Vec<_>>()
+    };
+    assert_eq!(hints(&s), ["Last seen 11 min ago, with Nova 0.0.13"]);
+    assert!(s.text().contains("Not responding, last seen 11 min ago"), "{}", s.text());
+    let host = Host { name: "Desktop".into(), ..mac(s.window.nova.desk.host_on(ROAD).unwrap()) };
+    let (start, nova) = (StartId::new(), ThingId::new());
+    s.window.nova.act(|d| d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start, nova }));
+    s.run(600.0);
+    assert!(hints(&s).is_empty() && !s.text().contains("last seen"), "{:?} {}", hints(&s), s.text());
 }

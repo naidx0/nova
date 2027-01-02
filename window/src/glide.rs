@@ -387,7 +387,9 @@ pub fn lines(doc: &Document, at: NodeId, list: &str, under: &[&str]) -> Lines {
         let named = within(it, "[id]").first().and_then(|its| doc.attr(*its, "id")?.text().map(|id| id.into_owned()));
         // Where its words begin: the air over it is another one when it is first in the list, or was.
         let words = kids(doc, it).first().copied().unwrap_or(it);
-        found.extend(named.map(|id| (id, it, from + doc.offset_in(words, list).y - down)));
+        // In the hand, or out of its way.
+        let off = crate::moving::off(doc, list, words).y;
+        found.extend(named.map(|id| (id, it, from + doc.offset_in(words, list).y + off - down)));
     }
     found.extend(within(list, PINS).iter().map(|it| (PINS.into(), *it, from + doc.offset_in(*it, list).y - down)));
     for what in under {
@@ -698,6 +700,10 @@ pub fn along<K: PartialEq>(doc: &mut Document, was: &[(K, NodeId, f32)], now: &[
             // It came into sight from above, with what stands under it.
             (None, Some((by, _))) if before.is_none() && by.abs() > LEAST => {
                 goes(doc, *node, Vec2::new(0.0, by), UNROLLS);
+            }
+            // All goes up, and it came between: it goes along, or it stands on what is still over it.
+            (None, Some((by, _))) if by > LEAST && before.is_some_and(|it| it > LEAST) => {
+                goes(doc, *node, Vec2::new(0.0, before.unwrap_or(by)), UNROLLS);
             }
             (None, Some((by, edge))) if by < -LEAST => uncovers(doc, *node, [y - edge - by, y - edge], UNROLLS),
             // It came into sight from below, with what stands over it.

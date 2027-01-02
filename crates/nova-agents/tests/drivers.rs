@@ -7,6 +7,7 @@ use nova_model::health::{Amount, Span, Theirs, Used};
 use nova_model::{
     Answer, AskKind, CallState, Can, Fill, Parts, Pick, Plan, Retires, Rights, Spent, StepState, Tool, Wants, Why,
 };
+use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -65,7 +66,7 @@ fn agent(name: &str, program: &str) -> Box<dyn Agent> {
         "claude" => Box::new(Claude::new(program)),
         "codex" => Box::new(Codex { program, home: None }),
         "omp" => Box::new(Omp { program }),
-        "devin" | "antigravity" | "grok" => Box::new(Acp { program, ..known(name) }),
+        "devin" | "antigravity" | "grok" | "opencode" => Box::new(Acp { program, ..known(name) }),
         _ => Box::new(Acp { name: name.into(), label: "Fake".into(), program, args: vec![], held: None }),
     }
 }
@@ -139,6 +140,12 @@ struct Talk {
     ended: usize,
     /// What it said last about its memory. It may come at any time, so it stands in no list.
     fill: Option<Fill>,
+    /// Where the last turn ended, as its program calls that.
+    place: Option<String>,
+    /// What was left after it compacted its memory, where that is said apart.
+    measured: Option<u64>,
+    /// What it still knew when its memory was made shorter last.
+    knows: String,
     forbidden: Option<bool>,
     /// The same of its plan.
     used: Option<Vec<Span>>,
@@ -164,7 +171,10 @@ impl Talk {
             began: 0,
             ended: 0,
             fill: None,
+            measured: None,
+            knows: String::new(),
             forbidden: None,
+            place: None,
             used: None,
             plan: String::new(),
             folder,
@@ -176,12 +186,17 @@ impl Talk {
         let event = loop {
             match timeout(Duration::from_secs(20), self.session.events.recv()).await.expect("nothing came") {
                 Some(Event::Fill(fill)) => self.fill = Some(fill),
+                Some(Event::Measured(used)) => self.measured = Some(used),
                 Some(Event::Forbidden(is)) => self.forbidden = Some(is),
                 Some(Event::Who { .. }) => {}
                 Some(Event::Used(spans, plan)) => (self.used, self.plan) = (Some(spans), plan),
+                Some(Event::Place(place)) => self.place = Some(place),
                 event => break event,
             }
         };
+        if let Some(Event::Shortened(it)) = &event {
+            self.knows.clone_from(&it.says);
+        }
         match &event {
             Some(Event::Began(Some(key))) => {
                 self.began = self.ended + 1;
@@ -218,6 +233,7 @@ impl Talk {
         while self.fill.is_none_or(|fill| fill.used != used) {
             match timeout(Duration::from_secs(20), self.session.events.recv()).await {
                 Ok(Some(Event::Fill(fill))) => self.fill = Some(fill),
+                Ok(Some(Event::Measured(used))) => self.measured = Some(used),
                 Ok(Some(Event::Forbidden(is))) => self.forbidden = Some(is),
                 Ok(Some(Event::Who { .. })) => {}
                 Ok(Some(Event::Used(spans, plan))) => (self.used, self.plan) = (Some(spans), plan),
@@ -318,14 +334,17 @@ fn short(event: Event) -> String {
         Event::Serves(serves) => format!("serves {serves}"),
         Event::Spent(spent) => format!("spent {spent:?}"),
         Event::Pays => "pays".into(),
+        Event::Place(place) => format!("place {place}"),
+        Event::Refused(reason) => format!("refused {reason:?}"),
         Event::Fill(fill) => format!("{fill:?}"),
         Event::Forbidden(is) => format!("forbidden {is}"),
         Event::Efforts { model, efforts } => format!("efforts {model} {efforts:?}"),
         Event::Who { signed_in, models, .. } => format!("who {signed_in:?} {}", models.len()),
         Event::Used(spans, plan) => format!("{spans:?} {plan}"),
         Event::Shortens(on) => format!("shortens {on}"),
-        Event::Shortened => "shortened".into(),
-        Event::Summed(name) => format!("summed {name}"),
+        Event::Shortened(it) if it.now.is_none() && it.says.is_empty() => "shortened, unmeasured".into(),
+        Event::Shortened(_) => "shortened".into(),
+        Event::Measured(used) => format!("measured {used}"),
         Event::Thinks => "thinks".into(),
         Event::Again { why, wait, nth } => {
             let nth = nth.map_or_else(String::new, |(nth, of)| format!(", {nth} of {of}"));
@@ -528,6 +547,105 @@ async fn a_failure_is_told_in_the_programs_words() {
         assert_eq!(lines.last().unwrap(), "ended Failed(\"the servers are down\")", "{}", talk.name);
         talk.say("hello").await;
         assert_eq!(talk.turn().await.last().unwrap(), "ended Done", "{}", talk.name);
+    });
+}
+
+/// One line that is really printed, or said in the docs, for each reason and each agent that has one: https://code.claude.com/docs/en/errors,
+/// https://developers.openai.com/codex/app-server, the types of the SDK of OpenCode, and the patterns in the source of OMP, which
+/// stand for the providers of the others as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_failed_is_told_by_its_reason_and_not_in_the_words_of_its_provider() {
+    let claude = |status: u64, says: &str| json!({"api_error_status": status, "result": says});
+    let codex = |info: Value, says: &str| json!({"message": says, "codexErrorInfo": info});
+    let omp = |status: u64, says: &str| json!({"message": says, "httpStatus": status});
+    let acp = |says: &str| json!({"code": -32603, "message": format!("Internal error: {says}")});
+    let open = |name: &str, status: u64, says: &str| json!({"code": -32603, "message": says, "data": {"service": "session", "errorName": name, "status": status}});
+    let long = |who: &str| format!("This session is too long for {who}.");
+    let out = |who: &str| format!("Your {who} sign-in expired.");
+    let unread = |who: &str| format!("{who} couldn't read this session's history.");
+    let broke = "The response broke off.".to_owned();
+    let all = [
+        ("claude", claude(400, "Prompt is too long"), long("Claude Code")),
+        ("claude", claude(413, "Request too large (max 32MB). Accumulated images"), long("Claude Code")),
+        ("claude", claude(401, "OAuth token has expired. Please run /login"), out("Claude")),
+        ("claude", claude(401, "API Error: 401 Invalid authentication credentials"), out("Claude")),
+        ("claude", claude(400, "API Error: 400 orphaned tool_result in conversation history."), unread("Claude Code")),
+        (
+            "claude",
+            claude(400, "API Error: 400 thinking blocks in the latest message cannot be modified"),
+            unread("Claude Code"),
+        ),
+        (
+            "claude",
+            json!({"result": "API Error: The response stopped arriving. The response above may be incomplete."}),
+            broke.clone(),
+        ),
+        (
+            "codex",
+            codex(json!("contextWindowExceeded"), "Codex ran out of room in the model's context window."),
+            long("Codex"),
+        ),
+        ("codex", codex(json!("unauthorized"), "unexpected status 401 Unauthorized: Missing bearer"), out("Codex")),
+        ("codex", codex(json!("badRequest"), "No tool output found for function call call_9x2kQ."), unread("Codex")),
+        ("codex", codex(json!("badRequest"), "The encrypted content gAAA could not be verified."), unread("Codex")),
+        (
+            "codex",
+            codex(
+                json!({"responseStreamDisconnected": {"httpStatusCode": null}}),
+                "stream disconnected before completion: idle timeout waiting for SSE",
+            ),
+            broke.clone(),
+        ),
+        ("omp", omp(400, "This model's maximum context length is 200000 tokens."), long("OMP")),
+        ("omp", omp(401, "Unauthorized"), out("OMP")),
+        ("omp", omp(400, "messages.3.content.0: Invalid `signature` in `thinking` block"), unread("OMP")),
+        ("omp", omp(400, "Function call is missing a thought_signature"), unread("OMP")),
+        ("omp", json!({"message": "Provider stream stalled while waiting for the next event"}), broke.clone()),
+        (
+            "grok",
+            acp("This model's maximum prompt length is 262144 but the request contains 270000 tokens"),
+            long("Grok Build"),
+        ),
+        ("grok", acp("Not signed in as someone@example.com. Run `grok login`."), "You're signed out.".into()),
+        (
+            "antigravity",
+            acp("The input token count (1200000) exceeds the maximum number of tokens allowed"),
+            long("Antigravity"),
+        ),
+        ("opencode", open("ContextOverflowError", 400, "Request failed"), long("OpenCode")),
+        ("opencode", open("ProviderAuthError", 401, "Request failed"), out("OpenCode")),
+        ("opencode", open("APIError", 400, "tool_use ids were found without tool_result blocks"), unread("OpenCode")),
+    ];
+    for (name, says, reads) in all {
+        let program = FAKES.iter().find(|it| it.0 == name).map_or(opencode::PROGRAM, |it| it.1);
+        let mut talk = Talk::new(name, program).await;
+        fs::write(talk.folder.0.join("no-answer"), says.to_string()).unwrap();
+        talk.say("no answer").await;
+        let lines = talk.turn().await;
+        assert_eq!(lines.last().unwrap(), &format!("ended Failed({reads:?})"), "{name}: {says}");
+    }
+}
+
+/// Whatever else a provider says stands in the talk, in the list and in a notice, and a screen is shared. Who it was, where it
+/// lives and with what it signed in is not in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_provider_says_comes_without_addresses_keys_and_accounts() {
+    let says = r#"API Error: 422 {"type":"error","error":{"type":"x","message":"Ann's team (ann@example.com) cannot use gpt-6.1-sol with key sk-live-Ab3dEf6hIj9kLmN2 in org-Zx81kQ0pLm7vT2sW, see https://example.com/u/ann?id=7. Look in /Users/ann/shop/main.rs"},"request_id":"req_011CQAb12Cd34Ef56Gh78"}"#;
+    every!(talk {
+        let own = match talk.name {
+            "claude" => json!({"api_error_status": 422, "result": says}),
+            "codex" => json!({"message": says, "codexErrorInfo": "other"}),
+            "omp" => json!({"message": says, "httpStatus": 422}),
+            _ => json!({"code": -32603, "message": says}),
+        };
+        fs::write(talk.folder.0.join("no-answer"), own.to_string()).unwrap();
+        talk.say("no answer").await;
+        let lines = talk.turn().await;
+        let end = lines.last().unwrap();
+        assert!(end.contains("cannot use gpt-6.1-sol with key"), "{}: {end}", talk.name);
+        for no in ["ann@", "sk-live", "org-Zx81", "https:", "/Users/ann", "req_011", "{"] {
+            assert!(!end.contains(no), "{}: {no} in {end}", talk.name);
+        }
     });
 }
 
@@ -2731,7 +2849,7 @@ async fn a_codex_that_refuses_the_old_word_asks_before_commands_all_the_same() {
         let mut talk = of(FAKES[1], Rights::Asks, start).await;
         talk.say("rights").await;
         let lines = talk.until(|line| line.starts_with("gone")).await;
-        let expect = "gone Failed(\"Codex can't be set to ask before commands. Choose another agent, or allow everything in Settings.\")";
+        let expect = "gone Failed(\"Codex can't be set to ask before commands. Choose another agent, or set Agent permissions to Bypass in Settings.\")";
         assert_eq!(lines.last().unwrap(), expect, "{start}");
     }
 }
@@ -3066,6 +3184,48 @@ async fn a_session_of_another_program_goes_on_in_a_copy() {
     }
 }
 
+/// The person forks a session of Nova: the copy goes up to the end of a turn, also when the original went on since. What its
+/// program is started with for that stands here as it gets it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_goes_up_to_the_place_at_which_a_turn_ended() {
+    let mut can = vec![];
+    for (name, program) in FAKES {
+        let mut talk = Talk::new(name, program).await;
+        talk.say("work").await;
+        talk.turn().await;
+        let (place, forks) = (talk.place.take(), agent(name, program).forks());
+        let told = match name {
+            "claude" => {
+                assert_eq!(place.as_deref(), Some("t2"), "the last message of the turn");
+                "copy of original at t2"
+            }
+            "codex" => {
+                assert_eq!(place.as_deref(), Some("u1"), "the turn itself");
+                "copy of original at u1"
+            }
+            // It copies all of it, so the engine sees to it that nothing was said there since.
+            "omp" => "copy of original",
+            _ => "",
+        };
+        assert_eq!(forks, !told.is_empty(), "{name}");
+        assert!(place.is_none() || forks, "{name}: nobody asks for that place");
+        if !forks {
+            continue;
+        }
+        can.push(name);
+        let resume = place.map_or_else(|| nova_agents::copy_of("original"), |it| nova_agents::copy_at("original", &it));
+        let folder = Folder::new();
+        let start = Start { resume: Some(resume.clone()), ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say("about").await;
+        let lines = talk.turn().await;
+        assert_eq!(lines[0], format!("ready {resume}"), "{name}: {lines:?}");
+        assert!(self::told(lines.clone())[1].ends_with(&format!("resume={told}")), "{name}: {lines:?}");
+        assert!(lines.iter().any(|it| ["ready s1", "ready t1"].contains(&&**it)), "{name}: {lines:?}");
+    }
+    assert_eq!(can, ["claude", "codex", "omp"]);
+}
+
 /// The next message after that would go into the original, and somebody may still work in it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_program_that_makes_no_copy_hears_nothing() {
@@ -3076,6 +3236,7 @@ async fn a_program_that_makes_no_copy_hears_nothing() {
         (FAKES[0].0, FAKES[0].1, "the same, unasked"),
         (FAKES[1].0, FAKES[1].1, "the same"),
         (FAKES[1].0, FAKES[1].1, "without a name"),
+        (FAKES[3].0, FAKES[3].1, "the same"),
     ] {
         let folder = Folder::new();
         fs::write(folder.0.join("start"), starts).unwrap();
@@ -3197,6 +3358,32 @@ async fn a_start_that_fails_says_why() {
     assert!(nova_agents::talk_is_gone(&words), "{words}");
 }
 
+/// Then the fork is told what was said. For any other reason it keeps what it knew, and tries it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_says_that_it_cannot_open_a_copy() {
+    for (name, program) in [FAKES[0], FAKES[1], FAKES[3]] {
+        // "older": Claude Code without an option for the place, and a Codex that would pass over it and copy all there is.
+        for (start, cannot) in [("lost", true), ("older", name != "omp"), ("dies", false)] {
+            if start == "older" && !cannot {
+                continue;
+            }
+            let folder = Folder::new();
+            fs::write(folder.0.join("start"), start).unwrap();
+            let start = Start { resume: Some("fork:original at p1".into()), ..plain(name, &folder.0) };
+            let mut session = agent(name, program).start(start).await;
+            let words = loop {
+                match session.events.recv().await {
+                    Some(Event::Gone(Why::Failed(words))) => break words,
+                    Some(_) => {}
+                    None => panic!("{name}: it did not say why"),
+                }
+            };
+            assert_eq!(nova_agents::opens_no_copy(&words), cannot, "{name}: {words}");
+        }
+    }
+    assert!(!nova_agents::opens_no_copy("Codex isn't signed in."));
+}
+
 #[tokio::test]
 async fn an_old_talk_is_gone_only_when_its_program_says_just_that() {
     for (said, gone) in [
@@ -3275,29 +3462,42 @@ async fn how_full_its_memory_is_and_with_what_as_far_as_it_says() {
         let mut expect = Fill { used: 105, all: 1000, ..Fill::default() };
         if talk.name == "claude" {
             // Tools that it would first have to load are not in there, nor is what it keeps free.
-            expect.parts = Some(Parts { talk: 45, files: Some(30), tools: 30 });
+            expect.parts = Some(Parts { talk: 45, files: Some(30), tools: 30, rules: Some(15) });
             expect.shortens_at = Some(900);
         }
         assert_eq!(talk.holds(105).await, expect, "{}", talk.name);
     });
 }
 
-/// Nova said that its memory was shorter, and the number stood where it was.
+/// Nova said that its memory was shorter, and the number stood where it was. It says that it was compacted, and no size.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_grok_that_does_not_look_how_full_it_is_now_is_not_said_to_be_shorter() {
+async fn a_grok_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     let mut talk = of(FAKES[6], Rights::All, "unmeasured").await;
     talk.say("hello").await;
     talk.turn().await;
     talk.shorten().await;
     let lines = told(talk.turn().await);
-    assert!(lines.contains(&"summed Grok Build".into()) && !lines.contains(&"shortened".into()), "{lines:?}");
+    assert!(lines.contains(&"shortened, unmeasured".into()) && !lines.contains(&"shortened".into()), "{lines:?}");
     assert_eq!(lines.last().unwrap(), "ended Done");
+}
+
+/// Then it waits for the hour like any other turn. Claude Code calls that end no error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_at_its_limit_while_it_compacts_says_until_when() {
+    let mut talk = of(FAKES[0], Rights::All, "no plan").await;
+    talk.say("hello").await;
+    talk.turn().await;
+    talk.shorten().await;
+    assert_eq!(talk.turn().await.last().unwrap(), "ended Limit { until: Some(1800000000000) }");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
     every!(talk {
-        let ends = |lines: Vec<String>| lines.into_iter().filter(|line| !line.starts_with("spent")).collect::<Vec<_>>();
+        let ends = |lines: Vec<String>| {
+            let counts = |line: &String| !line.starts_with("spent");
+            lines.into_iter().filter(counts).collect::<Vec<_>>()
+        };
         talk.shorten().await;
         let lines = ends(talk.turn().await);
         if !shortens(talk.name) {
@@ -3322,9 +3522,59 @@ async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
         talk.shorten().await;
         talk.turn().await;
         let now = talk.holds(40).await;
-        let parts = (talk.name == "claude").then_some(Parts { talk: 10, files: Some(0), tools: 30 });
+        let parts = (talk.name == "claude").then_some(Parts { talk: 10, files: Some(0), tools: 30, rules: Some(15) });
         assert_eq!((now.all, now.parts), (1000, parts), "{}", talk.name);
     });
+}
+
+/// From how much to how much, and what it still knows, as far as its program says it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_says_from_how_much_to_how_much_and_what_it_still_knows() {
+    every!(talk {
+        if !shortens(talk.name) {
+            return;
+        }
+        talk.say("hello").await;
+        talk.turn().await;
+        talk.holds(105).await;
+        talk.shorten().await;
+        let mut all = String::new();
+        while let Some(event) = talk.next().await {
+            all += &format!("{event:?}\n");
+            if matches!(event, Event::Ended { .. }) {
+                break;
+            }
+        }
+        let knows = ["claude", "omp"].contains(&talk.name);
+        assert_eq!(all.matches("They said hello.").count(), usize::from(knows), "{}: {all}", talk.name);
+        assert!(all.contains("was: Some(105)"), "{}: {all}", talk.name);
+        // Oh My Pi says the new size only when it is asked how full it is.
+        let now = if talk.name == "omp" { "now: None" } else { "now: Some(40)" };
+        assert!(all.contains(now), "{}: {all}", talk.name);
+        talk.holds(40).await;
+        assert_eq!(talk.measured, (talk.name == "omp").then_some(40), "{}", talk.name);
+    });
+}
+
+/// It says how full it was and no more. What it is asked then stands in the same line, or comes after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_does_not_say_how_small_its_memory_got_is_asked() {
+    let mut talk = of(FAKES[0], Rights::All, "unsized").await;
+    talk.say("hello").await;
+    talk.turn().await;
+    talk.holds(105).await;
+    talk.shorten().await;
+    let mut now = None;
+    // The measurement may follow the turn's spending and end.
+    loop {
+        match talk.next().await.unwrap() {
+            Event::Shortened(it) => now = Some(it.now),
+            Event::Ended(..) => break,
+            _ => {}
+        }
+    }
+    talk.holds(40).await;
+    assert_eq!(now.expect("it was compacted").or(talk.measured), Some(40));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3334,12 +3584,25 @@ async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
         let lines = talk.turn().await;
         let times = lines.iter().filter(|line| *line == "shortened").count();
         assert_eq!(times, usize::from(shortens(talk.name)), "{}: {lines:?}", talk.name);
+        // Of these two it is known what they know now: whoever goes on after them can be told.
+        let knows = if ["claude", "omp"].contains(&talk.name) { "They said hello." } else { "" };
+        assert_eq!(talk.knows, knows, "{}: {lines:?}", talk.name);
         // Until then it says that it is at it.
         let at = |what: &str| lines.iter().rposition(|line| line == what);
         let (on, off) = (at("shortens true"), at("shortens false"));
         assert!(!shortens(talk.name) || on.is_some() && on < off && off < at("shortened"), "{}: {lines:?}", talk.name);
         assert_eq!(lines.last().unwrap(), "ended Done", "{}", talk.name);
     });
+}
+
+/// What it still knows comes with its next line, and there is none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_ends_right_after_it_compacted_its_memory_still_said_so() {
+    let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
+    talk.say("full and die").await;
+    let lines = told(talk.until(|line| line.starts_with("gone")).await);
+    assert_eq!(lines.iter().filter(|line| *line == "shortened").count(), 1, "{lines:?}");
+    assert!(lines.iter().position(|line| line == "shortened") < lines.iter().position(|line| line == "ended CutOff"));
 }
 
 /// While a turn runs, and without a turn of its own. An older one does not know the question.
@@ -4088,6 +4351,50 @@ async fn every_agent_says_with_its_whole_path_how_one_signs_in() {
     assert!(own.help().sign_in.is_none());
 }
 
+/// Out of everything on a computer is out of its agents, too. Only the command of the maker does that, and only for that account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nova_signs_out_with_the_command_of_the_maker() {
+    for (name, program) in &FAKES[..2] {
+        let (first, folder) = (agent(name, program), Folder::new());
+        let (work, home) = (folder.0.join("work"), folder.0.join("home"));
+        for it in [&work, &home] {
+            fs::create_dir(it).unwrap();
+            fs::write(it.join("in"), "").unwrap();
+        }
+        let (at_work, at_home) = (first.at(&work).unwrap(), first.at(&home).unwrap());
+        assert!(at_work.signs_out().await, "{name}");
+        assert_eq!((at_work.signed_in().await, at_home.signed_in().await), (Some(false), Some(true)), "{name}");
+    }
+    for (name, says) in [("antigravity", "logout"), ("grok", "logout"), ("devin", "auth logout")] {
+        let (_, fake) = FAKES.iter().find(|it| it.0 == name).unwrap();
+        let folder = Folder::new();
+        let own = folder.0.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        fs::copy(fake, &own).unwrap();
+        assert!(agent(name, &own.display().to_string()).signs_out().await, "{name}");
+        assert_eq!(fs::read_to_string(folder.0.join("signed out")).unwrap(), says, "{name}");
+        assert!(!agent(name, "no-such-program").signs_out().await, "{name} is not here");
+    }
+    // OMP has no such command, and of one that the person named nobody knows it.
+    for name in ["omp", "fake"] {
+        let (_, fake) = FAKES.iter().find(|it| it.0 == name).unwrap();
+        assert!(!agent(name, fake).signs_out().await, "{name}");
+    }
+}
+
+/// OMP works with the plans of others. Its own `logout` would begin a talk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nova_signs_out_of_one_plan_with_the_command_of_the_maker() {
+    let (_, fake) = FAKES.iter().find(|it| it.0 == "omp").unwrap();
+    let folder = Folder::new();
+    let own = folder.0.join(format!("omp{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(fake, &own).unwrap();
+    assert!(agent("omp", &own.display().to_string()).signs_out_of("anthropic".into()).await);
+    assert_eq!(fs::read_to_string(folder.0.join("signed out")).unwrap(), "auth-broker logout anthropic");
+    assert!(!agent("omp", "no-such-program").signs_out_of("anthropic".into()).await, "it is not here");
+    let (_, claude) = FAKES.iter().find(|it| it.0 == "claude").unwrap();
+    assert!(!agent("claude", claude).signs_out_of("anthropic".into()).await, "it has no plans of others");
+}
+
 #[test]
 fn a_persons_own_agent_takes_the_place_of_a_known_one() {
     let own = Acp { name: "opencode".into(), label: "Mine".into(), program: "mine".into(), args: vec![], held: None };
@@ -4526,7 +4833,7 @@ async fn devin_is_never_let_loose() {
                 let mut talk = of(FAKES[at], rights, start).await;
                 talk.say("hello").await;
                 let lines = told(talk.turn().await);
-                let instead = "Choose another agent, or allow everything in Settings.";
+                let instead = "Choose another agent, or set Agent permissions to Bypass in Settings.";
                 assert_eq!(lines, [format!("ended Failed(\"{name} {says}. {instead}\")")], "{start}");
             }
         }

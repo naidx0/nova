@@ -735,6 +735,7 @@ impl Kept {
             }
             Down::Bye { .. }
             | Down::ComesNewest
+            | Down::Swaps
             | Down::Clock(_)
             | Down::Does { .. }
             | Down::Page(_)
@@ -754,6 +755,7 @@ impl Kept {
             | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
+            | Down::Signed(_)
             | Down::Renewal(_)
             | Down::Busy(_) => true,
         }

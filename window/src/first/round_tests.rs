@@ -10,6 +10,7 @@ use stencil_ui::{Key, Modifiers};
 
 use crate::control::orchard::{Orchard, allow};
 use crate::control::places_tests::{HERE, SIGN_IN, THERE, agents, joins, no, under};
+use crate::control::roster_tests::with_agents;
 use crate::control::tests::{connected, zero::wants_a_key};
 use crate::devices::tests::screen_with;
 use crate::terminal::tests::{SH, SHELL};
@@ -165,7 +166,11 @@ fn goes_elsewhere(s: &mut Screen) {
     s.press("#whole-close");
 }
 
-fn row(s: &Screen, label: &str) -> String {
+/// An agent that needs nobody stands on the page for agents.
+fn row(s: &mut Screen, label: &str) -> String {
+    if !s.each(".shop .shop-need b").iter().any(|it| it.starts_with(label)) {
+        crate::control::roster_tests::page(s);
+    }
     let all = s.all(".shop .shop-line, .shop .shop-need");
     let it = all.into_iter().find(|it| s.window.ui.text_content(*it).starts_with(label));
     let it = it.unwrap_or_else(|| panic!("no row of {label}: {}", s.says(".shop")));
@@ -192,7 +197,7 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
         // Whether the Desk has it or nobody does.
         for there in [&[(name, label)][..], &[]] {
             let (mut a, mut b, makers) = two(there, &[(name, label, Is::Out)], None);
-            let id = row(&b, label);
+            let id = row(&mut b, label);
             b.acts(&format!("#{id}"));
             b.run(64.0);
             b.home();
@@ -205,13 +210,10 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
 
             makers.yes(name);
             waits_by(&mut b, 16.0, "it is up", |s| under(s, HERE).contains(&label.to_owned()));
-            // It goes to the others of its kind, and its word turns green there.
-            let up = row(&b, label);
+            // It goes to the others, and their line says so in green.
             b.run(300.0);
-            let it = b.one(&format!("#{up}"));
-            assert!(b.window.ui.matches(it, ".shop-yours .shop-line"), "{name}: {}", b.says(".shop"));
             assert_eq!(under(&b, SIGN_IN).len() + under(&b, THERE).len(), 0, "{name}: {}", b.says(".shop"));
-            assert!(b.says(&format!("#{up}")).contains("Connected"), "{name}: it says so in green");
+            assert_eq!(b.says("#to-agents .good"), format!("{label} connected"), "{name}");
             waits(&mut b, "its terminal goes", |s| terminals(s) == 0);
             assert!(!b.all(".shop").is_empty(), "{name}: and one still looks at the list");
             a.run(16.0);
@@ -223,7 +225,7 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
 #[test]
 fn one_that_asks_in_its_terminal_shows_it_and_leads_back() {
     let (mut a, mut b, makers) = two(&[], &[("devin", "Devin", Is::Out)], None);
-    let id = row(&b, "Devin");
+    let id = row(&mut b, "Devin");
     b.acts(&format!("#{id}"));
     b.run(64.0);
     b.until("its terminal", |s| !s.all(".term").is_empty() && s.all(".shop").is_empty());
@@ -240,7 +242,7 @@ fn one_that_is_not_here_comes_first_and_is_signed_in_to_with_the_same_press() {
     let codex = b.act_says("#program-1");
     assert_eq!(codex, "Install here", "that it is installed first is on the button");
     b.home();
-    let id = row(&b, "Codex");
+    let id = row(&mut b, "Codex");
     b.acts(&format!("#{id}"));
     b.run(64.0);
     b.home();
@@ -336,7 +338,7 @@ fn one_is_skipped_and_the_rest_goes_on_and_with_stop_what_was_done_stays_done() 
     waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     b.run(3000.0);
     assert!(b.all(ROUND).is_empty() && !makers.has("grok.yes"), "{}", b.text());
-    assert_eq!(under(&b, HERE), ["Codex", "Pretend"], "{}", b.says(".shop"));
+    assert_eq!(under(&b, HERE), ["Pretend", "Codex"], "{}", b.says(".shop"));
     assert_eq!(under(&b, SIGN_IN), ["Claude Code", "Grok Build"]);
     assert!(b.window.nova.note().is_none(), "who skips knows that: {:?}", b.window.nova.note());
     // Late words of a browser that was left open change nothing by themselves.
@@ -661,7 +663,7 @@ fn the_list_and_the_card_say_in_one_sentence_what_works_through_the_other_comput
     let there = [("codex", "Codex"), ("grok", "Grok Build")];
     let here = [("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)];
     let (mut a, mut b, makers) = two(&there, &here, None);
-    b.until("the list", |s| s.says(".shop-side").matches("on Desk").count() == 2);
+    b.until("the list", |s| with_agents(s).matches("on Desk").count() == 2);
     b.leaves();
     b.run(400.0);
     assert_eq!(b.says(".whole-sums"), "1 works here, 2 work via Desk");

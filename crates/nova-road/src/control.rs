@@ -14,7 +14,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -91,7 +91,9 @@ impl Answer {
         match self {
             Self::Refused => Err(refused(())),
             Self::Closed => Err(io::Error::new(io::ErrorKind::ResourceBusy, CLOSED)),
-            Self::Unavailable => Err(io::Error::other("Couldn't connect to the device or open its credential store.")),
+            Self::Unavailable => {
+                Err(io::Error::other("Couldn't connect to the device, or Nova there couldn't open its keys."))
+            }
             answer => Ok(answer),
         }
     }
@@ -365,11 +367,13 @@ struct Service {
     door: mpsc::Sender<Door>,
     first: Mutex<Option<(EndpointId, Road)>>,
     opening: Mutex<u64>,
+    says: OnceLock<nova_link::Says>,
 }
 
 impl Service {
     fn new(source: Source, door: mpsc::Sender<Door>) -> Self {
-        Self { source, active: OnceCell::new(), door, first: Mutex::new(None), opening: Mutex::new(0) }
+        let (first, opening) = (Mutex::new(None), Mutex::new(0));
+        Self { source, active: OnceCell::new(), door, first, opening, says: OnceLock::new() }
     }
     // Sheet requests can arrive before the key store opens. Transfer cancellation to
     // the device under the same lock, before releasing the worker to register the offer.
@@ -422,6 +426,9 @@ impl Service {
                         Identity::open(Arc::new(Temporary::default()))?.online(RelayMode::Disabled).await?
                     }
                 };
+                if let Some(says) = self.says.get() {
+                    device.logs_to(says.clone());
+                }
                 self.door.send(device.door()).await.map_err(gone)?;
                 Ok(device)
             })
@@ -791,7 +798,14 @@ impl Managed {
     async fn door(&mut self) -> io::Result<&mut Door> {
         // The host takes its lock before first asking the door for a stream.
         if let Some(start) = self.start.take() {
-            self.running = Some(tokio::spawn(start));
+            let says = self.service.says.get().cloned();
+            self.running = Some(tokio::spawn(async move {
+                let done = start.await;
+                if let (Err(why), Some(says)) = (&done, says) {
+                    says(&format!("Nova's windows can't reach other computers until Nova restarts: {why}."));
+                }
+                done
+            }));
         }
         if self.remote.is_none() {
             self.remote = Some(self.next.recv().await.ok_or_else(|| gone(()))?);
@@ -803,6 +817,10 @@ impl Managed {
 impl nova_link::Door for Managed {
     fn outside(&self) -> Option<Arc<dyn nova_link::Outside>> {
         Some(self.service.clone())
+    }
+
+    fn logs_to(&mut self, to: nova_link::Says) {
+        let _ = self.service.says.set(to);
     }
 
     fn next(&mut self) -> Later<'_, io::Result<Box<dyn Stream>>> {

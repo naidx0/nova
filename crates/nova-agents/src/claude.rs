@@ -12,8 +12,8 @@ use crate::{
 };
 use nova_model::health::{Amount, Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Fill, ModelInfo, Parts, Pick, Proven, Rights, Slash,
-    Spent, Step, StepState, Tool, Wants, Why, model_name,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Compacted, Fill, ModelInfo, Parts, Pick, Proven, Rights,
+    Slash, Spent, Step, StepState, Tool, Wants, Why, model_name,
 };
 use serde_json::{Value, json};
 use std::{
@@ -139,6 +139,12 @@ impl Agent for Claude {
         Some(Arc::new(Self { home, ..Self::new(&self.program) }))
     }
 
+    fn weighs(&self, resume: &str) -> Option<u64> {
+        let all = std::fs::read_dir(home_of(self.home.as_ref(), HOME, ".claude")?.join("projects")).ok()?;
+        let name = format!("{resume}.jsonl");
+        all.flatten().find_map(|it| it.path().join(&name).metadata().ok()).map(|it| it.len())
+    }
+
     fn logs(&self, home: &Path) -> Option<Logs> {
         let own = home_of(self.home.as_ref(), HOME, ".claude")?;
         let first = self.home.is_none() || own == home.join(".claude");
@@ -155,6 +161,17 @@ impl Agent for Claude {
             let status = self.asked()?.print(&["auth", "status"], &env::temp_dir()).await?;
             serde_json::from_str::<Value>(&status).ok()?["loggedIn"].as_bool()
         })
+    }
+
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async {
+            let Some(program) = self.asked() else { return false };
+            program.says(&["auth", "logout"], &env::temp_dir()).await.is_ok()
+        })
+    }
+
+    fn forks(&self) -> bool {
+        true
     }
 
     fn look(&self) -> Later<'_, AgentInfo> {
@@ -331,6 +348,8 @@ impl Agent for Claude {
             };
             let original: Option<String> = start.resume.as_deref().and_then(words::original).map(Into::into);
             args.extend(original.is_some().then(|| "--fork-session".into()));
+            let place = start.resume.as_deref().and_then(words::place);
+            args.extend(place.into_iter().flat_map(|it| ["--resume-session-at".into(), it.into()]));
             let (home, folder) = (home_of(self.home.as_ref(), HOME, ".claude"), start.folder.clone());
             let theirs = tokio::task::spawn_blocking(move || settings(home, &folder)).await.unwrap_or_default();
             let speak = Speaks {
@@ -629,6 +648,8 @@ struct Speaks {
     steers: Vec<(String, String)>,
     /// The message that comes in pieces now.
     message: String,
+    /// The last line of its own in this turn, by the number that its log has for it.
+    place: String,
     /// The thought in it that came in pieces, until its line has come.
     thought: String,
     /// Words came in this turn. Its own commands have theirs only at the end of it.
@@ -652,6 +673,8 @@ struct Speaks {
     plan_asked: Arc<Mutex<PlanAsked>>,
     /// Its memory is made shorter now because we asked, and whether it was.
     shortens: Option<bool>,
+    /// It did not say how small its memory got: that is in the answer after so many.
+    measures: Option<u8>,
     /// What goes out once it has the model for it.
     held: Option<(String, Vec<PathBuf>)>,
     /// How often it was asked for a model.
@@ -705,6 +728,10 @@ impl Speak for Speaks {
         if self.unknown_before || self.quiet {
             desk.send(control(BEFORE, usage()));
         }
+    }
+
+    fn why_it_ended(&self, complaints: &str) -> Option<String> {
+        words::why_no_copy(LABEL, complaints, self.original.as_deref()?)
     }
 
     fn begins_with(&self, complaints: &str, args: &mut [String]) -> bool {
@@ -882,6 +909,15 @@ impl Speak for Speaks {
         if self.is_named(&line) && !init && line["type"] != "result" {
             desk.began();
         }
+        if !helper
+            && ["user", "assistant", "stream_event", "result"].contains(&text(&line["type"]))
+            && let Some(mut it) = desk.compacted.take()
+        {
+            if line["isSynthetic"] == true {
+                it.says = summary(&words::whole(&line["message"]["content"])).into();
+            }
+            desk.shortened(it);
+        }
         match text(&line["type"]) {
             "control_response" => self.answered(&line["response"], desk),
             "control_request" => self.asked(line, desk),
@@ -958,7 +994,11 @@ impl Speak for Speaks {
             }
             "system" if line["subtype"] == "compact_boundary" && !helper => {
                 self.shortens = self.shortens.map(|_| true);
-                desk.shortened();
+                let sizes = &line["compact_metadata"];
+                let [was, now] = ["pre_tokens", "post_tokens"].map(|it| sizes[it].as_u64());
+                desk.compacted = Some(Compacted { was, now, says: String::new() });
+                // One that it was asked for before may be of before.
+                self.measures = now.is_none().then_some(self.asked.into());
                 self.ask_fill(desk);
             }
             "rate_limit_event" if line["rate_limit_info"]["status"] == "rejected" => {
@@ -986,6 +1026,17 @@ impl Speak for Speaks {
             _ => {}
         }
     }
+}
+
+/// What it says to itself of the talk so far, without what stands around it for the program.
+fn summary(says: &str) -> &str {
+    let says = says.split_once("\nSummary:\n").map_or("", |it| it.1);
+    let ends = [
+        "\n\nIf you need specific details from before",
+        "\n\nThe messages after this summary",
+        "\nPlease continue the conversation from where",
+    ];
+    ends.iter().fold(says, |says, end| says.split_once(end).map_or(says, |it| it.0)).trim()
 }
 
 /// Which of both it wants, and how the person is asked.
@@ -1080,7 +1131,19 @@ impl Speaks {
         } else if id == FILL {
             self.asked = false;
             self.mute = response["subtype"] != "success";
+            let measures = self.measures.take();
+            self.measures = measures.and_then(|more| more.checked_sub(1));
             if let Some(fill) = fill(&response["response"]) {
+                if measures == Some(0) {
+                    match &mut desk.compacted {
+                        Some(it) => {
+                            if it.was.is_none_or(|was| fill.used < was) {
+                                it.now = Some(fill.used);
+                            }
+                        }
+                        None => desk.measured(fill.used),
+                    }
+                }
                 desk.fill(fill);
             }
             if std::mem::take(&mut self.again) || self.mute {
@@ -1288,6 +1351,7 @@ impl Speaks {
 
     /// A whole block. Its words are only new when they did not come in pieces before.
     fn wrote(&mut self, line: &Value, desk: &mut Desk) {
+        self.place = text(&line["uuid"]).into();
         let message = &line["message"];
         let whole = message["id"] != self.message.as_str() && line["error"].is_null();
         for (at, block) in list(&message["content"]).iter().enumerate() {
@@ -1462,18 +1526,21 @@ impl Speaks {
             _ => errors.join(" "),
         };
         let answer = said.clone();
+        // While it compacts it calls that no error, and gives no number.
+        let limited = line["api_error_status"] == 429
+            || self.shortens == Some(false) && nova_model::Reason::of(None, &said) == nova_model::Reason::Limit;
         let why = if text(&line["terminal_reason"]).starts_with("aborted") {
             Why::Stopped
+        } else if limited && self.limit.is_some() {
+            desk.pays(self.credits || !crate::limits::is_everyday(&said));
+            Why::Limit { until: self.limit.take() }
         } else if self.shortens == Some(false) && line["is_error"] != true {
             // Say because there is too little in it.
             Why::Failed(if said.is_empty() { format!("{LABEL} couldn't do this.") } else { said })
         } else if line["is_error"] != true {
             Why::Done
-        } else if line["api_error_status"] == 429 && self.limit.is_some() {
-            desk.pays(self.credits || !crate::limits::is_everyday(&said));
-            Why::Limit { until: self.limit.take() }
         } else {
-            Why::Failed(said)
+            desk.refuses(line["api_error_status"].as_u64(), "", &said)
         };
         let usage = &line["usage"];
         let all = line["total_cost_usd"].as_f64();
@@ -1501,6 +1568,7 @@ impl Speaks {
         }
         self.dollars = all.unwrap_or(self.dollars);
         self.ask_plan(desk);
+        desk.place(&std::mem::take(&mut self.place));
         // An end that names nobody is the end of what runs. It is only ours when nothing else can be.
         if !self.is_named(line) && (desk.own() || line["origin"].is_object()) {
             desk.own_ended(Some(spent), why);
@@ -1636,11 +1704,14 @@ fn fill(usage: &Value) -> Option<Fill> {
     let parts = known.then(|| {
         let tokens = |row: &Value| row["tokens"].as_u64().unwrap_or(0);
         let tools = rows().filter(|row| row["id"] != "messages").map(tokens).sum::<u64>().min(used);
+        // "system_tools" and "mcp_tools" are tools. All else is told to it: its maker's words, the person's files, skills.
+        let told = |row: &&Value| row["id"] != "messages" && !text(&row["id"]).contains("tools");
+        let rules = Some(rows().filter(told).map(tokens).sum::<u64>().min(tools));
         let calls = usage["messageBreakdown"]["toolCallsByType"].as_array();
         let read = |call: &&Value| matches!(text(&call["name"]), "Read" | "NotebookRead");
         let files = calls.map(|calls| calls.iter().filter(read).filter_map(|call| call["resultTokens"].as_u64()).sum());
         let files = files.map(|files: u64| files.min(used - tools));
-        Parts { talk: used - tools - files.unwrap_or(0), files, tools }
+        Parts { talk: used - tools - files.unwrap_or(0), files, tools, rules }
     });
     let itself = usage["isAutoCompactEnabled"] == true;
     let shortens_at = usage["autoCompactThreshold"].as_u64().filter(|_| itself);
@@ -1713,6 +1784,18 @@ fn changes(result: &Value) -> Changes {
 mod tests {
     use super::*;
     use crate::Event;
+
+    #[test]
+    fn what_it_reads_of_a_session_at_each_start_is_the_file_of_that_one() {
+        let home = tempfile::tempdir().unwrap();
+        for (folder, name, size) in [("-work-shop", "s-1", 900), ("-work-shop", "s-2", 20), ("-work", "s-3", 7)] {
+            let at = home.path().join("projects").join(folder);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join(format!("{name}.jsonl")), vec![b' '; size]).unwrap();
+        }
+        let it = Claude::new("claude").at(home.path()).unwrap();
+        assert_eq!(["s-1", "s-3", "s-4"].map(|name| it.weighs(name)), [Some(900), Some(7), None]);
+    }
 
     /// Seen of 2.1.358: with a line for its model before it, the report stood under the helper's own last words once more.
     #[test]

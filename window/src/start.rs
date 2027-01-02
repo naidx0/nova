@@ -94,6 +94,8 @@ pub struct Window {
     stands: Stands,
     /// The look that is drawn.
     ground: Option<Ground>,
+    /// How much tint the glass has that is drawn.
+    glass: Option<u16>,
     /// The grounds go over into another look until then.
     changes_look: Option<f64>,
     /// The last picture was for nobody.
@@ -164,8 +166,6 @@ pub fn stands_on(ui: &mut Document, ground: Ground) {
         ui.toggle_class(root, own.key(), own == ground);
     }
     ui.toggle_class(body, "ultra-dark", ground == Ground::Ultra);
-    #[cfg(windows)]
-    crate::letters::colours(ui, ground);
 }
 
 pub fn options() -> WindowOptions {
@@ -426,7 +426,7 @@ pub fn paper() -> Document {
     plugs::PLUGS.iter().flat_map(|it| it.kit).for_each(|sheet| _ = ui.add_compiled(sheet));
     areas::sheets().for_each(|sheet| ui.add_style(sheet));
     #[cfg(windows)]
-    crate::letters::alike(&mut ui);
+    crate::letters::alike();
     #[cfg(target_os = "macos")]
     {
         let body = ui.body();
@@ -493,6 +493,7 @@ impl Window {
             counted: Default::default(),
             stands: Stands::default(),
             ground: None,
+            glass: None,
             changes_look: None,
             away: false,
             unseen: false,
@@ -534,6 +535,10 @@ impl Window {
             stands_on(&mut self.ui, ground);
             crate::pages::stands_on(&self.nova, page_ground(ground));
             crate::pages::looks_anew(&mut self.ui, &mut self.nova);
+        }
+        let glass = self.nova.desk.glass();
+        if self.glass.replace(glass) != Some(glass) {
+            self.ui.style(root).var("--tint", &format!("{glass}%"));
         }
         match self.changes_look {
             Some(until) if now >= until => {
@@ -684,7 +689,11 @@ impl Doc for Window {
         // The kit gives no more pictures to one that is made small, so after a while without any it is looked at here.
         let still = self.shown.is_none_or(|at| at.elapsed() > STILL);
         self.nova.undrawn = self.away || self.ui.occluded() || still && self.rate.covers();
-        self.nova.unseen = self.rate.behind || self.nova.undrawn;
+        let was = std::mem::replace(&mut self.nova.unseen, self.rate.behind || self.nova.undrawn);
+        // From that picture on it looks for the end of it, see `Rate::hidden`. What the system hides it also shows again.
+        if self.nova.unseen && !was && !self.ui.occluded() && crate::pages::any_in_front(&self.nova) {
+            self.ui.wake_at(self.ui.now);
+        }
         self.rate.came |= self.nova.listen();
         let goes = self.goes();
         self.nova.turn();
@@ -727,7 +736,8 @@ impl Doc for Window {
             self.nova.desk.hands_are_here();
         }
         let desk = &self.nova.desk;
-        let hidden = self.rate.hidden(&mut self.ui, || !desk.busy_now().is_empty());
+        let waits = || !desk.busy_now().is_empty() || crate::pages::any_in_front(&self.nova);
+        let hidden = self.rate.hidden(&mut self.ui, waits);
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));

@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use super::set_up_tests::PLAIN;
 use super::signed::{self, Memory};
-use super::tests::{DOOR, did, forms, hello, me, page, row, settles, websites};
+use super::tests::{DOOR, did, forms, hello, me, page, row, says_yes, settles, websites};
 use super::{seen, web};
 use crate::tests::Screen;
 
@@ -453,8 +453,7 @@ fn an_import_leaves_what_my_recovery_code_still_opens() {
         super::brings(&mut s.window.nova, file.clone());
         s.until("it asks", |s| !s.all("#yes").is_empty());
         s.run(300.0);
-        s.press("#yes");
-        s.until("it was read", |s| s.window.nova.note().is_some() || !file.exists());
+        says_yes(s);
         settles(s);
         file
     };
@@ -475,8 +474,40 @@ fn an_import_leaves_what_my_recovery_code_still_opens() {
     s.press("#no-code");
     s.window.nova.untell();
     let file = imports(&mut s);
-    assert!(!file.exists());
+    s.until("it is in the bin", |_| !file.exists());
     assert!(has(&mut s));
+}
+
+/// Where many are kept an import is over before they are counted, and only the count says that Hello was reset. What to do with the
+/// file stands nowhere else, so it is not covered by that.
+#[test]
+fn what_an_import_says_of_the_file_stays_when_the_count_comes_later() {
+    let keys = Arc::new(Memory::default());
+    let mut s = has(keys.clone(), &TWO);
+    hello(&mut s, [me()]);
+    fills(&mut s);
+    lists(&mut s);
+    saves_code(&mut s);
+    drop(s);
+    nova_pages::closes();
+    let mut s = after_a_reset(&keys);
+    let file = s.folder().join("passwords.csv");
+    std::fs::write(&file, format!("url,username,password\n{DOOR}/,ada,older-word\n")).unwrap();
+    hello(&mut s, [another()]);
+    web(&mut s.window.nova).locks.is_counting(true);
+    super::brings(&mut s.window.nova, file);
+    s.until("it asks", |s| !s.all("#yes").is_empty());
+    s.run(300.0);
+    says_yes(&mut s);
+    let says = |s: &Screen| s.window.nova.note().unwrap_or_default().to_owned();
+    let what = "recovery code. Enter it, then import the file again";
+    assert!(says(&s).contains(what), "{}", says(&s));
+    web(&mut s.window.nova).locks.is_counting(false);
+    super::locks::looks(&mut s.window.nova);
+    settles(&mut s);
+    assert!(says(&s).contains(what), "{}", says(&s));
+    lists(&mut s);
+    assert_eq!(s.all("#no-code").len(), 1, "the page says all the same that it was reset, and what one can do");
 }
 
 /// Nothing says whether the one that was here before opens, so the file is the only place where it is for sure.

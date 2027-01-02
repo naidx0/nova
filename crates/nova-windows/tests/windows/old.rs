@@ -147,7 +147,7 @@ fn a_dialog_of_the_window_belongs_to_it() {
     }
     let (w, it) = (World::new(), Specimen::new("old", &[]));
     let id = w.windows.lend(it.id()).unwrap();
-    let said = w.does(id, r#"press("Delete"); waitFor("cannot be undone"); say(look()); press("Yes, delete"); waitFor({ gone: "undone" })"#);
+    let said = w.does(id, r#"press("Delete"); waitFor("can't be undone"); say(look()); press("Yes, delete"); waitFor({ gone: "undone" })"#);
     println!("{said}");
     assert!(said.contains("dialog \"Really delete?\"") && said.contains("button \"Yes, delete\""), "{said}");
     assert_eq!(it.did(), ["dialog", "deleted"]);
@@ -161,7 +161,7 @@ fn escape_closes_the_dialog() {
     }
     let (w, it) = (World::new(), Specimen::new("old", &[]));
     let id = w.windows.lend(it.id()).unwrap();
-    let keys = r#"press("Delete"); waitFor("cannot be undone"); key("Escape"); waitFor({ gone: "undone" }, 3)"#;
+    let keys = r#"press("Delete"); waitFor("can't be undone"); key("Escape"); waitFor({ gone: "undone" }, 3)"#;
     w.does(id, &format!(r#"type("Name", "Grace"); {keys}"#));
     let did: Vec<_> = it.did().into_iter().filter(|did| !did.starts_with("text")).collect();
     assert_eq!(did, ["dialog", "kept"]);

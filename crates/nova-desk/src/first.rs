@@ -437,7 +437,7 @@ impl Desk {
         let out = agent.is() == Is::SignedOut;
         let next = could(agent).filter(|_| here);
         let says = match (out, here) {
-            (true, true) if takes_others(&agent.name) => "needs a plan or model".into(),
+            (true, true) if takes_others(&agent.name) => "needs an account or model".into(),
             (true, true) => "isn't signed in".into(),
             (true, false) => format!("isn't signed in on {place}"),
             (false, _) if agent.catalog_failed => crate::words::without_models(agent).into(),
@@ -445,7 +445,7 @@ impl Desk {
         };
         let press = next.as_ref().map_or("Choose another", |it| match it.here {
             true if it.asks_what() => "Choose",
-            true if it.only_retry() => "Try again",
+            true if it.only_retry() => "Retry",
             true => "Sign in",
             false => "Install",
         });

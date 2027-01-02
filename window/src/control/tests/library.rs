@@ -11,6 +11,8 @@ use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, ScrollPhase}
 
 use crate::tests::{BUILT, Screen};
 
+mod stacks;
+
 thread_local! {
     /// Every card that asked for what is in it.
     pub static PICTURED: std::cell::RefCell<HashSet<String>> = Default::default();
@@ -91,10 +93,8 @@ fn paper(lines: &[&str]) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact control::tests::library::pictures_of_all_types`
-#[test]
-#[ignore = "pictures to look at"]
-fn pictures_of_all_types() {
+/// What a shop has of its agents: some of each kind, over a few days, and in four projects.
+fn shop() -> (Screen, Vec<Piece>) {
     use nova_model::{Workspace, WorkspaceId};
     let (mut s, sold) = talk();
     s.window.nova.act(|d| d.rename(sold, "What sold"));
@@ -226,6 +226,14 @@ say The numbers are in."#);
         _ => [246, 242, 234, 255],
     });
     crate::files::small::saw(url, &s.window.nova.data, dots.map(stencil_ui::color::PremulRgba8).collect());
+    (s, all)
+}
+
+/// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact control::tests::library::pictures_of_all_types`
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_all_types() {
+    let (mut s, all) = shop();
     library(&mut s, &all, all.len());
     let shoots = |s: &mut Screen, more: &str| {
         for (wide, name) in [(1440.0, "library-1440"), (900.0, "library-900"), (480.0, "library-480")] {
@@ -310,8 +318,9 @@ fn library(s: &mut Screen, all: &[Piece], known: usize) {
 }
 
 fn knows(s: &mut Screen, all: &[Piece], known: usize) {
-    let road = s.window.nova.road_for(all[0].thing).unwrap().to_owned();
-    let talk = all[0].thing;
+    // Of a session that is there. Others can stand before it.
+    let talk = all.iter().map(|it| it.thing).find(|it| s.window.nova.desk.thing(*it).is_some()).unwrap();
+    let road = s.window.nova.road_for(talk).unwrap().to_owned();
     opens(s);
     // Nobody says which number the question had, so it is tried until it was heard. The next one has a later number.
     let mut next = 1;
@@ -457,7 +466,9 @@ fn picks(s: &mut Screen, name: &str) {
         let says = s.window.ui.text_content(it);
         says.trim().strip_prefix(name).is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
     };
-    let it = s.all(".pop:not(.closing) .mi").into_iter().rfind(|it| is(s, *it));
+    // Two menus can have a line of the same name, and one of them is not open.
+    let seen = s.all(".pop:not(.closing) .mi").into_iter().filter(|it| s.window.ui.box_size(*it).h > 0.0);
+    let it = seen.collect::<Vec<_>>().into_iter().rfind(|it| is(s, *it));
     let it = it.unwrap_or_else(|| panic!("no {name}: {:?}", s.each(".mi")));
     s.press_with(it, PointerButton::Primary);
     s.run(400.0);
@@ -619,7 +630,7 @@ fn a_menu_counts_only_what_one_can_see() {
     studio(&mut s);
     says(&mut s, all);
     assert!(s.window.nova.desk.library_from().is_some());
-    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document67", "Picture67", "Table66"]);
+    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document67", "Image67", "Table66"]);
 }
 
 /// Of the newest part nothing shows, for all of it is code: the older ones are asked for all the same.
@@ -702,7 +713,7 @@ fn it_is_narrowed_by_menus_and_the_order_is_kept() {
     for id in ["#made-project", "#made-agent", "#made-when"] {
         assert!(s.all(id).is_empty(), "{id}: one alone chooses nothing");
     }
-    let whole = ["All", "Document3", "Picture3", "Table3"];
+    let whole = ["All", "Document3", "Image3", "Table3"];
     assert_eq!(menu(&mut s, "#made-kind"), whole);
     takes(&mut s, "#made-by", "Name");
     let sorted = names(&s);
@@ -711,7 +722,7 @@ fn it_is_narrowed_by_menus_and_the_order_is_kept() {
     assert_eq!(names(&s), ["prices 2.csv", "prices 5.csv", "prices 8.csv"]);
     assert!(s.says("#made-kind").contains("Table"), "{}", s.says("#made-kind"));
     assert_eq!(menu(&mut s, "#made-kind"), whole, "so many there would be with each");
-    takes(&mut s, "#made-kind", "Picture");
+    takes(&mut s, "#made-kind", "Image");
     assert_eq!(names(&s).len(), 3);
     takes(&mut s, "#made-kind", "All");
     assert_eq!(names(&s), sorted);
@@ -747,7 +758,7 @@ fn a_menu_offers_only_what_is_there_with_what_is_chosen_in_the_others() {
     takes(&mut s, "#made-kind", "Document");
     takes(&mut s, "#made-when", "All");
     assert_eq!(menu(&mut s, "#made-when"), ["All", "Today1", "Earlier2"]);
-    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document3", "Picture3", "Table3"]);
+    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document3", "Image3", "Table3"]);
 }
 
 #[test]
@@ -902,7 +913,7 @@ fn what_cannot_be_drawn_says_its_name_and_kind_and_a_long_name_ends_in_its_card(
             if n < 3 {
                 let small = s.part(card, ".made-small");
                 assert!(s.window.ui.children(small).is_empty(), "{n} has a picture of nothing");
-                let (name, kind) = [("broken.svg", "Picture"), ("empty.pdf", "PDF"), ("broken.png", "Picture")][n];
+                let (name, kind) = [("broken.svg", "Image"), ("empty.pdf", "PDF"), ("broken.png", "Image")][n];
                 let says = s.part(card, ".made-picture .made-none");
                 assert_eq!(s.window.ui.text_content(says), format!("{name}{kind}"));
                 let (says, room) = (s.rect(says), s.part(card, ".made-picture"));
@@ -1132,7 +1143,12 @@ fn what_is_in_the_cards_comes_a_few_at_a_time() {
 }
 
 /// Down and up again through so many, some lines at a time and then as fast as it goes, so that a hundred are enough for it.
-fn scrolls(many: usize, mut each: impl FnMut(&mut Screen, InputEvent)) {
+fn scrolls(many: usize, each: impl FnMut(&mut Screen, InputEvent)) {
+    scrolls_of(many, many, false, each);
+}
+
+/// The same, with so many things of each session. `open`: the first of these stacks is.
+fn scrolls_of(many: usize, of_each: usize, open: bool, mut each: impl FnMut(&mut Screen, InputEvent)) {
     let (mut s, _) = talk();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let few = things(&mut s, 99);
@@ -1143,9 +1159,18 @@ fn scrolls(many: usize, mut each: impl FnMut(&mut Screen, InputEvent)) {
         name: format!("{n} {}", few[n % 99].name),
         ..few[n % 99].clone()
     };
-    let all: Vec<_> = (0..many).map(same).collect();
+    let mut all: Vec<_> = (0..many).map(same).collect();
+    for its in all.chunks_mut(of_each).skip(1) {
+        let (thing, from) = (ThingId::new(), format!("Session {}", its[0].name));
+        its.iter_mut().for_each(|it| (it.thing, it.from) = (thing, from.clone()));
+    }
     library(&mut s, &all, many);
     s.run(1_000.0);
+    if open {
+        let first = s.all(".stack .piece-one")[0];
+        s.press_with(first, PointerButton::Primary);
+        s.run(1_000.0);
+    }
     let list = s.one(".centre-scroll");
     let (x, y) = s.middle(list);
     BUILT.set(0);
@@ -1203,10 +1228,15 @@ fn how_long_ten_thousand_take_to_scroll() {
 #[ignore = "measures, on an idle computer"]
 fn how_long_the_library_takes() {
     let mut said = String::new();
-    for many in [200, 1_000, 10_000] {
+    // All of one session, and ten of each.
+    for (many, of_each) in [(200, 200), (1_000, 1_000), (10_000, 10_000), (1_000, 10), (10_000, 10)] {
         let (mut s, _) = talk();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-        let all = things(&mut s, many);
+        let mut all = things(&mut s, many);
+        for (n, its) in all.chunks_mut(of_each).enumerate().skip(1) {
+            let (thing, from) = (ThingId::new(), format!("Session {n}"));
+            its.iter_mut().for_each(|it| (it.thing, it.from) = (thing, from.clone()));
+        }
         library(&mut s, &all, many);
         s.run(1_000.0);
         let list = s.one(".centre-scroll");
@@ -1226,9 +1256,19 @@ fn how_long_the_library_takes() {
             whole.sort_by(f64::total_cmp);
             works.sort_by(f64::total_cmp);
             said += &format!(
-                "library {many} {what}: p50 {:.2} p95 {:.2} most {:.2} ms, without drawing p95 {:.2} ms\n",
+                "library {many} by {of_each} {what}: p50 {:.2} p95 {:.2} most {:.2} ms, without drawing p95 {:.2} ms\n",
                 whole[120], whole[227], whole[239], works[227]
             );
+        }
+        if s.all(".stack").is_empty() {
+            continue;
+        }
+        s.window.ui.scroll_to(list, 0.0, 0.0, stencil_ui::ScrollBehavior::Auto);
+        s.run(1_000.0);
+        for what in [".stack .piece-one", ".stack-close"] {
+            let it = s.all(what)[0];
+            let it = s.moment_of(|s| s.press_with(it, PointerButton::Primary));
+            said += &format!("library {many} by {of_each} press on {what}: {:.2} ms without drawing\n", it.works);
         }
     }
     println!("{said}");

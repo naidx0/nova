@@ -22,7 +22,10 @@
 /* All of a talk is its words, not the room beside them. */
 .talk-scroll.all-taken.all-taken { background-image: none; }
 .all-taken .talk-row { background: var(--soft); }
-.talk-row { display: flow-root; position: relative; max-width: calc(var(--words-wide) + 56px); margin: 0 auto; padding: var(--above, 0px) 28px calc(var(--below, 0px) + var(--stays, 0px)); }
+.talk-row { display: flow-root; position: relative; min-height: var(--part, 0px); max-width: calc(var(--words-wide) + 56px); margin: calc(-1 * var(--goes-up, 0px)) auto var(--free, 0px); padding: var(--above, 0px) 28px calc(var(--below, 0px) + var(--stays, 0px)); }
+.talk-row.takes-room { --place: 250ms; }
+.talk-row.takes-room > * { animation: takes-room var(--place) var(--lands); }
+@keyframes takes-room { from { transform: translateY(var(--takes)); } }
 .goes-on { display: flex; gap: 6px; }
 .talk-end { position: relative; padding-bottom: calc(var(--air, 90px) + var(--room, 0px)); }
 .away { display: none; }
@@ -34,7 +37,7 @@
 /* Copy, how long ago it came, how long it took. The newest answer has it always, any other one under the pointer, and then
    also its tokens and who gave it, in room that is always there. What it took no longer changes, so its numbers have no room
    for longer ones. */
-.told { --count-room: 0; position: absolute; left: 23px; right: 28px; padding-left: 5px; bottom: calc(var(--below, 0px) + var(--own, 0px) + var(--stays, 0px) - 27px); display: flex; align-items: center; gap: 10px; height: 26px; font: var(--second); color: var(--step); white-space: nowrap; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity var(--goes) var(--lands); }
+.told { --count-room: 0; position: absolute; left: 23px; right: 28px; padding-left: 5px; bottom: calc(var(--below, 0px) + var(--own, 0px) + var(--stays, 0px) - 28px); display: flex; align-items: center; gap: 10px; height: 26px; font: var(--second); color: var(--step); white-space: nowrap; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity var(--goes) var(--lands); }
 .row-newest .told, .told:focus-within { --told: auto; opacity: 1; }
 /* Beside what stands in it the words over it are chosen. */
 .row-answer.row-told > div > .answer { padding-bottom: 12px; margin-bottom: -12px; }
@@ -184,11 +187,27 @@
 .answer .md .even table:not(.md-recs) :is(th, td) { min-width: 0; padding-right: 0; overflow-wrap: anywhere; }
 .answer .md .even table:not(.md-recs) th { align-self: end; }
 .reads:not(.messenger) .md .broad table tr > :first-child { position: sticky; left: 0; z-index: 1; margin-right: -24px; padding-right: 24px; background: var(--page); }
-.reads:not(.messenger) .md .even:not(.broad) thead { position: sticky; top: 0; z-index: 1; background: var(--page); }
+.reads:not(.messenger) .md .even:not(.broad, .stacks) thead { position: sticky; top: 0; z-index: 1; background: var(--page); }
 /* In a talk it stands below where that goes out, and none of its rows comes out over it. What covers them there ends just over the
    table: the line before it is as near as 6. The ring of a head cell and the arrow behind the last one have their room. */
-.reads:not(.messenger) .talk-scroll .md .even:not(.broad) { clip-path: inset(-4px -14px -8px -8px); }
-.reads:not(.messenger) .talk-scroll .md .even:not(.broad) thead { top: 14px; box-shadow: 0 -14px 0 var(--page); }
+.reads:not(.messenger) .talk-scroll .md .even:not(.broad, .stacks) { clip-path: inset(-4px -14px -8px -8px); }
+.reads:not(.messenger) .talk-scroll .md .even:not(.broad, .stacks) thead { top: 14px; box-shadow: 0 -14px 0 var(--page); }
+/* Where its columns have no room beside each other each row stands by itself: what it is about, and under that its cells, each
+   beside the name of its column. */
+/* The heads are also sort controls, so they stay in reach above stacked rows. */
+.answer .md .stacks table:not(.md-recs) > thead { display: block; }
+.answer .md .stacks :is(table:not(.md-recs), table:not(.md-recs) > *, table:not(.md-recs) tr) { min-width: 0; width: 100%; }
+.answer .md .stacks table:not(.md-recs) > thead tr { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-bottom: 8px; }
+.answer .md .stacks table:not(.md-recs) th { max-width: 100%; }
+.answer .md .stacks table:not(.md-recs) tr { grid-template-columns: minmax(0, 1fr); padding: 9px 0; }
+.answer .md .stacks table:not(.md-recs) tr:first-child { padding-top: 0; }
+.answer .md .stacks table:not(.md-recs) td { display: flow-root; padding: 2px 0 2px 124px; text-align: left !important; }
+.answer .md .stacks table:not(.md-recs) td:first-child { padding-left: 0; font-weight: var(--found); }
+.answer .md .stacks td[data-head]::before { content: attr(data-head); float: left; width: 112px; margin-left: -124px; font: var(--second); line-height: 22px; color: var(--words3); }
+/* Advice or a guess: the colour that a choice has for it, and no star. */
+.answer .md .advice > em { display: block; padding-left: 13px; font-style: normal; color: var(--words); }
+.answer .md th.advice > em { display: inline-block; }
+.answer .md .advice > em::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px -13px; border-radius: 2px; background: var(--ask); }
 /* What goes on at the right, a table or a long command, fades there until one is at its end. */
 .answer .md :is(.even, .code pre, .mfig-body) { scroll-timeline-name: --aside; scroll-timeline-axis: inline; animation: goes-on both; animation-timeline: --aside; }
 @keyframes goes-on { 0%, 99% { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); } 100% { mask-image: none; } }
@@ -234,6 +253,8 @@
 .steered { display: flex; align-items: center; gap: 4px; }
 .under { display: flex; align-items: center; gap: 4px; padding-top: 2px; font: var(--second); color: var(--words3); }
 .ended { padding: 6px 0; font: var(--second); color: var(--words3); }
+.from.forked-from { height: auto; padding: 0; font: inherit; color: inherit; text-align: left; white-space: normal; }
+.from.forked-from:hover { color: var(--words); text-decoration: underline; }
 /* How a turn ended: a sign of its own for each way, in one place under its last words. */
 .told-end { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font: var(--second); color: var(--words2); }
 .told-end .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
@@ -262,7 +283,10 @@
 .held-says b { color: var(--words); }
 .talk-forbidden { color: var(--words3); }
 /* What it did: a line each while it works, one line for all of it when it is done. */
-.took { display: flex; align-items: center; gap: 6px; width: max-content; height: 26px; font: var(--work); color: var(--words3); }
+.took { display: flex; align-items: center; gap: 6px; width: max-content; max-width: 100%; height: 26px; font: var(--work); color: var(--words3); }
+/* However much it says, its arrow and what failed stand in sight, as near to the words as behind a short one. */
+.took > .fades { margin-right: -14px; }
+.took > :not(.fades) { flex: none; }
 .run-lines, .run-lines * { color: var(--words3); }
 /* As high as the line that it becomes. */
 .row-run .took { height: 28px; }
@@ -275,17 +299,18 @@
 /* It is the last in its line, but for what stands at the right edge. */
 .work-line .arrow { flex: none; order: 1; }
 .in-story .work-line .arrow { order: 0; }
+/* Across the talk, and how much smaller it got ends it. */
+.compacted .work-line { width: 100%; }
+.compacted .work-line .thing { flex: none; order: 2; margin: 0 0 0 auto; padding: 0; font: var(--second); font-variant-numeric: tabular-nums; color: var(--words3); mask-image: none; }
 /* A turn that is over and was opened: its chapters, and in one that is opened its steps a shade quieter. */
 .in-story .work-line { width: 100%; }
 .in-story :is(.work, .work-head) > .work-line { width: 100%; }
 /* What is over is quiet, so that the answer under it is the brightest. What failed and what is open is not. */
-.row-chapter .thing { color: var(--row-read); }
-.row-chapter .work-line:is(.wrong, [aria-expanded="true"], :hover) .thing { color: var(--words); }
 .in-story .fades.thing { flex: 0 1 auto; }
 .figure { flex: none; display: flex; gap: 8px; margin-left: auto; padding-left: 10px; }
 .in-story .work-line .result, .in-story .work-head .lines { margin-left: auto; padding-left: 10px; text-align: right; }
 .in-story .figure .result { max-width: none; padding-left: 0; white-space: nowrap; }
-.work-line.wrong .result, .row-chapter .wrong .ico { color: var(--stopped); }
+.work-line.wrong .result { color: var(--stopped); }
 /* While it works, or was cut short, what failed says so quietly once the same went well. */
 .under-work:not(.still-wrong) .work-line.wrong .result { color: inherit; }
 .more-steps { font: var(--second); }
@@ -297,26 +322,22 @@
 .seen-more { flex: none; display: flex; align-items: center; gap: 5px; height: 26px; font: var(--work); color: var(--words3); }
 .seen-more:hover { color: var(--words); }
 /* What one sees of a turn, all at one left edge: a sentence for each thing it set out to do, and what came of it. */
-:is(.told-head, .told-service, .told-file, .told-quiet, .told-line) { display: flex; align-items: center; width: 100%; min-width: 0; text-align: left; }
+:is(.told-quiet, .told-line) { display: flex; align-items: center; width: 100%; min-width: 0; text-align: left; }
 .told-figure { flex: none; display: flex; gap: 8px; margin-left: auto; padding-left: 16px; font: var(--second); color: var(--words3); }
 .told-result { white-space: nowrap; }
-:is(.told-head, .told-quiet) .arrow { flex: none; display: grid; place-items: center; width: 9px; height: 9px; margin-left: 6px; color: var(--words3); transition: transform var(--unrolls) var(--lands); }
-:is(.told-head, .told-quiet) .arrow .ico { width: 9px; height: 9px; }
-:is(.told-head, .told-quiet)[aria-expanded="true"] .arrow { transform: rotate(90deg); }
-:is(.told-head, .told-service, .told-file, .told-quiet, .told-line):focus-visible { outline-offset: 3px; border-radius: 4px; }
-.told-head { height: 30px; font: var(--talk); color: var(--words2); }
-.told-head.open, .told-head.wrong, .told-head:hover { color: var(--words); }
-.told-head.open .arrow { opacity: 0; transition: opacity var(--comes) var(--lands), transform var(--unrolls) var(--lands); }
-.told-head.open:is(:hover, :focus-visible) .arrow { opacity: 1; }
-.told-signs { display: flex; align-items: center; gap: 6px; }
-.told-signs .ico { flex: none; width: 14px; height: 14px; }
+.told-quiet .arrow { flex: none; display: grid; place-items: center; width: 9px; height: 9px; margin-left: 6px; color: var(--words3); transition: transform var(--unrolls) var(--lands); }
+.told-quiet .arrow .ico { width: 9px; height: 9px; }
+.told-quiet[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+:is(.told-quiet, .told-line):focus-visible { outline-offset: 3px; border-radius: 4px; }
 /* What it said before it began with something is the head of that: its sign, its own sentence, and what came of it at the end. */
 .told-chapter { display: flex; align-items: flex-start; width: 100%; min-width: 0; padding: 4px 0; color: var(--words); cursor: default; }
+/* Forty bright ones would be louder than the answer under them. */
+.of-past .told-chapter:not(.wrong, :hover, [aria-expanded="true"]) { color: var(--words2); }
 .told-chapter:focus-visible { outline-offset: 3px; border-radius: 4px; }
 .told-sign { flex: none; display: grid; place-items: center; width: 16px; height: 22px; margin-right: 9px; }
 .told-over { display: grid; place-items: center; width: 16px; height: 16px; color: var(--ok-ink); }
 .told-name { min-width: 0; user-select: text; }
-.told-name .md :is(p, li) { margin: 0; font: var(--talk); color: var(--words); }
+.told-name .md :is(p, li) { margin: 0; font: var(--talk); color: inherit; }
 .told-chapter .arrow { flex: none; display: grid; place-items: center; width: 9px; height: 22px; margin-left: 6px; color: var(--words3); opacity: 0; transition: opacity var(--comes) var(--lands), transform var(--unrolls) var(--lands); }
 .told-chapter .arrow .ico { width: 9px; height: 9px; }
 .told-chapter:is(:hover, :focus-visible, [aria-expanded="false"]) .arrow { opacity: 1; }
@@ -327,8 +348,7 @@
 .told-names .told-name { animation: told-names var(--unrolls) var(--lands); }
 .told-names .told-sign { animation: told-long var(--unrolls) var(--lands); }
 @keyframes told-names { from { transform: translateX(-25px); } }
-.told-head .lines, .told-head .lines * { color: var(--words3); }
-:is(.told-head, .told-quiet).wrong .told-result, .told-step.wrong .told-result { color: var(--stopped); }
+.told-quiet.wrong .told-result, .told-step.wrong .told-result { color: var(--stopped); }
 /* What it thinks streams whole. Over, a long one goes to its first six lines, and "more" stands at the end of the last one. */
 /* One line of it is as high as that of a step, which takes its place. */
 .told-thought { position: relative; padding: 4px 0; color: var(--words3); cursor: default; --place: 250ms; }
@@ -341,8 +361,6 @@
 .told-rest { position: absolute; right: 0; bottom: 4px; font: var(--work); line-height: 22px; opacity: 0; transition: opacity var(--comes) var(--lands); pointer-events: none; }
 .told-thought.long:not(.live, .open) .told-rest { opacity: 1; }
 .told-thought.long:hover .told-rest { color: var(--words); }
-.told-service { gap: 9px; height: 30px; font: var(--work); }
-.told-service .ico { flex: none; width: 16px; height: 16px; }
 .told-who { flex: none; color: var(--words3); }
 .told-what { min-width: 0; color: var(--words); }
 /* A step stands where it was done. What is new comes from a little below, and nothing else moves. */
@@ -359,13 +377,11 @@
 .told-does .told-cross .ico { color: var(--bad); }
 .told-does .told-what { color: inherit; }
 .told-command { font: var(--output-type); }
-.told-does:hover, .told-now.told-open .told-does { color: var(--words); }
+.told-does:not(:disabled):hover, .told-now.told-open .told-does { color: var(--words); }
 .told-does .arrow { flex: none; display: grid; place-items: center; width: 9px; height: 9px; margin-left: -2px; opacity: 0; transition: opacity var(--comes) var(--lands), transform var(--unrolls) var(--lands); }
 .told-does .arrow .ico { width: 9px; height: 9px; }
 .told-does:is(:hover, :focus-visible, [aria-expanded="true"]) .arrow { opacity: 1; }
 .told-does[aria-expanded="true"] .arrow { transform: rotate(90deg); }
-/* How long it runs, from its first half second on. */
-.told-long .clock { animation: told-long var(--goes) var(--late) var(--lands) both; }
 @keyframes told-long { from { opacity: 0; } }
 .told-took { min-width: 38px; text-align: right; }
 .told-room { padding: 0 0 6px; }
@@ -391,9 +407,6 @@
 .told-line .told-cross { margin-right: 6px; }
 .told-wrong { color: var(--stopped); }
 .told-now .told-lit { color: transparent; --calm: var(--words2); --light: var(--words); }
-.told-change { border-radius: var(--r-row); background: var(--under-output); overflow: hidden; }
-.told-file { height: 32px; padding: 4px 12px 0; font: var(--second); color: var(--words); }
-.told-change > p { margin: 0; padding: 4px 12px 0; font: var(--output-type); color: var(--words3); }
 .told-code { padding: 4px 0 9px; }
 .told-code.open { max-height: 320px; }
 .told-code pre { min-height: 19px; padding: 0 12px; font: var(--output-type); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--output); user-select: text; }
@@ -495,7 +508,6 @@
 .job-name { flex: 0 1 auto; min-width: 0; color: var(--words2); }
 .job .job-head { flex: 0 1 auto; width: max-content; gap: 7px; }
 .job .job-head .arrow { flex: none; }
-.job-model { flex: 0 1 auto; min-width: 0; max-width: min(228px, 42vw); margin-right: 0; font: var(--second); color: var(--words2); }
 .job.working .job-name { color: var(--answer); font-weight: var(--found); }
 .job .hop-all { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; color: var(--words3); }
 .job .hop-all .ico { width: 13px; height: 13px; }
@@ -637,11 +649,11 @@
 .read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
 .row-lists .told { --told: auto; opacity: 1; }
 /* It lies in the room under its answer, and has the same under itself: opened it moves nothing over it. */
-.read-all { --site: 150px; max-height: 360px; margin: 5px -12px calc(18px - var(--lifts, 0px)); padding: 0 12px; }
+.read-all { --site: 150px; max-height: 360px; margin: 6px -12px calc(17px - var(--lifts, 0px)); padding: 0 12px; }
 .row-stays + .row-read, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest) + .row-read { --lifts: 22px; }
 :is(.row-stays, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest)) + .row-read > * { position: relative; top: -22px; }
 /* The newest answer has its line 6 lower than the others. */
-.row-newest + .row-read .read-all { margin-top: 11px; }
+.row-newest + .row-read .read-all { margin-top: 12px; }
 /* One grid for every row: number, sign, words, site. Lines of one source are 18 from each other. Between two sources is 12 and
    before what is no source 24, the distances of the whole talk (decided 64). A site ends where the words may end. */
 .act.bare.read-line, .read-line { display: flex; align-items: flex-start; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: auto; min-height: 30px; margin: 0; padding: 6px 0; border-radius: 0; font: var(--work); color: var(--words2); text-align: left; white-space: normal; }
@@ -730,6 +742,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .if-narrow { display: none; }
 @container pane (max-width: 700px) { .if-wide { display: none; } .if-narrow { display: inline; } }
 .goes-on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.talk-row.goes-on { padding-top: 12px; }
 /* Copy and the time reach 9 under the last row. */
 .goes-on.after-told { padding-top: 17px; }
 .goes-on-says { color: var(--words2); }
@@ -948,7 +961,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* The hour at which a plan opens stands at the end of its words, so with the way to another account beside it none is cut. */
 .past-limit { flex: none; display: flex; align-items: center; gap: 2px; }
 @container pane (max-width: 560px) { .talk-does > .past-limit { margin-right: -10px; } .talk-does:has(> .past-limit) + .with-grows { display: none; } }
-/* "Plan resets tomorrow at 10:28 PM" beside "Switch account" needs all of it. */
+/* "Limit resets tomorrow at 10:28 PM" beside "Switch account" needs all of it. */
 @container pane (max-width: 500px) {
   .talk-does:has(> .past-limit) { gap: 0; }
   .talk-does:has(> .past-limit) .talk-runs > :first-child { display: none; }
@@ -1151,15 +1164,13 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* Each has its place by number, from the end at which the line is held, so that the others close up when one goes. */
 .stack-signs .waits-one { --at: calc(var(--n) * var(--apart)); position: absolute; top: 2px; left: 0; margin: 0; transform: translateX(var(--at)); transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
 .over-sign .stack-signs .waits-one { --at: calc((var(--n) + 1 - var(--of)) * var(--apart)); left: auto; right: 0; }
-@starting-style { .stack-signs .waits-one, .stack-by { opacity: 0; } }
+@starting-style { .stack-signs .waits-one { opacity: 0; } }
 /* Over the open glass their edge is as bright as that, and on a lit button as that one. */
 .over-view.open + .talk-now { --ground: color-mix(in srgb, var(--page) 95%, #fff); }
 .over-sign:is(.on, :hover) { --ground: color-mix(in srgb, var(--page) 91%, #fff); }
 /* Who goes is drawn last, and goes under the others. */
 .stack-signs .waits-one.bye { z-index: 0 !important; opacity: 0; }
 .stack-more { margin-left: 7px; }
-.stack-by { max-width: 160px; margin-left: 8px; color: var(--words3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity var(--changes) var(--lands); }
-.stack-by.bye { opacity: 0; }
 .talk-does.calls-you .talk-says { color: var(--ask-words); }
 /* Who helps, for as long as one watches. */
 .crew-glass { display: flex; flex-direction: column; max-height: var(--half, 50vh); padding: 14px 8px 6px; }

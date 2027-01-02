@@ -257,7 +257,7 @@ async fn quotas_waits_busy_providers_and_sign_in_are_different() {
         ("no time", "Limit { until: None"),
         ("bad wait", "Limit { until: None"),
         ("busy", "busy"),
-        ("login", "sign in"),
+        ("login", "You're signed out."),
     ] {
         talk.say(ask).await;
         let lines = talk.turn().await;
@@ -962,7 +962,7 @@ async fn one_that_does_not_take_the_rules_works_only_in_bypass() {
         for rights in [Rights::Auto, Rights::Asks] {
             let mut session = it.start(Start { rights, ..plain("opencode", &folder.0) }).await;
             let event = timeout(Duration::from_secs(20), session.events.recv()).await.unwrap();
-            let words = "OpenCode can't be given permissions. Update it.";
+            let words = "This version of OpenCode doesn't support permission settings. Update it.";
             assert!(
                 matches!(&event, Some(Event::Gone(Why::Failed(it))) if it == words),
                 "{what} {rights:?}: {event:?}"

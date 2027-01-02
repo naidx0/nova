@@ -74,6 +74,9 @@ pub enum Wish {
     /// It says nothing without words behind it.
     Words,
     Shorten,
+    Fork,
+    /// It cannot be, and this is why.
+    NoFork(&'static str),
     /// The plate in Nova's box, with these words behind it.
     Routine(String),
 }
@@ -89,13 +92,14 @@ enum Act {
     Plan,
     Changes,
     Shorten,
+    Fork,
     /// It is a message, and the engine knows it by its first word.
     Goal,
     Routine,
 }
 
 /// By the names that Nova's own tool has for them.
-const ACTS: [(&str, &str, Act); 19] = [
+const ACTS: [(&str, &str, Act); 20] = [
     ("new", "Open a new session", Act::New),
     ("plan", "Open this session's plan", Act::Plan),
     ("goal", "Keep working until a check passes", Act::Goal),
@@ -103,6 +107,7 @@ const ACTS: [(&str, &str, Act); 19] = [
     ("compact", "Compact memory", Act::Shorten),
     ("model", "Choose a model", Act::Model),
     ("effort", "Choose the effort level", Act::Model),
+    ("fork", "Continue from here in a new session", Act::Fork),
     ("settle", "Settle this session", Act::Deed(Deed::Settle)),
     ("rename", "Rename this session", Act::With(Deed::Rename)),
     ("pin", "Pin this session", Act::Deed(Deed::Pin)),
@@ -435,6 +440,7 @@ impl Desk {
         match does {
             Act::Deed(Deed::Stop) => self.paper(thing).works,
             Act::Shorten => self.can_shorten(thing),
+            Act::Fork => self.can_fork(thing),
             Act::Goal => !self.is_nova(thing),
             Act::Routine => self.is_nova(thing) && self.works_alone(),
             Act::Model | Act::New | Act::Place(_) | Act::Deed(Deed::Beside) => true,
@@ -447,7 +453,11 @@ impl Desk {
     pub fn act_of(&self, thing: ThingId, text: &str) -> Option<Wish> {
         let (name, rest) =
             text.trim().strip_prefix('/').map(|it| it.split_once(char::is_whitespace).unwrap_or((it, "")))?;
-        let (.., does) = ACTS.iter().find(|it| it.0 == name && self.can(thing, &it.2))?;
+        let (.., does) = ACTS.iter().find(|it| it.0 == name)?;
+        if !self.can(thing, does) {
+            let why = || self.why_no_fork(thing).map(Wish::NoFork);
+            return if matches!(does, Act::Fork) && rest.trim().is_empty() { why() } else { None };
+        }
         let to = Some(rest.trim().to_owned()).filter(|it| !it.is_empty());
         let here = |deed, place: Option<Place>| {
             // Beside nothing: an empty half.
@@ -467,6 +477,7 @@ impl Desk {
             Act::Plan => Wish::Go(View::Plan(thing)),
             Act::Changes => Wish::Go(View::Changes(thing)),
             Act::Shorten => Wish::Shorten,
+            Act::Fork => Wish::Fork,
             Act::Goal => return None,
         })
     }
@@ -511,11 +522,35 @@ impl Desk {
         if a.is_some() || b.is_some() { a == b } else { h == there }
     }
 
-    /// Whether a new session in this project, or else in that of the one in front, begins where `it` is.
+    /// Where a new session can read `it`: the chosen project, or a project on its computer. Keep the computer even
+    /// when it has no projects yet. The project of the one in front comes first, then its own.
+    pub fn place_to_give(&self, it: ThingId, project: Option<WorkspaceId>) -> (usize, Option<WorkspaceId>) {
+        let source = self.host_of(it.0).filter(|h| !self.hosts[*h].room());
+        let usual = || {
+            let h = source?;
+            let mut all = [self.front().thing(), Some(it)].into_iter().flatten().filter_map(|it| self.project_of(it));
+            all.find(|it| self.host_of(it.0) == Some(h)).or_else(|| self.usual_space(h))
+        };
+        let project = project.or_else(usual);
+        let h = project.and_then(|it| self.host_of(it.0)).or(source).unwrap_or_else(|| self.home());
+        (h, project)
+    }
+
+    /// Begin where `place_to_give` said before the new tab was there. A first project waits for the first message.
+    pub fn begins_at(&mut self, new: ThingId, (h, project): (usize, Option<WorkspaceId>)) {
+        match project {
+            Some(project) => self.choose_project(new, project),
+            None => {
+                self.slip(new).h = h;
+                self.soon(new);
+                self.show(crate::Show::Box(new));
+            }
+        }
+    }
+
+    /// Whether that session begins where `it` is.
     pub fn begins_beside(&self, it: ThingId, project: Option<WorkspaceId>) -> bool {
-        let project = project.or_else(|| self.project_of(self.front().thing()?));
-        let there = project.and_then(|it| self.host_of(it.0)).unwrap_or_else(|| self.home());
-        self.host_of(it.0) == Some(there)
+        self.host_of(it.0) == Some(self.place_to_give(it, project).0)
     }
 
     /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.

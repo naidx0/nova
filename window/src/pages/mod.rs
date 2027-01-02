@@ -81,6 +81,8 @@ mod sign_ins;
 #[cfg(all(test, target_os = "macos"))]
 mod sign_ins_tests;
 pub mod signed;
+#[cfg(test)]
+mod signed_tests;
 pub mod slack;
 #[cfg(test)]
 mod slack_tests;
@@ -533,7 +535,14 @@ pub fn begin(nova: &mut Nova) {
     nova.act(|d| match d.tab().map(|t| (t.id, t.at, t.panes().len() > 1)) {
         Some((_, half, true)) => d.open_tool(half, Opens::Page),
         here => {
-            d.new_tab(Strip::Browser);
+            match d.front().thing() {
+                Some(from) => {
+                    d.new_draft(from, Strip::Browser);
+                }
+                None => {
+                    d.new_tab(Strip::Browser);
+                }
+            }
             here.into_iter().for_each(|(tab, ..)| d.close_tab(tab));
         }
     });
@@ -545,7 +554,7 @@ pub fn begin(nova: &mut Nova) {
 pub fn turns_back(nova: &mut Nova, thing: ThingId) -> ThingId {
     let tab = nova.desk.tab().map(|t| (t.id, t.panes().len() > 1));
     let new = nova.act(|d| {
-        let new = d.new_tab(Strip::Agent);
+        let new = d.new_draft(thing, Strip::Agent);
         match tab {
             Some((_, true)) => d.leaves(thing),
             tab => tab.into_iter().for_each(|(tab, _)| d.close_tab(tab)),
@@ -624,6 +633,12 @@ fn front(nova: &Nova) -> Option<ThingId> {
     of(nova, nova.desk.front())
 }
 
+/// Whether the large window shows one.
+pub fn any_in_front(nova: &Nova) -> bool {
+    let is_open = |view| of(nova, view).is_some_and(|it| seen(nova).open.contains_key(&it));
+    !nova.small && nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|p| is_open(p.view)))
+}
+
 /// A page with the sign-ins of agents, and none of the person's.
 fn is_agents(nova: &Nova, thing: ThingId) -> bool {
     address_of(nova, thing).is_some_and(|(_, profile)| profile == Profile::Agents)
@@ -682,6 +697,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     let clock = nova.clock;
     signed::follows(nova);
+    let clears = signed::clears(nova);
+    signed::joins(nova);
     arrives(nova);
     let passed = tiny::rests(nova);
     brings::tells(nova);
@@ -698,7 +715,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             warms_in(nova, WARM);
         }
     }
-    let mut next = earlier(warm(nova), passed);
+    let mut next = earlier(earlier(warm(nova), passed), clears);
     let shown: HashSet<ThingId> = panes.iter().filter_map(|p| of(nova, p.view)).collect();
     if panes.iter().any(|p| matches!(p.view, View::New(thing) if begins(nova, thing))) {
         next = earlier(next, fresh::look_here(nova));

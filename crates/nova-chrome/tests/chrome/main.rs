@@ -163,7 +163,7 @@ fn it_ends_with_one_press_wherever_the_person_is() {
     let answer = until("its end", || slot.lock().expect("the list").take());
     let said = "Stopped here. The person does not lend this tab any more.";
     assert_eq!((answer.end, answer.text.as_str()), (End::Gone, said));
-    w.hears("the end", |n| *n == News::Failed("You took it back in Chrome.".into()));
+    w.hears("the end", |n| *n == News::Failed("Sharing was stopped in Chrome.".into()));
     over(&lent);
     // In Nova.
     let (tab, lent) = w.lend("/form");

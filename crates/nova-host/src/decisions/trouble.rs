@@ -4,18 +4,18 @@
 
 use super::{AGAIN, BEHIND, Behind, Deed, ERRAND, Errand, Retried, behind, done, errand, put_card, resume};
 use crate::{
-    Host, accounts, acts, turn,
+    Host, accounts, acts, mends, turn,
     updates::{self, Came, InTheWay},
 };
 use nova_agents::Agent;
 use nova_model::health::{Used, Who};
 use nova_model::{
-    AgentInfo, Body, CallState, Decided, Decision, DecisionId, Does, Item, ItemId, Kind, Mark, Pick, Profile, RunId,
-    Said, Sent, Thing, ThingId, Way, Why,
+    AgentInfo, Body, CallState, Decided, Decision, DecisionId, Does, Item, ItemId, Kind, Mark, Pick, Profile, Reason,
+    RunId, Said, Sent, Thing, ThingId, Way, Why,
 };
 use nova_store::{Keep, Result, Turn, Write};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub(super) const SOURCE: &str = "trouble";
@@ -52,6 +52,7 @@ fn current(w: &Write, agent: &str) -> Result<DecisionId> {
 }
 
 const LEAVE: &str = "Leave it";
+const ENDS: &str = " What still runs for it in the background ends.";
 
 /// A session that a limit cut off in its work goes on by itself when that is over within this time. One of a week asks.
 const DAY: i64 = 24 * 60 * 60_000;
@@ -83,50 +84,30 @@ enum Then {
 }
 /// What a driver says when its program is not there.
 const NOT_HERE: &str = "isn't installed on this computer";
-const OFFLINE: &str = "No connection to the model. Is this computer online?";
-const NO_MODEL: &str = "Your plan doesn't include this model, or it's no longer available.";
 const OUT: &str = "You're signed out.";
-const OUT_OF: &str = "You're signed out of ";
-/// Whether one of these two was said. Before 0.0.15 they began otherwise, and sessions are kept.
-fn is_out(words: &str) -> bool {
-    let words = words.replacen("You are", "You're", 1);
-    words == OUT || words.starts_with(OUT_OF)
-}
+const RETRY: &str = "Retry";
 
-/// An agent speaks to somebody at its own prompt: of sockets, `/login` and `/model`. What a person here can do something
-/// about is said in plain words, everything else as it came.
-pub fn plain(words: &str) -> Cow<'_, str> {
-    let low = words.to_lowercase();
-    let has = |all: &[&str]| all.iter().any(|it| low.contains(it));
-    if let Some(plan) = ended(words) {
-        return format!("{OUT_OF}{}.", nova_model::service(plan)).into();
+/// Why a turn ended, and the reason beside it. What a driver says of a request comes with its reason (`known`) and in plain
+/// words. What was said elsewhere, say while its program started, gets both here. Nova's own words stay as they are.
+pub fn told(label: &str, why: Why, known: Option<Reason>) -> (Why, Option<Reason>) {
+    let Why::Failed(words) = why else { return (why, None) };
+    if known.is_some() {
+        return (Why::Failed(words), known);
     }
-    let plain = if has(&["run /login", "claude auth login"]) {
-        OUT
-    } else if has(&["unable to connect to api (", "check your internet connection", "error sending request"]) {
-        OFFLINE
-    } else if has(&["issue with the selected model", "model is not supported when using"]) {
-        NO_MODEL
-    } else if nova_model::other_account(words) {
-        nova_model::ANOTHER_ACCOUNT
-    } else {
-        words
-    };
-    plain.into()
-}
-
-/// The plan whose sign-in is over, as OMP says that. Of a key that one gave it in another way these words are right.
-fn ended(words: &str) -> Option<&str> {
-    let plan = words.strip_prefix("No API key found for ")?.split_whitespace().next()?;
-    plan.strip_suffix('.').filter(|plan| nova_model::has_sign_in(plan))
-}
-
-/// The model is there, but not for a program as old as this one.
-pub fn needs_newer(words: &str) -> bool {
-    let low = words.to_lowercase();
-    ["requires a newer version", "not supported in this version", "to the latest version"]
-        .iter()
-        .any(|it| low.contains(it))
+    match Reason::of(None, &words) {
+        // That somebody is to sign in it says already, and by its name.
+        Reason::SignedOut
+            if !words.to_lowercase().contains("login") && Reason::SignedOut.says(label, &words) == OUT =>
+        {
+            (Why::Failed(words), Some(Reason::SignedOut))
+        }
+        // Of these it is certain whose words they are. Nothing that Nova does by itself follows from a guess.
+        it @ (Reason::SignedOut | Reason::NoModel | Reason::Offline | Reason::OtherAccount) => {
+            (Why::Failed(it.says(label, &words)), Some(it))
+        }
+        it @ (Reason::Newer | Reason::NoPlan) => (Why::Failed(words), Some(it)),
+        _ => (Why::Failed(words), None),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -197,11 +178,8 @@ fn manual(w: &mut Write, thing: ThingId) -> Result<()> {
     let mut card = Decision::new(
         of_thread(thing),
         SOURCE,
-        "Choose who should reply",
-        format!(
-            "Nothing was sent again. Choose the agent and model, then use “{}” on the message or write a new one.",
-            nova_model::SEND_IT_AGAIN
-        ),
+        "Choose an agent and model",
+        "Nothing was sent again. Choose them, then click “Send again” on the message or write a new one.",
         w.now,
     );
     card.from = thread.name;
@@ -225,9 +203,17 @@ pub struct Stopped {
     run: Option<RunId>,
     #[serde(default)]
     target: Option<Target>,
+    /// Nothing in one that an engine from before wrote.
+    #[serde(default)]
+    reason: Option<Reason>,
 }
 
 impl Stopped {
+    fn reason(&self) -> Reason {
+        let said = || if let Why::Failed(words) = &self.why { Reason::of(None, words) } else { Reason::Other };
+        self.reason.unwrap_or_else(said)
+    }
+
     /// Whose plan was to answer, where an agent works with those of others. Who chose no model has the one that answered.
     fn plan(&self, thread: &Thing) -> Option<String> {
         let now = if let Kind::Thread { pick } = &thread.kind { pick.as_ref() } else { None };
@@ -304,7 +290,13 @@ fn of_agent(agent: &str) -> DecisionId {
 }
 
 /// A turn has ended without being done, in the write that says so.
-pub fn stopped(w: &mut Write, thing: ThingId, turn: &Turn, why: &Why, prompt: Option<(ItemId, &Pick)>) -> Result<()> {
+pub fn stopped(
+    w: &mut Write,
+    thing: ThingId,
+    turn: &Turn,
+    (why, reason): (&Why, Option<Reason>),
+    prompt: Option<(ItemId, &Pick)>,
+) -> Result<()> {
     // Its routine sees to it. Where the person writes on in what is left of one, only they can say who may hear it.
     if w.thing(thing)?.is_some_and(|thing| thing.routine.is_some()) {
         let mine = match prompt {
@@ -341,6 +333,7 @@ pub fn stopped(w: &mut Write, thing: ThingId, turn: &Turn, why: &Why, prompt: Op
         update: false,
         run: Some(turn.run),
         target,
+        reason,
     };
     errand(w, lookup(thing), &Errand::Look(it))
 }
@@ -352,7 +345,8 @@ const ONCE_PRESSED: &str = "then, once you press it here";
 /// Finds out why, and puts it before the person.
 pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
     let agent = host.agent_of(&it.agent);
-    let old = matches!(&it.why, Why::Failed(words) if needs_newer(words));
+    let reason = it.reason();
+    let old = reason == Reason::Newer;
     let (mut came, mut way) = (Came::Not, None);
     if let Some(agent) = agent.as_ref().filter(|_| old && (it.update || host.may_renew())) {
         loop {
@@ -378,6 +372,13 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         (Why::Failed(words), Some(agent)) if words == nova_model::ANOTHER_ACCOUNT => host.who_is_in(&**agent).await,
         _ => None,
     };
+    // What was said here may be told again to whoever is signed in now.
+    let knows = host.write(Keep::Soon, |w| w.talk(it.thing, &it.agent))?.0.is_some();
+    let tells = match agent.as_ref().filter(|_| knows) {
+        Some(agent) => host.withholds(it.thing, &it.agent, &**agent).await.is_none(),
+        None => false,
+    };
+    let behind = tells && (host.has_jobs(it.thing) || host.goes_on(it.thing).await);
     let help = agent.map(|a| a.help()).unwrap_or_default();
     let used = if matches!(it.why, Why::Limit { .. }) { host.core().plans.clone() } else { vec![] };
     host.write(Keep::Disk, |w| {
@@ -394,7 +395,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let label = info.as_ref().map_or(it.agent.as_str(), |i| &i.label).to_owned();
         let out = info.as_ref().is_some_and(|i: &AgentInfo| i.signed_in == Some(false));
         let gone = matches!(&it.why, Why::Failed(words) if words.contains(NOT_HERE));
-        let again = (Way::new("Try again", Does::Back), Deed::Resume);
+        let again = (Way::new(RETRY, Does::Back), Deed::Resume);
         let leave = (Way::new(LEAVE, Does::Back), Deed::Nothing);
         let plan = it.plan(&thing).filter(|_| help.no_model);
         let agent_card = |w: &mut Write, plan: Option<&str>, title: &str, then, until, ways| {
@@ -402,13 +403,14 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             with_agent(w, &it, &whose, title, then, until, ways)
         };
         // It may have others, and works on with them.
-        let over = matches!(&it.why, Why::Failed(words) if is_out(words));
+        let over = reason == Reason::SignedOut;
         // One that began after that does not know its models.
         let unknown = matches!(&it.why, Why::Failed(words) if words.starts_with("Model not found: "));
         let has = |plan: &str| info.iter().any(|i| nova_model::services(&i.models).iter().any(|it| it.0 == plan));
         let over = over || unknown && plan.as_deref().is_some_and(|plan| !has(plan));
         let ended = plan.as_deref().filter(|plan| (out || over) && nova_model::has_sign_in(plan));
-        if out || ended.is_some() {
+        // Its program may say that somebody is signed in, and the one that it asked says no.
+        if out || ended.is_some() || over && !help.no_model {
             // Its own words know where its program is: an app that was opened from the Dock has none of them on its way.
             let own = info.as_ref().map(|i| i.sign_in.clone()).filter(|it| !it.is_empty());
             let sign = own.or(help.sign_in).map(|c| {
@@ -419,6 +421,10 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
                 (format!("{label} is signed out of {}", nova_model::service(plan)), "once you are signed in")
             } else if help.no_model {
                 (format!("{label}{NO_MODEL_YET}"), ONCE_THERE)
+            } else if let Why::Failed(words) = &it.why
+                && let Some(expired) = words.strip_suffix(" expired.")
+            {
+                (format!("{expired} expired"), "once you are signed in")
             } else {
                 (format!("{label} isn't signed in"), "once you are signed in")
             };
@@ -443,8 +449,10 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
                 None => again,
             };
             let then = if first.0.label == GO_ON_THEN { ONCE_PRESSED } else { "when you try again" };
-            let whose = plan.as_deref().map_or_else(|| "Your".into(), nova_model::service);
-            let title = format!("{whose} plan limit reached");
+            let title = plan.as_deref().map_or_else(
+                || "Plan limit reached".into(),
+                |plan| format!("{} plan limit reached", nova_model::service(plan)),
+            );
             // That it was to be open by now helps nobody: it was refused all the same.
             let until = until.filter(|until| *until > w.now);
             if let Some(until) = until {
@@ -463,8 +471,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             && (refused.is_some() || words == nova_model::ANOTHER_ACCOUNT)
             && !could
             && stuck.is_empty()
-            && ![OFFLINE, NO_MODEL].contains(&words.as_str())
-            && !nova_model::no_plan(words)
+            && ![Reason::Offline, Reason::NoModel, Reason::NoPlan].contains(&reason)
             && nova_model::folder_gone(words).is_none()
         {
             let another = words == nova_model::ANOTHER_ACCOUNT;
@@ -510,32 +517,55 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             _ => "Nova or the agent closed before it finished.".into(),
         };
         let send = nova_model::SEND_IT_AGAIN;
+        // That message has a button of its own for it, and here it is called the same.
+        let unsent = states.contains(&Some(Sent::NotSent));
         let old = nova_model::gone(&it.agent).map(|label| format!("Nova no longer supports {label}"));
+        // The line itself is what one has to know. Nothing is left to say below it.
+        let said = words.trim_end_matches('.').to_owned();
         let (title, main, does) = if let Some(old) = &old {
             (&**old, "Choose another model", Does::Model)
-        } else if nova_model::no_plan(&words) {
+        } else if reason == Reason::NoPlan {
             ("This account's plan doesn't include it", "Choose another plan", Does::Model)
         } else if states.contains(&Some(Sent::Unsure)) {
             ("Nova can't tell if your message arrived", send, Does::Back)
         } else if nova_model::folder_gone(&words).is_some() {
             ("The folder no longer exists", "Choose a folder", Does::Folder)
-        } else if words == NO_MODEL {
+        } else if matches!(reason, Reason::TooLong | Reason::History | Reason::File) {
+            (&*said, if unsent { send } else { RETRY }, Does::Back)
+        } else if reason == Reason::Silent {
+            (&*said, if unsent { send } else { "Resume" }, Does::Back)
+        } else if reason == Reason::NoModel {
             ("You don't have access to this model", "Choose another model", Does::Model)
-        } else if words == OFFLINE {
-            ("No connection", "Try again", Does::Back)
-        } else if states.contains(&Some(Sent::NotSent)) {
+        } else if reason == Reason::Offline {
+            ("No connection", if unsent { send } else { RETRY }, Does::Back)
+        } else if unsent {
             ("Your message wasn't sent", send, Does::Back)
         } else if it.why == Why::CutOff {
             ("This was interrupted", "Go on", Does::Back)
         } else {
-            ("The agent couldn't continue", "Go on", Does::Back)
+            ("The agent couldn't continue", RETRY, Does::Back)
         };
+        let mut words = if title == said { String::new() } else { words };
+        let about = it.target.as_ref().map(|it| it.id).or(it.items.first().copied());
+        let about = about.filter(|_| tells && !could).map_or(Ok(None), |id| w.item(id))?;
+        let fresh = about.map_or(Ok(None), |item| mends::offers(w, &item, &it.agent, reason))?;
+        if let Some(ends) = fresh {
+            if !words.is_empty() {
+                words = format!("{}. ", words.trim_end_matches('.'));
+            }
+            words += nova_model::FORGETS;
+            words += if ends || behind { ENDS } else { "" };
+        }
         let mut card = Decision::new(of_thread(it.thing), SOURCE, title, words, w.now);
         card.from.clone_from(&thing.name);
         card.about = Some((it.thing, None));
         card.holds = true;
         card.choices = vec![Way::new(main, does), leave.0];
         let mut deeds = vec![Deed::Resume, Deed::Nothing];
+        if fresh.is_some() {
+            card.choices.insert(1, Way::new(nova_model::START_FRESH, Does::Final));
+            deeds.insert(1, Deed::Resume);
+        }
         if could {
             card.choices.insert(0, Way::new("Update", Does::Final));
             deeds.insert(0, Deed::Resume);
@@ -546,6 +576,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             Behind {
                 update: could.then(|| it.clone()),
                 deeds,
+                fresh: fresh.map(|_| (it.thing, it.agent.clone())),
                 waits: vec![(it.thing, it.items.clone())],
                 ..Behind::default()
             },
@@ -593,11 +624,11 @@ fn in_use(w: &mut Write, it: &Stopped, thing: &Thing, label: &str, way: &InTheWa
     let (title, why) = match way {
         InTheWay::Sessions(names) => {
             let more = if names.len() > 1 { format!(" and {} more", names.len() - 1) } else { String::new() };
-            let rests = if names.len() > 1 { "they finish" } else { "it finishes" };
+            let (uses, rests) = if names.len() > 1 { ("are", "they finish") } else { ("is", "it finishes") };
             (
                 format!("{label} is working in another session"),
                 format!(
-                    "\"{}\"{more} is using it. When {rests}, Nova updates it and sends your message again.",
+                    "\"{}\"{more} {uses} using it. When {rests}, Nova updates it and sends your message again.",
                     names[0]
                 ),
             )
@@ -668,6 +699,16 @@ fn with_agent(
     card.holds = true;
     let (choices, deeds) = ways.into_iter().unzip();
     card.choices = choices;
+    // A message that did not go has a button of its own for that, and here it is called the same.
+    let mut unsent = waits.iter().flat_map(|(_, items)| items).peekable();
+    let is = |id: &ItemId| -> Result<bool> {
+        Ok(matches!(w.item(*id)?.map(|it| it.body), Some(Body::Said(said)) if said.sent == Sent::NotSent))
+    };
+    if unsent.peek().is_some() && unsent.map(is).collect::<Result<Vec<_>>>()?.into_iter().all(|it| it) {
+        for way in card.choices.iter_mut().filter(|it| it.label == RETRY) {
+            way.label = nova_model::SEND_IT_AGAIN.into();
+        }
+    }
     w.keep(WAITS, it.thing.0, Some(&Waiting::Card { id }))?;
     put_card(w, card, Behind { deeds, waits, targets, ..Behind::default() })
 }
@@ -678,8 +719,12 @@ fn by_itself(w: &Write, nova: ThingId, it: &Stopped, until: i64, used: &[Used]) 
         return Ok(Then::Asks);
     }
     let newest = w.newest(it.thing, 0, 200)?;
-    let came =
-        |body: &Body| !matches!(body, Body::Said(_) | Body::Note(_) | Body::Speaks(_) | Body::Ended(_) | Body::Did(_));
+    let came = |body: &Body| {
+        !matches!(
+            body,
+            Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Speaks(_) | Body::Ended(_) | Body::Did(_)
+        )
+    };
     if newest.iter().any(|item| item.run == it.run && matches!(&item.body, Body::Ended(it) if it.pays)) {
         return Ok(Then::Asks);
     }
@@ -905,7 +950,7 @@ pub(super) fn stands(w: &Write, card: &Decision) -> Result<bool> {
     Ok(false)
 }
 
-/// Takes back what "Try again" sent, as long as it waits or is at work, and nothing that was said there since. Gives the
+/// Takes back what "Retry" sent, as long as it waits or is at work, and nothing that was said there since. Gives the
 /// threads where there was something, which stand at the card again.
 pub(super) fn take_back(w: &mut Write, card: &mut Decision, behind: &mut Behind) -> Result<Vec<ThingId>> {
     let mut waits = vec![];
@@ -1072,7 +1117,16 @@ mod tests {
         }
         let why = Why::Limit { until: None };
         w.add(thing, ItemId::new(), Some(run), Body::Ended(Ended { why: why.clone(), ..Ended::default() }))?;
-        Ok(Stopped { thing, agent: "a".into(), why, items: vec![], update: false, run: Some(run), target: None })
+        Ok(Stopped {
+            thing,
+            agent: "a".into(),
+            why,
+            items: vec![],
+            update: false,
+            run: Some(run),
+            target: None,
+            reason: None,
+        })
     }
 
     fn sessions(w: &mut Write, many: usize) -> Result<Vec<ThingId>> {

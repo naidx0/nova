@@ -197,6 +197,10 @@ pub struct Window {
     pub items: HashMap<ThingId, BTreeMap<u64, Item>>,
     /// The main agent, as the host names it.
     pub nova: Option<ThingId>,
+    /// The computer that the host is on.
+    pub on: Option<HostId>,
+    /// Where one is signed in and what one signed out of, as the host said it last.
+    pub signed: Signed,
     pub done: Vec<(ActId, Outcome)>,
     /// What agents want of a page here, and which of it nobody waits for any more.
     pub pages: Vec<PageAsk>,
@@ -316,6 +320,8 @@ impl Window {
             came: 0,
             starts: vec![],
             nova: None,
+            on: None,
+            signed: Signed::default(),
             grown: 0,
             received: None,
             screens: 0,
@@ -338,10 +344,12 @@ impl Window {
             *bytes += 4 + serde_json::to_vec(&down).unwrap().len();
         }
         match down {
-            Down::Welcome { start, nova, .. } => {
+            Down::Welcome { start, nova, host, .. } => {
                 self.starts.push(start);
                 self.nova = Some(nova);
+                self.on = Some(host.id);
             }
+            Down::Signed(it) => self.signed = it,
             Down::Rows { rows, anew, .. } => {
                 if anew {
                     self.things.clear();
@@ -429,6 +437,7 @@ impl Window {
             Down::Rights(it) => self.rights = Some(it),
             Down::Plans(it) => self.used = it,
             Down::ComesNewest
+            | Down::Swaps
             | Down::Clock(_)
             | Down::Devices(_)
             | Down::Door(_)
@@ -662,7 +671,12 @@ impl Window {
 
     /// What Nova itself said.
     pub fn notes(&self, thing: ThingId) -> Vec<&str> {
-        self.all(thing).filter_map(|i| if let Body::Note(text) = &i.body { Some(&**text) } else { None }).collect()
+        let says = self.all(thing).filter_map(|i| match &i.body {
+            Body::Note(text) => Some(&**text),
+            Body::Compacted(_) => Some(nova_model::SHORTENED),
+            _ => None,
+        });
+        says.collect()
     }
 
     pub fn asks(&self, thing: ThingId) -> Vec<&Ask> {
@@ -690,6 +704,7 @@ impl Window {
                 | Body::Plan(_)
                 | Body::Ended(_)
                 | Body::Note(_)
+                | Body::Compacted(_)
                 | Body::Shared(_)
                 | Body::Speaks(_)
                 | Body::Unknown(_) => false,

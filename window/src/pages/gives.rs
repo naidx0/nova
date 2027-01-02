@@ -23,7 +23,15 @@ pub fn gives(nova: &mut Nova, thing: ThingId, given: Given) {
     };
     let to = beside(nova, thing);
     nova.act_then_type(|d| {
-        let to = to.unwrap_or_else(|| d.new_tab(Strip::Agent));
+        let to = to.unwrap_or_else(|| {
+            // Its agent reads the page where that is kept. Words and pictures of it go anywhere.
+            let place = d.place_to_give(thing, None);
+            let new = d.new_tab(Strip::Agent);
+            if given == Given::Page {
+                d.begins_at(new, place);
+            }
+            new
+        });
         let paper = d.paper(to);
         let (mut text, mut files) = (paper.text.trim_end().to_owned(), paper.files.to_vec());
         if !text.is_empty() {
@@ -59,7 +67,7 @@ fn beside(nova: &Nova, thing: ThingId) -> Option<ThingId> {
 fn keeps(nova: &Nova, png: &[u8]) -> std::io::Result<String> {
     let folder = nova.data.join("pasted");
     std::fs::create_dir_all(&folder)?;
-    let path = folder.join(chrono::Local::now().format("Picture %Y-%m-%d %H.%M.%S%.3f.png").to_string());
+    let path = folder.join(chrono::Local::now().format("Image %Y-%m-%d %H.%M.%S%.3f.png").to_string());
     std::fs::write(&path, png)?;
     Ok(path.to_string_lossy().into_owned())
 }

@@ -122,6 +122,8 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
         let Some((name, value)) = line.trim().split_once(':') else { break };
         heads.insert(name.to_lowercase(), value.trim().to_owned());
     }
+    // The Nova that these tests run in looks at each port that they open. Every engine says its name.
+    heads.get("user-agent")?;
     let long = heads.get("content-length").and_then(|n| n.parse().ok()).unwrap_or(0);
     let mut body = vec![0; long];
     reader.read_exact(&mut body).ok()?;
@@ -137,6 +139,18 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     };
     let (path, query) = path.split_once('?').unwrap_or((&path, ""));
     let (more, page) = match path {
+        "/app/signed-cookie" => {
+            ("Set-Cookie: signed_path=old; Path=/app; HttpOnly\r\n".into(), "<title>set</title>".into())
+        }
+        "/app/signed-check" => {
+            (String::new(), format!("<title>{}</title>", if cookie.contains("signed_path=") { "in" } else { "out" }))
+        }
+        "/app/signed-domain-cookie" => {
+            ("Set-Cookie: who=old; Domain=shop.localhost; Path=/app; HttpOnly\r\n".into(), "<title>set</title>".into())
+        }
+        "/app/signed-domain-check" => {
+            (String::new(), format!("<title>{}</title>", if cookie.contains("who=") { "in" } else { "out" }))
+        }
         "/next-key" => new_key(&cookie, &mut *all.lock().ok()?),
         _ => answer(path, query, &body, &cookie, port),
     };
@@ -744,6 +758,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         ),
         // It says five times a second that it runs.
         "/beats" => page("<h1>Here</h1><script>setInterval(()=>fetch('/beat'),200)</script>"),
+        // It says each press, each tenth time that it draws, and whether it is seen.
+        "/lives" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><div style='height:3000px'>Here</div><script>const says=()=>fetch('/is-'+document.visibilityState);says();document.addEventListener('visibilitychange',says);onscroll=()=>fetch('/rolled');let n=0;const draws=()=>{if(!(++n%10))fetch('/drew');requestAnimationFrame(draws)};draws()</script>"),
         "/picture-late" => page("<h1>Words</h1><img src=/late.svg width=200 height=100 onload=\"document.title='it came'\">"),
         "/late.svg" => {
             std::thread::sleep(Duration::from_millis(500));

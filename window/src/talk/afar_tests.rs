@@ -242,11 +242,11 @@ fn one_that_is_gone_is_said_and_one_that_cannot_be_small_is_a_line_that_opens_it
     }
     a.gives_all();
     assert_eq!((a.s.all(".read-tiny").len(), a.tiny()), (1, 1));
-    assert_eq!(a.s.says(".read-gone"), "1 picture is no longer available", "and the other one is not");
+    assert_eq!(a.s.says(".read-gone"), "1 image is no longer available", "and the other one is not");
     a.s.press(".told-quiet");
     a.s.run(400.0);
     // Two that are no pictures were read before these.
-    let line = a.s.all(".told-line")[4];
+    let line = a.s.all(".told-now .told-does")[4];
     a.s.press_with(line, PointerButton::Primary);
     a.s.until("the third one", |s| s.says(".file-size").starts_with("3 of 3"));
 }
@@ -305,8 +305,8 @@ fn large_it_comes_with_a_press_and_who_goes_back_waits_for_nothing() {
     a.s.until("it is still here", |s| foot(s) == "1 of 31600 by 1000");
     a.s.run(2_500.0);
     assert_eq!(waits(&a.s), None, "and nobody asks whether it was written again");
-    a.s.press("[aria-label=\"Copy picture\"]");
-    a.s.until("it is copied", |s| s.text().contains("Picture copied"));
+    a.s.press("[aria-label=\"Copy image\"]");
+    a.s.until("it is copied", |s| s.text().contains("Image copied"));
     a.s.key(Key::Escape, Modifiers::default());
     a.s.until("it is closed", |s| s.all(".file-picture").is_empty());
 }
@@ -324,7 +324,7 @@ fn the_arrows_go_past_one_that_is_gone_and_back_from_one_that_is_away() {
     let id = waits(&a.s).unwrap();
     a.no(id, NoCode::Missing);
     a.s.run(100.0);
-    assert_eq!(foot(&a.s), "2 of 4This picture is no longer available");
+    assert_eq!(foot(&a.s), "2 of 4This image is no longer available");
     a.s.run(2_500.0);
     std::thread::sleep(std::time::Duration::from_millis(2_100));
     a.s.run(100.0);
@@ -417,7 +417,7 @@ fn one_that_is_gone_says_so_again_after_a_while() {
     a.s.until("the second is asked for", |s| far::waits(&s.window.nova, page).is_some());
     let id = far::waits(&a.s.window.nova, page).unwrap();
     a.no(id, NoCode::Missing);
-    let gone = |s: &Screen| s.says(".file-size") == "2 of 3This picture is no longer available";
+    let gone = |s: &Screen| s.says(".file-size") == "2 of 3This image is no longer available";
     a.s.until("it is gone", gone);
     // The first time the words are its computer's, and from then on they are the same each time.
     for _ in 0..2 {
@@ -458,7 +458,7 @@ fn as_a_tab_it_goes_on_through_the_turn() {
     a.s.press(".file-line [aria-label=\"Open as a tab\"]");
     a.s.until("as a tab", |s| s.window.nova.desk.tab().is_some_and(|it| it.views().len() == 1));
     a.s.until("one of its turn", |s| s.says(".file-size").starts_with("1 of 3"));
-    a.s.press("[aria-label=\"Next picture\"]");
+    a.s.press("[aria-label=\"Next image\"]");
     a.s.until("the next one", |s| s.says(".file-size").starts_with("2 of 3"));
     let tabs = a.s.window.nova.desk.tabs().len();
     a.s.run(50.0);
@@ -474,8 +474,11 @@ fn each_picture_it_reads_is_asked_for_once_and_stands_under_its_step() {
     let mut a = of(1, false, false);
     a.reads(2);
     a.s.run(300.0);
-    // One stands there and the others are in the line that counts, which opens into them (99, #743).
-    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 1, "{}", a.s.text());
+    // Those that came at once wait for a second until they have their place.
+    crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
+    a.s.run(300.0);
+    // The last three stand there and the others are in the line that counts, which opens into them (#755, number 182).
+    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 3, "{}", a.s.text());
     a.s.press(".told-quiet");
     a.s.run(300.0);
     assert_eq!(a.gives_all().0, 2);

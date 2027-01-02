@@ -98,7 +98,7 @@ pub fn drawn(s: &Screen, what: &str) -> usize {
 pub fn opens_all(s: &mut Screen) {
     s.press(".took");
     s.run(400.0);
-    if let [shut] = s.all(".told-head[aria-expanded=\"false\"]")[..] {
+    if let [shut] = s.all(".told-chapter[aria-expanded=\"false\"]")[..] {
         s.press_with(shut, PointerButton::Primary);
         s.run(400.0);
     }
@@ -126,24 +126,28 @@ fn works() -> (Screen, Told) {
     (s, told)
 }
 
-/// "What runs shows live under its line: a page or a picture a small picture" (LEAD, 30 December, #730). The one that it read last
-/// has its own under it, also once it speaks. Those before are in the line that counts, and a press shows each with its own (99, #743).
+/// "What runs shows live under its line: a page or a picture a small picture" (LEAD, 30 December, #730). The last three
+/// have their own under them, also once it speaks. Those before are in the line that counts, and a press shows each with its own (#755, 182).
 #[test]
 fn what_it_reads_has_its_line_and_its_small_picture() {
     let (mut s, mut told) = works();
     let last = |s: &Screen| s.each(".told-now:not(.bye) .told-what");
-    s.until("the last of four", |s| last(s) == ["Read im_3.3_section.png"]);
+    let of = |all: &[&str]| all.iter().map(|it| format!("Read {it}.png")).collect::<Vec<_>>();
+    s.until("the last of four", |s| last(s)[1..] == of(&["im_3.2_outline", "im_3.3_section"]));
     told.read(&s, "im_3.4_roof.png");
     told.hears(&mut s);
     s.run(600.0);
-    assert_eq!((last(&s), s.says(".told-quiet")), (vec!["Read im_3.4_roof.png".into()], "Read 4 files".into()));
-    s.until("the small one", |s| drawn(s, ".row-live .read-tiny .seen-stage") == 1);
-    let stood = s.rect(s.one(".told-now"));
+    assert_eq!(
+        (last(&s), s.says(".told-quiet")),
+        (of(&["im_3.2_outline", "im_3.3_section", "im_3.4_roof"]), "Read 2 files".into())
+    );
+    s.until("the small one", |s| drawn(s, ".row-live .read-tiny .seen-stage") == 3);
+    let stood = s.rect(s.all(".told-now")[2]);
     told.says(&s, "All of them have the same outline.");
     told.hears(&mut s);
     s.run(600.0);
-    assert_eq!((last(&s).len(), drawn(&s, ".row-live .read-tiny .seen-stage")), (1, 1));
-    assert_eq!(s.rect(s.one(".told-now"))[0], stood[0]);
+    assert_eq!((last(&s).len(), drawn(&s, ".row-live .read-tiny .seen-stage")), (3, 3));
+    assert_eq!(s.rect(s.all(".told-now")[2])[0], stood[0]);
     s.press(".told-quiet");
     s.until("all of the small ones", |s| drawn(s, ".row-live .read-tiny .seen-stage") == 4);
 }
@@ -182,7 +186,7 @@ fn what_was_read_is_a_row_of_small_ones_and_a_press_goes_through_all_of_them() {
     assert!(foot(&s).starts_with("3 of 3"), "it is the last");
     s.press(".file-size .file-back");
     s.until("back", |s| foot(s).starts_with("2 of 3"));
-    s.press("[aria-label=\"Next picture\"]");
+    s.press("[aria-label=\"Next image\"]");
     s.until("and on", |s| foot(s).starts_with("3 of 3"));
     s.run(50.0);
     s.key(Key::Left, NONE);
@@ -191,8 +195,8 @@ fn what_was_read_is_a_row_of_small_ones_and_a_press_goes_through_all_of_them() {
     s.press_with(first, PointerButton::Primary);
     s.until("another small one", |s| foot(s).starts_with("1 of 3"));
     assert_eq!(pages(&s), 1, "in the page that is open");
-    s.press("[aria-label=\"Copy picture\"]");
-    s.until("it is copied", |s| s.text().contains("Picture copied"));
+    s.press("[aria-label=\"Copy image\"]");
+    s.until("it is copied", |s| s.text().contains("Image copied"));
     s.run(50.0);
     s.key(Key::Escape, NONE);
     s.until("it is closed", |s| s.all(".file-picture").is_empty());
@@ -200,8 +204,8 @@ fn what_was_read_is_a_row_of_small_ones_and_a_press_goes_through_all_of_them() {
     s.press(".told-quiet");
     s.run(400.0);
     assert!(s.all(".row-quiet .read-tiny").is_empty(), "open its lines have them");
-    assert_eq!(s.all(".row-work .read-tiny").len(), 3, "each its own");
-    let line = s.all(".told-line")[2];
+    assert_eq!(s.all(".row-live .read-tiny").len(), 3, "each its own");
+    let line = s.all(".told-now .told-does")[2];
     s.press_with(line, PointerButton::Primary);
     s.until("a line leads there too", |s| foot(s).starts_with("2 of 3"));
     s.press(".file-line [aria-label=\"Open as a tab\"]");
@@ -227,7 +231,7 @@ fn more_than_fit_are_a_number_and_what_is_gone_is_a_line() {
     };
     s.until("they are there", |s| !s.all(".read-tiny").is_empty());
     assert_eq!((seen(&mut s, ".read-tiny"), s.says(".if-wide-shots")), (8, "+3".into()));
-    assert_eq!(s.says(".read-gone"), "1 picture is no longer available");
+    assert_eq!(s.says(".read-gone"), "1 image is no longer available");
     s.press(".if-wide-shots");
     s.until("the first that did not fit", |s| s.says(".file-size").starts_with("10 of 12"));
     s.key(Key::Escape, NONE);
@@ -291,9 +295,12 @@ fn a_picture_that_a_tool_gave_is_seen_like_one_that_was_read() {
     told.says(&s, "Done.");
     told.ends(&mut s);
     opens_all(&mut s);
-    s.until("the small ones", |s| drawn(s, ".read-tiny .seen-stage") >= 1);
-    // It stands under the line of its service.
-    let its = s.one(".row-service .read-tiny");
+    // Each step has a line here, and the last ones lie under the box.
+    s.wheel(".talk-scroll", 100_000.0);
+    s.until("the small ones", |s| drawn(s, ".read-tiny .seen-stage") >= 2);
+    s.run(600.0);
+    // It stands under its step, and those that were read under the one line of all of them.
+    let its = s.all(".row-live .read-tiny")[0];
     s.press_with(its, PointerButton::Primary);
     s.until("it is large", |s| s.says(".file-size").starts_with("4 of 5"));
     assert!(s.says(".file-line b").to_lowercase().contains("cupshop"), "{}", s.says(".file-line b"));

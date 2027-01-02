@@ -780,13 +780,15 @@ impl Talk {
                 | Event::Efforts { .. }
                 | Event::Used(..)
                 | Event::Shortens(_)
-                | Event::Shortened
-                | Event::Summed(_)
+                | Event::Shortened(_)
+                | Event::Measured(_)
                 | Event::Note(_)
                 | Event::Named(_)
                 | Event::Offers(_)
                 | Event::Thinks
                 | Event::Pays
+                | Event::Place(_)
+                | Event::Refused(_)
                 | Event::Straight(_)
                 | Event::Again { .. } => {}
                 Event::Spent(spent) => turn.spent = Some(spent),

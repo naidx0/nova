@@ -3,7 +3,7 @@
 //!
 //! Nova: `lib/highlight/src/fill.rs` of the kit, without what follows a change of the grammars, and with [`alike`].
 
-use std::{cell::{Cell, RefCell}, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::{Cell, RefCell}, ops::Range, rc::Rc, sync::Arc, time::{Duration, Instant}};
 
 use stencil_ui::{Document, NodeId, Tag};
 
@@ -108,7 +108,8 @@ impl Fill {
 /// Starts the job highlighting `s`'s lines with `grammar` (`state` is `s`'s
 /// cell), replacing any job running; their colors stay until new ones land.
 fn start(doc: &mut Document, state: &Rc<RefCell<State>>, s: &mut State, grammar: Grammar) {
-	let job = Job::start(grammar, stencil_thread::Wake::Noop);
+	let counted = Counted::start(grammar);
+	let job = &counted.0;
 	let mut at = 0;
 	for &line in &s.breaks {
 		job.push_range(0, Arc::clone(&s.lines), at..line);
@@ -116,7 +117,7 @@ fn start(doc: &mut Document, state: &Rc<RefCell<State>>, s: &mut State, grammar:
 		at = line;
 	}
 	job.push_range(0, Arc::clone(&s.lines), at..s.lines.len());
-	s.job = Some(job);
+	s.job = Some(counted);
 	s.finished = false;
 	s.next = 0;
 	s.epoch = s.epoch.wrapping_add(1);
@@ -157,7 +158,7 @@ struct State {
 	/// The lines the lexer starts over before.
 	breaks:     Vec<usize>,
 	spans:      Vec<Spans>,
-	job:        Option<Job>,
+	job:        Option<Counted>,
 	next:       usize,
 	epoch:      u64,
 	finished:   bool,
@@ -179,7 +180,7 @@ fn step(doc: &mut Document, s: &mut State, epoch: u64) -> bool {
 	if s.epoch != epoch {
 		return false;
 	}
-	let Some(job) = s.job.as_mut() else {
+	let Some(Counted(job)) = s.job.as_mut() else {
 		return false;
 	};
 	let _span = tracing::trace_span!("fill_step", lines = s.lines.len()).entered();
@@ -203,9 +204,45 @@ fn step(doc: &mut Document, s: &mut State, epoch: u64) -> bool {
 	s.finished = !pending || s.next == s.lines.len();
 	if s.finished || !s.parts[at..].iter().any(|part| doc.contains(part.node)) {
 		s.job = None;
+		strikes_out();
 		return false;
 	}
 	true
+}
+
+// Nova: the kit writes down each job that begins, 784 bytes, and strikes out those that are over only where somebody waits for
+// all of them, as a picture without a window does (`settle`). Code that is being written begins one with each word. So they
+// are struck out here, as soon as there is none that one would wait for.
+thread_local! {
+	static UNDER_WAY: Cell<usize> = const { Cell::new(0) };
+	static GIVEN_UP: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// What was given up can be in its last 400 lines. That takes some milliseconds, and with one line of a million letters a second.
+const ENDS: Duration = Duration::from_secs(2);
+
+struct Counted(Job);
+
+impl Counted {
+	fn start(grammar: Grammar) -> Self {
+		UNDER_WAY.set(UNDER_WAY.get() + 1);
+		Self(Job::start(grammar, stencil_thread::Wake::Noop))
+	}
+}
+
+impl Drop for Counted {
+	fn drop(&mut self) {
+		UNDER_WAY.set(UNDER_WAY.get() - 1);
+		if self.0.pending() {
+			GIVEN_UP.set(Some(Instant::now()));
+		}
+	}
+}
+
+fn strikes_out() {
+	if UNDER_WAY.get() == 0 && GIVEN_UP.get().is_none_or(|at| at.elapsed() > ENDS) {
+		stencil_highlight::settle();
+	}
 }
 
 /// Replaces `part`'s text with plain and token runs of its `line`, including

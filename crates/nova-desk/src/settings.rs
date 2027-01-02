@@ -43,6 +43,16 @@ pub fn ways(now: Option<Rights>) -> impl Iterator<Item = &'static May> {
 }
 
 pub const SEARCH: &str = "search-with";
+pub const GLASS: &str = "glass";
+/// The two that have a name, and how much tint each has, in percent. The first is so where nobody chose.
+const GLASSES: [(&str, &str, u16); 2] = [("clear", "Clear", 5), ("tinted", "Tinted", 70)];
+
+/// `40`, `40%` or `40% tinted`, as an agent, a hand or another computer says it.
+pub(crate) fn tint(says: &str) -> Option<u16> {
+    let number = says.strip_suffix(" tinted").unwrap_or(says);
+    number.strip_suffix('%').unwrap_or(number).parse().ok().filter(|it| *it <= 100)
+}
+
 pub const CALLS: &str = "calls";
 const CALLS_ALL: &str = "calls-for-all";
 pub const BEGINS: &str = "begins-with";
@@ -122,8 +132,9 @@ pub struct Setting {
 
 /// What one changes often is on top, then what belongs together, and what gives something away is last. What is not named
 /// here comes behind these as it is.
-const ORDER: [&str; 26] = [
+const ORDER: [&str; 27] = [
     "frame",
+    GLASS,
     "size",
     "lines",
     "slim",
@@ -155,7 +166,9 @@ const ORDER: [&str; 26] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
     Look,
+    /// At the end of the page for agents, once for all of them.
     Agents,
+    Sessions,
     Browser,
     Notifications,
 }
@@ -164,8 +177,9 @@ impl Setting {
     pub fn sheet(&self) -> Sheet {
         match self.head {
             _ if self.key == "number" => Sheet::Notifications,
-            "Agents" | AGENTS_MAY | WRITES => Sheet::Agents,
-            _ if matches!(self.key, NAMES | TABS | SESSIONS) => Sheet::Agents,
+            "Agents" | AGENTS_MAY => Sheet::Agents,
+            WRITES => Sheet::Sessions,
+            _ if matches!(self.key, NAMES | TABS | SESSIONS) => Sheet::Sessions,
             "Browser" => Sheet::Browser,
             "Notifications" => Sheet::Notifications,
             _ => Sheet::Look,
@@ -228,6 +242,12 @@ impl Setting {
         }
     }
 
+    /// All that it can be, for an agent.
+    fn can_be(&self) -> String {
+        let all = self.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ");
+        if self.key == GLASS { all + ", or 0% to 100% tinted" } else { all }
+    }
+
     /// The words of a choice.
     pub fn says<'a>(&'a self, to: &'a str) -> &'a str {
         self.all.iter().find(|it| it.0 == to).map_or(to, |it| &it.1)
@@ -237,6 +257,11 @@ impl Setting {
 impl Desk {
     pub fn ground(&self) -> Ground {
         self.taste.ground.with(self.taste.black_frame)
+    }
+
+    /// How much tint the glass has, from 0 to 100.
+    pub fn glass(&self) -> u16 {
+        self.taste.glass.map_or(GLASSES[0].2, |it| it.min(100))
     }
 
     /// The bookmarks stand under the address of a page.
@@ -313,6 +338,18 @@ impl Desk {
                 Way::Several,
                 Ground::ALL.map(|it| (it.key().to_owned(), it.name().to_owned())).into(),
                 self.ground().key().into(),
+            ),
+            one(
+                GLASS,
+                "Appearance",
+                "Glass",
+                "",
+                Way::Several,
+                GLASSES.map(|it| (it.0.to_owned(), it.1.to_owned())).into(),
+                GLASSES
+                    .iter()
+                    .find(|it| it.2 == self.glass())
+                    .map_or_else(|| format!("{}% tinted", self.glass()), |it| it.0.into()),
             ),
             one("lines", "Appearance", "Lines per session", "", Way::Several, lines, now.into()),
             switch("slim", "Appearance", "Compact sidebar", "", self.slim()),
@@ -463,6 +500,13 @@ impl Desk {
         match key {
             SEARCH => return self.search_with(WAYS.iter().find(|it| it.0 == to).map_or(&*to, |it| it.1)),
             BEGINS => return at.is_some_and(|at| self.begin_as(at, &to)),
+            GLASS => {
+                let named = GLASSES.iter().find(|it| it.0 == to).map(|it| it.2);
+                let Some(tint) = named.or_else(|| tint(&to)) else { return false };
+                self.taste.glass = (tint != GLASSES[0].2).then_some(tint);
+                self.stale = true;
+                self.show(crate::Show::Control);
+            }
             _ if !known => return false,
             "size" => to.parse().into_iter().for_each(|to| self.show_size(to)),
             "lines" => LINES.iter().filter(|it| it.1 == to).for_each(|it| self.show_lines(it.0)),
@@ -512,10 +556,7 @@ impl Desk {
         let all = self.settings();
         let says = |text| PageAnswer { ok: true, text, ..PageAnswer::default() };
         let Some(key) = key else {
-            let line = |it: &Setting| {
-                let all: Vec<_> = it.all.iter().map(|it| it.1.as_str()).collect();
-                format!("{}: {} = {} ({})", it.key, it.whole(), it.says(&it.now), all.join(", "))
-            };
+            let line = |it: &Setting| format!("{}: {} = {} ({})", it.key, it.whole(), it.says(&it.now), it.can_be());
             return Ok(says(all.iter().map(line).collect::<Vec<_>>().join("\n")));
         };
         let Some(it) = all.iter().find(|it| it.key.eq_ignore_ascii_case(key) || it.name.eq_ignore_ascii_case(key))
@@ -540,19 +581,13 @@ impl Desk {
             let fits = known.is_some()
                 || it.key == SEARCH && to.contains("%s") && words::address(&to.replace("%s", "")).is_some();
             if !fits {
-                return Err(format!(
-                    "It can be: {}.",
-                    it.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ")
-                ));
+                return Err(format!("It can be: {}.", it.can_be()));
             }
             let text = "Nothing changed yet. Only the person decides this: a button for it stands in your talk now. Say so in one sentence.";
             return Ok(PageAnswer { set: set(known.map_or(to, |it| &it.0).into(), true), ..says(text.into()) });
         }
         if !self.set(it.key, known.map_or(to, |it| &it.0)) {
-            return Err(format!(
-                "It can be: {}.",
-                it.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ")
-            ));
+            return Err(format!("It can be: {}.", it.can_be()));
         }
         let now = self.setting(it.key).map_or(String::new(), |it| it.now);
         let text = format!(

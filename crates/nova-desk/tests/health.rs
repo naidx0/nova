@@ -251,7 +251,7 @@ fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
         (Some("2.7.0"), None, Some("local/own"), Some("Sign in"), "works without a sign-in"),
         (Some("2.7.0"), None, None, Some("Sign in"), "has no models yet"),
         (Some("2.7.0"), Some(true), Some("partner/one"), None, "signed in"),
-        (Some("2.7.0"), Some(true), None, Some("Try again"), "couldn't load models"),
+        (Some("2.7.0"), Some(true), None, Some("Retry"), "couldn't load models"),
         (Some("2.7.0"), Some(false), None, Some("Sign in"), "not signed in"),
     ] {
         d.take();
@@ -280,7 +280,7 @@ fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
         let row = Connected::default().stands(&d, Row::Agent(0));
         assert_eq!(row.about, about);
         assert_eq!(row.does.as_ref().map(|it| it.0), button);
-        let also = (about == "has no models yet").then_some(("Try again", Does::Look));
+        let also = (about == "has no models yet").then_some(("Retry", Does::Look));
         assert_eq!(row.also, also, "{about}");
         if button == Some("Sign in") {
             assert_eq!(row.does.unwrap().1, Does::Run("opencode auth login".into()));
@@ -789,6 +789,32 @@ fn the_foot_has_the_plan_of_this_computer_where_no_session_is_in_front() {
     }
 }
 
+/// A web page is drawn by this window, also where the other computer keeps it. The foot had the plan of that one then.
+#[test]
+fn the_foot_has_the_plan_of_this_computer_over_a_web_page() {
+    let mut w = at_two(Some(true), Some(true));
+    let (shop, now, day) = (w.all[1].space("Shop"), w.app.desk.now(), 86_400_000);
+    let far = w.all[1].thread(shop, "Cart");
+    let [page, file] = ["https://example.org", "file:///shop/week.txt"].map(|url| {
+        let (id, made) = (ThingId(w.all[1].id()), w.all[1].now);
+        let kind = Kind::Page { url: url.into(), profile: nova_model::Profile::Mine };
+        w.all[1].put(Thing::new(id, shop, kind, "Example".into(), made));
+        id
+    });
+    w.rest();
+    // Two accounts: their weeks end on different days.
+    for (at, percent, days) in [(0, 17, 3), (1, 92, 6)] {
+        let road = w.app.road(at);
+        w.app.desk.hear(&road, Down::Plans(vec![used("claude", now, &[(10_080, percent, now + days * day)])]));
+    }
+    for (view, percent) in [(far, "92%"), (page, "17%"), (file, "92%"), (page, "17%"), (far, "92%")] {
+        w.app.desk.go(View::Thing(view));
+        assert_eq!(plans_at_the_foot(&w), [("claude".to_owned(), percent.to_owned())]);
+        let card = w.app.desk.plan_card("claude").unwrap();
+        assert_eq!(card.0.limits[0].percent.to_string() + "%", percent, "its card says the same");
+    }
+}
+
 /// A window that comes to a computer for the first time knows nothing of its agents until that has answered.
 #[test]
 fn the_foot_waits_for_who_is_signed_in_here_before_it_has_the_plan_of_another_computer() {
@@ -1087,11 +1113,11 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
     };
     // While it is tried again there is no tick yet.
     let tried = seen(id, "https://mcp.linear.app/mcp", Works::Trying, Some(true), vec![one("issues", wants())]);
-    let changed = |name: &str| format!("{name} changed its tools. This needs a Nova update");
+    let changed = |name: &str| format!("{name} changed its tools. Works again after a Nova update");
     assert_eq!((tried.0, tried.1), (changed("Linear"), true));
     let mut says = |at: &str, mail, brings| seen(id, at, Works::Yes, mail, brings);
     let (linear, wispr) = ("https://mcp.linear.app/mcp", "https://api.wisprflow.ai/connect/mcp");
-    let again = || Some(("Try again", Does::Look));
+    let again = || Some(("Retry", Does::Look));
     let failed = |many: &str| (format!("Couldn't load {many}"), true, again());
     assert_eq!(says(linear, Some(true), vec![one("issues", Went::Refused)]), failed("issues"));
     // It wants to be told what Nova does not know. Trying again helps nobody.
@@ -1149,7 +1175,7 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
     let all = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR];
     // It was to be open by now, or is in less than a minute.
     let soon = [now - HOUR, now, now + 59_000, now + 60_000].map(|until| plan_opens(until, now, ahead));
-    assert_eq!(soon, ["Plan resets soon", "Plan resets soon", "Plan resets soon", "Plan resets at 20:01"]);
+    assert_eq!(soon, ["Limit resets soon", "Limit resets soon", "Limit resets soon", "Limit resets at 20:01"]);
     let was = nova_desk::words::end(&nova_model::Why::Limit { until: Some(now) }, now, ahead);
     assert_eq!(was.as_deref(), Some("Plan limit reached."), "nobody knows more than that");
     let says = all.map(|until| opens(until, now, ahead));
@@ -1158,7 +1184,7 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
     let says = all.map(|until| plan_opens(until, now, ahead));
     assert_eq!(
         says,
-        ["Plan resets soon", "Plan resets at 21:07", "Plan resets tomorrow at 1:00", "Plan resets in 4 days"]
+        ["Limit resets soon", "Limit resets at 21:07", "Limit resets tomorrow at 1:00", "Limit resets in 4 days"]
     );
 }
 
@@ -1410,8 +1436,8 @@ fn omp_says_which_plans_it_uses_and_the_list_offers_only_what_it_needs() {
         (it.about, it.bad, does, wrong)
     };
     let more = |words| Some((words, Does::Uses(0)));
-    let nothing = "no account or model yet";
-    let wrong = Some(("OMP needs a plan or model".to_owned(), "Choose"));
+    let nothing = "needs an account or model";
+    let wrong = Some(("OMP needs an account or model".to_owned(), "Choose"));
     assert_eq!(row(&[]), (nothing.into(), true, more("Choose"), wrong));
     for (models, says) in [
         (&["openai-codex/gpt-6.2-sol"][..], "uses ChatGPT"),
@@ -1800,6 +1826,8 @@ fn a_card_says_what_a_plan_counts_in_a_unit_of_its_own() {
         Amount { until: Some(now - 1), ..of("Monthly limit", "credits", [Some(9_000), Some(40_000), None]) },
         of("Extra usage", "chf", [Some(0), None, None]),
         of("Nobody said", "credits", [None; 3]),
+        of("", "usd", [Some(12_000), Some(50_000), None]),
+        of("", "usd", [None, None, Some(5_000)]),
     ];
     let theirs =
         Theirs { of: "Codex".into(), amounts: vec![of("", "credits", [None, None, Some(7_000)])], ..Theirs::default() };
@@ -1817,7 +1845,9 @@ fn a_card_says_what_a_plan_counts_in_a_unit_of_its_own() {
             "Credits 1,042.5 left",
             "Week 120 of 300 requests",
             "Monthly limit up to 40 credits has reset",
-            "Extra usage 0 CHF used"
+            "Extra usage 0 CHF used",
+            "Spending $12 of $50",
+            "Balance $5 left"
         ]
     );
     assert_eq!(says(&plans[0].others[0].extras), ["Credits 7 left"]);

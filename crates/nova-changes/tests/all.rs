@@ -7,6 +7,7 @@ mod books;
 mod both;
 mod clears;
 mod clears_storm;
+mod compare;
 mod copies;
 mod elsewhere;
 mod folder;

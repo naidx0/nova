@@ -16,8 +16,8 @@ use crate::{
 };
 use nova_model::health::Used;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Choice, ModelInfo, Pick, Proven, Rights, Slash, Spent, Tool,
-    Wants, Why,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Choice, Compacted, ModelInfo, Pick, Proven, Rights, Slash, Spent,
+    Tool, Wants, Why,
 };
 use serde_json::{Value, json};
 use std::{
@@ -172,6 +172,15 @@ impl Agent for Acp {
         let Some((_, login, logout)) = SIGNS.iter().find(|it| it.0 == self.label) else { return Help::default() };
         let typed = |words: &str| types(&self.program, words);
         Help { sign_in: Some(typed(login)), sign_out: logout.map(typed), ..Help::default() }
+    }
+
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async {
+            let words = SIGNS.iter().find(|it| it.0 == self.label).and_then(|it| it.2);
+            let Some((words, program)) = words.zip(find(&self.program).map(Program::quietly)) else { return false };
+            let words: Vec<_> = words.split(' ').collect();
+            program.says(&words, &env::temp_dir()).await.is_ok()
+        })
     }
 
     /// Through Google Cloud, which its page also lets one choose in its settings: https://antigravity.google/docs/install.
@@ -533,6 +542,11 @@ impl Empty {
     }
 }
 
+/// A prompt that failed. Each of them has its own fields for why, beside the words.
+fn refused(error: &Value, words: &str, desk: &mut Desk) -> Why {
+    desk.refuses(error["data"]["status"].as_u64(), text(&error["data"]["errorName"]), words)
+}
+
 fn is_grok(hello: &Value) -> bool {
     let more = hello["agentCapabilities"]["_meta"].as_object();
     more.is_some_and(|more| more.keys().any(|name| name.starts_with("x.ai/")))
@@ -779,8 +793,8 @@ struct Speaks {
     helpers: HashMap<String, Helper>,
     background: HashMap<String, String>,
     memory: Option<(u64, u64)>,
-    /// It made its memory shorter and says the number from before once more.
-    unmeasured: bool,
+    /// What it said of its memory when that was compacted last.
+    compacted: Compacted,
     /// The cost of the whole talk, now and at the last end. Unknown after a resume until it was told once.
     dollars: Option<f64>,
     paid: Option<f64>,
@@ -1283,14 +1297,17 @@ impl Speaks {
                     let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
                     let why = if self.name == "opencode" {
                         desk.pays(opencode::pays(error, &words));
-                        opencode::failure(error, words, now)
+                        match opencode::failure(error, words, now) {
+                            Why::Failed(words) => refused(error, &words, desk),
+                            why => why,
+                        }
                     } else if error["data"]["status"] == 429
                         && let Some(wait) = error["data"]["retryAfterMs"].as_i64()
                     {
                         desk.pays(!crate::limits::is_everyday(&words));
                         Why::Limit { until: Some(now.saturating_add(wait)) }
                     } else {
-                        Why::Failed(words)
+                        refused(error, &words, desk)
                     };
                     self.over(Some((Value::Null, why)), desk);
                 }
@@ -1563,7 +1580,7 @@ impl Speaks {
     }
 
     fn shorter(&mut self, desk: &mut Desk) {
-        if std::mem::take(&mut self.unmeasured) { desk.summed(&self.label) } else { desk.shortened() }
+        desk.shortened(std::mem::take(&mut self.compacted));
     }
 
     fn goes_on(&mut self, desk: &mut Desk) {
@@ -1708,7 +1725,8 @@ impl Speaks {
             "auto_compact_failed" | "auto_compact_cancelled" => desk.shortens(false),
             "auto_compact_completed" => {
                 // Seen of Grok Build 2.0.15: 58 837 before and after, and 59 900 with its next answer.
-                self.unmeasured = update["tokens_after"] == update["tokens_before"];
+                let [was, now] = ["tokens_before", "tokens_after"].map(|it| update[it].as_u64());
+                self.compacted = Compacted { was, now: now.filter(|_| now < was), says: String::new() };
                 self.memory = update["tokens_after"].as_u64().zip(self.memory.map(|(_, size)| size));
                 desk.memory(self.memory);
                 // One that was asked for ends with its answer.

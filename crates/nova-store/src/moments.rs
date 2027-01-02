@@ -317,7 +317,7 @@ impl Write<'_> {
         let (id, text) = it.about()?;
         let now = self.memory(id)?;
         if !same(now.as_ref(), it.after.as_ref()) {
-            return Err(no(NoCode::Clash, format!("This changed since, so it can't be undone: {text}")).into());
+            return Err(no(NoCode::Clash, format!("This has changed since then, so it can't be undone: {text}")).into());
         }
         let mut others = vec![];
         for was in it.was.iter().filter(|was| was.id != id || now.is_none()) {
@@ -350,7 +350,7 @@ impl Write<'_> {
             stands &= self.memory(id)?.is_none();
         }
         if !stands {
-            return Err(no(NoCode::Clash, "This changed since, so it can't be undone.").into());
+            return Err(no(NoCode::Clash, "This has changed since then, so it can't be undone.").into());
         }
         let after = it.after.as_ref();
         for was in it.was.iter().filter(|was| after.is_none_or(|it| it.id != was.id)) {

@@ -230,11 +230,10 @@ pub fn letter(it: &Decision, own: Option<&str>) -> Letter {
     }
 }
 
-fn would<'a>(it: Option<&Would>, mut labels: impl Iterator<Item = &'a String>) -> String {
+/// The labels as their buttons say them.
+fn would<'a>(it: Option<&Would>, mut labels: impl Iterator<Item = &'a str>) -> String {
     let label = it.and_then(|it| Some((labels.nth(it.choice as usize)?, &it.why)));
-    label
-        .map(|(label, why)| format!("Nova suggests \u{201c}{}\u{201d}: {why}.", words::of_choice(label)))
-        .unwrap_or_default()
+    label.map(|(label, why)| format!("Nova suggests \u{201c}{}\u{201d}: {why}.", label)).unwrap_or_default()
 }
 
 /// A pull request in few words: what it wants, the head it stands under among many, and its name.
@@ -274,6 +273,13 @@ impl Desk {
             Need::Waits(_) => words::WERE_CHANGING.into(),
             Need::Typed(id) => first_line(self.paper(id).text).into(),
         }
+    }
+
+    /// Whether this answer of a session's card does no more than let its message go again, whatever a version called it.
+    pub fn sends_again(&self, button: &Button) -> bool {
+        let Press::Decide(id, n) = button.does else { return false };
+        let does = |way: &Way| way.does == Does::Back && ![words::LEAVE_IT, words::GO_ON_THEN].contains(&&*way.label);
+        self.decision(id).is_some_and(|it| it.choices.iter().position(does) == Some(n as usize))
     }
 
     /// What a line offers at its end: the likely answer, and to put it away. What cannot be taken back is not among
@@ -393,7 +399,7 @@ impl Desk {
             }
             return Some(());
         };
-        let would = would(q.would, q.choices.iter().map(|it| &it.label));
+        let would = would(q.would, q.choices.iter().map(|it| &*it.label));
         card.because(q.why, &would, &self.goes_on(id).unwrap_or_default());
         let give = |answer| Press::Answer(id, q.id, answer);
         card.allows = q.allows;
@@ -492,7 +498,7 @@ impl Desk {
         let until = it.until.map(|until| words::opens(until, self.now, self.ahead) + " ");
         let why = ended(&(until.unwrap_or_default() + &it.why));
         let then = it.about.and_then(|(thing, _)| self.goes_on(thing)).unwrap_or_default();
-        card.because(&why, &would(it.would.as_ref(), it.choices.iter().map(|it| &it.label)), &then);
+        card.because(&why, &would(it.would.as_ref(), it.choices.iter().map(|it| words::of_choice(&it.label))), &then);
         card.lines = it.lines;
         if it.would.is_none() {
             let speaks = it.choices.iter().filter(|way| !way.speaks.is_empty());
@@ -685,7 +691,7 @@ fn there(label: &str) -> Option<(&'static str, &'static str)> {
         START => ("start it", "is in progress"),
         DONE_THERE => ("mark it as done", "is done"),
         SOLVED => ("mark it as resolved", "is resolved"),
-        QUIET => ("mute it until it grows", "is muted until it grows"),
+        QUIET => ("mute it until it gets worse", "is muted until it gets worse"),
         SETTLED => ("resolve it", ""),
         _ => return None,
     })
@@ -770,7 +776,7 @@ fn mail(card: &mut Card, it: &Decision, own: Option<&str>) {
     let (write, done) = (Press::Write(id), Press::Decide(id, 0));
     card.answers = match state {
         Letter::Ready => vec![Button::main("Send", Press::Send(id)), Button::new("Edit", write)],
-        Letter::Gap => vec![Button::main("Complete draft", write)],
+        Letter::Gap => vec![Button::main("Finish draft", write)],
         Letter::Blank => vec![Button::main("Reply", write)],
         Letter::Final => vec![Button::main("Done", done.clone())],
     };

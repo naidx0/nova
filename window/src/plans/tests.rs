@@ -375,20 +375,23 @@ fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
     shop.until("it stopped", |it| matches!(it.steps[1].state, State::Stopped(_)));
     let thing = shop.plan().thing;
     shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
-    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped after"));
+    // How long that took says the line over the answer (182, #755).
+    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped"));
     shop.s.run(300.0);
     assert!(shop.s.all(".row-ended .end-failed").len() == 1, "{}", shop.s.text());
     assert_eq!(shop.s.says(".ended").trim(), why);
     assert!(!shop.s.text().contains("Planned src"), "{}", shop.s.text());
     // That it told its plan so is no step that one has to read.
-    // Who comes back finds what it did in one line.
+    // Who comes back finds all of it in one line.
     shop.s.window.nova.act(|d| d.go(View::Control));
     shop.s.run(600.0);
     shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
     shop.s.run(600.0);
-    let says = shop.s.says(".talk-rows");
-    let plans = says.matches("Planned").count();
-    assert!(says.contains("Read pay.ts") && plans == 1, "only where it made the plan: {says}");
+    // What it did stands in the hint of that line (182, #755).
+    let hint = |it| shop.s.window.ui.attr(it, "title").and_then(|it| it.text().map(|it| it.to_string()));
+    let hints: Vec<_> = shop.s.all(".took").into_iter().filter_map(hint).collect();
+    let plans = hints.iter().filter(|it| it.contains("Planned")).count();
+    assert!(hints.iter().any(|it| it.contains("ead pay.ts")) && plans == 1, "only where it made the plan: {hints:?}");
 
     shop.s.window.nova.act(|d| d.go(View::Plan(thing)));
     shop.s.run(300.0);
@@ -408,7 +411,8 @@ fn what_is_told_of_a_turn_that_stopped_stands_right_behind_that_word() {
     shop.until("it stopped", |it| matches!(it.steps[0].state, State::Stopped(_)));
     let thing = shop.plan().thing;
     shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
-    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped after"));
+    // How long that took says the line over the answer (182, #755).
+    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped"));
     for wide in [1_200.0, 480.0] {
         shop.s.window.ui.set_viewport(wide, 800.0, 2.0);
         shop.s.run(600.0);
@@ -483,7 +487,7 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
         shop.s.press_with(at, PointerButton::Primary);
     };
     press(&mut shop, "Cancel");
-    shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan resets at "));
+    shop.s.until("it waits for the person", |s| s.says(&under).contains("Limit resets at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
     press(&mut shop, "Resume at ");
     shop.s.until("it says so", |s| s.says(&under).contains("Resumes automatically at "));
@@ -507,9 +511,11 @@ fn what_is_done_keeps_its_words_while_the_next_step_waits_for_the_plan() {
     shop.s.until("the third waits", |s| s.window.nova.desk.waits_for_plan(home).is_some());
     shop.s.window.nova.act_then_type(|d| d.go(View::Thing(home)));
     shop.s.run(600.0);
+    shop.press(&format!("#done-{home}"));
+    shop.s.run(400.0);
     let under = |at: usize| shop.s.says(&format!("#under-{}", shop.ids()[at])).trim().to_owned();
     assert_eq!([under(0), under(1)], ["It is ten to four", "Two of them"]);
-    assert!(under(2).starts_with("Plan resets at "), "{}", under(2));
+    assert!(under(2).starts_with("Limit resets at "), "{}", under(2));
 }
 
 #[test]
@@ -1051,6 +1057,9 @@ fn what_is_done_in_a_plan_has_one_colour_wherever_it_is_drawn() {
             && it.steps.iter().any(|it| matches!(it.state, State::Stopped(_)))
     });
     shop.s.run(2_500.0);
+    // What is done is one line, and a press shows it.
+    shop.press(&format!("#done-{}", shop.home));
+    shop.s.run(300.0);
     let blue = done(&shop.s);
     assert_eq!(colours(&shop.s, ".plan .pl-step .pl-tick"), [blue], "{}", shop.page());
     assert_eq!(colours(&shop.s, ".plan .pl-step .sign-done"), [blue], "{}", shop.page());
@@ -1064,7 +1073,10 @@ fn what_is_done_in_a_plan_has_one_colour_wherever_it_is_drawn() {
         assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [2, 1, 2], "{wide}");
         shop.press(&format!("#doing-{}", shop.home));
         shop.s.run(500.0);
-        assert_eq!(colours(&shop.s, ".plan-of-list.past .plan-tick"), [blue; 2], "{wide}: {}", shop.s.text());
+        assert_eq!(colours(&shop.s, ".plan-done .plan-tick"), [blue], "{wide}: {}", shop.s.text());
+        shop.press(&format!("#done-{}", shop.home));
+        shop.s.run(300.0);
+        assert_eq!(colours(&shop.s, ".plan-list .past .plan-tick"), [blue; 2], "{wide}: {}", shop.s.text());
         assert!(colours(&shop.s, ".plan-of-list:not(.past) .plan-tick").iter().all(|it| *it != blue), "{wide}");
     }
 }
@@ -1307,7 +1319,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     let field = format!("#{}", box_id(home));
     shop.press(&field);
     shop.s.say("run npm run build\nwait");
-    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Building"));
+    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Build the project"));
     // Below the split breakpoint the new pane takes the place of the talk.
     shop.s.press(".side-turns");
     shop.s.window.ui.set_viewport(900.0, 710.0, 1.0);
@@ -1322,7 +1334,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     assert!(!shop.there(".plan-starts") && shop.plan().waits());
     let [x, _, w, _] = shop.s.rect(shop.s.one(".plan-off"));
     assert!(w >= 16.0 && x >= left && x + w <= left + width + 1.0, "the way to it is in sight: {x} + {w}");
-    assert!(shop.s.says(".told-now:not(.bye)").contains("Building"), "dismissing should never stop a turn");
+    assert!(shop.s.says(".told-now:not(.bye)").contains("Build the project"), "dismissing should never stop a turn");
 }
 
 #[test]
@@ -1515,7 +1527,8 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
     );
     shop.press("#start-plan");
     shop.until("each is somewhere else", |it| it.steps[1].state == State::Waits && it.steps[2].state == State::Done);
-    assert_eq!(signs(&shop), ["works", "asks", "done", "who-named"]);
+    shop.press(&format!("#done-{}", shop.home));
+    assert_eq!(signs(&shop), ["done", "works", "asks", "who-named"]);
     let under = shop.s.one(&format!("#under-{}", shop.ids()[0]));
     let ui = &shop.s.window.ui;
     let parts: Vec<_> =
@@ -2051,7 +2064,7 @@ fn a_step_whose_helper_waits_for_its_plan_has_no_light_and_says_until_when() {
     assert!(shop.s.all(".pl-step .who.works").is_empty(), "it looks as if it were at work");
     // Its limit is an hour and a half from now, which late in the day is tomorrow.
     let says = shop.s.says(".pl-step .pl-says-now");
-    assert!(says.starts_with("Plan resets ") && says.contains(" at "), "{}", shop.page());
+    assert!(says.starts_with("Limit resets ") && says.contains(" at "), "{}", shop.page());
     assert!(shop.s.all(".pl-step .pl-since").is_empty(), "no second is counted while nobody works");
     assert!(shop.s.all(".talk-now .who.works").is_empty(), "nor in the line over the box");
 }
@@ -2110,7 +2123,8 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     let mut shop = Shop { s, home };
     at(&mut shop, 1440.0);
     shop.press(&format!("#doing-{home}"));
-    let steps = |shop: &Shop, what: &str| shop.s.all(&format!(".plan .plan-of-list{what}")).len();
+    shop.press(&format!("#done-{home}"));
+    let steps = |shop: &Shop, what: &str| shop.s.all(&format!(".plan .plan-list .plan-of-list{what}")).len();
     assert_eq!((steps(&shop, ""), steps(&shop, ".past"), steps(&shop, ".now .glyph")), (2, 1, 1));
     // Before each step is one sign, and no number of the list beside it.
     let [pane, _, ..] = shop.s.rect(shop.s.one(".plan"));
@@ -2122,6 +2136,7 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     shop.s.run(400.0);
     assert_eq!((steps(&shop, ""), steps(&shop, ".past"), steps(&shop, ".now")), (2, 2, 0));
     assert!(!shop.there(".plan #make-plan"), "nothing is left to do in it");
+    shop.press(&format!("#{}", box_id(home)));
     shop.s.say("say Next.");
     shop.s.until("the next turn", |s| s.text().contains("Next.") && s.window.nova.desk.running().is_empty());
     shop.s.run(400.0);
@@ -2337,6 +2352,7 @@ fn the_sign_of_a_step_never_stays_behind_what_is_done() {
     let home = shop.home;
     shop.press(&format!("#start-{home}"));
     shop.s.window.nova.act(|d| d.plan_beside(home));
+    shop.s.window.nova.my::<Plans>().done.insert(home);
     shop.s.frame();
     let mut seen = vec![];
     while !shop.plan().over() {
@@ -2537,7 +2553,9 @@ fn of_forty_steps_the_one_it_is_at_is_in_sight() {
     shop.s.goes_on("a");
     is_at(&mut shop, 33);
     assert!(sees(&mut shop), "it goes along");
-    // Who reads further up is left alone.
+    // Who reads what is done is left alone.
+    shop.press(&format!("#done-{home}"));
+    shop.s.run(400.0);
     shop.s.wheel(".plan .pl-page", -5000.0);
     shop.s.run(400.0);
     let down = |shop: &Shop| shop.s.window.ui.node(shop.s.one(".plan .pl-page")).scroll.y;

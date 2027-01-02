@@ -22,6 +22,10 @@ the kit's workspace here. `LICENSE` and `rustfmt.toml` are those of the kit.
 - What only slides counts for the part around it as the way that it goes, and no longer as a whole circle as wide as it is
   (`slide_way` in `paint/emit.rs`), where that is less. The head of the window was drawn 250 points high for a tab that slid in it,
   with each of its layers, and is 50 now. `slides::what_slides_in_the_head_makes_it_no_higher` in `window/src` holds it.
+- A picture can take the layout more than once. What lies at an anchor (a menu, a sheet, a tip) gets its places after the last of
+  them, and took only what that last one had laid out (`since` in `layout/tree.rs`): a row that an earlier one had laid out in the
+  list of a sheet stood nowhere until something in that list changed again.
+  `float::tests::what_comes_into_a_pop_up_is_seen_when_something_else_is_laid_out_twice` in `window/src` holds it.
 
 Its tests read letters, pages and pictures from all over the kit, so they run in a copy of the kit at that commit: put this `src` in
 place of its `lib/ui/src`, and the letters that `lib/text/tests/fixtures/NOTICE.md` names beside that file, then

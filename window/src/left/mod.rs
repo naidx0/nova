@@ -10,7 +10,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use nova_desk::{Absent, Desk, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
 use nova_model::{Fares, Kind, Leaving, Ms, STOPPED, ThingId, WorkspaceId};
 use stencil_ui::{
-    Document, Event, ExitTransition, ItemSelection, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag, sheet, ui,
+    Document, Event, ExitTransition, ItemSelection, Key, NodeId, PointerButton, ScrollBehavior, ScrollBlock, Sheet,
+    Tag, sheet, ui,
 };
 
 use crate::areas::Area;
@@ -28,6 +29,8 @@ pub mod bring;
 mod card;
 pub mod change;
 pub mod edge;
+#[cfg(test)]
+mod heads_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
@@ -61,6 +64,17 @@ pub struct Mine {
     leads: Option<ThingId>,
     /// The last one that a head led to. The next press goes on behind it.
     led: Option<ThingId>,
+    /// This head is in the hand. Default is the empty name, here and below.
+    held: Option<String>,
+    /// And this one was just put elsewhere. By key: it keeps the keyboard and comes into sight.
+    put: Option<(String, bool)>,
+}
+
+/// How the list stood when a head was taken: where that was in it, how far it was scrolled and how high it was.
+struct Stood {
+    at: f32,
+    down: f32,
+    high: f32,
 }
 
 /// With more lines than this only those in sight are drawn.
@@ -78,8 +92,8 @@ pub const OVER: &str = "Sessions";
 pub struct Left {
     at: NodeId,
     over: bool,
-    /// How high the card was laid out.
-    card: f32,
+    /// Where the card was laid out.
+    card: card::Stood,
     /// The page in front.
     front: Option<TabId>,
     /// The one that was in front when this was last laid out, how high the pages were, and whether its line was in sight.
@@ -94,6 +108,10 @@ pub struct Left {
     stood: Option<[glide::Lines; 2]>,
     /// Whoever stands in it. What happens to others draws nothing.
     shown: HashSet<ThingId>,
+    /// As long as it is folded for a head in the hand.
+    folded: Option<Stood>,
+    /// What is in the hand, and whether a new group can begin with that.
+    hand: (Option<Hold>, bool),
 }
 
 #[cfg(test)]
@@ -109,7 +127,7 @@ impl Left {
         Self {
             at,
             over,
-            card: 0.0,
+            card: card::Stood::default(),
             front: None,
             lay: (None, 0.0, false),
             lines: None,
@@ -117,6 +135,8 @@ impl Left {
             slim: false,
             stood: None,
             shown: HashSet::new(),
+            folded: None,
+            hand: (None, false),
         }
     }
 
@@ -126,6 +146,118 @@ impl Left {
             glide::lines(doc, self.at, ".rest", &[".rest-more"]),
         ]
     }
+
+    /// A head was taken, or let go, and the list was drawn for that. All is laid out around the hand, and afterwards where it
+    /// was let go. Gives the list when it is folded now.
+    fn folds(&mut self, doc: &mut Document, nova: &Nova) -> Option<NodeId> {
+        let Mine { held, put, .. } = nova.see::<Mine>();
+        if held.is_none() && put.is_none() && self.folded.is_none() {
+            return None;
+        }
+        let list = crate::press::drawn_in(doc, self.at, ".list")?;
+        let scrolls = |doc: &mut Document, to| doc.scroll_to(list, 0.0, to, ScrollBehavior::Instant);
+        doc.rect(list);
+        if let Some(name) = held {
+            let was = self.folded.as_ref().filter(|_| !moving::is_folded(doc, list))?;
+            if let Some(head) = head(doc, list, name) {
+                let zoom = doc.current_zoom(list);
+                let over = (was.at - doc.offset_in(head, list).y).max(0.0);
+                let under = (was.high - doc.scroll_size(list).h - over).max(0.0);
+                let px = |it: f32| format!("{}px", it / zoom);
+                doc.style(list).var("--folds-over", &px(over)).var("--folds-under", &px(under));
+                scrolls(doc, was.down);
+            }
+            return Some(list);
+        }
+        let at = put.as_ref().and_then(|it| head(doc, list, &it.0));
+        if let Some(was) = self.folded.take() {
+            let let_go = moving::unfolds(doc, list);
+            doc.style(list).clear_var("--folds-over").clear_var("--folds-under");
+            // With many lines only now those are made that one sees from there.
+            for _ in 0..2 {
+                let top = doc.rect(list).raw().y;
+                let to = at.zip(let_go).map(|(at, y)| doc.offset_in(at, list).y + top - y);
+                scrolls(doc, to.unwrap_or(was.down));
+                if let Some(lines) = self.lines.filter(|it| doc.items_pending(*it)) {
+                    bind(doc, lines, nova, false);
+                }
+            }
+        } else if let (Some(at), Some((_, true))) = (at, put) {
+            doc.scroll_into_view(at, ScrollBlock::Nearest);
+            if let Some(button) = crate::press::drawn_in(doc, at, ".head") {
+                doc.focus(button);
+            }
+        }
+        if put.is_some() {
+            soon(doc, |n| n.quiet::<Mine>().put = None);
+        }
+        None
+    }
+}
+
+/// The head with this name.
+fn head(doc: &Document, list: NodeId, name: &str) -> Option<NodeId> {
+    let all = doc.query_all_in(list, ".line:not(.bye) [data-place]").ok()?;
+    all.into_iter().find(|it| doc.attr(*it, "data-place").and_then(|it| it.text().map(|it| it == name)) == Some(true))
+}
+
+/// Whether the head of a group is in the hand.
+pub fn holds_head(nova: &Nova) -> bool {
+    nova.see::<Mine>().held.is_some()
+}
+
+/// The person puts this head before that one, or behind all.
+pub fn puts(nova: &mut Nova, name: &str, before: Option<&str>, by_key: bool) {
+    nova.my::<Mine>().put = Some((name.to_owned(), by_key));
+    nova.act(|d| d.put_head(name, before));
+}
+
+/// It can be taken from here.
+fn takes(doc: &mut Document, ev: &Event) {
+    let folds = |n: &mut Nova, name: Option<&str>| {
+        n.act(|d| d.in_hand(name.is_some()));
+        n.my::<Mine>().held = name.map(str::to_owned);
+    };
+    moving::sorts_heads(doc, ev, |n, name, before| puts(n, name, before, false), folds);
+}
+
+/// Where a session is let go for a new group that begins with it.
+pub const NEW: &str = "new-group";
+
+/// The sessions in the hand that can go into a new group. A bundle brings every such session across all of its tabs.
+pub fn to_group(nova: &Nova, hold: Hold) -> Vec<ThingId> {
+    let mut all = vec![];
+    let mut takes = |view: View| {
+        if let Some(id) = view.thing()
+            && nova.desk.can_group(id)
+            && !change::guest(nova, id)
+            && !all.contains(&id)
+        {
+            all.push(id);
+        }
+    };
+    match hold {
+        Hold::Bundle(id) => {
+            let bundle = nova.desk.bundle_in(id);
+            let tabs = nova.desk.tabs();
+            let ids: Vec<_> = bundle.as_ref().map_or_else(|| vec![id], |it| nova.desk.bundled(it));
+            for tab in ids.into_iter().filter_map(|it| tabs.iter().find(|t| t.id == it)) {
+                takes(tab.main);
+                tab.inside.iter().copied().for_each(&mut takes);
+            }
+        }
+        _ => {
+            if let Some(view) = moving::view(nova, hold) {
+                takes(view);
+            }
+        }
+    }
+    all
+}
+
+/// Whether what is in the hand is a session of the person that can stand in a group. It can go while one holds it.
+pub fn can_begin(nova: &Nova, hold: Option<Hold>) -> bool {
+    hold.is_some_and(|it| !to_group(nova, it).is_empty())
 }
 
 /// It comes over the window, or goes again.
@@ -276,6 +408,9 @@ fn go(nova: &mut Nova, id: ThingId) {
 impl Area for Left {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let turned = std::mem::replace(&mut self.slim, slim(nova)) != slim(nova);
+        let hand = moving::in_hand(nova);
+        let hand = (hand, can_begin(nova, hand));
+        let taken = std::mem::replace(&mut self.hand, hand) != hand;
         let about = |show: &Show| match show {
             Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control => true,
             // Something was laid into the box of one that is not before the eyes. A new tab has no row, whatever one types there.
@@ -286,7 +421,8 @@ impl Area for Left {
             || news.own::<bring::Offers>()
             || news.own::<pages::Web>()
             || news.own::<edge::Edges>()
-            || turned;
+            || turned
+            || taken;
         let changed = news.any(about) || own;
         // The card is about somebody by itself.
         if !self.over && (changed || news.own::<card::Rests>()) {
@@ -300,7 +436,15 @@ impl Area for Left {
         #[cfg(test)]
         DRAWS.set(DRAWS.get() + 1);
         // By key each line is where it belongs at once, and one column is another list.
-        if turned || crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") {
+        let held = nova.see::<Mine>().held.as_deref();
+        let turns = held.is_some() != self.folded.is_some();
+        if let (Some(name), true, Some(list)) = (held, turns, crate::press::drawn_in(doc, self.at, ".list")) {
+            let at = head(doc, list, name).map_or(0.0, |it| doc.offset_in(it, list).y);
+            self.folded = Some(Stood { at, down: doc.node(list).scroll.y, high: doc.scroll_size(list).h });
+        }
+        // In one column the heads of open groups are not there, so nothing of them can glide.
+        let appears = turns && slim(nova);
+        if turned || appears || crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") {
             self.stood = None;
         } else if self.stood.is_none() {
             self.stood = Some(self.stands(doc));
@@ -319,6 +463,14 @@ impl Area for Left {
             &if shown > 0 && !tiles { format!("{shown} shown") } else { String::new() },
         ]);
         let lines = nova.desk.left();
+        let first = lines.iter().position(is_head).unwrap_or(lines.len());
+        // What is pinned stands over all groups and stays.
+        let shows = |(at, line): (usize, &Line)| at < first || is_head(line) || matches!(line, Line::MoreFolders(_));
+        let heads: Vec<_> = match held {
+            Some(_) => lines.iter().enumerate().filter(|it| shows(*it)).map(|it| *it.1).collect(),
+            None => vec![],
+        };
+        let lines = if held.is_some() { &heads } else { lines };
         let pages: Vec<_> = nova.desk.tabs().into_iter().filter(|tab| tab.strip == Strip::Browser).collect();
         let alike = |tab: &Open| pages.iter().filter(|it| it.look.name == tab.look.name).count() > 1;
         self.front = pages.iter().find(|tab| tab.here).map(|tab| tab.id);
@@ -332,7 +484,8 @@ impl Area for Left {
                 on:pointerdown={|doc: &mut Document, ev: &mut Event| {
                     // On a line it is for that line. A head that is no group is the list, and so is the room below the last line.
                     if doc.closest(ev.target, "button:not(.head), .session, .group-head").is_none() {
-                        float::asks(doc, ev, change::list);
+                        let first = doc.closest(ev.target, ".first-head").is_some();
+                        float::asks(doc, ev, if first { change::default } else { change::list });
                     }
                 }}>
                 if nova.slim() && !self.over { {|doc: &mut Document, at| top::places(doc, at, nova)} }
@@ -341,7 +494,7 @@ impl Area for Left {
                 if lines.is_empty() && !tiles {
                     <button id="bring-empty" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/>{bring::NAME}</button>
                 }
-                <div class="list scrolls soft-end"
+                <div class="list scrolls" class:soft-end={!self.hand.1}
                     on:keydown={|doc: &mut Document, ev: &mut Event| {
                         crate::press::stands_by_key(doc, ev, holds);
                         keys(doc, ev);
@@ -353,14 +506,17 @@ impl Area for Left {
                     on:pointerenter={|doc: &mut Document, ev: &mut Event| crate::press::stands(doc, ev, holds)}
                     on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>
                     if matches!(lines.first(), Some(Line::One(_))) { <p class="head pins"><span>"Pinned"</span></p> }
-                    if lines.len() > MOST {
+                    if lines.len() > MOST && held.is_none() {
                         <div>{|doc: &mut Document, host| visible(doc, host, nova, lines)}</div>
                     } else {
                         for (n, line) in lines.iter().copied().enumerate(), key = key(nova, line) {
-                            <div class={match line { Line::One(_) | Line::In(_) => "line holds", Line::More(_) => "line", _ => "line heads" }} style:--at={n * 2 + 1} style:--was={n * 2} exit={ExitTransition::class("bye")}>
+                            <div class={match line { Line::One(_) | Line::In(_) => "line holds", Line::More(_) => "line", _ => "line heads" }} class:around-hand={held.is_some() && n == first} style:--at={n * 2 + 1} style:--was={n * 2} exit={ExitTransition::class("bye")}>
                                 {|doc: &mut Document, at| draw_line(doc, at, nova, line)}
                             </div>
                         }
+                    }
+                    if self.hand.1 {
+                        <div id={NEW} class="takes new-group">if slim(nova) { <i:plus/> } else { {words::NEW_GROUP} }</div>
                     }
                 </div>
                 if !pages.is_empty() {
@@ -459,6 +615,7 @@ impl Area for Left {
                 soon(doc, move |n| n.quiet::<Mine>().ends = ends);
             }
         }
+        let folded = self.folds(doc, nova);
         if let Some(was) = self.stood.take() {
             doc.rect(self.at);
             for ((was, now), list) in was.iter().zip(self.stands(doc)).zip([".list", ".rest"]) {
@@ -467,6 +624,7 @@ impl Area for Left {
                 }
             }
         }
+        folded.into_iter().for_each(|list| moving::folded(doc, list));
         let line = nova.see::<Mine>().leads.and_then(|id| doc.get_element_by_id(&line_of(nova, id)));
         if let Some(line) = line.filter(|line| doc.ancestors(*line).any(|it| it == self.at)) {
             let row = doc.closest(line, ".session").unwrap_or(line);
@@ -566,9 +724,13 @@ impl Area for Away {
     }
 }
 
+fn is_head(line: &Line) -> bool {
+    matches!(line, Line::Default { .. } | Line::Group(_))
+}
+
 fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId {
     match line {
-        Line::Default { asks, failed, open, .. } => first(doc, at, nova, [asks, failed], open),
+        Line::Default { asks, failed, open, .. } => first(doc, at, nova, [asks, failed], open && !holds_head(nova)),
         Line::One(id) | Line::In(id) => {
             // Most are as high as the list says, and a row that says so itself costs a look at its rules for each picture.
             let own = high(nova, id).0;
@@ -622,15 +784,18 @@ fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> Nod
     });
     doc.set_item_overscan(list, 2);
     let leads = nova.see::<Mine>().leads.map(Named::Session);
-    let naming = nova.see::<Mine>().naming.as_ref().or(leads.as_ref()).and_then(|name| {
+    let put = nova.see::<Mine>().put.as_ref().map(|it| Named::Group(it.0.clone()));
+    let naming = nova.see::<Mine>().naming.as_ref().or(leads.as_ref()).or(put.as_ref()).and_then(|name| {
         lines.iter().position(|line| match (line, name) {
             (Line::One(id) | Line::In(id), Named::Session(who)) => who == id,
             (Line::Group(g), Named::Group(name)) => nova.desk.group(*g).is_some_and(|group| &group.name == name),
+            (Line::Default { .. }, Named::Group(name)) => name.is_empty(),
             _ => false,
         })
     });
     doc.pin_item(list, naming);
-    if let Some(i) = naming {
+    // One that was let go stays where it is, and the list goes there.
+    if let Some(i) = naming.filter(|_| put.as_ref().is_none() || nova.see::<Mine>().naming.is_some()) {
         doc.reveal_item(list, i, ScrollBlock::Nearest);
     }
     bind(doc, list, nova, true);
@@ -761,7 +926,7 @@ fn first(doc: &mut Document, at: NodeId, nova: &Nova, sorts: [u32; 2], open: boo
     let heard = marks::listed(&[words::DEFAULT, &words::in_group(asks, failed, count)]);
     let says = !slim(nova) && asks + failed > 0;
     ui!(retain doc, at =>
-        <div class="first-head" class:has-stuck={says}>
+        <div class="first-head" class:has-stuck={says} data-place={nova.desk.group(0).filter(|it| !it.helpers).map(|_| "")} on:pointerdown={|doc: &mut Document, ev: &mut Event| takes(doc, ev)}>
             <button id="default" class="head" aria-expanded={open.to_string()} aria-label={heard} on:click={press(|n| n.act(|d| d.fold_default()))}>
                 if slim(nova) { <span class="letters">{short(words::DEFAULT)}</span> } else { <span class="fades">{words::DEFAULT}</span>{|doc: &mut Document, at| arrow(doc, at, open)} }
                 <span class="grows"></span>
@@ -824,13 +989,14 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, it: &Group) -> NodeId {
     let says = !slim(nova) && it.asks + it.failed > 0;
     let named = Named::Group(name.clone());
     let naming = nova.see::<Mine>().naming.as_ref() == Some(&named);
-    let of = name.clone();
+    let (of, open) = (name.clone(), it.open && !holds_head(nova));
     ui!(retain doc, at =>
-        <div class="group-head" class:has-stuck={says} on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
+        <div class="group-head" class:has-stuck={says} data-place={(!it.helpers).then_some(&*it.name)} on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
+            takes(doc, ev);
             let name = of.clone();
             float::asks(doc, ev, move |n, at| change::group(n, &name, at));
         }}>
-        <button id={format!("group-{name}")} class="head group" class:empty={empty} aria-label={heard} title={if slim(nova) { it.name.clone() } else { folder.unwrap_or_default() }} aria-expanded={it.open.to_string()}
+        <button id={format!("group-{name}")} class="head group" class:empty={empty} aria-label={heard} title={if slim(nova) { it.name.clone() } else if it.helpers { words::HELP_UNSEEN.into() } else { folder.unwrap_or_default() }} aria-expanded={open.to_string()}
             // With nothing in it there is nothing to open: a press begins there.
             on:click={press(move |n| match project.filter(|_| empty) {
                 Some(project) => begin_in(n, project),
@@ -838,8 +1004,8 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, it: &Group) -> NodeId {
             })}>
             if naming { {|doc: &mut Document, at| change::field(doc, at, named, &it.name)} }
             else if slim(nova) { <span class="letters">{short(&it.name)}</span> }
-            else { <span class="fades">{&it.name}</span> {|doc: &mut Document, at| arrow(doc, at, it.open)} <span class="grows"></span> }
-            if !says { <span class="count digits" class:waits={it.asks > 0 && !it.open}>{|doc: &mut Document, at| crate::count::draw(doc, at, &end)}</span> }
+            else { <span class="fades">{&it.name}</span> {|doc: &mut Document, at| arrow(doc, at, open)} <span class="grows"></span> }
+            if !says { <span class="count digits" class:waits={it.asks > 0 && !open}>{|doc: &mut Document, at| crate::count::draw(doc, at, &end)}</span> }
         </button>
         if says { {|doc: &mut Document, at| stuck(doc, at, &it.name, [it.asks, it.failed], Some(it.name.clone()))} }
         </div>
@@ -849,7 +1015,8 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, it: &Group) -> NodeId {
 /// What the arrows go through.
 const LINES: &str = ".what, .head.group, #default, .opened-go, .rest-more .head";
 
-/// Up and down go from line to line, right to what can be done with one, and left back to it. Shift+F10 opens its menu.
+/// Up and down go from line to line, right to what can be done with one, and left back to it. Shift+F10 opens its menu. With
+/// Alt a head goes up and down among the others.
 fn keys(doc: &mut Document, ev: &mut Event) {
     // A name is written there, and its keys are its own.
     if doc.closest(ev.target, "#naming").is_some() {
@@ -858,6 +1025,22 @@ fn keys(doc: &mut Document, ev: &mut Event) {
     if ev.key == Some(Key::Escape) && doc.get_element_by_id("about").is_some() {
         taken(ev);
         return soon(doc, card::hush);
+    }
+    let up = ev.key == Some(Key::Up);
+    if (up || ev.key == Some(Key::Down))
+        && ev.mods.alt
+        && !(ev.mods.shift || ev.mods.primary || ev.mods.secondary)
+        && let Some(name) = doc.closest(ev.target, "[data-place]").and_then(|it| doc.attr(it, "data-place")?.text())
+    {
+        let name = name.into_owned();
+        taken(ev);
+        // What a key opens is there at once. This one is moved, as by a hand.
+        doc.toggle_class(doc.root(), "by-key", false);
+        return hand(doc, move |n| {
+            if let Some(to) = n.desk.head_beside(&name, up) {
+                puts(n, &name, to.as_deref(), true);
+            }
+        });
     }
     let line = doc.closest(ev.target, ".session, .opened, .has-stuck");
     let own = |doc: &Document, what: &str| line.and_then(|it| doc.query_all_in(it, what).ok()).unwrap_or_default();
@@ -910,7 +1093,7 @@ fn crew(doc: &mut Document, at: NodeId, nova: &Nova, all: &[(ThingId, Fares)], g
         key: id.to_string(),
         agent: nova.desk.provider(id),
         stands: helper(fares, gone),
-        name: nova.desk.thing(id).map_or_else(String::new, |it| it.name.clone()),
+        name: crate::talk::crew::named_of(nova, id),
         thing: None,
     };
     let seen: Vec<_> = all.iter().take(many).map(one).collect();

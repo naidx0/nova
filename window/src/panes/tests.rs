@@ -26,14 +26,14 @@ fn the_surround_follows_both_axes_of_a_resizing_split() {
     // The arrow cuts into the middle of the light Send disc.
     fn send_at(image: &Image, (x, y): (u32, u32)) -> bool {
         assert!(x >= 8 && y >= 8 && x + 8 <= image.width && y + 8 <= image.height);
-        // The solid disc reads back as 244 on Windows and 245 on Metal. Check the dark arrow too.
-        let white = if cfg!(windows) { 244 } else { 245 };
+        // The solid disc reads back as 245, and on some Windows computers without a card as 244. Check the dark arrow too.
+        let white = 244..=245;
         let mut light = 0;
         let mut ink = 0;
         for row in y - 8..y + 8 {
             for col in x - 8..x + 8 {
                 let pixel = image.pixel(col, row).0;
-                if pixel == [white, white, white, 255] {
+                if pixel[..3].iter().all(|it| white.contains(it)) && pixel[3] == 255 {
                     light += 1;
                 } else if pixel[0] < 32 && pixel[3] == 255 {
                     ink += 1;

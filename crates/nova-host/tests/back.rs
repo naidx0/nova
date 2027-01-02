@@ -236,7 +236,7 @@ async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
 /// How the row of one stands that waits for its plan.
 fn stands_until(w: &Window, thing: ThingId, until: Ms) -> bool {
     let it = w.thing(thing);
-    it.waits && it.limit == Some(AtLimit { until: Some(until) }) && it.line == "Waiting for the plan to reset"
+    it.waits && it.limit == Some(AtLimit { until: Some(until) }) && it.line == "Waiting for the plan limit to reset"
 }
 
 /// The next message of a session meets the limit of its plan, and nothing came of it.
@@ -1084,7 +1084,7 @@ async fn a_message_for_which_nobody_waits_any_more_says_that_it_was_not_sent() {
         assert_eq!((w.thing(thing).mark, w.thing(thing).waits, limits_said(&w, thing)), (Mark::Stopped, false, 1));
         assert!(programs.none());
         let card = &w.decisions[0];
-        assert_eq!((card.choices[0].label.as_str(), card.until), ("Try again", None));
+        assert_eq!((card.choices[0].label.as_str(), card.until), ("Send it again", None));
         let press = card.press(0).unwrap();
         w.ok(press).await;
         for text in ["I am back", "and this"] {

@@ -28,7 +28,7 @@ impl Act {
 }
 
 /// For a Stop that comes when the step, the plan or the server that it meant was begun anew.
-pub const BEGAN_SINCE: &str = "This was restarted since, so it keeps running.";
+pub const BEGAN_SINCE: &str = "This has restarted since then, so it keeps running.";
 /// For one that comes when the work that it meant is over. The second when something else is at work there by now.
 pub const HAD_ENDED: &str = "It had already finished.";
 pub const HAD_ENDED_GOES_ON: &str = "It had ended. What runs there now goes on.";
@@ -239,6 +239,18 @@ pub enum Act {
         /// Nothing: it stays here after all, as long as it is not there yet.
         on: Option<crate::HostId>,
     },
+    /// Another session begins with all that was said in this one up to its last finished turn, and nothing ties the two
+    /// together from then on. Nothing is sent, and this one hears nothing of it.
+    Fork {
+        /// The window makes the id, as for `Make`.
+        id: ThingId,
+        from: ThingId,
+    },
+    /// A fork in which nothing was said yet works in a copy of its project, or in the project itself.
+    InCopy {
+        thing: ThingId,
+        on: bool,
+    },
     /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.
     Batch {
         batch: crate::BatchId,
@@ -336,6 +348,9 @@ pub enum Act {
     Recall(Box<Memory>),
     /// What another computer of the person knows about them, or that it is forgotten there. Nobody pressed anything.
     Know(Box<Memory>),
+    /// The person signs out of something on one of their computers, or takes that back. Or this one hears what they said at
+    /// another one: nobody pressed anything then.
+    SignOuts(Vec<crate::SignOut>),
     Changes(DoChanges),
     Control(DoControl),
     Room(DoRoom),
@@ -424,6 +439,11 @@ pub enum Act {
     Panels {
         id: ThingId,
         panels: crate::Sorted,
+    },
+    /// In which order the heads of the list of sessions stand.
+    Heads {
+        id: ThingId,
+        heads: crate::Sorted,
     },
     /// Whether this Nova shows the helpers of each session as a board.
     Board {

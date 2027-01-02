@@ -296,7 +296,7 @@ pub struct Awake(HANDLE);
 unsafe impl Send for Awake {}
 
 pub fn awake() -> Option<Awake> {
-    let mut why: Vec<u16> = "An agent works in Nova\0".encode_utf16().collect();
+    let mut why: Vec<u16> = "An agent is working in Nova\0".encode_utf16().collect();
     let why = REASON_CONTEXT {
         Version: 0,
         Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,

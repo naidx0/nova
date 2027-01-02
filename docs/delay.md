@@ -329,3 +329,54 @@ message still gets a second item write to set its position. The two writes
 share one item in the outgoing frame. Existing warnings include function
 pointer equality in model/plugs.rs and unused bindings or imports in
 desk names, taste and sees, host desk, always and tools, and road inbox.
+
+## When the direct way lets only small packets through
+
+A VPN or a new network can do that, in one direction or in both. The small packets
+of a line go on there, so it looks alive, and what carries words is lost. This is how
+the line goes over the relay and stays there, added for 0.0.15 (#750). It takes the
+place of the 20 s in the table above.
+
+* Who writes looks every two seconds whether at least three packets were lost, and
+  half of all that was sent, while nothing came back. Far apart too few packets go in
+  that time, so such looks count together. Then the line is closed and opened anew.
+  Packets with which the kit only tries a larger size do not count: a VPN that takes
+  1,280 bytes loses those, and every word arrives.
+* Who lost an answer on a direct way sets that way aside. Later calls on it are left
+  to the relay. Where the relay does not bring that computer for two seconds, one of
+  them is let in. Others who come meanwhile do not make those two seconds begin anew.
+  Who has lost its own relay takes each call at once.
+* Most computers have two direct ways or more. Who missed an answer on one calls again,
+  and that call can come first on another one that is as bad. So for five seconds after
+  a loss the calls on all direct ways are left to the relay, those not yet known as bad
+  for 20 s at first. Without that the first call in such a time took 13 s with two ways
+  and 33 s with three, with it 3.2 s.
+* Such a way counts again when a full packet went there and a full one came back, on
+  a line that came in or on one that was opened here. The kit looks at that beside the
+  line over the relay, at least once a minute. It is never tried in the place of the
+  relay, so nobody waits for it.
+* Who answers a call on a direct way and is not greeted within half a second sets that
+  way aside for 20 s, then for 40 s, and so on up to five minutes. Whoever called can
+  have left in that moment, and that says nothing of the way.
+* As long as a line to a computer stands, also one that it opened itself, the kit
+  sends each call only where that line goes. So a call that brought nothing for three
+  seconds closes it, if it goes the direct way and this computer has its relay. The
+  other computer may also just be busy, so for each of them that happens at most once
+  in five minutes.
+
+Measured on Linux on 2 January 2027, before on 3fda99319. The first five rows are the
+tests in `road/tests/simulated/gap.rs`, the last two used real sockets, and in the
+first of these a rule of the firewall dropped all over 500 bytes for 150 s.
+
+| | Before | After |
+| --- | --- | --- |
+| Ten minutes of the played clock, eight at once, nothing large toward the window | 48 of 145 rounds red | 0 of 145, and 0 of 145 toward the engine and toward both |
+| A computer wakes in that time | never found, 62 of 62 | found after 4.0 s, 0 of 32 red |
+| A window opens there while the other computer uses this one | never, 48 of 48 | 3.5 s, 0 of 48 red |
+| Two that use each other, both windows open | never, 24 of 24 | 7.3 s, 0 of 24 red |
+| What is said arrives, with 250 ms from one to the other | after 39 to 85 s or never | 8.4 to 8.9 s, 0 of 72 red |
+| Two that use each other, the window closed and opened three times | away for 121 to 123 s, no answer | away for 1.9 to 2.0 s, the answer after 7.2 s |
+| A computer wakes and nothing is in the way, one uses the other, or each the other | 68 and 86 ms | 68 and 87 ms |
+
+After those 150 s the line goes the direct way again within a minute, 29 s here, and
+is there over the relay until then. A real VPN and two real computers were not tried.

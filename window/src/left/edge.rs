@@ -71,7 +71,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova) {
     doc.toggle_class(host, "tabs-out", is_out(nova, Edge::Tabs));
 }
 
-/// Comes or goes when it is due. While a menu of the list is open it stays.
+/// Comes or goes when it is due. While a menu of the list is open, or one of its heads is in the hand, it stays.
 pub fn beat(doc: &mut Document, nova: &Nova) -> Option<f64> {
     let it = nova.see::<Edges>();
     if !nova.large() {
@@ -84,7 +84,9 @@ pub fn beat(doc: &mut Document, nova: &Nova) -> Option<f64> {
     if nova.clock + 0.001 < due {
         return Some(due);
     }
-    if to.is_none() && doc.top_layer().is_some() {
+    if to.is_none()
+        && (doc.top_layer().is_some() || super::holds_head(nova) || nova.see::<super::Mine>().naming.is_some())
+    {
         return Some(nova.clock + LEAVES);
     }
     soon(doc, move |n| *n.my() = Edges { out: to, due: None });

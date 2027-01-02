@@ -301,9 +301,11 @@ fn the_middle_button_opens_a_changed_file_once_and_leaves_the_talk_in_front() {
     s.run(300.0);
     s.press(".took");
     s.run(300.0);
-    s.press_with(s.one(".told-file"), PointerButton::Auxiliary);
+    super::super::talk::tests::opens_parts(&mut s);
+    let step = s.all(".told-does").into_iter().find(|it| s.window.ui.text_content(*it).contains("pay.ts")).unwrap();
+    s.press_with(step, PointerButton::Auxiliary);
     assert_eq!(files(&s), one);
-    assert!(s.all(".gave").is_empty());
+    assert!(s.all(".told-came").is_empty());
     close(&mut s);
     s.to_changes("pay.ts");
     s.until("the changed file", |s| !s.all(".ch-title").is_empty());
@@ -1311,7 +1313,7 @@ fn after_a_commit_only_that_one_goes_out() {
     let knew = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
     let goes = |knew: &[String], out: &GoesOut| super::goes_on(thing, knew, Some(out));
     assert_eq!(goes(&knew(&["One"]), &out(&["Two", "One"])), Ok(DoChanges::Push { thing, head: "abc".into() }));
-    assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs", "One"])).unwrap_err().contains("Not pushed"));
+    assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs", "One"])).unwrap_err().contains("click Push"));
     assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs"])).is_err() && goes(&knew(&["One"]), &out(&["Two"])).is_err());
     assert!(goes(&[], &out(&["Theirs", "Two"])).is_err());
     assert!(goes(&[], &out(&[])).is_err() && goes(&[], &GoesOut::default()).is_err());

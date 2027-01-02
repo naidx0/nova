@@ -7,6 +7,10 @@ use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr};
 use nova_host::{Limits, Options, PretendKeys};
+use nova_model::{
+    AgentInfo, Down, Get, Got, Host, HostId, Kind, No, NoCode, PROTOCOL, Profile, Row, StartId, Thing, ThingId, Up,
+    Workspace, WorkspaceId,
+};
 use nova_road::{Device, Identity, KeyStore, RelayMode};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers};
 use tempfile::TempDir;
@@ -141,6 +145,55 @@ fn connected(s: &mut Screen) {
     another(s);
 }
 
+/// A MacBook that this window sees without an engine: a session of it, which is in front then, a web page and a file, and who
+/// can answer there.
+pub fn macbook(s: &mut Screen, agents: Vec<AgentInfo>) -> [ThingId; 3] {
+    let (space, its) = (WorkspaceId::new(), [(); 3].map(|()| ThingId::new()));
+    let page = |url: &str| Kind::Page { url: url.into(), profile: Profile::Mine };
+    let kinds = [Kind::Thread { pick: None }, page("https://example.org"), page("file:///shop/week.txt")];
+    s.window.nova.act(|d| {
+        d.link("mac");
+        let (name, system) = ("MacBook".into(), "macos".into());
+        let host = Host { id: HostId::new(), name, system, laptop: true, made: None, version: "1".into() };
+        d.hear("mac", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        let now = d.now();
+        let all = its.into_iter().zip(kinds).zip(["Cart", "Example", "week.txt"]);
+        let all = all.map(|((id, kind), name)| Row::Thing(Thing::new(id, space, kind, name.into(), now)));
+        let shop = Row::Workspace(Workspace::new(space, "Shop".into(), Some("/shop".into()), now));
+        d.hear("mac", Down::Rows { rev: 1, rows: [shop].into_iter().chain(all).collect(), anew: true });
+        d.go(nova_desk::View::Thing(its[0]));
+    });
+    s.run(100.0);
+    for up in std::mem::take(&mut s.window.nova.asked) {
+        let (id, got) = match up {
+            // With the answer to the empty question behind it that list is whole, and the computer is there.
+            Up::Get { id, get: Get::Older { count: 0, .. } } => {
+                (id, Err(No { code: NoCode::Missing, words: String::new() }))
+            }
+            Up::Get { id, get: Get::Agents } if !agents.is_empty() => (id, Ok(Got::Agents(agents.clone()))),
+            _ => continue,
+        };
+        s.window.nova.hear("mac", vec![Down::Got { id, got }]);
+    }
+    s.run(100.0);
+    its
+}
+
+/// Nobody can answer on this computer, and somebody can on the MacBook: a new tab is there by itself.
+pub fn only_the_macbook_answers() -> (Screen, [ThingId; 3]) {
+    let mut s = screen_with("Desktop", &MemoryLookup::new(), |data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        crate::control::places_tests::agents(data, &[("codex", "Codex", Some(false))]);
+    });
+    let (name, label) = ("claude".to_owned(), "Claude Code".to_owned());
+    let version = Some("1".to_owned());
+    let its = macbook(&mut s, vec![AgentInfo { name, label, version, signed_in: Some(true), ..AgentInfo::default() }]);
+    let new = s.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    let there = s.window.nova.desk.host_of(its[0].0);
+    s.until("a new tab is there", |s| Some(s.window.nova.desk.host_for(new)) == there);
+    (s, its)
+}
+
 /// The window of a second computer, after it joined the first, and the road to that.
 pub fn joined(a: &mut Screen, book: &MemoryLookup) -> (Screen, String) {
     let mut b = screen("Laptop", book);
@@ -266,7 +319,7 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     a.opens("[id^=\"phone-\"]");
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     assert!(a.window.nova.see::<Devices>().any(), "the first press only asks");
-    assert_eq!(a.says("[data-does=\"remove\"]").trim(), "Confirm remove");
+    assert_eq!(a.says("[data-does=\"remove\"]").trim(), "Confirm removal");
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     a.until("it is gone", |s| s.all("[id^=\"phone-\"]").is_empty());
     connected(&mut b);
@@ -402,7 +455,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
 
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says(".foot-away"), "Desk is offline. Messages send when it's back online");
+    assert_eq!(b.says(".foot-away"), "Desk is offline. Messages will be sent when it's back online");
 }
 
 /// A word for a folder stands in the box of a new session, under that of a tab for a page, and at the foot of one that has
@@ -718,7 +771,7 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
 fn words_that_are_no_link_are_sent_to_nobody() {
     let mut s = screen("Desk", &MemoryLookup::new());
     joins_with(&mut s, "https://example.com", "123456");
-    assert_eq!(s.says(".device-trouble"), "Enter the words or link and all six digits");
+    assert_eq!(s.says(".device-trouble"), "Enter the words or link and the six-digit code");
     assert!(matches!(s.window.nova.see::<Devices>().step, Step::Join { busy: false }));
     let (says, link) = (s.one(".device-trouble"), s.one("#join-link"));
     assert!(s.rect(says)[1] < s.rect(link)[1], "in sight, over the fields that it is about");
@@ -1341,14 +1394,14 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     s.run(400.0);
     s.press(".took");
     s.run(400.0);
-    for all in [".told-head[aria-expanded=\"false\"]", ".told-quiet"] {
+    for all in [".told-chapter[aria-expanded=\"false\"]", ".told-quiet"] {
         if let Some(it) = s.all(all).first().copied() {
             s.press_with(it, stencil_ui::PointerButton::Primary);
             s.run(400.0);
         }
     }
     for (step, name) in [("Bank", "page"), ("Order form", "window")] {
-        let lines = s.all(":is(.work-line, .told-line)");
+        let lines = s.all(":is(.work-line, .told-does)");
         let line = lines.into_iter().find(|it| s.window.ui.text_content(*it).contains(step));
         s.window.nova.asked.clear();
         s.press_with(line.unwrap_or_else(|| panic!("no {step} in {}", s.text())), stencil_ui::PointerButton::Primary);
@@ -1370,4 +1423,25 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
         s.window.ui.set_viewport(1440.0, 900.0, 1.0);
         s.run(400.0);
     }
+}
+
+/// Another window took it away while this one was shut, so what this one kept of it is of a computer that lets nobody in. What it
+/// began here waits for it no more.
+#[test]
+fn a_computer_that_was_taken_away_in_another_window_is_waited_for_no_more() {
+    let mut s = Screen::new();
+    let [gone, mine] = [1, 2].map(|n| iroh::SecretKey::from_bytes(&[n; 32]).public());
+    let bye = |words: &str| nova_model::Down::Bye { words: words.into() };
+    s.window.nova.act(|d| {
+        for road in [gone, mine] {
+            d.link(&road.to_string());
+            d.hear(&road.to_string(), bye(nova_model::AWAY));
+        }
+    });
+    let peer = Peer { id: mine, outgoing: true, incoming: true };
+    super::heard(&mut s.window.nova, vec![peer]);
+    let words = |id: EndpointId| s.window.nova.desk.computer_at(&id.to_string()).map(|it| it.words);
+    assert_eq!(words(gone).as_deref(), Some(nova_model::NO_ENTRY));
+    assert_ne!(words(mine).as_deref(), Some(nova_model::NO_ENTRY));
+    assert!(s.window.nova.desk.computer_at(HERE).is_some_and(|it| it.words != nova_model::NO_ENTRY));
 }

@@ -395,11 +395,7 @@ pub fn there(nova: &Nova, thing: ThingId, is: &Is) -> usize {
 fn of<'a, 'b>(is: &'b Is<'a>) -> &'b [Shot<'a>] {
     match is {
         Is::Work(it) if !it.shown => &it.reads,
-        Is::Service { reads, .. }
-        | Is::Quiet { reads, .. }
-        | Is::Rest { reads, .. }
-        | Is::Live { reads, .. }
-        | Is::Saw(reads) => reads,
+        Is::Quiet { reads, .. } | Is::Rest { reads, .. } | Is::Live { reads, .. } | Is::Saw(reads) => reads,
         _ => &[],
     }
 }
@@ -498,7 +494,7 @@ pub fn read_stands(
                 <button class={class} aria-label={format!("Show {many} more")}
                     on:click={opens(move |n| if let Some(kept) = &kept { crate::files::looks_at(n, thing, kept) })}>{format!("+{many}")}</button>
             }
-            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 picture is no longer available".to_owned() } else { format!("{gone} pictures are no longer available") }}</span> }
+            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 image is no longer available".to_owned() } else { format!("{gone} images are no longer available") }}</span> }
         </div>
     );
     stages(doc, at, nova, thing, &all);

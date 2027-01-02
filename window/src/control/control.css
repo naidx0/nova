@@ -30,7 +30,7 @@
 .set-finds input { flex: 1; min-width: 0; height: 100%; font: var(--row-still); color: var(--words); caret-color: var(--words); }
 .set-finds input::placeholder { color: var(--words3); }
 .set-list.on { font: var(--name); }
-#to-connections .ico:not(.set-mark) { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
+:is(#to-connections, #to-agents-page) .ico:not(.set-mark) { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
 .set-count { margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); }
 /* "Set up": one card is wide, it is the next press, and the others stand under it, as many beside each other as fit. */
 .cards { display: grid; gap: 12px; padding-top: 6px; }
@@ -417,6 +417,17 @@
 .settings-none { padding: 10px var(--side, 12px); color: var(--words3); }
 .settings-effort { color: var(--words3); }
 .settings-told { padding-top: 8px; padding-bottom: 8px; }
+/* What one pulls is a piece of what opens, over what is dark and light: so one sees there how clear it is. */
+.glass-row { flex: none; display: flex; align-items: center; gap: 10px; }
+/* Soft stripes where the glass is clear, which go over into one grey where it is solid. All of it is the grey of its sheet. */
+.glass-slide { position: relative; width: 148px; height: 32px; border-radius: var(--r-pill); --way-dark: color-mix(in srgb, var(--solid) 96%, white); --way-light: color-mix(in srgb, var(--solid) 60%, white); --way-solid: color-mix(in srgb, var(--solid) 78%, white);
+  background: linear-gradient(to right, transparent, var(--way-solid)), repeating-linear-gradient(115deg, var(--way-dark), var(--way-light) 10px, var(--way-dark) 20px); }
+.glass-way { position: absolute; left: 2px; right: 42px; top: 2px; bottom: 2px; transform: translateX(calc(var(--at) * 100%)); }
+/* Under it lies its way and never a page, so it is clear glass also where a page is open. It is small, and so is its blur: one
+   sees the stripes through it. Light falls on its upper edge and it lies over its way: without that it looks like a hole. */
+.glass-knob.glass-knob { position: absolute; left: 0; top: 0; width: 40px; height: 28px; border-radius: var(--r-pill); box-shadow: 0 1px 5px rgb(0 0 0 / 50%), inset 0 1.5px 2px rgb(255 255 255 / 65%), inset 0 -1px 2px rgb(255 255 255 / 30%); --pop-fill: var(--clear-fill); --pop-filter: blur(2px) nova-glass(); }
+.settings-about.glass-none { display: none; }
+@media (prefers-reduced-transparency: reduce) { .settings-about.glass-none { display: block; } .settings-about.glass-for { display: none; } .glass-knob.glass-knob { --pop-filter: none; } }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
 .programs .settings-line > span:first-child { overflow-wrap: anywhere; }
 .settings-goes { margin: 0; white-space: pre-wrap; }
@@ -466,7 +477,8 @@
   .card-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .set .centre-scroll { margin: 4px -8px 0 -26px; padding: 0 8px 0 26px; }
   /* Under its words, from one edge to the other. */
-  .settings-size { flex: 1 1 100%; justify-content: space-between; }
+  .settings-size, .glass-row { flex: 1 1 100%; justify-content: space-between; }
+  .glass-slide { flex: 1; }
 }
 /* The answers stand under the words, and there is no keyboard. Those under each other keep their numbers, as in the session. */
 @container pane (max-width: 640px) {
@@ -550,6 +562,17 @@
 .piece-when { flex: none; }
 .piece-more { pointer-events: none; position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--box-ground); }
 .piece:hover .piece-more, .piece-more:is(:focus-visible, [aria-expanded="true"]) { pointer-events: auto; opacity: 1; }
+/* What belongs together lies in a stack: behind its newest the edges of two more at most, plain fills in the room over it. */
+.stack { z-index: 0; }
+.stack-under { position: absolute; z-index: -1; top: -6px; left: 4%; right: 4%; height: 40px; border-radius: var(--r-row); background: linear-gradient(color-mix(in srgb, var(--raised) 88%, var(--words)) 4.5px, transparent 4.5px); }
+.stack-far { top: -11px; left: 9%; right: 9%; background: linear-gradient(color-mix(in srgb, var(--raised) 94%, var(--words)) 3.5px, transparent 3.5px); }
+/* One that is open has a line in its place. So high is `LINE` in library.rs. */
+.stack-line { display: flex; align-items: center; gap: 10px; height: 46px; padding-bottom: 14px; }
+.stack-who { flex: none; display: grid; }
+.stack-name { min-width: 0; font: var(--name); color: var(--words); }
+/* Behind its last cards the others go on. */
+.stack-ends { height: 24px; padding-top: 2px; }
+.stack-ends::before { content: ''; display: block; height: 1px; background: var(--hair); }
 /* Under the cards that are there. Most computers answer before one could read it. */
 .library-waits { animation: appears var(--comes) var(--lands) var(--seen) backwards; }
 .library-top { position: sticky; top: 8px; z-index: 2; margin-bottom: 16px; }
@@ -598,6 +621,7 @@
 .may-says { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .may-says b { font: var(--row-still); color: var(--words); }
 .may-about { font: var(--interface); }
+.may-differs { margin: 4px 12px 0; font: var(--second); color: var(--words2); }
 .may-who { font: var(--second); color: var(--words3); }
 .may-head { margin-top: 12px; }
 #may-each { margin: 4px 0 0 2px; }
@@ -626,11 +650,13 @@
 .knows-panel { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px 0; border-radius: var(--r-pane); background: linear-gradient(var(--known-high), var(--known-low)); text-align: left; overflow: hidden; content-visibility: auto; }
 .knows-panel.panel-opens:hover, .panel-place.here .knows-panel { background: var(--raised); }
 .panel-name { flex: none; font: var(--name); color: var(--words3); }
-.panel-says { flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 64px), transparent calc(100% - 8px)); }
-.panel-says > span { display: block; padding: 5px 0; font: var(--talk); color: var(--words2); overflow-wrap: anywhere; }
+.panel-says { flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 28px), transparent calc(100% - 8px)); }
+/* Three lines of the first and as many of the rest as end over that. */
+.panel-says > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; padding: 8px 0; font: var(--talk); color: var(--words2); overflow-wrap: anywhere; }
 .panel-says > span.often { color: var(--words); }
-.panel-says > span:first-child { padding-bottom: 8px; text-wrap: balance; font: var(--title); color: var(--words); }
-.row-0 .panel-says > span:first-child { font: var(--hello); }
+.row-1 .panel-says > span { -webkit-line-clamp: 2; }
+.panel-place .panel-says > span:first-child { -webkit-line-clamp: 3; padding-bottom: 10px; text-wrap: balance; font: var(--title); color: var(--words); }
+.panel-place.row-0 .panel-says > span:first-child { font: var(--hello); }
 /* What waits is answered on its panel. All of each sentence is read before the press, so it grows for them. */
 .knows-panel.panel-decides { position: static; min-height: 100%; padding-bottom: 14px; content-visibility: visible; }
 .panel-decides > .panel-opens { flex: none; display: block; width: 100%; text-align: left; border-radius: var(--r-strip); }
@@ -726,7 +752,7 @@
 .memory-bar i { display: block; height: 3px; border-radius: 2px; background: var(--now); }
 @container pane (max-width: 860px) {
   /* Two beside each other, and with an odd number the first one alone. */
-  .panel-place, .panel-place.row-0, .panel-place.row-1 { flex-basis: calc(50% - 6px); min-height: 210px; }
+  .panel-place { flex-basis: calc(50% - 6px); }
   .panel-place:first-child:nth-last-child(odd) { flex-basis: 100%; }
   .panel-both { flex-direction: column; gap: 20px; }
   .panel-both > .knows-page { flex: none; max-width: none; }
@@ -746,7 +772,7 @@
 @container pane (max-width: 520px) {
   .nova-about { padding: 0; }
   .panel-open .first .on-panel .knows-says { font: var(--title); }
-  .panel-place, .panel-place.row-0, .panel-place.row-1 { flex-basis: 100%; }
+  .panel-place { flex-basis: 100%; }
   .panel-asks { flex-wrap: wrap; gap: 4px; }
   .panel-asked { flex-basis: 100%; }
   .panel-ways { margin: 4px 0 0; }
@@ -1242,6 +1268,17 @@
 .whole-over .whole-line { flex: 1 1 220px; min-width: 0; }
 .whole-over > .act:first-of-type { margin-left: auto; }
 .whole-line { margin: 0; font: var(--second); color: var(--words3); }
+/* One thing that two computers have and not the same, on the sheet: both sides in one line, and what stays is lit. */
+.differs { padding: 6px 10px; }
+.differs > div { display: flex; flex-direction: column; }
+.differs p { margin: 0; }
+.differs-heads { display: flex; padding-bottom: 4px; font: var(--second); color: var(--on-glass); text-align: center; }
+.differs-heads > span { flex: 1 1 0; min-width: 0; }
+.differs-top { display: flex; align-items: center; gap: 8px; min-height: 24px; font: var(--interface); }
+.differs-two { flex-wrap: nowrap; margin-top: 2px; }
+.differs-two > button { flex: 1 1 0; min-width: 0; }
+.differs-does { padding-top: 4px; font: var(--second); color: var(--on-glass); overflow-wrap: anywhere; }
+.differs-see { align-self: flex-start; margin: 2px 0 0 -10px; }
 .whole-place .need-quiet { margin-left: -10px; }
 .whole-card { max-width: 540px; margin: 22px auto 0; padding: 12px 12px 14px 18px; border-radius: var(--r-sheet); background: var(--kind); animation: appears var(--changes) var(--lands); text-align: left; }
 /* All sign-ins, one after the other. The words may break, the ways to skip and to stop do not move for that. */
@@ -1258,6 +1295,8 @@
 .shop { container: shop / inline-size; position: relative; height: 100%; }
 .shop:focus-visible { outline: 0; }
 .shop-side { height: 100%; }
+/* What one comes to by key stands under the head, which stays. */
+.shop-side:has(.shop-open) { scroll-padding-top: 52px; }
 .shop-in { width: min(640px, 100% - 40px); margin: 0 auto; padding: 34px 0 40px; }
 .shop-top { display: flex; align-items: center; gap: 4px; min-height: 40px; margin-bottom: 12px; }
 .shop-top h2 { flex: 1; min-width: 0; }
@@ -1305,6 +1344,9 @@
 .shop-end.good { display: flex; align-items: center; gap: 6px; }
 .shop-end.wrong { color: var(--stopped); }
 .shop-end.asks { color: var(--ask-words); }
+.shop-first-of { margin-bottom: 8px; }
+.shop-logos { flex: none; display: flex; align-items: center; gap: 8px; color: var(--words3); }
+.shop-logos .ico { width: 14px; height: 14px; }
 .shop-asks { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 12px; }
 .shop-asks p { flex: 1; margin: 0; font: var(--second); color: var(--words3); }
 
@@ -1333,8 +1375,52 @@
 .shop-is p { flex: 1; min-width: 0; margin: 0; color: var(--words3); }
 .shop-way { min-height: 56px; }
 
+/* The page for agents: a row for each, and under the one that is open all that one can do about it. */
+.roster { margin: 0 -12px; }
+.roster > .shop-asks { padding-right: 8px; }
+:is(.roster, .roster-all) > .shop-head { margin: 20px 12px 4px; font: var(--second); }
+.roster-all .head { height: 28px; margin: 20px 0 4px; font: var(--second); }
+.roster-all .may-do { padding-bottom: 4px; }
+.roster-row { display: flex; align-items: center; min-height: 42px; padding-right: 8px; border-radius: var(--r-row); }
+.roster-row:hover { background: var(--kind); }
+.roster-row .shop-line { flex: 1 1 0; min-width: 0; width: auto; height: 42px; }
+.roster-row .shop-line:hover { background: none; }
+.roster-row .shop-line:focus-visible { outline-offset: -2px; }
+.shop-line .roster-name, .shop-line .roster-of { flex: none; }
+.roster-whose { flex: 1; min-width: 0; font: var(--second); color: var(--words3); }
+.roster-whose.asks { color: var(--ask-words); }
+.roster-whose.wrong { color: var(--stopped); }
+.roster-end { flex: none; display: flex; align-items: center; gap: 12px; font: var(--second); color: var(--words3); white-space: nowrap; }
+/* Open, its accounts say it each for itself. */
+.roster-end > span { transition: opacity var(--unrolls) var(--lands); }
+.roster-row.open .roster-end > span { opacity: 0; }
+.roster-may { color: var(--words2); }
+.roster-turns { flex: none; margin-left: 4px; }
+.roster-turns .ico { transition: transform var(--unrolls) var(--lands); }
+.roster-row.open .roster-turns .ico { transform: rotate(180deg); }
+.roster-row:not(:has(.roster-turns)) { padding-right: 36px; }
+.roster-part { padding: 2px 12px 16px 40px; }
+.roster-rest { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.roster-part .shop-is { margin-bottom: 4px; }
+.roster-group { display: flex; align-items: flex-start; gap: 4px 12px; padding: 4px 0; }
+.roster-label { flex: none; width: 96px; font: var(--second); line-height: 32px; color: var(--words3); }
+.roster-these { flex: 1; min-width: 0; }
+.roster-ways { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.roster-no { margin: 0; font: var(--second); line-height: 24px; color: var(--words3); }
+.roster-ways > .roster-no { line-height: 32px; }
+.roster-adds { width: max-content; margin-left: -10px; }
+.seat { display: flex; align-items: center; gap: 8px; height: 32px; }
+.seat b { flex: 0 1 auto; min-width: 0; font: var(--interface); color: var(--words); }
+.seat-sign { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--words2); }
+.seat-acts { flex: none; display: flex; align-items: center; justify-content: flex-end; }
+.seat-acts:empty { display: none; }
+.seat-acts.seat-each { display: flex; min-width: 66px; }
+.seat-plan { flex: 1; min-width: 0; font: var(--second); color: var(--words3); }
+.seat-left { flex: none; font: var(--second); color: var(--words3); white-space: nowrap; }
+
 /* Narrower: a little less around it, and fewer in a row. */
 @container shop (max-width: 740px) { .shop-in { padding-top: 14px; } }
+@container shop (max-width: 560px) { .roster-group { display: block; } .roster-label { line-height: 24px; } .roster-part { padding-right: 8px; } .seat.seat-two { flex-wrap: wrap; height: auto; min-height: 32px; } .seat-two .seat-acts { flex: 1 1 100%; justify-content: flex-start; margin-left: -10px; } }
 @container shop (max-width: 560px) { .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* The skills as a table. Their names begin where the head above them does, and the box to choose stands before them. */

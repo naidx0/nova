@@ -327,7 +327,7 @@ pub fn frame(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
                     if has {
                         <button class="act main page-take" on:click={press(move |n| take(n, thing))}>{TAKE}</button>
                     } else {
-                        <button class="act main page-take" on:click={press(move |n| let_go_on(n, thing))}>"Hand back"</button>
+                        <button class="act main page-take" on:click={press(move |n| let_go_on(n, thing))}>"Resume"</button>
                     }
                 </div>
                 </div>

@@ -1,6 +1,6 @@
 //! Whose sign-in a page has: the person's where they said so, else the agent's own. The same on every system.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -486,10 +486,13 @@ fn who_signs_out_is_nobody_there() {
     let still = || still_at(&w.site.at("/home"));
     assert_eq!(still(), Some(true));
     assert_eq!(still_at(&format!("http://localhost:{}/home", w.site.port)), Some(false), "that is another site");
-    w.pages.sign_out(&w.site.at("/home"));
+    let said = Rc::new(Cell::new(0));
+    let says = said.clone();
+    w.pages.sign_out(&w.site.at("/home"), move || says.set(says.get() + 1));
+    assert_eq!(said.get(), 0, "nothing is gone yet");
     let gone = (0..50).any(|_| {
         w.wait(Duration::from_millis(100));
-        still() == Some(false)
+        said.get() == 1 && still() == Some(false)
     });
     assert!(gone);
     let page = w.open_as(Profile::Mine, "/home");
@@ -734,8 +737,11 @@ fn who_signs_out_with_no_page_open_is_signed_out() {
     let page = w.open_as(Profile::Mine, "/single");
     w.until("the word", || w.heard(page, |n| matches!(n, News::Signed { .. })));
     w.pages.close(page);
-    w.pages.sign_out(&w.site.at("/home"));
+    let said = Rc::new(Cell::new(0));
+    let says = said.clone();
+    w.pages.sign_out(&w.site.at("/home"), move || says.set(says.get() + 1));
     w.wait(Duration::from_secs(3));
+    assert_eq!(said.get(), 1, "it says when it is done, and once");
     let page = w.open_as(Profile::Mine, "/home");
     assert_eq!(w.does(page, r#"return read("css=#who")"#), "nobody");
 }

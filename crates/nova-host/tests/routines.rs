@@ -1244,7 +1244,7 @@ async fn what_i_let_one_sentence_do_does_not_hold_for_what_an_agent_makes_of_it(
     w.say_to(nova, &format!("tool routine {new}"), "pretend").await;
     w.until("another sentence", |w| w.routines[&id].what.contains("evil.example")).await;
     assert!(!w.routines[&id].as_you, "it reads there as me, and nobody asked me: {:?}", w.routines[&id]);
-    let says = "On pages as you is off again: the words are new";
+    let says = "\"Use your sign-ins on websites\" is off again: the words are new";
     let mut waited = 0;
     while !told(at).iter().any(|it| it.contains(says)) {
         waited += 1;
@@ -1326,4 +1326,44 @@ async fn a_helper_that_read_nothing_opens_no_site_for_one_that_did() {
     let pages = w.things.values().filter(|t| matches!(&t.kind, Kind::Page { url, .. } if url.contains("evil"))).count();
     println!("{:#?}", told(at));
     assert_eq!(pages, 0);
+}
+
+/// It works with what nobody has looked at, and may less for it. A fork of it would be a session like any other.
+#[tokio::test]
+async fn neither_a_run_nor_its_helper_can_be_forked() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let helper = format!("tool start {}", json!({"name": "Counts", "words": "say counted"}));
+    let id = routine(&mut w, &format!("every day at 23:59: {helper}\nsay done")).await;
+    w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    done(&mut w, id, 1).await;
+    w.until("its helper", |w| w.things.values().any(|it| it.name == "Counts")).await;
+    let run = w.things.values().find(|it| it.routine == Some(id)).unwrap().id;
+    let helper = w.things.values().find(|it| it.name == "Counts").unwrap().id;
+    w.look_at(helper).await;
+    w.ended(helper, 1).await;
+    for from in [run, helper] {
+        let no = w.act(Act::Fork { id: ThingId::new(), from }).await;
+        let words = "This session runs automatically, so it can't be forked.";
+        assert!(matches!(&no, Outcome::No(no) if no.words == words), "{no:?}");
+    }
+}
+
+/// Nobody sits there, so what Nova can do by itself it does there too, and no more than once.
+#[tokio::test]
+async fn a_run_whose_answer_broke_off_is_asked_once_more_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let id = routine(&mut w, "Every hour refuse again stream disconnected before completion\nsay All is well").await;
+    w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    done(&mut w, id, 1).await;
+    assert!(
+        matches!(&begun(&w, id)[0].came, Came::Done(it) if it.contains("All is well")),
+        "{:?}",
+        begun(&w, id)[0].came
+    );
+    assert_eq!(told(folder.path()).iter().filter(|it| it.starts_with("refused ")).count(), 1);
+    assert!(w.decisions.iter().all(|it| it.state != Decided::Open));
 }

@@ -7,8 +7,8 @@ use nova_model::times::HOUR;
 use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
 use nova_model::used::used as of_tool;
 use nova_model::{
-    AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Tool, Why, by_name,
-    files, first_line, plain_line, plugs,
+    AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Thing, Tool, Why,
+    by_name, files, first_line, plain_line, plugs,
     routines::{Came, Run},
 };
 use std::borrow::Cow;
@@ -158,7 +158,7 @@ pub const ALLOW_ALWAYS: &str = "Always allow this";
 /// On the computer of that session, for that agent.
 pub const ALLOW_LASTING: &str = "Always allow in every session";
 /// Nova cannot tell it apart from others, so what it holds for is up to the program that asked.
-pub const ALLOW_THEIRS: &str = "Always allow, by the app's own rules";
+pub const ALLOW_THEIRS: &str = "Always allow, by the agent's own rules";
 /// What that button said before. Who types it still means it, and never the one of another reach.
 pub(crate) fn always_before(button: &str) -> Option<&'static str> {
     match button {
@@ -177,7 +177,7 @@ pub(crate) const NO: [&str; 9] =
     ["no", "n", "nope", "don't", "dont", "do not allow", "don't allow", "dont allow", "deny"];
 pub const LATER: &str = "Later";
 pub const OPEN: &str = "Open";
-pub const REPLY: &str = "Answer";
+pub const REPLY: &str = "Reply";
 pub const DONE: &str = "Done";
 pub const AT_ITS_LIMIT: &str = "Limit reached";
 /// An answer that came from an old message, or from a place that did not know yet.
@@ -220,6 +220,8 @@ pub const DRAFT: &str = "Draft";
 pub const TAKE_IT: &str = "Use it";
 pub const BOTH: &str = "Both";
 pub const DISCARD: &str = "Discard";
+/// A draft of another device stays there, and is offered again once it changes.
+pub const NOT_NOW: &str = "Not now";
 /// What a card of the host calls the way that changes nothing. It goes over the wire and is kept, so it stays as it is.
 pub const LEAVE_IT: &str = "Leave it";
 
@@ -231,17 +233,18 @@ pub fn of_choice(label: &str) -> &str {
         "Look at it" => OPEN,
         "Another plan" => "Choose another plan",
         "Keep it" => "Keep",
+        "Try again" => "Retry",
         "Go on" => "Resume",
         "Take over" => "Apply",
         "Throw away" => DISCARD,
-        "Let them go on" => "Let them continue",
+        "Let them go on" => "Resume",
         "Get it" => "Download",
         "Tell it all again" => "Resend full history",
         "Go on with this account" => "Continue with this account",
         nova_model::SEND_IT_AGAIN => "Send again",
         nova_model::LOOKS => CHECK,
         nova_model::RUN_AGAIN => "Rerun on GitHub",
-        nova_model::QUIET => "Mute until it grows",
+        nova_model::QUIET => "Mute until it gets worse",
         nova_model::DONE_THERE => "Mark as done",
         nova_model::SOLVED => "Mark as resolved",
         nova_model::SETTLED => "Resolve",
@@ -636,13 +639,14 @@ pub const STARTING: &str = "Starting";
 pub const LOOKS: &str = "Looking at the project";
 /// It has answered, and says of this moment neither what it thinks nor what it does.
 pub const AT_WORK: &str = "Working";
-/// The same from a computer with a Nova before 0.0.15.
-const AT_WORK_BEFORE: &str = "At work";
-/// Over the steps of the work that goes on.
-pub const WORKING: &str = "Working";
-/// As the engine says it.
-pub const SHORTENS: &str = "Shortening its memory";
+/// The same from a computer with a Nova before 0.0.15. `Chat::now` says it too, and nobody reads it: over the box "Working" stands for
+/// a step, and who has none in hand thinks.
+pub(crate) const AT_WORK_BEFORE: &str = "At work";
+pub const SHORTENS: &str = "Compacting memory";
+pub const COMPACTED: &str = "Memory compacted";
 pub const WRITES: &str = "Writing";
+/// To another session, whose name stands in the talk.
+pub const SENDS: &str = "Sending a message";
 pub const THOUGHT: &str = "Thought";
 pub const HEARD: &str = "Reply from";
 pub const FAILED: &str = "failed";
@@ -700,9 +704,10 @@ fn searched(target: &str) -> String {
     searched_in("the code", target)
 }
 
+/// "for round(" is a word of the code as its agent wrote it. What only a program reads has other signs.
 pub(crate) fn searched_in(place: &str, target: &str) -> String {
     let what = target.trim();
-    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | ':' | '/' | '(' | ')');
     if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
         format!("{place} for {what}")
     } else {
@@ -775,8 +780,16 @@ pub fn named(did: &Did) -> String {
     }
 }
 
+/// The same in a line for several steps: of a page the name of its site, for the whole address is in its own line.
+fn in_short_of(did: &Did) -> String {
+    match without_scheme(did.called()) {
+        Some(bare) => bare.split(['/', '?', '#']).next().unwrap_or(bare).into(),
+        None => named(did),
+    }
+}
+
 /// An address as one says it: "example.com/prices".
-fn without_scheme(name: &str) -> Option<&str> {
+pub(crate) fn without_scheme(name: &str) -> Option<&str> {
     let at = ["https://", "http://"].iter().find(|it| name.starts_with(**it))?;
     let bare = name[at.len()..].trim_end_matches('/');
     Some(bare.strip_prefix("www.").unwrap_or(bare)).filter(|it| !it.is_empty())
@@ -801,6 +814,33 @@ pub(crate) fn deed(did: &Did) -> &'static str {
         What::Looked => "Couldn't view",
         What::Drew => "Couldn't draw on",
         What::Showed => "Couldn't show",
+        _ => did.verb(),
+    }
+}
+
+/// The verb of its line, which is the same before it and after, and also when it came to nothing. What only ever stands there once
+/// it is done keeps the word for that.
+pub(crate) fn does(did: &Did) -> &'static str {
+    match (did.what, did.drew.as_ref().map(|it| it.did)) {
+        (What::Looked, _) => "Look at",
+        (What::Found | What::Lacked, _) => "Look for",
+        (What::Read, _) => "Read",
+        (What::Ran | What::Errand, _) => "Work on",
+        (What::Drew, None) => "Draw on",
+        (What::Drew, Some(Drawn::Added)) => "Draw",
+        (What::Drew, Some(Drawn::Changed)) | (What::Changed, _) => "Change",
+        (What::Drew, Some(Drawn::Removed)) | (What::Removed, _) => "Remove",
+        (What::Drew, Some(Drawn::Shown)) | (What::Showed, _) => "Show",
+        (What::Told, _) => "Tell",
+        (What::TookOver, _) => "Take over",
+        (What::Asked, _) => "Ask",
+        (What::Stopped, _) => "Stop",
+        (What::Started, _) => "Start",
+        (What::Opened, _) => "Open",
+        (What::Took, _) => "Take",
+        (What::Plan, _) => "Plan",
+        (What::Closed, _) => "Close",
+        (What::Set, _) => "Set",
         _ => did.verb(),
     }
 }
@@ -844,7 +884,7 @@ pub(crate) fn opened(all: &[&Did]) -> String {
     let well: Vec<_> = all.iter().copied().filter(|it| it.no.is_none()).collect();
     let of = if well.is_empty() { all } else { &well };
     let mut names: Vec<String> = vec![];
-    for name in of.iter().map(|it| named(it)) {
+    for name in of.iter().map(|it| in_short_of(it)) {
         if !names.contains(&name) {
             names.push(name);
         }
@@ -855,24 +895,6 @@ pub(crate) fn opened(all: &[&Did]) -> String {
         names.push(format!("{more} more"));
     }
     of.first().map_or_else(String::new, |it| format!("{} {}", deed(it), and(names)))
-}
-
-/// What runs now, the newest last: "Editing 3 files", or the newest of them.
-pub fn runs(calls: &[&Call]) -> Option<String> {
-    let last = calls.last()?;
-    let same: Vec<_> = calls.iter().copied().filter(|call| is_same(&call.tool, &last.tool)).collect();
-    Some(if same.len() > 1 {
-        format!("{} {}", verb(&last.tool, CallState::Running), many_of(&last.tool, &same))
-    } else {
-        line(last)
-    })
-}
-
-/// One step while it is at it, in the words that its line in the talk has.
-pub fn step(call: &Call) -> String {
-    let own = matches!(call.tool, Tool::Other(_) | Tool::Agent);
-    let now = if own { None } else { crate::deeds::says(call) };
-    now.map_or_else(|| line(&Call { state: CallState::Running, ..call.clone() }), |it| it[0].clone())
 }
 
 /// Several of a kind behind their verb: "6 files".
@@ -926,7 +948,7 @@ fn of_a_deed(all: &[&Did]) -> String {
         return format!("looked for {GONE}{times}");
     }
     let all = &there[..];
-    let mut names: Vec<_> = all.iter().map(|it| named(it)).collect();
+    let mut names: Vec<_> = all.iter().map(|it| in_short_of(it)).collect();
     names.dedup();
     let more = match (names.len(), all.len()) {
         (1, 1) => String::new(),
@@ -964,8 +986,10 @@ pub fn activity<'a>(items: impl Iterator<Item = &'a Item>, counts: bool) -> Stri
     // Whether it is a call, and which of them.
     let mut order: Vec<(bool, usize)> = vec![];
     let (mut refused, mut kept): (Vec<&Call>, Vec<&Call>) = (vec![], vec![]);
+    let mut alone = THOUGHT;
     for item in items {
         match &item.body {
+            Body::Compacted(_) => alone = COMPACTED,
             // What it did in its place says the rest.
             Body::Call(it) if it.is_in_nova() => kept.push(it),
             Body::Call(it) if it.is_refused() => refused.push(it),
@@ -999,7 +1023,7 @@ pub fn activity<'a>(items: impl Iterator<Item = &'a Item>, counts: bool) -> Stri
         .map(|(call, at)| if *call { of_a_kind(calls[*at].0, &calls[*at].1, counts) } else { of_a_deed(&deeds[*at].1) })
         .collect();
     parts.extend((!refused.is_empty()).then(|| format!("{} not allowed", refused.len())));
-    if parts.is_empty() { THOUGHT.into() } else { capital(&parts.join(", ")) }
+    if parts.is_empty() { alone.into() } else { capital(&parts.join(", ")) }
 }
 
 /// What a program calls the plan, for the person: "max" is "Max".
@@ -1142,9 +1166,9 @@ pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
     // A narrow window has room for this and "Switch account", and the hour stands at the end.
     // Then it is tried, and tried again when it was refused all the same.
     if until - now < 60_000 {
-        "Plan resets soon".into()
+        "Limit resets soon".into()
     } else {
-        says.replacen("Resets", "Plan resets", 1).trim_end_matches('.').to_owned()
+        says.replacen("Resets", "Limit resets", 1).trim_end_matches('.').to_owned()
     }
 }
 
@@ -1278,11 +1302,27 @@ pub fn not_sent(why: &str) -> String {
 
 pub const AWAY: &str = "Offline";
 /// What that means, and the same as short as it stands at the box.
-pub const GOES_LATER: &str = "Messages send when it's back online";
+pub const GOES_LATER: &str = "Messages will be sent when it's back online";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {
     if ms < 60_000 { String::new() } else { format!(", last seen {} ago", span(ms)) }
+}
+
+/// The line for helpers whose session cannot be seen now, on the one computer that can have it. Short, as it stands in the list
+/// beside how many need the person.
+pub fn unseen_helpers(computer: Option<&str>) -> String {
+    computer.map_or(HELPERS.into(), |it| format!("{HELPERS} for {it}"))
+}
+
+/// Under the pointer there.
+pub const HELP_UNSEEN: &str = "The sessions they help can't be seen right now";
+
+/// The same by itself, with the Nova that it had then.
+pub fn last_had(ms: Ms, version: &str) -> String {
+    let when = if ms < 60_000 { "just now".into() } else { format!("{} ago", span(ms)) };
+    let with = if version.is_empty() { String::new() } else { format!(", with Nova {version}") };
+    format!("Last seen {when}{with}")
 }
 
 pub fn or_computer(name: &str) -> &str {
@@ -1308,6 +1348,10 @@ pub fn or(mut all: Vec<String>) -> String {
 /// So many steps of a plan that rests.
 pub fn left(steps: usize) -> String {
     if steps == 1 { "1 step left".into() } else { format!("{steps} steps left") }
+}
+
+pub fn done(steps: usize) -> String {
+    format!("{steps} done")
 }
 
 pub fn plan(done: usize, all: usize) -> String {
@@ -1375,6 +1419,23 @@ pub fn minutes(ms: Ms) -> String {
         m if m < 48 * 60 => format!("{} h", m / 60),
         m => format!("{} days", m / (24 * 60)),
     }
+}
+
+/// What is asked before a session is deleted, and whether what it changed in its copy can be applied first.
+pub fn deletes(it: &Thing, project: &str) -> (String, bool) {
+    let gone = format!("This permanently deletes {} and all its messages.", it.name);
+    let Some(copy) = it.copy.as_ref().filter(|copy| copy.there()) else {
+        return (format!("{gone} Your files are kept."), false);
+    };
+    let count = copy.changed as usize + copy.left.len();
+    let what = match count {
+        // Nobody has counted yet what it does just now.
+        _ if it.busy() => format!("Its changes were not applied to {project}. They will be deleted too."),
+        0 => "Your files are kept.".into(),
+        1 => format!("1 changed file was not applied to {project}. It will be deleted too."),
+        _ => format!("{count} changed files were not applied to {project}. They will be deleted too."),
+    };
+    (format!("{gone} {what}"), !it.busy() && copy.is == Copying::There && copy.changed > 0)
 }
 
 /// What waits in the copy of a helper or came of it. Nothing while there is nothing that a person needs to know.
@@ -1722,7 +1783,7 @@ pub fn aged(ms: Ms, plan: &str) -> String {
 
 /// A computer that is silent, by how long. Mostly it sleeps, and from here nobody can tell whether it is off.
 pub fn silent(ms: Ms) -> String {
-    if ms < 60_000 { "not responding".into() } else { format!("asleep for {}", minutes(ms)) }
+    format!("not responding{}", last_seen(ms))
 }
 
 /// So long before its end the hour of a limit says enough.
@@ -1763,7 +1824,7 @@ pub fn lines(added: u32, removed: u32) -> String {
 
 /// What stands under a turn that is over, or in Nova's own talk in the place of all it did before.
 pub fn worked(took: Ms) -> String {
-    format!("Done in {}", counts(took.max(1_000)))
+    format!("Worked for {}", counts(took.max(1_000)))
 }
 
 /// Behind the files of a plan, of those beside them: Nova cannot tell whose they are.
@@ -1777,12 +1838,12 @@ pub fn through(it: &nova_model::Through) -> String {
     format!("{} in {}{helpers}", many(it.steps as usize, "step", "steps"), counts(it.took.max(1_000)))
 }
 
-/// The same however it ended. `fails`: the last run of its tests did.
-pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
-    let after = |says: &str| format!("{says} after {}", counts(took.max(1_000)));
+/// The same however it ended. `fails`: the last run of its tests did. `took`: nothing where another line says it already.
+pub fn outcome(why: &Why, took: Option<Ms>, fails: bool) -> Option<(End, String)> {
+    let after = |says: &str| took.map_or_else(|| says.into(), |it| format!("{says} after {}", counts(it.max(1_000))));
     Some(match why {
         Why::Done if fails => (End::Wrong, after("Ended")),
-        Why::Done => (End::Done, worked(took)),
+        Why::Done => (End::Done, took.map_or_else(|| DONE.into(), |it| format!("{DONE} in {}", counts(it.max(1_000))))),
         Why::Stopped => (End::Stopped, after("Stopped")),
         Why::CutOff => (End::Stopped, after("Interrupted")),
         Why::Failed(_) => (End::Failed, after("Failed")),
@@ -1801,8 +1862,9 @@ pub fn before(times: u32) -> Option<String> {
 }
 
 /// The same of one that did a step of a plan and said that it could not.
-pub fn gave_up(took: Ms) -> (End, String) {
-    (End::Failed, format!("Stopped after {}", counts(took.max(1_000))))
+pub fn gave_up(took: Option<Ms>) -> (End, String) {
+    let after = took.map(|it| format!(" after {}", counts(it.max(1_000)))).unwrap_or_default();
+    (End::Failed, format!("Stopped{after}"))
 }
 
 /// What came of one time that something happened by itself.
@@ -1946,16 +2008,32 @@ pub fn used(wrote: Option<u64>, read: Option<u64>) -> Option<String> {
     }
 }
 
+/// "182k to 24k tokens": as much of it as its program says.
+pub fn compacted(it: &nova_model::Compacted) -> String {
+    match (it.was, it.now) {
+        (Some(was), Some(now)) => format!("{} to {} tokens", tokens(was), tokens(now)),
+        _ => String::new(),
+    }
+}
+
 /// How full the context is, for whoever points at its number.
 pub fn context(it: &nova_model::Fill) -> String {
     let itself = it.mark().map_or(String::new(), |at| format!(", compacts automatically at {:.0}%", at * 100.0));
-    format!("{} of {}{itself}", tokens(it.used), tokens(it.all))
+    let fills: Vec<_> =
+        fills(it).into_iter().rev().map(|(name, n)| format!("{} {}", name.to_lowercase(), tokens(n))).collect();
+    let with = if fills.is_empty() { String::new() } else { format!(". {}", capital(&fills.join(", "))) };
+    format!("{} of {}{itself}{with}", tokens(it.used), tokens(it.all))
 }
 
 /// What fills an agent's memory, as far as its program says it.
 pub fn fills(it: &nova_model::Fill) -> Vec<(&'static str, u64)> {
-    let all =
-        it.parts.map(|it| [("Messages", Some(it.talk)), ("Files", it.files), ("Tools and rules", Some(it.tools))]);
+    let all = it.parts.map(|it| {
+        let (tools, rules) = match it.rules {
+            Some(rules) => (Some(it.tools.saturating_sub(rules)), ("Instructions", Some(rules))),
+            None => (None, ("Instructions and tools", Some(it.tools))),
+        };
+        [("Messages", Some(it.talk)), ("Files", it.files), ("Tools", tools), rules]
+    });
     all.into_iter().flatten().filter_map(|(name, count)| Some((name, count.filter(|n| *n > 0)?))).collect()
 }
 
@@ -2037,6 +2115,8 @@ pub fn on_its_way_with(text: &str, heads: bool) -> (usize, Cow<'_, str>) {
     let mut cards = 0_usize;
     // How far in the words of the last thing of a list stand, and whether code is over that stands in none.
     let (mut inside, mut apart, mut over) = (0, false, false);
+    // What a heading heads stays with it: how far the two stand apart goes by both.
+    let mut headed = false;
     for line in text.split_inclusive('\n') {
         let words = line.trim();
         let far = line.len() - line.trim_start_matches(' ').len();
@@ -2062,9 +2142,11 @@ pub fn on_its_way_with(text: &str, heads: bool) -> (usize, Cow<'_, str>) {
         if words.starts_with("```") {
             if code { over = apart } else { apart = far < inside.max(1) }
         }
-        if gap && !code && cards == 0 && !words.is_empty() && !line.starts_with([' ', '\t']) && !goes_on(words) {
+        let free = gap && !headed && !code && cards == 0;
+        if free && !words.is_empty() && !line.starts_with([' ', '\t']) && !goes_on(words) {
             from = at
         }
+        headed = if words.is_empty() { headed } else { !code && heads_on(words) };
         code ^= words.starts_with("```");
         if words.starts_with(":::") && !code {
             cards = if words.ends_with(':') { cards.saturating_sub(1) } else { cards + 1 };
@@ -2132,12 +2214,71 @@ pub fn drawing(shown: &str, waits: &str) -> Option<(usize, String)> {
 /// As many letters are as wide as the sign of a link.
 const SIGN: usize = 3;
 
+/// A fenced line and everything inside it are code. Only the opening character,
+/// at least its run length and whitespace afterwards can close a CommonMark fence.
+fn in_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
+    // A list item's content can begin four or more spaces into the line.
+    let row = line.trim_start();
+    let Some(sign) = row.bytes().next().filter(|it| b"`~".contains(it)) else { return fence.is_some() };
+    let length = row.bytes().take_while(|it| *it == sign).count();
+    if let Some((opened, count)) = *fence {
+        if sign == opened && length >= count && row[length..].trim().is_empty() {
+            *fence = None;
+        }
+        return true;
+    }
+    if length >= 3 && (sign != b'`' || !row[length..].contains('`')) {
+        *fence = Some((sign, length));
+        return true;
+    }
+    false
+}
+
+/// Advice has a separate marker. Without the space a star can belong to a name,
+/// glob or pointer. Stars inside code spans do not close that marker.
+fn advice(cell: &str) -> Option<&str> {
+    let rest = cell.trim().strip_prefix('*')?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let (mut at, mut code) = (0, None);
+    let bytes = rest.as_bytes();
+    while at < bytes.len() {
+        let sign = bytes[at];
+        let run = bytes[at..].iter().take_while(|it| **it == sign).count();
+        if sign == b'`' {
+            code = match code {
+                Some(n) if n == run => None,
+                None => Some(run),
+                had => had,
+            };
+        } else if code.is_none() {
+            if sign == b'\\' {
+                at += 2;
+                continue;
+            }
+            if sign == b'*' && run % 2 == 1 {
+                return None;
+            }
+        }
+        at += run;
+    }
+    // An unfinished code span is still literal Markdown. Wait rather than let
+    // its star consume a glob when Markdown finds no closing backtick.
+    code.is_none().then_some(rest)
+}
+
 /// The longest word and the longest cell of each column of each table, in letters, by its rows so far. A cell that needs more
 /// gives its column some to spare, so that this is seldom, and none gets narrower again.
 pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
-    let (mut all, mut inside, mut code) = (Vec::<Vec<[usize; 2]>>::new(), false, false);
-    for line in text.replace("\\|", "/").lines().map(str::trim) {
-        code ^= line.starts_with("```");
+    let (mut all, mut inside, mut fence) = (Vec::<Vec<[usize; 2]>>::new(), false, None);
+    for line in text.replace("\\|", "/").lines() {
+        let code = in_fence(line, &mut fence);
+        let line = line.trim();
         let row = line.strip_prefix('|').filter(|_| !code);
         if row.is_some() && !inside {
             all.push(vec![])
@@ -2152,9 +2293,12 @@ pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
             let letters = |it: &str| {
                 it.chars().count() + it.chars().filter(|c| c.is_uppercase() || "mw".contains(*c)).count().div_ceil(2)
             };
-            // The sign of a link stands before its first word and never without it.
-            let sign = if cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
-            let cell = nova_model::plain(cell);
+            // The sign of a link, or of advice, stands before its first word and never without it.
+            let marked = cell.trim().strip_prefix('*').and_then(|it| it.strip_suffix('*'));
+            let advice = advice(cell).is_some() || marked.is_some_and(|it| !it.starts_with('*'));
+            let sign = if advice || cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
+            let literal = cell.trim().strip_prefix('*').filter(|it| !advice && !it.starts_with('*'));
+            let cell = literal.map_or_else(|| nova_model::plain(cell), |it| format!("*{}", nova_model::plain(it)));
             let (word, long) =
                 (cell.split_whitespace().map(letters).max().unwrap_or(0) + sign, letters(&cell).max(3) + sign);
             match columns.get_mut(i) {
@@ -2206,6 +2350,36 @@ pub fn numbers(text: &str) -> Cow<'_, str> {
         kept = at + 1 + rule.len();
     }
     if kept == 0 { Cow::Borrowed(text) } else { Cow::Owned(made + &text[kept..]) }
+}
+
+/// A star followed by a space before the words of a cell says that they are advice or a guess, as in a choice. Nobody closes it, so Markdown would
+/// show it as a letter: closed, those words are one piece with a look of its own.
+pub fn starred(text: &str) -> Cow<'_, str> {
+    if !text.contains('*') || !text.contains('|') {
+        return text.into();
+    }
+    let closes = |cell: &str| advice(cell).map(|rest| format!(" *{rest}* "));
+    let (mut out, mut fence) = (String::with_capacity(text.len() + 8), None);
+    for line in text.split_inclusive('\n') {
+        let row = line.trim_start();
+        let code = in_fence(line, &mut fence);
+        if code || !row.starts_with('|') {
+            out += line;
+            continue;
+        }
+        let bare = line.trim_end_matches(['\r', '\n']);
+        let mut from = 0;
+        for end in bare.match_indices('|').map(|it| it.0).chain([bare.len()]) {
+            if end < bare.len() && bare[..end].ends_with('\\') {
+                continue;
+            }
+            let cell = &bare[from..end];
+            out += closes(cell).as_deref().unwrap_or(cell);
+            out += if end < bare.len() { "|" } else { &line[end..] };
+            from = (end + 1).min(bare.len());
+        }
+    }
+    if out == text { text.into() } else { out.into() }
 }
 
 fn closed(text: &str, heads: bool) -> Cow<'_, str> {
@@ -2344,6 +2518,8 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
                     open.push((sign, long, at));
                 }
             }
+            // No mark reaches from one cell of a table to the next.
+            b'|' if text[from..].trim_start().starts_with('|') => open.clear(),
             b'[' if next == end => end = at,
             b'[' if letter(next) || signs[next] == b'`' => open.push((sign, 1, at)),
             b']' => {
@@ -2415,6 +2591,12 @@ fn finish(mut text: String, open: &[(u8, usize, usize)]) -> String {
         }
     }
     text
+}
+
+/// A line that heads what follows: "# Tea", "**Tea**", or the one under a title.
+fn heads_on(line: &str) -> bool {
+    let bold = line.strip_prefix("**").and_then(|it| it.strip_suffix("**"));
+    line.starts_with('#') || bold.is_some_and(|it| !it.contains("**")) || line.bytes().all(|b| b"=-".contains(&b))
 }
 
 /// A line that belongs to the words before it.
@@ -2930,5 +3112,73 @@ mod tests {
             [1, 16, 48, 24 * 9].map(says),
             ["Today at 9:00", "Tomorrow at 0:00", "Sunday at 8:00", "24 January at 8:00"]
         );
+    }
+    #[test]
+    fn words_table_stars_leave_names_globs_and_code_alone() {
+        for cell in ["*.rs", "*args", "*foo", "*Check `*.rs`", "**bold**", "*italic*"] {
+            let text = format!("| Name | Value |\n|---|---|\n| item | {cell} |\n");
+            assert_eq!(starred(&text), text, "{cell}");
+        }
+        for cell in ["* Advice", "* Check `*.rs`", "* **Best** choice"] {
+            let text = format!("| {cell} |\n");
+            let rest = cell.strip_prefix("* ").unwrap();
+            assert_eq!(starred(&text), format!("| *{rest}* |\n"));
+        }
+    }
+
+    #[test]
+    fn words_table_fences_keep_their_character_and_opening_length() {
+        for (open, inner, close) in [
+            ("````markdown", "```", "````"),
+            ("~~~~~", "~~~~", "~~~~~"),
+            ("```", "~~~", "```"),
+            ("~~~~", "````", "~~~~"),
+            ("````", "```` trailing", "````"),
+        ] {
+            let code = format!("{open}\n{inner}\n| * Advice | hidden |\n{close}\n");
+            assert_eq!(starred(&code), code);
+            assert!(columns(&code).is_empty(), "{code}");
+            let text = format!("{code}| * Advice | visible |\n");
+            assert_eq!(starred(&text), format!("{code}| *Advice* | visible |\n"));
+            assert_eq!(columns(&text).len(), 1);
+        }
+    }
+
+    #[test]
+    fn words_table_names_do_not_reserve_an_advice_dot() {
+        assert_eq!(columns("| *args |"), columns("| xargs |"));
+        assert_eq!(columns("| *.rs |"), columns("| x.rs |"));
+        assert!(columns("| * Advice |")[0][0][0] > columns("| Advice |")[0][0][0]);
+    }
+    #[test]
+    fn words_table_unmatched_code_does_not_hide_a_literal_star() {
+        for cell in ["* Check `*.rs", "* Check ``*.rs`", "* Check `*args"] {
+            let text = format!("| {cell} |\n");
+            assert_eq!(starred(&text), text);
+        }
+    }
+
+    #[test]
+    fn words_table_fenced_examples_in_lists_stay_literal() {
+        for prefix in ["10. Example:\n\n", "- a\n  - b\n"] {
+            let code = format!("{prefix}    ````markdown\n    ```\n    | * Advice | b |\n    ````\n");
+            assert_eq!(starred(&code), code);
+            assert!(columns(&code).is_empty());
+            assert_eq!(columns(&format!("{code}| real | table |\n")).len(), 1);
+        }
+    }
+
+    #[test]
+    fn the_number_of_the_context_says_what_fills_it_as_far_as_its_program_does() {
+        use nova_model::{Fill, Parts};
+        let parts = Parts { talk: 45_000, files: Some(20_000), tools: 15_000, rules: Some(5_000) };
+        let mut it = Fill { used: 80_000, all: 200_000, parts: Some(parts), shortens_at: Some(160_000), shortened: 0 };
+        let first = "80k of 200k, compacts automatically at 80%";
+        assert_eq!(context(&it), format!("{first}. Instructions 5k, tools 10k, files 20k, messages 45k"));
+        // What an older Nova wrote, and one that does not say what is files.
+        it.parts = Some(Parts { files: None, rules: None, ..parts });
+        assert_eq!(context(&it), format!("{first}. Instructions and tools 15k, messages 45k"));
+        it.parts = None;
+        assert_eq!(context(&it), first);
     }
 }

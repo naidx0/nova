@@ -207,7 +207,7 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
             Some((Is::Asks(..), _)) => (format!("Approve on {name}"), Some("Cancel"), false),
             Some((Is::Came(0, 0), _)) => ("You already have all passwords".into(), None, true),
             Some((Is::Came(new, lost), _)) => (fitted(*new, *lost), None, true),
-            Some((Is::Wrong(why), _) | (Is::Rests, Some(Err(why)))) => (why.clone(), Some("Try again"), false),
+            Some((Is::Wrong(why), _) | (Is::Rests, Some(Err(why)))) => (why.clone(), Some("Retry"), false),
             Some((Is::Rests, Some(Ok(has)))) => match has.new(&its.settled) {
                 (_, 0) => ("No passwords saved there".into(), None, false),
                 (0, _) => ("No new passwords".into(), None, true),
@@ -631,8 +631,8 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     let pick = |it: &(String, String)| Pick {
         name: it.0.strip_prefix("https://").unwrap_or(&it.0).into(),
         under: it.1.clone(),
-        does: String::new(),
         on: !settled.contains(&its(it)),
+        ..Pick::default()
     };
     let (one, two) = all.split_at(first);
     let mut picks = vec![
@@ -678,8 +678,13 @@ fn question_of_one(name: &str, all: &[(String, String)], why: Option<(String, Pi
         [(_, who)] if !who.is_empty() => format!("As {who}. {STAYS}."),
         _ => STAYS.into(),
     };
-    let pick =
-        |it: &(String, String)| Pick { name: it.1.clone(), under: String::new(), does: String::new(), on: false };
+    let pick = |it: &(String, String)| Pick {
+        name: it.1.clone(),
+        under: String::new(),
+        does: String::new(),
+        on: false,
+        sides: None,
+    };
     let each =
         || Picks(vec![Group { name: "Sign-ins", ticks: Ticks::Each, open: true, all: all.iter().map(pick).collect() }]);
     let bad = why.is_some();

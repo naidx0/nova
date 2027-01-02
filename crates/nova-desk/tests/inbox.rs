@@ -137,9 +137,8 @@ fn a_session_with_another_name_has_that_in_the_inbox_too() {
     let card = w.put("trouble", "Say I begin", "The agent couldn't continue", |it| {
         (it.about, it.holds) = (Some((thread, None)), true)
     });
-    let both = w.put("trouble", "2 sessions", "Your plan limit reached", |it| {
-        (it.about, it.holds) = (Some((thread, None)), true)
-    });
+    let both =
+        w.put("trouble", "2 sessions", "Plan limit reached", |it| (it.about, it.holds) = (Some((thread, None)), true));
     w.all[0].change(thread, |t| t.name = "Total the invoices".into());
     w.rest();
     assert_eq!(w.card(Need::Decision(card)).from, "Total the invoices in Shop");
@@ -302,7 +301,7 @@ fn what_an_agent_wants_to_run_is_shown_whole_and_a_yes_for_good_is_behind_the_do
         let titled = w.all[0].thread(space, &format!("Title {n}"));
         let kind = AskKind::Permission { tool: Tool::Run, target: (*target).into(), always: true };
         let ask = w.asks(titled, kind, |it| it.wants = *wants);
-        let theirs = ("Always allow, by the app's own rules", Press::Answer(titled, ask, Answer::AllowAlways));
+        let theirs = ("Always allow, by the agent's own rules", Press::Answer(titled, ask, Answer::AllowAlways));
         assert_eq!(does(&w.card(Need::Asks(titled)).quiets)[0], theirs, "{target}");
     }
     // Its program would forget it at once, so nobody offers it.
@@ -317,7 +316,7 @@ fn what_an_agent_wants_to_run_is_shown_whole_and_a_yes_for_good_is_behind_the_do
 fn the_words_of_a_button_work_when_they_are_typed() {
     use nova_model::Wants;
     let lasting = ["Always allow in every session", "Always allow this, in every session"];
-    let theirs = ["Always allow, by the app's own rules", "Always, by its program's own rules"];
+    let theirs = ["Always allow, by the agent's own rules", "Always, by its program's own rules"];
     let all = lasting.map(|it| (Wants::Outside, it, true)).into_iter().chain(theirs.map(|it| (Wants::Title, it, true)));
     // One that reaches less than the button that stands there is no yes to that button.
     for (wants, words, is) in all.chain([(Wants::Outside, "always allow this", false)]) {
@@ -608,7 +607,7 @@ fn nothing_in_the_inbox_has_more_than_two_buttons_or_two_that_lead_to_the_same_p
     let dots = format!("Comment on GitHub, {later}, Remove from this list");
     assert_eq!(says(merge), format!("Merge, Ask an agent to check | {dots} | Open"));
     assert_eq!(says(review), format!("Ask an agent to check | {dots} | Open"));
-    assert_eq!(says(stuck), format!("Try again | {later}, Remove from this list | "));
+    assert_eq!(says(stuck), format!("Retry | {later}, Remove from this list | "));
     // An agent gets it as words in a box, and that decides nothing.
     told(&mut w);
     let mut t = Through::default();
@@ -686,7 +685,7 @@ fn a_letter_goes_only_when_all_of_it_is_there_and_as_the_person_changed_it() {
         let card = w.app.desk.card(Need::Decision(id), own).unwrap();
         (card.answers[0].words.clone(), card.answers[0].does.clone())
     };
-    assert_eq!(first(&w, gap, None), ("Complete draft".into(), Press::Write(gap)));
+    assert_eq!(first(&w, gap, None), ("Finish draft".into(), Press::Write(gap)));
     assert_eq!(first(&w, gap, Some("You are right. On Monday")), ("Send".into(), Press::Send(gap)));
     assert_eq!(first(&w, blank, None), ("Reply".into(), Press::Write(blank)));
     assert_eq!(first(&w, last, None), ("Done".into(), Press::Decide(last, 0)));
@@ -1269,7 +1268,7 @@ fn the_first_answer_at_a_service_asks_once_and_says_who_gets_it() {
         asked_in_linear(|it| (it.presses, it.apart, it.login) = (true, true, Some(servers::Login::Waiting)));
     assert_eq!(w.card(Need::Decision(id)).answers.len(), 1);
     let mut it = w.app.desk.decision(id).unwrap().clone();
-    (it.came, it.draft) = ("Click Allow to continue.".into(), "Yes [on Friday]".into());
+    (it.came, it.draft) = ("Click Allow in your browser, and it's sent.".into(), "Yes [on Friday]".into());
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.wait(&mut t, 0);
     assert_eq!(does(&w.card(Need::Decision(id)).answers), [("Not now", Press::NotNow(service))]);
@@ -1318,13 +1317,13 @@ fn what_one_can_press_at_a_service_stands_large_two_at_most() {
             "sentry",
             "error 4",
             vec![look(), there(SOLVED), there(QUIET)],
-            "Ask an agent to check, Mark as resolved | Mute until it grows, Remove from this list",
+            "Ask an agent to check, Mark as resolved | Mute until it gets worse, Remove from this list",
         ),
         (
             "sentry",
             "error 5",
             vec![there(SOLVED), there(QUIET)],
-            "Mark as resolved, Mute until it grows | Send to agent, Remove from this list",
+            "Mark as resolved, Mute until it gets worse | Send to agent, Remove from this list",
         ),
         ("vercel", "deployment 6", vec![look()], "Ask an agent to check, Done | "),
     ] {
@@ -1347,7 +1346,7 @@ fn a_press_at_a_service_asks_once_and_says_what_is_so_with_undo() {
         (START, "Allow and start it", "PAY-12 is in progress", Then::Goes),
         (DONE_THERE, "Allow and mark it as done", "PAY-12 is done", Then::Nothing),
         (SOLVED, "Allow and mark it as resolved", "PAY-12 is resolved", Then::Nothing),
-        (QUIET, "Allow and mute it until it grows", "PAY-12 is muted until it grows", Then::Nothing),
+        (QUIET, "Allow and mute it until it gets worse", "PAY-12 is muted until it gets worse", Then::Nothing),
         (SETTLED, "Allow and resolve it", "Resolved", Then::Nothing),
     ] {
         let (mut w, mut t, _, service) = asked_in_linear(|_| {});
@@ -1626,4 +1625,30 @@ fn a_yes_to_old_sessions_opens_the_list_first() {
     assert!(w.app.desk.questions(thread)[0].open, "nobody answered it");
     assert_eq!(t.press(&mut w.app.desk, &answer(1)), Then::Nothing);
     assert_eq!(t.justs().count(), 1, "that one is an answer");
+}
+
+/// The message has that button already, so the one of its card goes, also that of a card from an older Nova.
+#[test]
+fn what_sends_a_message_again_is_known_by_what_it_does_and_not_by_its_words() {
+    let mut w = World::new();
+    let space = w.all[0].space("Shop");
+    let thread = w.all[0].thread(space, "Till");
+    for words in ["Try again", "Retry", "Resume", "Go on", "Send it again"] {
+        let ways = [(words, Does::Back), ("Start fresh", Does::Final), ("Leave it", Does::Back)];
+        let id = w.put("trouble", "Till", "The agent couldn't continue", |it| {
+            it.about = Some((thread, None));
+            it.choices = ways.map(|(label, does)| Way::new(label, does)).into();
+        });
+        w.rest();
+        let card = w.app.desk.card(Need::Decision(id), None).unwrap();
+        let sends: Vec<_> = card.answers.iter().map(|it| w.app.desk.sends_again(it)).collect();
+        assert_eq!(sends, [true, false], "{words}");
+    }
+    let id = w.put("trouble", "Till", "Plan limit reached", |it| {
+        it.about = Some((thread, None));
+        it.choices = vec![Way::new("Go on then", Does::Back), Way::new("Leave it", Does::Back)];
+    });
+    w.rest();
+    let card = w.app.desk.card(Need::Decision(id), None).unwrap();
+    assert!(card.answers.iter().all(|it| !w.app.desk.sends_again(it)), "that one waits for the hour");
 }

@@ -87,6 +87,89 @@ pub const ALL: &[(&str, fn())] = &[
 /// What the test site takes from ada. Nobody may find it anywhere else.
 const PASS: &str = "tiger-4711-ada";
 
+#[cfg(windows)]
+#[test]
+fn signed_out_clears_path_cookies_in_a_second_window() {
+    let data = Data::new();
+    let first = World::new(data.path());
+    first.open_as(Profile::Mine, "/app/signed-cookie");
+    let other = first.opens(Profile::Mine, &first.site.at("/app/signed-cookie").replace("127.0.0.1", "localhost"));
+    first.until("the other host has its cookie", || first.heard(other, |n| *n == News::Title("set".into())));
+    let second = World::new(data.path());
+    let check = second.open_as(Profile::Mine, "/app/signed-check");
+    second.until("the path cookie exists", || second.heard(check, |n| *n == News::Title("in".into())));
+    let done = Rc::new(Cell::new(false));
+    let into = done.clone();
+    first.pages.sign_out(&first.site.at("/"), move || into.set(true));
+    first.until("the origin was cleared", || done.get());
+    second.clear();
+    second.pages.go(check, &second.site.at("/app/signed-check"));
+    second.until("the second window loaded", || second.heard(check, |n| matches!(n, News::Loaded { .. })));
+    assert!(second.heard(check, |n| *n == News::Title("out".into())), "a cookie below /app survived origin sign-out");
+    first.clear();
+    first.pages.go(other, &first.site.at("/app/signed-check").replace("127.0.0.1", "localhost"));
+    first.until("the unrelated host loaded", || first.heard(other, |n| *n == News::Title("in".into())));
+}
+
+#[cfg(windows)]
+#[test]
+fn signed_out_clears_domain_cookies_on_subpaths() {
+    let data = Data::new();
+    let first = World::new(data.path());
+    let shop = |path: &str| format!("http://shop.localhost:{}{path}", first.site.port);
+    let other = |path: &str| format!("http://other.localhost:{}{path}", first.site.port);
+    let set = first.opens(Profile::Mine, &shop("/app/signed-domain-cookie"));
+    first.until("the domain cookie was set", || first.heard(set, |n| *n == News::Title("set".into())));
+    let keep = first.opens(Profile::Mine, &other("/app/signed-cookie"));
+    first.until("the unrelated site has its cookie", || first.heard(keep, |n| *n == News::Title("set".into())));
+    let check = first.opens(Profile::Mine, &shop("/app/signed-domain-check"));
+    first.until("the domain cookie is sent on /app", || first.heard(check, |n| *n == News::Title("in".into())));
+    let done = Rc::new(Cell::new(false));
+    let into = done.clone();
+    first.pages.sign_out(&shop("/"), move || into.set(true));
+    first.until("the site was cleared", || done.get());
+    first.clear();
+    first.pages.go(check, &shop("/app/signed-domain-check"));
+    first.until("the check page reloaded", || first.heard(check, |n| matches!(n, News::Loaded { .. })));
+    assert!(first.heard(check, |n| *n == News::Title("out".into())), "a Domain cookie below /app survived sign-out");
+    first.clear();
+    first.pages.go(keep, &other("/app/signed-check"));
+    first.until("the unrelated site kept its cookie", || first.heard(keep, |n| *n == News::Title("in".into())));
+}
+
+#[cfg(windows)]
+#[test]
+fn signed_out_all_clears_multiple_sites_together() {
+    let data = Data::new();
+    let first = World::new(data.path());
+    let shop = |path: &str| format!("http://shop.localhost:{}{path}", first.site.port);
+    let other = |path: &str| format!("http://other.localhost:{}{path}", first.site.port);
+    let s1 = first.opens(Profile::Mine, &shop("/app/signed-domain-cookie"));
+    first.until("shop cookie set", || first.heard(s1, |n| *n == News::Title("set".into())));
+    let s2 = first.open_as(Profile::Mine, "/app/signed-cookie");
+    first.until("127.0.0.1 cookie set", || first.heard(s2, |n| *n == News::Title("set".into())));
+    let keep = first.opens(Profile::Mine, &other("/app/signed-cookie"));
+    first.until("other site cookie set", || first.heard(keep, |n| *n == News::Title("set".into())));
+    let done = Rc::new(Cell::new(0usize));
+    let (a, b) = (done.clone(), done.clone());
+    first.pages.sign_out_all(vec![
+        (shop("/"), Box::new(move || a.set(a.get() + 1))),
+        (first.site.at("/"), Box::new(move || b.set(b.get() + 1))),
+    ]);
+    first.until("both sites cleared", || done.get() == 2);
+    first.clear();
+    first.pages.go(s1, &shop("/app/signed-domain-check"));
+    first.until("shop reloaded", || first.heard(s1, |n| matches!(n, News::Loaded { .. })));
+    assert!(first.heard(s1, |n| *n == News::Title("out".into())), "shop Domain cookie survived batch sign-out");
+    first.clear();
+    first.pages.go(s2, &first.site.at("/app/signed-check"));
+    first.until("127.0.0.1 reloaded", || first.heard(s2, |n| matches!(n, News::Loaded { .. })));
+    assert!(first.heard(s2, |n| *n == News::Title("out".into())), "127.0.0.1 path cookie survived batch sign-out");
+    first.clear();
+    first.pages.go(keep, &other("/app/signed-check"));
+    first.until("other site kept its cookie", || first.heard(keep, |n| *n == News::Title("in".into())));
+}
+
 /// A key store in memory. The real one is only for the tests below that say so.
 #[derive(Default)]
 struct Pretend(Mutex<BTreeMap<String, Vec<u8>>>);
@@ -613,7 +696,10 @@ fn a_page_that_opens_later_is_as_the_one_before() {
         assert!(!has(&said) && said.contains("(hidden)"), "{said}");
     }
     // The person signs out there, and with that it is over.
-    h.w.pages.sign_out(&h.origin());
+    let gone = Rc::new(std::cell::Cell::new(false));
+    let into = gone.clone();
+    h.w.pages.sign_out(&h.origin(), move || into.set(true));
+    h.w.until("all of it gone", || gone.get());
     assert!(has(&careless(PASS)));
     // Where the page is as the person and the password is open, it is hidden whoever signed in there.
     h.w.pages.sites(vec![(h.site(), false)]);
@@ -796,7 +882,7 @@ fn a_sealed_one_is_filled_in_only_after_hello() {
     begins(&mut h);
     let page = h.door();
     assert_eq!(h.form(page).map(|f| f.names), Some(vec!["ada".into()]), "who it is one sees before");
-    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} couldn't unlock"))));
+    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} couldn't unlock this password"))));
     h.signs_in(page, "ada", PASS);
     h.w.wait(Duration::from_secs(5));
     assert_eq!(h.offer(page), None, "it is kept, and nobody can say whether it is another");

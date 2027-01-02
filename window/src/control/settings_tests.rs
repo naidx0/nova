@@ -5,7 +5,7 @@ use stencil_ui::{Key, Modifiers};
 use crate::tests::Screen;
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
-const PAGES: [&str; 5] = ["appearance", "agents", "browser", "notifications", "computers"];
+const PAGES: [&str; 5] = ["appearance", "sessions", "browser", "notifications", "computers"];
 
 fn opened() -> Screen {
     let mut s = Screen::new();
@@ -28,8 +28,7 @@ fn page(s: &mut Screen, name: &str) {
 fn there(s: &Screen) -> Vec<&'static str> {
     let has = |it: &nova_desk::settings::Setting| {
         let first = it.all.first().map_or(String::new(), |one| format!(", .set-page #{}-{}", it.key, one.0));
-        let may = if it.key == "agents-may" { ", .set-page .may-do" } else { "" };
-        !s.all(&format!(".set-page #{}{first}{may}", it.key)).is_empty()
+        !s.all(&format!(".set-page #{}{first}", it.key)).is_empty()
     };
     s.window.nova.desk.settings().iter().filter(|it| has(it)).map(|it| it.key).collect()
 }
@@ -53,7 +52,12 @@ fn each_setting_is_on_one_page_and_a_page_begins_with_a_few() {
         assert!(few.iter().all(|it| all.contains(it)), "{name}: what was there stays");
         found.extend(all);
     }
-    let mut all: Vec<_> = s.window.nova.desk.settings().iter().map(|it| it.key).collect();
+    // What is set for all agents stands on their page, and only there.
+    use nova_desk::settings::Sheet;
+    let (agents, rest): (Vec<_>, Vec<_>) =
+        s.window.nova.desk.settings().into_iter().partition(|it| it.sheet() == Sheet::Agents);
+    assert_eq!(agents.len(), 4);
+    let mut all: Vec<_> = rest.iter().map(|it| it.key).collect();
     all.sort_unstable();
     found.sort_unstable();
     assert_eq!(found, all);
@@ -63,7 +67,7 @@ fn each_setting_is_on_one_page_and_a_page_begins_with_a_few() {
 #[test]
 fn whoever_is_led_to_a_rare_setting_sees_it() {
     let mut s = opened();
-    for (key, name) in [("visits", "browser"), ("help-learns", "agents"), ("calls", "notifications")] {
+    for (key, name) in [("visits", "browser"), ("help-learns", "sessions"), ("calls", "notifications")] {
         super::to_setting(&mut s.window.nova, key);
         s.run(600.0);
         assert_eq!(s.all(&format!("#list-{name}.on")).len(), 1, "{key}: {}", s.says(".set-page"));
@@ -166,7 +170,7 @@ fn more_says_what_lies_in_it() {
     let mut s = opened();
     for (name, has) in [
         ("appearance", "message box, status bar"),
-        ("agents", "names, old tabs and sessions, typing help, other apps"),
+        ("sessions", "names, old tabs and sessions, typing help, other apps"),
         ("browser", "where agents work, what agents open, browsing history"),
         ("computers", "no telemetry, report a problem"),
     ] {
@@ -182,34 +186,35 @@ fn more_says_what_lies_in_it() {
 /// "Should kind of have a dropdown in general and each separate part under it."
 #[test]
 fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
-    const PARTS: [&str; 5] = ["Appearance", "Agents", "Browser", "Notifications", "Computers"];
+    const PARTS: [&str; 5] = ["Appearance", "Sessions", "Browser", "Notifications", "Computers"];
     let mut s = opened();
     let names = |s: &Screen| s.each(".set-list-name");
     let open = |s: &Screen| {
         s.window.ui.attr(s.one("#list-general"), "aria-expanded").and_then(|it| it.text()).as_deref() == Some("true")
     };
-    assert_eq!(names(&s), ["Set up", "General", "Connections", "Shortcuts"]);
+    assert_eq!(names(&s), ["Set up", "General", "Agents", "Connections", "Shortcuts"]);
     assert!(!open(&s));
     s.press("#list-general");
     s.run(400.0);
-    let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Shortcuts"]).collect();
+    let all: Vec<_> =
+        ["Set up", "General"].into_iter().chain(PARTS).chain(["Agents", "Connections", "Shortcuts"]).collect();
     assert_eq!(names(&s), all);
     assert!(open(&s) && s.says(".set-head h2") == "Appearance", "the first of them shows");
     // All signs are in one column, so what comes after the parts stands apart from them.
     let top = |s: &mut Screen, name: &str| s.rect(s.one(&format!("#list-{name}")))[1];
     let inside = top(&mut s, "computers") - top(&mut s, "notifications");
-    assert!(s.rect(s.one("#to-connections"))[1] - top(&mut s, "computers") > inside + 8.0);
+    assert!(s.rect(s.one("#to-agents-page"))[1] - top(&mut s, "computers") > inside + 8.0);
     s.press("#list-browser");
     s.run(200.0);
     s.press("#list-general");
     s.run(400.0);
-    assert_eq!(names(&s).len(), 4);
+    assert_eq!(names(&s).len(), 5);
     assert_eq!((s.says(".set-head h2"), s.all("#list-general.on").len()), ("Browser".into(), 1), "its page stays");
     // Folded, and so it is the next time, also for who opens the gear where a part of it shows.
     let mut s = s.again();
     s.press("#settings");
     s.run(400.0);
-    assert_eq!(names(&s).len(), 4);
+    assert_eq!(names(&s).len(), 5);
     // A way that leads into it opens it.
     super::to_setting(&mut s.window.nova, "calls");
     s.run(400.0);
@@ -226,23 +231,8 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
 fn the_lines_of_a_page_stand_in_the_right_order() {
     let mut s = opened();
     for (name, all) in [
-        ("appearance", &["frame", "size", "lines", "slim"][..]),
-        (
-            "agents",
-            &[
-                "agents-may",
-                "begins-with",
-                "resumes",
-                "renews",
-                "names",
-                "tidy-tabs",
-                "tidy-sessions",
-                "help-words",
-                "help-slips",
-                "help-next",
-                "help-learns",
-            ],
-        ),
+        ("appearance", &["frame", "glass", "size", "lines", "slim"][..]),
+        ("sessions", &["names", "tidy-tabs", "tidy-sessions", "help-words", "help-slips", "help-next", "help-learns"]),
         (
             "browser",
             &["search-with", "bookmarks-bar", "agents-use", "sign-ins", "agents-pages", "agents-open", "visits"],
@@ -251,7 +241,7 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
     ] {
         super::to_setting(&mut s.window.nova, all[0]);
         s.run(400.0);
-        if !s.all("#settings-more").is_empty() {
+        if s.says("#settings-more").starts_with("More") {
             s.press("#settings-more");
             s.run(600.0);
         }
@@ -266,8 +256,7 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
                     .all
                     .first()
                     .map_or(String::new(), |one| format!(", .set-page #{key}-{}", one.0));
-                let may = if key == "agents-may" { ", .set-page .may-do" } else { "" };
-                let node = s.all(&format!(".set-page #{key}{first}{may}"))[0];
+                let node = s.all(&format!(".set-page #{key}{first}"))[0];
                 (s.rect(node)[1] as i32, key)
             })
             .collect();
@@ -279,6 +268,175 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
             .collect();
         assert_eq!(found[..all.len().min(found.len())], *all, "{name}");
     }
+}
+
+/// "In their iOS apps, let you choose how much glass you want": two that have a name, and all between them by hand and by key.
+/// What one pulls shows it at once, and it is so at the next start too.
+#[test]
+fn one_chooses_how_clear_the_glass_is_and_it_stays_so() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let now = |s: &Screen| s.window.nova.desk.setting("glass").map(|it| it.now);
+    let own = |s: &Screen| {
+        let style = &s.window.ui.node(s.window.ui.root()).style().computed;
+        style.var_color("--opens-fill").unwrap().a()
+    };
+    assert_eq!(now(&s).as_deref(), Some("clear"));
+    assert_eq!(s.each("[id^=glass-][role=radio]"), ["Clear", "Tinted"]);
+    let clear = own(&s);
+    s.press("#glass-tinted");
+    s.run(300.0);
+    let tinted = own(&s);
+    assert!(now(&s).as_deref() == Some("tinted") && tinted > clear + 0.3, "{clear} to {tinted}");
+    // By hand, and neither of the two is lit between them.
+    let slide = s.one("#glass-slide");
+    let [x, y, w, h] = s.rect(slide);
+    // The middle of what one pulls goes from 22 behind its one end to 22 before the other.
+    let at = |part: f32| (x + 22.0 + (w - 44.0) * part, y + h / 2.0);
+    s.carries(at(0.7), at(0.4));
+    assert_eq!(now(&s).as_deref(), Some("40% tinted"), "while it is in the hand");
+    assert!((clear + 0.1..tinted).contains(&own(&s)), "{}", own(&s));
+    s.pulls(at(0.4), at(0.5));
+    assert_eq!(now(&s).as_deref(), Some("50% tinted"));
+    assert!(s.all("[id^=glass-].on").is_empty());
+    let says =
+        |s: &Screen, what: &str| s.window.ui.attr(s.one("#glass-slide"), what).unwrap().text().unwrap().into_owned();
+    assert_eq!((says(&s, "aria-valuenow"), says(&s, "aria-valuetext")), ("50".into(), "50% tinted".into()));
+    // By key.
+    s.window.ui.focus(slide);
+    for (key, to) in [
+        (Key::Right, "55% tinted"),
+        (Key::Left, "50% tinted"),
+        (Key::Home, "0% tinted"),
+        (Key::Left, "0% tinted"),
+        (Key::End, "100% tinted"),
+        (Key::Right, "100% tinted"),
+        (Key::PageDown, "80% tinted"),
+    ] {
+        s.key(key, PLAIN);
+        s.run(50.0);
+        assert_eq!(now(&s).as_deref(), Some(to), "{key:?}");
+    }
+    let was = own(&s);
+    s.run(1000.0);
+    let mut s = s.again();
+    s.run(300.0);
+    assert_eq!((now(&s).as_deref(), own(&s)), (Some("80% tinted"), was), "the next start");
+    // In a small window all of it has a place.
+    s.general();
+    for wide in [480.0, 1440.0] {
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(500.0);
+        let all = ["#glass-clear", "#glass-tinted", "#glass-slide"].map(|it| {
+            let it = s.one(it);
+            s.rect(it)
+        });
+        assert!(all.iter().all(|it| it[0] >= 0.0 && it[0] + it[2] <= wide && it[2] > 40.0), "{wide}: {all:?}");
+        assert!(all.windows(2).all(|it| it[0][0] + it[0][2] <= it[1][0]), "{wide}, one row: {all:?}");
+    }
+}
+
+/// Whoever takes the piece of glass has changed nothing yet, wherever on it they took it, and it stays under the hand. However
+/// large everything is.
+#[test]
+fn a_press_on_the_piece_of_glass_changes_nothing_and_it_stays_under_the_hand() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    s.window.ui.set_viewport(1440.0, 1000.0, 1.0);
+    let now = |s: &Screen| s.window.nova.desk.setting("glass").map(|it| it.now).unwrap();
+    for size in ["100", "150"] {
+        s.window.nova.act(|d| _ = d.set("size", size));
+        s.run(400.0);
+        for to in ["clear", "tinted", "0% tinted", "100% tinted", "33% tinted"] {
+            for part in [0.5, 0.15, 0.85] {
+                s.window.nova.act(|d| _ = d.set("glass", to));
+                s.run(100.0);
+                let knob = s.one(".glass-knob");
+                let [x, y, w, h] = s.rect(knob);
+                let at = (x + w * part, y + h / 2.0);
+                s.pulls(at, at);
+                assert_eq!(now(&s), to, "{size}, pressed at {part}");
+            }
+        }
+        // It goes as far as the hand does.
+        s.window.nova.act(|d| _ = d.set("glass", "clear"));
+        s.run(100.0);
+        let knob = s.one(".glass-knob");
+        let [x, y, w, h] = s.rect(knob);
+        let from = (x + w * 0.8, y + h / 2.0);
+        s.carries(from, (from.0 + w, from.1));
+        let went = s.rect(knob)[0] - x;
+        assert!((went - w).abs() < 1.5, "{size}: the hand went {w}, and it {went}");
+        s.pulls(from, from);
+        // Beside it, its middle comes to the hand, and at both ends of the way there is nothing further.
+        let slide = s.one("#glass-slide");
+        let [x, y, w, h] = s.rect(slide);
+        for (part, to) in [(0.99, "100% tinted"), (0.01, "0% tinted"), (0.5, "50% tinted")] {
+            let at = (x + w * part, y + h / 2.0);
+            s.pulls(at, at);
+            assert_eq!(now(&s), to, "{size}, pressed at {part} of the way");
+        }
+    }
+}
+
+/// "Why is there a rainbow spectrum on glass?" What the piece of glass lies on is grey from end to end, and one still sees at once how
+/// clear it is: what lies there comes through it, less with each step, and nothing where it is solid.
+#[test]
+fn the_way_of_the_glass_is_grey_and_is_seen_through_the_piece_that_one_pulls() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        let all = ["0", "50", "100"].map(|to| {
+            s.window.nova.act(|d| _ = d.set("glass", to));
+            s.over_nothing();
+            s.run(400.0);
+            let (slide, knob) = (s.one("#glass-slide"), s.one(".glass-knob"));
+            let (way, piece, image) = (s.rect(slide), s.rect(knob), s.image());
+            // In the middle of its height, from 8 behind one end to 8 before the other.
+            let row = |[x, y, w, h]: [f32; 4]| -> Vec<[u8; 3]> {
+                let (from, to) = ((x + 8.0) as u32, (x + w - 8.0) as u32);
+                (from..to).map(|x| image.pixel(x, (y + h / 2.0) as u32).rgb().0).collect()
+            };
+            for dot in row(way) {
+                let (low, high) = (dot.iter().min().unwrap(), dot.iter().max().unwrap());
+                assert!(high - low <= 2, "{look:?}, {to}: {dot:?} has a colour");
+            }
+            let light: Vec<_> = row(piece).iter().map(|it| it[1]).collect();
+            light.iter().max().unwrap() - light.iter().min().unwrap()
+        });
+        assert!(all[0] >= 8 && all[0] > all[1] && all[1] > all[2] && all[2] <= 1, "{look:?}: {all:?} come through");
+    }
+}
+
+/// One line says what it is for, so nobody waits for the box to change.
+#[test]
+fn it_says_what_the_glass_is_for() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let says = |s: &mut Screen| s.sees(".settings-line:has(.glass-row) .settings-about");
+    assert_eq!(says(&mut s), ["For menus and pop-ups"]);
+    s.window.ui.set_reduced_transparency(true);
+    s.run(300.0);
+    assert_eq!(says(&mut s), ["This screen shows no glass"]);
+}
+
+/// Under the piece of glass lie its way, and never a page. So it shows how the glass is set also while one is open.
+#[test]
+fn the_piece_of_glass_shows_how_it_is_set_also_beside_a_web_page() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let body = s.window.ui.body();
+    let mut own = |to: &str, web: bool| {
+        s.window.nova.act(|d| _ = d.set("glass", to));
+        s.run(100.0);
+        s.window.ui.toggle_class(body, "over-web", web);
+        s.run(100.0);
+        let knob = s.one(".glass-knob");
+        s.window.ui.node(knob).style().computed.color(stencil_ui::css::Property::BackgroundColor).a()
+    };
+    let all = ["0", "clear", "50", "tinted", "100"].map(|to| (own(to, false), own(to, true)));
+    assert!(all.iter().all(|it| it.0 == it.1) && all.windows(2).all(|it| it[0].1 < it[1].1), "{all:?}");
 }
 
 /// What is newest, then each computer, this one first, and the way to add one. Then what is about this one alone, and what takes
@@ -415,8 +573,11 @@ fn the_arrows_go_through_the_pages_in_the_order_in_which_they_stand() {
     s.run(400.0);
     s.press("#list-set-up");
     s.run(400.0);
-    let pages: Vec<_> =
-        s.each(".set-list-name").into_iter().filter(|it| !["General", "Connections"].contains(&&**it)).collect();
+    let pages: Vec<_> = s
+        .each(".set-list-name")
+        .into_iter()
+        .filter(|it| !["General", "Agents", "Connections"].contains(&&**it))
+        .collect();
     let mut seen = vec![s.says(".set-list.on .set-list-name")];
     for _ in 1..pages.len() {
         s.key(Key::Right, PLAIN);

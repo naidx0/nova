@@ -578,7 +578,7 @@ impl Connected {
             Works::No(why) => (BAD, why.clone()),
             Works::Yes if self.adds.no_mail(d, it) => (IDLE, "connected, but Nova found no email in it".into()),
             Works::Trying | Works::Yes if lacks => {
-                return stands(title, BAD, good, (!brings::changed(it)).then_some(("Try again", Does::Look)));
+                return stands(title, BAD, good, (!brings::changed(it)).then_some(("Retry", Does::Look)));
             }
             Works::Trying | Works::Yes => (GOOD, good),
         };
@@ -800,7 +800,7 @@ fn runs_with(why: &str) -> Option<(&'static str, &'static str)> {
 }
 
 const LOOK: (&str, Does) = ("Check again", Does::Look);
-const AGAIN: Pill = Some(("Try again", Does::Look));
+const AGAIN: Pill = Some(("Retry", Does::Look));
 
 pub const STARTS: &str = if cfg!(windows) { "starts with Windows" } else { "starts with your Mac" };
 
@@ -889,7 +889,12 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if !it.stuck.is_empty() => (
             GOOD,
             it.stuck.clone(),
-            Some(if it.renew.is_empty() { LOOK } else { ("Update", Does::Run(it.renew.clone())) }),
+            match () {
+                // It comes by itself, and a press would change nothing.
+                () if it.stuck == nova_model::waits_for_idle(&it.newer) => None,
+                () if it.renew.is_empty() => Some(("Retry", Does::Renew(at))),
+                () => Some(("Update", Does::Run(it.renew.clone()))),
+            },
         ),
         Is::Good if !it.newer.is_empty() => {
             let about = format!("{}, {} available", version(d, at, row).unwrap_or_default(), it.newer);
@@ -906,7 +911,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         }
         Is::Good | Is::Old if let Some(uses) = uses(it) => (GOOD, uses, None),
         Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "installed" }.into(), None),
-        Is::SignedOut if known::takes_others(&it.name) => (BAD, "no account or model yet".into(), signs_in()),
+        Is::SignedOut if known::takes_others(&it.name) => (BAD, "needs an account or model".into(), signs_in()),
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "checking".into(), None),
         Is::Wrong if it.catalog_failed => {
@@ -922,7 +927,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
             let with = match known {
                 Some(it) if known::has_free(it.agent) => ", with free models".into(),
                 Some(it) if it.plan.is_empty() => ", works with all your plans".into(),
-                Some(it) => format!(", uses your {} plan", it.plan),
+                Some(it) => format!(", works with a {} plan", it.plan),
                 None => String::new(),
             };
             // Nobody misses it as long as no session wants it.
@@ -972,9 +977,8 @@ fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
         Reach::Away if it.strange => stands(it.name, BAD, "incompatible Nova versions. Update both", Some(LOOK)),
         Reach::Away => {
             let says = &d.hosts[at].trouble;
-            // One that answers and lets nobody in says why, and of one to which no line came about that is all there is to say. One
-            // that is away is mostly asleep.
-            let why = !says.is_empty() && **says != *nova_model::AWAY;
+            // One that answers and lets nobody in says why. Of one that does not answer it is known when it did.
+            let why = !says.is_empty() && ![nova_model::AWAY, words::SILENT].contains(&&**says);
             let silent = Some(it.seen).filter(|seen| !why && *seen > 0);
             let about = match (why, silent) {
                 (true, _) => says.as_str(),

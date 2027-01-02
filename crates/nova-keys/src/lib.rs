@@ -29,8 +29,26 @@ pub use store::SystemKeys;
 pub use theirs::{No, opens_theirs};
 use zeroize::Zeroizing;
 
-pub const NO_ANSWER: &str = "This computer's credential store isn't responding.";
-pub const NO_ROOM: &str = "This computer's credential store couldn't save it.";
+/// Where they lie, as a person finds it there. A Mac has a file of Nova's for it, and not its keychain.
+#[cfg(target_os = "macos")]
+mod says {
+    pub const PLACE: &str = "a file only this Mac can read";
+    pub const NO_ANSWER: &str = "Nova couldn't open the file with its saved passwords.";
+    pub const NO_ROOM: &str = "Nova couldn't save it on this Mac.";
+}
+#[cfg(windows)]
+mod says {
+    pub const PLACE: &str = "Windows Credential Manager";
+    pub const NO_ANSWER: &str = "Windows Credential Manager isn't responding.";
+    pub const NO_ROOM: &str = "Windows Credential Manager couldn't save it.";
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+mod says {
+    pub const PLACE: &str = "this computer's credential store";
+    pub const NO_ANSWER: &str = "This computer's credential store isn't responding.";
+    pub const NO_ROOM: &str = "This computer's credential store couldn't save it.";
+}
+pub use says::{NO_ANSWER, NO_ROOM, PLACE};
 /// Only on Linux: there nobody may be signed in who could open it.
 pub const SHUT: &str = "This computer's credential store is locked.";
 /// The system would ask the person for it after each update of Nova, so Nova does not ask for it at all.
