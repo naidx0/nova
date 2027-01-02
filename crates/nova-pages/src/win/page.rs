@@ -24,7 +24,6 @@ use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 use super::both::{DRAWS, IS_PAPER, Page, Timer, any_renews, lies_in};
 use super::{Chord, Engine, wishes};
 use crate::line::Board;
-use crate::signs::list_of;
 use crate::times::{FIRST_SEEN, Worked};
 use crate::{
     Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of, site_of,
@@ -1467,7 +1466,7 @@ impl Page {
         let done = move |all: std::result::Result<Value, String>| {
             // An engine that does not say which there are is not one that has none.
             let (Some(page), Ok(all)) = (weak.upgrade(), all) else { return };
-            let cookies: Vec<&Value> = list_of(&all).collect();
+            let Some(cookies) = cookies_in(&all) else { return };
             let which = |it: &Value| {
                 let mut what = json!({ "name": it["name"], "domain": it["domain"], "path": it["path"] });
                 if it["partitionKey"].is_object() {
@@ -2409,6 +2408,11 @@ unsafe fn weight_of(all: &ICoreWebView2ProcessExtendedInfoCollection, frame: u32
     }
 }
 
+/// Cookies returned by `Network.getAllCookies`. A missing `cookies` array means the engine did not report the jar.
+fn cookies_in(all: &Value) -> Option<&[Value]> {
+    all.get("cookies").and_then(Value::as_array).map(Vec::as_slice)
+}
+
 /// The owner of a site without its port, because cookies carry no port.
 fn cookie_site(address: &str) -> Option<String> {
     let site = site_of(address)?;
@@ -2437,7 +2441,9 @@ fn domain_belongs(domain: &str, site: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{cookie_site, domain_belongs, reason};
+    use serde_json::json;
+
+    use super::{cookie_site, cookies_in, domain_belongs, reason};
 
     #[test]
     fn what_devtools_says_went_wrong_is_what_an_agent_hears() {
@@ -2473,5 +2479,8 @@ mod tests {
         assert_eq!(ip6, "[::1]");
         assert!(domain_belongs("::1", &ip6));
         assert!(!domain_belongs("127.0.0.1", &ip6));
+
+        assert!(cookies_in(&json!({})).is_none());
+        assert_eq!(cookies_in(&json!({ "cookies": [] })).map(<[_]>::len), Some(0));
     }
 }

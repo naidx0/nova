@@ -1313,6 +1313,7 @@ fn cleared(nova: &mut Nova, site: &str, asks: f64) {
     let all = &mut web(nova).signed.all;
     if let Some(it) = all.iter_mut().find(|it| it.site == site && it.clears && it.asks == asks) {
         it.clears = false;
+        it.at = now();
         changed(nova);
     }
 }
@@ -1543,8 +1544,13 @@ mod pending_signed_tests {
         });
         let reported =
             SignedSite { site: "shop.example".into(), address: "https://shop.example".into(), on: true, at: 20 };
-        signed.takes_over(&[reported], &[], 30);
+        signed.takes_over(&[reported.clone()], &[], 30);
         assert!(signed.all[0].clears, "no browser has acknowledged deletion");
         assert!(!signed.all[0].signed, "the queued deletion still owns the old cookies");
+        // Once deletion finishes at t=25, the earlier report (t=20) still cannot flip it back to signed in.
+        signed.all[0].clears = false;
+        signed.all[0].at = 25;
+        signed.takes_over(&[reported], &[], 30);
+        assert!(!signed.all[0].signed, "an earlier report never outranks finished cookie deletion");
     }
 }

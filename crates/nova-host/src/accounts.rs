@@ -569,6 +569,11 @@ impl Host {
         self.sign_ins().into_iter().find(has)
     }
 
+    /// Whether this command signs in to GitHub or any known agent.
+    pub fn is_sign_in(self: &Arc<Self>, command: &str) -> bool {
+        self.control.signs_in(command) || self.whose_sign_in(command).is_some()
+    }
+
     /// That command is over, and whoever is in there now wants to see what is used of their own plan. Only who is known to be the same
     /// as before keeps the rest: the limit, and the programs that began with that account.
     pub fn signed_in(self: &Arc<Self>, command: &str, completed: bool) {

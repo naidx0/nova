@@ -58,8 +58,8 @@ pub(crate) fn plans(w: &Write, agent: &str) -> Result<BTreeMap<String, Ms>> {
 
 /// The same that `is_in` does for an account.
 pub(crate) fn plans_in(w: &mut Write, info: &AgentInfo) -> Result<()> {
-    // A failed catalog says nothing about sign-ins that were already known.
-    if info.catalog_failed || info.signed_in.is_none() && info.models.is_empty() {
+    // A failed catalog says nothing about sign-ins that were already known. An absent program has none, so record empty.
+    if info.catalog_failed || (info.version.is_some() && info.signed_in.is_none() && info.models.is_empty()) {
         return Ok(());
     }
     let id = health::key(PLANS, &info.name);

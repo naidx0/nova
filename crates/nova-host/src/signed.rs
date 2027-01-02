@@ -56,7 +56,16 @@ pub fn outs(w: &mut Write, host: &Host, new: &[SignOut]) -> nova_store::Result<O
     // Out of everything is a word for each account as well, for each of them can have to wait.
     if let Some(every) = all.iter().find(|one| one.on == here && one.of == OutOf::All).cloned() {
         if !every.stays {
-            let each = host.can_leave(w)?.into_iter().map(|of| SignOut { of, done: false, ..every.clone() });
+            let each = host
+                .can_leave(w)?
+                .into_iter()
+                .filter(|of| match of {
+                    OutOf::Plan(agent, plan) if every.done => {
+                        leaves::plans(w, agent).ok().and_then(|map| map.get(plan).copied()).is_some_and(|at| at > 0)
+                    }
+                    _ => true,
+                })
+                .map(|of| SignOut { of, done: false, ..every.clone() });
             all = SignOut::last(all.into_iter().chain(each));
         } else if every.stays {
             let of_it = |one: &&mut SignOut| one.on == here && one.at == every.at && one.waits();

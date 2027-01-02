@@ -204,42 +204,75 @@ impl<G: Gh> Source for GitHub<G> {
         if said.well() {
             return say(Is::Good, "Its program gh says that you are signed in.");
         }
-        let words = format!("{}{}", said.out, said.err).to_lowercase();
-        if [
-            "timeout",
-            "timed out",
-            "error connecting",
-            "dial tcp",
-            "no such host",
-            "name resolution",
-            "could not resolve",
-            "failed to connect",
-            "connection refused",
-            "connection reset",
-            "network",
-            "tls",
-            "certificate",
-            "proxy",
-            "dns",
-        ]
-        .iter()
-        .any(|away| words.contains(away))
-        {
+        // With one account that ran out all of it is an error, and the others are still in.
+        if said.out.lines().chain(said.err.lines()).any(|it| it.contains("ogged in to ")) {
+            return say(Is::Good, "Its program gh says that you are signed in. Another account there ran out.");
+        }
+        let raw = format!("{}\n{}", said.out, said.err);
+        let words = raw.to_lowercase();
+        if words.contains("not logged into any github hosts") {
+            return say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.");
+        }
+        let is_network = |text: &str| {
+            [
+                "timeout",
+                "timed out",
+                "error connecting",
+                "dial tcp",
+                "no such host",
+                "name resolution",
+                "could not resolve",
+                "failed to connect",
+                "connection refused",
+                "connection reset",
+                "network is unreachable",
+                "network unreachable",
+                "tls handshake",
+                "x509:",
+                "certificate",
+                "proxyconnect",
+                "from proxy",
+                "dns",
+            ]
+            .iter()
+            .any(|away| text.contains(away))
+        };
+        let is_rejected = |text: &str| {
+            text.lines()
+                .any(|line| line.contains("token") && (line.contains("is invalid") || line.contains("has expired")))
+                || text.contains("http 401")
+                || text.contains("bad credentials")
+        };
+        // Classify each failed account block separately so one invalid token cannot hide another account's transient error,
+        // and account names or keyring paths never trip network-error keywords.
+        let mut blocks: Vec<String> = Vec::new();
+        for line in words.lines() {
+            if line.contains("failed to log in to ") {
+                blocks.push(String::new());
+            } else if let Some(current) = blocks.last_mut() {
+                current.push_str(line);
+                current.push('\n');
+            }
+        }
+        if !blocks.is_empty() {
+            if blocks.iter().all(|block| is_rejected(block) && !is_network(block)) {
+                return say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.");
+            }
+            if blocks.iter().any(|block| is_network(block)) {
+                return say(
+                    Is::Wrong,
+                    "Its program gh works, but does not reach GitHub. Whether you are signed in it cannot say.",
+                );
+            }
+            return say(Is::Wrong, "Its program gh could not check whether you are signed in. Try again.");
+        }
+        if is_network(&words) {
             return say(
                 Is::Wrong,
                 "Its program gh works, but does not reach GitHub. Whether you are signed in it cannot say.",
             );
         }
-        // With one account that ran out all of it is an error, and the others are still in.
-        if said.out.lines().chain(said.err.lines()).any(|it| it.contains("ogged in to ")) {
-            return say(Is::Good, "Its program gh says that you are signed in. Another account there ran out.");
-        }
-        // "Failed to log in" is also what gh says for connection failures. Only an explicit authentication result counts.
-        let invalid = words
-            .lines()
-            .any(|line| line.contains("token") && (line.contains("is invalid") || line.contains("has expired")));
-        let denied = words.contains("http 401") || words.contains("bad credentials");
-        if words.contains("not logged into any github hosts") || invalid || denied {
+        if is_rejected(&words) {
             return say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.");
         }
         say(Is::Wrong, "Its program gh could not check whether you are signed in. Try again.")
@@ -864,6 +897,7 @@ git.shop.example
             "github.com\nX Failed to log in to github.com account someone (keyring)\nconnectex: A connection attempt failed because the connected party did not properly respond after a period of time",
             "github.com\nX Failed to log in to github.com account someone (keyring)\nread: unexpected EOF",
             "github.com\nX Failed to log in to github.com account someone (keyring)",
+            "github.com\nX Failed to log in to github.com account first (keyring)\nThe token in keyring is invalid.\nX Failed to log in to github.com account second (keyring)\nread: unexpected EOF",
         ] {
             assert_eq!(at(Failed(error)).stands().map(|it| it.is), Some(Is::Wrong), "{error}");
         }
@@ -873,6 +907,7 @@ git.shop.example
         );
         for error in [
             "X Failed to log in to github.com account someone\nThe token in keyring is invalid.",
+            "X Failed to log in to github.com account networkfan (/home/proxy/tls/dns)\nThe token in keyring is invalid.",
             "X Failed to log in to github.com account someone\nHTTP 401: Bad credentials",
             "X Failed to log in to github.com account someone\nThe token has expired.",
         ] {
