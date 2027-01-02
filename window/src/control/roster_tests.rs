@@ -220,6 +220,8 @@ fn what_agents_lack_and_who_is_not_here_stands_at_the_end_of_the_page() {
     assert_eq!(end(&s, "Devin"), "Install");
     // Where one adds a provider, without opening anything.
     assert_eq!(s.each("[data-does=\"provider\"]"), ["Add", "Add"]);
+    let says = ["OMPWorks with many providers", "OpenCodeWorks with many providers"];
+    assert_eq!(s.each(".roster-still"), says, "two names of agents alone leave one to guess");
     press(&mut s, "OMP");
     let open = part(&s, "OMP");
     assert_eq!(s.each(&format!("{open} .seat b")), ["ChatGPT", "SuperGrok"]);
