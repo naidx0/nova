@@ -1084,7 +1084,7 @@ async fn a_message_for_which_nobody_waits_any_more_says_that_it_was_not_sent() {
         assert_eq!((w.thing(thing).mark, w.thing(thing).waits, limits_said(&w, thing)), (Mark::Stopped, false, 1));
         assert!(programs.none());
         let card = &w.decisions[0];
-        assert_eq!((card.choices[0].label.as_str(), card.until), ("Try again", None));
+        assert_eq!((card.choices[0].label.as_str(), card.until), ("Send it again", None));
         let press = card.press(0).unwrap();
         w.ok(press).await;
         for text in ["I am back", "and this"] {

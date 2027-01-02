@@ -11018,6 +11018,31 @@ fn a_message_that_was_not_sent_has_one_button_for_that() {
     assert_eq!(all, ["Send again"], "{}", s.text());
 }
 
+/// What sends it stands at the message, and what mends the cause under the turn that failed. Of one that went there and broke
+/// later nothing stands at the message.
+#[test]
+fn what_mends_the_cause_is_the_only_other_button_of_a_message_that_was_not_sent() {
+    let mut s = Screen::new();
+    s.until("the engine and its agents", |s| s.window.nova.desk.nova().is_some() && !s.all(".box .model").is_empty());
+    s.press(".box .model");
+    s.until("the models", |s| !s.all(".model-one").is_empty());
+    let all = s.all(".model-one");
+    let broken = all.into_iter().find(|it| s.window.ui.text_content(*it).to_lowercase().contains("broken"));
+    s.press_with(broken.expect("the one that does not begin"), PointerButton::Primary);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(400.0);
+    s.say("say Paid");
+    s.until("what helps", |s| !s.all(".goes-on button").is_empty());
+    assert_eq!(
+        (s.each(".goes-on button"), s.each(".arrives button")),
+        (vec!["Sign in".into()], vec!["Send again".into()])
+    );
+
+    let mut s = talk("fail It broke in the middle");
+    s.until("what helps", |s| !s.all(".goes-on button").is_empty());
+    assert_eq!((s.each(".goes-on button"), s.each(".arrives button").len()), (vec!["Retry".to_owned()], 0));
+}
+
 /// The pointer on the line gets its numbers, and a mark says where the agent makes room by itself. `NOVA_PICTURES` keeps it.
 #[test]
 fn the_line_of_the_context_answers_the_pointer_and_shows_where_it_compacts() {

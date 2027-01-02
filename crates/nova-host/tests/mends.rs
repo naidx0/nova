@@ -188,14 +188,18 @@ async fn a_stop_while_it_makes_room_leaves_the_message_to_the_person() {
 #[tokio::test]
 async fn what_passes_keeps_it_from_making_room_and_takes_no_memory() {
     for why in
-        ["Unable to connect to API", "API error (status 529) Overloaded", "401 OAuth token has expired", "limit 60"]
+        ["Unable to connect to API", "API error (status 529) Overloaded", "401 OAuth token has expired", "limit 0.05"]
     {
         let (folder, _host, mut w, thing) = desk(Engine::start).await;
         fs::write(folder.path().join("shortens-not"), why).unwrap();
         let item = w.say(thing, "refuse shorter prompt is too long\nsay Two").await;
         w.until("it tried", |_| times(folder.path(), "say shorten") == 1).await;
-        w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
+        let waits = why.starts_with("limit");
+        let stands =
+            |w: &Window| if waits { w.thing(thing).waits_for_plan() } else { !w.busy(thing) && !open(w).is_empty() };
+        w.until("it asks, or waits for that hour", stands).await;
         w.wait(300).await;
+        assert_eq!(w.sent(item), Some(if waits { Sent::Waiting } else { Sent::NotSent }), "{why}");
         assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1), "{why}: it has its memory");
         assert_eq!(times(folder.path(), "refused "), 1, "{why}: nobody asks for the same again");
         match w.ends(thing).last() {
@@ -204,7 +208,10 @@ async fn what_passes_keeps_it_from_making_room_and_takes_no_memory() {
             other => panic!("{why}: {other:?}"),
         }
         fs::remove_file(folder.path().join("shortens-not")).unwrap();
-        w.ok(Act::SendAgain { item }).await;
+        // At its hour it goes by itself.
+        if !waits {
+            w.ok(Act::SendAgain { item }).await;
+        }
         w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
         assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![SHORTENED], 1), "{why}");
     }
@@ -456,4 +463,37 @@ async fn a_picture_that_is_refused_begins_fresh_only_when_it_lies_further_back()
     w.say(thing, "refuse anew 400 Could not process image\nsay Two").await;
     w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
     assert_eq!(w.notes(thing), [FRESH]);
+}
+
+/// Once can be anything. Whoever pressed for it and sees it fail the same way again has an agent that cannot do it.
+#[tokio::test]
+async fn what_keeps_it_from_making_room_twice_for_no_known_reason_lets_it_begin_fresh() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    fs::write(folder.path().join("shortens-not"), "Error during compaction: it broke").unwrap();
+    let item = w.say(thing, "refuse anew prompt is too long\nsay Two").await;
+    w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1), "it has its memory");
+    assert_eq!(w.ends(thing).last(), Some(&Why::Failed("Error during compaction: it broke".into())));
+    w.ok(Act::SendAgain { item }).await;
+    w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![FRESH], 2));
+}
+
+/// The person took the message back. What they press then is about the memory alone, and takes none of it away.
+#[tokio::test]
+async fn a_press_to_make_room_after_the_message_was_taken_back_begins_nothing_fresh() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    fs::write(folder.path().join("shortens-long"), "").unwrap();
+    w.say(thing, "refuse shorter prompt is too long\nsay Two").await;
+    w.until("it makes room", |_| times(folder.path(), "say shorten") == 1).await;
+    w.ok(Act::Stop { thing }).await;
+    w.until("it rests", |w| !w.busy(thing)).await;
+    fs::remove_file(folder.path().join("shortens-long")).unwrap();
+    fs::write(folder.path().join("shortens-not"), "Not enough messages to compact.").unwrap();
+    w.ok(Act::Shorten { thing }).await;
+    w.until("it says why not", |w| w.notes(thing).len() == 2 && !w.busy(thing)).await;
+    assert!(w.notes(thing).iter().all(|it| it.starts_with("Couldn't compact memory: ")), "{:?}", w.notes(thing));
+    w.say(thing, "say Three").await;
+    w.ended(thing, w.ends(thing).len() + 1).await;
+    assert_eq!(times(folder.path(), "start "), 1);
 }

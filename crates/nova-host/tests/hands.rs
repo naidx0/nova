@@ -150,15 +150,18 @@ async fn what_the_last_agent_noted_goes_on_to_the_next_one_and_is_seen_by_nobody
 async fn one_that_lost_a_long_session_is_told_of_all_of_it() {
     for how in ["lost", "taken back"] {
         let (folder, mut host, mut w) = desk().await;
-        let id = MemoryId::new();
-        let text = "Always round the till to five.".to_owned();
-        w.ok(Act::Remember { id, text, folder: None, at: None }).await;
         fs::write(folder.path().join("go"), "").unwrap();
         let other = w.thread_with(pick("fine")).await;
         w.look_at(other).await;
         w.say(other, "full 1 1000000\nsay Known").await;
         w.ended(other, 1).await;
         let thing = long(&mut w).await;
+        // It hears that with its next message, so it stays in what its program knows.
+        let id = MemoryId::new();
+        let text = "Always round the till to five.".to_owned();
+        w.ok(Act::Remember { id, text, folder: None, at: None }).await;
+        w.say(thing, "say I know").await;
+        w.ended(thing, 62).await;
         host.kill();
         if how == "lost" {
             fs::write(folder.path().join("refuses"), "Pretend no longer has this session. Start a new one.").unwrap();

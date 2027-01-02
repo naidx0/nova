@@ -654,7 +654,7 @@ async fn a_talk_that_does_not_open_again_is_told_to_nobody_else() {
         w.until("the card", |w| open(w).is_some()).await;
         let card = open(&w).unwrap();
         let labels: Vec<_> = card.choices.iter().map(|it| &*it.label).collect();
-        assert_eq!(labels, ["Try again", way, "Leave it"], "{case}");
+        assert_eq!(labels, ["Retry", way, "Leave it"], "{case}");
         assert_eq!(card.why, if way == "Tell it all again" { reason } else { ANOTHER_ACCOUNT }, "{case}");
         w.wait(200).await;
         assert!(!heard(before), "{case}: {:?}", &told(at)[before..]);
@@ -714,7 +714,7 @@ async fn a_lost_talk_of_a_program_with_one_sign_in_is_told_anew_and_says_so() {
     assert!(told(at)[before..].iter().any(|it| it.contains(TOLD)));
     let notes = |w: &Window| {
         w.all(thing)
-            .filter(|it| matches!(&it.body, Body::Note(it) if it.contains("sent it the full history again")))
+            .filter(|it| matches!(&it.body, Body::Note(it) if it == "The agent's session was missing, so Nova sent it a summary."))
             .count()
     };
     assert_eq!(notes(&w), 1);

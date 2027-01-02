@@ -1539,7 +1539,7 @@ impl Talk {
                     // What keeps it from that: the words of `fail`, or `limit` and its minutes.
                     if let Ok(why) = fs::read_to_string(self.log.0.with_file_name("shortens-not")) {
                         let Some(count) = why.strip_prefix("limit ") else { return Err(self.fails(&why).await) };
-                        let until = nova_store::now() + count.parse().unwrap_or(1) * 60_000;
+                        let until = nova_store::now() + (count.parse().unwrap_or(1.0) * 60_000.0) as i64;
                         return Err(End::Ended(Why::Limit { until: Some(until) }));
                     }
                     self.used = self.packs.map_or(self.used / 10, |it| self.all * it / 100).max(LEAST);

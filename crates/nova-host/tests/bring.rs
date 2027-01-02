@@ -68,7 +68,7 @@ async fn what_the_original_is_called_is_never_taken_for_a_copy() {
         w.until("the card", |w| open_card(w).is_some()).await;
         let card = open_card(&w).unwrap();
         let ways: Vec<_> = card.choices.iter().map(|it| &*it.label).collect();
-        assert_eq!(ways, ["Try again", "Tell it all again", "Leave it"], "{case}");
+        assert_eq!(ways, ["Retry", "Tell it all again", "Leave it"], "{case}");
         assert!(programs.none(), "{case}: nobody is told it all without a word of the person");
         drop(host);
         *a.copies.lock().unwrap() = None;
