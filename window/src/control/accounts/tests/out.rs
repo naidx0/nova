@@ -9,9 +9,9 @@ use nova_desk::signed::{How, signs};
 use serde_json::{Value, json};
 
 use super::one::chooses;
-use super::{SWITCH, home, names, second};
+use super::{home, second};
 use crate::control::places_tests::{joins, no};
-use crate::control::tests::connected;
+use crate::control::tests::{agents, connected};
 use crate::devices::tests::{TurnsOff, screen_and_engine};
 use crate::terminal::tests::first;
 use crate::tests::Screen;
@@ -41,6 +41,7 @@ fn two(before: impl Fn(&Path), each: impl Fn(&mut Screen)) -> (Screen, Screen, T
         let all = signs(&s.window.nova.desk);
         all.lines.iter().any(|it| it.how.len() == 2 && it.how.iter().all(|it| *it == How::In))
     });
+    agents(&mut laptop);
     (laptop, desk, engine)
 }
 
@@ -109,62 +110,51 @@ fn a_plan_of_omp_is_signed_out_on_all_computers() {
     goes_to_all(&omp, "Sign out of ChatGPT", says, here, "signs out omp of openai-codex");
 }
 
-/// One of two accounts, in the glass of the accounts and behind the dots of its plan in Usage. The other one stays.
+/// One of two accounts, behind its row on the page for agents. The other one stays.
 #[test]
 fn one_of_several_accounts_is_signed_out_on_all_computers() {
-    for usage in [false, true] {
-        let before = |data: &Path| std::fs::create_dir(data.join("accounts")).unwrap();
-        let (mut laptop, desk, _engine) = two(before, |s| {
-            second(s);
-            s.window.nova.act(|d| {
-                d.do_account(
-                    0,
-                    nova_model::DoAccount::Name { agent: "pretend".into(), account: "2".into(), name: "Work".into() },
-                )
-            });
-            s.until("its explicit name", |s| {
-                s.window.nova.desk.accounts(0, "pretend").and_then(|it| it.get("2")).is_some_and(|it| it.name == "Work")
-            });
+    let before = |data: &Path| std::fs::create_dir(data.join("accounts")).unwrap();
+    let (mut laptop, desk, _engine) = two(before, |s| {
+        second(s);
+        s.window.nova.act(|d| {
+            d.do_account(
+                0,
+                nova_model::DoAccount::Name { agent: "pretend".into(), account: "2".into(), name: "Work".into() },
+            )
         });
-        chooses_second_out(&mut laptop, usage);
-        laptop.run(300.0);
-        assert_eq!(laptop.says(".yes-title"), "Sign out of Work on all computers?", "usage: {usage}");
-        laptop.press("#yes");
-        for s in [&laptop, &desk].map(|s| home(s, "2").join("in")) {
-            laptop.until("signed out on both", |_| !s.exists());
-        }
-        rests(&mut laptop);
-        assert_eq!(desk.log().matches("signs out").count(), 1, "{}", desk.log());
+        s.until("its explicit name", |s| {
+            s.window.nova.desk.accounts(0, "pretend").and_then(|it| it.get("2")).is_some_and(|it| it.name == "Work")
+        });
+    });
+    chooses_second_out(&mut laptop);
+    laptop.run(300.0);
+    assert_eq!(laptop.says(".yes-title"), "Sign out of Work on all computers?");
+    laptop.press("#yes");
+    for s in [&laptop, &desk].map(|s| home(s, "2").join("in")) {
+        laptop.until("signed out on both", |_| !s.exists());
     }
+    rests(&mut laptop);
+    assert_eq!(desk.log().matches("signs out").count(), 1, "{}", desk.log());
 }
 
-fn chooses_second_out(s: &mut Screen, usage: bool) {
-    if usage {
-        super::super::choices(&mut s.window.nova, 0, "pretend@2", "Pretend", "settings".into());
-        s.run(300.0);
-    } else {
-        connected(s);
-        s.opens("[id^=\"program-\"]");
-        s.press(SWITCH);
-        s.until("both", |s| names(s).len() == 2);
-        s.press("#more-account-2");
-    }
+fn chooses_second_out(s: &mut Screen) {
+    super::connected(s);
+    s.until("both", |s| super::seats(s).0.len() == 2);
+    s.press("#seat-pretend-2");
     s.choose("Sign out");
 }
 
 #[test]
 fn default_named_accounts_are_only_signed_out_on_the_computer_chosen() {
-    for usage in [false, true] {
-        let before = |data: &Path| std::fs::create_dir(data.join("accounts")).unwrap();
-        let (mut laptop, desk, _engine) = two(before, second);
-        let local = home(&laptop, "2").join("in");
-        chooses_second_out(&mut laptop, usage);
-        laptop.until("the local account is out", |_| !local.exists());
-        rests(&mut laptop);
-        assert!(laptop.all("#yes").is_empty(), "a default name identifies no account on Desk, usage: {usage}");
-        assert!(home(&desk, "2").join("in").exists(), "Desk's default-named account stays in, usage: {usage}");
-        assert_eq!(desk.log().matches("signs out").count(), 0, "usage: {usage}: {}", desk.log());
-    }
+    let before = |data: &Path| std::fs::create_dir(data.join("accounts")).unwrap();
+    let (mut laptop, desk, _engine) = two(before, second);
+    let local = home(&laptop, "2").join("in");
+    chooses_second_out(&mut laptop);
+    laptop.until("the local account is out", |_| !local.exists());
+    rests(&mut laptop);
+    assert!(laptop.all("#yes").is_empty(), "a default name identifies no account on Desk");
+    assert!(home(&desk, "2").join("in").exists(), "Desk's default-named account stays in");
+    assert_eq!(desk.log().matches("signs out").count(), 0, "{}", desk.log());
 }
 
 /// Found by a reader, 2 January: this computer has one account and the other one has two. The press was about one of them at
@@ -236,7 +226,7 @@ fn pictures_of_signing_out_on_all_computers() {
     laptop.shots("asks", &WIDE, 400.0);
     engine.off();
     laptop.press("#yes");
-    connected(&mut laptop);
+    agents(&mut laptop);
     rests(&mut laptop);
     laptop.shots("sleeps", &WIDE, 400.0);
 }
