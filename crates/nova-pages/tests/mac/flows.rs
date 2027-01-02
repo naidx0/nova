@@ -339,7 +339,7 @@ fn one_line_of_the_menu_gives_what_was_pressed_to_an_agent() {
     menu.performActionForItemAtIndex(0);
     gave("the page", |it| *it == Given::Page);
     let menu = opens(&["WKMenuItemIdentifierCopyImage"]);
-    assert_eq!(first(&menu), "Give this picture to an agent");
+    assert_eq!(first(&menu), "Give this image to an agent");
     menu.performActionForItemAtIndex(0);
     gave("the picture", |it| {
         matches!(it, Given::Picture(png) if png.starts_with(b"\x89PNG") && {
