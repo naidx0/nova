@@ -286,10 +286,13 @@ pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, open: bool) -> Option
     // What a command says stands under it while it runs, and why it failed for as long as its line stands there.
     // Who opened it has all of that.
     if !open && (it.runs || !it.wrong.is_empty()) {
-        it.last = lines(item);
+        prints(&mut it, item);
         // What stands at the right already is not said under it again.
+        let many = it.last.len();
         it.last.retain(|line| line.trim() != it.wrong);
-        it.inked = inked(item, &it.last);
+        if it.last.len() < many {
+            it.inked = inked(item, &it.last);
+        }
     }
     it.broken = broken;
     let all = match &item.body {
@@ -300,6 +303,12 @@ pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, open: bool) -> Option
     it.open =
         all.filter(|_| open).map(|(whole, out)| Opened { whole: whole.trim().into(), out: out.trim_end().into() });
     Some(it)
+}
+
+/// What it said last stands under it.
+pub(crate) fn prints(it: &mut Now, item: &Item) {
+    it.last = lines(item);
+    it.inked = inked(item, &it.last);
 }
 
 /// A command of at most so many letters is a name.

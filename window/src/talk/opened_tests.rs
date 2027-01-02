@@ -233,6 +233,9 @@ fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
             puts(&mut s, all.clone(), 50 + n as u64)
         }
         s.run(900.0);
+        // Those that came faster than one can read have waited for their places.
+        crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
+        s.run(300.0);
         // What is done is folded, and what one opened stays open (99, #743).
         while let Some(it) = s.all(":is(.told-chapter, .told-quiet)[aria-expanded=\"false\"]").first() {
             s.window.ui.click(*it);

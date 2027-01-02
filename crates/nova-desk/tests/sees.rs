@@ -378,7 +378,11 @@ fn what_it_does_is_said_by_its_name() {
     put(&mut w, Some(1), calls(Tool::Write, "src/send.ts", done, "+a"));
     put(&mut w, Some(2), calls(Tool::Write, "src/pay.ts", done, "+a"));
     assert_eq!(says(&w), is(1_000, "Working"), "it runs all the time");
-    assert_eq!(goes(&w, t), ["Build the project", "Edit send.ts", "Edit pay.ts"], "the last three stand (#755, number 182)");
+    assert_eq!(
+        goes(&w, t),
+        ["Build the project", "Edit send.ts", "Edit pay.ts"],
+        "the last three stand (#755, number 182)"
+    );
     let Body::Call(built) = calls(Tool::Run, "npm run build", done, "built in 7 s") else { unreachable!() };
     put(&mut w, Some(0), Body::Call(Call { took: Some(7_000), ..built }));
     assert_eq!(says(&w), is(1_000, "Working"), "also between two steps");
@@ -2817,10 +2821,7 @@ fn an_opened_turn_shows_what_counts_of_a_tool() {
         .take(3)
         .collect();
     let is = |thing: &str, came: &str, last: &str| (thing.to_owned(), came.to_owned(), last.to_owned());
-    assert_eq!(
-        calls,
-        [is("make", "exit 1", "one|two|three|four"), is("Run tests", "2 failed", ""), is("ls", "", "")]
-    );
+    assert_eq!(calls, [is("make", "exit 1", "one|two|three|four"), is("Run tests", "2 failed", ""), is("ls", "", "")]);
     // Opened it has all of it, once.
     let at = (0..w.app.desk.rows(t))
         .find(|at| matches!(w.app.desk.row(t, *at).unwrap().is, Is::Live { it, .. } if it.says == "make"))
@@ -3919,6 +3920,10 @@ fn what_is_done_again_stands_in_each_place_where_it_was_done() {
     add(&mut w, calls(Tool::Run, "npm test", failed, "1 failed", None));
     let high = w.rows(t).len();
     add(&mut w, did("Nova"));
+    // It waits until the first of them has stood for a second.
+    assert_eq!(w.rows(t).len(), high);
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
     assert_eq!(w.rows(t).len(), high + 1, "one line that counts, and the last three");
     add(&mut w, thought("There it is.", 8_000));
     add(&mut w, Body::Words { text: String::new(), done: true });

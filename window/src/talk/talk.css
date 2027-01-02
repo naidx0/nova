@@ -23,6 +23,8 @@
 .talk-scroll.all-taken.all-taken { background-image: none; }
 .all-taken .talk-row { background: var(--soft); }
 .talk-row { display: flow-root; position: relative; min-height: var(--part, 0px); max-width: calc(var(--words-wide) + 56px); margin: calc(-1 * var(--goes-up, 0px)) auto var(--free, 0px); padding: var(--above, 0px) 28px calc(var(--below, 0px) + var(--stays, 0px)); }
+.talk-row.takes-room > * { animation: takes-room 250ms var(--lands); }
+@keyframes takes-room { from { transform: translateY(var(--takes)); } }
 .goes-on { display: flex; gap: 6px; }
 .talk-end { position: relative; padding-bottom: calc(var(--air, 90px) + var(--room, 0px)); }
 .away { display: none; }

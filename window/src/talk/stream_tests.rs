@@ -3,6 +3,7 @@
 use nova_model::{Body, Call, CallState, Changes, Down, Ended, Item, ItemId, Mark, Row, RunId, Tool, Why, Work};
 use stencil_ui::NodeId;
 use stencil_ui::css::Property;
+use stencil_ui::{Key, Modifiers};
 
 use super::tests::thing;
 use crate::tests::Screen;
@@ -295,6 +296,9 @@ fn the_open_place_goes_on_to_the_next_step_and_nothing_above_moves() {
         assert!(end <= page + 0.6, "the end went from {was} to {end}, under the box at {page}");
     }
     t.s.run(2_000.0);
+    // What the first one said stands for a second after its end, by the clock at the wall, and then this is the only place.
+    crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
+    t.s.run(600.0);
     assert_eq!(t.s.each(".told-says pre"), ["second 5"]);
     // It is over, and what came of it is said in its line.
     t.says(id, n, Body::Call(Call { out: out("second"), ..ran("npm test", "") }), 3_000);
@@ -715,4 +719,65 @@ fn a_step_that_takes_the_place_brings_its_colours_with_its_words() {
         }
     }
     assert_eq!((t.s.each(".told-says pre"), t.s.each(".ink-red")), (vec!["new".to_owned()], vec!["new".into()]));
+}
+
+/// Two talks beside each other can both work. Each knows which of its lines holds the room of its part: with one place for both the
+/// other one took its next step for higher than it is, and its page went up and came back (LEAD, 2 January, #755).
+#[test]
+fn two_talks_beside_each_other_that_both_work_have_each_their_own_room() {
+    let mut t = Told::new();
+    let one = thing(&t.s);
+    t.s.window.ui.set_viewport(1_440.0, 900.0, 1.0);
+    t.s.window.nova.act(|d| d.split(nova_desk::Side::Right)).unwrap();
+    t.s.run(400.0);
+    t.s.window.nova.focus_box();
+    t.s.run(100.0);
+    t.s.types("say Good");
+    t.s.key(Key::Enter, Modifiers::default());
+    t.s.until("it rests", |s| {
+        s.window.nova.here().is_some_and(|it| it != one)
+            && s.says(".pane.on .answer").contains("Good")
+            && !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works
+    });
+    let two = t.s.window.nova.here().unwrap();
+    let mut all = [(one, t.n, t.run), (two, 0, Some(RunId::new()))];
+    let mut rev = t.rev + 1_000_000;
+    let mut hears = |s: &mut Screen, at: usize, body: Body| {
+        let (thing, n, run) = &mut all[at];
+        *n += 1;
+        rev += 1;
+        let mut row = s.window.nova.desk.thing(*thing).unwrap().clone();
+        (row.mark, row.rev) = (Mark::Working { work: Work::Run }, rev);
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows: vec![Row::Thing(row)], anew: false }));
+        rev += 1;
+        let item = Item {
+            id: ItemId::new(),
+            thing: *thing,
+            n: *n,
+            rev,
+            at: crate::nova::now(),
+            run: *run,
+            stands: None,
+            body,
+        };
+        let anew = *n == 1;
+        let down = Down::Items { thing: *thing, rev, items: vec![item], older: anew.then_some(false), anew };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    };
+    hears(&mut t.s, 1, words("I look too."));
+    t.s.run(400.0);
+    let mut guesses = [vec![], vec![]];
+    for n in 0..6 {
+        for at in [0, 1] {
+            hears(&mut t.s, at, Body::Call(read(&format!("{at}{n}.ts"))));
+            // So much more than its line the list takes for it in the picture in which it comes.
+            let (nova, thing) = (&t.s.window.nova, [one, two][at]);
+            let last = nova.desk.rows(thing) - 1;
+            guesses[at].push(super::rows::room(nova, &super::rows::Around::of(nova, thing), last));
+            t.s.run(600.0);
+            crate::nova::WALL.set(Some(crate::nova::now() + 1_000));
+        }
+    }
+    // The first step brings the room of a part with it. Each after that goes up into what is free there.
+    assert!(guesses.iter().all(|it| it[1..].iter().all(|more| more.abs() <= 0.6)), "{guesses:?}");
 }

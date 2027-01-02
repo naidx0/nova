@@ -101,12 +101,18 @@ pub fn live(
     let now = doc.now;
     let was = doc.take_state::<Step>(node).filter(|was| was.of == of);
     let (wall, way) = (wall(doc), Way { leads, file, sign: icon(nova, &it) });
+    // What a command said stood for a second after its end. The next step under it goes up into its room: `takes-room`.
+    let over = was.as_ref().is_some_and(|was| !was.it.runs && was.it.wrong.is_empty() && !was.it.last.is_empty());
+    let over = over && it.last.is_empty() && it.open.is_none();
     let (since, under) = (it.since, under(&it, was.as_ref().map(|it| it.under), now, wall));
     doc.set_state(node, Step { of, it, under, way, lacks });
     if under.is_finite() && under > now {
         doc.after_for(node, under - now, move |doc| draws(doc, node));
     }
     draws(doc, node);
+    if over {
+        doc.add_class(node, "told-there");
+    }
     let came = was.is_none() && crate::nova::now() - since < LATELY as nova_model::Ms;
     comes(doc, node, came);
 }

@@ -145,9 +145,12 @@ impl Chat {
         let row = |item: &Item| {
             let id = RowId { item: item.id, part: Part::Live };
             let broken = self.wrong.contains(&item.id);
-            let Some(it) = crate::deeds::step(item, &self.kept, broken, self.is_open(id)) else {
+            let Some(mut it) = crate::deeds::step(item, &self.kept, broken, self.is_open(id)) else {
                 return alone(item);
             };
+            if it.last.is_empty() && it.open.is_none() && self.says_still(item, items) {
+                crate::deeds::prints(&mut it, item);
+            }
             Told { n: item.n, order: ITEM, id, inside: 2, made: Some(Made::Live(it)) }
         };
         let mut seen: Vec<&Item> = vec![];

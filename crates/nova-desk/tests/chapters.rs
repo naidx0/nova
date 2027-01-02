@@ -55,6 +55,23 @@ impl Works {
         self.add(Body::Call(call))
     }
 
+    fn passes(&mut self, ms: i64) {
+        self.0.app.now += ms;
+        self.0.all[0].now += ms;
+        let now = self.0.app.now;
+        self.0.app.desk.time(now);
+        self.0.rest();
+    }
+
+    /// Right after the one before, sooner than one can read that.
+    fn does_at_once(&mut self, call: Call) -> Item {
+        let Self(w, t, run) = self;
+        let item = w.all[0].item(*t, *run, Body::Call(call));
+        w.all[0].write(vec![], vec![item]);
+        w.rest();
+        w.all[0].file.items[t].last().unwrap().clone()
+    }
+
     fn runs(&mut self, call: Call) -> Item {
         self.does(Call { state: CallState::Running, took: None, result: String::new(), out: String::new(), ..call })
     }
@@ -253,37 +270,53 @@ fn the_line_that_counts_comes_with_the_fourth_step() {
 /// then it comes at the bottom: it never stands over older ones, and the line that counts holds none that runs (LEAD, 2 January, #755).
 #[test]
 fn a_new_step_never_stands_over_older_ones() {
-    let quick = |w: &mut Works, call: Call| {
-        let Works(w, t, run) = w;
-        w.all[0].now += 100;
-        w.app.now += 100;
-        let now = w.app.now;
-        w.app.desk.time(now);
-        let item = w.all[0].item(*t, *run, Body::Call(call));
-        w.all[0].write(vec![], vec![item]);
-        w.rest();
-    };
-    let passes = |w: &mut Works, ms: i64| {
-        w.0.app.now += ms;
-        w.0.all[0].now += ms;
-        let now = w.0.app.now;
-        w.0.app.desk.time(now);
-        w.0.rest();
-    };
     for runs in [true, false] {
         let mut w = Works::new();
         for n in 0..3 {
-            quick(&mut w, read(&format!("{n}.ts")));
+            w.does_at_once(read(&format!("{n}.ts")));
         }
         let state = if runs { CallState::Running } else { CallState::Failed };
-        quick(&mut w, Call { state, result: if runs { "" } else { "1 failed" }.into(), ..ran("npm test") });
+        w.does_at_once(Call { state, result: if runs { "" } else { "1 failed" }.into(), ..ran("npm test") });
         assert_eq!(w.sees(), ["Read 0.ts", "Read 1.ts", "Read 2.ts"], "it waits for a place");
-        quick(&mut w, read("4.ts"));
+        w.does_at_once(read("4.ts"));
         assert_eq!(w.sees(), ["Read 0.ts", "Read 1.ts", "Read 2.ts"], "and so does the next");
-        passes(&mut w, 2_000);
+        w.passes(2_000);
         let sees = w.sees();
-        assert_eq!((sees.len(), &*sees[0], &*sees[1], &*sees[3]), (4, "Read 2 files", "Read 2.ts", "Read 4.ts"), "{sees:?}");
+        assert_eq!(
+            (sees.len(), &*sees[0], &*sees[1], &*sees[3]),
+            (4, "Read 2 files", "Read 2.ts", "Read 4.ts"),
+            "{sees:?}"
+        );
         assert!(sees[2].contains("Run tests"), "{sees:?}");
+    }
+}
+
+/// A command of a little more than two seconds opens the place for what it says and is over. That stands for a second then, and three
+/// quick steps do not take it away sooner (LEAD, 2 January, #755).
+#[test]
+fn what_a_command_said_stands_for_a_second_after_its_end() {
+    for (took, stands) in [(2_100, true), (1_500, false)] {
+        let mut w = Works::new();
+        let t = w.1;
+        let item = w.does_at_once(Call { state: CallState::Running, out: "one\ntwo".into(), ..ran("npm run pay") });
+        let says = |w: &Works| {
+            let desk = &w.0.app.desk;
+            (0..desk.rows(t)).find_map(|i| match desk.row(t, i)?.is {
+                Is::Live { it, .. } if it.words().contains("npm run pay") => Some(it.last.clone()),
+                _ => None,
+            })
+        };
+        w.passes(took);
+        let body = Call { out: "one\ntwo".into(), ..ran("npm run pay") };
+        w.ends(&item, body);
+        for n in 0..3 {
+            w.does_at_once(read(&format!("{n}.ts")));
+        }
+        assert_eq!(says(&w), stands.then(|| vec!["two".to_owned()]), "{took}");
+        w.passes(900);
+        assert_eq!(says(&w), stands.then(|| vec!["two".to_owned()]), "{took}");
+        w.passes(200);
+        assert_eq!(says(&w), None, "{took}");
     }
 }
 

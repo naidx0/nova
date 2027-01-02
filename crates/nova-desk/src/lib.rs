@@ -4245,7 +4245,7 @@ impl Desk {
 
     /// Whether the turn that did this is over.
     pub fn is_of_past(&self, thing: ThingId, item: ItemId) -> bool {
-        self.chat(thing).is_some_and(|it| it.item(item).is_some_and(|item| it.turn_of(item.n).is_some()))
+        self.chat(thing).is_some_and(|it| it.item(item).is_some_and(|item| it.is_over(item.n)))
     }
 
     /// The end of its last turn is still on its way here. Nothing comes from a computer that is away.

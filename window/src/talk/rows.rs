@@ -861,10 +861,18 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         if shown.least == 0 && old.is_some_and(|it| it.least > 0) && next(nova, around, i).is_some() {
             leaves_free(doc, node, (thing, row.id), nova.larger(), shown.beat[1]);
         } else {
+            // The place over it closes, and this one goes up into its room. All of them together stay as high as they are, so the page
+            // stands.
+            let more = old.filter(|it| it.id == row.id).map_or(0, |it| shown.least - it.least);
+            let takes = more > 0 && opened::goes_on(doc);
+            doc.toggle_class(node, "takes-room", takes);
+            if takes {
+                doc.style(node).var("--takes", &format!("{more}px"));
+            }
             doc.style(node).var("--part", &format!("{}px", shown.least));
         }
         if shown.least > 0 {
-            nova.see::<Rooms>().1.set(Some((thing, row.id, shown.least)));
+            nova.see::<Rooms>().1.borrow_mut().insert(thing, (row.id, shown.least));
         }
     }
     if let Some(over) =
@@ -1175,11 +1183,12 @@ pub fn ends_told(nova: &Nova, thing: ThingId) -> bool {
     last.is_some_and(|i| nova.desk.row(thing, i).is_some_and(|row| is_told_under(nova, thing, i, &row)))
 }
 
-/// The most that a part of a turn had as its room so far, in each talk, by where that turn begins.
+/// In each talk the most that a part of a turn had as its room so far, by where that turn begins. And the line that holds it now, with how
+/// much of it: two talks beside each other can both work.
 #[derive(Default)]
 struct Rooms(
     std::cell::RefCell<std::collections::HashMap<ThingId, (u64, f32)>>,
-    std::cell::Cell<Option<(ThingId, RowId, i32)>>,
+    std::cell::RefCell<std::collections::HashMap<ThingId, (RowId, i32)>>,
 );
 
 /// No part gets more of it than this: the line that counts, the last three steps, and two lines of what a command says or of a thought.
@@ -1193,25 +1202,31 @@ const NEXT_PICTURE: f64 = 1.0;
 /// The line that had the room of its part until now, and how much of that was free. It keeps that under it for this picture, because the list
 /// knows from the picture before how high a row is: one that gets lower in the same picture in which another comes would count as it was,
 /// what is free under the talk would be taken for that and given back, and the page would come down. So the new one goes up into what is
-/// free (`goes_up`), and in the next picture neither has anything of it. Nothing moves for that.
-struct Free(ThingId, RowId, f32);
+/// free (`goes_up`), and in the next picture neither has anything of it. Nothing moves for that. One for each talk.
+#[derive(Default)]
+struct Free(std::collections::HashMap<ThingId, (RowId, f32)>);
 
 fn leaves_free(doc: &mut Document, node: NodeId, (thing, id): (ThingId, RowId), larger: f32, below: i32) {
     let inside = doc.children(node).iter().map(|it| doc.rect_now(*it).raw()).map(|it| it.y + it.h).fold(0.0, f32::max);
     let row = doc.rect_now(node).raw();
     let free = if inside > 0.0 { ((row.y + row.h - inside) / larger - below as f32).max(0.0) } else { 0.0 };
     let root = doc.root();
-    doc.set_state(root, Free(thing, id, free));
+    let mut all = doc.take_state::<Free>(root).unwrap_or_default();
+    all.0.insert(thing, (id, free));
+    doc.set_state(root, all);
     doc.style(node).var("--part", "0px").var("--free", &format!("{free}px"));
     doc.after_for(node, NEXT_PICTURE, move |doc| {
-        doc.take_state::<Free>(root);
+        let mut all = doc.take_state::<Free>(root).unwrap_or_default();
+        all.0.remove(&thing);
+        doc.set_state(root, all);
         doc.style(node).var("--free", "0px");
     });
 }
 
 /// A line that came just now, and `over` is the one over it.
 fn goes_up(doc: &mut Document, node: NodeId, (thing, over): (ThingId, RowId)) {
-    let Some(free) = doc.state::<Free>(doc.root()).filter(|it| it.0 == thing && it.1 == over).map(|it| it.2) else {
+    let free = doc.state::<Free>(doc.root()).and_then(|it| it.0.get(&thing)).filter(|it| it.0 == over).map(|it| it.1);
+    let Some(free) = free else {
         return;
     };
     doc.style(node).var("--goes-up", &format!("{free}px"));
@@ -1238,7 +1253,10 @@ fn least(nova: &Nova, around: &Around, i: usize) -> i32 {
     };
     // Words bring their own room, line by line.
     let words = matches!(nova.desk.row(around.thing, i), Some(Row { is: Is::Words { .. }, .. }));
-    let (own, mut above) = (if words { high(i) } else { high(i).max(PLACE) }, 0.0);
+    // What a command said stands a moment longer than that runs, and is that place.
+    let says = |i| matches!(nova.desk.row(around.thing, i), Some(Row { is: Is::Live { it, .. }, .. }) if !it.last.is_empty() && it.wrong.is_empty());
+    let held = (i - over.min(3)..i).any(says);
+    let (own, mut above) = (if words || held { high(i) } else { high(i).max(PLACE) }, 0.0);
     // An opened line has hundreds over it.
     for i in (i - over..i).rev() {
         if above >= most() {
@@ -1269,9 +1287,9 @@ pub fn room(nova: &Nova, around: &Around, i: usize) -> f32 {
     let least = |it| (it as f32 - opened::LINE).max(0.0);
     // What comes under the line that had it goes into what is free there: `goes_up`.
     let over = || i.checked_sub(1).and_then(|i| nova.desk.row(around.thing, i));
-    let had = nova.see::<Rooms>().1.get().filter(|it| it.0 == around.thing);
-    let had = had.filter(|it| matches!(over(), Some(Row { id, is: Is::Live { it: step, .. }, .. }) if id == it.1 && step.last.is_empty() && step.open.is_none()));
-    let free = least(self::least(nova, around, i)) - had.map_or(0.0, |it| least(it.2));
+    let had = nova.see::<Rooms>().1.borrow().get(&around.thing).copied();
+    let had = had.filter(|it| matches!(over(), Some(Row { id, is: Is::Live { it: step, .. }, .. }) if id == it.0 && step.last.is_empty() && step.open.is_none()));
+    let free = least(self::least(nova, around, i)) - had.map_or(0.0, |it| least(it.1));
     nova.desk.row(around.thing, i).map_or(0.0, |row| beat(nova, around, i, &row)[..2].iter().sum::<i32>() as f32 + free)
 }
 
