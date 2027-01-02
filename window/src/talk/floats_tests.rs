@@ -988,14 +988,22 @@ fn no_letters_stand_beside_what_comes_out_of_the_box() {
             !s.all(".answer").is_empty() && !s.all(if open { ".step-now" } else { ".question" }).is_empty()
         });
         s.run(600.0);
-        if open {
-            s.no_side();
-            s.press(".step-now");
-        }
         for wide in [1440.0, 900.0, 480.0, 400.0] {
+            if open {
+                // Who turns the wheel beside it closes it, so one goes up before. In a wide window it opens at the side.
+                s.no_side();
+                if !s.all(panel).is_empty() {
+                    s.press(".step-now");
+                    s.run(600.0);
+                }
+                s.wheel(".talk-scroll", -480.0);
+                s.press(".step-now");
+            }
             s.window.ui.set_viewport(wide, 700.0, 2.0);
             s.run(600.0);
-            s.wheel(".talk-scroll", -480.0);
+            if !open {
+                s.wheel(".talk-scroll", -480.0);
+            }
             s.over_nothing();
             s.run(600.0);
             let [x, y, w, _] = s.rect(s.one(panel));
