@@ -558,6 +558,7 @@ impl Device {
         };
         let peer = peer.ok()?;
         self.failed.works(&way);
+        self.failed.came(Some(peer.remote_id()));
         self.learns(&peer);
         Some(peer)
     }
@@ -889,7 +890,7 @@ impl Progress {
                     };
                     match &now.1 {
                         Some((way, _)) if frames >= 3 && lost >= 3 => {
-                            failed.mark(way);
+                            failed.mark(way, peer.remote_id());
                             peer.close(0u32.into(), b"");
                             return;
                         }
@@ -921,6 +922,8 @@ fn lost(then: &PathStats, now: &PathStats) -> u64 {
 /// hang.
 struct Bad {
     way: TransportAddr,
+    /// Whose it is. Who did not finish its greeting did not say.
+    who: Option<EndpointId>,
     /// When it counts again by itself, and how long that is this time. Where an answer got lost it has to work first.
     ends: Option<(Instant, Duration)>,
     /// Since when a call there is left to the relay.
@@ -944,9 +947,9 @@ impl Failed {
     }
 
     /// An answer got lost there.
-    fn mark(&self, way: &TransportAddr) {
+    fn mark(&self, way: &TransportAddr, who: EndpointId) {
         *self.missed() = Some(Instant::now());
-        self.adds(Bad { way: way.clone(), ends: None, since: None });
+        self.adds(Bad { way: way.clone(), who: Some(who), ends: None, since: None });
     }
 
     /// A greeting there was not done in time. Whoever called can have left in that moment. So the way counts again by itself.
@@ -964,7 +967,7 @@ impl Failed {
             Some(Some((end, lasted))) if end.elapsed() < LONGEST => (2 * lasted).min(LONGEST),
             _ => Duration::from_secs(20),
         };
-        self.adds(Bad { way: way.clone(), ends: Some((Instant::now() + lasts, lasts)), since: None });
+        self.adds(Bad { way: way.clone(), who: None, ends: Some((Instant::now() + lasts, lasts)), since: None });
     }
 
     fn adds(&self, bad: Bad) {
@@ -985,8 +988,15 @@ impl Failed {
         self.ways().retain(|it| it.way != *way);
     }
 
-    /// The same call comes over the relay as well, a moment later. Who still calls here after two seconds in which the relay
-    /// brought nobody has only this way, and one of their calls is let in.
+    /// That one is here now, by whichever way. What is left of that call on its other ways comes to nobody, and its next call there
+    /// is another one.
+    fn came(&self, who: Option<EndpointId>) {
+        let may_be = |it: &&mut Bad| it.who.is_none() || who.is_none() || it.who == who;
+        self.ways().iter_mut().filter(may_be).for_each(|it| it.since = None);
+    }
+
+    /// The same call comes over the relay as well, a moment later. Who still calls here after two seconds in which the relay did
+    /// not bring them has only this way, and one of their calls is let in.
     fn leaves_to_relay(&self, way: &TransportAddr) -> bool {
         const BRINGS: Duration = Duration::from_secs(2);
         let is_bad = |it: &Bad| it.way == *way && it.ends.is_none_or(|(end, _)| Instant::now() < end);
@@ -995,18 +1005,19 @@ impl Failed {
         if missed && !way.is_relay() && !self.ways().iter().any(is_bad) {
             self.for_a_while(way);
         }
-        let mut ways = self.ways();
-        let leaves = ways.iter_mut().find(|it| is_bad(it)).is_some_and(|it| {
+        let who = {
+            let mut ways = self.ways();
+            let Some(bad) = ways.iter_mut().find(|it| is_bad(it)) else { return false };
             // So much later it is another call.
-            let began = it.since.filter(|at| at.elapsed() <= 10 * BRINGS).unwrap_or_else(Instant::now);
-            it.since = Some(began);
-            began.elapsed() < BRINGS
-        });
-        if !leaves {
-            // It is taken here, and its copies on other ways come to nobody.
-            ways.iter_mut().for_each(|it| it.since = None);
-        }
-        leaves
+            let began = bad.since.filter(|at| at.elapsed() <= 10 * BRINGS).unwrap_or_else(Instant::now);
+            bad.since = Some(began);
+            if began.elapsed() < BRINGS {
+                return true;
+            }
+            bad.who
+        };
+        self.came(who);
+        false
     }
 }
 

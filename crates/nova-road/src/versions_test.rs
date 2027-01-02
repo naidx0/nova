@@ -147,9 +147,9 @@ async fn a_greeting_that_hung_sets_its_way_aside_for_a_while_only() {
     let way = |port| TransportAddr::Ip(SocketAddr::from(([192, 168, 1, 7], port)));
     let (slow, bad) = (way(4000), way(4001));
     let relay = TransportAddr::Relay("https://relay.example".parse().expect("a relay"));
-    let failed = Failed::default();
+    let (failed, who) = (Failed::default(), SecretKey::generate().public());
     let after = |s| tokio::time::sleep(Duration::from_secs(s));
-    failed.mark(&bad);
+    failed.mark(&bad, who);
     for round in 0..2 {
         for lasts in [20, 40, 80, 160, 300, 300] {
             failed.doubts(&slow);
@@ -159,6 +159,7 @@ async fn a_greeting_that_hung_sets_its_way_aside_for_a_while_only() {
             after(1).await;
             assert!(!failed.leaves_to_relay(&slow), "{round}: for longer than {lasts} s");
             assert!(!failed.leaves_to_relay(&relay));
+            failed.came(Some(who));
             assert!(failed.leaves_to_relay(&bad), "there an answer got lost");
         }
         failed.works(&slow);
@@ -172,10 +173,10 @@ async fn a_call_on_a_way_that_lost_an_answer_is_left_to_the_relay_as_long_as_tha
     let way = |port| TransportAddr::Ip(SocketAddr::from(([192, 168, 1, 7], port)));
     let relay = TransportAddr::Relay("https://relay.example".parse().expect("a relay"));
     let (bad, good, beside) = (way(4000), way(4001), way(4002));
-    let failed = Failed::default();
+    let (failed, who) = (Failed::default(), SecretKey::generate().public());
     let after = |ms| tokio::time::sleep(Duration::from_millis(ms));
     assert!(!failed.leaves_to_relay(&bad), "nothing is known of it");
-    failed.mark(&bad);
+    failed.mark(&bad, who);
     after(2500).await;
     assert!(failed.leaves_to_relay(&beside), "who just missed an answer calls again, and here it can come first");
     after(2500).await;
@@ -186,12 +187,14 @@ async fn a_call_on_a_way_that_lost_an_answer_is_left_to_the_relay_as_long_as_tha
         assert!(failed.leaves_to_relay(&bad));
         after(900).await;
         assert!(!failed.leaves_to_relay(&relay));
+        failed.came(Some(who));
         after(900).await;
     }
     // Another way takes it, and the relay brings nobody for that reason.
     assert!(failed.leaves_to_relay(&bad));
     after(1000).await;
     assert!(!failed.leaves_to_relay(&good));
+    failed.came(Some(who));
     after(1500).await;
     assert!(failed.leaves_to_relay(&bad), "it was taken elsewhere");
     after(60_000).await;
@@ -277,7 +280,7 @@ async fn a_way_that_lost_an_answer_is_taken_again_after_something_large_came_thr
     door.ready.recv().await.expect("the line of the pairing").live.peer.close(0u32.into(), b"");
     drop(road.dial().await.expect("the same"));
     until(|| relayed(&window, &host).is_none(), "the line stayed").await;
-    host.failed.mark(&way);
+    host.failed.mark(&way, window.id());
     let _here = road.dial().await.expect("a line");
     let there = timeout(Duration::from_secs(20), door.ready.recv()).await.expect("in time").expect("granted");
     let first = there.live.peer.paths().get(iroh::endpoint::PathId::ZERO).map(|it| it.is_relay());
@@ -303,9 +306,9 @@ async fn what_was_noted_on_a_line_of_ones_own_goes_when_that_way_works_again() {
     for over_the_relay in [false, true] {
         line.live.peer.close(0u32.into(), b"");
         until(|| relayed(&window, &host).is_none(), "the line stayed").await;
-        window.failed.mark(&there);
+        window.failed.mark(&there, host.id());
         if over_the_relay {
-            host.failed.mark(&here);
+            host.failed.mark(&here, window.id());
         }
         let _here = road.dial().await.expect("a line");
         line = timeout(Duration::from_secs(20), door.ready.recv()).await.expect("in time").expect("granted");
@@ -354,7 +357,7 @@ async fn who_has_only_the_direct_way_does_not_wait_longer_because_others_come_ov
     let (_relay, host, window) = two_and_a_relay().await;
     let _door = host.door();
     let alone = without_a_relay().await;
-    host.failed.mark(&TransportAddr::Ip(alone.bound_sockets()[0]));
+    host.failed.mark(&TransportAddr::Ip(alone.bound_sockets()[0]), alone.id());
     let over = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
     let others = async {
         loop {
@@ -398,7 +401,7 @@ async fn what_the_relay_brings_of_a_call_waits_for_a_place_and_is_not_thrown_awa
             others.spawn(async move { drop(alone.connect(to, ALPN).await) });
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
-        host.failed.mark(&TransportAddr::Ip(window.sockets()[0]));
+        host.failed.mark(&TransportAddr::Ip(window.sockets()[0]), window.id());
         let mut ways = host.relays.urls::<Vec<_>>().into_iter().map(TransportAddr::Relay).collect::<Vec<_>>();
         ways.push(TransportAddr::Ip(there));
         let (began, line) = (Instant::now(), window.endpoint.connect(EndpointAddr::from_parts(host.id(), ways), ALPN));
