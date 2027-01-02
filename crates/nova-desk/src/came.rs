@@ -148,7 +148,7 @@ impl Deref for Known {
 #[derive(Clone)]
 enum Back {
     Batches(Vec<Id>),
-    /// These were worth the person's time before.
+    /// These were worth the person's time before, each on every computer that has it.
     Worth(Vec<Id>),
 }
 
@@ -1201,7 +1201,8 @@ impl Desk {
         self.say_worths(&[id], worth, always);
     }
 
-    fn say_worths(&mut self, ids: &[Id], worth: bool, always: bool) {
+    /// Gives back all that were asked, with the same ones on other computers.
+    fn say_worths(&mut self, ids: &[Id], worth: bool, always: bool) -> Vec<Id> {
         let look = &self.came.look;
         let only = look.worth && look.which == Which::Open && look.words.trim().is_empty();
         let from = |came: &Came, it: &Talk| (came.feed_at(&it.feed), it.who.clone());
@@ -1238,10 +1239,11 @@ impl Desk {
             part.asks_anew();
         }
         self.joins_came();
-        for id in asks {
+        for id in &asks {
             self.ask_came(id.on, Of::Rest, AskBrain::Worth { talk: id.n, worth, always });
         }
         self.show(Show::Control);
+        asks
     }
 
     /// None of these is worth the person's time, and one press takes that back.
@@ -1249,9 +1251,8 @@ impl Desk {
         let worth = |id: &Id| self.came.of(*id).is_some_and(|it| it.worth);
         let all: Vec<_> = talks.iter().copied().filter(worth).collect();
         if !all.is_empty() {
-            self.say_worths(&all, false, false);
-            self.came.just =
-                Some(Just { back: Back::Worth(all), at: self.now, words: says.into(), until: self.now + JUST });
+            let back = Back::Worth(self.say_worths(&all, false, false));
+            self.came.just = Some(Just { back, at: self.now, words: says.into(), until: self.now + JUST });
         }
     }
 
@@ -1899,7 +1900,7 @@ impl Desk {
                     self.ask_came(it.on, Of::Rest, AskBrain::Undo(it.n));
                 }
             }
-            Some(Back::Worth(all)) => self.say_worths(&all, true, false),
+            Some(Back::Worth(all)) => _ = self.say_worths(&all, true, false),
             None => return,
         }
         self.show(Show::Control);
