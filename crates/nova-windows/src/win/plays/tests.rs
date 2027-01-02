@@ -160,7 +160,7 @@ impl World {
     fn changes(&self, come: &[&Plays], go: Vec<Plays>) {
         let (before, behind, seen) = self.over.changes(come, go, vec![], true);
         before.unwrap()(&self.picture(|_, _| [GROUND; 3]));
-        behind.unwrap()();
+        behind.unwrap()(true);
         seen.unwrap()();
     }
 
@@ -318,7 +318,7 @@ fn until_a_picture_is_there_its_places_show_what_it_has() {
     w.lives(150);
     has(&w, "while it is on its way", left, dots(0), false);
     has(&w, "while it is on its way", right, dots(0), true);
-    behind.unwrap()();
+    behind.unwrap()(true);
     w.lives(150);
     has(&w, "nobody has seen it yet", left, dots(0), false);
     has(&w, "nobody has seen it yet", right, dots(0), true);
@@ -341,7 +341,7 @@ fn one_that_moves_on_leaves_nothing_there() {
     let (before, behind, seen) = w.over.changes(&[], vec![], vec![moves], true);
     assert!(before.is_none() && seen.is_none());
     has(&w, "before the picture", at, ground, true);
-    behind.unwrap()();
+    behind.unwrap()(true);
     w.lives(150);
     has(&w, "behind it", at, ground, false);
 }
@@ -358,16 +358,82 @@ fn no_still_outlives_the_next_picture() {
     w.lives(150);
     let (before, behind, seen) = w.over.changes(&[], vec![goes], vec![], false);
     before.unwrap()(&w.picture(dots(0)));
-    behind.unwrap()();
+    behind.unwrap()(true);
     w.lives(150);
     has(&w, "its own picture", at, dots(0), false);
     let (before, behind, nobody) = w.over.changes(&[], vec![], vec![], false);
     assert!(before.is_none() && nobody.is_none());
-    behind.unwrap()();
+    behind.unwrap()(true);
     w.lives(150);
     has(&w, "the next one", at, ground, false);
     assert!(w.over.changes(&[], vec![], vec![], false).1.is_none());
     seen.unwrap()();
+    w.lives(150);
+    has(&w, "whoever comes late", at, ground, false);
+}
+
+/// A window that drew nothing for a moment has two changes for its next picture. Behind that the places of both show what it has,
+/// until somebody can see it: what lies there for the first change is none of a picture before.
+#[test]
+fn two_changes_that_go_out_with_one_picture_both_wait_until_it_is_seen() {
+    let Some(w) = world() else { return };
+    let [left, right] = [room(30, 40, 18, 16), room(90, 40, 18, 16)];
+    let (goes, comes) = (half(&w, left), half(&w, right));
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    w.shows(&[&goes]);
+    w.lives(150);
+    let first = w.over.changes(&[], vec![goes], vec![], true);
+    let second = w.over.changes(&[&comes], vec![], vec![], true);
+    let picture = w.picture(dots(0));
+    first.0.unwrap()(&picture);
+    second.0.unwrap()(&picture);
+    first.1.unwrap()(true);
+    second.1.unwrap()(false);
+    w.lives(150);
+    has(&w, "nobody has seen it yet", left, dots(0), false);
+    has(&w, "nobody has seen it yet", right, dots(0), true);
+    first.2.unwrap()();
+    second.2.unwrap()();
+    w.lives(150);
+    has(&w, "once it is there", left, ground, false);
+    has(&w, "once it is there", right, ground, true);
+}
+
+type Changes = (Option<With>, Option<Behind>, Option<Does>);
+
+/// As the kit does it with the changes that wait for a picture of a window: see its `beside`. What is left of them is for once
+/// the picture was seen.
+fn goes_out(picture: &ID3D11Texture2D, waits: &mut Vec<Changes>) -> Vec<Does> {
+    let (mut behind, mut seen) = (vec![], vec![]);
+    for it in waits.drain(..) {
+        it.0.into_iter().for_each(|does| does(picture));
+        behind.extend(it.1);
+        seen.extend(it.2);
+    }
+    behind.into_iter().enumerate().for_each(|(n, does)| does(n == 0));
+    seen
+}
+
+/// As before, and with the picture of the first change goes out one in which no sign comes or goes. What lay there for that
+/// picture is gone with the next one all the same.
+#[test]
+fn a_still_goes_with_the_next_picture_whatever_else_went_out_with_its_own() {
+    let Some(w) = world() else { return };
+    let at = room(30, 40, 18, 16);
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    let goes = half(&w, at);
+    w.shows(&[&goes]);
+    w.lives(150);
+    let nothing = || w.over.changes(&[], vec![], vec![], false);
+    let mut waits = vec![w.over.changes(&[], vec![goes], vec![], false), nothing()];
+    let seen = goes_out(&w.picture(dots(0)), &mut waits);
+    w.lives(150);
+    has(&w, "its own picture", at, dots(0), false);
+    waits.push(nothing());
+    goes_out(&w.picture(ground), &mut waits);
+    w.lives(150);
+    has(&w, "the next one", at, ground, false);
+    seen.into_iter().for_each(|does| does());
     w.lives(150);
     has(&w, "whoever comes late", at, ground, false);
 }
