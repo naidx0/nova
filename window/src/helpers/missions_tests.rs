@@ -166,7 +166,7 @@ fn a_press_on_a_computer_shows_who_runs_there() {
         assert_eq!(names(&s).len(), 8, "{:?}", names(&s));
         assert!(all.iter().all(|it| names(&s).contains(&(*it).to_owned())), "{:?}", names(&s));
         assert_eq!(s.each(".helpers-only"), ["All8", "MacBook4", "Desktop4"]);
-        assert_eq!(s.each(".helpers-cols > span"), ["Helper", "Computer", "Now", "Time"]);
+        assert_eq!(s.each(".helpers-cols > span"), ["Helper", "Computer", "Model", "Now", "Time"]);
         presses(&mut s, ".helpers-only", 2);
         assert_eq!(names(&s), ["Labels", "Till", "Cards", "Speed"]);
         let on: Vec<_> = s.all(".helpers-only").into_iter().map(|it| attr(&s, it, "aria-pressed")).collect();
@@ -189,7 +189,7 @@ fn stop_all_is_for_the_computer_that_was_chosen() {
     assert_eq!(s.each(".helpers-stop"), ["Stop all on Desktop"]);
 }
 
-/// Each line says what it does now: the question, the step, what is missing or what came of it. Its model is not in it.
+/// What it does now has its own column; its model stands beside the computer.
 #[test]
 fn a_line_says_what_goes_on_now_and_not_with_which_model() {
     let mut s = Screen::new();
@@ -199,7 +199,7 @@ fn a_line_says_what_goes_on_now_and_not_with_which_model() {
         let says = s.window.ui.text_content(s.part(line, ".helpers-word"));
         assert_eq!(says, one.4, "{}", one.0);
         let whole = s.window.ui.text_content(line);
-        assert!(!whole.contains(one.1.2), "{whole}");
+        assert!(whole.contains(one.1.2), "{whole}");
     }
 }
 
@@ -513,4 +513,145 @@ fn pictures_of_two_that_began_just_now() {
         sent(&mut s, &[(NAMES[0], &all, 0)]);
         s.still(&format!("began-just-now-{wide}"));
     }
+}
+
+/// The owner keeps the model beside Helper and Computer, including in a narrow pane.
+#[test]
+fn polish_model_has_a_visible_column() {
+    for wide in [1440.0, 480.0] {
+        let mut s = Screen::new();
+        let (_, who) = three(&mut s, wide);
+        assert_eq!(s.each(".helpers-cols > span"), ["Helper", "Computer", "Model", "Now", "Time"]);
+        for (id, one) in who[0].iter().zip(MARKET) {
+            let row = s.one(&format!("[id=\"{}\"]", super::line_id(*id)));
+            let model = s.part(row, ".helpers-model");
+            assert_eq!(s.window.ui.text_content(model), one.1.2);
+            let [x, _, w, _] = s.rect(model);
+            let computer = s.rect(s.part(row, ".helpers-on"));
+            let next = s.rect(s.part(row, ".helpers-word"));
+            assert!(
+                w >= 40.0 && x >= computer[0] + computer[2] && x + w <= next[0],
+                "visible model between computer and now: {wide}"
+            );
+        }
+    }
+}
+
+/// The number is the age of completion, never the duration of the work.
+#[test]
+fn polish_finished_time_counts_from_the_end() {
+    let mut s = Screen::new();
+    let (of, who) = sent(&mut s, &[(NAMES[1], &CENT[..1], 400)]);
+    super::sees(&mut s.window.nova, of);
+    s.run(400.0);
+    let helper = s.window.nova.desk.helper(who[0][0]).unwrap();
+    let end = helper.since + helper.took.unwrap();
+    let says = s.says(".helpers-line .helper-time");
+    assert_eq!(says, nova_desk::words::passed(now() - end));
+    change(&mut s, who[0][0], 800, |it| {
+        it.touched = now();
+        it.times.last[0].until = Some(it.touched);
+    });
+    assert_eq!(s.says(".helpers-line .helper-time"), "Done");
+}
+
+/// Test the rendered tooltip, including the label's inherited type size.
+#[test]
+fn polish_hover_words_are_interface_size() {
+    let mut s = Screen::new();
+    three(&mut s, 1440.0);
+    let sign = s.part(s.all(".helpers-line")[1], ".who");
+    s.over(sign);
+    s.run(1600.0);
+    let mut tips = stencil_kit::TooltipLayer::default();
+    tips.sync(&mut s.window.ui);
+    s.run(100.0);
+    assert!(!s.all(".tooltip .tt-lbl").is_empty());
+    for label in s.all(".tooltip .tt-lbl") {
+        assert!(s.window.ui.node(label).style().computed.font_size() >= 13.5, "readable helper tooltip");
+    }
+}
+
+/// Two unpaired Windows desktops have the same fallback nickname, but separate filters and stops.
+#[test]
+fn polish_same_nickname_keeps_each_hosts_helpers_separate() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (of, who) = sent(&mut s, &[(NAMES[0], &MARKET[1..5], 12)]);
+    for (n, id) in who[0].iter().enumerate() {
+        change(&mut s, *id, 800 + n as u64, |it| {
+            let mut host = host(true);
+            host.id = HostId(uuid::Uuid::from_u128(90 + (n / 2) as u128));
+            host.name = format!("DESKTOP-{}", n / 2);
+            it.ran[0].host = host.clone();
+            it.on = Some(Box::new(nova_model::afar::On { host, nick: None, away: None, lost: false }));
+        });
+    }
+    super::sees(&mut s.window.nova, of);
+    s.run(400.0);
+    assert_eq!(s.each(".helpers-only"), ["All4", "DESKTOP-02", "DESKTOP-12"]);
+    presses(&mut s, ".helpers-only", 1);
+    assert_eq!(names(&s), ["Receipts", "Till"]);
+    assert_eq!(s.each(".helpers-stop"), ["Stop all on DESKTOP-0"]);
+    presses(&mut s, ".helpers-stop", 0);
+    for id in &who[0][..2] {
+        assert!(s.window.nova.desk.stopping(*id));
+    }
+    for id in &who[0][2..] {
+        assert!(!s.window.nova.desk.stopping(*id));
+    }
+    presses(&mut s, ".helpers-only", 2);
+    assert_eq!(names(&s), ["Cards", "Photos"]);
+}
+
+fn hover_text(s: &mut Screen, at: NodeId) -> String {
+    leaves(s);
+    s.over(at);
+    s.run(1600.0);
+    s.window.ui.input().tooltip().map(|it| it.text.clone()).unwrap_or_default()
+}
+
+/// Both the header and its provider signs keep models when all or some helpers finish.
+#[test]
+fn polish_collapsed_header_models_survive_completion() {
+    for done in [0, 1, 2] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        let (_, who) = sent(&mut s, &[(NAMES[0], &MARKET[1..3], 12)]);
+        for (n, id) in who[0].iter().take(done).enumerate() {
+            change(&mut s, *id, 800 + n as u64, |it| {
+                it.mark = Mark::Seen;
+                it.times.last = vec![nova_model::times::Stretch { from: it.made, until: Some(now()), waits: false }];
+            });
+        }
+        leaves(&mut s);
+        s.run(400.0);
+        let head = s.one(".job-head");
+        if attr(&s, head, "aria-expanded") == "true" {
+            s.press_with(head, PointerButton::Primary);
+            s.run(400.0);
+        }
+        let name = s.part(head, ".job-name");
+        let tip = hover_text(&mut s, name);
+        assert!(tip.contains(OPUS.2) && tip.contains(SOL.2), "header with {done} done: {tip:?}");
+        let signs = s.all(".job-head .pile-one");
+        assert!(!signs.is_empty());
+        for sign in signs {
+            let tip = hover_text(&mut s, sign);
+            assert!(tip.contains(OPUS.2) || tip.contains(SOL.2), "provider sign with {done} done: {tip:?}");
+        }
+    }
+}
+
+/// Rest on the icon itself, rather than checking its title without pointer hit testing.
+#[test]
+fn polish_remote_card_computer_has_a_hover_tooltip() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    sent(&mut s, &[(NAMES[0], &MARKET[1..3], 12)]);
+    s.watch();
+    s.run(500.0);
+    let icon = s.one(".crew-glass .helper-on .ico");
+    let tip = hover_text(&mut s, icon);
+    assert!(tip.contains("DESKTOP-AB12CD3"), "computer under pointer: {tip:?}");
 }
