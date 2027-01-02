@@ -199,6 +199,7 @@
 .answer .md .stacks td[data-head]::before { content: attr(data-head); float: left; width: 112px; margin-left: -124px; font: var(--second); line-height: 22px; color: var(--words3); }
 /* Advice or a guess: the colour that a choice has for it, and no star. */
 .answer .md .advice > em { display: block; padding-left: 13px; font-style: normal; color: var(--words); }
+.answer .md th.advice > em { display: inline-block; }
 .answer .md .advice > em::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px -13px; border-radius: 2px; background: var(--ask); }
 /* What goes on at the right, a table or a long command, fades there until one is at its end. */
 .answer .md :is(.even, .code pre, .mfig-body) { scroll-timeline-name: --aside; scroll-timeline-axis: inline; animation: goes-on both; animation-timeline: --aside; }
