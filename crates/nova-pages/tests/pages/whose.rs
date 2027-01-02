@@ -737,8 +737,11 @@ fn who_signs_out_with_no_page_open_is_signed_out() {
     let page = w.open_as(Profile::Mine, "/single");
     w.until("the word", || w.heard(page, |n| matches!(n, News::Signed { .. })));
     w.pages.close(page);
-    w.pages.sign_out(&w.site.at("/home"), || ());
+    let said = Rc::new(Cell::new(0));
+    let says = said.clone();
+    w.pages.sign_out(&w.site.at("/home"), move || says.set(says.get() + 1));
     w.wait(Duration::from_secs(3));
+    assert_eq!(said.get(), 1, "it says when it is done, and once");
     let page = w.open_as(Profile::Mine, "/home");
     assert_eq!(w.does(page, r#"return read("css=#who")"#), "nobody");
 }
