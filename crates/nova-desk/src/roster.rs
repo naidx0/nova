@@ -46,6 +46,8 @@ pub struct There {
     /// Empty: there is none.
     pub newer: String,
     pub renewing: bool,
+    /// Something is in its way, and only the person can take care of that.
+    pub stuck: bool,
     /// Nova brought this version today.
     pub today: bool,
     /// What is to be told of it: why it stays older, and which program counts where there are several.
@@ -60,8 +62,9 @@ fn notes(it: &AgentInfo) -> Vec<String> {
 }
 
 impl There {
+    /// One press brings the newer one.
     pub fn updates(&self) -> bool {
-        self.away.is_none() && !self.renewing && !self.newer.is_empty() && !self.version.is_empty()
+        self.away.is_none() && !self.renewing && !self.stuck && !self.newer.is_empty() && !self.version.is_empty()
     }
 }
 
@@ -107,6 +110,7 @@ impl Desk {
                 version,
                 newer,
                 renewing: it.is_some_and(|it| it.renewing),
+                stuck: it.is_some_and(|it| !it.stuck.is_empty()),
                 today: it.and_then(|it| it.renewed).is_some_and(|since| since >= self.today()),
                 notes: it.map_or(vec![], notes),
                 away: self.absent(at),
@@ -115,5 +119,28 @@ impl Desk {
         let mut all: Vec<_> = self.own_computers().into_iter().map(one).collect();
         all.sort_by_key(|it| !it.here);
         all
+    }
+
+    /// The computers of the person on which one press brings a newer one of this agent, this one first.
+    pub fn updates_of(&self, agent: &str) -> Vec<usize> {
+        let all = self.copies(agent).into_iter().filter(There::updates).map(|it| it.computer);
+        all.filter(|at| !self.is_out(*at, agent)).collect()
+    }
+
+    /// The agents for which that is so anywhere.
+    pub fn updates(&self) -> Vec<String> {
+        let mut all: Vec<String> = vec![];
+        for (at, _) in self.own_computers() {
+            for it in self.agents_at(at).unwrap_or_default() {
+                if !all.contains(&it.name) && !self.updates_of(&it.name).is_empty() {
+                    all.push(it.name.clone());
+                }
+            }
+        }
+        all
+    }
+
+    pub fn renew_everywhere(&mut self, agent: &str) {
+        self.updates_of(agent).into_iter().for_each(|at| self.renew(at, agent));
     }
 }

@@ -390,7 +390,7 @@ fn to_agents(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
     let d = &nova.desk;
     let (have, _) = agents(d, page);
     let logos: Vec<_> = have.iter().filter_map(|row| roster::logo(d, *row)).take(LOGOS).collect();
-    let newer = have.iter().filter(|row| is_newer(d, page, **row)).count();
+    let newer = have.iter().filter(|row| is_newer(d, **row)).count();
     let says = (newer > 0).then(|| words::many(newer, "update", "updates"));
     // It goes from those that need the person, and that is said where it went.
     let just = have.iter().map(|row| connected::line(nova, page, *row)).find(|it| it.just);
@@ -405,13 +405,20 @@ fn to_agents(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
 }
 
 /// There is something newer for it, which one press brings.
-fn is_newer(d: &Desk, page: &Page, row: Row) -> bool {
-    matches!(page.connected.stands(d, row).does, Some((_, Does::Renew(_))))
+fn is_newer(d: &Desk, row: Row) -> bool {
+    !roster::updates(d, row).is_empty()
+}
+
+/// One press for all of them on all computers, once there are several.
+fn update_all(d: &Desk) -> Vec<Act> {
+    let all = d.updates();
+    let does = press(|n| n.act(|d| d.updates().iter().for_each(|it| d.renew_everywhere(it))));
+    (all.len() > 1).then(|| (AT_HEAD, "Update all".to_owned(), false, does as Press)).into_iter().collect()
 }
 
 /// Whether the page for agents asks if Nova may keep them up to date.
 pub(super) fn asks_to_keep(d: &Desk, page: &Page) -> bool {
-    d.asks_about_updates() && agents(d, page).0.iter().any(|row| is_newer(d, page, *row))
+    d.asks_about_updates() && agents(d, page).0.iter().any(|row| is_newer(d, *row))
 }
 
 /// What one has: the way to the agents, services, computers. A kind of which there is none has no head.
@@ -631,6 +638,8 @@ fn adds(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
 
 /// What one can press at the head of what is open: which it is, its words, and whether it is the one that mends it.
 type Act = (&'static str, String, bool, Press);
+/// This one stands beside the name of the page, where nothing moves when it comes or goes.
+const AT_HEAD: &str = "update";
 
 /// The way back, where one looks for it: before the name.
 pub fn back(doc: &mut Document, at: NodeId) -> NodeId {
@@ -647,9 +656,10 @@ fn opened(
     acts: &[Act],
     more: impl Fn(&mut Document, NodeId) -> NodeId,
 ) -> NodeId {
+    let (head, acts): (Vec<_>, Vec<_>) = acts.iter().partition(|it| it.0 == AT_HEAD);
     ui!(retain doc, at =>
         <div id={format!("open-{id}")} class="shop-in shop-open" role="group" aria-label={heard} on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, false))}>
-            <div class="shop-of">{|doc: &mut Document, at| back(doc, at)}<i class="shop-sign">{|doc: &mut Document, at| sign(doc, at)}</i><h2 class="fades">{name}</h2></div>
+            <div class="shop-of">{|doc: &mut Document, at| back(doc, at)}<i class="shop-sign">{|doc: &mut Document, at| sign(doc, at)}</i><h2 class="fades">{name}</h2>for (which, words, _, does) in head.iter(), key = *which { <button id={format!("{which}-{id}")} class="act" data-does={*which} on:click={Press::clone(does)}>{words}</button> }</div>
             if !what.is_empty() || !acts.is_empty() {
                 <div class="shop-is"><p>{what}</p>for (which, words, white, does) in acts.iter(), key = *which { <button id={format!("{which}-{id}")} class="act" class:main={*white} data-does={*which} on:click={Press::clone(does)}>{words}</button> }</div>
             }
@@ -806,9 +816,11 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
         Side::Sites => opened(doc, at, icon(Icon::Globe), ("websites", "Websites", "Websites", ""), &[], |doc, at| {
             signed::rows(doc, at, nova)
         }),
-        Side::Agents => opened(doc, at, icon(Icon::Cell), ("agents", "Agents", "Agents", ""), &[], |doc, at| {
-            roster::draw(doc, at, nova, page)
-        }),
+        Side::Agents => {
+            opened(doc, at, icon(Icon::Cell), ("agents", "Agents", "Agents", ""), &update_all(&nova.desk), |doc, at| {
+                roster::draw(doc, at, nova, page)
+            })
+        }
         Side::Computers => opened(
             doc,
             at,

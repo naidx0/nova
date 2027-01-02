@@ -3,7 +3,7 @@
 //! in `connected`, `accounts` and `first`, and what is known of it in `nova_desk::roster`.
 
 use nova_desk::accounts::Row as Account;
-use nova_desk::connected::{Row, here, looked};
+use nova_desk::connected::{Does, Row, here, looked};
 use nova_desk::known::{self as programs, says_limits, takes_others};
 use nova_desk::roster::{Left, Plan, There};
 use nova_desk::settings::may;
@@ -59,6 +59,11 @@ pub(super) fn logo(d: &Desk, row: Row) -> Option<Icon> {
     info(d, row).map(|it| marks::agent(&it.1.name))
 }
 
+/// Where one press brings a newer one of it.
+pub(super) fn updates(d: &Desk, row: Row) -> Vec<usize> {
+    info(d, row).map_or(vec![], |it| d.updates_of(&it.1.name))
+}
+
 /// An agent that is here, as far as its program answers.
 fn local(d: &Desk, row: Row) -> Option<(usize, &AgentInfo)> {
     info(d, row).filter(|it| matches!(row, Row::Agent(_)) && it.1.version.is_some())
@@ -103,9 +108,16 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row) -> N
     let stands = page.connected.stands(d, row);
     let id = row::id_of(it.at);
     let open = page.open == Some(it.at);
-    let act = it.act.as_ref().filter(|_| needs(d, row, &stands));
+    let renews = matches!(stands.does, Some((_, Does::Renew(_))));
+    let act = it.act.as_ref().filter(|_| needs(d, row, &stands) && !renews);
+    // While this computer gets its new one, those that are left say it in the part.
+    let waits = local(d, row).is_some_and(|it| it.1.renewing);
+    let update = if act.is_none() && !waits { updates(d, row) } else { vec![] };
+    let on = words::and(update.iter().map(|at| d.nick(*at)).collect());
     let whose = beside(d, page, row, &it);
-    let left = local(d, row).filter(|_| act.is_none() && !it.idle).and_then(|(h, it)| plan(d, h, it).left);
+    let left = local(d, row)
+        .filter(|_| act.is_none() && update.is_empty() && !it.idle)
+        .and_then(|(h, it)| plan(d, h, it).left);
     ui!(retain doc, at =>
         <div>
             <div id={format!("need-{id}")} class="roster-row" class:here={page.at == Some(it.at)} class:open={open} role="group" aria-label={it.heard()}>
@@ -117,11 +129,12 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row) -> N
                 <span class="roster-end digits">
                     if let Some((says, does)) = act { <button id={format!("does-{id}")} class="act" data-does="does" on:click={Press::clone(does)}>{says}</button> }
                     else if it.just { <span class="good">"Connected"</span> }
+                    else if let Some((_, it)) = info(d, row).filter(|_| !update.is_empty()) { <button id={format!("does-{id}")} class="act" data-does="does" title={format!("On {on}")} on:click={press({ let agent = it.name.clone(); move |n| n.act(|d| d.renew_everywhere(&agent)) })}>"Update"</button> }
                     else if let Some(left) = &left { <span title={left.of.clone()}>{left.says()}</span> }
                 </span>
                 <button class="icon small roster-turns" tabindex="-1" aria-hidden="true" on:click={press(move |n| turns(n, row))}><i:{Icon::ChevronDown12} class="small"/></button>
             </div>
-            {|doc: &mut Document, at| unroll::rolls(doc, at, open, |doc, at| part(doc, at, nova, page, row, &it, act.is_none()))}
+            {|doc: &mut Document, at| unroll::rolls(doc, at, open, |doc, at| part(doc, at, nova, page, row, &it, act.is_none() && !renews))}
         </div>
     )
 }
@@ -298,6 +311,7 @@ fn part(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, line
     more.retain(|(_, it)| !SIGN_IN_WAYS.contains(&it.0) && !provider_ids.iter().any(|id| id == it.0));
     let copies = info(d, row).map_or(vec![], |it| d.copies(&it.1.name));
     let several = copies.len() > 1;
+    let agent_name = info(d, row).map_or("", |it| &*it.1.name);
     let versions = several || copies.iter().any(|it| !it.version.is_empty());
     // Its row says it too, and has not always room for all of it.
     let own = line.bad && !SIGNS_IN.contains(&&*line.about);
@@ -350,7 +364,7 @@ fn part(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, line
             if versions {
                 <div>{|doc: &mut Document, at| group(doc, at, if several { "Computers" } else { "Version" }, |doc, at| ui!(retain doc, at =>
                     <div title={seen.clone()}>for it in copies.iter(), key = it.computer { <div>
-                        <div>{|doc: &mut Document, at| copy(doc, at, it, several)}</div>
+                        <div>{|doc: &mut Document, at| copy(doc, at, agent_name, it, several)}</div>
                         for says in it.notes.iter(), key = says.clone() { <p class="roster-no">{says}</p> }
                     </div> }</div>
                 ))}</div>
@@ -362,11 +376,11 @@ fn part(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, line
 }
 
 /// The version on one computer, and what is with it.
-fn copy(doc: &mut Document, at: NodeId, it: &There, several: bool) -> NodeId {
+fn copy(doc: &mut Document, at: NodeId, agent: &str, it: &There, several: bool) -> NodeId {
     let ends = match &it.away {
         Some(away) => away.word().to_owned(),
         None if it.renewing => "Updating".into(),
-        None if it.updates() => format!("{} available", it.newer),
+        None if !it.newer.is_empty() && !it.version.is_empty() => format!("{} available", it.newer),
         None if it.version.is_empty() && !it.here => format!("Install it in Nova on {}", it.nick),
         None if it.today => "Updated today".into(),
         None => String::new(),
@@ -376,6 +390,7 @@ fn copy(doc: &mut Document, at: NodeId, it: &There, several: bool) -> NodeId {
         <div class="seat" role="group" aria-label={marks::listed(&[&it.nick, version, &ends])}>
             if several { <b class="fades">{&it.nick}</b> }
             <span class="seat-plan digits fades">{version}</span><span class="seat-left digits">{ends.clone()}</span>
+            if several && it.updates() { <span class="seat-acts"><button class="act bare" data-does="renew" aria-label={format!("Update on {}", it.nick)} on:click={press({ let (on, agent) = (it.computer, agent.to_owned()); move |n| n.act(|d| d.renew(on, &agent)) })}>"Update"</button></span> }
         </div>
     )
 }
