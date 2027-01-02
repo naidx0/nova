@@ -10412,6 +10412,122 @@ fn a_helper_whose_session_was_deleted_stays_a_session_while_the_other_one_sleeps
     assert!(stands_alone(&w, helper) && helpers_line(&w).is_none(), "{:?}", w.app.desk.left());
 }
 
+/// A session of this computer that the person deleted is at no other one, whatever else is off. Its helper goes on as a session
+/// of its own, also in the next window.
+#[test]
+fn a_helper_whose_session_was_deleted_here_is_not_looked_for_at_a_computer_that_is_off() {
+    for off_first in [true, false] {
+        let mut w = World::new(2);
+        let off = |w: &mut World| {
+            w.away(0);
+            waits(w, if off_first { 10 * 3_600_000 } else { 1_000 });
+        };
+        if off_first {
+            off(&mut w);
+        }
+        let space = w.all[1].spaces()[0];
+        let [boss, helper] = ["boss", "helper"].map(|it| w.all[1].thread(space, it));
+        w.all[1].change(helper, |it| (it.from, it.mark) = (Some(boss), Mark::Working { work: Work::Think }));
+        hears_only(&mut w, 1);
+        assert!(stands_alone(&w, boss) && !stands_alone(&w, helper));
+        w.app.desk.delete(boss);
+        hears_only(&mut w, 1);
+        if !off_first {
+            w.rest();
+            off(&mut w);
+        }
+        let is_so = |w: &World, when: &str| {
+            assert!(
+                stands_alone(w, helper) && helpers_line(w).is_none(),
+                "{when}, {off_first}: {:?}",
+                w.app.desk.left()
+            );
+        };
+        is_so(&w, "at once");
+        w.app.close_and_open(&mut w.all);
+        hears_only(&mut w, 1);
+        is_so(&w, "in the next window");
+        // Many that are deleted later do not push out one that is still needed.
+        for n in 0..300 {
+            let other = w.all[1].thread(space, &format!("other {n}"));
+            hears_only(&mut w, 1);
+            w.all[1].delete(other);
+            hears_only(&mut w, 1);
+        }
+        is_so(&w, "after many others");
+    }
+}
+
+/// The person settles one under that line: then it is where all settled ones are, and comes back from there.
+#[test]
+fn a_settled_helper_is_in_settled_whatever_computer_is_off() {
+    for lists in [true, false] {
+        let mut w = World::new(2);
+        w.away(0);
+        waits(&mut w, 10 * 3_600_000);
+        let [there, space] = [0, 1].map(|at| w.all[at].spaces()[0]);
+        let boss = w.all[0].thread(there, "boss");
+        let [helper, other] = ["helper", "other"].map(|it| w.all[1].thread(space, it));
+        for it in [helper, other] {
+            w.all[1].change(it, |it| (it.from, it.mark) = (Some(boss), Mark::Fresh));
+        }
+        if !lists {
+            begins_without_lists(&mut w);
+        }
+        hears_only(&mut w, 1);
+        w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+        w.act();
+        assert_eq!(helpers_line(&w).unwrap().1, 2);
+        w.app.desk.settle(helper, true);
+        hears_only(&mut w, 1);
+        assert_eq!((w.app.desk.put_by(), w.app.desk.many_put_by()), (vec![helper], 1), "lists: {lists}");
+        assert_eq!(helpers_line(&w).unwrap().1, 1);
+        assert!(w.app.desk.settled_by(helper).is_some(), "it can be opened again");
+        w.app.close_and_open(&mut w.all);
+        hears_only(&mut w, 1);
+        w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+        w.act();
+        assert_eq!(w.app.desk.put_by(), [helper], "after a start, lists: {lists}");
+        w.app.desk.settle(helper, false);
+        hears_only(&mut w, 1);
+        assert_eq!(helpers_line(&w).unwrap().1, 2);
+        w.rest();
+        assert!(w.app.desk.put_by().is_empty() && helpers_line(&w).is_none());
+    }
+}
+
+/// What the Nova before this one kept says nothing of when a list was whole, but when that computer was there last.
+#[test]
+fn an_old_helper_stays_where_it_was_at_the_first_start_after_an_update() {
+    let mut w = World::new(2);
+    let [boss, helper] = ["boss", "helper"].map(|it| w.thread(1, it));
+    w.all[1].change(helper, |it| it.from = Some(boss));
+    w.all[1].delete(boss);
+    w.rest();
+    waits(&mut w, 600_000);
+    w.away(0);
+    let space = w.all[1].spaces()[0];
+    w.app.close_and_open(&mut w.all);
+    let old = |bytes: &mut Vec<u8>, lacks: &str| {
+        let text = String::from_utf8(std::mem::take(bytes)).unwrap();
+        let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
+        let mut first: serde_json::Value = serde_json::from_str(first).unwrap();
+        assert!(first.as_object_mut().unwrap().remove(lacks).is_some(), "{lacks} in {first}");
+        *bytes = format!("{first}\n{rest}").into_bytes();
+    };
+    w.app.disk.iter_mut().filter(|it| it.0.starts_with("host-")).for_each(|it| old(it.1, "whole"));
+    w.app.disk.iter_mut().filter(|it| it.0 == "places").for_each(|it| old(it.1, "lost"));
+    w.app.die();
+    hears_only(&mut w, 1);
+    assert!(stands_alone(&w, helper) && helpers_line(&w).is_none(), "{:?}", w.app.desk.left());
+    // One that began since can be of a session there.
+    waits(&mut w, 600_000);
+    let fresh = w.all[1].thread(space, "fresh");
+    w.all[1].change(fresh, |it| it.from = Some(ThingId::new()));
+    hears_only(&mut w, 1);
+    assert_eq!(helpers_line(&w).unwrap().1, 1);
+}
+
 /// Nova begins anew while another computer does not answer: all that it had stands there, with the sign for it, and since when.
 #[test]
 fn what_was_there_of_a_computer_that_does_not_answer_is_there_after_a_start() {
