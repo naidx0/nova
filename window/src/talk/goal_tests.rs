@@ -69,6 +69,30 @@ fn limit(s: &mut Screen, which: usize, words: &str) {
     s.run(50.0);
 }
 
+/// What one wrote in the fields of that question was in the window alone: it went with a new start. Put aside it waits with them.
+#[test]
+fn what_one_wrote_for_a_goal_waits_with_its_question() {
+    let (mut s, ..) = begin("", &["hold"]);
+    gives(&mut s);
+    limit(&mut s, 0, "7");
+    let is = |s: &Screen| {
+        [".question .goal-limit", ".question .goal-command"].map(|it| s.window.ui.input_value(s.all(it)[0]).to_owned())
+    };
+    let had = is(&s);
+    assert_eq!(had[0], "7");
+    s.press("[data-does=minimize]");
+    s.run(400.0);
+    assert!(s.all(".question").is_empty());
+    assert_eq!(s.says(".aside-line").trim(), "Is this the right check?");
+    s.press(".aside-line");
+    s.run(600.0);
+    assert_eq!(is(&s), had);
+    let mut s = s.again();
+    s.until("it asks again", |s| !s.all(".goal-command").is_empty());
+    s.run(600.0);
+    assert_eq!(is(&s), had, "after a new start");
+}
+
 #[test]
 fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     let (mut s, it, work) = begin("", &["sleep 900\nedit speed.txt 410", "sleep 900\nedit speed.txt 290"]);

@@ -403,7 +403,7 @@ fn on_the_way_to_a_no_nothing_ever_says_allow() {
 }
 
 /// Each helper asks the same thing. Only the name and the question id differ.
-fn helpers_asking(count: usize) -> Screen {
+pub(super) fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
     for name in ["Till", "Stock"].into_iter().take(count) {
         words.push_str(&format!("tool start {{\"name\":\"{name}\",\"words\":\"free Red, Green, Blue\"}}\n"));

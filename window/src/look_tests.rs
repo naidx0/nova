@@ -3165,6 +3165,69 @@ fn who_splits_the_view_is_offered_the_open_tabs() {
     WALL.set(None);
 }
 
+/// 755, 193: a card of four questions, put aside with two of them answered, and opened again. Then leave for a step.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_waits_is_put_aside() {
+    const WISH: &str = "Make the page for the spring market. We sell honey and candles there.";
+    const AND: &str = "Put it online.";
+    // The Nova before had this only at a card, and there it was an answer.
+    let aside = |s: &mut Screen| {
+        for what in ["[data-does=minimize]", "[data-does=not-now]"] {
+            if let Some(it) = s.all(what).first().copied() {
+                s.press_with(it, stencil_ui::PointerButton::Primary);
+                return s.run(600.0);
+            }
+        }
+    };
+    each(
+        "755-aside",
+        || starts(|_| ()),
+        |it| {
+            let does = "say I have the photos and the prices. Four things are open before I begin.\n\
+                    also Which days is the market? Saturday and Sunday, Only Saturday\n\
+                    also What stands at the top? The honey, The candles, A photo of the stall\n\
+                    also How many jars can one order at most? 6, 12, 24\n\
+                    free Where do they pay? At the stall, On the page";
+            plays(it.s.folder(), &[(WISH, does)]);
+            it.s.asks_first();
+            it.s.say(WISH);
+            it.s.until("four questions", |s| s.window.nova.desk.questions(s.window.nova.here().unwrap()).len() == 4);
+            it.s.run(600.0);
+            it.shot("1-open");
+            for _ in 0..2 {
+                let pick = it.s.all(".ask-body.is-open .ask-one")[0];
+                it.s.press_with(pick, stencil_ui::PointerButton::Primary);
+                it.s.run(500.0);
+            }
+            it.shot("2-two-answered");
+            aside(&mut it.s);
+            it.shot("3-aside");
+            if let Some(line) = it.s.all(".aside-line").first().copied() {
+                it.s.press_with(line, stencil_ui::PointerButton::Primary);
+            }
+            it.shot("4-again");
+        },
+    );
+    each(
+        "755-leave",
+        || starts(|_| ()),
+        |it| {
+            plays(
+                it.s.folder(),
+                &[(AND, "say The page is ready. Now I copy it to the server.\nask scp -r page shop:/srv/www")],
+            );
+            it.s.asks_first();
+            it.s.say(AND);
+            it.s.until("it asks", |s| !s.all(".question").is_empty());
+            it.s.run(600.0);
+            it.shot("1-open");
+            aside(&mut it.s);
+            it.shot("2-aside");
+        },
+    );
+}
+
 /// 754, part 3: Nova gives two things away, one leaves and comes back, and reads what came of them.
 #[test]
 #[ignore = "pictures to look at"]

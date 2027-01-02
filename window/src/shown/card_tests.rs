@@ -15,11 +15,11 @@ pub const EASTER: &str = "```ask\ntitle Before I begin\nWhich boxes? | any of *S
 /// What Send gives when nothing was touched.
 pub const AGREES: &str = "Before I begin\nWhich boxes? | Small, Family | as you guessed\nOrder until | 2027-03-20 | as you guessed\nHow many at most? | 120 | as you guessed\nHow do they get them? | Both | as you guessed\nA picture for the top | | left open";
 
-/// And what "Not now" gives.
+/// And what "Not now" gave. Nobody sends that any more, and old sessions have it.
 pub const AWAY: &str = "Before I begin\nNot now. Go on with what you guessed, where you can.";
 
 pub const SEND: &str = "[data-does=send-card]";
-pub const NOT_NOW: &str = "[data-does=not-now]";
+pub const MINIMIZE: &str = "[data-does=minimize]";
 pub const SKIP: &str = "[data-does=skip]";
 pub const NEXT: &str = "[data-does=next]";
 
@@ -155,7 +155,7 @@ fn who_agrees_presses_once() {
 /// A second press comes before the next picture, as with a quick hand.
 #[test]
 fn two_quick_presses_say_it_once() {
-    for (what, says) in [(SEND, AGREES), (NOT_NOW, AWAY)] {
+    for (what, says) in [(SEND, Some(AGREES)), (MINIMIZE, None)] {
         let mut s = asks();
         let had = told(&s).len();
         let (x, y) = {
@@ -163,13 +163,18 @@ fn two_quick_presses_say_it_once() {
             s.middle(node)
         };
         let (pointer, button) = (stencil_ui::Pointer::default(), PointerButton::Primary);
-        for _ in 0..2 {
-            s.does(stencil_ui::InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods: PLAIN });
+        for nth in 1..=2 {
+            // What folds it is gone after the first one, and the system says of the next that it is the second of two.
+            let clicks = if says.is_some() { 1 } else { nth };
+            s.does(stencil_ui::InputEvent::PointerDown { x, y, button, clicks, pointer, mods: PLAIN });
             s.does(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods: PLAIN });
         }
-        s.until("it was said", |s| told(s).len() > had);
+        if says.is_some() {
+            s.until("it was said", |s| told(s).len() > had);
+        }
         s.run(600.0);
-        assert_eq!(told(&s)[had..], [says], "once");
+        assert!(told(&s)[had..].iter().eq(says.iter()), "once: {:?}", told(&s));
+        assert_eq!(s.all(SEND).len(), 0, "and the second one opens nothing");
     }
 }
 
@@ -280,7 +285,8 @@ fn the_open_one_goes_down_and_the_lines_between_go_up() {
     assert!(way[0] < end[4] - 8.0, "{way:?}");
 }
 
-/// Tab goes from the empty box to the open question. A number or an arrow chooses, Enter takes it and goes on, Escape skips.
+/// Tab goes from the empty box to the open question. A number or an arrow chooses, Enter takes it and goes on, and "Skip" is a
+/// button. Escape did that once, and now it puts the whole card aside.
 #[test]
 fn it_is_answered_by_key_alone() {
     let mut s = asks();
@@ -308,7 +314,11 @@ fn it_is_answered_by_key_alone() {
     assert_eq!((open(&s), on(&s)), ("How do they get them?".into(), vec!["By post".into()]), "a number only chooses");
     key(&mut s, Key::Left);
     assert_eq!(on(&s), ["Pick up"]);
-    key(&mut s, Key::Escape);
+    let skips = |s: &mut Screen| {
+        s.window.ui.focus(s.one(SKIP));
+        key(s, Key::Enter);
+    };
+    skips(&mut s);
     assert_eq!(open(&s), "A picture for the top");
     assert_eq!(
         lines(&s),
@@ -319,7 +329,7 @@ fn it_is_answered_by_key_alone() {
             "How do they get them?: Skipped"
         ]
     );
-    key(&mut s, Key::Escape);
+    skips(&mut s);
     assert_eq!(s.window.ui.focused(), Some(s.one(SEND)), "behind the last one comes Send");
     let had = told(&s).len();
     key(&mut s, Key::Enter);
@@ -346,12 +356,13 @@ fn ctrl_and_enter_send_from_anywhere_in_it_and_the_box_keeps_its_words() {
     assert_eq!(s.window.nova.desk.paper(thing(&s)).text, "half a thought");
 }
 
-/// Its agent hears that nothing was answered, one line is left of the card, and that line is the card again.
+/// One line is left of it, its agent hears nothing, and that line is the card again.
 #[test]
-fn not_now_puts_it_away_and_it_can_be_opened_again() {
+fn minimized_it_is_one_line_that_opens_again_and_nothing_is_said() {
     let mut s = asks();
-    assert_eq!(said(&mut s, NOT_NOW), AWAY);
-    assert_eq!(bubble(&s), "Not now");
+    s.press(MINIMIZE);
+    s.run(400.0);
+    assert_eq!(told(&s).len(), 1);
     let card = s.one(".ask-card");
     assert!(s.rect(card)[3] <= 52.0 && s.all(SEND).is_empty(), "{:?}", s.rect(card));
     assert!(s.says(".ask-card").contains("Before I begin") && s.says(".ask-card").contains("5 questions"));
@@ -362,14 +373,26 @@ fn not_now_puts_it_away_and_it_can_be_opened_again() {
     assert!(s.all(SEND).is_empty());
 }
 
-/// With an agent that says so and takes its time then, in a window of this size. Put away, its agent works until it is told to go
-/// on, and then it says something.
+/// A session from before says "Not now" to its agent. It is read as it was, and its card can still be answered.
+#[test]
+fn an_old_one_that_said_not_now_is_read_as_before() {
+    let mut s = asks();
+    let it = thing(&s);
+    s.window.nova.act(|d| d.say_back(it, AWAY, vec![]));
+    s.until("it was said", |s| told(s).len() == 2);
+    s.run(400.0);
+    assert_eq!(bubble(&s), "Not now");
+    assert_eq!(s.says(".ask-away"), "Before I begin5 questions");
+    s.press(".ask-away");
+    s.run(400.0);
+    assert_eq!(said(&mut s, SEND), AGREES);
+}
+
+/// With an agent that says so and takes its time then, in a window of this size.
 fn asks_in([wide, high]: [f32; 2]) -> Screen {
     let text = format!("I looked at last year's orders. I filled in what I would take.\n\n{EASTER}");
     let plays = serde_json::json!({
         "Easter": format!("say {}", text.replace('\n', "\\n")),
-        // By the clock its words came before a slow computer had drawn how the card goes.
-        AWAY: "hold\nsay I go on with Small and Family until 20 March.\\n\\nThe page is there in ten minutes.",
         AGREES: "sleep 20000",
     });
     let mut s = Screen::with(|it| std::fs::write(it.join("plays.json"), plays.to_string()).unwrap());
@@ -384,10 +407,14 @@ fn asks_in([wide, high]: [f32; 2]) -> Screen {
 fn ways<const N: usize>(s: &mut Screen, press: &str, all: [NodeId; N]) -> Vec<[f32; N]> {
     let painted = |s: &Screen| all.map(|it| s.window.ui.rect_now(it).raw().y);
     let mut way = vec![painted(s)];
-    // In a low window its foot is under the box, and the key does the same.
+    // In a low window its foot is under the box, and its head over the page. The keys do the same.
     let node = s.one(press);
-    let ([_, y, _, h], under) = (s.rect(node), s.rect(s.one(".dock"))[1]);
-    if y + h > under {
+    let ([_, y, _, h], under, over) = (s.rect(node), s.rect(s.one(".dock"))[1], s.rect(s.one(".talk-scroll"))[1]);
+    if press == MINIMIZE && y < over {
+        s.window.ui.focus(s.one(NEXT));
+        let (key, mods) = (Key::Escape, PLAIN);
+        s.does(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
+    } else if y + h > under {
         let (key, mods) = (Key::Enter, WITH);
         s.does(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
     } else {
@@ -414,7 +441,7 @@ pub fn no_jump<const N: usize>(way: &[[f32; N]], about: &str) {
 
 const SIZES: [[f32; 2]; 3] = [[860.0, 720.0], [400.0, 760.0], [860.0, 460.0]];
 
-/// Put away, nothing over it moves: what its agent says next takes the room. Only the line that is left comes into sight when
+/// Put aside, nothing over it moves: what comes next takes the room. Only the line that is left comes into sight when
 /// the card began over the edge. Opened again, its head and all of it that has room is in sight.
 #[test]
 fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
@@ -422,15 +449,11 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
         let mut s = asks_in(size);
         let all = [".row-answer p", ".ask-card"].map(|it| s.all(it)[0]);
         let from = s.rect(s.one(".talk-scroll"))[1];
-        let way = ways(&mut s, NOT_NOW, all);
+        let way = ways(&mut s, MINIMIZE, all);
         no_jump(&way, &format!("{size:?}, put away"));
         assert!(way[48][1] >= from, "{size:?}: its line is out of sight: {way:?}");
         if way[0][1] >= from {
-            if size == SIZES[0] {
-                s.goes_on("go");
-                s.until("its agent goes on", |s| s.window.nova.desk.running().is_empty());
-                s.run(600.0);
-            }
+            s.run(600.0);
             let now = all.map(|it| s.rect(it)[1]);
             assert!((0..2).all(|n| (now[n] - way[0][n]).abs() < 1.5), "{size:?}: {:?} went to {now:?}", way[0]);
         }
@@ -445,14 +468,13 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
 }
 
 /// Opened again it stands over the box as a whole wherever it has the room, with some air between the two, also when it would
-/// end only a few points under it: once its agent goes on, a line over the box takes some of the room that it had.
+/// end only a few points under it.
 #[test]
 fn opened_again_all_of_it_stands_over_the_box() {
     for high in [790.0, 770.0, 760.0] {
         let mut s = asks_in([400.0, high]);
         let all = [".row-answer p", ".ask-card"].map(|it| s.all(it)[0]);
-        ways(&mut s, NOT_NOW, all);
-        s.until("its agent goes on", |s| !s.window.nova.desk.running().is_empty());
+        ways(&mut s, MINIMIZE, all);
         s.run(600.0);
         let way = ways(&mut s, ".ask-away", all);
         no_jump(&way, &format!("{high}"));
@@ -483,7 +505,7 @@ fn sent_its_lines_come_together_and_nothing_jumps() {
 /// that, which stands at its place already. So nothing is painted over another, by hand and by key.
 #[test]
 fn its_edge_goes_up_with_its_lines_and_with_what_stands_under_it() {
-    for (press, by_key) in [(SEND, false), (SEND, true), (NOT_NOW, false)] {
+    for (press, by_key) in [(SEND, false), (SEND, true), (MINIMIZE, false)] {
         let mut s = asks_in(SIZES[0]);
         let ([x, y, _, tall], foot) = (s.rect(s.one(".ask-card")), s.one(".row-answer .told"));
         let rows: Vec<_> = if press == SEND { s.all(".ask-row:not(.is-slot)") } else { vec![] };
@@ -1451,8 +1473,8 @@ fn one_gets_out_of_it_by_key() {
     assert_eq!(told(&s).len(), 1, "and nothing was sent");
 }
 
-/// Escape throws nothing away that was typed. With words in its field, and on a line that is closed, one is in the box again and
-/// the card is as it was. It counted as "Skip".
+/// Escape throws nothing away that was typed. Wherever one is in the card it becomes its line, and opened again it is as it was.
+/// On a choice alone it counted as "Skip", and now one leaves no question open with it.
 #[test]
 fn escape_keeps_what_was_typed() {
     let mut s = asks();
@@ -1460,6 +1482,8 @@ fn escape_keeps_what_was_typed() {
         s.key(Key::Escape, PLAIN);
         s.run(200.0);
         assert!(s.window.ui.focused().is_some_and(|it| s.window.ui.matches(it, ".field")), "in the box");
+        s.press(".ask-away");
+        s.run(400.0);
         (open(s), lines(s))
     };
     hit(&mut s, ".ask-line", 2);
@@ -1485,13 +1509,12 @@ fn escape_keeps_what_was_typed() {
     assert_eq!(s.typed(".ask-body.is-open .ask-number"), "95");
     s.window.ui.focus(s.all(".ask-line")[0]);
     assert_eq!(leaves(&mut s), was, "from a closed line");
-    // On a choice alone it leaves that question open and goes on, as before.
+    // On a choice alone too.
     hit(&mut s, ".ask-line", 0);
     assert_eq!(open(&s), "Which boxes?");
+    let was = (open(&s), lines(&s));
     s.window.ui.focus(s.all(".ask-body.is-open .ask-one")[0]);
-    s.key(Key::Escape, PLAIN);
-    s.run(200.0);
-    assert_eq!((open(&s), &*lines(&s)[0]), ("Order until".into(), "Which boxes?: Skipped"));
+    assert_eq!(leaves(&mut s), was);
 }
 
 pub const TWO: &str = "```ask\ntitle Two things\nA greeting? | words\nHow many? | 1 to 20, *8\n```\n";
@@ -1620,7 +1643,7 @@ fn a_double_click_answers_one_question() {
 }
 
 /// Held, a key comes thirty times a second. It is for the question that was open when it went down: Enter went through all of
-/// them and sent the card, with what nobody had read, and Escape skipped them all.
+/// them and sent the card, with what nobody had read. Held, Escape puts it aside once and is for nobody in the box behind it.
 #[test]
 fn a_key_that_is_held_is_for_one_question() {
     let text = "```ask\nFirst? | Red, *Blue\nSecond? | Red, *Blue\nThird? | Red, *Blue\nFourth? | Red, *Blue\n```\n";
@@ -1635,6 +1658,12 @@ fn a_key_that_is_held_is_for_one_question() {
     holds(&mut s, Key::Enter);
     assert_eq!((open(&s), &*lines(&s)[0]), ("Second?".into(), "First?: Blue"));
     holds(&mut s, Key::Escape);
+    assert!(s.all(SEND).is_empty() && told(&s).len() == 1);
+    s.press(".ask-away");
+    s.run(400.0);
+    assert_eq!((open(&s), &*lines(&s)[0]), ("Second?".into(), "First?: Blue"));
+    s.press(SKIP);
+    s.run(400.0);
     assert_eq!((open(&s), &*lines(&s)[1]), ("Third?".into(), "Second?: Skipped"));
     // Behind the last one stands "Send", and that is a press of its own.
     s.key(Key::Enter, PLAIN);
@@ -1825,12 +1854,12 @@ fn film_of_the_card() {
                 it.keys(Key::Enter, "Enter", 14);
                 it.keys(Key::Char('2'), "2", 8);
                 it.keys(Key::Enter, "Enter", 14);
-                it.keys(Key::Escape, "Esc", 14);
+                it.presses(SKIP, 0, 14);
                 it.presses(".ask-line", 0, 30);
                 it.presses(SEND, 0, 0);
                 assert_eq!(told(&it.s).last().map(String::as_str), Some(back));
             } else {
-                it.presses(NOT_NOW, 0, 90);
+                it.presses(MINIMIZE, 0, 90);
                 it.presses(".ask-away", 0, 0);
             }
             it.runs(100);
