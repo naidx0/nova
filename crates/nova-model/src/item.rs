@@ -677,6 +677,10 @@ pub struct Ended {
     /// More about each site among these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sites: Vec<Site>,
+    /// The last file or site of this computer that the agent opened for the person. It can be none of `made`: an older one, or one
+    /// that lies elsewhere. Nothing: it opened none, or an engine from before 0.0.15 ended it. An older window passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
     /// It was ended for this message, which is for somebody else. Nothing went wrong, and nobody stopped the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goes_on: Option<ItemId>,
@@ -710,6 +714,14 @@ pub struct Ended {
     /// What the same command measured before the first change and after the last one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub numbers: Vec<crate::proof::Measured>,
+}
+
+impl Ended {
+    /// What the agent showed, and all else that came out of it.
+    pub fn came(&self) -> impl Iterator<Item = &str> {
+        let alone = self.shown.iter().filter(|it| !self.made.contains(it));
+        alone.chain(&self.made).map(|it| &**it)
+    }
 }
 
 /// What a plan came to whose last step is done, told once under that step.

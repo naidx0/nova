@@ -4786,6 +4786,52 @@ fn one_server_is_one_thing_and_what_runs_stands_before_what_one_reads() {
     assert_eq!(all.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["Training", "shop.png", "report.md", "song.mp3"]);
 }
 
+/// One thing of a turn is what the person is to look at, and it stands first. Most often there is none.
+#[test]
+fn of_all_that_came_out_one_is_the_result_or_none() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Report");
+    let run = Some(RunId(w.all[0].id()));
+    let mut result = |words: &str, made: &[&str], shown: Option<&str>| {
+        let url = |it: &str| if it.contains("://") { it.to_owned() } else { format!("file:///shop/{it}") };
+        let made = made.iter().map(|it| url(it)).collect();
+        let ended = Ended { why: Why::Done, made, shown: shown.map(url), ..Ended::default() };
+        let mut item = ItemId(w.all[0].id());
+        for body in [Body::Words { text: words.into(), done: true }, Body::Ended(ended.clone())] {
+            let it = w.all[0].item(t, run, body);
+            item = it.id;
+            w.all[0].write(vec![], vec![it]);
+            w.rest();
+        }
+        let all = w.app.desk.made(t, item, &ended);
+        assert!(all.iter().skip(1).all(|it| !it.main), "one, and the first: {all:?}");
+        all.first().filter(|it| it.main).map(|it| it.url.rsplit('/').next().unwrap().to_owned())
+    };
+    let some = |it: &str| Some(it.to_owned());
+    // What it showed on purpose, whatever that is.
+    assert_eq!(result("See a1.html.", &["log.txt", "a1.html"], Some("log.txt")), some("log.txt"));
+    assert_eq!(result("See a2.html.", &["a2.html"], Some("old.txt")), some("old.txt"), "older than this turn");
+    // What one only reads or hears is none by itself.
+    assert_eq!(result("See b.md, b.csv and b.mp3.", &["b.md", "b.csv", "b.mp3"], None), None);
+    assert_eq!(result("Done.", &[], None), None);
+    // What runs or is a page goes before paper, and that before a drawing, a film and a picture.
+    let all = ["c.md", "c.png", "c.mp4", "c.stx", "c.pdf", "c.html"];
+    for n in (2..=all.len()).rev() {
+        assert_eq!(result("All of it.", &all[..n], None), some(all[n - 1]));
+    }
+    assert_eq!(result("It runs.", &["d.html", "http://localhost:3000/"], None), some("d.html"), "named first");
+    // Of two pages the first, and of pictures the last: one says what was before and then what is now.
+    assert_eq!(result("e1.html and e2.html.", &["e1.html", "e2.html"], None), some("e1.html"));
+    assert_eq!(result("before.png, after.png.", &["before.png", "after.png"], None), some("after.png"));
+    // A picture that stands in the words is not there once more.
+    assert_eq!(result("So it looks:\n\n![The shop](out/f.png)", &["out/f.png"], None), None);
+    assert_eq!(result("![It](<out/my g.png>) and g2.png", &["out/my%20g.png", "g2.png"], None), some("g2.png"));
+    // A later turn made it again, and there it is the live one.
+    assert_eq!(result("h.html", &["h.html"], None), some("h.html"));
+    let first = w.app.desk.talk(t).filter(|it| matches!(it.is, Is::Made(it) if it.made[0].ends_with("h.html"))).count();
+    assert_eq!(first, 1);
+}
+
 /// Two folders have a file of the same name, and what was only looked at has no lines.
 #[test]
 fn what_came_out_says_how_many_lines_this_turn_changed_in_it() {

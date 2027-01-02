@@ -257,6 +257,34 @@ async fn of_what_nobody_asked_for_one_in_a_turn_stands_beside() {
     assert_eq!(p.row()["shown"], true);
 }
 
+/// What it shows is what the person is to look at, however old it is and whatever it is. What it opens to work on is not, nor is a
+/// page of the net.
+#[tokio::test]
+async fn the_last_thing_that_it_shows_is_what_came_out_of_the_turn() {
+    let mut p = Place::new().await;
+    let shop = p.folder.path().join("shop");
+    let old = std::fs::File::create(shop.join("prices.txt")).unwrap();
+    old.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000)).unwrap();
+    for name in ["shop.html", "draft.html"] {
+        std::fs::write(shop.join(name), "<h1>Bread</h1>").unwrap();
+    }
+    let came = |p: &Place| {
+        let name = |it: &String| it.rsplit('/').next().unwrap().to_owned();
+        let end = p.w.all(p.one).filter_map(|it| if let Body::Ended(it) = &it.body { Some(it) } else { None }).last();
+        let end = end.unwrap();
+        (end.made.iter().map(name).collect::<Vec<_>>(), end.shown.as_ref().map(name))
+    };
+    let open = |what: &str| tool("open", json!({ "what": what }));
+    let reads = |what: &str| tool("open", json!({ "what": what, "read": true }));
+    let (first, last) = (open("shop.html"), open("prices.txt"));
+    let script = [&*first, &last, &reads("draft.html"), &open(&site(0)), "say See shop.html."].join("\n");
+    p.does(&script).await;
+    assert_eq!(came(&p), (vec!["shop.html".into()], Some("prices.txt".into())));
+    // That was the turn before.
+    p.does("say It is as it was.").await;
+    assert_eq!(came(&p), (vec![], None));
+}
+
 /// A server that runs on and the page that it serves belong together.
 #[tokio::test]
 async fn a_command_leaves_the_place_beside_for_the_page_it_serves() {

@@ -13,6 +13,8 @@ pub struct Out<'a> {
     pub is: &'static str,
     /// Only of a site.
     pub port: Option<u16>,
+    /// What the person is to look at. One of them at most, and then the first.
+    pub main: bool,
     /// A later turn made it again, and there it is the live one.
     pub old: bool,
     /// So many turns made it before this one. Nothing while not all of the talk is here.
@@ -61,7 +63,7 @@ impl Desk {
             // The person gave it another name since.
             let now = files::file_path(url).and_then(|it| self.moved(thing, &it)).map(|it| &it.kind);
             let url = if let Some(Kind::Page { url, .. }) = now { url } else { url };
-            Out { url, name, is, port, old: after > 0, before: whole.then_some(before), lines }
+            Out { url, name, is, port, main: false, old: after > 0, before: whole.then_some(before), lines }
         };
         let sites = files::sites(ended.made.iter().map(|it| &**it)).into_iter().map(|(port, pages)| {
             let title =
