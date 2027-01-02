@@ -668,6 +668,8 @@ fn pictures_of_how_the_passwords_lie() {
     web(&mut s.window.nova).signed.has(Some(false));
     lists(&mut s);
     shots(&mut s, "c-no-hello-locked");
+    drop(s);
+    let mut s = after_a_reset(&keys);
     hello(&mut s, [another()]);
     fills(&mut s);
     lists(&mut s);

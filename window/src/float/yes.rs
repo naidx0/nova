@@ -96,6 +96,13 @@ impl Yes {
         }
     }
 
+    /// The same question, for the answer was wrong. What they wrote stands there still.
+    pub fn asks_again(self, nova: &mut Nova, ask: Ask) {
+        if let Some(it) = nova.my::<Asked>().all.iter_mut().find(|it| it.id == self.id) {
+            (it.ask, it.stands) = (ask, Stands::Asks);
+        }
+    }
+
     /// What the person does meanwhile, and where they see more of it. It goes on.
     pub fn says(&self, nova: &mut Nova, line: &str, aside: (&str, Rc<dyn Fn(&mut Nova)>)) {
         if let Some(it) = nova.my::<Asked>().all.iter_mut().find(|it| it.id == self.id) {

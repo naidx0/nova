@@ -155,10 +155,17 @@ pub(super) fn fitted(new: usize, lost: usize) -> String {
     if lost == 0 { new } else { format!("{new}, {lost} did not fit") }
 }
 
-/// The key store has only so much room for one site. What did not fit is still where it came from.
-pub(super) fn not_all(nova: &mut Nova, lost: usize) {
-    let lost = count(lost, "passwords");
-    nova.tell(format!("{lost} did not fit into the key store of this computer. The file is still where it was"));
+/// The key store has only so much room for one site, and of some that were here before nobody knows whether they open. What
+/// is not here for sure is still where it came from. Gives whether there is any.
+pub(super) fn not_all(nova: &mut Nova, took: &nova_pages::Took) -> bool {
+    let (lost, unsure) = (count(took.lost, "passwords"), count(took.unsure, "passwords"));
+    let why = match (took.lost, took.unsure) {
+        (0, 0) => return false,
+        (0, _) => format!("{unsure} you saved before can't be checked now"),
+        _ => format!("{lost} did not fit into the key store of this computer"),
+    };
+    nova.tell(format!("{why}. The file is still where it was"));
+    true
 }
 
 /// Nothing of it is kept before the person says so.
@@ -196,20 +203,22 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
         pages(nova, it.pages);
         return yes.ends(nova, Ok(()));
     };
-    let many = all.len();
-    signed::seals(nova, false, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all, false)) {
+    let marked = it.pages;
+    signed::opens(nova, move |n, opened| match opened {
         Err(why) => yes.ends(n, Err(why)),
-        Ok(nova_pages::Took { new, lost, .. }) => {
-            signed::doors(n, &new);
-            set_up::came(n, many - lost, None);
-            pages(n, it.pages);
-            if lost > 0 {
-                not_all(n, lost);
-            } else if let Some(file) = file.filter(|_| yes.along) {
-                throws(n, &file);
+        Ok(()) => signed::takes_in(n, all, move |n, took| match took {
+            Err(why) => yes.ends(n, Err(why)),
+            Ok(took) => {
+                set_up::came(n, took.new.len(), None);
+                pages(n, marked);
+                if !not_all(n, &took)
+                    && let Some(file) = file.filter(|_| yes.along)
+                {
+                    throws(n, &file);
+                }
+                yes.ends(n, Ok(()));
             }
-            yes.ends(n, Ok(()));
-        }
+        }),
     });
 }
 

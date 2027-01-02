@@ -858,6 +858,7 @@ pub fn in_front(nova: &mut Nova, on: bool) {
     web.pages.iter().for_each(|pages| pages.in_front(on));
     if on {
         crate::fresh::going::anew(nova);
+        locks::in_front(nova);
     }
 }
 
