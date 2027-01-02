@@ -132,7 +132,7 @@ pub fn helps(doc: &mut Document, at: NodeId, agent: &str, stands: impl Into<Stan
     sign(doc, at, agent, stands, Some(stands.says()).filter(|it| !it.is_empty()), false)
 }
 
-/// `over`: it lies over another one, so its shape has an edge, and that of its small sign too.
+/// `over`: it lies over the next one, so its shape has an edge, and that of its small sign too.
 fn sign(doc: &mut Document, at: NodeId, agent: &str, stands: Stands, title: Option<&str>, over: bool) -> NodeId {
     let ((class, small, _), is) = (stands.looks(), marks::agent(agent));
     let edge = |it| marks::edge(it).filter(|_| over);
@@ -240,12 +240,12 @@ pub const HEAD: Place = ["", "job-pile", "", ""];
 /// along its own shape. The first is on top: whoever needs the person stands there, and the sign at its foot is never covered.
 /// `more`: those that are not among `seen`, see `split`.
 pub fn together(doc: &mut Document, at: NodeId, [all, signs, one, number]: Place, seen: &[One], more: usize) -> NodeId {
-    let (many, over) = (seen.len(), seen.len() > 1);
+    let many = seen.len();
     ui!(retain doc, at =>
         <span class={format!("together {all}")}>
             <span class={format!("pile {signs}")} style={format!("--of: {many}")}>
                 for (n, it) in seen.iter().enumerate(), key = it.key.clone() {
-                    <span class={format!("pile-one {one}")} style={format!("--n: {n}; z-index: {}", 9usize.saturating_sub(n))} title={marks::listed(&[&it.name, it.stands.says()])} data-tab-thing={it.thing.map(|id| id.to_string())} exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| sign(doc, at, it.agent, it.stands, None, over)}</span>
+                    <span class={format!("pile-one {one}")} style={format!("--n: {n}; z-index: {}", 9usize.saturating_sub(n))} title={marks::listed(&[&it.name, it.stands.says()])} data-tab-thing={it.thing.map(|id| id.to_string())} exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| sign(doc, at, it.agent, it.stands, None, n + 1 < many)}</span>
                 }
             </span>
             if more > 0 { <span class={format!("pile-more digits {number}")}>{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
