@@ -79,7 +79,7 @@ Without a valid snapshot, Nova keeps using your custom `window/comparison.csv` i
 
 ## Your data
 
-Nova has no server of its own that sees your work, and it sends no usage data. Your sessions are stored in a folder on your computer, and passwords in your system's credential store. What you write to an agent goes to the company behind that agent, as it does without Nova. Nova checks GitHub for new versions.
+Nova has no server of its own that sees your work, and it sends no usage data. Your sessions are stored in a folder on your computer. Passwords are stored in Windows Credential Manager, or on a Mac in a file only that Mac can read. Where Windows Hello or Touch ID is set up, it locks your passwords. Once unlocked, they stay open until the computer locks or sleeps, or you quit Nova. Save the recovery code that Nova offers under Websites: it opens them on the same computer after Windows Hello was reset, or when Touch ID no longer does. What you write to an agent goes to the company behind that agent, as it does without Nova. Nova checks GitHub for new versions.
 
 To uninstall Nova, open Settings, General, Computers, More, and choose "Uninstall Nova".
 

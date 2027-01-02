@@ -365,7 +365,7 @@ async fn a_stop_for_a_server_leaves_the_one_that_began_since() {
     p.w.ok(Act::Job { thing: one, job: job.id, on: true, since: None }).await;
     p.w.until("runs again", |w| on(w, one) == [till.port()]).await;
     let Outcome::No(no) = p.w.act(stop(&job)).await else { panic!("it stopped the new one") };
-    assert_eq!((no.code, &*no.words), (NoCode::Late, "This was restarted since, so it keeps running."));
+    assert_eq!((no.code, &*no.words), (NoCode::Late, "This has restarted since then, so it keeps running."));
     p.w.wait(500).await;
     assert!(till.open());
     let now = p.w.jobs[0].clone();

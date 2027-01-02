@@ -124,7 +124,7 @@ pub fn waits_for(lacks: Lacks, before: usize) -> String {
 }
 
 /// One whose plan is used up.
-pub const WAITS_LIMIT: &str = "Waiting for the plan to reset";
+pub const WAITS_LIMIT: &str = "Waiting for the plan limit to reset";
 
 /// It says of this moment neither what it thinks nor what it does.
 pub const AT_WORK: &str = "Working";

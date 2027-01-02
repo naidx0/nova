@@ -31,7 +31,7 @@ pub(crate) const HERE: &str = "It's already here";
 /// What came is not what was asked for.
 pub(crate) const ANOTHER: &str = "It changed since you looked";
 const KEY: &str = "It contains a key";
-const NOT_PAIRED: &str = "That computer is no longer connected to this one.";
+const NOT_PAIRED: &str = "That computer was removed from Nova.";
 /// It hangs up. An older Nova does, and so does one that takes nobody any more.
 const SILENT: &str = "The other computer didn't respond. It may need a Nova update.";
 const LOOKS: Duration = Duration::from_secs(20);

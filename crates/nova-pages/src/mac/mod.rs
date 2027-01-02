@@ -12,6 +12,7 @@ pub(crate) mod files;
 mod hello;
 mod icon;
 mod keys;
+mod left;
 #[path = "../loading.rs"]
 mod loading;
 mod log;
@@ -19,6 +20,8 @@ mod page;
 mod pane;
 pub mod programs;
 mod rest;
+#[path = "../enters.rs"]
+mod enters;
 #[path = "../signing.rs"]
 mod signs;
 mod still;
@@ -56,7 +59,8 @@ use crate::signs::Sites;
 use crate::{Hear, Logins, May, Mouse, News, OUT_OF_SIGHT, Ours, PageId, Place, Profile, Watch};
 use both::{Page, Timer};
 pub use extensions::extends;
-pub use hello::{hello_signs, hello_there};
+pub use hello::{hello_holds, hello_signs, hello_there};
+pub use left::hears as hears_them_go;
 pub use page::Was;
 
 /// To make a view and to start its program each hold the window for some hundredths of a second. So long it may draw between

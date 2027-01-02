@@ -71,6 +71,10 @@ impl SystemKeys {
 }
 
 impl Keys for SystemKeys {
+    fn room(&self) -> usize {
+        windows_sys::Win32::Security::Credentials::CRED_MAX_CREDENTIAL_BLOB_SIZE as usize
+    }
+
     fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         Ok(there(self.entry(of)?.get_secret())?.map(Zeroizing::new))
     }

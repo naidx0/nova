@@ -281,7 +281,7 @@ pub fn chooses(nova: &mut Nova, road: &str) {
     let all: Vec<_> = it.heads().into_iter().flat_map(|it| it.1).map(|it| (it.tick(), d.carry_is_new(it))).collect();
     let (title, picks) = (format!("Import from {}", it.from), groups(nova, it));
     let new = || crossing::lines(nova).iter().any(|it| it.road == road && it.is_new());
-    let along = new().then_some("Also passwords");
+    let along = new().then_some("Include passwords");
     let no = all.iter().any(|it| it.1).then(|| {
         let (all, road) = (all.clone(), road.to_owned());
         let named = along.is_some();

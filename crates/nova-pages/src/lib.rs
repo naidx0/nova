@@ -36,6 +36,7 @@ pub mod signins;
 mod signs;
 mod starts;
 mod times;
+mod vault;
 #[cfg(windows)]
 mod win;
 mod zip;
@@ -51,12 +52,15 @@ pub use far::{Lacks, Part, Wants};
 pub use lin::{Pages, Was, extends, hello_there};
 pub use log::Doing;
 #[cfg(target_os = "macos")]
-pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};
-pub use nova_keys::{Keys, SystemKeys};
+pub use mac::{Pages, Was, extends, hears_them_go, hello_there, stays_dark, window_of};
+pub use nova_keys::{Keys, PLACE, SystemKeys};
 pub use nova_model::{Alone, Undone, origin_of, site_of};
 pub use rests::{Free, Memory, alone};
 pub use shut::{Shut, Small, Told, shut_in};
-pub use signs::{Agents, Form, HELLO, Hello, Logins, Offer, Opened, Secret};
+pub use signs::{
+    Agents, Code, Counts, Form, HELLO, Hello, Logins, ONLY_LOCKED, Offer, Opened, Secret, SignedIn, Stop, Took, closes,
+    closings,
+};
 pub use starts::{Start, scheme};
 pub use times::{Load, Spent};
 pub use uuid::Uuid;
@@ -74,7 +78,7 @@ pub fn fills_the_screen(address: &str) -> String {
 #[doc(hidden)]
 pub use win::{LOSES_THE_END, SAYS_NO, TOLD};
 #[cfg(windows)]
-pub use win::{Pages, Was, extends, hello_goes, hello_there};
+pub use win::{Pages, Was, extends, hears_them_go, hello_goes, hello_there};
 
 /// A test hears of each cookie that is about to be written back: its name and what is in it.
 #[cfg(debug_assertions)]

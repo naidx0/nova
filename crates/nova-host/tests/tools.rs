@@ -516,13 +516,13 @@ async fn what_is_remembered_is_there_in_the_same_folder_and_not_elsewhere() {
     assert!(p.does(same, &find).await[0].contains("We never charge twice"));
     let elsewhere = p.does(away, &find).await;
     assert!(!elsewhere[0].contains("We never"), "{elsewhere:?}");
-    // At the start it is simply there: the only difference between the two.
+    // At its start no session is told of it, in the same folder as little as elsewhere.
     let abouts: Vec<usize> = told(p.folder.path())
         .iter()
         .filter_map(|l| l.strip_prefix("start fine resume=None about=")?.parse().ok())
         .collect();
     assert_eq!(abouts.len(), 3);
-    assert!(abouts[1] > abouts[2] + "We never charge twice".len() && abouts[0] == abouts[2], "{abouts:?}");
+    assert!(abouts.iter().all(|it| *it == abouts[0]), "{abouts:?}");
 
     // A better one takes its place and says so.
     let id = p.w.memories.values().next().unwrap().id;
@@ -3339,7 +3339,7 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
         ("settings", "Settings, General, Agents"),
-        ("permissions", "What agents may do"),
+        ("permissions", "Agent permissions"),
         ("window", "`borrow` asks"),
     ] {
         for (name, given) in [("find", json!({"words": words})), ("read", json!({"what": words}))] {
@@ -3869,6 +3869,14 @@ fn the_standing_text_is_short() {
     let words = |text: &str| text.split_whitespace().count();
     assert!(words(include_str!("../src/nova.md")) < 340);
     assert!(words(include_str!("../src/thread.md")) < 160);
+}
+
+/// "Stop collecting so much memory": a session keeps a sentence when the person asks for that, and Nova as it sees fit.
+#[test]
+fn a_session_is_told_to_keep_only_what_it_is_asked_to() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    assert!(first.contains("Only when they ask: remember.") && !first.contains("How they want"));
+    assert!(nova.contains("How they want things, and your role, goes into remember."));
 }
 
 /// A question waits a week for a reply without keeping a program running.

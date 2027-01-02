@@ -1,9 +1,9 @@
-//! What Nova remembers: plain sentences that later threads get to see.
+//! What Nova remembers: plain sentences that Nova itself is told, and that any other session finds when it looks.
 
 use crate::{
     Host,
     decisions::{self, shared, topics},
-    foreign, routines,
+    errands, foreign, routines,
     tools::{Me, data, did, folder_of, given, inside, key, plain, refuse, with_mark},
 };
 use nova_model::{
@@ -252,7 +252,11 @@ impl Text {
 /// What the agent of a thread is told at its start. One that goes on with its talk still knows what came with a message.
 /// `keeps`: and it hears nothing else at such a start, see `Agent::keeps_start`.
 pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, keeps: bool, to: &mut Text) -> Result<()> {
-    let mut all = told(w, me)?;
+    if !goes_on {
+        // It begins anew and knows nothing of what it was told.
+        hears(w, me, START, agent, HashSet::new())?;
+    }
+    let mut all = told(w, me, agent)?;
     // The same as at its start, letter for letter: one other letter there, and its provider reads all of the talk anew.
     // What came since goes with a message. When one of them is gone it is another beginning anyway, and so the best one.
     let start = heard(w, me.thing.id, START, agent)?;
@@ -287,7 +291,7 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, keeps: bool, t
 
 /// What goes with a message: what is remembered about its words, as far as this agent did not hear it here yet.
 pub fn fits(w: &mut Write, me: &Me, agent: &str, message: &str, to: &mut Text) -> Result<()> {
-    let all = told(w, me)?;
+    let all = told(w, me, agent)?;
     let start = heard(w, me.thing.id, START, agent)?;
     if !heard(w, me.thing.id, ANEW, agent)?.is_empty() {
         [ANEW, SINCE].iter().try_for_each(|when| hears(w, me, when, agent, HashSet::new()))?;
@@ -394,9 +398,14 @@ pub fn wish(text: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric()).filter(short).any(|word| is(&word.to_lowercase()))
 }
 
-/// What an agent here may be told by itself. The main one gets what is about a project from its search.
-fn told(w: &Write, me: &Me) -> Result<Vec<Memory>> {
+/// What an agent here may be told by itself. That is for Nova alone, which gets what is about a project from its search.
+/// Any other session keeps what an older Nova told it at its start, and is told nothing more.
+fn told(w: &Write, me: &Me, agent: &str) -> Result<Vec<Memory>> {
     let mut all = known(w, me)?;
+    if !errands::is_nova(&me.thing) {
+        let start = heard(w, me.thing.id, START, agent)?;
+        all.retain(|m| start.contains(&wording(m)));
+    }
     let sleeps = |m: &Memory| w.now - m.used > SLEEPS && m.from.is_some() && !m.learned && !wish(&m.text);
     all.retain(|m| !(me.nova && m.folder.is_some() || sleeps(m)));
     Ok(all)

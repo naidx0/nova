@@ -498,7 +498,7 @@ pub fn read_stands(
                 <button class={class} aria-label={format!("Show {many} more")}
                     on:click={opens(move |n| if let Some(kept) = &kept { crate::files::looks_at(n, thing, kept) })}>{format!("+{many}")}</button>
             }
-            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 picture is no longer available".to_owned() } else { format!("{gone} pictures are no longer available") }}</span> }
+            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 image is no longer available".to_owned() } else { format!("{gone} images are no longer available") }}</span> }
         </div>
     );
     stages(doc, at, nova, thing, &all);

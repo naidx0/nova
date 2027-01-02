@@ -136,7 +136,7 @@ pub async fn sends(host: Arc<Host>) {
                     Stage::Holds(then) if then == at && wait > 0 => it.stage = Stage::Holds(now() + undo),
                     Stage::Holds(then) if then == at => {
                         it.stage = Stage::Draft;
-                        it.wrong = "It wasn't sent on time because this computer was asleep.".into();
+                        it.wrong = "This computer was asleep. The email is back in your drafts.".into();
                     }
                     _ => {}
                 }

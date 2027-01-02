@@ -700,7 +700,7 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
 
 /// Under a picture until it is there.
 const COMES: &str = "Loading";
-const GONE: &str = "This picture is no longer available";
+const GONE: &str = "This image is no longer available";
 const OWNER: &str = "The owner needs to share it";
 
 /// Nothing stands there, and why is said under it. The stage stays, and with it the keys that go on to the next one.

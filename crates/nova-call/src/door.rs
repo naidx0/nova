@@ -21,9 +21,9 @@ pub async fn does(folder: &Path, does: &Does, says: &mut Says) -> Result<(), Sto
     // Not one that an agent or a script runs by mistake. It is no wall: whoever runs as this person can do all that they can.
     let gives = matches!(does, Does::Open(true) | Does::Yes { .. } | Does::May { .. });
     if gives && !io::stdin().is_terminal() && std::env::var_os(TYPED).is_none() {
-        return Err(Stop::new(FORBIDDEN, "Only a person allows this. Type it in a terminal."));
+        return Err(Stop::new(FORBIDDEN, "Only you can allow this. Run it in a terminal."));
     }
-    let nobody = || Stop::new(NOBODY, "Nova does not run.");
+    let nobody = || Stop::new(NOBODY, "Nova isn't running.");
     let mut on = On::to(folder).await.map_err(|_| nobody())?;
     on.says(&Up::Hello { protocol: PROTOCOL, window: COMMANDS[1].into() })?;
     on.says(&Up::Watch { since: None })?;
@@ -44,7 +44,7 @@ pub async fn does(folder: &Path, does: &Does, says: &mut Says) -> Result<(), Sto
     match outcome {
         Outcome::Ok => shows(says, &last),
         Outcome::No(no) if no.code == NoCode::Invalid => {
-            Err(Stop::new(NOBODY, "This Nova has no such door. Update it."))
+            Err(Stop::new(NOBODY, "This version of Nova can't do this. Update Nova."))
         }
         Outcome::No(no) => Err(no.into()),
     }
@@ -56,7 +56,7 @@ fn shows(says: &mut Says, door: &Door) -> Result<(), Stop> {
 }
 
 async fn hears<T>(on: &mut On, mut is: impl FnMut(Down) -> Option<T>) -> Result<T, Stop> {
-    let late = || Stop::new(NOBODY, "Nova does not answer, or it is an older one without such a door.");
+    let late = || Stop::new(NOBODY, "Nova isn't responding, or its version is too old. Update Nova.");
     let look = async {
         loop {
             // One that this program does not know is no answer to it.
@@ -73,11 +73,11 @@ async fn hears<T>(on: &mut On, mut is: impl FnMut(Down) -> Option<T>) -> Result<
 fn act(does: &Does, door: &Door) -> Result<Option<DoDoor>, Stop> {
     let asks = |code: &str| {
         let it = door.asks.iter().find(|it| it.code == code).map(|it| it.id);
-        it.ok_or_else(|| Stop::new(WORDS, format!("Nobody asks with {code}.")))
+        it.ok_or_else(|| Stop::new(WORDS, format!("No request with the code {code}.")))
     };
     let named = |name: &str| {
         let it = door.programs.iter().find(|it| it.name.to_lowercase() == name.to_lowercase()).map(|it| it.id);
-        it.ok_or_else(|| Stop::new(WORDS, format!("Nova knows no program {name:?}.")))
+        it.ok_or_else(|| Stop::new(WORDS, format!("No connected program is called {name:?}.")))
     };
     Ok(Some(match does {
         Does::Shows => return Ok(None),

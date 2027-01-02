@@ -949,7 +949,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* The hour at which a plan opens stands at the end of its words, so with the way to another account beside it none is cut. */
 .past-limit { flex: none; display: flex; align-items: center; gap: 2px; }
 @container pane (max-width: 560px) { .talk-does > .past-limit { margin-right: -10px; } .talk-does:has(> .past-limit) + .with-grows { display: none; } }
-/* "Plan resets tomorrow at 10:28 PM" beside "Switch account" needs all of it. */
+/* "Limit resets tomorrow at 10:28 PM" beside "Switch account" needs all of it. */
 @container pane (max-width: 500px) {
   .talk-does:has(> .past-limit) { gap: 0; }
   .talk-does:has(> .past-limit) .talk-runs > :first-child { display: none; }

@@ -989,7 +989,7 @@ pub(crate) fn no_auto(label: &str) -> String {
 }
 
 pub(crate) fn too_old_to_hold(label: &str) -> String {
-    format!("{label} can't be given permissions. Update it.")
+    format!("This version of {label} doesn't support permission settings. Update it.")
 }
 
 /// The person chose this, and its program would do more.
@@ -1000,7 +1000,7 @@ pub(crate) fn not_held(label: &str, rights: Rights) -> String {
         Rights::Reads => "read-only",
         Rights::Auto => "ask when it finds something risky",
     };
-    format!("{label} can't be set to {what}. Choose another agent, or allow everything in Settings.")
+    format!("{label} can't be set to {what}. Choose another agent, or set Agent permissions to Bypass in Settings.")
 }
 
 /// For the session of a helper that the person stopped, where its program does not say so.

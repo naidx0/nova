@@ -293,9 +293,9 @@ impl Area for Picture {
         ui!(retain doc, self.at =>
             <div class="file-size">
                 if let Some((at, all)) = among.filter(|it| it.1 > 1) {
-                    <button class="icon file-back" disabled={at == 0} title="Previous picture" aria-label="Previous picture" on:click={press(move |n| shots::steps(n, thing, true))}><i:{Icon::ChevronRight12} class="small"/></button>
+                    <button class="icon file-back" disabled={at == 0} title="Previous image" aria-label="Previous image" on:click={press(move |n| shots::steps(n, thing, true))}><i:{Icon::ChevronRight12} class="small"/></button>
                     <span>{format!("{} of {all}", at + 1)}</span>
-                    <button class="icon" disabled={at + 1 == all} title="Next picture" aria-label="Next picture" on:click={press(move |n| shots::steps(n, thing, false))}><i:{Icon::ChevronRight12} class="small"/></button>
+                    <button class="icon" disabled={at + 1 == all} title="Next image" aria-label="Next image" on:click={press(move |n| shots::steps(n, thing, false))}><i:{Icon::ChevronRight12} class="small"/></button>
                 }
                 <span>{says}</span>
                 if lacks { <button class="act page-way" on:click={press(move |n| gets(n, thing))}>"Get Blender"</button> }

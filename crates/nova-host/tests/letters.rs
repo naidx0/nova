@@ -424,7 +424,7 @@ async fn a_clock_that_jumps_sends_nothing_late_and_holds_nothing_for_hours() {
         let there = s.comes(it.id, |it| !matches!(it.stage, Stage::Holds(_) | Stage::Goes)).await;
         if shift < 0 {
             assert_eq!((there.stage, post.sent().len()), (Stage::Draft, 0), "{there:?}");
-            assert!(there.wrong.contains("wasn't sent") && there.says == to_bo(), "{there:?}");
+            assert!(there.wrong.contains("back in your drafts") && there.says == to_bo(), "{there:?}");
         } else {
             assert!(matches!(there.stage, Stage::Sent(_)) && post.sent().len() == 1, "{there:?}");
         }

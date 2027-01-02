@@ -47,8 +47,8 @@ const FILE: &str = "100644";
 const LINK: &str = "120000";
 const OTHER: &str = "160000";
 const NONE: &str = "000000";
-const PACKS: &str = "Git couldn't pack it.";
-const UNPACKS: &str = "Git could not unpack it.";
+const PACKS: &str = "Git couldn't package the files.";
+const UNPACKS: &str = "Git couldn't unpack the files.";
 /// Folders that tools fill, and fill again. Not `dist` and `build`: without git nobody says that these are no work of a person.
 const BUILT: [&str; 7] = ["node_modules", "__pycache__", ".venv", ".next", ".turbo", ".gradle", ".cache"];
 
@@ -102,7 +102,7 @@ impl Shelf {
     /// How large the file would be, at most about so, and what would stay. `has`: the commit that lies there. An error says
     /// in a few words what stands in the way.
     pub fn weighs(&self, folder: &Path, has: Option<&str>, most: u64) -> Result<Weighs> {
-        self.looks(folder, has, most).map_err(|no| in_words(no, "Git could not read it."))
+        self.looks(folder, has, most).map_err(|no| in_words(no, "Git couldn't read the files."))
     }
 
     fn looks(&self, folder: &Path, has: Option<&str>, most: u64) -> Result<Weighs> {
@@ -224,7 +224,7 @@ impl Shelf {
         let done = lays(&tools, (from, it, known), &half, most).and_then(|out| {
             nova_first::patient(|| fs::rename(&half, to))
                 .map(|()| out)
-                .or_else(|e| no(NoCode::Failed, format!("It could not be put there: {e}")))
+                .or_else(|e| no(NoCode::Failed, format!("Couldn't save it there: {e}")))
         });
         if done.is_err() {
             let _ = fs::remove_dir_all(&half);

@@ -150,7 +150,7 @@ function card(row, press) {
     const all = node("div", it.tall ? "answers tall" : "answers"), rest = node("div", "rest")
     if (!it.busy) {
         all.append(...it.buttons.filter(one => !one.quiet).map(draw))
-        if (it.buttons.some(one => one.ticked)) all.append(button("Submit", () => press("ticked", {at:row.at, seen:row.seen}), "main"))
+        if (it.buttons.some(one => one.ticked)) all.append(button("Answer", () => press("ticked", {at:row.at, seen:row.seen}), "main"))
         rest.append(...it.buttons.filter(one => one.quiet).map(draw))
     }
     item.append(head, why, lines, ...it.speaks.map(words => node("p", "why", words)), ...shows(it.shows),

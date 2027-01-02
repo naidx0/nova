@@ -142,11 +142,11 @@ def app(program, out):
             # Else the system refuses every page that is not https, in a packed program only.
             "NSAppTransportSecurity": {"NSAllowsArbitraryLoadsInWebContent": True},
             # The system shows these when a page asks, and ends a program that has no such words.
-            "NSAppleEventsUsageDescription": "A command in Nova wants to use another program.",
-            "NSCameraUsageDescription": "A page in Nova wants to use the camera.",
-            "NSLocationUsageDescription": "A page in Nova wants to know where you are.",
-            "NSMicrophoneUsageDescription": "Nova writes what you say, on this Mac alone. A page in Nova may ask for it too.",
-            "NSSpeechRecognitionUsageDescription": "Nova writes what you say into its box. This Mac works it out by itself, and nothing goes out.",
+            "NSAppleEventsUsageDescription": "A command in Nova wants to control another app.",
+            "NSCameraUsageDescription": "A website in Nova wants to use your camera.",
+            "NSLocationUsageDescription": "A website in Nova wants to use your location.",
+            "NSMicrophoneUsageDescription": "Nova uses the microphone for dictation, which is processed on this Mac. Websites in Nova can ask for it too.",
+            "NSSpeechRecognitionUsageDescription": "Nova turns your speech into text. It's processed on this Mac and never sent anywhere.",
             "CFBundleURLTypes": [{"CFBundleURLName": "Nova", "CFBundleURLSchemes": ["nova"]}],
         }, file)
     sign(it)

@@ -166,6 +166,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("library", "own/library"),
     ("skill", "own/skill"),
     ("key", "own/key"),
+    ("memories", "own/memories"),
     ("keyboard", "own/keyboard"),
     ("bell", "own/bell"),
     ("box", "own/box"),

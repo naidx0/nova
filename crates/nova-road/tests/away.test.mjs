@@ -16,7 +16,7 @@ const {asleep, clock} = await import("data:text/javascript;base64," + Buffer.fro
 test("the sign of a computer says whether it is away or only does not answer, and goes on saying it", () => {
     const studio = {nick:"Studio", made:"mac", seen:Date.now() - 5 * 60_000 - 1_000}
     const [away, silent] = [asleep(studio), asleep({...studio, silent:true})]
-    const says = is => `Studio ${is}, last seen 5 min ago. Messages send when it's back online`
+    const says = is => `Studio ${is}, last seen 5 min ago. Messages will be sent when it's back online`
     assert.deepEqual([away, silent].map(it => it.ariaLabel), [says("is offline"), says("isn't responding")])
     clock(silent, Date.now() + 60_000)
     assert.equal(silent.ariaLabel, says("isn't responding").replace("5 min", "6 min"))

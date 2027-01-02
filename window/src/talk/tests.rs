@@ -6930,7 +6930,7 @@ fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     s.run(300.0);
     assert!(
         s.all(".edge-light, .send.stops, .talk-now .shines").is_empty()
-            && s.says(".talk-relay").contains("Messages send when it's back online"),
+            && s.says(".talk-relay").contains("Messages will be sent when it's back online"),
         "{}",
         s.text()
     );
@@ -11563,7 +11563,7 @@ fn an_opened_turn_shows_its_pictures_and_why_a_command_failed() {
     let chapter = s.all(".told-head")[1];
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
-    assert!(s.window.ui.text_content(chapter).ends_with("5 pictures") && tiles(&mut s).is_empty());
+    assert!(s.window.ui.text_content(chapter).ends_with("5 images") && tiles(&mut s).is_empty());
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
     assert_eq!(tiles(&mut s), three);

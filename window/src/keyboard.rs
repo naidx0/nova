@@ -242,7 +242,7 @@ fn a_choice_in_the_settings_is_one_stop_and_the_arrows_go_through_it() {
     // What follows is a choice of its own, and so is what stands before it: the theme is the first of them.
     s.key(Key::Tab, NONE);
     assert!(on(&s, "[id^=lines-]"), "{}", at(&mut s));
-    for next in ["[id^=size-]", "[id^=frame-]"] {
+    for next in ["[id^=size-]", "#glass-slide", "[id^=glass-][role=radio]", "[id^=frame-]"] {
         s.key(Key::Tab, Modifiers { shift: true, ..NONE });
         assert!(on(&s, next), "{next}: {}", at(&mut s));
     }

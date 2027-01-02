@@ -91,7 +91,9 @@ impl Answer {
         match self {
             Self::Refused => Err(refused(())),
             Self::Closed => Err(io::Error::new(io::ErrorKind::ResourceBusy, CLOSED)),
-            Self::Unavailable => Err(io::Error::other("Couldn't connect to the device or open its credential store.")),
+            Self::Unavailable => {
+                Err(io::Error::other("Couldn't connect to the device, or Nova there couldn't open its keys."))
+            }
             answer => Ok(answer),
         }
     }

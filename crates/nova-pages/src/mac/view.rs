@@ -101,7 +101,7 @@ define_class!(
                 ("Give these words to an agent", sel!(givesWords:))
             } else if named("WKMenuItemIdentifierCopyImage").is_some() {
                 self.ivars().at.set(self.convertPoint_fromView(event.locationInWindow(), None));
-                ("Give this picture to an agent", sel!(givesPicture:))
+                ("Give this image to an agent", sel!(givesPicture:))
             } else {
                 ("Give this page to an agent", sel!(givesPage:))
             };

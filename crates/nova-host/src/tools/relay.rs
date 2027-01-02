@@ -167,7 +167,7 @@ fn takes_over(
         None => None,
         Some(id) => match afar::known(w, &host.me, id)? {
             Some(it) => Some(it),
-            None => return refuse(NoCode::Missing, "This computer is no longer connected."),
+            None => return refuse(NoCode::Missing, "That computer was removed from Nova."),
         },
     };
     let Kind::Thread { pick } = &old.kind else { return refuse(NoCode::Invalid, "You can't send messages here.") };
