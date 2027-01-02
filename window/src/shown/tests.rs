@@ -1811,3 +1811,16 @@ fn table_advice_survives_copy_markers_and_another_pass() {
     super::tables(&mut s.window.ui, root);
     assert_eq!(s.all(".answer td.advice > em").len(), 1);
 }
+
+#[test]
+fn table_stacked_headers_copy_as_one_row() {
+    let long = "unbrokenname".repeat(8);
+    let mut s = answer(&format!("Copy:\n\n| Name | Detail | Count |\n|---|---|---|\n| Jam | {long} | 3 |\n"));
+    let table = s.one(".answer .tbl");
+    s.window.ui.set_style(table, "width: 480px; max-width: 480px");
+    s.run(300.0);
+    assert!(s.window.ui.has_class(table, "stacks"));
+    s.press(".answer p");
+    let copied = s.copies_all();
+    assert!(copied.contains("Name\tDetail\tCount\n"), "{copied:?}");
+}
