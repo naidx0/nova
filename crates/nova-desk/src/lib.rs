@@ -3805,6 +3805,7 @@ impl Desk {
             for it in &mut all {
                 if let Some(t) = it.thing.and_then(|id| self.thing(id)) {
                     (it.agent, it.alone) = (self.provider(t.id).to_owned(), t.from != Some(thing));
+                    it.model = self.runs_as(t.id);
                 }
             }
             return all;
@@ -3841,6 +3842,7 @@ impl Desk {
             it.asks |= it.thing.is_some_and(|id| asking.contains(&id));
             // One without a row of its own runs within the program of this session.
             it.agent.clone_from(&own);
+            it.model = self.agent_called(thing, &own);
             it.fresh = it.took.is_some_and(|took| self.new_for(thing, it.since + took));
             self.filled(it);
             // Also one that works on a computer of its own, which can be away while that of its session is there.
@@ -4012,7 +4014,9 @@ impl Desk {
                 .and_then(|it| it.model.as_ref())
                 .or_else(|| picked.and_then(|it| it.model.as_ref()))
                 .map(|id| self.model_called(t.id, id));
+            let model_known = model.is_some();
             it.by = model.into_iter().chain(effort.map(words::effort)).collect::<Vec<_>>().join(" ");
+            it.model = if model_known { it.by.clone() } else { self.runs_as(t.id) };
             it.full = t.fill.as_ref().map(Fill::part);
             // Its call is over: what it had in hand until then is not what came of it.
             if !t.line.is_empty() && (it.took.is_none() || !t.busy()) {

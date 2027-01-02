@@ -475,9 +475,8 @@ fn passes(doc: &mut Document, lines: NodeId, has: Vec<String>) {
     doc.set_state(lines, Had(has));
 }
 
-/// So long the tick of one that is done stands there, and the model of one that begins, in milliseconds.
+/// So long the tick of one that is done stands there, in milliseconds.
 const TICKS: f64 = 1_200.0;
-const NAMED: i64 = 4_000;
 
 /// So long one can take back over the box what went into the project, in milliseconds. Then only in the talk of that helper.
 const UNDO: i64 = 60_000;
@@ -505,11 +504,8 @@ fn stack_of(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Helper], coun
             done.get_or_insert(doc.now);
         }
     }
-    let (clock, now) = (doc.now, now());
+    let clock = doc.now;
     let ticks = |it: &Helper| Some((*stood.0.get(&it.key())?)? + TICKS - clock).filter(|left| *left > 0.0);
-    let named = |it: &Helper| {
-        Some((it.since + NAMED - now) as f64).filter(|left| (1.0..=NAMED as f64).contains(left) && it.took.is_none())
-    };
     let mut seen: Vec<_> = all.iter().filter(|it| it.took.is_none() || ticks(it).is_some()).collect();
     seen.sort_by_key(|it| (!it.asks, it.since, it.thing));
     // A tick that goes in a moment makes no number.
@@ -517,25 +513,12 @@ fn stack_of(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Helper], coun
     let most = if works > signs::MOST { signs::split(works).0 } else { signs::MOST };
     let more = seen.iter().skip(most).filter(|it| it.took.is_none()).count();
     seen.truncate(most);
-    // Whoever needs the person is what the line is about then.
-    let calls = all.iter().any(|it| it.asks || it.failed);
-    let by =
-        all.iter().filter(|_| !calls).filter(|it| !it.by.is_empty() && named(it).is_some()).max_by_key(|it| it.since);
-    let next = all.iter().filter_map(|it| ticks(it).or_else(|| named(it))).reduce(f64::min);
-    let ones: Vec<_> = seen
-        .into_iter()
-        .map(|it| signs::One {
-            key: it.key(),
-            agent: &it.agent,
-            stands: stands(it),
-            name: marks::listed(&[&it.does, &it.by]),
-            thing: it.thing,
-        })
-        .collect();
+    let next = all.iter().filter_map(ticks).reduce(f64::min);
+    // With which model each runs is never in words here: it is under the pointer, and in the glass.
+    let ones: Vec<_> = seen.into_iter().map(one).collect();
     let node = ui!(retain doc, at =>
         <span class="helper-stack">
             {|doc: &mut Document, at| signs::together(doc, at, signs::BOX, &ones, if counts { more } else { 0 })}
-            if let Some(it) = by { <span class="stack-by" exit={ExitTransition::class("bye")}>{&it.by}</span> }
         </span>
     );
     doc.set_state(at, stood);
@@ -682,7 +665,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let ran = it.took.and_then(words::took).map(|took| format!("Took {took}")).unwrap_or_default();
     let whole = if it.whole.is_empty() { &it.does } else { &it.whole };
     let on = it.on.as_ref().map_or("", |it| &*it.1);
-    let title = [marks::listed(&[whole, &it.role, &it.by, on, &steps, &ran]), said, told]
+    let title = [marks::listed(&[whole, &it.role, &it.model, on, &steps, &ran]), said, told]
         .into_iter()
         .filter(|it| !it.is_empty())
         .collect::<Vec<_>>()
@@ -691,7 +674,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let stop = stops(nova, thing, it);
     let (copied, time) = (it.waits() || it.undoes(), |doc: &mut Document, at| time(doc, at, it));
     let sign = |doc: &mut Document, at| {
-        if gave_up { signs::helps(doc, at, &it.agent, Stands::Failed) } else { sign(doc, at, it) }
+        if gave_up { signs::named(doc, at, &it.agent, Stands::Failed, &named(it)) } else { sign(doc, at, it) }
     };
     // Where its session is on that computer too, the line over the box says so for both (decided 67).
     let said = it.away.is_some() && it.away == nova.desk.absent_from(thing);
@@ -778,7 +761,17 @@ pub fn over(doc: &mut Document, at: NodeId, failed: bool, stopped: bool) -> Node
 
 /// The icon of its provider, and how it stands. What its call says goes before what its own row does.
 pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
-    signs::helps(doc, at, &it.agent, stands(it))
+    signs::named(doc, at, &it.agent, stands(it), &named(it))
+}
+
+/// Who it is and with which model, for the pointer.
+fn named(it: &Helper) -> String {
+    marks::listed(&[&it.does, &it.model])
+}
+
+/// One of several in one sign.
+pub fn one(it: &Helper) -> signs::One<'_> {
+    signs::One { key: it.key(), agent: &it.agent, stands: stands(it), name: named(it), thing: it.thing }
 }
 
 /// How it stands, for its sign.
@@ -872,6 +865,7 @@ const START_NOW: &str = "Start now";
 #[derive(PartialEq)]
 struct Cell {
     to: Option<ThingId>,
+    name: String,
     says: String,
     agent: String,
     stands: Stands,
@@ -879,8 +873,9 @@ struct Cell {
 
 impl Cell {
     fn of(it: &Helper) -> Self {
-        let says = marks::listed(&[&it.does, &does(it, None)]);
-        Self { to: it.thing, says, agent: it.agent.clone(), stands: stands(it) }
+        let name = named(it);
+        let says = marks::listed(&[&name, &does(it, None)]);
+        Self { to: it.thing, name, says, agent: it.agent.clone(), stands: stands(it) }
     }
 }
 
@@ -893,7 +888,7 @@ fn comb(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Cell]) -> NodeId 
             on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".comb-one", [&[Key::Left, Key::Up], &[Key::Right, Key::Down]])}>
             for (i, it) in all.iter().enumerate(), key = i {
                 <button class="comb-one" style={format!("--column: {}; --row: {}", (i / ROWS) as f32 + if i % ROWS == 1 { 0.5 } else { 0.0 }, i % ROWS)}
-                    title={it.says.clone()} aria-label={it.says.clone()} disabled={it.to.is_none()} on:click={opens({ let to = it.to; move |n| if let Some(to) = to { helpers::shows(n, thing, to) } })}>{|doc: &mut Document, at| signs::helps(doc, at, &it.agent, it.stands)}</button>
+                    title={it.says.clone()} aria-label={it.says.clone()} disabled={it.to.is_none()} on:click={opens({ let to = it.to; move |n| if let Some(to) = to { helpers::shows(n, thing, to) } })}>{|doc: &mut Document, at| signs::named(doc, at, &it.agent, it.stands, &it.name)}</button>
             }
         </div>
     )

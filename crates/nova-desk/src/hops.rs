@@ -601,7 +601,8 @@ impl Desk {
                 let page = call.helper.and_then(|id| self.helper(id));
                 // One without a page runs within the program of this session.
                 let agent = || self.provider(chat.thing).to_owned();
-                return Some(page.unwrap_or_else(|| Helper { agent: agent(), ..by_call(item, call) }));
+                let model = || self.runs_as(chat.thing);
+                return Some(page.unwrap_or_else(|| Helper { agent: agent(), model: model(), ..by_call(item, call) }));
             }
             Body::Did(did) => did,
             _ => return None,
@@ -636,8 +637,8 @@ impl Desk {
             if what(&it.1.why) == Fares::Done { t.busy() || later() } else { later() }
         });
         if other.is_some() {
-            let Helper { thing, does, role, by, agent, on, alone, .. } = it;
-            return Some(as_it_was(Helper { thing, does, role, by, agent, on, alone, ..Helper::default() }));
+            let Helper { thing, does, role, by, model, agent, on, alone, .. } = it;
+            return Some(as_it_was(Helper { thing, does, role, by, model, agent, on, alone, ..Helper::default() }));
         }
         it.since = item.at;
         // Of one that nobody waits for it is not known when it was through with this.

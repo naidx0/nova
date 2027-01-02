@@ -910,7 +910,7 @@ fn crew(doc: &mut Document, at: NodeId, nova: &Nova, all: &[(ThingId, Fares)], a
         key: id.to_string(),
         agent: nova.desk.provider(id),
         stands: helper(fares, away),
-        name: nova.desk.thing(id).map_or_else(String::new, |it| it.name.clone()),
+        name: marks::listed(&[nova.desk.thing(id).map_or("", |it| &*it.name), &nova.desk.runs_as(id)]),
         thing: None,
     };
     let seen: Vec<_> = all.iter().take(many).map(one).collect();

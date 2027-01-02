@@ -128,8 +128,14 @@ struct Stood(Stands, bool);
 /// The sign of one that runs in this agent. Of one that nobody makes an icon for here, or that is not known yet, it is that of a
 /// session. Nobody hears it: who it is and how it stands say the words beside it.
 pub fn helps(doc: &mut Document, at: NodeId, agent: &str, stands: impl Into<Stands>) -> NodeId {
+    named(doc, at, agent, stands, "")
+}
+
+/// The same where nothing beside it says the model. `name`: what stands under the pointer before how it stands.
+pub fn named(doc: &mut Document, at: NodeId, agent: &str, stands: impl Into<Stands>, name: &str) -> NodeId {
     let stands = stands.into();
-    sign(doc, at, agent, stands, Some(stands.says()).filter(|it| !it.is_empty()), false)
+    let title = marks::listed(&[name, stands.says()]);
+    sign(doc, at, agent, stands, Some(&*title).filter(|it| !it.is_empty()), false)
 }
 
 /// `over`: it lies over the next one, so its shape has an edge, and that of its small sign too.
