@@ -440,8 +440,8 @@ fn the_line_says_what_came_and_what_did_not() {
 fn a_password_that_my_recovery_code_opens_does_not_come_from_a_browser() {
     let (mut s, _) = begins_with(&["Ada"]);
     let all = signed::logins(&mut s.window.nova);
+    all.opens(b"signed by one", &[]).unwrap();
     all.keep(DOOR, "ada", Secret::new("newer-word".into())).unwrap();
-    all.opens(b"signed by one", &[DOOR.into()]).unwrap();
     all.code_is_saved(&all.new_code().unwrap().into_words()).unwrap();
     nova_pages::closes();
     has(&mut s, &["c.example"], &[(DOOR, "ada"), (DOOR, "bob")]);

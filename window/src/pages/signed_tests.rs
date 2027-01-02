@@ -301,7 +301,7 @@ fn who_signed_out_at_the_site_itself_can_do_so_on_all_computers_from_its_page() 
     signed::stands(&mut laptop.window.nova, SHOP, false);
     says(&mut laptop, News::Loaded { ok: true });
     laptop.run(300.0);
-    assert!(laptop.says(".page-sign").contains("You are signed out of shop.example"));
+    assert!(laptop.says(".page-sign").contains("You're signed out of shop.example"));
     laptop.press(ALL);
     laptop.run(300.0);
     assert_eq!(laptop.says(".yes-title"), "Sign out of shop.example on all computers?");
