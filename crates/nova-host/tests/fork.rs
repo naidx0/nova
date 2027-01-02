@@ -352,3 +352,31 @@ async fn what_the_person_gave_the_first_one_stays_when_that_one_is_deleted() {
     let said = w.all(new).find_map(|it| if let Body::Said(it) = &it.body { Some(it.files.clone()) } else { None });
     assert_eq!(said, Some(files));
 }
+
+/// What is put away stays so, what it may not do the other may not either, and a fork can be forked again.
+#[tokio::test]
+async fn of_a_settled_one_and_of_a_fork_and_never_with_more_rights() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, _p) = shop(&mut w, &mut programs, "a", Some("p1")).await;
+    w.ok(Act::RightsHere { thing, rights: Some(Rights::Reads) }).await;
+    w.ok(Act::Settle { id: thing, settled: true, at: None }).await;
+    w.until("it is settled", |w| w.thing(thing).settled).await;
+    let new = fork(&mut w, thing).await;
+    assert!(w.thing(thing).settled && !w.thing(new).settled);
+    let may = |it: &Thing| it.rights.as_ref().map(|it| it.rights);
+    assert_eq!(may(&w.thing(new)), Some(Rights::Reads));
+
+    w.ok(Act::Rename { id: new, name: "Garden".into() }).await;
+    let second = fork(&mut w, new).await;
+    assert_eq!(may(&w.thing(second)), Some(Rights::Reads));
+    assert_eq!(read(&w, second).last().unwrap(), "* Forked from Garden");
+    w.say(second, "What was the number?").await;
+    let mut it = programs.next().await;
+    assert_eq!(it.resume.as_deref(), Some("fork:a-talk at p1"), "a copy of the first one, for the one between never began");
+    it.answer("4711.").await;
+    w.ended(second, 2).await;
+    assert!(w.words(new).len() == w.words(thing).len(), "nothing of it is said anywhere else");
+}
