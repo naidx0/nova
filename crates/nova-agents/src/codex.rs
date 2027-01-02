@@ -130,6 +130,10 @@ impl Agent for Codex {
         })
     }
 
+    fn forks(&self) -> bool {
+        true
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             // Its protocol has a plan, but 0.179.0 gives no model the tool for it. One that comes is passed on.
@@ -329,11 +333,15 @@ impl Agent for Codex {
             if let Some(resume) = &start.resume {
                 open["threadId"] = words::original(resume).unwrap_or(resume).into();
                 open["excludeTurns"] = true.into();
+                if let Some(turn) = words::place(resume) {
+                    open["lastTurnId"] = turn.into();
+                }
             }
             let speak = Speaks {
                 open,
                 resumed: start.resume.is_some(),
                 original: start.resume.as_deref().and_then(words::original).map(Into::into),
+                copies: start.resume.clone().filter(|it| words::original(it).is_some()),
                 rights: start.rights,
                 keeps,
                 ..Speaks::default()
@@ -596,6 +604,8 @@ struct Speaks {
     resumed: bool,
     /// The session that it is to copy.
     original: Option<String>,
+    /// The same as it was told to this driver, with the place.
+    copies: Option<String>,
     /// The person chose `Auto` and it is not there: that is to be said, and the thread that is open still has to be told.
     no_auto: bool,
     asks_anew: bool,
@@ -1034,8 +1044,10 @@ impl Speaks {
                 let holds = result["sandbox"]["type"].as_str().filter(|_| free);
                 self.forbidden = holds.map(|it| it != "dangerFullAccess" || result["approvalPolicy"] == ASKS_FIRST);
                 // A copy in which nothing was said yet may not be kept, so it has its name with its first turn.
-                let copies = self.original.as_deref().map(words::copy_of);
-                desk.ready(copies.or_else(|| self.resumed.then(|| self.thread.clone())), self.model.clone());
+                desk.ready(
+                    self.copies.clone().or_else(|| self.resumed.then(|| self.thread.clone())),
+                    self.model.clone(),
+                );
             }
             (Sent::Thread, Some(error)) if self.resumed && error.contains("no rollout") => {
                 desk.gone(Why::Failed(format!("{LABEL} does not have this talk any more. Go on in a new session.")));
@@ -1695,6 +1707,7 @@ impl Speaks {
         self.steers.drain(..).for_each(|key| desk.steered(&key, why == Why::Done));
         self.leaves(matches!(why, Why::Done), desk);
         self.pids.clear();
+        desk.place(text(&turn["id"]));
         if self.ours.as_deref() == Some(text(&turn["id"])) {
             desk.ended(spent, why);
         } else {

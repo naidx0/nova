@@ -157,6 +157,10 @@ impl Agent for Claude {
         })
     }
 
+    fn forks(&self) -> bool {
+        true
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             let can = Can {
@@ -331,6 +335,8 @@ impl Agent for Claude {
             };
             let original: Option<String> = start.resume.as_deref().and_then(words::original).map(Into::into);
             args.extend(original.is_some().then(|| "--fork-session".into()));
+            let place = start.resume.as_deref().and_then(words::place);
+            args.extend(place.into_iter().flat_map(|it| ["--resume-session-at".into(), it.into()]));
             let (home, folder) = (home_of(self.home.as_ref(), HOME, ".claude"), start.folder.clone());
             let theirs = tokio::task::spawn_blocking(move || settings(home, &folder)).await.unwrap_or_default();
             let speak = Speaks {
@@ -629,6 +635,8 @@ struct Speaks {
     steers: Vec<(String, String)>,
     /// The message that comes in pieces now.
     message: String,
+    /// The last line of its own in this turn, by the number that its log has for it.
+    place: String,
     /// The thought in it that came in pieces, until its line has come.
     thought: String,
     /// Words came in this turn. Its own commands have theirs only at the end of it.
@@ -1288,6 +1296,7 @@ impl Speaks {
 
     /// A whole block. Its words are only new when they did not come in pieces before.
     fn wrote(&mut self, line: &Value, desk: &mut Desk) {
+        self.place = text(&line["uuid"]).into();
         let message = &line["message"];
         let whole = message["id"] != self.message.as_str() && line["error"].is_null();
         for (at, block) in list(&message["content"]).iter().enumerate() {
@@ -1501,6 +1510,7 @@ impl Speaks {
         }
         self.dollars = all.unwrap_or(self.dollars);
         self.ask_plan(desk);
+        desk.place(&std::mem::take(&mut self.place));
         // An end that names nobody is the end of what runs. It is only ours when nothing else can be.
         if !self.is_named(line) && (desk.own() || line["origin"].is_object()) {
             desk.own_ended(Some(spent), why);
