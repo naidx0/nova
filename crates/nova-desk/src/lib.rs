@@ -3675,8 +3675,10 @@ impl Desk {
 
     /// Where somebody is in this talk now: nothing folds under a hand, and it does when that is gone.
     pub fn hand_at(&mut self, thing: ThingId, hand: Hand) {
-        if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
-            chat.hand(hand);
+        let chat = self.chats.iter_mut().find(|c| c.thing == thing);
+        // Who went up does not see the step that runs, and the line over the box names it.
+        if chat.is_some_and(|it| it.hand(hand)) {
+            self.show(Show::Thing(thing));
         }
     }
 
@@ -4048,12 +4050,7 @@ impl Desk {
         let done = it.why == nova_model::Why::Done && it.gave_up.is_none();
         // What proves its work stands in that line instead.
         let plain = done && self.proof(thing, row).is_none();
-        let mut ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
-        // The line of its work says how long it took.
-        let folds = chat.folds_away(end.n);
-        if let Some(it) = ended.as_mut().filter(|_| folds) {
-            it.says = words::DONE.into();
-        }
+        let ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
         Some(Told {
             at: end.at,
             took: chat.took(end),
@@ -4061,7 +4058,7 @@ impl Desk {
             read,
             model,
             newest: chat.last_end() == Some(end.id),
-            says_took: !done || ended.is_some() || folds,
+            says_took: !done || ended.is_some() || plain && chat.folds_away(end.n),
             end: ended,
         })
     }
@@ -4188,8 +4185,8 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
-    /// This row is a step of the part that goes on: so many lines of that part stand over it.
-    pub fn goes_on_under(&self, thing: ThingId, row: usize) -> Option<usize> {
+    /// This row is a step of the part that goes on: so many lines of that part stand over it. And where its turn begins.
+    pub fn goes_on_under(&self, thing: ThingId, row: usize) -> Option<(usize, u64)> {
         self.chat(thing)?.goes_on_under(row)
     }
 
@@ -4758,7 +4755,7 @@ impl Desk {
             // Who reads further up finds it as they left it. What is over folds where they read the end.
             if !near[..front].contains(&thing) && self.chats[at].reads_where().is_none() {
                 self.chats[at].left();
-                self.chats[at].hand(Hand::Away);
+                _ = self.chats[at].hand(Hand::Away);
             }
             if let Some((_, position)) = order.get_mut(&thing) {
                 *position = Some(at);

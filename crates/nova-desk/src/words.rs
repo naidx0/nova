@@ -716,7 +716,7 @@ pub fn named(did: &Did) -> String {
 }
 
 /// An address as one says it: "example.com/prices".
-fn without_scheme(name: &str) -> Option<&str> {
+pub(crate) fn without_scheme(name: &str) -> Option<&str> {
     let at = ["https://", "http://"].iter().find(|it| name.starts_with(**it))?;
     let bare = name[at.len()..].trim_end_matches('/');
     Some(bare.strip_prefix("www.").unwrap_or(bare)).filter(|it| !it.is_empty())
@@ -1724,12 +1724,12 @@ pub fn through(it: &nova_model::Through) -> String {
     format!("{} in {}{helpers}", many(it.steps as usize, "step", "steps"), counts(it.took.max(1_000)))
 }
 
-/// The same however it ended. `fails`: the last run of its tests did.
-pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
-    let after = |says: &str| format!("{says} after {}", counts(took.max(1_000)));
+/// The same however it ended. `fails`: the last run of its tests did. `took`: nothing where another line says it already.
+pub fn outcome(why: &Why, took: Option<Ms>, fails: bool) -> Option<(End, String)> {
+    let after = |says: &str| took.map_or_else(|| says.into(), |it| format!("{says} after {}", counts(it.max(1_000))));
     Some(match why {
         Why::Done if fails => (End::Wrong, after("Ended")),
-        Why::Done => (End::Done, format!("Done in {}", counts(took.max(1_000)))),
+        Why::Done => (End::Done, took.map_or_else(|| DONE.into(), |it| format!("{DONE} in {}", counts(it.max(1_000))))),
         Why::Stopped => (End::Stopped, after("Stopped")),
         Why::CutOff => (End::Stopped, after("Cut off")),
         Why::Failed(_) => (End::Failed, after("Failed")),
@@ -1748,8 +1748,9 @@ pub fn before(times: u32) -> Option<String> {
 }
 
 /// The same of one that did a step of a plan and said that it could not.
-pub fn gave_up(took: Ms) -> (End, String) {
-    (End::Failed, format!("Stopped after {}", counts(took.max(1_000))))
+pub fn gave_up(took: Option<Ms>) -> (End, String) {
+    let after = took.map(|it| format!(" after {}", counts(it.max(1_000)))).unwrap_or_default();
+    (End::Failed, format!("Stopped{after}"))
 }
 
 /// What came of one time that something happened by itself.

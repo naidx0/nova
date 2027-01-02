@@ -478,6 +478,8 @@ pub(crate) struct Chat {
     gave_place: Option<(RowId, RowId)>,
     /// The lines that count with one step alone, and that step.
     lines_of_one: RefCell<HashMap<RowId, RowId>>,
+    /// The steps in each line of several of a kind.
+    bunched: RefCell<HashMap<RowId, Vec<ItemId>>>,
     /// The steps that somebody shut, and whose hand is still there. They go into the line over them when that is gone. Several
     /// only for who reads further up, where nothing folds.
     shut_at: BTreeSet<u64>,
@@ -1336,6 +1338,13 @@ impl Chat {
             to.insert(id);
             return self.refresh(n, n, &[], &[]);
         }
+        if id.part == Part::Bunch && matches!(self.made(id), Some(Made::Quiet { open: true, .. })) {
+            // It is open for one of its steps, too, and shut it has none of them.
+            let its = self.bunched.borrow().get(&id).cloned().unwrap_or_default();
+            self.unfolded.remove(&id);
+            self.unfolded.retain(|it| it.part != Part::Live || !its.contains(&it.item));
+            return self.refresh(n, n, &[], &[]);
+        }
         // A line with one step alone says what that one says, and opens it where it stands.
         let one = self.lines_of_one.borrow().get(&id).copied().filter(|_| !self.is_open(id));
         if let Some(one) = one {
@@ -1756,9 +1765,10 @@ impl Chat {
         [self.chapter, self.lines_went.get()]
     }
 
-    /// Where somebody is now. What waited for them to go folds when they do.
-    pub fn hand(&mut self, hand: Hand) {
-        self.reads_above = hand == Hand::Above;
+    /// Where somebody is now. What waited for them to go folds when they do. Whether they went up from what runs, or came back to it.
+    pub fn hand(&mut self, hand: Hand) -> bool {
+        let above = hand == Hand::Above;
+        let went = std::mem::replace(&mut self.reads_above, above) != above && self.began().is_some();
         let at = match hand {
             Hand::Away => None,
             Hand::At(id) => self.item(id.item).map(|i| i.n),
@@ -1771,15 +1781,16 @@ impl Chat {
         if hand != Hand::Above && !self.shut_at.is_empty() {
             let gone: Vec<_> = self.shut_at.iter().copied().filter(|n| at != Some(*n)).collect();
             self.shut_at.retain(|n| at == Some(*n));
-            let went = gone.into_iter().map(|n| {
+            let lines = gone.into_iter().map(|n| {
                 self.refresh(n, n, &[], &[]);
                 self.lines_went.get()
             });
             // Each says what went in around it. The last one alone can say what stood there before.
-            if let Some(all) = went.reduce(u64::wrapping_add) {
+            if let Some(all) = lines.reduce(u64::wrapping_add) {
                 self.lines_went.set(all);
             }
         }
+        went
     }
 
     /// From this place on it stands, where it stood from `was` on until now: all of the way, or as far as nobody is there.
@@ -3192,12 +3203,19 @@ impl Chat {
 
     /// How many lines of the part that goes on stand over this one of them, or over the words that came after them: these can be its
     /// answer, and until they are the head of what it does next nobody knows.
-    pub(crate) fn goes_on_under(&self, row: usize) -> Option<usize> {
-        let is = |it: &&Slot| it.inside == 2;
-        let last = self.slots.get(row).filter(|it| !self.nova && self.turn_of(it.n).is_none())?;
+    pub(crate) fn goes_on_under(&self, row: usize) -> Option<(usize, u64)> {
+        // Who was sent to help has a line among them.
+        let helps = |it: &Slot| self.of(it).is_some_and(|i| starts(i) || tool_of(i) == Some(&Tool::Agent));
+        let is = |it: &&Slot| it.inside == 2 || helps(it);
+        let last = self.slots.get(row).filter(|_| !self.nova)?;
+        // Over, it stands as it stood until all of it goes into its line.
+        if self.turn_of(last.n).is_some_and(|(_, end)| end < self.stands) {
+            return None;
+        }
+        let first = self.before(last.n).last().map_or(last.n, |i| i.n);
         let over = self.slots[..row].iter().rev().take_while(is).count();
         let words = || over > 0 && self.item(last.id.item).is_some_and(|it| matches!(it.body, Body::Words { .. }));
-        (is(&last) || words()).then_some(over)
+        (is(&last) || words()).then_some((over, first))
     }
 
     /// Which of the steps of the part that goes on stand in sight: the last three, and what still runs over them. `steps`: the place of
@@ -3251,6 +3269,7 @@ impl Chat {
         self.lines_went.set(0);
         // Only those of the chapters that are looked at here: nothing is known of the others, and they stand as they stood.
         self.lines_of_one.borrow_mut().retain(|line, _| self.item(line.item).is_some());
+        self.bunched.borrow_mut().retain(|line, _| self.item(line.item).is_some());
         let mut in_sight = self.in_sight.borrow_mut();
         // Also in the turns before: a hand that comes there would take lines out of theirs again.
         in_sight.retain(|first, _| *first >= self.from());
@@ -3282,7 +3301,10 @@ impl Chat {
                 (head.is_some_and(|it| self.unfolded.contains(&it)), self.is_read(first, until, false));
             let goes_on = until > self.chapter && !self.is_opened(first);
             // One that was opened later shows all of them.
-            let whole = !goes_on && !self.is_open(past) && (only(first) || headed && (by_hand || !read));
+            // Thoughts alone have no line that counts them.
+            let thinks = || self.is_opened(first) && lines.iter().all(|it| !is(&it.1, &|i| !crate::story::is_thought(i)));
+            let whole =
+                !goes_on && !self.is_open(past) && (only(first) || headed && (by_hand || !read) || thinks());
             let sight = in_sight.entry(first).or_default();
             // A thought and what it looks at have the place of the newest line, and the next step takes that. So does who was sent.
             let quiet = |places: &std::ops::Range<u64>| {
@@ -3422,9 +3444,13 @@ impl Chat {
             }
             let at = lines[from].0;
             let id = RowId { part: Part::Bunch, ..slots[at].id };
-            let open = self.is_open(id);
-            let says = words::activity(lines[from..=last].iter().filter_map(|it| self.at(it.1.start)), true);
-            let line = Made::Quiet { says, wrong: false, figure: String::new(), reads: vec![], open };
+            let all: Vec<&Item> = lines[from..=last].iter().filter_map(|it| self.at(it.1.start)).collect();
+            // A step that somebody opened is never out of sight.
+            let open = self.is_open(id) || all.iter().any(|i| self.is_open(RowId { item: i.id, part: Part::Live }));
+            let says = words::activity(all.iter().copied(), true);
+            let reads = crate::story::small(&all, open);
+            let line = Made::Quiet { says, wrong: false, figure: String::new(), reads, open };
+            self.bunched.borrow_mut().insert(id, all.iter().map(|i| i.id).collect());
             let slot = Slot { id, version: version(id, &line), ..slots[at] };
             if open {
                 let same = slots[at..].iter_mut().take_while(|it| it.n == slot.n && it.inside > 0);
@@ -3638,9 +3664,11 @@ impl Chat {
     pub(crate) fn outcome(&self, end: &Item) -> Option<Close> {
         let Body::Ended(ended) = &end.body else { return None };
         let (fails, tests) = self.last_tests(end).unwrap_or_default();
+        // The line of its work says how long it took, or will in a moment.
+        let took = Some(self.took(end)).filter(|_| !self.folds_away(end.n));
         let (is, says) = match ended.why {
-            Why::Done if ended.gave_up.is_some() => words::gave_up(self.took(end)),
-            _ => words::outcome(&ended.why, self.took(end), fails)?,
+            Why::Done if ended.gave_up.is_some() => words::gave_up(took),
+            _ => words::outcome(&ended.why, took, fails)?,
         };
         Some(Close { is, says, tests })
     }

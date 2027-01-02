@@ -280,7 +280,7 @@ fn block(all: &[&Item], (n, from): (u64, u32), told: &mut Vec<Told>) {
 }
 
 /// The pictures that stand small under the line of these. Open it leaves them to the lines under it.
-fn small(all: &[&Item], open: bool) -> Vec<u64> {
+pub(crate) fn small(all: &[&Item], open: bool) -> Vec<u64> {
     all.iter().filter(|i| !open && read_picture(i).is_some()).map(|i| i.n).collect()
 }
 
@@ -340,6 +340,10 @@ pub(crate) fn came_of(steps: &[&Item], wrong: &HashSet<ItemId>) -> (bool, String
     let Says { wrong, figure, changes, .. } = says(steps, wrong);
     if wrong || changes.is_some() || figure.ends_with(" passed") {
         return (wrong, figure, changes);
+    }
+    let seen = steps.iter().filter(|i| has_picture(i)).count();
+    if seen > 0 {
+        return (false, words::many(seen, "picture", "pictures"), None);
     }
     let reads = steps.iter().filter(|i| !failed(i)).filter_map(|i| call(i));
     let read = reads

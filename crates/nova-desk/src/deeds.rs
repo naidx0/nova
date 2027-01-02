@@ -21,7 +21,7 @@ pub enum Uses {
     Search,
     Web,
     /// It did that with something in Nova.
-    Deed,
+    Deed(What),
 }
 
 /// One of the newest things that an agent does, in words of now.
@@ -55,6 +55,10 @@ pub struct Now {
     pub open: Option<Opened>,
     /// A press goes there instead of opening it.
     pub leads: Option<WayTo>,
+    /// The whole address of what these words name short. Empty where they say all of it.
+    pub whole: String,
+    /// Its line says all that is known of it, and there is nothing to open.
+    pub bare: bool,
 }
 
 /// Where the line of a step leads.
@@ -202,7 +206,7 @@ fn says_of(call: &Call, what: For) -> Option<String> {
 
 /// `what`: what its command is for. Whether it went wrong is not said yet: that is so only while nothing put it right.
 pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
-    let (mut sign, mut who, mut runs) = (Uses::Deed, String::new(), false);
+    let (mut sign, mut who, mut runs) = (Uses::Run, String::new(), false);
     let says = match &item.body {
         Body::Call(call) => {
             runs = call.state == CallState::Running;
@@ -218,9 +222,13 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
                 }
                 Tool::Agent => return None,
             };
-            says_of(call, what)?
+            let says = says_of(call, what)?;
+            // Its name stands before these words already.
+            let bare = says.strip_suffix(&format!(" in {who}")).filter(|it| !who.is_empty() && !it.is_empty());
+            bare.map_or_else(|| says.clone(), Into::into)
         }
         Body::Did(did) => {
+            sign = Uses::Deed(did.what);
             format!("{} {}", words::does(did), words::named(did))
         }
         _ => return None,
@@ -251,6 +259,11 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
         inked: vec![],
         open,
         leads: leads(item),
+        whole: match &item.body {
+            Body::Did(did) if words::without_scheme(did.called()).is_some() => did.called().into(),
+            _ => String::new(),
+        },
+        bare: matches!(&item.body, Body::Did(did) if did.no.is_none() || did.found_nothing()),
     })
 }
 
