@@ -269,6 +269,8 @@ fn group_says_what_belongs_together() {
     let mut all = sessions(&mut s, &[("Shop", 4), ("Letters", 3), ("The till", 2)]);
     let shop = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Tea shop".into(), None, 1) };
     all.iter_mut().step_by(2).for_each(|it| it.project = Some(shop.id));
+    // One of a session in no project, as its engine says it. The others say nothing.
+    all[1].project = Some(s.window.nova.desk.thing(all[1].thing).unwrap().workspace);
     let road = s.window.nova.road_for(all[0].thing).unwrap().to_owned();
     s.window.nova.act(|d| d.hear(&road, Down::Rows { rev: 1, rows: vec![Row::Workspace(shop)], anew: false }));
     library(&mut s, &all, 9);
@@ -282,9 +284,14 @@ fn group_says_what_belongs_together() {
     takes(&mut s, "#made-group", "Project");
     assert_eq!(
         (names(&s), s.each(".piece-from")),
-        (vec!["Tea shop".to_owned(), "No project".into()], vec!["5 items".to_owned(), "4 items".into()],)
+        (vec!["Tea shop".to_owned(), "Home".into()], vec!["5 items".to_owned(), "4 items".into()],)
     );
     assert!(s.all(".stack-line").is_empty());
+    // The menu beside it calls that place the same.
+    assert_eq!(menu(&mut s, "#made-project"), ["All", "Tea shop5", "Home1"]);
+    takes(&mut s, "#made-project", "Home");
+    assert_eq!((names(&s), s.says("#made-project")), (vec!["front 1.svg".to_owned()], "Home".into()));
+    takes(&mut s, "#made-project", "All");
     takes(&mut s, "#made-group", "None");
     assert_eq!((s.all(".piece").len(), s.all(".stack").len()), (9, 0));
     takes(&mut s, "#made-group", "Kind");
