@@ -341,3 +341,15 @@ fn a_new_link_is_asked_once_more_for_what_was_looked_for() {
     assert!(again.iter().any(|up| matches!(up, Up::Get { get: Get::Showed { id, .. }, .. } if *id == item)));
     assert!(!w.app.desk.find_due(), "and once is enough");
 }
+
+/// What belongs together stays as it was chosen, and a word of a newer Nova is no reason to lose the whole window.
+#[test]
+fn what_belongs_together_is_kept() {
+    use nova_desk::table::MadeIn;
+    let mut w = World::new(&[vec![]]);
+    assert_eq!(w.app.desk.made_in(), MadeIn::Session);
+    w.app.desk.group_made(MadeIn::None);
+    assert_eq!(w.app.desk.made_in(), MadeIn::None);
+    assert_eq!(serde_json::from_str::<MadeIn>("\"later\"").unwrap(), MadeIn::Session);
+    assert_eq!(serde_json::to_string(&MadeIn::Project).unwrap(), "\"project\"");
+}

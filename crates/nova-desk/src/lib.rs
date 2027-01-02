@@ -4567,6 +4567,15 @@ impl Desk {
         self.places.made_by = by;
     }
 
+    /// What of it belongs together.
+    pub fn made_in(&self) -> table::MadeIn {
+        self.places.made_in
+    }
+
+    pub fn group_made(&mut self, by: table::MadeIn) {
+        self.places.made_in = by;
+    }
+
     pub fn memory_as(&self) -> table::MemoryAs {
         self.places.memory_as
     }

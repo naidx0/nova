@@ -162,6 +162,8 @@ One that is pressed opens over the page: its ground grows from where it was pres
 
 As words it is a page to read: what waits, what is new this week, "You", then each project. One measure, the names are `title`, and under each sentence stands where it comes from. As use there is a wave for each name over four weeks, all by one measure, and under them the agents that had it. Where the counting began within these weeks it says since when, so that an empty wave is not read as "never used".
 
+In the Library what one session made is one stack: its newest on top, and over that the edges of two more at most, 4.5 and 3.5 high, which are plain fills in the room between two rows. So it stands in line with the cards beside it. Pressed, it opens where it is: a line with the logo, the name and "Close" in the place of its row, its cards under that, a hair, and then all that stood in that row or after it. Those glide there, and its cards come out of it; by key all of it is there at once. One is open at a time. "Group" makes stacks of a project or a kind, or none. One group alone is no stack, and while one searches there is none.
+
 In the Library programs are in none of the cards. "Code" in the menu Kind shows them, and Find finds them.
 
 What Nova decides and what agents may do stand far below, without a plate, because those are ways and no memory.

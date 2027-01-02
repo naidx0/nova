@@ -117,6 +117,20 @@ pub enum MadeBy {
     Newest,
 }
 
+/// What belongs together in the Library and is one stack there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeIn {
+    Project,
+    Kind,
+    /// Each stands alone.
+    None,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Session,
+}
+
 /// As what one sees that which Nova knows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
