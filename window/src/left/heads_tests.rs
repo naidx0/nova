@@ -628,6 +628,7 @@ fn pictures_of_heads_by_hand() {
                 for name in ["Shop", "Taxes", "Website"] {
                     s.window.nova.act(|d| d.fold_group(name));
                 }
+                s.window.nova.act(|d| d.fold_default());
                 s.run(600.0);
             }
             let name = |step: &str| format!("heads-{look}-{how}-{step}");
@@ -639,6 +640,10 @@ fn pictures_of_heads_by_hand() {
             moves(&mut s, (from.0, top.1 - 4.0));
             lets_go(&mut s, (from.0, top.1 - 4.0));
             s.still(&name("3-after"));
+            if how == "slim" {
+                s.window.nova.act(|d| d.fold_group("Website"));
+                s.run(600.0);
+            }
             let row = s.all(SESSIONS)[0];
             let from = s.middle(row);
             s.carries(from, (from.0 + 12.0, from.1 + 30.0));
@@ -688,7 +693,7 @@ fn film_of_heads_by_hand() {
     film.runs(&mut s, 50);
     film.lets_go(&mut s, 80);
     for c in "Taxes".chars() {
-        s.key(Key::Char(c), Modifiers::default());
+        s.types(&c.to_string());
         film.runs(&mut s, 14);
     }
     film.runs(&mut s, 20);
