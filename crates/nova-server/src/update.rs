@@ -37,7 +37,7 @@ fn asks(nova: &Nova, comes: &dyn Fn(Version, u8)) -> Said<Result<Option<Version>
     if cfg!(feature = "pretend") && !Places::is_try() {
         return Ok(Ok(None));
     }
-    let source = Source::of(&nova.home).ok_or("Nova does not know where newer versions are.")?;
+    let source = Source::of(&nova.home).ok_or("Nova doesn't know where to get updates.")?;
     let one = File::create(nova.data().join("looks")).map_err(|e| e.to_string())?;
     one.lock().map_err(|e| e.to_string())?;
     Ok(source.watch(&nova.home, &web::get, &sleep, comes))
@@ -56,7 +56,7 @@ fn other(nova: &Nova) -> Option<Id> {
 fn once(nova: &Nova, comes: &dyn Fn(Version, u8)) -> Said<Option<Version>> {
     let found = looks(nova, comes);
     if let Ok(Some(version)) = found {
-        log::says(&format!("Nova {version} is here. It waits until no session works."));
+        log::says(&format!("Nova {version} is ready. It installs when no session is running."));
     }
     found
 }
@@ -128,19 +128,19 @@ pub fn watches(nova: &Nova) {
 
 pub fn update(nova: &Nova, now: bool) -> Said<ExitCode> {
     if !nova.home.looks() {
-        return Err("Updates are off, so nothing was looked for. To turn them on: nova updates on".into());
+        return Err("Updates are off. To turn them on: nova updates on".into());
     }
     let was = Cell::new(None);
     let comes = |version: Version, part: u8| {
         if was.replace(Some(part / 10)) != Some(part / 10) {
-            println!("Nova {version} comes: {part}%");
+            println!("Downloading Nova {version}: {part}%");
         }
     };
     if let Some(version) = looks(nova, &comes)? {
         return changes(nova, version, now);
     }
     let mine = nova.home.now().ok().and_then(|it| it.now).map_or(nova.version, |it| it.version);
-    println!("Nova {mine} is the newest one.");
+    println!("Nova {mine} is the latest version.");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -148,39 +148,39 @@ pub fn update(nova: &Nova, now: bool) -> Said<ExitCode> {
 pub fn changes(nova: &Nova, version: Version, now: bool) -> Said<ExitCode> {
     let data = nova.data();
     if !talk::run(talk::is_there(data))? {
-        println!("Nova {version} is here and counts from the next start on.");
+        println!("Nova {version} is installed and will be used from the next start.");
         return Ok(ExitCode::SUCCESS);
     }
     let there = nova.home.now().map_err(|e| e.to_string())?;
-    let id = there.ready.or(there.now).ok_or("Nova is not in its place any more.")?;
+    let id = there.ready.or(there.now).ok_or("Can't find Nova's files.")?;
     talk::run(talk::makes_room(data, &nova.home.program(id), now, |threads, terminals| {
         let what = match (threads, terminals) {
-            (1, _) => "1 session works".into(),
-            (0, _) => "a terminal has something to do".into(),
-            (n, _) => format!("{n} sessions work"),
+            (1, _) => "1 session is running".into(),
+            (0, _) => "a terminal is busy".into(),
+            (n, _) => format!("{n} sessions are running"),
         };
-        println!("Nova {version} is here and waits, because {what}. It goes on by itself if you leave here now.");
-        println!("To not wait, and cut that off: nova update --now");
+        println!(
+            "Nova {version} is ready and waits because {what}. It installs automatically, even if you close this."
+        );
+        println!("To install now and interrupt them: nova update --now");
     }))?;
     let until = Instant::now() + CHANGES;
     while Instant::now() < until {
         if nova.stopped().exists() {
-            return Err("Nova was stopped meanwhile. The next start goes on with it.".into());
+            return Err("Nova was stopped in the meantime. The update continues at the next start.".into());
         }
         let is = nova.home.now().map_err(|e| e.to_string())?;
         if nova.home.is_bad() == Some(version) {
             let back = is.now.map_or(nova.version, |it| it.version);
-            return Err(format!(
-                "Nova {version} did not run here, so it is {back} again. Nothing of your work is lost."
-            ));
+            return Err(format!("Nova {version} didn't run here, so Nova went back to {back}. Your data is safe."));
         }
         if is.now.is_some_and(|it| it.version == version) && is.tried.is_none() && start::waits(nova, 1) {
-            println!("Nova {version} runs.");
+            println!("Nova {version} is running.");
             return Ok(ExitCode::SUCCESS);
         }
         sleep(Duration::from_millis(100));
     }
-    Err(format!("Nova {version} did not begin. The log may say why: nova log"))
+    Err(format!("Nova {version} didn't start. The log may say why: nova log"))
 }
 
 /// The first word of the program that brings this computer to the newest Nova when its person says so at another one.
@@ -241,13 +241,13 @@ fn comes(nova: &Nova) -> HowNew {
     });
     match left {
         Ok(true) => HowNew::Changes { version },
-        Ok(false) => HowNew::Refused { why: "Nova made no room for it".into() },
+        Ok(false) => HowNew::Refused { why: "Nova didn't make room for it".into() },
         Err(why) => HowNew::Refused { why },
     }
 }
 
 pub fn by_itself(nova: &Nova, on: bool) -> Said<ExitCode> {
     nova.home.look_or_not(on).map_err(|e| e.to_string())?;
-    println!("{}", if on { "Newer versions come by themselves." } else { "Newer versions do not come any more." });
+    println!("{}", if on { "Automatic updates are on." } else { "Automatic updates are off." });
     Ok(ExitCode::SUCCESS)
 }

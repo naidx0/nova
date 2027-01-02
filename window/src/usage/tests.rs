@@ -112,7 +112,7 @@ fn a_mark_in_each_limit_stands_where_even_use_would_be_and_goes_on_with_the_time
     let bar = s.one(".usage-limit .pace[aria-valuenow='34']");
     let says = |s: &Screen, what: &str| s.window.ui.attr(bar, what).unwrap().text().unwrap().into_owned();
     for what in ["title", "aria-valuetext"] {
-        assert_eq!(says(&s, what), "34% used, 71% of the week is over: at this pace it lasts.");
+        assert_eq!(says(&s, what), "34% used, 71% of the week has passed. At this pace it will last.");
     }
     assert_eq!((says(&s, "role"), says(&s, "tabindex")), ("meter".into(), "0".into()));
     // At both ends it stays in the bar.
@@ -657,7 +657,7 @@ fn usage_holds_with_nothing_with_one_and_with_many() {
     before.iter_mut().for_each(|it| it.at -= 20 * 86_400_000);
     spent(&mut s, before.clone());
     assert!(s.all(".usage-total, .usage-counts > span").is_empty(), "one sentence and no zero");
-    assert!(s.says(".usage-week").contains("No agent used any in the last 7 days."), "{}", s.says(".usage-week"));
+    assert!(s.says(".usage-week").contains("No usage in the last 7 days."), "{}", s.says(".usage-week"));
     assert!(s.all(".usage-chart").is_empty());
     for (theme, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
@@ -771,7 +771,7 @@ fn usage_holds_with_nothing_with_one_and_with_many() {
     told(&mut s, before, nova_model::health::Logged { read: 40, ..Default::default() });
     s.run(200.0);
     let says = s.says(".usage-week");
-    assert!(says.contains("Reading the logs, 40%") && !says.contains("No agent used any"), "{says}");
+    assert!(says.contains("Reading the logs, 40%") && !says.contains("No usage in the last"), "{says}");
 }
 
 #[test]
@@ -799,7 +799,7 @@ fn a_press_on_the_bars_opens_usage_and_the_limits_stay_current() {
     s.until("the plan", |s| !s.all(".usage-limit").is_empty());
     s.run(500.0);
     let says = s.says(".usage-seats");
-    for it in ["5 hours", "34%", "new in 1 h 4"] {
+    for it in ["5 hours", "34%", "resets in 1 h 4"] {
         assert!(says.contains(it), "{it} in {says}");
     }
     for it in ["$", "oken", "Used", "30 days", "price"] {
@@ -817,13 +817,13 @@ fn a_press_on_the_bars_opens_usage_and_the_limits_stay_current() {
         ..Used::default()
     };
     s.window.nova.desk.hear(HERE, Down::Plans(vec![plan.clone()]));
-    s.until("how long", |s| s.says(".usage").contains("new in 3 min"));
+    s.until("how long", |s| s.says(".usage").contains("resets in 3 min"));
     std::thread::sleep(std::time::Duration::from_millis(500));
     // The page asked when it opened, and a busy computer answers that only now.
     s.frame();
     s.window.nova.desk.hear(HERE, Down::Plans(vec![plan]));
     s.jump(61.0);
-    assert!(s.says(".usage").contains("new in 2 min"), "{}", s.says(".usage"));
+    assert!(s.says(".usage").contains("resets in 2 min"), "{}", s.says(".usage"));
 
     // Another turn, and the page says what that one left.
     let mut other = s.beside();
@@ -950,10 +950,10 @@ fn only_a_plan_with_limits_has_a_card_and_all_others_share_one_line() {
     used(&mut s);
     set_up(&mut s, &["gemini", "grok", "copilot", "cursor", "opencode", "pretend"]);
     let plans = [
-        "Claude CodeWork, Max5 hours34%new in 3 h 01Week61%new ",
-        "Claude CodeStudio, ProUse5 hours92%new in 3 h 01Week40%new ",
-        "CodexWork, ChatGPT Plus5 hours12%new in 3 h 01Week71%new ",
-        "CodexHome, ChatGPT ProUse5 hours3%new in 3 h 01Week8%new ",
+        "Claude CodeWork, Max5 hours34%resets in 3 h 01Week61%resets ",
+        "Claude CodeStudio, ProUse5 hours92%resets in 3 h 01Week40%resets ",
+        "CodexWork, ChatGPT Plus5 hours12%resets in 3 h 01Week71%resets ",
+        "CodexHome, ChatGPT ProUse5 hours3%resets in 3 h 01Week8%resets ",
     ];
     let all = cards(&mut s);
     let says: Vec<_> = all[..4].iter().map(|it| s.window.ui.text_content(*it)).collect();
@@ -1019,7 +1019,7 @@ fn the_account_in_use_is_named_whatever_is_known_of_it() {
     set_up(&mut s, &[]);
     agents(&mut s, &[], "3", true);
     assert_eq!(s.all(".usage-plan:not(.usage-joins)").len(), 4);
-    assert_eq!(s.says(".usage-besides"), "Also set upClaude Code, Lessons");
+    assert_eq!(s.says(".usage-besides"), "Also connectedClaude Code, Lessons");
     agents(&mut s, &[], "4", true);
     assert!(s.all(".usage-besides").is_empty());
     assert_eq!(s.each(".usage-join"), ["Claude CodeHomeSign in", "AntigravitySign in"]);
@@ -1089,8 +1089,8 @@ fn a_stretch_that_is_over_keeps_its_place_and_is_new_again() {
     let all = cards(&mut s);
     let says: Vec<_> = all[..3].iter().map(|it| s.window.ui.text_content(*it)).collect();
     assert_eq!(all.len(), 4, "{says:?}");
-    assert!(says[0].starts_with("Claude CodeWork, Max5 hoursnew againWeek61%new "), "{says:?}");
-    assert_eq!(says[1], "Claude CodeStudio, ProUse5 hoursnew againWeeknew again");
+    assert!(says[0].starts_with("Claude CodeWork, Max5 hourshas resetWeek61%resets "), "{says:?}");
+    assert_eq!(says[1], "Claude CodeStudio, ProUse5 hourshas resetWeekhas reset");
     let full: Vec<_> =
         in_cards(&mut s, ".usage-limit .usage-full > div").into_iter().map(|it| s.rect(it)[2] > 1.0).collect();
     assert_eq!(full, [false, true, false, false, true, true]);
@@ -1338,8 +1338,8 @@ fn hovering_a_provider_shows_only_its_plans_and_resets() {
     assert_eq!(rows.len(), 4, "{rows:?}");
     assert_eq!(rows[0], "Claude CodeMax");
     assert_eq!(rows[2], "Claude CodePro");
-    assert_eq!(rows[1], "5 hoursnew in 40 min42%");
-    assert_eq!(rows[3], "5 hoursnew in 40 min27%");
+    assert_eq!(rows[1], "5 hoursresets in 40 min42%");
+    assert_eq!(rows[3], "5 hoursresets in 40 min27%");
     if let Ok(folder) = std::env::var("NOVA_PICTURES") {
         s.picture(&std::path::Path::new(&folder).join("usage-provider.png"));
     }
@@ -1352,7 +1352,7 @@ fn hovering_a_provider_shows_only_its_plans_and_resets() {
     let rows = s.each(".foot-body:not(.bye) p");
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0], "CodexChatGPT Plus");
-    assert_eq!(rows[1], "5 hoursnew in 40 min81%");
+    assert_eq!(rows[1], "5 hoursresets in 40 min81%");
     let passing = painted(&s);
     s.run(210.0);
     let end = painted(&s);
@@ -1491,11 +1491,11 @@ fn everything_processed_counts_and_says_its_kinds_and_its_cost() {
     s.press("#usage-quarter");
     // 223,320 for each of the parts of a day, three of them on average for ninety days, a thousand each.
     assert_eq!(s.says(".usage-total"), "60.3B");
-    assert_eq!(s.says(".usage-since").find("Known in full: Claude Code from "), Some(0));
+    assert_eq!(s.says(".usage-since").find("Complete since Claude Code from "), Some(0));
     let words = s.each(".usage-word");
     assert_eq!(
         words,
-        ["Read again from cache58.8B", "Read new241M", "Kept in cache1B", "Written241M60.3M of it thinking"],
+        ["Input from cache58.8B", "Input241M", "Written to cache1B", "Output241M60.3M of it thinking"],
         "the thinking is a part of one of them and no kind beside it"
     );
     let bar = s.rect(s.one(".usage-bar"));
@@ -1513,7 +1513,7 @@ fn everything_processed_counts_and_says_its_kinds_and_its_cost() {
     let free = |it: &String| matches!(it.split(' ').next(), Some("$0" | "$0.00"));
     assert!(!s.each(".usage-cost, .usage-costs").iter().any(free), "{costs:?}");
     let plan = s.window.ui.attr(s.one(".usage-costs"), "title").unwrap().text().unwrap().into_owned();
-    assert_eq!(plan, "Price by the token, without a plan. 1.5B tokens are not in it, as nobody knows their price.");
+    assert_eq!(plan, "What this would cost at pay-per-use prices. Not included: 1.5B tokens with no known price.");
     assert_eq!(s.says(".usage-costs"), "at least $23,317 at list prices", "it does not look as if that was all");
     assert!(s.all(".usage-where").is_empty(), "all of it from elsewhere says the sum once more");
     // The same by days, the last one first, and where there is one of the other list nothing of it is left.
@@ -1585,7 +1585,7 @@ fn what_reading_letters_took_has_a_name_of_its_own() {
     let mut s = opened();
     let now = s.window.nova.desk.now();
     spent(&mut s, daily(now, &[("claude", "claude-opus-5-6", 9_000), ("letters", "claude-haiku-5-5", 1_000)], 1));
-    assert_eq!(s.each(".usage-who"), ["Claude Code", "Reading letters"]);
+    assert_eq!(s.each(".usage-who"), ["Claude Code", "Reading emails"]);
     assert_eq!(s.each(".usage-provider .usage-amount"), ["9k", "1k"]);
     assert!(s.each(".usage-made")[1].starts_with("Haiku 5.5"), "{:?}", s.each(".usage-made"));
 }
@@ -1627,13 +1627,16 @@ fn what_nobody_told_is_not_nothing_and_a_card_says_credits_and_money() {
     assert_eq!(s.each(".usage-extra"), ["Extra usage$12.50 of $50", "Credits42 left"]);
     let (kept, wrote) =
         (|s: &mut Screen| s.each(".usage-word")[2].clone(), |s: &mut Screen| s.each(".usage-word")[3].clone());
-    assert_eq!(kept(&mut s), "Kept in cacheat least3M");
+    assert_eq!(kept(&mut s), "Written to cacheat least3M");
     assert!(wrote(&mut s).ends_with("at least 1M of it thinking"), "{}", wrote(&mut s));
     assert_eq!(s.each(".usage-made"), ["Opus 5.6Anthropic", "GPT-6.3 AstraOpenAI"]);
     let place = s.rect(s.one("#usage-provider-codex"));
     s.press("#usage-provider-codex");
     s.run(400.0);
-    assert_eq!((kept(&mut s), wrote(&mut s)), ("Kept in cachenot told".into(), "Written2Mthinking not told".into()));
+    assert_eq!(
+        (kept(&mut s), wrote(&mut s)),
+        ("Written to cachenot reported".into(), "Output2Mthinking not reported".into())
+    );
     assert_eq!(s.rect(s.one("#usage-provider-codex")), place, "what was pressed stays under the pointer");
     s.press("#usage-provider-codex");
     // The narrowest is what the largest letters leave of 480.
@@ -1768,7 +1771,7 @@ fn a_card_is_asked_again_alone_and_says_that_it_asks_and_how_old_it_is() {
     // What was taken had also the word that something changed.
     s.window.nova.changed(nova_desk::Show::Computers);
     s.run(60.0);
-    assert_eq!(olds(&s), ["Asking", "Asking"], "a computer asks all its programs at once, and so it says");
+    assert_eq!(olds(&s), ["Checking", "Checking"], "a computer asks all its programs at once, and so it says");
     assert_eq!(s.window.ui.focused(), Some(button), "the button under the finger is the same one");
     let new = vec![plan(now, "claude", "max", 35, 61), plan(now, "codex", "plus", 12, 71)];
     s.window.nova.desk.hear(HERE, Down::Got { id: asked.expect("it asks"), got: Ok(Got::Plans(new)) });
@@ -1777,7 +1780,7 @@ fn a_card_is_asked_again_alone_and_says_that_it_asks_and_how_old_it_is() {
     // And by the press itself, in its menu.
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
-    press_line(&mut s, "Look again");
+    press_line(&mut s, "Check again");
     s.until("it was asked and answered", |s| !olds(s).contains(&"Asking".to_owned()));
 }
 
@@ -1859,18 +1862,18 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
     six(&mut s);
     let offers = |s: &Screen| s.each(".pop:not(.closing) [role=\"menuitem\"]");
     let order = [
-        "Look again",
+        "Check again",
         "Add a plan",
         "Sign in",
         "Sign in again",
         "Change account",
         "Sign out",
-        "Name this account",
+        "Rename account",
         "Switch account",
-        "When this plan is used up",
+        "When this plan reaches its limit",
         "Add another account",
-        "Look for an update",
-        "Show where it is kept",
+        "Check for updates",
+        "Show in folder",
         "Remove",
     ];
     for (who, dots) in DOTS {
@@ -1886,13 +1889,13 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
             "codex" => &["Sign in", "Change account", "Switch account"],
             // Their programs keep one sign-in: another one takes its place.
             "antigravity" | "devin" => {
-                &["Sign in", "Sign in again", "Name this account", "Switch account", "Add another account"]
+                &["Sign in", "Sign in again", "Rename account", "Switch account", "Add another account"]
             }
             "grok" => &[
                 "Sign in again",
                 "Change account",
                 "Sign out",
-                "Name this account",
+                "Rename account",
                 "Switch account",
                 "Add another account",
             ],
@@ -1902,7 +1905,7 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
                 "Sign in again",
                 "Change account",
                 "Sign out",
-                "Name this account",
+                "Rename account",
                 "Switch account",
                 "Add another account",
             ],
@@ -1923,7 +1926,7 @@ fn what_is_behind_the_dots_shows_the_folder_names_and_removes() {
     for (who, dots) in DOTS {
         s.window.nova.went.clear();
         s.press(dots);
-        s.choose("Show where it is kept");
+        s.choose("Show in folder");
         let place =
             if who == "claude-2" { s.folder().join("accounts/claude-2") } else { ["/made-up", who].iter().collect() };
         // As the system writes it: on Windows each stroke goes the other way.
@@ -1935,12 +1938,17 @@ fn what_is_behind_the_dots_shows_the_folder_names_and_removes() {
         s.run(300.0);
         let says = s.each(".pop:not(.closing) .mi").concat();
         let name = if who == "claude-2" { "Remove Studio" } else { "from Nova" };
-        assert!(says.contains(name) && says.contains("stays") && says.contains("Keep it"), "{who}: {says}");
-        s.choose("Keep it");
+        assert!(
+            says.contains(name)
+                && (says.contains("stays") || says.contains("stay signed in"))
+                && says.contains("Cancel"),
+            "{who}: {says}"
+        );
+        s.choose("Cancel");
         s.run(300.0);
     }
     s.press(DOTS[1].1);
-    s.choose("Name this account");
+    s.choose("Rename account");
     s.run(400.0);
     assert_eq!(s.all("#account-name").len(), 1, "one writes at once");
     s.key(Key::Escape, Modifiers::default());
@@ -1982,13 +1990,13 @@ fn the_dots_of_a_card_switch_add_sign_out_and_remove() {
     assert_eq!(
         offers(&s),
         [
-            "Look again",
+            "Check again",
             "Sign in again",
-            "Name this account",
+            "Rename account",
             "Switch account",
-            "When this plan is used up",
+            "When this plan reaches its limit",
             "Add another account",
-            "Look for an update",
+            "Check for updates",
             "Remove"
         ],
         "its command to sign out is empty"
@@ -2118,7 +2126,7 @@ fn pictures() {
                         ..Default::default()
                     }];
                 }
-                "grok" => (it.no, it.at) = ("You are signed out of Grok.".into(), now - 3 * 3_600_000),
+                "grok" => (it.no, it.at) = ("You're signed out of Grok.".into(), now - 3 * 3_600_000),
                 _ => {}
             }
         }

@@ -71,11 +71,11 @@ fn a_meeting_stands_in_the_inbox_like_a_letter_until_one_clears_it() {
 fn a_meeting_that_broke_off_says_so_in_its_line_and_when_it_is_open() {
     let (mut s, row) = with_a_meeting(&HARVEST[..HARVEST.find(" forty boxes").unwrap()]);
     let about = line(&s, row)[2].clone();
-    assert!(about.starts_with("Broke off after 30 min. "), "{about}");
+    assert!(about.starts_with("Cut short after 30 min. "), "{about}");
     s.press_with(row, PointerButton::Primary);
     s.until("its words", |s| s.all(".mail-open .mail-word").len() == 3);
     let says = s.says(".mail-met");
-    assert!(says.starts_with("Ada Byron, Bo Ek and Cleo Marsh. Broke off after 30 min, "), "{says}");
+    assert!(says.starts_with("Ada Byron, Bo Ek and Cleo Marsh. Cut short after 30 min, "), "{says}");
 }
 
 /// The same way as a letter: before one lets go one reads what will happen, and nothing is sent.
@@ -86,7 +86,7 @@ fn a_meeting_is_pulled_onto_a_session_and_begins_a_new_one() {
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
     assert!(s.says(".carried.gives").contains("The harvest"), "{}", s.says(".carried"));
-    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".gives-to"));
+    assert!(s.says(".gives-to").starts_with("Send to "), "{}", s.says(".gives-to"));
     lets_go(&mut s, to);
     s.press(".session .what");
     s.until("it lies in the box", |s| s.says(".chip-letter") == "The harvest");

@@ -215,7 +215,7 @@ pub(crate) struct Access {
 }
 
 fn locked<T>(lock: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
-    lock.lock().map_err(|_| io::Error::other("Nova could not open the device list."))
+    lock.lock().map_err(|_| io::Error::other("Couldn't open the device list."))
 }
 
 fn peer(peers: &mut Vec<Peer>, id: EndpointId) -> &mut Peer {
@@ -613,7 +613,7 @@ impl Access {
                 result = removal::finish(dir.join(removal::name(id)));
             }
         } else if matches!(hold, Some(Err(_))) {
-            result = Err(io::Error::other("Nova could only remove the device until restart. Try again."));
+            result = Err(io::Error::other("The device was only removed until Nova restarts. Try again."));
         }
         let mut book = locked(&self.book)?;
         let current = book.saving.take().ok_or_else(|| refused(()))?;

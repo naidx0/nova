@@ -259,11 +259,11 @@ fn page_of(step: Step) -> List {
 fn name(nova: &Nova, step: Step) -> String {
     match step {
         Step::Agent => agent(nova).1.map_or_else(|| "Agent".into(), |it| it.label.clone()),
-        Step::Bookmarks => "Bookmarks and sites".into(),
+        Step::Bookmarks => "Bookmarks and history".into(),
         Step::Passwords => "Passwords".into(),
         Step::Services => "Services".into(),
-        Step::Allows => "What this Mac allows".into(),
-        Step::Computer => "A second computer".into(),
+        Step::Allows => "Mac permissions".into(),
+        Step::Computer => "Another computer".into(),
         Step::Phone => "Phone".into(),
     }
 }
@@ -272,15 +272,15 @@ fn asks(nova: &Nova, step: Step) -> String {
     match step {
         Step::Agent => match agent(nova).1 {
             Some(it) if !nova.see::<Cards>().others => format!("Sign in to {}", it.label),
-            _ if first::comes(nova).is_some_and(|it| it.1) => "It did not install".into(),
+            _ if first::comes(nova).is_some_and(|it| it.1) => "Couldn't install it".into(),
             _ => "Which plan do you have?".into(),
         },
-        Step::Bookmarks => "Your bookmarks and sites".into(),
-        Step::Passwords => "Your passwords".into(),
-        Step::Services => "What you work with".into(),
-        Step::Allows => "What this Mac allows".into(),
-        Step::Computer => "Go on at a second computer".into(),
-        Step::Phone => "Your phone".into(),
+        Step::Bookmarks => "Import bookmarks and history".into(),
+        Step::Passwords => "Import passwords".into(),
+        Step::Services => "Connect your apps".into(),
+        Step::Allows => "Mac permissions".into(),
+        Step::Computer => "Add another computer".into(),
+        Step::Phone => "Add your phone".into(),
     }
 }
 
@@ -294,7 +294,7 @@ fn button(nova: &Nova, step: Step, how: How) -> &'static str {
         Step::Bookmarks if !missing(nova).is_empty() => "Try again",
         Step::Agent if how == How::Open => "Choose",
         Step::Agent => "Sign in",
-        Step::Bookmarks | Step::Passwords => "Bring over",
+        Step::Bookmarks | Step::Passwords => "Import",
         Step::Services => "Connect",
         Step::Allows => "Allow",
         Step::Computer | Step::Phone => "Add",
@@ -383,7 +383,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     <h3 class="card-head">{asks(nova, step)}</h3>
                     {|doc: &mut Document, at| wide(doc, at, nova, step)}
                     <div class="card-ends">
-                        if step == Step::Agent && all { <button id="card-else" class="act bare" on:click={press(super::connected::all_agents)}>"Something else"</button> }
+                        if step == Step::Agent && all { <button id="card-else" class="act bare" on:click={press(super::connected::all_agents)}>"Other"</button> }
                         <button id="card-later" class="act bare" on:click={press(move |n| later(n, step))}>"Not now"</button>
                     </div>
                 </section>
@@ -400,12 +400,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, step: Step, steps: &Steps) -
     let lacks = matches!(how, How::Open | How::Calls);
     let all_done = steps.open() == 0;
     let says: String = match how {
-        How::Comes if step == Step::Bookmarks => "Comes over".into(),
-        How::Comes => "Comes".into(),
-        How::Unknown => "Not known".into(),
+        How::Comes if step == Step::Bookmarks => "Importing".into(),
+        How::Comes => "Installing".into(),
+        How::Unknown => "Unknown".into(),
         How::Calls if step == Step::Agent && first::did_not(nova).is_some() => "Not signed in yet".into(),
         How::Open if step == Step::Bookmarks => {
-            missing(nova).first().map(|it| format!("{it} did not come")).unwrap_or_default()
+            missing(nova).first().map(|it| format!("Couldn't import {it}")).unwrap_or_default()
         }
         _ => String::new(),
     };
@@ -472,7 +472,7 @@ fn wide(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
                     <div>{|doc: &mut Document, at| {
                         let (why, came) = match set_up::went(nova, name) {
                             set_up::Went::Wrong(why) => (why, false),
-                            set_up::Went::Nothing if missing.contains(&name) => ("It did not come over", false),
+                            set_up::Went::Nothing if missing.contains(&name) => ("Couldn't import", false),
                             it => ("", it == set_up::Went::Came),
                         };
                         let word = begins.filter(|_| last == Some(name));
@@ -487,22 +487,28 @@ fn wide(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
         }
         Step::Services => {
             let all: Vec<_> = d.fills().map(|it| it.0.name.to_owned()).collect();
-            row(doc, at, icon(Icon::Plug), "Mail, tasks and messages", &nova_desk::words::and(all), begins, false)
+            row(doc, at, icon(Icon::Plug), "Email, tasks and messages", &nova_desk::words::and(all), begins, false)
         }
-        Step::Allows => {
-            row(doc, at, icon(over::rights::SIGN), "See, press and listen", "Your Mac asks for each", begins, false)
-        }
+        Step::Allows => row(
+            doc,
+            at,
+            icon(over::rights::SIGN),
+            "Screen, control and microphone",
+            "macOS asks for each one",
+            begins,
+            false,
+        ),
         Step::Computer => {
             let here = connected::here(d);
             let own = here.map(|at| {
                 (d.nick(at), d.own_computers().iter().find(|it| it.0 == at).map(|it| marks::computer(it.1.made)))
             });
             ui!(retain doc, at => <div class="card-rows">
-                if let Some((name, Some(sign))) = own { <div>{|doc: &mut Document, at| row(doc, at, icon(sign), &name, "This one", None, true)}</div> }
+                if let Some((name, Some(sign))) = own { <div>{|doc: &mut Document, at| row(doc, at, icon(sign), &name, "This computer", None, true)}</div> }
                 <div>{|doc: &mut Document, at| row(doc, at, icon(marks::computer(Default::default())), "Your other computer", "", begins, false)}</div>
             </div>)
         }
-        Step::Phone => row(doc, at, icon(Icon::Phone), "Your phone", "Its camera reads a picture here", begins, false),
+        Step::Phone => row(doc, at, icon(Icon::Phone), "Add your phone", "Scan a code with its camera", begins, false),
     }
 }
 
@@ -523,13 +529,13 @@ fn wide_agent(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 <div class="card-row">
                     <i class="card-row-sign"><i:{marks::agent(&it.name)}/></i>
                     <span class="card-row-words"><span class="card-row-name fades">{&it.label}</span>if !second(it).is_empty() { <span class="card-row-second">{second(it)}</span> }</span>
-                    <button id="card-other" class="act bare" on:click={press(|n| { n.my::<Cards>().others = true; keeps_the_keys(n); })}>"Another plan"</button>
+                    <button id="card-other" class="act bare" on:click={press(|n| { n.my::<Cards>().others = true; keeps_the_keys(n); })}>"Choose another plan"</button>
                     {|doc: &mut Document, at| white(doc, at, (Step::Agent, "Sign in"))}
                 </div>
             } else if stopped {
                 <div class="card-row">
-                    <span class="card-row-words"><span class="card-row-second">"The page where it began says why"</span></span>
-                    <button id="card-do" class="act main" on:click={press(first::goes_there)}>"Show it"</button>
+                    <span class="card-row-words"><span class="card-row-second">"See the sign-in page for details"</span></span>
+                    <button id="card-do" class="act main" on:click={press(first::goes_there)}>"Show"</button>
                 </div>
             } else {
                 <div class="card-plans">

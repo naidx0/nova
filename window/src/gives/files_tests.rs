@@ -69,10 +69,10 @@ fn a_file_from_outside_is_let_go_on_a_session_in_the_list() {
     let path = file(&s, "prices.txt");
     let at = over(&mut s, all[0]);
     comes(&mut s, at, 1);
-    assert_eq!((s.says(".gives-to"), s.all(".window-takes").len()), ("Give to Till".into(), 0));
+    assert_eq!((s.says(".gives-to"), s.all(".window-takes").len()), ("Send to Till".into(), 0));
     drops(&mut s, at, &[&path]);
     assert_eq!(files(&s, all[0]), [path.display().to_string()]);
-    assert_eq!((s.window.nova.desk.front(), s.window.nova.note()), (View::Thing(all[1]), Some("Given to Till")));
+    assert_eq!((s.window.nova.desk.front(), s.window.nova.note()), (View::Thing(all[1]), Some("Sent to Till")));
     assert_eq!(s.window.nova.desk.tabs().len(), 2, "and no new session has it too");
     nothing_is_left(&s);
     s.press("#note-undo");
@@ -170,7 +170,7 @@ fn files_go_to_whom_one_read_when_the_list_changes_in_the_middle() {
         d.front().thing().unwrap()
     });
     s.run(600.0);
-    assert_eq!(s.says(".gives-to"), "Give to Till");
+    assert_eq!(s.says(".gives-to"), "Send to Till");
     drops(&mut s, at, &[&path]);
     assert_eq!((files(&s, all[0]).len(), files(&s, all[1]).len(), files(&s, new).len()), (1, 0, 0));
     nothing_is_left(&s);
@@ -188,7 +188,7 @@ fn a_file_that_is_gone_when_it_is_let_go_lies_nowhere_and_that_is_said() {
     lets_go(&mut s, to);
     s.run(400.0);
     assert_eq!((files(&s, other).len(), s.all(".carried").len()), (0, 0));
-    assert_eq!(s.window.nova.note(), Some("notes.md is not there any more."));
+    assert_eq!(s.window.nova.note(), Some("notes.md no longer exists."));
 }
 
 /// A session in a folder of its own whose answer made a file, and one before it, "Till on one page".
@@ -221,7 +221,7 @@ fn a_file_goes_from_an_answer_to_another_session() {
     let (from, to) = (s.middle(card), over(&mut s, other));
     s.carries(from, to);
     assert_eq!(s.says(".carried .fades:not(.gives-to)"), "notes.md");
-    assert_eq!(s.says(".gives-to"), "Give to Till on one page");
+    assert_eq!(s.says(".gives-to"), "Send to Till on one page");
     s.key(Key::Escape, Modifiers::default());
     s.run(400.0);
     assert_eq!((files(&s, other).len(), s.all(".carried").len()), (0, 0));
@@ -264,7 +264,7 @@ fn a_file_of_an_answer_is_given_by_its_menu() {
     let card = s.one(".made-go");
     s.press_with(card, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Give to\u{2026}");
+    s.choose("Send to\u{2026}");
     s.run(300.0);
     assert_eq!(s.each(".pop:not(.closing) .mi")[..2], ["New session", "Edit notes.md Mine"]);
     s.choose("Till on one page");

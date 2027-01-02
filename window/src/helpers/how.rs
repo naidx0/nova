@@ -24,7 +24,7 @@ pub fn briefly(d: &Desk, id: ThingId) -> String {
     // Before all of them what it follows, or that nobody knows how it ran.
     let whole = d.how_it_ran(id);
     let first = whole.first().filter(|_| whole.len() > runs.len()).map(|it| it.0.join(", "));
-    let more = (before > 0).then(|| format!("and {before} before"));
+    let more = (before > 0).then(|| format!("and {before} earlier"));
     let it = d.helper(id);
     let ended = it.and_then(|it| Some(format!("Ended {}", d.at_the_wall(it.since + it.took?))));
     let all = first.into_iter().chain(runs[before..].iter().map(says)).chain(more).chain(ended);

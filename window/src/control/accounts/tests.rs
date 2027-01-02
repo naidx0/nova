@@ -25,6 +25,7 @@ fn home(s: &Screen, id: &str) -> PathBuf {
 fn connected(s: &mut Screen) {
     s.press("#settings");
     s.press("#to-connections");
+    s.home();
     s.until("the agent", |s| s.all("[id^=\"program-\"]").len() == 1);
     s.opens("[id^=\"program-\"]");
     s.until("the button", |s| !s.all(SWITCH).is_empty());
@@ -78,9 +79,13 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
     // What comes along is said where the pointer rests and not under the button.
     let new = s.all("#account-new")[0];
     assert!(
-        s.window.ui.attr(new, "title").and_then(|it| it.text().map(|it| it.contains("come along"))).unwrap_or_default()
+        s.window
+            .ui
+            .attr(new, "title")
+            .and_then(|it| it.text().map(|it| it.contains("Your instructions carry over")))
+            .unwrap_or_default()
     );
-    assert!(!s.says(".accounts").contains("come along"), "{}", s.says(".accounts"));
+    assert!(!s.says(".accounts").contains("Your instructions carry over"), "{}", s.says(".accounts"));
     s.shots("accounts-one", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
 
     s.press("#account-new");
@@ -190,7 +195,7 @@ fn at_a_limit_another_account_is_a_press_and_never_comes_by_itself() {
     // Only the one with the limit has a card, since 27 December ("not signed in" and "says no limit" were horrible). The one
     // in use now stands in the quiet line, and the card changes it.
     assert!(s.each(".usage-about")[0].starts_with("Account 1"), "{:?}", s.each(".usage-about"));
-    assert_eq!((s.all(".usage-limit").len(), s.says(".usage-besides")), (1, "Also set upPretend, Account 2".into()));
+    assert_eq!((s.all(".usage-limit").len(), s.says(".usage-besides")), (1, "Also connectedPretend, Account 2".into()));
     s.press("#plan-more-pretend");
     s.choose("Switch account");
     s.run(300.0);
@@ -207,7 +212,7 @@ fn log(s: &Screen) -> String {
 /// A message that waits at the limit has no card, and beside it stands until when, and the way to another account.
 fn waits_with_a_way_on(s: &mut Screen, says: &str) {
     s.until("it waits", |s| s.says(".pane.on").contains(says));
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
     assert_eq!(s.each(".pane.on .talk-does [id^=\"other-account-\"]"), ["Switch account"]);
     assert!(s.all(".pane.on .goes-on").is_empty(), "it goes by itself");
 }
@@ -265,7 +270,7 @@ fn what_waits_at_a_limit_goes_at_once_with_the_account_that_is_chosen_there() {
                 let all = s.each(".pane.on .answer");
                 all.len() == said.len() && all.iter().zip(said).all(|(is, it)| is.contains(it))
             });
-            assert!(!s.says(".pane.on").contains("Plan opens"));
+            assert!(!s.says(".pane.on").contains("Plan resets"));
         }
         assert!(log(&s).contains("home pretend-2"));
     }
@@ -281,7 +286,7 @@ fn at_its_limit_nothing_moves() {
     // The second one is the last thing said there, and nothing answers it before the plan opens.
     for says in ["First", "And a photo of it"] {
         s.say(says);
-        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
         s.run(1_000.0);
         s.still("at-its-limit");
         assert!(!crate::signs::at_work(&s.window.ui), "{says}: a sign says that somebody works");
@@ -318,7 +323,7 @@ fn two_sessions_whose_messages_wait_both_say_until_when() {
             s.press("#new-tab");
             s.run(100.0);
             s.say(says);
-            s.until("it waits", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+            s.until("it waits", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
             (s.window.nova.here().unwrap(), says)
         });
         for (it, says) in all {
@@ -327,7 +332,7 @@ fn two_sessions_whose_messages_wait_both_say_until_when() {
             if both {
                 waits_with_a_way_on(&mut s, says);
             }
-            s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+            s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
             assert_eq!(s.text().contains("ccount"), both);
         }
     }
@@ -337,7 +342,7 @@ fn two_sessions_whose_messages_wait_both_say_until_when() {
 #[test]
 fn an_account_without_a_plan_offers_another_sign_in_and_another_plan() {
     const NONE: &str = "fail Your account does not have access to Pretend. Subscribe at https://example.test/upgrade.";
-    let ways = ["Sign in with another account", "Another plan"];
+    let ways = ["Sign in with another account", "Choose another plan"];
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let mut s = several();
     s.run(200.0);
@@ -431,7 +436,7 @@ fn a_limit_says_the_hour_of_this_place_before_anything_else_was_opened() {
         |from: chrono::DateTime<chrono::Local>| (from + chrono::Duration::minutes(60)).format("%-H:%M").to_string();
     let before = chrono::Local::now();
     s.say("limit 60");
-    s.until("at its limit", |s| s.says(".talk").contains("opens again"));
+    s.until("at its limit", |s| s.says(".talk").contains("Resets"));
     let (said, after) = (s.says(".talk"), chrono::Local::now());
     assert!(said.contains(&hour(before)) || said.contains(&hour(after)), "{said}, and here it is {after}");
 }

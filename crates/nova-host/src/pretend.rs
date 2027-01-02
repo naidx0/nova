@@ -481,7 +481,7 @@ impl Pretend {
                     Event::Gone(Why::Failed(why))
                 }
                 "lost" if start.resume.is_some() => {
-                    Event::Gone(Why::Failed("Pretend does not have this talk any more. Go on in a new session.".into()))
+                    Event::Gone(Why::Failed("Pretend no longer has this session. Start a new one.".into()))
                 }
                 _ => Event::Ready { resume: Some(talk), model: Some(model.into()) },
             };
@@ -1386,7 +1386,7 @@ impl Talk {
                     .await?
                 }
                 "reaches" => self.reaches(rest).await?,
-                "choose" | "free" | "also" => {
+                "choose" | "free" | "also" | "picks" => {
                     let choice = |option: &str| {
                         let (label, note) = option.split_once(": ").unwrap_or((option, ""));
                         Choice { label: label.into(), note: note.into() }
@@ -1399,7 +1399,8 @@ impl Talk {
                         None => ("Which one?".into(), rest),
                     };
                     let options = rest.split(", ").filter(|it| !it.is_empty()).map(choice).collect();
-                    let kind = AskKind::Choice { options, many: false, free: step != "choose" };
+                    let (many, free) = (step == "picks", matches!(step, "free" | "also"));
+                    let kind = AskKind::Choice { options, many, free };
                     if step == "also" {
                         self.asks(kind, &asks).await?;
                     } else {

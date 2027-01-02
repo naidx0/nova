@@ -14,7 +14,7 @@ const MOST: usize = 60;
 const NEWS: [&str; 6] = ["issues", "pages", "comments", "errors", "deployments", "messages"];
 
 /// What goes there by a press of the person, and what that would do.
-const GOES: [(&str, &str); 2] = [("answers", "send your answers"), ("states", "change how something stands")];
+const GOES: [(&str, &str); 2] = [("answers", "send your answers"), ("states", "change an item's status")];
 
 /// What comes from each, one of it and several.
 const BROUGHT: [(&str, &str, &str); 5] = [
@@ -29,16 +29,13 @@ const BROUGHT: [(&str, &str, &str); 5] = [
 pub fn row(d: &Desk, it: &Server) -> Option<(String, bool)> {
     let key = services::known(it)?.key;
     let Some((_, one, many)) = BROUGHT.iter().find(|of| of.0 == key).filter(|_| it.mail == Some(true)) else {
-        return it.is_open().then(|| ("Your agents can use it".into(), false));
+        return it.is_open().then(|| ("Available to your agents".into(), false));
     };
     if changed(it) {
-        return Some((
-            format!("{} changed its tools. A Nova update brings this back", services::known(it)?.name),
-            true,
-        ));
+        return Some((format!("{} changed its tools. This needs a Nova update", services::known(it)?.name), true));
     }
     if failed(it).is_some() {
-        return Some((format!("Its {many} did not load"), true));
+        return Some((format!("Couldn't load {many}"), true));
     }
     let came = d.came();
     let wrong = |of: &[&str]| it.brings.iter().find(|one| !reads(one) && of.contains(&&*one.what));
@@ -48,13 +45,13 @@ pub fn row(d: &Desk, it: &Server) -> Option<(String, bool)> {
     let alone = d.servers().iter().filter(same).count() < 2;
     Some((
         if it.brings.is_empty() {
-            format!("Loading its {many}")
+            format!("Loading {many}")
         } else if came.stream().is_none() || !alone {
-            lacks.map_or(format!("New {many} come to the Inbox"), |it| format!("Its {it} did not load"))
+            lacks.map_or(format!("New {many} go to the Inbox"), |it| format!("Couldn't load {it}"))
         } else {
             let open = came.feed(key).map_or(0, |feed| feed.open) as usize;
             match lacks {
-                Some(lacks) => format!("{}, {lacks} did not load", words::many(open, one, many)),
+                Some(lacks) => format!("{}, couldn't load {lacks}", words::many(open, one, many)),
                 // What was old when one connected is there, too, and is no news.
                 None if open == 0 => format!("No new {many}"),
                 None => format!("{} in the Inbox", words::many(open, one, many)),
@@ -85,14 +82,14 @@ pub fn says(it: &Server) -> Option<String> {
     let bad = it.brings.iter().filter(|one| !reads(one) && GOES.iter().all(|(what, _)| one.what != *what));
     let bad = words::and(bad.map(|one| if one.what == "me" { "who you are" } else { &one.what }.into()).collect());
     let but =
-        if it.brings.iter().any(|one| matches!(one.went, Went::Lacks(_))) { ", but not all about them" } else { "" };
+        if it.brings.iter().any(|one| matches!(one.went, Went::Lacks(_))) { ", but not every detail" } else { "" };
     let reads = match (good.is_empty(), bad.is_empty()) {
         (true, true) => return None,
-        (false, true) => format!("Nova reads {good} there{but}."),
-        (true, false) => format!("Nova cannot read {bad} there yet."),
-        (false, false) => format!("Nova reads {good} there{but}. It cannot read {bad} yet."),
+        (false, true) => format!("Nova can read {good}{but}."),
+        (true, false) => format!("Nova can't read {bad} yet."),
+        (false, false) => format!("Nova can read {good}{but}. It can't read {bad} yet."),
     };
-    Some(if goes.is_empty() { reads } else { format!("{reads} It cannot {goes} yet.") })
+    Some(if goes.is_empty() { reads } else { format!("{reads} It can't {goes} yet.") })
 }
 
 fn reads(one: &Brings) -> bool {
@@ -107,23 +104,23 @@ pub fn comes(it: &Server) -> bool {
 /// Which of the fixed calls found their tool, and which did not.
 pub fn report(it: &Server) -> String {
     let name = services::known(it).map_or("a service", |it| it.name);
-    let mut all = vec![format!("What came in at {name}")];
+    let mut all = vec![format!("New from {name}")];
     all.extend(it.brings.iter().map(|one| {
         let how = match &one.went {
             Went::Well => "well".into(),
             Went::NoTool => "no tool with that name".into(),
-            Went::Changes => "does not say that it only reads".into(),
-            Went::Wants(what) => format!("wants to be told {}", what.join(", ")),
-            Went::Refused => "the service said no, or nothing".into(),
-            Went::Strange(what) => format!("not read, its answer has no {}", what.join(", ")),
-            Went::Lacks(what) => format!("read, but its answer has no {}", what.join(", ")),
+            Went::Changes => "isn't marked as read-only".into(),
+            Went::Wants(what) => format!("requires {}", what.join(", ")),
+            Went::Refused => "the service refused or didn't respond".into(),
+            Went::Strange(what) => format!("not read, the response has no {}", what.join(", ")),
+            Went::Lacks(what) => format!("read, but the response has no {}", what.join(", ")),
         };
         let tool = one.tool.as_ref().map(|tool| format!("{tool}, ")).unwrap_or_default();
         format!("{}: {tool}{how}", one.what)
     }));
     if it.brings.iter().any(|one| one.went != Went::Well) {
         let reads: Vec<_> = it.tools.iter().filter(|tool| tool.reads).take(MOST).map(|tool| &*tool.name).collect();
-        all.push(format!("Its tools that read: {}", if reads.is_empty() { "none".into() } else { reads.join(", ") }));
+        all.push(format!("Its read-only tools: {}", if reads.is_empty() { "none".into() } else { reads.join(", ") }));
     }
     all.join("\n")
 }
@@ -174,30 +171,30 @@ mod tests {
         assert_eq!(says(vec![]), None, "before it looked nobody knows");
         let issues = || one("issues", Some("list_issues"), Went::Well);
         let comments = |went| one("comments", None, went);
-        assert_eq!(says(vec![issues(), comments(Went::Well)]).unwrap(), "Nova reads issues and comments there.");
+        assert_eq!(says(vec![issues(), comments(Went::Well)]).unwrap(), "Nova can read issues and comments.");
         assert_eq!(
             says(vec![issues(), comments(Went::NoTool)]).unwrap(),
-            "Nova reads issues there. It cannot read comments yet."
+            "Nova can read issues. It can't read comments yet."
         );
         let teams = one("teams", None, Went::Refused);
-        assert_eq!(says(vec![teams.clone()]).unwrap(), "Nova cannot read teams there yet.");
+        assert_eq!(says(vec![teams.clone()]).unwrap(), "Nova can't read teams yet.");
         assert_eq!(says(vec![one("teams", None, Went::Well)]), None, "that alone brings nothing");
         // They stand in the Inbox. Who reads that Nova cannot read them believes neither.
         let some = one("issues", Some("list_issues"), Went::Lacks(vec!["state".into()]));
-        assert_eq!(says(vec![some.clone()]).unwrap(), "Nova reads issues there, but not all about them.");
+        assert_eq!(says(vec![some.clone()]).unwrap(), "Nova can read issues, but not every detail.");
         assert_eq!(
             says(vec![some.clone(), comments(Went::Strange(vec!["assignee of an issue".into()]))]).unwrap(),
-            "Nova reads issues there, but not all about them. It cannot read comments yet."
+            "Nova can read issues, but not every detail. It can't read comments yet."
         );
         // It reads all of it, and what the person would do there does not go.
         let wants = |what| one(what, Some("post"), Went::Wants(vec!["audience".into()]));
         assert_eq!(
             says(vec![issues(), wants("answers")]).unwrap(),
-            "Nova reads issues there. It cannot send your answers yet."
+            "Nova can read issues. It can't send your answers yet."
         );
         assert_eq!(
             says(vec![issues(), comments(Went::NoTool), wants("answers"), wants("states")]).unwrap(),
-            "Nova reads issues there. It cannot read comments yet. It cannot send your answers and change how something stands yet."
+            "Nova can read issues. It can't read comments yet. It can't send your answers and change an item's status yet."
         );
         assert!(comes(&linear(vec![])) && comes(&linear(vec![issues()])) && comes(&linear(vec![some])));
         assert!(!comes(&linear(vec![teams])));
@@ -212,8 +209,7 @@ mod tests {
         let said = report(&all);
         assert_eq!(
             said,
-            "What came in at Linear\nissues: list_issues, read, but its answer has no state, url\ncomments: no tool with that name\n\
-             Its tools that read: list_issues, list_remarks"
+            "New from Linear\nissues: list_issues, read, but the response has no state, url\ncomments: no tool with that name\nIts read-only tools: list_issues, list_remarks"
         );
         assert!(!said.to_lowercase().contains("ada"));
         assert!(!report(&linear(vec![one("issues", Some("list_issues"), Went::Well)])).contains("tools that read"));

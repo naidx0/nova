@@ -279,7 +279,7 @@ fn a_link_in_an_answer_that_grows_is_pressed() {
         s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
         s.run(64.0);
         let same = s.all(LINKS) == links;
-        assert!(s.text().contains(&format!("{name} is not there")), "the press was lost; the same links: {same}");
+        assert!(s.text().contains(&format!("Can't find gone/{name}")), "the press was lost; the same links: {same}");
     }
 }
 
@@ -329,5 +329,5 @@ fn a_link_that_is_not_whole_yet_is_pressed() {
     s.until("its address", |s| s.all(".answer a.link-comes").is_empty() && s.says(".answer").contains("more"));
     s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
     s.run(64.0);
-    assert!(s.text().contains("notes.md is not there"), "the press was lost: {}", s.says(".answer"));
+    assert!(s.text().contains("Can't find gone/notes.md"), "the press was lost: {}", s.says(".answer"));
 }

@@ -63,7 +63,7 @@ fn all_that_were_chosen_are_dimmer_while_they_are_held() {
     let (row, line) = (s.all(".mail-taken .mail-one")[0], s.one(".session .what"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
-    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "2 letters");
+    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "2 emails");
     assert_eq!((s.all(".mail-one.lifted").len(), s.all(".mail-taken .lifted").len()), (2, 2));
     lets_go(&mut s, to);
     assert!(s.all(".lifted").is_empty());
@@ -153,7 +153,7 @@ fn pulls_it_in(s: &mut Screen) {
 fn a_letter_of_another_computer_goes_along_as_soon_as_its_words_are_here() {
     let (mut s, _far) = with_a_far_letter();
     pulls_it_in(&mut s);
-    assert!(!s.says(".pane.on .box").contains("away"), "{}", s.says(".pane.on .box"));
+    assert!(!s.says(".pane.on .box").contains("offline"), "{}", s.says(".pane.on .box"));
     both_looks(&mut s, "pull-far-there", &[(1440.0, 900.0), (480.0, 900.0)]);
     s.say("What does it want?");
     s.run(200.0);
@@ -172,7 +172,7 @@ fn a_letter_whose_computer_is_away_says_so_in_the_box_and_nothing_is_sent_withou
     let (mut s, _far) = with_a_far_letter();
     Beside::goes(&mut s);
     pulls_it_in(&mut s);
-    assert!(s.says(".pane.on .box").contains("Studio is away"), "{}", s.says(".pane.on .box"));
+    assert!(s.says(".pane.on .box").contains("Studio is offline"), "{}", s.says(".pane.on .box"));
     both_looks(&mut s, "pull-far-away", &[(1440.0, 900.0), (480.0, 900.0)]);
     s.say("What does it want?");
     s.run(3_000.0);
@@ -180,7 +180,7 @@ fn a_letter_whose_computer_is_away_says_so_in_the_box_and_nothing_is_sent_withou
     let thing = s.window.nova.here().unwrap();
     let paper = s.window.nova.desk.paper(thing);
     assert_eq!((paper.files.len(), paper.text), (1, "What does it want?"));
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio") && it.contains("away")));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio") && it.contains("offline")));
 }
 
 /// 120 pictures a second, each with its case and the hand in it.

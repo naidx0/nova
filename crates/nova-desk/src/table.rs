@@ -28,9 +28,9 @@ pub enum Column {
 
 pub const COLUMNS: [(Column, &str); 5] = [
     (Column::From, "From"),
-    (Column::About, "About"),
+    (Column::About, "Subject"),
     (Column::Source, "Source"),
-    (Column::State, "State"),
+    (Column::State, "Status"),
     (Column::When, "When"),
 ];
 
@@ -181,13 +181,13 @@ impl State {
             Self::Question => "Question",
             Self::Review => "Review",
             Self::Failed => "Failed",
-            Self::Limit => "At its limit",
-            Self::Waits => "Waits",
+            Self::Limit => "Limit reached",
+            Self::Waits => "Waiting",
             Self::Draft => "Draft",
-            Self::Works => "Works",
+            Self::Works => "Working",
             Self::WithAgent => "With agent",
-            Self::AgentAsks => "Agent asks",
-            Self::AgentDone => "Agent is done",
+            Self::AgentAsks => "Agent has a question",
+            Self::AgentDone => "Agent finished",
             Self::New => "New",
             Self::Read => "Read",
             Self::Later => "Later",

@@ -31,6 +31,16 @@ fn luck(seed: &mut u64, below: u64) -> u64 {
 
 #[test]
 fn a_window_that_sees_only_some_of_the_frames_has_the_whole_screen_and_asks_for_the_rest() {
+    storm(false);
+}
+
+/// A window that goes and comes back gets the screen anew. What it still has of the history is right then, or it is gone.
+#[test]
+fn what_a_window_still_has_when_it_comes_back_is_what_the_host_has() {
+    storm(true);
+}
+
+fn storm(goes: bool) {
     for seed in 1..60 {
         let mut chance = seed * 7919;
         let mut screen = Screen::new(SIZE, RunId::new(), 0);
@@ -49,6 +59,10 @@ fn a_window_that_sees_only_some_of_the_frames_has_the_whole_screen_and_asks_for_
             if luck(&mut chance, 5) == 0 {
                 let size = Size { cols: 10 + luck(&mut chance, 20) as u16, rows: 3 + luck(&mut chance, 6) as u16 };
                 screen.resize(size);
+            }
+            if goes && luck(&mut chance, 6) == 0 {
+                copy.open();
+                seen = Seen::default();
             }
             if luck(&mut chance, 3) == 0
                 && let Some(frame) = screen.frame(&mut seen)
@@ -149,6 +163,42 @@ fn who_follows_the_end_keeps_as_many_rows_as_who_reads_further_up() {
     copy.rests(top);
     assert_eq!(has(&copy), 0);
     assert_eq!(shown(&copy), rows(&mut screen));
+}
+
+/// The rows in sight went until the host had sent them again. From another computer that takes a while.
+#[test]
+fn who_comes_back_to_rows_further_up_reads_on_at_once() {
+    let mut screen = Screen::new(SIZE, RunId::new(), 0);
+    let mut copy = Copy::new(SIZE, true, uuid::Uuid::nil());
+    let comes = |copy: &mut Copy, screen: &mut Screen| {
+        copy.open();
+        copy.hear(TerminalDown::Frame(Box::new(screen.frame(&mut Seen::default()).unwrap())));
+    };
+    let sight =
+        |copy: &Copy| (40..47).filter_map(|n| copy.row(n).map(|it| it.row.text.to_string())).collect::<Vec<_>>();
+    (0..100).for_each(|n| screen.take(format!("row {n}\r\n").as_bytes()));
+    comes(&mut copy, &mut screen);
+    whole(&mut copy, &screen, 0);
+    let era = copy.now.as_ref().unwrap().era;
+    copy.hear(TerminalDown::Found { text: "row 41".into(), era, places: vec![(41, 0, 6)], more: false });
+    copy.rests(40);
+    let was = sight(&copy);
+    assert_eq!((was.len(), &*was[0]), (7, "row 40"));
+
+    // Meanwhile a row of the screen becomes another one, and goes up into the history.
+    screen.take(b"\x1b[3Aother words\r\n\n\n");
+    (100..120).for_each(|n| screen.take(format!("row {n}\r\n").as_bytes()));
+    comes(&mut copy, &mut screen);
+    assert_eq!(sight(&copy), was);
+    assert!(copy.found.is_some(), "what one looked for is still marked");
+    assert_eq!(shown(&copy), rows(&mut screen));
+    whole(&mut copy, &screen, 0);
+
+    // In another width the same numbers are other rows.
+    screen.resize(Size { cols: 10, rows: 6 });
+    comes(&mut copy, &mut screen);
+    assert_eq!((sight(&copy), copy.found.is_none()), (vec![], true));
+    whole(&mut copy, &screen, 0);
 }
 
 const S: i64 = 1_000;

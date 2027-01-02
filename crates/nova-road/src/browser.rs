@@ -339,7 +339,9 @@ mod tests {
             .expect_err("no data after removal");
         assert_eq!(
             nova_link::Refusal::notice(&error),
-            Some(nova_model::Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() })
+            Some(nova_model::Down::Bye {
+                words: "The other computer refused the connection. Ask for a new code.".into()
+            })
         );
         denied.endpoint().await.expect("endpoint").close().await;
         assert!(Browser::open(route(), RelayMode::Disabled, Some(&pending), None, save).await.is_err());

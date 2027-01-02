@@ -84,7 +84,7 @@ impl<'a> Passed<'a> {
             Arrived::There | Arrived::Waits => "",
             Arrived::Late => "Not delivered yet",
             Arrived::Never => "Never delivered",
-            Arrived::Cancelled => "Cancelled",
+            Arrived::Cancelled => "Canceled",
         }
     }
 }
@@ -279,8 +279,19 @@ impl Talks {
     }
 }
 
-/// So many signs lie beside each other at most in the head of a block.
-const SIGNS: usize = 5;
+/// So many signs stand beside each other at most in the head of a block.
+const SIGNS: usize = 3;
+
+/// Each once, in the order in which they come.
+fn signs(all: impl Iterator<Item = String>) -> Vec<String> {
+    let mut signs = vec![];
+    for it in all {
+        if signs.len() < SIGNS && !signs.contains(&it) {
+            signs.push(it);
+        }
+    }
+    signs
+}
 
 /// Those that one turn put on some work, as their block in the talk says it.
 #[derive(Debug, Default)]
@@ -291,8 +302,8 @@ pub struct Job {
     pub asks: usize,
     stand: Stand,
     took: Ms,
-    /// The signs of the first of them, by their places.
-    pub signs: Vec<usize>,
+    /// The agents that they run in, each once. How many they are its name says.
+    pub signs: Vec<String>,
     /// It shows who helps: while one is at work, or when a person opened it.
     pub open: bool,
     /// In the order in which they were sent. None when it is only its head.
@@ -385,7 +396,7 @@ impl Desk {
     pub fn name_then<'a>(&'a self, id: ThingId, was: &'a str) -> &'a str {
         match self.thing(id) {
             Some(it) => &it.name,
-            None if was.is_empty() => "a session that is gone",
+            None if was.is_empty() => "a deleted session",
             None => was,
         }
     }
@@ -518,7 +529,7 @@ impl Desk {
         let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy() && fares(it) != Fares::Waits)).chain(gone));
         let (asks, ends) = (stand.needs, stand.ends);
         let works = ends.all - ends.over;
-        let signs = things.iter().take(SIGNS).map(|it| self.who(it)).collect();
+        let signs = signs(things.iter().map(|it| self.provider(it.id).to_owned()));
         // In the order in which they were sent: they stand in the middle of a talk, and nobody changes place there.
         let open = open || works > 0 || asks > 0 || who.len() == 1;
         let crew: Vec<Helper> = if open { who.iter().filter_map(|it| self.helper(*it)).collect() } else { vec![] };
@@ -565,7 +576,7 @@ impl Desk {
             let row = RowId { item: it.id, part: crate::chat::Part::Job };
             Some(self.lines_of(chat.thing, row, &self.of_block(chat.thing, row)?))
         });
-        let signs = crew.iter().take(SIGNS).map(|it| it.who).collect();
+        let signs = signs(crew.iter().map(|it| it.agent.clone()));
         let open = open || crew.len() == 1;
         Job {
             name,
@@ -588,7 +599,9 @@ impl Desk {
             // Its program says how it stands, and its page what it does.
             Body::Call(call) => {
                 let page = call.helper.and_then(|id| self.helper(id));
-                return Some(page.unwrap_or_else(|| by_call(item, call)));
+                // One without a page runs within the program of this session.
+                let agent = || self.provider(chat.thing).to_owned();
+                return Some(page.unwrap_or_else(|| Helper { agent: agent(), ..by_call(item, call) }));
             }
             Body::Did(did) => did,
             _ => return None,
@@ -623,8 +636,8 @@ impl Desk {
             if what(&it.1.why) == Fares::Done { t.busy() || later() } else { later() }
         });
         if other.is_some() {
-            let Helper { thing, does, role, by, who, on, alone, .. } = it;
-            return Some(as_it_was(Helper { thing, does, role, by, who, on, alone, ..Helper::default() }));
+            let Helper { thing, does, role, by, agent, on, alone, .. } = it;
+            return Some(as_it_was(Helper { thing, does, role, by, agent, on, alone, ..Helper::default() }));
         }
         it.since = item.at;
         // Of one that nobody waits for it is not known when it was through with this.
@@ -651,7 +664,9 @@ impl Desk {
                 (open, &job.name, job.stand, &job.messages).hash(&mut now);
                 for it in &job.crew {
                     let waits = it.stands.is_some_and(|it| it.0 == Fares::Waits);
-                    (it.thing, it.asked, it.failed, &it.does, &it.line, it.took, it.asks, waits, it.steps).hash(&mut now);
+                    (it.thing, it.asked, it.failed, &it.does, &it.line, it.took, it.asks, waits, it.steps)
+                        .hash(&mut now);
+                    it.fresh.hash(&mut now);
                     (it.starts, &it.elsewhere).hash(&mut now);
                 }
             }

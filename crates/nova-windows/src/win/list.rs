@@ -38,7 +38,7 @@ pub fn open() -> Vec<Open> {
 
 pub fn about(it: HWND) -> Open {
     let room = room(it);
-    let no = is_above_us(it).then_some("It runs with admin rights, so Nova cannot reach it.");
+    let no = is_above_us(it).then_some("It runs as administrator, so Nova can't access it.");
     let size = (room.wide(), room.high());
     Open { id: WindowId(it.0 as usize), name: name(it), program: program(it), of: runs(it), size, no }
 }

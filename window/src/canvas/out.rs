@@ -22,12 +22,12 @@ use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::{Press, hand, press};
 
-pub const COPIED: &str = "Copied as a picture.";
-const NOTHING: &str = "No picture came of it.";
+pub const COPIED: &str = "Copied as image";
+const NOTHING: &str = "Couldn't create the image.";
 
 /// What is chosen, or all of it when nothing is.
 pub const WAYS: [(&str, MenuCommand); 4] = [
-    ("Copy as picture", MenuCommand::CopyAs(ImageFormat::Png)),
+    ("Copy as image", MenuCommand::CopyAs(ImageFormat::Png)),
     ("Copy as SVG", MenuCommand::CopyAs(ImageFormat::Svg)),
     ("Save as PNG", MenuCommand::ExportAs(ImageFormat::Png)),
     ("Save as SVG", MenuCommand::ExportAs(ImageFormat::Svg)),
@@ -42,16 +42,16 @@ pub fn menu(doc: &mut Document, thing: ThingId, under: Under, facts: &MenuFacts)
     }
     if facts.selected {
         all.push(MenuItem::separator());
-        all.push(line(thing, "Put a frame around it", frames::surrounds));
-        all.push(line(thing, "Save as a set", sets::saves));
+        all.push(line(thing, "Add frame", frames::surrounds));
+        all.push(line(thing, "Save as shape set", sets::saves));
     }
     all.push(MenuItem::separator());
     all.push(keys(thing));
-    hand(doc, move |n| n.menu(under, "What is chosen", all));
+    hand(doc, move |n| n.menu(under, "Selection", all));
 }
 
 pub fn keys(thing: ThingId) -> MenuItem {
-    line(thing, "All keys", list::turns).keys("?")
+    line(thing, "Keyboard shortcuts", list::turns).keys("?")
 }
 
 /// A line of ours among those of the kit.
@@ -66,7 +66,7 @@ fn line(thing: ThingId, name: &str, does: impl Fn(&mut Document, &CanvasView) + 
 
 pub fn ways(thing: ThingId) -> impl Iterator<Item = MenuItem> {
     let ways = WAYS.into_iter().map(move |(name, command)| {
-        let keys = if name == "Copy as picture" { crate::keys::here("Ctrl+Shift+C") } else { String::new() };
+        let keys = if name == "Copy as image" { crate::keys::here("Ctrl+Shift+C") } else { String::new() };
         does(thing, name, command).keys(&keys)
     });
     ways.chain([line(thing, "Print", move |doc, view| prints(doc, view, thing))])
@@ -91,7 +91,7 @@ fn prints(doc: &mut Document, view: &CanvasView, thing: ThingId) {
         export::svg(all, ids, false, &export::Options { background: false, frame, ..*options }, fonts)
     });
     hand(doc, move |n| {
-        let Ok(svg) = made else { return n.tell("There is nothing to print.") };
+        let Ok(svg) = made else { return n.tell("Nothing to print.") };
         let name = named(n, thing, frame);
         let (post, page) = (n.post(), page(&name, &svg));
         std::thread::spawn(move || {
@@ -108,9 +108,9 @@ fn prints(doc: &mut Document, view: &CanvasView, thing: ThingId) {
             post.send(move |n| match made {
                 Ok(()) => {
                     n.file(to, false);
-                    n.tell("It opens in your browser, to print.");
+                    n.tell("Opening in your browser to print");
                 }
-                Err(why) => n.tell(format!("It cannot be printed: {why}.")),
+                Err(why) => n.tell(format!("Couldn't print: {why}.")),
             });
         });
     });
@@ -289,8 +289,8 @@ fn saves(nova: &mut Nova, thing: ThingId, frame: Option<String>, end: &'static s
         let post = n.post();
         std::thread::spawn(move || {
             let says = match nova_first::whole(&to, &bytes) {
-                Ok(()) => format!("Saved as {}.", to.file_name().unwrap_or_default().to_string_lossy()),
-                Err(why) => format!("It cannot be saved there: {why}."),
+                Ok(()) => format!("Saved as {}", to.file_name().unwrap_or_default().to_string_lossy()),
+                Err(why) => format!("Couldn't save there: {why}."),
             };
             post.send(move |n| n.tell(says));
         });

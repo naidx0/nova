@@ -10,6 +10,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use super::passed;
 use crate::areas::Area;
 use crate::float::Under;
+use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{hand, item, press};
@@ -19,7 +20,7 @@ use crate::start::Icon;
 #[derive(Default)]
 struct Reads(HashMap<ThingId, ThingId>, Option<ItemId>);
 
-const EVERYBODY: &str = "Everybody";
+const EVERYBODY: &str = "Everyone";
 
 pub fn page_id(work: ThingId) -> String {
     format!("trace-{work}")
@@ -66,7 +67,7 @@ impl Area for Page {
         let loaded = loaded && !(older && all.is_empty());
         let none = match trace.and_then(|it| it.no.as_deref()) {
             Some(why) if all.is_empty() => why,
-            _ if loaded && all.is_empty() => "No agent said anything to another yet",
+            _ if loaded && all.is_empty() => "No messages between agents yet",
             _ => "",
         };
         let began = nova.desk.thing(work).map_or(0, |it| it.made);
@@ -81,7 +82,7 @@ impl Area for Page {
                     <div class="trace-head">
                         <span class="digits">{format!("{}{more} {}", all.len(), if all.len() == 1 && !older { "message" } else { "messages" })}</span>
                         if among.is_some() { <button class="act bare trace-all-of" on:click={press(move |n| { _ = n.my::<Reads>().0.remove(&work); n.act(|d| d.follow_all(work)); })}>{words::ALL_OF_SESSION}</button> }
-                        <button id={format!("trace-who-{work}")} class="act bare trace-who" title="Whose messages to show" on:click={press(move |n| whose(n, work))}>
+                        <button id={format!("trace-who-{work}")} class="act bare trace-who" title="Filter by agent" on:click={press(move |n| whose(n, work))}>
                             <span class="fades">{only.map_or(EVERYBODY, |it| nova.desk.name_then(it, ""))}</span><i:{Icon::ChevronDown12} class="small"/>
                         </button>
                     </div>
@@ -133,15 +134,19 @@ fn whose(nova: &mut Nova, work: ThingId) {
         }
     }
     let now = nova.see::<Reads>().0.get(&work).copied();
-    let sign = |on| if on { Icon::Check } else { Icon::MessageSquare };
+    let sign = |on, is| if on { Icon::Check } else { is };
     let one = |id: ThingId, nova: &Nova| {
-        item(sign(now == Some(id)), nova.desk.name_then(id, "").to_owned(), move |n: &mut Nova| {
-            _ = n.my::<Reads>().0.insert(work, id)
-        })
+        item(
+            sign(now == Some(id), marks::of(nova, Some(id))),
+            nova.desk.name_then(id, "").to_owned(),
+            move |n: &mut Nova| _ = n.my::<Reads>().0.insert(work, id),
+        )
     };
-    let all = item(sign(now.is_none()), EVERYBODY, move |n: &mut Nova| _ = n.my::<Reads>().0.remove(&work));
+    let all = item(sign(now.is_none(), Icon::MessageSquare), EVERYBODY, move |n: &mut Nova| {
+        _ = n.my::<Reads>().0.remove(&work)
+    });
     let items = [all].into_iter().chain(who.into_iter().map(|id| one(id, nova))).collect();
-    nova.menu(Under::Node(format!("trace-who-{work}")), "Whose messages", items);
+    nova.menu(Under::Node(format!("trace-who-{work}")), "Filter by agent", items);
 }
 
 /// Those of one block, beside the session whose talk has it.
@@ -156,7 +161,7 @@ pub fn back(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let came = nova.desk.came_by(thing).is_some();
     ui!(retain doc, at =>
         <div class="came-place">
-            if came { <button class="glass clear act came-back" on:click={press(|n| n.act(|d| d.back_to_letters()))}><i:{Icon::ArrowLeft}/>"Back to the messages"</button> }
+            if came { <button class="glass clear act came-back" on:click={press(|n| n.act(|d| d.back_to_letters()))}><i:{Icon::ArrowLeft}/>"Back to messages"</button> }
         </div>
     )
 }

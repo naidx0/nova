@@ -105,7 +105,7 @@ async fn a_session_goes_on_at_another_computer_with_its_talk_and_what_is_unsaved
     nothing_left(&it, 1);
     assert_eq!(
         notes(&it, 1, new).await,
-        ["This came from Laptop. It goes on in the project till here. Stayed there: .env."]
+        ["Moved from Laptop. It continues in the project till here. Not moved: .env."]
     );
     let drafts = far.heard.iter().any(|it| format!("{it:?}").contains("half a word"));
     assert!(drafts, "what was typed in the box is there");
@@ -117,13 +117,13 @@ async fn a_session_goes_on_at_another_computer_with_its_talk_and_what_is_unsaved
     asks(&mut far, new, "say I know").await;
     far.until_said("I know").await;
     let told = it.told(1);
-    assert!(told.contains("Honey is sold out") && told.contains("Stayed there: .env."), "{told}");
+    assert!(told.contains("Honey is sold out") && told.contains("Not moved: .env."), "{told}");
 
     // Here nobody writes any more, nothing is left in the box, and one can put it away.
     let gone = |it: &Down| matches!(it, Down::Rows { rows, .. } if rows.iter().any(|it| matches!(it, Row::Gone(Gone::Draft(_)))));
     assert!(near.heard.iter().any(gone));
     let Outcome::No(no) = near.says(it.boss, "say Too late").await else { panic!("it was taken") };
-    assert_eq!(no.words, "This went on at Desk.");
+    assert_eq!(no.words, "Continued on Desk.");
     near.does(Act::Settle { id: it.boss, settled: true, at: None }).await;
     assert_eq!(till(&it.shop(0)), "two\n", "here nothing is taken away");
 }
@@ -146,7 +146,7 @@ async fn a_project_in_which_somebody_works_there_is_not_touched() {
     let from = Command::new("git").current_dir(&folder).args(["remote", "get-url", "origin"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&from.stdout).trim(), "https://example.com/acme/shop.git");
     let notes = notes(&it, 1, new).await;
-    assert_eq!(notes, ["This came from Laptop. Its project has a folder of its own here."]);
+    assert_eq!(notes, ["Moved from Laptop. Its project has a folder of its own here."]);
     asks(&mut far, new, "run cat till.txt").await;
     until_row(&mut far, new, "it is done", |it| !it.busy()).await;
 }
@@ -170,7 +170,7 @@ async fn what_stands_in_the_way_is_said_before_anybody_presses() {
 async fn an_agent_that_is_not_there_or_not_signed_in_is_said_and_refused() {
     let all = json!({"Outside": ["o1"], "Gone": ["g1"]});
     let (it, mut near, _far) = with_agents(all, json!({"Outside": ["o1"]})).await;
-    for (agent, says) in [("Outside", "Outside is not signed in there"), ("Gone", "Gone is not there")] {
+    for (agent, says) in [("Outside", "Outside isn't signed in there"), ("Gone", "Gone is not there")] {
         let pick = Pick { agent: agent.into(), model: None, effort: None };
         near.does(Act::Pick { id: it.boss, pick }).await;
         // Its agent has to have been looked at there.
@@ -188,7 +188,7 @@ async fn an_agent_that_is_not_there_or_not_signed_in_is_said_and_refused() {
         let row = until_row(&mut near, it.boss, "it stayed", |it| it.elsewhere.is_none()).await;
         assert!(!row.busy());
         let last = notes(&it, 0, it.boss).await.pop().unwrap();
-        assert_eq!(last, format!("It stayed here. {says}."));
+        assert_eq!(last, format!("Couldn't move it. {says}."));
     }
 }
 
@@ -253,7 +253,7 @@ async fn it_can_stay_here_after_all_and_stop_makes_it_go_now() {
     near.does(Act::Stop { thing: it.boss }).await;
     gone(&mut near, &mut far, (it.boss, new)).await;
     let no = near.act(Act::GoElsewhere { thing: it.boss, new, on: None }).await;
-    assert!(matches!(&no, Outcome::No(no) if no.words == "It is there already."), "{no:?}");
+    assert!(matches!(&no, Outcome::No(no) if no.words == "It's already there."), "{no:?}");
 }
 
 /// The line breaks while all of it goes over. Here it is as it was, and there is nothing of it.
@@ -282,7 +282,7 @@ async fn what_breaks_on_its_way_stays_here_as_it_was() {
     timeout(LONG_ENOUGH, begun).await.unwrap();
     it.wire.cut();
     until_row(&mut near, it.boss, "it stays", |it| it.elsewhere.is_none()).await;
-    assert_eq!(notes(&it, 0, it.boss).await.pop().unwrap(), "It stayed here. Desk went away while it was sent.");
+    assert_eq!(notes(&it, 0, it.boss).await.pop().unwrap(), "Couldn't move it. Desk went away while it was sent.");
     asks(&mut near, it.boss, "say Two").await;
     near.until_said("Two").await;
     // The next time nothing of the first one is in the way, and then nothing of it is left.
@@ -766,7 +766,7 @@ async fn read_one_that_was_handed_to_a_computer_that_is_no_longer_paired_can_be_
         asks(&mut near, it.boss, "say Here").await;
         until_row(&mut near, it.boss, "it goes on here", |it| !it.busy() && it.line == "Here").await;
         let notes = notes(&it, 0, it.boss).await;
-        assert_eq!(notes.last().unwrap(), "It goes on here again. It may go on at Desk too.");
+        assert_eq!(notes.last().unwrap(), "Resumed here. It may still be running on Desk too.");
         return;
     }
     panic!("it was never caught in between");
@@ -800,7 +800,7 @@ async fn a_file_of_this_computer_that_a_waiting_message_names_stays_and_is_named
     });
     assert_eq!(files.unwrap(), [it.shop(1).join("till.txt").display().to_string()]);
     let notes = notes(&it, 1, new).await;
-    assert!(notes.iter().any(|it| it.contains("Stayed there: elsewhere on this one.txt.")), "{notes:?}");
+    assert!(notes.iter().any(|it| it.contains("Not moved: elsewhere on this one.txt.")), "{notes:?}");
 }
 
 /// What another paired computer says to the second one, in place of the first.
@@ -1021,7 +1021,7 @@ mod writes {
         assert!(desk(&mut near, it.boss).await.plan, "it stays, and that is said before anybody presses");
         let new = went(&it, &mut near, &mut far, it.boss).await;
         let says = notes(&it, 1, new).await;
-        assert!(says.iter().any(|it| it.contains("Its plan stayed there.")), "{says:?}");
+        assert!(says.iter().any(|it| it.contains("Its plan wasn't moved.")), "{says:?}");
         quiet(&mut far).await;
         println!("plan there: {:?}", plan(&far).map(|it| (it.thing == new, it.steps.len())));
         println!("said there: {:?}", notes(&it, 1, new).await);
@@ -1075,7 +1075,7 @@ mod writes {
             helper(&mut near, it.boss, "Counts").await;
             until_told(&it, 0, "hold").await;
             near.until_said("On it").await;
-            until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waits for Counts").await;
+            until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waiting for Counts").await;
             let (new, host) = (ThingId::new(), desk(&mut near, it.boss).await.host);
             near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
             quiet(&mut near).await;
@@ -1361,7 +1361,7 @@ mod again {
         let first = helper(&mut near, it.boss, "Counts").await.id;
         let deep = helper(&mut near, first, "Deep").await.id;
         until_told(&it, 0, "hold").await;
-        until_row(&mut near, first, "it gave it on", |it| it.line == "Waits for Deep").await;
+        until_row(&mut near, first, "it gave it on", |it| it.line == "Waiting for Deep").await;
         near.does(Act::Stop { thing: first }).await;
         until_row(&mut near, first, "it is stopped", |it| !it.busy()).await;
         quiet(&mut near).await;
@@ -1387,7 +1387,7 @@ mod again {
         near.does(say(it.boss, &format!("{}\nsay On it", tool("start", words)), How::Next)).await;
         let helper = helper(&mut near, it.boss, "Counts").await.id;
         until_row(&mut near, helper, "it asks", |it| it.mark == Mark::Asks).await;
-        until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waits for Counts").await;
+        until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waiting for Counts").await;
         let new = goes(&mut near, it.boss).await;
         near.does(Act::Stop { thing: it.boss }).await;
         quiet(&mut near).await;

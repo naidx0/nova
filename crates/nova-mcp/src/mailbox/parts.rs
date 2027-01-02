@@ -13,7 +13,7 @@ pub(super) const LARGE: usize = 40 << 20;
 const FILES: usize = 40;
 /// So many copies of one letter are looked at: one from a list, and one from its writer.
 const COPIES: usize = 4;
-const TWO: &str = "Another letter calls itself the same, so the files of this one are only in your mailbox.";
+const TWO: &str = "Another email has the same ID, so the attachments of this one are only in your mailbox.";
 /// Parts lie in parts, but nobody writes so deep.
 const DEEP: usize = 20;
 
@@ -170,7 +170,7 @@ impl Imap {
                 return Ok(found);
             }
         }
-        no("This letter is not in the mailbox any more.")
+        no("This email is no longer in the mailbox.")
     }
 
     /// The same of each copy of the letter. When they differ nobody knows which one the person reads, and it is nothing.
@@ -222,7 +222,7 @@ impl Imap {
             head.extend(b"\r\n\r\n");
             let name = read(&head).and_then(|it| it.attachment_name().map(super::flat)).map(|it| seen(&it));
             let name = name.filter(|it| !it.is_empty());
-            let name = name.unwrap_or_else(|| if it.letter { "Letter.eml".into() } else { "File".into() });
+            let name = name.unwrap_or_else(|| if it.letter { "Email.eml".into() } else { "File".into() });
             told.push(json!({"name": name, "bytes": it.bytes, "part": it.part}));
         }
         Ok(told)
@@ -232,7 +232,7 @@ impl Imap {
     pub(super) fn file(&mut self, letter: u32, part: &str) -> Came<Vec<u8>> {
         let all = files_of(self.ask(&format!("UID FETCH {letter} (UID BODYSTRUCTURE)"))?);
         let Some(it) = all.into_iter().find(|it| it.part == part) else {
-            return no("This file is not there any more.");
+            return no("This file no longer exists.");
         };
         let body = self.long(letter, part)?;
         if it.letter {
@@ -243,7 +243,7 @@ impl Imap {
         whole.truncate(whole.trim_ascii_end().len());
         whole.extend(b"\r\n\r\n");
         whole.extend(body);
-        let Some(read) = read(&whole) else { return no("This file cannot be read.") };
+        let Some(read) = read(&whole) else { return no("Couldn't read this file.") };
         Ok(read.root_part().decoded().into_owned())
     }
 }
@@ -279,7 +279,7 @@ impl Mailbox {
     pub(super) fn takes_file(&mut self, ids: &[String], part: &str, to: &str) -> Came<Value> {
         let data = self.with(|imap| imap.of_each(ids, |imap, letter| imap.file(letter, part)))?;
         let written = fs::File::create_new(to).and_then(|mut it| it.write_all(&data));
-        written.map_err(|why| Fault::No(format!("The file could not be written: {why}")))?;
+        written.map_err(|why| Fault::No(format!("Couldn't save the file: {why}")))?;
         Ok(json!(data.len()))
     }
 }

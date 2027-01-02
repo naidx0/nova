@@ -1,5 +1,6 @@
-//! The one small question in the middle of the window, for whatever is brought in or connected: what it is, yes or no. After
-//! yes a tick, and it goes by itself. What went wrong is said in its place.
+//! The one small question, for whatever is brought in, connected or given away: what it is, yes or no. It stands at what was
+//! pressed for it, and in the middle of the window when nobody pressed. After yes a tick, and it goes by itself. What went wrong
+//! is said in its place.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -8,6 +9,7 @@ use std::rc::Rc;
 use nova_desk::Over;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
+use super::by::By;
 use super::picks::{self, Picks};
 use super::{Open, Top, Under};
 use crate::areas::Area;
@@ -16,7 +18,7 @@ use crate::nova::Nova;
 use crate::press::{hand, press, soon, taken, typing};
 use crate::start::Icon;
 
-pub(super) const NAME: &str = "Yes or no";
+pub(super) const NAME: &str = "Confirm";
 /// So long the tick stands there.
 const TICK: f64 = 0.9;
 
@@ -44,6 +46,9 @@ pub struct Ask {
     /// It comes without a press, so the keyboard stands on none of its answers: an Enter that was meant for something else is no
     /// yes and no no.
     pub by_itself: bool,
+    /// Yes deletes for good, costs something, gives rights or hands something out. The keyboard stands on the no, so that a quick
+    /// Enter does none of it.
+    pub grave: bool,
     pub does: Box<dyn FnOnce(&mut Nova, Yes)>,
 }
 
@@ -62,6 +67,7 @@ impl Default for Ask {
             yes: "",
             no: None,
             by_itself: false,
+            grave: false,
             does: Box::new(|_, _| {}),
         }
     }
@@ -143,6 +149,8 @@ enum Stands {
 struct One {
     id: u64,
     ask: Ask,
+    /// What was pressed for it.
+    by: Option<By>,
     along: bool,
     stands: Stands,
     /// Something stands in its field.
@@ -158,6 +166,8 @@ pub(super) struct Asked {
     last: u64,
     /// Where the keyboard was.
     from: Rc<Cell<Option<NodeId>>>,
+    /// The one before was for this, and it closed by a press beside it: the keyboard is where that was.
+    beside: bool,
 }
 
 impl Asked {
@@ -212,10 +222,11 @@ impl Nova {
 }
 
 fn asks(nova: &mut Nova, ask: Ask, stands: Stands) -> u64 {
+    let by = nova.by();
     let its = nova.my::<Asked>();
     its.last += 1;
     let id = its.last;
-    its.all.push_back(One { id, along: ask.along.is_some(), ask, stands, typed: false, turn: 0 });
+    its.all.push_back(One { id, along: ask.along.is_some(), ask, by, stands, typed: false, turn: 0 });
     shows(nova);
     id
 }
@@ -223,23 +234,43 @@ fn asks(nova: &mut Nova, ask: Ask, stands: Stands) -> u64 {
 fn shows(nova: &mut Nova) {
     if !nova.see::<Top>().0.as_ref().is_some_and(|open| open.name == NAME) {
         let make = |doc: &mut Document, at, nova: &Nova| -> Box<dyn Area> { Box::new(Glass::new(doc, at, nova)) };
-        nova.my::<Top>().0 = Some(Open { name: NAME, under: Under::Window, make: Rc::new(make) });
+        let by = nova.see::<Asked>().all.front().and_then(|it| it.by.clone());
+        nova.my::<Top>().0 =
+            Some(Open { name: NAME, under: by.map_or(Under::Window, Under::Pressed), make: Rc::new(make) });
     }
 }
 
-/// It closed, however. The next one comes, or the keyboard is where it was.
+/// It closed, however. The next one comes, or the keyboard is at what was pressed, or else where it was.
 pub(super) fn gone(nova: &mut Nova) {
     let its = nova.my::<Asked>();
-    its.all.pop_front();
-    let more = !its.all.is_empty();
+    let by = its.all.pop_front().and_then(|it| it.by);
+    let (more, beside) = (!its.all.is_empty(), std::mem::take(&mut its.beside));
     let from = if more { None } else { its.from.take() };
     nova.later(move |doc, _| {
         if more {
-            soon(doc, shows);
-        } else if let Some(from) = from.filter(|it| doc.contains(*it)) {
-            doc.focus(from);
+            return soon(doc, shows);
+        }
+        if beside {
+            return;
+        }
+        let pressed = by.and_then(|it| it.stands(doc));
+        pressed.into_iter().for_each(|it| doc.focus(it));
+        if pressed.is_none() || doc.focused() != pressed {
+            from.filter(|it| doc.contains(*it)).into_iter().for_each(|it| doc.focus(it));
         }
     });
+}
+
+/// A press beside it is a no, and that press says where the keyboard is from now on.
+pub(super) fn beside(nova: &mut Nova) {
+    if nova.see::<Top>().0.as_ref().is_some_and(|open| open.name == NAME) {
+        nova.quiet::<Asked>().beside = true;
+    }
+}
+
+/// It stays although what it stood at is gone: it was answered, or something is written in it.
+pub(super) fn stays(nova: &Nova) -> bool {
+    nova.see::<Asked>().all.front().is_some_and(|it| it.typed || !matches!(it.stands, Stands::Asks))
 }
 
 /// A yes on the sheet that is here, with what stands in its field.
@@ -339,7 +370,10 @@ impl Area for Glass {
                         }
                         if let Some(picks) = &ask.picks { {|doc: &mut Document, at| picks::draw(doc, at, picks, works || done)} }
                         <div class="yes-ways">
-                            <button id="yes" class="act large main" aria-busy={works.to_string()} disabled={works || done || empty} on:click={move |doc: &mut Document, _: &mut Event| says(doc, at)}>{&goes}</button>
+                            <button id="yes" class="act large main" aria-busy={works.to_string()} disabled={works || done || empty} on:click={move |doc: &mut Document, ev: &mut Event| {
+                                // The second press of two at once is for the question before this one.
+                                if ev.clicks < 2 { says(doc, at) }
+                            }}>{&goes}</button>
                             <button id="yes-no" class="act large" disabled={done} on:click={press({
                                 let does = ask.no.as_ref().map(|it| Rc::clone(&it.1));
                                 move |n| {
@@ -357,6 +391,7 @@ impl Area for Glass {
             // None of its answers is to be given by an Enter that was meant for something else.
             Stands::Asks if ask.by_itself => ".yes-all",
             Stands::Asks if ask.writes.is_some() => "#yes-field",
+            Stands::Asks if ask.grave => "#yes-no",
             Stands::Asks => "#yes",
             Stands::Wrong(_) => "#yes-close",
             Stands::Works | Stands::Goes | Stands::Done(_) => ".yes-all",

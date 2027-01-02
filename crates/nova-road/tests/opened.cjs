@@ -19,7 +19,7 @@ async function talks(t, rows, more = {}) {
         if (path === "client.mjs") return route.fulfill({contentType:"text/javascript", body:""})
         if (path === "dots.mjs") {
             const drawings = ["mark", "icons"].map(it => readFileSync(join(root, "docs/ideas/third", it + ".js"), "utf8"))
-            return route.fulfill({contentType:"text/javascript", body:drawings.join("\n") + "\nexport {ICONS,mark}; export const CELL='', WHO=[], INKS=[]"})
+            return route.fulfill({contentType:"text/javascript", body:drawings.join("\n") + "\nexport {ICONS,mark}; export const MAKERS={'':''}"})
         }
         const file = [join(web, path), join(root, "assets", path), join(root, "assets/fonts", path),
             ...["own", "carbon"].map(kit => join(root, "window/icons", kit, path.split("/").pop()))].find(existsSync)
@@ -65,7 +65,7 @@ test("what failed is red", async t => {
 })
 
 test("what went into the work is whole and what waits is pale", async t => {
-    const mine = (id, text, note, waits) => ({id, by:"you", text, note, waits, again:false, back:true, backs:"Take back", now:waits, files:[]})
+    const mine = (id, text, note, waits) => ({id, by:"you", text, note, waits, again:false, back:true, backs:"Cancel", now:waits, files:[]})
     const page = await talks(t, [
         {id:"1-0", by:"you", text:"Put the prices into the page.", files:[]},
         {id:"2-0", by:"", text:"I am at the first of them."},
@@ -88,7 +88,7 @@ test("an opened change shows its lines", async t => {
         {id:"2", line:"src/sign.png", lines:[0, 0], open:false, changed:true, bare:true, inside:1}
     ])
     const says = await page.evaluate(() => ["pre .added", "pre .less", "small"].map(it => document.querySelector("#history " + it).textContent.trim()))
-    assert.deepEqual(says, ["+    return cents / 100", "-    return sum", "The rest is on your computer"])
+    assert.deepEqual(says, ["+    return cents / 100", "-    return sum", "See the rest on your computer"])
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#history .step>button")].map(it => it.disabled)), [false, true])
 })
 
@@ -113,7 +113,7 @@ test("a step that is opened says that its words come, and keeps the height that 
             const out = document.querySelector("#history pre.out")
             return [out.offsetHeight, out.textContent]
         })
-        assert.equal(says.includes(n === 60 ? "The rest is on your computer" : "The rest is on its way"), !!comes)
+        assert.equal(says.includes(n === 60 ? "See the rest on your computer" : "Loading more"), !!comes)
         assert.ok(says.includes("line " + (n - 1)), "what is here already stands there")
         heights.push(height)
     }
@@ -121,7 +121,7 @@ test("a step that is opened says that its words come, and keeps the height that 
 })
 
 test("each who helps says where it ran, or one line says it for all", async t => {
-    const one = (name, ran) => ({thread:name, name, who:[0, "#888"], role:"", state:"fresh", says:"Done", since:0, took:"2 min", next:[], ran})
+    const one = (name, ran) => ({thread:name, name, agent:"claude", role:"", state:"fresh", says:"Done", since:0, took:"2 min", next:[], ran})
     const view = all => ({says:"2 done", done:true, all, ran:all[0].ran ? null : "All on DESKTOP"})
     for (const [all, says] of [[[one("Till", "Follows DESKTOP"), one("Prices", "Cloud")], ["Follows DESKTOP", "Cloud"]], [[one("Till"), one("Prices")], ["All on DESKTOP"]]]) {
         const page = await talks(t, [{id:"1", by:"you", text:"Look."}], {helping:view(all)})

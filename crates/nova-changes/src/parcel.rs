@@ -47,7 +47,7 @@ const FILE: &str = "100644";
 const LINK: &str = "120000";
 const OTHER: &str = "160000";
 const NONE: &str = "000000";
-const PACKS: &str = "Git could not pack it.";
+const PACKS: &str = "Git couldn't pack it.";
 const UNPACKS: &str = "Git could not unpack it.";
 /// Folders that tools fill, and fill again. Not `dist` and `build`: without git nobody says that these are no work of a person.
 const BUILT: [&str; 7] = ["node_modules", "__pycache__", ".venv", ".next", ".turbo", ".gradle", ".cache"];

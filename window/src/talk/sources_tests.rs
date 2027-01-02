@@ -55,7 +55,7 @@ fn read_then() -> Read {
 
 /// So many, with names that no line has room for.
 fn many() -> Read {
-    let long = "How the ferry to the island came to be what it is, told by those who built it and by those who go with it every day of the year";
+    let long = "How the ferry to the island came to be what it is, told by those who built the project and by those who go with it every day of the year";
     let one = |n: u32| {
         let site =
             if n % 3 == 0 { "a-very-long-name-of-a-site-about-boats-and-harbours.example" } else { "harbour.example" };
@@ -220,17 +220,17 @@ fn one_press_shows_which_pages_and_one_more_what_could_not_be_read() {
     let tips: Vec<_> = s.all(".read-one").into_iter().map(|it| title(&s, it)).collect();
     assert_eq!(tips[0], "https://harbour.example/ferry\n14 May 2026\nSame text: https://copies.example/a/ferry");
     assert_eq!(tips[2], "https://boats.example/sunday\non Laptop");
-    assert_eq!(tips[3], "https://sea.example/boats\nOpened by the agent itself");
+    assert_eq!(tips[3], "https://sea.example/boats\nOpened by the agent");
     let now = stands(&mut s);
     assert_eq!(now[..now.len() - 1], was[..was.len() - 1], "it opens under the line, and the words stay");
     assert!(now.last().unwrap()[1] > was.last().unwrap()[1] + 80.0);
     let highs: Vec<_> = s.all(".read-one").into_iter().map(|it| s.rect(it)[3]).collect();
     assert!(highs.iter().all(|it| *it <= 30.0), "{highs:?}");
-    assert_eq!(s.each(".read-rest"), ["2 could not be read, 2 searches"]);
+    assert_eq!(s.each(".read-rest"), ["Couldn't read 2, 2 searches"]);
     assert!(s.all(".read-no").is_empty());
     s.press(".read-rest");
     s.run(600.0);
-    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot there", "club.example/ferryNeeds a sign-in"]);
+    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot found", "club.example/ferrySign-in required"]);
     assert_eq!(s.each(".read-own"), ["ferry island price", "last boat on sundays"]);
     let last = s.all(".read-one")[2];
     s.press_with(last, PointerButton::Primary);
@@ -363,6 +363,31 @@ fn sources_have_a_number_only_where_the_answer_has_one() {
     s.run(600.0);
     assert_eq!((s.all(".read-one").len(), s.all(".read-n").len()), (4, 0));
     assert!(edges(&mut s, ".read-one", ".read-sign").iter().all(|it| it.abs() < 0.6));
+}
+
+/// Two are told from each other without one. From three on the number says which is meant.
+#[test]
+fn two_sources_have_no_number_and_three_have() {
+    for many in [2, 3] {
+        let pages = [1, 2, 3].map(|n| page(n, &format!("https://harbour.example/{n}"), &format!("Ferry {n}"), ""));
+        let read = Read { pages: pages.into_iter().take(many).collect(), stands: true, ..Read::default() };
+        let text = "It leaves every 20 minutes [1](https://harbour.example/1), on Sundays until eight [2](https://harbour.example/2).";
+        let mut s = answered(text, Some(read));
+        s.press(".row-newest .read-pages");
+        s.run(600.0);
+        assert_eq!((s.all(".read-one").len(), s.all(".read-n").len()), (many, if many < 3 { 0 } else { 3 }));
+    }
+}
+
+/// The answer names it, and nobody saw that it was opened.
+#[test]
+fn a_source_that_nobody_opened_says_so() {
+    let pages = vec![page(1, "https://harbour.example/1", "Ferry", "")];
+    let text = "It leaves every 20 minutes [1](https://harbour.example/1), and it costs 4 euros [2](https://town.example/prices).";
+    let mut s = answered(text, Some(Read { pages, stands: true, ..Read::default() }));
+    s.press(".row-newest .read-pages");
+    s.run(600.0);
+    assert_eq!(s.each(".read-one .read-site"), ["harbour.example", "Not opened"]);
 }
 
 /// A word of the answer that leads to the web has the small sign of its site before it, as soon as that is known.

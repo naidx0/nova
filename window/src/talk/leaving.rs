@@ -57,7 +57,7 @@ impl Area for Sheet {
                 <div class="room-in">
                     <h2 class="room-head">{ELSEWHERE}</h2>
                     if let Some(no) = no { <p class="room-words" role="alert">{no}</p> }
-                    if all.iter().any(|it| it.plan && it.goes) { <p class="room-words">"Its plan stays here."</p> }
+                    if all.iter().any(|it| it.plan && it.goes) { <p class="room-words">"The plan stays on this computer."</p> }
                     for it in all.iter(), key = it.host {
                         <button class="row room-line leaving-to" title={it.stays.clone()} disabled={!it.goes} on:click={press({ let on = it.host; move |n| goes(n, thing, on) })}>
                             <i:{sign(it.host)}/>

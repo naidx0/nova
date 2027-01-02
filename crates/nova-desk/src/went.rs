@@ -342,6 +342,11 @@ impl Desk {
         all.filter(|it| models::offered(std::slice::from_ref(it.2), &it.1)).map(|it| (it.0, own(it.1))).collect()
     }
 
+    /// The agent of a session that gets something when the person names nobody.
+    pub fn gets_it(&self) -> Option<String> {
+        self.pick_for_new(self.home()).map(|it| nova_model::of_account(&it.agent).0.to_owned())
+    }
+
     /// Of a meeting: how long it took and when it was over, or how far it came.
     pub fn how_long(&self, it: &Talk) -> Option<String> {
         let met = it.met.as_deref()?;
@@ -656,8 +661,8 @@ impl Desk {
         let lacks = |it: &&Letter| !matches!(self.to_agents.texts.get(&it.about), Some(Text::Here { .. }));
         let Some(it) = all.iter().find(lacks) else { return true };
         match self.lies(it) {
-            Lies::Away(says) => self.say_note(&format!("Not sent: {says}, and \"{}\" is there.", it.says)),
-            Lies::Gone => self.say_note(&format!("Not sent: \"{}\" is not in the Inbox any more.", it.says)),
+            Lies::Away(says) => self.say_note(&format!("Not sent: {says}, and \"{}\" is stored there.", it.says)),
+            Lies::Gone => self.say_note(&format!("Not sent: \"{}\" is no longer in the Inbox.", it.says)),
             _ => self.to_agents.goes = Some(Goes { thing, how, until: self.now + WAITS }),
         }
         false
@@ -714,7 +719,7 @@ impl Desk {
     }
 
     fn says_unsent(&mut self, it: &Letter) {
-        self.say_note(&format!("Not sent: the words of \"{}\" did not come.", it.says));
+        self.say_note(&format!("Not sent: couldn't load \"{}\".", it.says));
     }
 
     /// When the message that waits for its letters stops waiting.

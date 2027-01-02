@@ -21,7 +21,7 @@ use crate::press::{hand, press, soon};
 use crate::start::Icon;
 
 /// In sight there until the Allow is given: for a service that refuses this browser, and for who is signed in only in the other.
-const OTHER: &str = "Use your other browser";
+const OTHER: &str = "Use your default browser";
 
 #[derive(Default)]
 pub struct Allows {
@@ -349,7 +349,7 @@ pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova, id: ServerId) ->
         <div class="page-line-top">
             <button class="icon" title="Back" aria-label="Back" disabled={!goes_back} on:click={press(move |n| back(n, id))}><i:arrow-left/></button>
             <p class="page-address allow-site" title={site}><b class:shone={loading}>{site}</b><span class="fades"></span></p>
-            if !page.is_some_and(|it| it.done) && slack { <button id="allow-admin" class="act" on:click={press(move |n| waits_for_admin(n, id))}>"An admin has to allow it"</button> }
+            if !page.is_some_and(|it| it.done) && slack { <button id="allow-admin" class="act" on:click={press(move |n| waits_for_admin(n, id))}>"Needs admin approval"</button> }
             // Behind the Allow there is nothing left to do there. At Slack the person signed in here a moment ago.
             else if !page.is_some_and(|it| it.done) { <button id="allow-other" class="act" on:click={press(move |n| elsewhere(n, id))}>{OTHER}</button> }
         </div>
@@ -389,7 +389,7 @@ impl Area for Pane {
                     <div class="page-over-place">
                         if let Some(it) = page {
                             if it.done {
-                                <div class="page-trouble" role="status"><p>"Signing you in"</p></div>
+                                <div class="page-trouble" role="status"><p>"Signing in"</p></div>
                             } else if let Some(why) = &it.trouble {
                                 <div class="page-trouble">
                                     <p>{why}</p>
@@ -397,12 +397,12 @@ impl Area for Pane {
                                 </div>
                             } else if let Some(asks) = &it.asks {
                                 <div class="page-over page-waits">
-                                    <div class="glass page-asks" role="dialog" aria-label="The page asks">
-                                        <span class="page-who">{format!("{} asks", it.site)}</span>
+                                    <div class="glass page-asks" role="dialog" aria-label="Message from this page">
+                                        <span class="page-who">{format!("{} says", it.site)}</span>
                                         <p>{&asks.words}</p>
                                         <div class="page-ends">
                                             if asks.choice { <button id="allow-no" class="act page-way" on:click={press(move |n| answers(n, id, false))}>"No"</button> }
-                                            <button id="allow-yes" class="act page-way main page-does" on:click={press(move |n| answers(n, id, true))}>{if asks.choice { "Yes" } else { "Good" }}</button>
+                                            <button id="allow-yes" class="act page-way main page-does" on:click={press(move |n| answers(n, id, true))}>{if asks.choice { "Yes" } else { "OK" }}</button>
                                         </div>
                                     </div>
                                 </div>

@@ -8,6 +8,7 @@ use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, PointerButton, ui};
 use stencil_window::system::OpenDialog;
 
+use super::aside;
 use super::ask::{self, Asked};
 use super::crew::{self, Crew};
 use super::{given, goal, going::Going, helps, left, names, prints, sees, swap, voice, waits};
@@ -46,9 +47,9 @@ fn letter(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, i: usize,
     let heard = [Some(it.says.clone()), state.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
     ui!(retain doc, at => <span class="chip-letter" class:chip-comes={comes}>
         <button class="act chip" title={it.says.clone()} aria-label={format!("Open {heard}")} on:click={opens(move |n| if let Some(of) = of { control::reads(n, of) }).or_there(move |n| of.is_some_and(|of| control::table::goes_to(n, of)))}>
-            <span>{|doc: &mut Document, at| gives::sign(doc, at, nova, &it.feed)}</span><span class="fades">{&it.says}</span>if let Some(state) = &state { <span class="chip-says">{state}</span> }
+            <span>{|doc: &mut Document, at| gives::sign(doc, at, nova, &it.feed, &it.about)}</span><span class="fades">{&it.says}</span>if let Some(state) = &state { <span class="chip-says">{state}</span> }
         </button>
-        <button class="icon chip-away" title="Take away" aria-label={format!("{}, take away", it.says)} on:click={press(move |n| { takes_away(n, thing, i); n.focus_box(); })}><i:{Icon::X12} class="small"/></button>
+        <button class="icon chip-away" title="Remove" aria-label={format!("Remove {}", it.says)} on:click={press(move |n| { takes_away(n, thing, i); n.focus_box(); })}><i:{Icon::X12} class="small"/></button>
     </span>)
 }
 
@@ -76,12 +77,12 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let kept = plugs::kept(nova, thing, &along).filter(|_| own && !asked.open());
     let plate = said_routine(paper.files);
     let (works, recalled) = (paper.works, nova.desk.recalled(thing).map(str::to_owned));
-    let hint = if plate { "Say what, and when" } else { hint };
+    let hint = if plate { "What to do, and when" } else { hint };
     let hint =
         if own_words.is_none() && !reads && plans::stands(nova, thing).is_some() { words::CHANGE_PLAN } else { hint };
     let (hint, called) = if page { (pages::HINT, "Address") } else { (hint, "Message") };
     let hint = if voice::listens(nova, thing) {
-        "Say it"
+        "Type a message"
     } else if next.is_some() {
         ""
     } else {
@@ -139,11 +140,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
         if new && !page && !asked.open() && first.is_none() { <div>{|doc: &mut Document, at| fresh::half::draw(doc, at, nova, thing)}</div> }
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
-        <div ref={&mut place} class:over-box={!said}>
+        <div ref={&mut place} id={super::place_id(thing)} class:over-box={!said}>
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.card(doc, at)}
         </div>
-        <div id={format!("paper-{thing}")} class="box glass" class:box-left={nova.desk.hides_box(thing)} class:box-asks={(asked.is_one() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
+        <div id={format!("paper-{thing}")} class="box glass" class:box-left={nova.desk.hides_box(thing)} class:box-asks={(asked.is_one() || asked.is_aside() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
             if !doc.has_class(root, "by-key") { focus(doc, &box_id(thing)); }
@@ -157,11 +158,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             if let Some(it) = Letter::of(path) {
                                 {|doc: &mut Document, at| letter(doc, at, nova, thing, i, &it)}
                             } else if path == ROUTINE {
-                                <button class="act chip plate" title="Take away" aria-label="Routine, take away" on:click={press(move |n| { takes_away(n, thing, i); n.focus_box(); })}>
+                                <button class="act chip plate" title="Remove" aria-label="Remove routine" on:click={press(move |n| { takes_away(n, thing, i); n.focus_box(); })}>
                                     <i:{Icon::Time}/><span>"Routine"</span>if let Some((when, _)) = routines::read(paper.text) { <span class="plate-when">{words::due(&when)}</span> }<i:{Icon::X12} class="small"/></button>
                             } else if given::is_picture(path) {
                                 {|doc: &mut Document, at| given::picture(doc, at, nova, thing, format!("given-{thing}-{path}"), path)}
-                                <button class="icon given-away" title="Take away" aria-label={away(nova, path, with_all)} on:click={press(move |n| takes_away(n, thing, i))}><i:{Icon::X12} class="small"/></button>
+                                <button class="icon given-away" title="Remove" aria-label={away(nova, path, with_all)} on:click={press(move |n| takes_away(n, thing, i))}><i:{Icon::X12} class="small"/></button>
                             } else {
                                 <button class="act chip" title={given::title(nova, path)} aria-label={away(nova, path, with_all)}
                                     on:click={press(move |n| takes_away(n, thing, i))}><i:{if with_all { Icon::Users } else { given::of(nova, path) }}/><span class="fades">{nova.desk.is_called(path)}</span><i:{Icon::X12} class="small"/></button>
@@ -169,16 +170,16 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         </span>
                     }
                     for (i, name) in nova.desk.gives(thing).enumerate(), key = i {
-                        <span class="act chip given-goes" title="On its way to the other computer"><i:{Icon::FileText}/><span class="fades">{name}</span></span>
+                        <span class="act chip given-goes" title="Sending to the other computer"><i:{Icon::FileText}/><span class="fades">{name}</span></span>
                     }
                     for it in along.iter().cloned(), key = (it.from.0, it.points) {
-                        <button id={format!("{}-{thing}-{}", if it.points { "along" } else { "became" }, it.from)} class="act chip" title={it.tells.clone()} aria-label={format!("{}, take away", it.says)} on:click={{
+                        <button id={format!("{}-{thing}-{}", if it.points { "along" } else { "became" }, it.from)} class="act chip" title={it.tells.clone()} aria-label={format!("Remove {}", it.says)} on:click={{
                             let it = it.clone();
                             press(move |n| { plugs::leaves_out(n, thing, &it); n.focus_box(); })
                         }}><i:{given::sign(it.points)}/><span class="fades">{&it.says}</span><i:{Icon::X12} class="small"/></button>
                     }
                     if let Some(it) = kept {
-                        <button id={format!("kept-{thing}")} class="act chip" title="Its agent changes nothing else" aria-label={format!("Only {}, take away", it.says)} on:click={{
+                        <button id={format!("kept-{thing}")} class="act chip" title="The agent can only change this" aria-label={format!("Only {}, remove", it.says)} on:click={{
                             let it = it.clone();
                             press(move |n| { plugs::lifts(n, thing, &it); n.focus_box(); })
                         }}><i:{given::sign(true)}/><span class="fades">{&it.says}</span><i:{Icon::X12} class="small"/></button>
@@ -216,7 +217,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         // A question over an empty field: its answers are next.
                         let stands = doc.state::<Answers>(ev.current).and_then(|it| it.stands);
                         let empty = doc.input_value(ev.current).is_empty();
-                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && (shown::card::enter(doc, ev.current) || focus(doc, &plans::start_id(thing))) || helps::take(doc, ev.current, thing) {
+                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && (shown::card::enter(doc, ev.current) || focus(doc, &plans::start_id(thing)) || focus(doc, &aside::line_id(thing))) || helps::take(doc, ev.current, thing) {
                             ev.prevent();
                         } else if new && !page && !empty {
                             // Nothing is offered behind the caret, so it turns between the web and an agent.
@@ -354,7 +355,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if first.is_some() && paper.text.is_empty() && fresh::ideas::there(nova, thing) { <div>{|doc: &mut Document, at| fresh::ideas::draw(doc, at)}</div> }
         if new && !asked.open() && first.is_none() {
             if nova.desk.nobody(thing) && nova.desk.could(thing).is_none() && !page {
-                <p class="nobody-there">"Sign in to an agent there first"</p>
+                <p class="nobody-there">"Sign in to an agent on that computer first"</p>
             }
             if whole { <div>{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova, false)}</div> }
             <div id={format!("under-{thing}")}>{|doc: &mut Document, at| fresh::draw(doc, at, nova, thing)}</div>
@@ -412,7 +413,7 @@ fn round(doc: &mut Document, at: NodeId, thing: ThingId, button: Round, own: Opt
 /// The key that goes through what waits for the person.
 const WAITING: nova_desk::Key = nova_desk::Key { ctrl: true, cmd: false, shift: true, alt: false, name: "a" };
 
-const WAITS_FOR_YOU: &str = "1 waits for you";
+const WAITS_FOR_YOU: &str = "1 waiting for you";
 
 /// Where that key leads, said only over the box that one writes in. A new tab has those that wait under its box.
 pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
@@ -492,8 +493,12 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         || nova.desk.no_plan_at(thing).is_some()
         || nova.desk.thing(thing).is_some_and(|it| it.waits);
     let card = asked.card_is_next().is_some();
-    let wants =
-        asks || card || stands || nova.desk.waits_for(thing).is_some() || !nova.desk.said_waiting(thing).is_empty();
+    let wants = asks
+        || card
+        || asked.is_aside()
+        || stands
+        || nova.desk.waits_for(thing).is_some()
+        || !nova.desk.said_waiting(thing).is_empty();
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let plan = nova.desk.waits_for_plan(thing).filter(|_| now.is_some());
@@ -507,7 +512,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let goal = nova.desk.thing(thing).and_then(|it| it.goal.as_ref()).filter(|it| !it.over());
     // Of a goal that goes on the list of its agent is only a part.
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
-    let offer = nova.desk.plan(thing).filter(|it| it.waits() && !nova.desk.is_left(thing));
+    // A plan that was put aside has its line under this one.
+    let aside = plans::aside(nova, thing).is_some();
+    let doing = doing.filter(|it| !(it.page && aside));
+    let offer = nova.desk.plan(thing).filter(|it| it.waits() && !nova.desk.is_left(thing) && !aside);
     // At the side it is all there, and only the person starts it.
     let doing = doing
         .filter(|it| !plans::says(nova, thing, it.page) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
@@ -573,7 +581,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, Some(false))}>
             if !wants { {|doc: &mut Document, at| left::draw(doc, at, nova, thing)} }
             if there || inbox {
-                <div class="over-view glass" class:over-alone={!there} class:over-wide={inbox} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
+                <div class="over-view glass" class:over-alone={!there} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
                     <div class="over-in">
                         for it in watched.into_iter(), key = 0 { <div class="over-crew" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| it.glass(doc, at, nova, thing)}</div> }
                         // The right button is for its lines. Else the box asks too, at the same place, and that closes their menu.
@@ -633,11 +641,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             let line = line.clone();
                             move |n| plans::show(n, thing, line.clone())
                         })}>
-                            if let Some((who, far)) = who { <span>{|doc: &mut Document, at| if who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
-                                marks::draw(doc, at, Sign::Limit, Icon::Limit)
-                            } else {
-                                signs::helper(doc, at, who, far)
-                            }}</span> }
+                            if let Some((agent, stands)) = who { <span>{|doc: &mut Document, at| signs::helps(doc, at, agent, stands)}</span> }
                             {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {
@@ -648,7 +652,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                     }
                     if let Some(leads) = &leads {
                         <button class="key-leads" class:calls-you={matches!(leads, Leads::On(_))} on:click={press(|n| crate::keys::does(n, WAITING))}>
-                            <span class="fades">{match leads { Leads::On(1) => WAITS_FOR_YOU.into(), Leads::On(many) => format!("{many} wait for you"), Leads::Back(to) => format!("Back to {to}") }}</span>
+                            <span class="fades">{match leads { Leads::On(1) => WAITS_FOR_YOU.into(), Leads::On(many) => format!("{many} waiting for you"), Leads::Back(to) => format!("Back to {to}") }}</span>
                             <span class="tab-key">{crate::keys::here("Ctrl+Shift+A")}</span>
                         </button>
                     }
@@ -703,7 +707,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let next = nova.desk.next_of(thing);
     let own = asked.own_words(doc).map(|it| it.0);
     let mut place = NodeId::default();
-    let called = if works { format!("Tell {}", it.does) } else { format!("Ask about {}", it.does) };
+    let called = if works { format!("Message {}", it.does) } else { format!("Ask about {}", it.does) };
     ui!(retain doc, dock =>
         <div class="dock-in">
         <div class="box-above"><div class="looks-now">{|doc: &mut Document, at| crew::line(doc, at, nova, thing, &it)}
@@ -712,12 +716,12 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     <button class="key-leads calls-you" on:click={press(move |n| n.act_then_type(|d| d.goes_home(of)))}><span class="fades">{WAITS_FOR_YOU}</span></button>
                 }</div>
             for (item, says) in waits.iter(), key = item.0 {
-                <div class="looks-waits"><span class="looks-says fades">{says}</span><span class="looks-when">{if works { "Waits until it is done" } else { "Waits for its turn" }}</span>
+                <div class="looks-waits"><span class="looks-says fades">{says}</span><span class="looks-when">{if works { "Sends when it's done" } else { "Queued" }}</span>
                     <button class="act bare" on:click={press({ let item = *item; move |n| n.act_then_type(|d| if let Some(from) = from { d.take_back(from, item) }) })}>{words::TAKE_BACK}</button></div>
             }
         </div>
-        <div ref={&mut place} class="over-box">{|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}{|doc: &mut Document, at| asked.card(doc, at)}</div>
-        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.is_one()}>
+        <div ref={&mut place} id={super::place_id(thing)} class="over-box">{|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}{|doc: &mut Document, at| asked.card(doc, at)}</div>
+        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.is_one() || asked.is_aside()}>
             <div ref={&mut places.edge} class="edge-place"></div>
             <div class="writes">
                 <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {}", words::ADD_TO_IT)} aria-label={called} disabled={from.is_none()}
@@ -738,7 +742,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 if within {
                     if !itself { <span class="helpers-passed fades">{helpers::PASSED_ON}</span> }
                 } else if let Some(from) = from {
-                    <button class="act looks-tell" title={format!("Go to {of}")} on:click={opens(move |n| n.act_then_type(|d| d.go(View::Thing(from))))}><i:arrow-left/><span class="fades">{&of}</span></button>
+                    <button class="act looks-tell" title={format!("Open {of}")} on:click={opens(move |n| n.act_then_type(|d| d.go(View::Thing(from))))}><i:arrow-left/><span class="fades">{&of}</span></button>
                 }
                 <span class="grows"></span>
                 <span class="looks-about digits fades">{about}</span>
@@ -776,7 +780,7 @@ fn tells(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
     if nova.act(|d| d.tell_helper(thing))
         && let Some(of) = of
     {
-        nova.tell(format!("{of} has your words"));
+        nova.tell(format!("Sent to {of}"));
     }
 }
 
@@ -824,7 +828,7 @@ fn add(nova: &mut Nova, thing: ThingId) {
 }
 
 fn away(nova: &Nova, path: &str, with_all: bool) -> String {
-    format!("{}{}, take away", nova.desk.is_called(path), if with_all { ", for everybody here" } else { "" })
+    format!("Remove {}{}", nova.desk.is_called(path), if with_all { ", for everyone here" } else { "" })
 }
 
 fn takes_away(nova: &mut Nova, thing: ThingId, i: usize) {
@@ -862,7 +866,7 @@ pub fn send_as(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>, how: Opt
     }
     let paper = nova.desk.paper(thing);
     if paper.text.trim().is_empty() && said_routine(paper.files) {
-        return nova.tell("Say what, and when.");
+        return nova.tell("Add what to do, and when.");
     }
     if let Some(give) = own
         && !paper.text.trim().is_empty()

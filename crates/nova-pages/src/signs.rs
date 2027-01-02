@@ -145,13 +145,13 @@ pub enum Code {
     Saved,
 }
 
-const LOCKED: &str = concat!("This password is locked, and ", hello!(), " didn't open it. Type it yourself.");
+const LOCKED: &str = concat!(hello!(), " couldn't unlock this password. Type it yourself.");
 /// It was locked between a yes and what it was for.
-const MEANWHILE: &str = "Your passwords were locked again meanwhile, so nothing was removed.";
+const MEANWHILE: &str = "Your passwords were locked again, so nothing was removed.";
 const NO_CODE: &str = "This code opens nothing anymore. Make a new one.";
 /// For what comes from another computer.
 pub const ONLY_LOCKED: &str =
-    concat!("Nothing came, because this computer can't lock it. Set up ", hello!(), " first.");
+    concat!("This computer can't lock passwords, so nothing was imported. Set up ", hello!(), " first.");
 const OTHER: &str = concat!(
     "This password was locked before ",
     hello!(),
@@ -1263,7 +1263,7 @@ impl std::fmt::Display for Stop {
             Self::Elsewhere(at) => write!(f, "The site asks at another address, {at}. Nothing was filled in there."),
             Self::Press => f.write_str("Filled in. Press Sign in yourself."),
             Self::Robot => f.write_str("The site wants to check that you're not a robot. Finish it yourself."),
-            Self::Silent => f.write_str("No answer so far. Look at the page."),
+            Self::Silent => f.write_str("The site hasn't answered yet. Check the page."),
             Self::Missing => f.write_str("This password isn't saved anymore."),
             Self::Locked(why) => f.write_str(why),
             Self::Closed => f.write_str("The page was closed or is in use."),

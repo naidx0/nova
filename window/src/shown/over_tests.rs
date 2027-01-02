@@ -5,7 +5,7 @@ use nova_model::{Answer, AskState};
 use stencil_ui::Key;
 
 use super::card_tests::{
-    AGREES, AWAY, EASTER, NOT_NOW, PLAIN, SEND, TWO, WITH, bubble, hit, lines, no_jump, on, open, said, told,
+    AGREES, EASTER, MINIMIZE, PLAIN, SEND, SKIP, TWO, WITH, bubble, hit, lines, no_jump, on, open, said, told,
 };
 use super::over_look::{WORDS, away, helper_beside, plan_waits, two_beside};
 use crate::talk::tests::thing;
@@ -27,7 +27,6 @@ fn with_agent(steps: &str, files: &[&str]) -> Screen {
         "Easter": steps,
         "Another": "say Another thing.",
         AGREES: "think Good",
-        AWAY: "think So I go on",
     });
     Screen::with(|it| {
         std::fs::write(it.join("plays.json"), plays.to_string()).unwrap();
@@ -122,20 +121,23 @@ fn sent_from_over_the_box_it_goes() {
     assert_eq!(says, AGREES.replace("Small, Family | as you guessed", "Small | changed"));
     s.run(400.0);
     assert!(s.all(".over-card").is_empty() && is_in(&s, ".box"));
-    assert_eq!(bubble(&s), "Which boxes?SmallThe rest as you guessed");
+    assert_eq!(bubble(&s), "Which boxes?SmallThe rest as guessed");
     assert_eq!((s.all(".talk-scroll .ask-card.is-over").len(), lines(&s)[0].as_str()), (1, "Which boxes?: Small"));
 }
 
+/// Put away it was said to its agent, and opened in the talk. Put aside nothing is said, and its line in the talk leads to the
+/// card over the box, as the line there does.
 #[test]
-fn put_away_it_is_a_line_in_the_talk_that_opens_there() {
+fn put_aside_its_line_in_the_talk_opens_it_over_the_box() {
     let mut s = works_on();
-    assert_eq!(said(&mut s, NOT_NOW), AWAY);
+    let had = told(&s);
+    s.press(MINIMIZE);
     s.run(400.0);
-    assert!(s.all(".over-card").is_empty() && is_in(&s, ".box"));
-    assert_eq!(s.says(LINE), "Before I begin5 questions");
+    assert!(s.all(".over-card").is_empty() && is_in(&s, ".box") && told(&s) == had);
+    assert_eq!((s.says(LINE), s.says(".aside-line")), ("Before I beginAnswer below".into(), "Before I begin".into()));
     s.press(LINE);
     s.run(500.0);
-    assert!(s.all(".over-card").is_empty() && s.all(".talk-scroll .ask-body.is-open").len() == 1);
+    assert!(s.all(OVER).len() == 1 && s.all(".talk-scroll .ask-body.is-open").is_empty());
     assert_eq!(said(&mut s, SEND), AGREES, "and can be answered after all");
 }
 
@@ -180,18 +182,20 @@ fn after_a_stop_what_was_given_is_over_the_box_again() {
     is(&mut s, "after a new start");
 }
 
-/// Its agent never heard "Not now" either, so it asks again, and as the whole card, not as the line that stands for one put away.
+/// One that was put aside waits on as its line after a stop, and is the whole card when one wants it.
 #[test]
-fn after_a_stop_one_that_was_put_away_asks_again() {
+fn after_a_stop_one_that_was_put_aside_waits_on() {
     let steps = format!("say {}\nran ls shop => 4 files\nhold\nsay Done.", EASTER.replace('\n', "\\n"));
     let mut s = agent(&steps, &["cannot-steer"]);
     stands(&mut s);
-    s.press(NOT_NOW);
-    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    s.press(MINIMIZE);
     s.run(400.0);
-    assert!(s.all(".over-card").is_empty());
+    assert!(s.all(".over-card").is_empty() && s.all(".waits-line").is_empty());
     s.press(".box .send");
     s.until("it stopped", |s| s.window.nova.desk.running().is_empty());
+    s.run(600.0);
+    assert_eq!((s.all(".over-card").len(), s.all(".aside-line").len()), (0, 1));
+    s.press(".aside-line");
     stands(&mut s);
     assert_eq!((open(&s), s.all(&format!("{OVER} {SEND}")).len()), ("Which boxes?".into(), 1));
 }
@@ -232,7 +236,7 @@ fn a_card_says_when_its_agent_reads_the_answer_only_later() {
     hears.goes_on("go");
     let mut s = agent(&steps, &["cannot-steer"]);
     stands(&mut s);
-    assert_eq!(s.each(".over-card .ask-foot .ask-later"), ["Reads it when it is done"]);
+    assert_eq!(s.each(".over-card .ask-foot .ask-later"), ["Sends when the agent is done"]);
     s.goes_on("go");
     s.until("it is through", |s| s.window.nova.desk.running().is_empty());
     s.run(300.0);
@@ -466,7 +470,7 @@ fn several_questions_of_one_moment_stand_on_one_card() {
     let mut s = asks_three();
     assert_eq!((s.all(OVER).len(), s.all(".question").len()), (1, 0));
     assert_eq!((s.says(".over-card .ask-title"), open(&s)), ("3 questions".into(), "Which library?".into()));
-    assert_eq!(lines(&s), ["Who may change a day?: Nothing yet", "From when on?: Nothing yet"]);
+    assert_eq!(lines(&s), ["Who may change a day?: Not answered", "From when on?: Not answered"]);
     assert_eq!(s.each(".ask-body.is-open .ask-one b"), ["temporal", "date-fns", "none"]);
     assert_eq!(on(&s), ["temporal"]);
     let [first, second] = [0, 1].map(|n| s.rect(s.all(".ask-body.is-open .ask-one")[n]));
@@ -494,10 +498,14 @@ fn one_press_answers_all_of_them() {
 /// Whoever agrees presses once. What nobody said anything to is left open, and nothing is made up for it.
 #[test]
 fn what_nobody_answered_is_left_open() {
-    for (press, first) in [(SEND, "Picked([0])"), (NOT_NOW, "Deny")] {
+    for (skips, first) in [(0, "Picked([0])"), (3, "Deny")] {
         let mut s = asks_three();
-        s.press(press);
-        assert_eq!(all_heard(&mut s), [first, "Deny", "Deny"], "{press}");
+        for _ in 0..skips {
+            s.press(SKIP);
+            s.run(400.0);
+        }
+        s.press(SEND);
+        assert_eq!(all_heard(&mut s), [first, "Deny", "Deny"], "{skips} skipped");
     }
 }
 
@@ -773,7 +781,13 @@ fn a_right_is_never_one_of_several() {
     let says = [".ask-title", ".ask-more"].map(|it| s.says(&format!(".over-card {it}")));
     assert_eq!(says, ["2 questions", "1 more"]);
     assert!(!s.says(OVER).contains("rm -r old"));
-    s.press(NOT_NOW);
+    // Put aside all of it waits in one line, the right too, and nothing of it is a no.
+    s.press(MINIMIZE);
+    s.run(400.0);
+    assert_eq!((s.says(".aside-line"), s.window.nova.desk.questions(thing(&s)).len()), ("3 questions".into(), 3));
+    s.press(".aside-line");
+    stands(&mut s);
+    s.press(SEND);
     s.until("the right", |s| s.says(".question").contains("rm -r old"));
     s.run(400.0);
     assert!(s.all(".over-card").is_empty() && !s.all(".question .pill.main").is_empty());

@@ -299,7 +299,9 @@ fn a_pointer_that_lies_still_lights_nothing_in_what_a_key_opens() {
 #[test]
 fn a_setting_is_found_by_the_word_one_would_type_and_enter_goes_there() {
     let mut s = Screen::new();
-    for (words, name, at) in [("dark", "Theme", "frame-night"), ("spelling", "Put clear slips right", "help-slips")] {
+    for (words, name, at) in
+        [("dark", "Theme", "frame-night"), ("spelling", "Correct typos automatically", "help-slips")]
+    {
         finds(&mut s, words);
         assert!(s.says(".hit.on").starts_with(name), "{words}: {}", s.says(".hits"));
         s.key(Key::Enter, Modifiers::default());
@@ -326,7 +328,7 @@ fn an_empty_find_has_five_sessions_and_three_commands_with_their_keys() {
         s.until("an answer", |s| s.says(".answer").contains(&format!("Number {n}")));
     }
     finds(&mut s, "");
-    assert_eq!(s.each(".find h3"), ["Last used", "Do"]);
+    assert_eq!(s.each(".find h3"), ["Last used", "Commands"]);
     let names = s.each(".hit .name");
     assert_eq!(names.len(), 8, "{names:?}");
     assert_eq!(names[5..], ["New tab", nova_desk::words::CONTROL, "Settings"]);
@@ -345,11 +347,11 @@ fn an_empty_find_has_five_sessions_and_three_commands_with_their_keys() {
 fn nothing_is_missing_before_something_is_typed() {
     let mut s = Screen::new();
     finds(&mut s, "");
-    assert_eq!((s.each(".find h3"), s.all(".none").len()), (vec!["Do".to_owned()], 0), "{}", s.says(".find"));
+    assert_eq!((s.each(".find h3"), s.all(".none").len()), (vec!["Commands".to_owned()], 0), "{}", s.says(".find"));
     s.types("zebra");
     s.until("all was looked through", |s| !s.window.nova.desk.searching());
     s.run(100.0);
-    assert_eq!(s.says(".find .none"), "Nothing has these words.");
+    assert_eq!(s.says(".find .none"), "No results.");
 }
 
 /// Two letters are the beginning of much that is here. A service that is not connected comes with the third one, and below
@@ -384,7 +386,7 @@ fn what_is_called_so_stands_before_where_it_was_only_said() {
     s.press("#new-tab");
     finds(&mut s, "memory");
     assert!(s.says(".hit.on").starts_with("Memory"), "{}", s.says(".hits"));
-    s.until("where it was said", |s| s.each(".hits .head").contains(&"Said in".into()));
+    s.until("where it was said", |s| s.each(".hits .head").contains(&"Messages".into()));
     s.key(Key::Escape, Modifiers::default());
     finds(&mut s, "payments");
     assert!(s.says(".hit.on").starts_with("Payments"), "{}", s.says(".hits"));

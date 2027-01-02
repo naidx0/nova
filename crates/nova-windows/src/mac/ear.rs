@@ -26,7 +26,7 @@ struct Mac {
 
 /// The first of the person's languages that this Mac can write by itself.
 fn asks() -> Result<It, String> {
-    let kind = class("Speech", c"SFSpeechRecognizer").ok_or("This Mac cannot write what you say.")?;
+    let kind = class("Speech", c"SFSpeechRecognizer").ok_or("This Mac can't transcribe speech.")?;
     let all: Retained<NSArray<NSString>> = NSLocale::preferredLanguages();
     for name in all.iter() {
         let locale = NSLocale::localeWithLocaleIdentifier(&name);
@@ -44,14 +44,14 @@ fn asks() -> Result<It, String> {
             return Ok(it);
         }
     }
-    Err("Your Mac has your language not on the computer itself yet. Switch on Dictation in System Settings, Keyboard, and it loads it.".into())
+    Err("Your language isn't downloaded on this Mac yet. Turn on Dictation in System Settings, Keyboard, to download it.".into())
 }
 
 pub fn listen(says: Said) -> Result<Box<dyn Ear>, String> {
     if !allowed(Right::Listen) {
-        return Err("Your Mac does not let Nova listen yet.".into());
+        return Err("Nova doesn't have access to the microphone yet.".into());
     }
-    let none = || "This Mac cannot write what you say.".to_owned();
+    let none = || "This Mac can't transcribe speech.".to_owned();
     let asks = asks()?;
     let sound = class("AVFAudio", c"AVAudioEngine").ok_or_else(none)?;
     let request = class("Speech", c"SFSpeechAudioBufferRecognitionRequest").ok_or_else(none)?;
@@ -96,7 +96,7 @@ pub fn listen(says: Said) -> Result<Box<dyn Ear>, String> {
         let it = Mac { engine, into, asks, task, over: false };
         let _: () = msg_send![&it.engine, prepare];
         let began: Result<(), Retained<NSError>> = msg_send![&it.engine, startAndReturnError: _];
-        began.map_err(|why| format!("The microphone does not start. {}", why.localizedDescription()))?;
+        began.map_err(|why| format!("The microphone didn't start. {}", why.localizedDescription()))?;
         Ok(Box::new(it))
     }
 }

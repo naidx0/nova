@@ -130,7 +130,7 @@ fn words_for_a_step_that_is_gone_come_back_into_the_box() {
     assert_eq!(w.words(), ["Ten to four"]);
     let paper = w.app.desk.paper(w.home);
     assert_eq!(paper.text, "Tell everybody, also those without the page");
-    assert!(w.app.notes.iter().any(|note| note.contains("in its box")), "{:?}", w.app.notes);
+    assert!(w.app.notes.iter().any(|note| note.contains("in the message box")), "{:?}", w.app.notes);
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn stop_goes_out_now_or_not_at_all() {
     w.app.desk.do_plan(stop.clone());
     w.rest();
     assert_eq!(w.sent(), sent);
-    assert!(w.app.notes.iter().any(|note| note.contains("is away")), "{:?}", w.app.notes);
+    assert!(w.app.notes.iter().any(|note| note.contains("is offline")), "{:?}", w.app.notes);
     w.app.desk.do_plan(stop);
     w.rest();
     assert_eq!(w.sent(), sent + 1);
@@ -222,7 +222,7 @@ fn what_holds_up_most_comes_first_and_can_be_put_away_on_every_device() {
     w.app.desk.hold_needs(false);
     w.rest();
     assert_eq!(needs(&w), [Need::Asks(helper), Need::Asks(other)]);
-    assert_eq!(w.app.desk.goes_on(helper).as_deref(), Some("Then “Build the page”, “Test it” and 1 more go on"));
+    assert_eq!(w.app.desk.goes_on(helper).as_deref(), Some("Then “Build the page”, “Test it” and 1 more continue"));
     assert_eq!(w.app.desk.goes_on(other), None);
 
     let now = w.app.desk.now();
@@ -388,7 +388,7 @@ fn a_step_says_in_plain_words_what_holds_it_and_what_came_of_it() {
     plan.steps[3].needs = Some(vec![ids[1], ids[2]]);
     world.says(plan.clone());
     let after = "After “Change the page” and “Tell the staff”";
-    assert_eq!(says(&world), [None, None, Some("Begins at once".into()), Some(after.into())]);
+    assert_eq!(says(&world), [None, None, Some("Starts right away".into()), Some(after.into())]);
     plan.steps[1].needs = Some(vec![]);
     world.says(plan.clone());
     let same = || Some("At the same time".to_string());
@@ -400,17 +400,17 @@ fn a_step_says_in_plain_words_what_holds_it_and_what_came_of_it() {
     plan.steps[0].came = "Sunday 10 to 16".into();
     plan.steps[1].state = State::Works;
     world.says(plan.clone());
-    let same = "After “Change the page”, which works in the same folder";
+    let same = "After “Change the page”, which uses the same folder";
     let now = says(&world);
     assert_eq!(now[0].as_deref(), Some("Sunday 10 to 16"));
     assert_eq!((now[2].as_deref(), now[3].as_deref()), (Some(same), Some(after)));
 
     plan.steps[1].then = Some(Then::Stop);
     world.says(plan.clone());
-    assert_eq!(says(&world)[1].as_deref(), Some("Stops now"));
+    assert_eq!(says(&world)[1].as_deref(), Some("Stopping"));
     plan.steps[1].then = Some(Then::Again);
     world.says(plan.clone());
-    assert_eq!(says(&world)[1].as_deref(), Some("Stops, then it begins anew"));
+    assert_eq!(says(&world)[1].as_deref(), Some("Stopping, then restarting"));
     plan.steps[1].then = None;
     plan.steps[1].state = State::Stopped("The page is locked".into());
     (plan.together, plan.at_once) = (true, 1);
@@ -418,7 +418,7 @@ fn a_step_says_in_plain_words_what_holds_it_and_what_came_of_it() {
     world.says(plan);
     let now = says(&world);
     assert_eq!(now[1].as_deref(), Some("The page is locked"));
-    assert_eq!(now[2].as_deref(), Some("Next, as soon as there is room for it"));
+    assert_eq!(now[2].as_deref(), Some("Next, when a slot is free"));
 }
 
 /// The window and the phone draw these lines. Which there are, and what each press does, is decided once.
@@ -440,11 +440,11 @@ fn under_a_step_stands_all_that_can_be_said_and_done_about_it() {
     let again = DoPlan::Again { thing: home, step: id, times: 1 };
 
     let all = lines(&world, 0);
-    let past = ("past", "Once before: No answer".to_string(), 0);
-    let gone = ("wish", "Written on another device too: remove this step".to_string(), 2);
+    let past = ("past", "Tried once before: No answer".to_string(), 0);
+    let gone = ("wish", "Also edited on another device: remove this step".to_string(), 2);
     assert_eq!(short(&all), [gone.clone(), ("now", "The page is locked".into(), 1), past.clone()]);
-    assert_eq!(all[0].acts, [("Take it", wish(id, What::Gone, true)), ("Leave it", wish(id, What::Gone, false))]);
-    assert_eq!((&all[1].acts[..], all[2].to), (&[("Again", again.clone())][..], Some(helper)));
+    assert_eq!(all[0].acts, [("Use it", wish(id, What::Gone, true)), ("Discard", wish(id, What::Gone, false))]);
+    assert_eq!((&all[1].acts[..], all[2].to), (&[("Retry", again.clone())][..], Some(helper)));
 
     let all = lines(&world, 1);
     assert_eq!(short(&all), [("wish", "Proposed".to_string(), 2)], "of what is only proposed nothing else is said");
@@ -454,9 +454,9 @@ fn under_a_step_stands_all_that_can_be_said_and_done_about_it() {
     (plan.steps[0].old, plan.steps[0].thing) = (Some("Change the days".into()), Some(helper));
     world.says(plan);
     let all = lines(&world, 0);
-    let old = ("old", "Tried by the old words: Change the days".to_string(), 2);
+    let old = ("old", "Tried with the earlier text: Change the days".to_string(), 2);
     assert_eq!(short(&all), [gone, ("now", "The page is locked".into(), 0), old, past], "one word to try it again");
-    assert_eq!(all[2].acts, [("Tell it", DoPlan::Tell { thing: home, step: id }), ("Again", again)]);
+    assert_eq!(all[2].acts, [("Send a message", DoPlan::Tell { thing: home, step: id }), ("Retry", again)]);
 }
 
 /// The rest waits for the step that stopped, so nobody is at work and somebody has to look: the key leads there.
@@ -499,7 +499,7 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     let (home, now) = (world.home, world.all[0].now);
     plan.steps.iter_mut().for_each(|step| step.thing = Some(home));
     (plan.steps[0].state, plan.steps[0].came) = (State::Done, "Sunday 10 to 16".into());
-    plan.steps[1].state = State::Stopped("The limit of its agent is reached.".into());
+    plan.steps[1].state = State::Stopped(nova_model::plans::AT_LIMIT.into());
     world.says(plan.clone());
     let limit = |until| Some(AtLimit { until: Some(until) });
     world.all[0].change(home, |it| (it.mark, it.limit) = (Mark::Stopped, limit(now + 3_600_000)));
@@ -510,14 +510,14 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     };
     assert_eq!(lines(&world, 0), ("Sunday 10 to 16".into(), vec![]));
     let (says, acts) = lines(&world, 1);
-    assert!(says.starts_with("Plan opens at "), "{says}");
+    assert!(says.starts_with("Plan resets at "), "{says}");
     assert!(acts.is_empty(), "it would only meet the limit again: {acts:?}");
     let doing = world.app.desk.doing(home).unwrap();
-    assert!(doing.heard().ends_with("waits for its plan"), "{}", doing.heard());
+    assert!(doing.heard().ends_with("waiting for the plan to reset"), "{}", doing.heard());
 
     world.all[0].change(home, |it| it.limit = limit(now - 1));
     world.rest();
-    assert_eq!(lines(&world, 1), ("The limit of its agent is reached.".into(), vec!["Again"]));
+    assert_eq!(lines(&world, 1), ("The agent's plan limit is reached.".into(), vec!["Retry"]));
 
     // Another session met the limit, and the next step waits for it as well.
     plan.steps[1].state = State::Works;
@@ -528,7 +528,59 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     world.all[0].change(home, waits);
     world.rest();
     assert_eq!(lines(&world, 0), ("Sunday 10 to 16".into(), vec![]));
-    assert!(lines(&world, 1).0.starts_with("Plan opens at "));
+    assert!(lines(&world, 1).0.starts_with("Plan resets at "));
+}
+
+/// With the next message it was only a line over the box. Put aside it waits there, and opened again it is whole.
+#[test]
+fn a_plan_that_was_put_aside_waits_behind_the_next_message_too() {
+    for aside in [false, true] {
+        let mut world = World::new(&["List the prices", "Link the list"]);
+        let home = world.home;
+        let did = Body::Did(tools::Did {
+            sign_in: None,
+            drew: None,
+            sorted: None,
+            leads: None,
+            shown: false,
+            what: tools::What::Plan,
+            thing: Some(home),
+            name: "Prices".into(),
+            no: None,
+            picture: None,
+            set: None,
+            said: None,
+        });
+        world.all[0].add(home, did);
+        world.rest();
+        let plan = AtBox::Plan(world.plan().version());
+        let says = |world: &mut World, text: &str| {
+            world.app.desk.typed(home, text);
+            world.app.desk.send(home, None);
+            world.act();
+            world.rest();
+        };
+        let is = |world: &World| {
+            let desk = &world.app.desk;
+            (desk.plan_comes(home).is_some(), desk.is_put_aside(home, AtBox::Plan(world.plan().version())))
+        };
+        world.app.desk.puts_aside(home, &[plan], aside);
+        says(&mut world, "And the prices?");
+        assert_eq!(is(&world), (aside, aside));
+        world.app.desk.puts_aside(home, &[plan], false);
+        assert_eq!(is(&world), (aside, false), "opened it stands there whole");
+        says(&mut world, "Never mind.");
+        assert_eq!(is(&world), (false, false), "{aside}: who writes on past an open one is done with it");
+        world.app.desk.puts_aside(home, &[plan], true);
+        for (settled, there) in [(true, false), (false, true)] {
+            world.app.desk.settle(home, settled);
+            world.act();
+            world.rest();
+            assert_eq!(is(&world).0, there, "settled: {settled}");
+        }
+        world.writes(0, "List all prices");
+        assert!(!is(&world).1, "what is written in it makes it another one, and nobody has seen that");
+    }
 }
 
 /// It stood beside the talk by itself and over the box as well. Now it is at the box, once, as the last word of its agent,
@@ -603,13 +655,13 @@ fn a_step_has_one_short_name_wherever_it_is_named() {
     assert_eq!(desk.doing(world.home).unwrap().says, "Add the web counter beside desk inside bench");
     assert_eq!(
         desk.doing(world.home).unwrap().heard(),
-        "Add the web counter beside desk inside bench, step 1 of 2, at work"
+        "Add the web counter beside desk inside bench, step 1 of 2, running"
     );
     let said: Vec<_> = desk.under(world.plan(), 1).into_iter().map(|it| it.says).collect();
     assert_eq!(
         said,
         [
-            "Written on another device too: Tell everybody",
+            "Also edited on another device: Tell everybody",
             "After \u{201c}Add the web counter beside desk inside bench\u{201d}"
         ]
     );

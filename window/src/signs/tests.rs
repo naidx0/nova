@@ -967,13 +967,11 @@ fn what_moves_under_the_settings_holds_still_until_they_are_shut() {
     assert!(moves > 10 && off < 20.0, "it is {off} points from where the others are, in {moves} pictures");
 }
 
-/// The light over a helper and the face of Nova went on under the settings, and that light stood still for good after another
-/// desktop.
+/// The face of Nova went on under the settings.
 #[test]
 fn every_sign_holds_still_where_nobody_sees_it_and_goes_on_after_it() {
     type Sign = fn(&mut Document, NodeId) -> NodeId;
-    let signs: [(&str, Sign); 5] = [
-        ("a helper", |doc, at| super::works(doc, at, 0)),
+    let signs: [(&str, Sign); 4] = [
         ("what happens now", |doc, at| now(doc, at, Shape::Run)),
         ("a session in the list", |doc, at| one_of_many(doc, at, false)),
         ("words on their way", writes),
@@ -1111,7 +1109,7 @@ fn what_moves_is_under_the_menus_of_the_window() {
     let root = s.window.ui.root();
     s.window.ui.set_state(root, May(true));
     s.say(&format!("say Good\n{}run npm run build\nwait", crate::at_once::helpers(3)));
-    s.until("all at work", |s| s.all(".over-signs .gleam").len() == 3 && !s.all(".talk-says").is_empty());
+    s.until("all at work", |s| s.all(".over-signs .who").len() == 3 && !s.all(".talk-says").is_empty());
     let (thing, mut lends) = (s.window.nova.here().unwrap(), Lends::default());
     // All that the system has, once it had time to get it.
     let mut plays = |s: &mut Screen| -> Vec<NodeId> {
@@ -1148,7 +1146,6 @@ fn what_moves_is_under_the_menus_of_the_window() {
     for (what, opens, floats) in [
         (".talk-now .talk-says", plus, ".pop"),
         (".talk-now .talk-does .glyph", names, ".names"),
-        (".over-signs .gleam", names, ".names"),
         (".session.busy .stands .glyph", menu, ".pop"),
         (".tab .glyph", menu, ".pop"),
     ] {
@@ -1466,134 +1463,6 @@ fn the_light_over_words_goes_to_the_system_until_they_are_others() {
     assert!(s.window.ui.state::<Lent>(words).is_none() && inked(&mut s, &bare), "the computer saves power");
 }
 
-/// The light over the signs of helpers was the last thing for which Nova drew while they are at work. The system moves it,
-/// under their drawings as we do, and nobody can tell the two apart. Where something lies over one, that one is ours.
-#[test]
-fn the_system_has_the_light_over_helpers_and_it_looks_as_what_we_paint() {
-    use super::lent::{Lends, Lent, May};
-    use super::{Gleam, WHO, gleam, letters, still};
-    use crate::clock::WORDS;
-    use crate::tests::drawn;
-    use stencil_ui::gfx::{Gpu, Renderer};
-    fn goes(doc: &mut Document, lends: &mut Lends, gpu: &Gpu, renderer: &mut Renderer, seconds: u32) -> u32 {
-        let mut pictures = 0;
-        for _ in 0..seconds * 120 {
-            doc.update(doc.now + 1000.0 / 120.0);
-            lends.looks(doc);
-            if doc.needs_paint() {
-                doc.scene(gpu, renderer);
-                pictures += 1;
-            }
-        }
-        pictures
-    }
-    /// What a drawing covers where it is painted. It is what the system was given, but for a sample or two: the kit looks at
-    /// 16 of each dot, and one at the very edge falls to this side here and to the other there, wherever a sign stands.
-    fn painted(
-        bare: &stencil_ui::gfx::Image,
-        at: [f64; 2],
-        ink: [f32; 3],
-        read: &letters::Letters,
-    ) -> letters::Letters {
-        const DRAWN: f64 = 0x15 as f64;
-        let part = (0..3).max_by(|a, b| ink[*a].total_cmp(&ink[*b])).unwrap_or(0);
-        let ink = f64::from(ink[part]) * 255.0;
-        let mut still =
-            nova_windows::Still { wide: read.still.wide, high: read.still.high, dots: read.still.dots.clone() };
-        for (i, dot) in still.dots.chunks_mut(4).enumerate().filter(|(_, dot)| dot[3] > 0) {
-            let [x, y] = [0, 1].map(|k| (still::whole(at[k]) + read.at[k]) as usize);
-            let there = (y + i / read.still.wide) * bare.width as usize + x + i % read.still.wide;
-            let covers = (ink - f64::from(bare.pixels[there].0[part])) / (ink - DRAWN);
-            assert!((covers - f64::from(dot[3]) / 255.0).abs() <= 2.0 / 16.0 + 0.01, "{covers} and {dot:?} at {at:?}");
-            dot.fill((covers.clamp(0.0, 1.0) * 255.0).round() as u8);
-        }
-        letters::Letters { still, at: read.at }
-    }
-    letters::tells();
-    let gpu = crate::tests::gpu();
-    for scale in [1.0, 2.0] {
-        let (mut doc, mut renderer) = (helpers_at_work(0, false, false), Renderer::new(&gpu));
-        // The light of one shines into no other, and all of them are in sight.
-        let high = 24.25;
-        doc.set_viewport(200.0, high * WHO.len() as f32 + 40.0, scale);
-        let (root, body, mut lends) = (doc.root(), doc.body(), Lends::default());
-        doc.set_state(root, May(true));
-        // Not on whole dots.
-        doc.set_style(body, "margin: 0; padding: 9.5px 10.25px; background: #000");
-        for place in 0..WHO.len() {
-            let row = doc.create(stencil_ui::Tag::Div);
-            doc.set_style(row, &format!("height: {high}px"));
-            doc.append(body, row);
-            super::works(&mut doc, row, place);
-        }
-        let signs = doc.query_all(".gleam").unwrap();
-        let ours = |doc: &Document| signs.iter().map(|it| doc.state::<Lent>(*it).is_none()).collect::<Vec<_>>();
-        assert!(goes(&mut doc, &mut lends, &gpu, &mut renderer, 5) > 0);
-        assert_eq!(ours(&doc), vec![false; WHO.len()], "each has a drawing of its own");
-        assert_eq!(goes(&mut doc, &mut lends, &gpu, &mut renderer, 5), 0, "pictures for what the system plays");
-
-        let bare = drawn(&mut doc, &gpu, &mut renderer);
-        let drawings: Vec<_> = signs
-            .iter()
-            .map(|it| {
-                let (at, read) = (lends.out[it].at, letters::of(&mut doc, *it, lends.out[it]).expect("a drawing"));
-                let ink = doc.node(*it).style().computed.color(stencil_ui::css::Property::Color);
-                (at, painted(&bare, [at[0], at[1]], [ink.r(), ink.g(), ink.b()], &read))
-            })
-            .collect();
-        doc.set_state(root, May(false));
-        assert!(lends.looks(&mut doc));
-        let (mut most, mut sum, mut lit, mut dark) = (0.0_f64, 0.0, 0, 0);
-        let round = (doc.now / WORDS).ceil() * WORDS;
-        for step in 0..22 {
-            doc.update(round + f64::from(step) * 40.0);
-            let image = drawn(&mut doc, &gpu, &mut renderer);
-            for (sign, ([x, y, wide, _], drawing)) in signs.iter().zip(&drawings) {
-                let [x, y, wide] = [*x, *y, *wide];
-                let corner = [x, y].map(|it| still::whole(it) - 1.0);
-                let (inside, size) = ([x - corner[0], y - corner[1]], [wide as usize + 4; 2]);
-                let shows = still::lit(wide, inside, size, drawing);
-                let (light, [from, way]) = gleam::passes(wide, inside[1], size[1]);
-                let since = doc.painted::<Gleam>(*sign).unwrap().round(&doc).unwrap().1;
-                let from = inside[0] + from + way * (doc.now - since).rem_euclid(WORDS) / WORDS;
-                for (i, shows) in shows.chunks(4).enumerate() {
-                    let [column, row] = [i % size[0], i / size[0]];
-                    // Between two dots of the light the system takes both, as much of each as it is near.
-                    let at = column as f64 - from;
-                    let of = |at: f64| match (0.0..light.wide as f64).contains(&at) {
-                        true => f64::from(light.dots[4 * (row * light.wide + at as usize) + 3]) / 255.0,
-                        false => 0.0,
-                    };
-                    let (low, near) = (at.floor(), at - at.floor());
-                    let shines = (of(low) * (1.0 - near) + of(low + 1.0) * near) * f64::from(shows[3]) / 255.0;
-                    let there = (corner[1] as usize + row) * image.width as usize + corner[0] as usize + column;
-                    for part in 0..3 {
-                        let theirs = f64::from(bare.pixels[there].0[part]) * (1.0 - shines) + 255.0 * shines;
-                        let off = (theirs - f64::from(image.pixels[there].0[part])).abs();
-                        (most, sum) = (most.max(off), sum + off);
-                    }
-                    (lit, dark) = (lit + usize::from(shines > 0.4), dark + usize::from(shines == 0.0));
-                }
-            }
-        }
-        let usual = sum / (3 * (lit + dark)) as f64;
-        println!("at {scale}: {most} of 255 at most, {usual} usually, {lit} lit dots and {dark} without light");
-        assert!(lit > 1_000, "{lit} dots are lit");
-        assert!(most <= 26.0 && usual <= 2.0, "at {scale}: {most} of 255 at most, {usual} usually");
-
-        let over = doc.create(stencil_ui::Tag::Div);
-        doc.append(body, over);
-        doc.set_style(over, "position: absolute; left: 0; top: 0; width: 60px; height: 14px; background: #222");
-        doc.set_state(root, May(true));
-        goes(&mut doc, &mut lends, &gpu, &mut renderer, 5);
-        assert_eq!(ours(&doc).iter().position(|it| *it), Some(0));
-        assert_eq!(ours(&doc).iter().filter(|it| **it).count(), 1, "nobody waits for the one that is covered");
-        // One light by itself, in two or three rounds.
-        let pictures = goes(&mut doc, &mut lends, &gpu, &mut renderer, 5);
-        assert!((28..=60).contains(&pictures), "{pictures} pictures in five seconds");
-    }
-}
-
 /// "I do like the shimmer things, just make it happen much less often, but a brighter shimmer and slower." Then: "too long,
 /// maybe max 2 seconds is good". That is for the whole list and not for each title.
 #[test]
@@ -1703,11 +1572,8 @@ fn helpers_at_work(many: usize, works: bool, words: bool) -> Document {
     for place in 0..many {
         let row = doc.create(stencil_ui::Tag::Div);
         doc.append(body, row);
-        if works {
-            super::works(&mut doc, row, place)
-        } else {
-            who(&mut doc, row, place, false)
-        };
+        let agent = ["claude", "codex", "grok", "mine"][place % 4];
+        helps(&mut doc, row, agent, if works { Stands::Works } else { Stands::Done });
     }
     doc
 }
@@ -1728,21 +1594,79 @@ fn round_of(doc: &mut Document) -> Vec<u32> {
     drawn
 }
 
-/// The signs of helpers move while they work. Twenty share one clock: the light goes over them in one wave, and then nothing is drawn
-/// for them until the next one.
+/// The arc at the foot of each goes by one clock. So twenty at work cost the pictures of one, with less motion few, and those that
+/// are done none.
 #[test]
-fn the_light_over_twenty_helpers_is_one_wave_and_then_they_rest() {
-    let twenty = round_of(&mut helpers_at_work(20, true, false));
-    assert!((20..=30).contains(&twenty.len()), "{twenty:?}");
-    assert!(twenty.iter().all(|it| *it <= 112), "over after 0.9 s of 2.4: {twenty:?}");
-    let one = round_of(&mut helpers_at_work(1, true, false));
-    assert!((14..=20).contains(&one.len()), "{one:?}");
-    assert_eq!(round_of(&mut helpers_at_work(20, false, false)), [0; 0], "who does not work asks for none");
-    let mut calm = helpers_at_work(20, true, false);
-    calm.reduced_motion = true;
-    // This asked for none: whoever wants less motion saw twenty at work that looked as if they had stopped.
-    let calm = round_of(&mut calm);
-    assert!((18..=21).contains(&calm.len()), "eight a second for all of them: {calm:?}");
+fn twenty_who_help_cost_the_pictures_of_one() {
+    for less in [false, true] {
+        let costs = |many, works| {
+            let mut doc = helpers_at_work(many, works, false);
+            doc.reduced_motion = less;
+            round_of(&mut doc)
+        };
+        let one = costs(1, true);
+        assert!(!one.is_empty(), "it stands still");
+        assert_eq!(costs(20, true), one, "less motion: {less}");
+        assert_eq!(costs(20, false), [0; 0], "done, less motion: {less}");
+    }
+}
+
+/// Each way to stand has a small sign of its own and words for it. Only whoever has nothing to say about itself has none.
+#[test]
+fn each_way_to_stand_has_a_small_sign_and_words() {
+    let mut doc = helpers_at_work(0, false, false);
+    let mut all = std::collections::BTreeSet::new();
+    for stands in EACH {
+        let row = doc.create(stencil_ui::Tag::Div);
+        let it = helps(&mut doc, row, "claude", stands);
+        let icon = |root| stencil_icons::IconHandle { root }.current(&doc).map_or("arc", stencil_icons::IconSet::name);
+        let small: Vec<_> = doc.query_all_in(it, ".who-mark > *").unwrap().into_iter().map(icon).collect();
+        match stands {
+            Stands::Named => assert!(small.is_empty() && stands.says().is_empty()),
+            Stands::Rests | Stands::Silent => assert!(small.is_empty() && !stands.says().is_empty()),
+            _ => {
+                assert_eq!(small.len(), 1, "{stands:?}");
+                let title = doc.attr(it, "title").and_then(|it| Some(it.text()?.into_owned()));
+                assert_eq!(title.as_deref(), Some(stands.says()), "under the pointer");
+                all.insert((small[0], stands.says()));
+            }
+        }
+    }
+    assert_eq!(all.len(), EACH.len() - 3, "{all:?}");
+}
+
+/// Every way in which one that helps can stand.
+pub const EACH: [Stands; 12] = [
+    Stands::Named,
+    Stands::Works,
+    Stands::Rests,
+    Stands::Waits,
+    Stands::Limit,
+    Stands::Asks,
+    Stands::Done,
+    Stands::Seen,
+    Stands::Failed,
+    Stands::Stopped,
+    Stands::Asleep,
+    Stands::Silent,
+];
+
+/// What one sees change is the mark that comes, once, and nobody sees that of one that comes with it.
+#[test]
+fn a_mark_comes_once_when_something_happened_while_one_looks() {
+    let mut doc = helpers_at_work(0, false, false);
+    let body = doc.body();
+    let turned = |doc: &Document, it| doc.has_class(it, "who-turned");
+    let it = helps(&mut doc, body, "claude", Stands::Works);
+    assert!(!turned(&doc, it));
+    assert_eq!(helps(&mut doc, body, "claude", Stands::Asks), it, "the same sign says it");
+    assert!(turned(&doc, it));
+    helps(&mut doc, body, "claude", Stands::Asks);
+    assert!(turned(&doc, it), "another picture does not cut it off");
+    let other = doc.create(stencil_ui::Tag::Div);
+    doc.append(body, other);
+    let other = helps(&mut doc, other, "claude", Stands::Done);
+    assert!(!turned(&doc, other), "it was done before one looked");
 }
 
 /// A sign that says that something works and stands quite still looks broken. With less motion it stays in its place and gets
@@ -1804,7 +1728,6 @@ fn film_of_what_works_with_less_motion() {
         super::now(doc, all, Shape::Run);
         super::now(doc, all, Shape::Think);
         super::writes(doc, all);
-        (0..3).for_each(|place| _ = super::works(doc, all, place));
         super::face(doc, all, Mood::Works, ("", Form::Soft), 28);
         super::one_of_many(doc, all, true);
         let from = s.now;
@@ -1867,17 +1790,6 @@ fn pictures_of_the_light_and_the_line() {
             }
         }
     }
-}
-
-/// The last one, when it is done, and never again.
-#[test]
-fn the_light_goes_once_more_over_a_helper_that_is_done() {
-    use super::gleam::{Goes, OVER, far};
-    assert_eq!(far(Goes::Once(1000.0), 0.0, 1000.0 + OVER / 2.0), (Some(0.5), Some(0.0)));
-    assert_eq!(far(Goes::Once(1000.0), 0.0, 1000.0 + OVER), (None, None));
-    // One at work has it again with the next round, each a little after the one before it.
-    assert_eq!(far(Goes::Round(0), 0.0, 0.0).0, Some(0.0));
-    assert_eq!(far(Goes::Round(1), 0.0, 0.0), (None, Some(60.0)));
 }
 
 /// `cargo test -- --ignored --exact --nocapture signs::tests::what_twenty_helpers_cost`, and `NOVA_HELPERS=36` for so many.

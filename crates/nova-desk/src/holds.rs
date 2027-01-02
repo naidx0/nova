@@ -26,10 +26,10 @@ pub enum GoesOn {
 impl GoesOn {
     pub fn says(&self) -> String {
         match self {
-            Self::Job { name, .. } => format!("{name} still runs."),
-            Self::Agent { name, .. } => format!("An agent still works on {name}."),
-            Self::Own { talks, name } if talks.len() == 1 => format!("{name} works on"),
-            Self::Own { talks, .. } => format!("{} sessions work on", talks.len()),
+            Self::Job { name, .. } => format!("{name} is still running."),
+            Self::Agent { name, .. } => format!("An agent is still working on {name}."),
+            Self::Own { talks, name } if talks.len() == 1 => format!("{name} is working in"),
+            Self::Own { talks, .. } => format!("{} sessions are working in", talks.len()),
         }
     }
 }

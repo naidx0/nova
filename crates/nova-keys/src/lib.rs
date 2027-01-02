@@ -29,12 +29,13 @@ pub use store::SystemKeys;
 pub use theirs::{No, opens_theirs};
 use zeroize::Zeroizing;
 
-pub const NO_ANSWER: &str = "The key store of this computer does not answer.";
-pub const NO_ROOM: &str = "The key store of this computer does not take it.";
+pub const NO_ANSWER: &str = "This computer's credential store isn't responding.";
+pub const NO_ROOM: &str = "This computer's credential store couldn't save it.";
 /// Only on Linux: there nobody may be signed in who could open it.
-pub const SHUT: &str = "The key store of this computer is shut.";
+pub const SHUT: &str = "This computer's credential store is locked.";
 /// The system would ask the person for it after each update of Nova, so Nova does not ask for it at all.
-pub const OLDER: &str = "An older Nova kept this in the keychain of this Mac, which asks you once before it opens it.";
+pub const OLDER: &str =
+    "An older version of Nova saved this in your Mac's keychain, which will ask you once before opening it.";
 
 /// Where secrets lie. An error is one sentence for the person and holds nothing of them.
 pub trait Keys: Send + Sync {

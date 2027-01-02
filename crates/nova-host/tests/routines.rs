@@ -142,7 +142,7 @@ async fn one_sentence_to_nova_and_it_runs_every_day_and_says_so_in_the_talk() {
     // Begun by hand it does not say that the clock did it.
     w.ok(Act::Routine(DoRoutine::Now { id })).await;
     done(&mut w, id, 3).await;
-    let by_hand = |it: &Item| matches!(&it.body, Body::Did(did) if did.name.starts_with("Say 14 orders") && did.name.ends_with(", tried by you") && did.thing.is_some());
+    let by_hand = |it: &Item| matches!(&it.body, Body::Did(did) if did.name.starts_with("Say 14 orders") && did.name.ends_with(", started by you") && did.thing.is_some());
     w.until("its line in the talk", |w| w.all(nova).any(by_hand)).await;
 }
 
@@ -195,7 +195,7 @@ async fn more_than_a_day_late_it_only_says_so() {
     let nova = nova(&mut w).await;
     let id = routine(&mut w, "Mondays say Hello").await;
     clock.is(next(&w, id) + 26 * HOUR);
-    w.until("it says so", |w| says(w, nova, "I did not do it so late.") == 1).await;
+    w.until("it says so", |w| says(w, nova, "Skipped because it's too late.") == 1).await;
     w.wait(200).await;
     assert_eq!((heard(at), begun(&w, id).len()), (0, 0));
     assert!(next(&w, id) > clock.now() + 4 * 24 * HOUR);
@@ -449,7 +449,7 @@ async fn a_model_that_is_gone_is_forgotten_and_the_smallest_one_there_does_it_at
     w.ok(Act::Routine(DoRoutine::Model { id, pick: Some(pick.clone()) })).await;
     clock.is(next(&w, id) + 1);
     w.until("the person is asked", |w| open(w).len() == 1).await;
-    assert_eq!(open(&w)[0].why, "claude-sonnet-5-6 is gone. Choose another model for it.");
+    assert_eq!(open(&w)[0].why, "claude-sonnet-5-6 is no longer available. Choose another model.");
     assert_eq!((&w.routines[&id].pick, begun(&w, id).len()), (&Some(pick), 4));
 }
 
@@ -487,7 +487,7 @@ async fn three_times_wrong_and_it_asks_instead_of_trying_on() {
         clock.is(next(&w, id) + 1);
         done(&mut w, id, count).await;
         w.until("a card", |w| open(w).len() == 1).await;
-        let title = ["This went wrong", "This went wrong twice", "Paused after going wrong three times"][count - 1];
+        let title = ["This failed", "This failed twice", "Paused after failing three times"][count - 1];
         w.until(title, |w| open(w).len() == 1 && open(w)[0].title == title).await;
     }
     let why = "The shop does not answer".to_owned();
@@ -710,7 +710,7 @@ async fn a_check_that_goes_red_is_looked_at_once() {
     let mut host = Engine::start(at);
     let mut w = Window::open(at);
     let nova = nova(&mut w).await;
-    let id = routine(&mut w, "When a check goes red, say The test needs a file").await;
+    let id = routine(&mut w, "When a check fails, say The test needs a file").await;
     red(&[1]);
     done(&mut w, id, 1).await;
     assert_eq!(says(&w, nova, "The test needs a file"), 1);
@@ -744,7 +744,7 @@ async fn what_has_no_time_is_refused_and_a_routine_can_be_changed_paused_and_dro
     let mut w = Window::open(at);
     let put = |id, text: &str| Act::Routine(DoRoutine::Put { id, text: text.into(), project: None, name: None });
     let Outcome::No(no) = w.act(put(RoutineId::new(), "Tell me what changed")).await else { panic!() };
-    assert!(no.words.starts_with("Say when, like: every day at 8"), "{no:?}");
+    assert!(no.words.starts_with("Enter a time, like: every day at 8"), "{no:?}");
     let id = routine(&mut w, "Every hour say One").await;
     w.ok(Act::Routine(DoRoutine::Pause { id, paused: true })).await;
     clock.later(3 * HOUR);
@@ -1190,7 +1190,7 @@ async fn without_a_window_it_says_open_nova_and_runs_when_there_is_one() {
     let mut w = Window::open(at);
     w.until("it runs", |w| w.routines.get(&id).is_some_and(|it| it.runs[0].came == Came::Runs)).await;
     w.look_at(nova).await;
-    let left = Came::LeftOut { why: "Open Nova, and it runs.".into(), times: 2 };
+    let left = Came::LeftOut { why: "Open Nova to run it.".into(), times: 2 };
     assert_eq!((&w.routines[&id].runs[1].came, says(&w, nova, "Open Nova")), (&left, 1), "it is said once");
     shows_its_page(&mut w, id, 1).await;
     answers(&mut w, 1, well("2 loaves")).await;
@@ -1225,7 +1225,7 @@ async fn a_run_goes_on_by_itself_with_the_one_that_was_chosen_for_a_used_up_plan
         q.answer("All is well").await;
         done(&mut w, id, 1).await;
         assert_eq!(begun(&w, id)[0].came, Came::Done("All is well".into()), "in the middle: {in_the_middle}");
-        assert_eq!(w.notes(thing), ["The plan of a is used up. b goes on."]);
+        assert_eq!(w.notes(thing), ["a reached its plan limit. b continues."]);
         assert!(of_a.none() && of_b.none());
     }
 }

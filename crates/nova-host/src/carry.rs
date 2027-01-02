@@ -27,13 +27,13 @@ use uuid::Uuid;
 
 type Came<T> = Result<T, No>;
 
-pub(crate) const HERE: &str = "It is here already";
+pub(crate) const HERE: &str = "It's already here";
 /// What came is not what was asked for.
-pub(crate) const ANOTHER: &str = "It is not what you looked at";
-const KEY: &str = "A key is in it";
-const NOT_PAIRED: &str = "That computer is no longer paired with this one.";
+pub(crate) const ANOTHER: &str = "It changed since you looked";
+const KEY: &str = "It contains a key";
+const NOT_PAIRED: &str = "That computer is no longer connected to this one.";
 /// It hangs up. An older Nova does, and so does one that takes nobody any more.
-const SILENT: &str = "The other computer gave no answer. It may need the new Nova.";
+const SILENT: &str = "The other computer didn't respond. It may need a Nova update.";
 const LOOKS: Duration = Duration::from_secs(20);
 const FETCHES: Duration = Duration::from_secs(120);
 /// Far more than anybody has.
@@ -154,10 +154,7 @@ impl Host {
                     };
                     all.into_iter().map(&mut one).collect::<Came<Vec<_>>>()
                 };
-                spawn_blocking(looks)
-                    .await
-                    .map_err(|_| failed("Nova could not look at this computer."))?
-                    .map(GotCarry::There)
+                spawn_blocking(looks).await.map_err(|_| failed("Couldn't read this computer."))?.map(GotCarry::There)
             }
             AskCarry::Bring { road, all } => self.brings_over(&road, all).await.map(GotCarry::Came),
         }
@@ -254,7 +251,7 @@ impl Host {
                 _ => host.lands_skill(&it, files).map(|()| None),
             }
         };
-        spawn_blocking(lands).await.map_err(|_| failed("Nova could not write it down."))?
+        spawn_blocking(lands).await.map_err(|_| failed("Couldn't save it."))?
     }
 
     /// Another computer of the person asks. Before each word it is looked at whether it still may.
@@ -279,7 +276,7 @@ impl Host {
                     files.map(FromCarry::Files).ok_or_else(changed)
                 }
             };
-            let answer = spawn_blocking(looks).await.unwrap_or_else(|_| Err(failed("Nova could not look there.")));
+            let answer = spawn_blocking(looks).await.unwrap_or_else(|_| Err(failed("Couldn't read that computer.")));
             let Ok(out) = Out::words(&answer) else { return };
             if !active() {
                 return;

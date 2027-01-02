@@ -17,9 +17,9 @@ const LOOK: Duration = Duration::from_millis(100);
 
 /// What the windows on this computer hear then. Elsewhere it is a line that broke, as the next engine is there in a moment, and
 /// nobody calls this computer away for that.
-const CHANGES: &str = "Nova finishes its update.";
+const CHANGES: &str = "Nova is finishing its update.";
 /// What every window hears. One on another computer puts "there" in place of "on this computer".
-const STOPPED: &str = "Nova was stopped on this computer. Start it again to go on.";
+const STOPPED: &str = "Nova was quit on this computer. Reopen it to continue.";
 
 /// Which program lies there. One that was put in the place of another is another one.
 type Which = (PathBuf, u64, Option<SystemTime>);
@@ -116,6 +116,8 @@ impl Host {
             return Stays::Until { threads: 1, terminals: 0 };
         }
         core.leaves = true;
+        // So an older one that comes after it has nothing to put in at its start: see `words_wait_over`.
+        core.indexes(1);
         // What is cut off with it stays so.
         crate::there::wanted(&self.folder);
         self.newest.leaves();

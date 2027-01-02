@@ -12,9 +12,9 @@ pub const GOOGLE: &str = "https://myaccount.google.com/apppasswords";
 const GMAIL: Maker = ("Gmail", "Google", GOOGLE);
 const GMAIL_IN: &str = "imap.gmail.com:993";
 const GMAIL_OUT: &str = "smtp.gmail.com:465";
-const MAILBOX: &str = "New mail comes to the Inbox";
-const SERVER: &str = "No agent sees your keys";
-const OUTLOOK: &str = "Outlook needs a mail server's command";
+const MAILBOX: &str = "New emails go to the Inbox";
+const SERVER: &str = "Agents never see your keys";
+const OUTLOOK: &str = "Outlook needs the command of an email MCP server";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Step {
@@ -39,7 +39,7 @@ pub struct Keyed {
 }
 
 /// What the field for a key is for.
-pub const KEY: &str = "Its key";
+pub const KEY: &str = "API key";
 
 /// Where the letters of an address are.
 #[derive(Clone, Debug, PartialEq)]
@@ -202,7 +202,7 @@ impl Adds {
     /// What came of what was sent off, and whether that is bad.
     pub fn came<'a>(&self, d: &'a Desk) -> Option<(&'a str, bool)> {
         match &d.added {
-            Some(Added::Asked) => Some(("Adding it", false)),
+            Some(Added::Asked) => Some(("Adding", false)),
             Some(Added::No(words)) => Some((words, true)),
             _ => None,
         }
@@ -220,13 +220,13 @@ impl Adds {
         Some(match &self.step {
             Step::No => return None,
             Step::Server => plain("Connect a service?", "Paste a command, an address, or a config", SERVER),
-            Step::Mailbox => plain("Connect a mailbox?", "Your mail address", MAILBOX),
-            Step::Closed => plain("Connect a mailbox?", "Your mail address", OUTLOOK),
+            Step::Mailbox => plain("Connect a mailbox?", "Your email address", MAILBOX),
+            Step::Closed => plain("Connect a mailbox?", "Your email address", OUTLOOK),
             Step::Key(it) => Asks {
                 title: format!("Connect {}?", it.name),
                 field: KEY,
                 secret: true,
-                words: "No agent sees it".into(),
+                words: "Agents never see it".into(),
                 whose: Some(it.name.clone()),
                 make: None,
             },
@@ -236,7 +236,7 @@ impl Adds {
                 secret: true,
                 words: needs(it),
                 whose: Some(it.address.clone()),
-                make: it.maker.map(|(_, by, page)| (format!("Make one at {by}"), page)),
+                make: it.maker.map(|(_, by, page)| (format!("Create one at {by}"), page)),
             },
         })
     }
@@ -280,6 +280,6 @@ impl Adds {
 fn needs(it: &Place) -> String {
     match it.maker {
         Some((name, ..)) => format!("{name} needs an app password"),
-        None => format!("Nova looks at {}", it.imap.split(':').next().unwrap_or_default()),
+        None => format!("Nova checks {}", it.imap.split(':').next().unwrap_or_default()),
     }
 }

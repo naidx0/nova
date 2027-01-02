@@ -210,7 +210,7 @@ fn elsewhere(nova: &mut Nova, is: impl Fn(&Keeps) -> bool) {
         nova.see::<Open>().0.borrow().iter().any(|it| it.0.keeps.borrow().as_ref().is_some_and(goes));
     }
     gives_again(nova, is);
-    nova.tell(format!("Something else was written into {called}'s file, so your drawing goes on as {name}."));
+    nova.tell(format!("{called} was changed by another app. Your version was saved as {name}."));
 }
 
 /// Its file cannot be read any more, so what stands here may be the only one there is. An empty one is no loss.
@@ -267,8 +267,10 @@ fn read(bytes: &[u8]) -> Result<Box<dyn std::any::Any + Send + Sync>, String> {
         return Ok(Box::new(empty()));
     }
     let it = export::open(bytes, &mut Ids::new(luck())).map_err(|why| match why {
-        export::ExportError::Version(_) => "A newer Nova drew this. Update this one to open it.",
-        _ => "This file is no drawing that Nova can read.",
+        export::ExportError::Version(_) => {
+            "This drawing was made with a newer version of Nova. Update Nova to open it."
+        }
+        _ => "Nova can't read this drawing.",
     })?;
     Ok(Box::new(it))
 }
@@ -944,11 +946,11 @@ fn listen(doc: &mut Document, thing: ThingId, place: NodeId, view: &CanvasView, 
 fn drops(doc: &mut Document, (thing, view): (ThingId, &CanvasView), ev: &mut Event, here: bool) {
     if hand_of(doc, view).is_some_and(|it| it.sketch.get().is_some()) {
         doc.remove_class(view.root(), "drop");
-        hand(doc, move |n| n.tell_at(thing, "First take or leave the change"));
+        hand(doc, move |n| n.tell_at(thing, "Apply or discard the suggested change first"));
         return taken(ev);
     }
     frames::shuts(doc, view);
-    let mut says = (!here).then(|| "It can only be changed on its computer".to_owned());
+    let mut says = (!here).then(|| "You can only edit this on the computer it's on".to_owned());
     let mut lands = here;
     if let Some(data) = ev.data.as_mut().filter(|it| here && !it.files.is_empty()) {
         let (pictures, others): (Vec<_>, Vec<_>) =
@@ -958,10 +960,10 @@ fn drops(doc: &mut Document, (thing, view): (ThingId, &CanvasView), ev: &mut Eve
         says = others.first().map(|it| {
             let name = nova_model::clip(&it.file_name().unwrap_or_default().to_string_lossy(), 40);
             let who = match others.len() {
-                1 => format!("\u{201c}{name}\u{201d} is no picture"),
-                n => format!("\u{201c}{name}\u{201d} and {} more are no pictures", n - 1),
+                1 => format!("\u{201c}{name}\u{201d} isn't an image"),
+                n => format!("\u{201c}{name}\u{201d} and {} more aren't images", n - 1),
             };
-            format!("{who}. Pictures and words can be put on a drawing.")
+            format!("{who}. You can add images and text to a drawing.")
         });
     }
     if let Some(says) = says {
@@ -1108,7 +1110,7 @@ fn pastes(doc: &mut Document, thing: ThingId, at: Option<DVec2>) {
 
 fn picks(nova: &mut Nova, thing: ThingId, at: DVec2) {
     let ends = PICTURES.map(String::from).to_vec();
-    let filters = vec![FileFilter { name: "Pictures".into(), extensions: ends }];
+    let filters = vec![FileFilter { name: "Images".into(), extensions: ends }];
     nova.choose(OpenDialog { multiple: true, filters, ..OpenDialog::default() }, move |n, all| {
         let post = n.post();
         std::thread::spawn(move || {

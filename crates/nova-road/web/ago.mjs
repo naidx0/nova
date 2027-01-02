@@ -9,11 +9,11 @@ export const says = {
     brief: ms => ms < MINUTE ? "now" : short(ms),
     behind: ms => ms < MINUTE ? ", just now" : ", " + long(ms) + " ago",
     between: ms => Math.abs(ms) < MINUTE ? "a moment" : long(Math.abs(ms)),
-    seen: ms => ms < MINUTE ? "Away" : "Away, last seen " + short(ms) + " ago",
+    seen: ms => ms < MINUTE ? "Offline" : "Offline, last seen " + short(ms) + " ago",
 }
 
 /** Behind the name of a computer from which nothing comes. `silent`: it only does not answer, and may be awake. */
-const stands = silent => silent ? "is not answering" : "is away"
+const stands = silent => silent ? "isn't responding" : "is offline"
 
 /** The whole sentence of a computer that is away, for who has the page read aloud. */
 export const gone = (name, ms, means, silent) => `${name} ${stands(silent)}${ms < MINUTE ? "" : ", last seen " + short(ms) + " ago"}${means && ". " + means}`

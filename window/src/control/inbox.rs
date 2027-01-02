@@ -28,7 +28,7 @@ fn is_here(page: &Page, at: At) -> bool {
     page.at.is_none() && page.through.at() == Some(at)
 }
 
-/// What asks: a letter, something on GitHub, or an agent, which has the sign that it has in the list.
+/// What asks: a letter, something on GitHub, or an agent, by how it stands.
 fn picture(nova: &Nova, at: At) -> Result<Icon, Sign> {
     let id = match at {
         At::Need(Need::Decision(id)) | At::Away(Need::Decision(id)) | At::Many(id) => id,
@@ -39,7 +39,7 @@ fn picture(nova: &Nova, at: At) -> Result<Icon, Sign> {
     };
     match nova.desk.decision(id).map(|it| &*it.source) {
         Some(MAIL) => Ok(Icon::Inbox),
-        Some("github") => Ok(Icon::GitBranch),
+        Some("github") => Ok(Icon::ServiceGithub),
         Some(source) if SERVICES.contains(&source) => Ok(services::by_key(source).map_or(Icon::Inbox, connect::mark)),
         _ => Err(nova.desk.need_sign(Need::Decision(id))),
     }
@@ -50,8 +50,16 @@ pub fn went(nova: &Nova, at: At) -> Option<Sign> {
     picture(nova, at).err().filter(|it| *it != Sign::NeedsYou)
 }
 
-fn draws(doc: &mut Document, host: NodeId, it: Result<Icon, Sign>) -> NodeId {
-    match it {
+/// Whose session asks that, by its provider. Nova has a face of its own.
+pub fn asker(nova: &Nova, at: At) -> Option<&str> {
+    let (At::Need(need) | At::Away(need)) = at else { return None };
+    let id = nova.desk.session_of(need)?.id;
+    Some(nova.desk.provider(id)).filter(|_| nova.desk.nova() != Some(id))
+}
+
+fn draws(doc: &mut Document, host: NodeId, nova: &Nova, at: At) -> NodeId {
+    match picture(nova, at) {
+        Err(sign) if let Some(agent) = asker(nova, at) => signs::helps(doc, host, agent, sign),
         Ok(icon) => ui!(retain doc, host => <span><i:{icon}/></span>),
         Err(sign) => marks::draw(doc, host, sign, Icon::Asks),
     }
@@ -109,7 +117,7 @@ pub fn one(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At) -
 /// What asks.
 fn mark(doc: &mut Document, host: NodeId, nova: &Nova, at: At, asks: bool) -> NodeId {
     ui!(retain doc, host =>
-        <span class="need-mark">if asks { <span>{|doc: &mut Document, at| signs::nova(doc, at, nova, 16)}</span> } else { {|doc: &mut Document, host| draws(doc, host, picture(nova, at))} }</span>
+        <span class="need-mark">if asks { <span>{|doc: &mut Document, at| signs::nova(doc, at, nova, 16)}</span> } else { {|doc: &mut Document, host| draws(doc, host, nova, at)} }</span>
     )
 }
 
@@ -249,7 +257,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
                 </div>
             }
             if !card.came.is_empty() { <p class="need-came">{&card.came}</p> }
-            if card.busy { <p class="need-small">"On its way"</p> }
+            if card.busy { <p class="need-small">"Sending"</p> }
             if let Some(id) = reply {
                 <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, through, id)}</div>
             }
@@ -319,7 +327,7 @@ pub fn own_of(does: &Press) -> String {
     format!("{does:?}")
 }
 
-const ELSEWHERE: &str = "This was answered or cleared elsewhere.";
+const ELSEWHERE: &str = "This was answered or cleared on another device.";
 
 /// Escape: what is being written goes, and nothing has changed.
 pub fn leave(nova: &mut Nova) {
@@ -379,7 +387,7 @@ fn shows(
                 <div class="need-letter">
                     if !all.is_empty() { <p class="need-read">{|doc: &mut Document, at| super::came::linked(doc, at, &all)}</p> }
                     if let (Some(id), true) = (id, cut.is_some()) {
-                        <button class="act bare need-quiet" on:click={press(move |n| change(n, |page, _| page.through.whole = Some(id)))}>"All of it"</button>
+                        <button class="act bare need-quiet" on:click={press(move |n| change(n, |page, _| page.through.whole = Some(id)))}>"Show all"</button>
                     }
                     if let Some((by, words)) = answer.as_ref().filter(|_| !writes) {
                         <p class="need-by">{*by}</p>
@@ -406,10 +414,10 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, through: &Through, id: De
     let (begins, likely) = (&*through.words(&nova.desk, id), through.is_likely(id) && !late);
     let card = nova.desk.decision(id);
     let sends = card.map(sends).unwrap_or_default();
-    let name = if card.is_some_and(|it| it.source == MAIL) || sends.starts_with("Answer") {
-        "Your answer"
+    let name = if card.is_some_and(|it| it.source == MAIL) || sends.starts_with("Reply") {
+        "Your reply"
     } else {
-        "Your words there"
+        "Your comment"
     };
     let fresh = row::stands(doc, at, WORDS).is_none();
     let mut field = NodeId::default();

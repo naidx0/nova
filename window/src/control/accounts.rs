@@ -27,11 +27,11 @@ pub const NAME: &str = "Accounts";
 pub const SWITCH: &str = "Switch account";
 pub const ANOTHER: &str = "Sign in with another account";
 /// Where another agent goes on, and what stands over several of them.
-pub const GO_ON: &str = "Go on with";
+pub const GO_ON: &str = "Continue with";
 /// Who goes on then, behind the dots of a plan.
-pub const USED_UP: &str = "When this plan is used up";
+pub const USED_UP: &str = "When this plan reaches its limit";
 /// The line to tick.
-const EACH_TIME: &str = "Each time this plan is used up";
+const EACH_TIME: &str = "Each time this plan reaches its limit";
 /// Of an agent whose program keeps one sign-in, everywhere.
 pub const CHANGE: &str = "Change account";
 /// As `.accounts` in control.css.
@@ -93,7 +93,7 @@ impl Past {
         match self.only() {
             Some(it) => format!("{GO_ON} {}", it.name),
             None if self.accounts.is_some() => SWITCH.into(),
-            None => format!("{GO_ON} another agent"),
+            None => "Switch agent".into(),
         }
     }
 
@@ -279,7 +279,7 @@ fn uses(nova: &mut Nova, at: usize, agent: String, it: &Account, thing: Option<T
     if !nova.desk.own_computers().iter().any(|(h, c)| *h == at && c.reach == Reach::Here) {
         return;
     }
-    let words = format!("{} from the next message on", it.name);
+    let words = format!("{} is used from the next message on", it.name);
     let account = it.id.clone();
     nova.shut_over();
     nova.act(|d| {
@@ -313,7 +313,7 @@ fn leaves(at: usize, agent: String, it: &Row, under: String) -> Option<MenuItem>
                 let (agent, account) = (agent.clone(), account.clone());
                 n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
             });
-            n.menu(Under::Below(under.clone()), "Remove account", vec![sure, item(Icon::Undo, "Keep it", |_| ())]);
+            n.menu(Under::Below(under.clone()), "Remove account", vec![sure, item(Icon::Undo, "Cancel", |_| ())]);
         })
     })
 }
@@ -347,7 +347,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
 
     let again = {
         let (agent, key) = (agent.clone(), key.clone());
-        item(Icon::RefreshCw, "Look again", move |n| {
+        item(Icon::RefreshCw, "Check again", move |n| {
             crate::usage::minute(n);
             n.act(|d| {
                 d.ask_plan(&key);
@@ -396,7 +396,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
 
     let names = own.map(|_| {
         let (agent, id, under) = (agent.clone(), id.clone(), under.clone());
-        item(Icon::Pencil, "Name this account", move |n| {
+        item(Icon::Pencil, "Rename account", move |n| {
             open(n, at, agent.clone(), Under::Below(under.clone()), None);
             n.my::<Names>().0 = Some(id.clone());
         })
@@ -434,14 +434,14 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         "" => info.map(|it| PathBuf::from(&it.kept)).filter(|it| !it.as_os_str().is_empty()),
         _ => own.map(|_| nova.data.join(account_folder(&agent, &id))),
     };
-    let kept = kept.map(|it| item(Icon::Folder, "Show where it is kept", move |n| n.file(it.clone(), true)));
+    let kept = kept.map(|it| item(Icon::Folder, "Show in folder", move |n| n.file(it.clone(), true)));
 
     let uses = accounts.is_some_and(|it| it.uses == id);
     let removes = match own {
         // One in use stays, so one switches first.
         Some(it) if !id.is_empty() => (!uses).then(|| {
             let (agent, account) = (agent.clone(), id.clone());
-            asks(under, format!("Remove {}", it.name), "Its sign-in stays", move |n| {
+            asks(under, format!("Remove {}", it.name), "You stay signed in", move |n| {
                 let (agent, account) = (agent.clone(), account.clone());
                 n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
             })
@@ -449,7 +449,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         // Of an account at another computer only that one can be meant, and it is removed there.
         _ => (local || id.is_empty()).then(|| {
             let name = name.to_owned();
-            let says = "Its program stays";
+            let says = "The app itself stays installed";
             asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
@@ -463,14 +463,14 @@ fn asks(under: String, sure: String, stays: &'static str, does: impl Fn(&mut Nov
     item(Icon::Trash, "Remove", move |n| {
         let does = does.clone();
         let sure = item(Icon::Trash, sure.clone(), move |n| does(n)).detail(stays);
-        n.menu(Under::Below(under.clone()), "Remove", vec![sure, item(Icon::Undo, "Keep it", |_| ())]);
+        n.menu(Under::Below(under.clone()), "Remove", vec![sure, item(Icon::Undo, "Cancel", |_| ())]);
     })
 }
 
 fn forgets(nova: &mut Nova, agent: &str, name: &str) {
     nova.act(|d| d.take_out(agent));
     nova.quiet::<Gone>().0 = Some(agent.to_owned());
-    nova.tell_undo(format!("{name} is removed. Its program stays"), |n| {
+    nova.tell_undo(format!("{name} removed. The app itself stays installed"), |n| {
         if let Some(agent) = n.quiet::<Gone>().0.take() {
             n.act(|d| d.take_in(&agent));
         }
@@ -511,11 +511,11 @@ impl Area for Glass {
         let title = if local { label.clone() } else { format!("{label} on {}", d.nick(at)) };
         let next = d.accounts(at, &self.agent).filter(|_| local && !away).map(|it| it.next.clone());
         let names = &nova.see::<Names>().0;
-        let comes = format!("Your instructions come along. Servers of {label} do not");
+        let comes = format!("Your instructions carry over. {label}'s MCP servers don't");
         ui!(retain doc, self.node =>
             <div class="accounts">
                 <p class="head accounts-of">{title.clone()}</p>
-                <div role="radiogroup" aria-label={format!("Which account {title} uses")}>
+                <div role="radiogroup" aria-label={format!("Account for {title}")}>
                     for row in rows, key = row.is.id.clone() {
                         <div class="row account" class:on={row.uses}>{|doc: &mut Document, node| {
                             if names.as_ref() == Some(&row.is.id) { self.name(doc, node, &row) } else { self.one(doc, node, row.clone(), local, away) }
@@ -526,7 +526,7 @@ impl Area for Glass {
                     <button id="account-new" class="row account-new" title={comes.clone()} on:click={{
                         let agent = self.agent.clone();
                         press(move |n| signs_in(n, at, &agent, &next))
-                    }}><i:plus/>"Sign in to another"</button>
+                    }}><i:plus/>"Sign in to another account"</button>
                 }
                 if let Some(whose) = &whose { {|doc: &mut Document, node| whose.draw(doc, node, nova, &on)} }
             </div>
@@ -581,7 +581,7 @@ impl Glass {
         let leave = |n: &mut Nova| n.my::<Names>().0 = None;
         ui!(retain doc, node =>
             <div class="account-line account-names">{|doc: &mut Document, at| {
-                Entry { id: WORDS, name: "Name of this account", begins: &row.is.name, secret: false, types: None, enter: enter.clone(), leave: Some(leave) }.draw(doc, at)
+                Entry { id: WORDS, name: "Account name", begins: &row.is.name, secret: false, types: None, enter: enter.clone(), leave: Some(leave) }.draw(doc, at)
             }}</div>
         )
     }

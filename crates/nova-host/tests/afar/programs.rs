@@ -36,7 +36,7 @@ async fn a_yes_that_is_taken_back_reaches_them_when_the_helper_itself_rests() {
     let (of, _) = other.starts(start(&it.shop(0), &starts("Has one", &under))).await;
     let there = helper(&mut far, of, "Has one").await.id;
     let under = helper(&mut far, there, "Under it").await.id;
-    until_row(&mut near, there, "it waits for it", |it| it.line == "Waits for Under it").await;
+    until_row(&mut near, there, "it waits for it", |it| it.line == "Waiting for Under it").await;
     near.does(Act::Door(DoDoor::End { id })).await;
     until_row(&mut far, under, "what it started stops too", |it| !it.busy()).await;
 }

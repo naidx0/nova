@@ -65,7 +65,7 @@ fn fills(s: &mut Screen) {
 fn saves_code(s: &mut Screen) -> String {
     s.press("#save-code");
     let code = s.says(".yes-code");
-    assert!(s.says(".yes-line").contains("only on this computer"), "another one has other passwords");
+    assert!(s.says(".yes-line").contains("can't bring them back on another"), "the code alone holds none");
     s.press("#yes-no");
     s.run(600.0);
     settles(s);
@@ -356,7 +356,7 @@ fn nothing_is_removed_when_it_was_locked_in_between() {
     web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
     s.press("#yes");
     s.until("why not", |s| !s.all("#yes-close").is_empty());
-    assert!(s.says(".yes-title").contains("locked again meanwhile"), "{}", s.says(".yes-title"));
+    assert!(s.says(".yes-title").contains("locked again, so"), "{}", s.says(".yes-title"));
     assert!(TWO.iter().all(|it| keys.read(it.0).unwrap().is_some()));
 }
 
@@ -452,7 +452,7 @@ fn the_file_stays_while_nobody_knows_whether_one_of_them_opens() {
     hello(&mut s, [Hello::NoAnswer]);
     s.press("#yes");
     s.until("it came", |s| s.window.nova.note().is_some());
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("The file is still where it was")));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Keep the file, and import it again later")));
     assert!(file.exists() && keys.read("https://new.example").unwrap().is_some());
 }
 

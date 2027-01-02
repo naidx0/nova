@@ -18,7 +18,7 @@ const FOUR: [(&str, &str, bool); 4] = [
 ];
 
 /// It may have had an answer there, or have been cleared.
-const ELSEWHERE: &str = "This was answered or cleared elsewhere.";
+const ELSEWHERE: &str = "This was answered or cleared on another device.";
 
 fn plain(s: &mut Screen, key: Key) {
     s.key(key, Modifiers::default());
@@ -631,7 +631,7 @@ fn a_letter_is_given_to_the_session_beside_it() {
         let sessions = s.window.nova.desk.tabs().len();
         let about = s.says(".small .mail-row.here .mail-title");
         assert!(
-            s.says(".small .mail-row.here").contains("Give to this session"),
+            s.says(".small .mail-row.here").contains("Send to this session"),
             "{}",
             s.says(".small .mail-row.here")
         );
@@ -837,7 +837,7 @@ fn the_menu_of_a_line_and_of_a_letter_stays_open_until_one_chose() {
         assert_eq!((places(&s), has_keys(&s, ".small")), (place, true), "side {side}, reads {reads}");
         s.press(dots);
         s.run(600.0);
-        s.choose("Only this one is not important");
+        s.choose("Mark this as not important");
         s.until("it is no line here", |s| s.all(".small .mail-one").len() == 2);
         s.run(400.0);
         assert_eq!((places(&s), has_keys(&s, ".small")), (place, true), "side {side}, reads {reads}");
@@ -874,7 +874,7 @@ fn found_by_its_name_it_has_the_keys_too() {
     let (mut s, _) = session();
     s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
     s.types("inbox beside");
-    s.until("its name", |s| s.says(".hit.on").contains("Inbox beside the session"));
+    s.until("its name", |s| s.says(".hit.on").contains("Show Inbox to the side"));
     plain(&mut s, Key::Enter);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
     s.run(300.0);
@@ -1222,7 +1222,7 @@ fn it_fills_the_room_and_goes_back_to_its_place() {
     let at_its_place = wide(&mut s);
     s.press(&format!("#more-{}", s.window.nova.desk.tab().unwrap().at));
     s.run(300.0);
-    s.choose("Fill the room");
+    s.choose("Full size");
     s.run(600.0);
     for fills in [true, false, true] {
         let now = wide(&mut s);
@@ -1985,7 +1985,7 @@ mod reading {
         s.run(600.0);
         let says = s.says(CARD);
         println!("{says}");
-        for it in ["Shop", "Offer 5", "6 letters", "ada@example.com"] {
+        for it in ["Shop", "Offer 5", "6 emails", "ada@example.com"] {
             assert!(says.contains(it), "{it}: {says}");
         }
     }

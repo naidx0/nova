@@ -7,6 +7,13 @@ use nova_model::{
 
 const CLOUD: &str = "Cloud";
 
+/// The agent that one runs in, as far as its own row says so: who answered last, else who ran last, else whom one picked.
+pub(crate) fn agent_of(it: &Thing) -> Option<&str> {
+    let picked = || if let Kind::Thread { pick } = &it.kind { pick.as_ref() } else { None };
+    let pick = it.answers.as_ref().or(it.ran.last().map(|it| &it.pick)).or_else(picked)?;
+    Some(of_account(&pick.agent).0)
+}
+
 /// On which computer one ran.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RanOn {
@@ -69,7 +76,7 @@ impl Desk {
             Fares::Stopped { failed: false } => "Stopped",
             Fares::Aside => words::ASIDE,
             _ if let Some(gone) = &it.away => gone.word(),
-            Fares::Waits => "Waits",
+            Fares::Waits => "Waiting",
             Fares::Quiet => "Quiet",
             Fares::Works => match mark {
                 Some(Mark::Working { work: Work::Think }) => "Thinking",
@@ -81,13 +88,17 @@ impl Desk {
         }
     }
 
+    /// The agent that it runs in. One within the program of its session may not say it, and runs where that does.
+    pub(crate) fn agent_in<'a>(&'a self, it: &'a Thing) -> Option<&'a str> {
+        agent_of(it).or_else(|| agent_of(self.thing(it.from?)?))
+    }
+
     /// The agent that it runs in, and with which model it ran last, by its name, once one knows that.
     pub fn agent_and_model(&self, id: ThingId) -> Option<(String, Option<String>)> {
         let it = self.thing(id)?;
         let picked = if let Kind::Thread { pick } = &it.kind { pick.as_ref() } else { None };
         let (answers, ran) = (it.answers.as_ref(), it.ran.last());
-        let own = answers.or(ran.map(|it| &it.pick)).or(picked).map(|it| it.agent.clone());
-        let agent = own.or_else(|| Some(self.pick_of(it.from?)?.agent))?;
+        let agent = self.agent_in(it).map(str::to_owned).or_else(|| Some(self.pick_of(it.from?)?.agent))?;
         let model = answers.and_then(|it| it.model.as_ref());
         let model = model.or_else(|| ran.and_then(|it| it.model.as_ref().or(it.pick.model.as_ref())));
         let model = model.or_else(|| picked?.model.as_ref()).map(|it| self.model_called(id, it));
@@ -163,7 +174,7 @@ impl Desk {
         };
         if begun.iter().all(|it| it.ran.is_empty() && self.works_on(it).is_none()) {
             let they = if begun.len() == 1 { "it" } else { "they" };
-            return (!begun.is_empty() && !self.is_guest(of)).then(|| format!("Where {they} ran is not known"));
+            return (!begun.is_empty() && !self.is_guest(of)).then(|| format!("Unknown where {they} ran"));
         }
         let host = &begun.first()?.ran.first()?.host;
         if !begun.iter().all(there) {
@@ -194,7 +205,7 @@ impl Desk {
         let Some(it) = self.thing(id) else { return vec![] };
         let follows = it.follows.as_ref().map(|it| (vec![format!("Follows {it}")], String::new()));
         if it.ran.is_empty() && !it.cloud && !it.busy() && it.on.is_none() && follows.is_none() {
-            return vec![(vec![format!("How it ran: {}", words::NOT_KNOWN)], String::new())];
+            return vec![(vec![format!("Setup: {}", words::NOT_KNOWN)], String::new())];
         }
         follows.into_iter().chain(self.each_run(id).into_iter().map(|it| (it.says, it.folder))).collect()
     }
@@ -231,7 +242,7 @@ impl Desk {
             let name = last_name(&ran.folder);
             // In a sentence, and by its name alone.
             let lies = match ran.lies {
-                Some(Lies::Copy) => Some(("Its own copy".into(), "Own copy")),
+                Some(Lies::Copy) => Some(("Separate copy".into(), "Separate copy")),
                 Some(Lies::Worktree) => Some((format!("Worktree {name}"), name)),
                 _ if name.is_empty() => None,
                 // What Nova keeps for a session without a project is called by an id.
@@ -246,7 +257,7 @@ impl Desk {
             says.extend(lies.as_ref().map(|it| format!("{}{of}", it.0)));
             says.extend(ran.rights.map(|it| words::capital(it.says())));
             says.extend(self.account_named(ran).map(|it| format!("Account {it}")));
-            says.push(format!("Began {}", self.at_the_wall(ran.at)));
+            says.push(format!("Started {}", self.at_the_wall(ran.at)));
             says.extend(ends.clone().filter(|_| n == last));
             // It rested between its last turn and the next one, as far as that was written down.
             let until = it.ran.get(n + 1).map(|next| {
@@ -263,7 +274,7 @@ impl Desk {
                 _ => None,
             };
             let may = ran.rights.and_then(|it| match it {
-                Rights::All => Some("may do everything".to_owned()),
+                Rights::All => Some("full permissions".to_owned()),
                 Rights::Reads => Some(it.says().to_owned()),
                 Rights::Auto | Rights::Asks => None,
             });
@@ -347,7 +358,7 @@ impl Desk {
             says = format!("{says} on {}", self.names_of(&ran.host).0);
         }
         match last_name(&ran.folder) {
-            own if other && own == id.to_string() => says + " in its own copy",
+            own if other && own == id.to_string() => says + " in a separate copy",
             name if other && !name.is_empty() => format!("{says} in {name}"),
             _ => says,
         }

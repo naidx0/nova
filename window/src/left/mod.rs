@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use nova_desk::{Desk, Far, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
+use nova_desk::{Absent, Desk, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
 use nova_model::{Fares, Kind, Leaving, Ms, STOPPED, ThingId, WorkspaceId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag, sheet, ui,
@@ -20,6 +20,7 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::once::once;
 use crate::press::{hand, leaves, open, press, soon, taken};
+use crate::signs::Stands;
 use crate::start::Icon;
 use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, signs, top};
 
@@ -67,10 +68,6 @@ const MOST: usize = 40;
 /// So many of what is settled stand there at first, and so many come with each press.
 const FEW: usize = 5;
 const MORE: usize = 10;
-
-/// So many of those who help have their sign in a row and over the box. With more of them it is one less, and how many more
-/// there are (decided 118).
-pub const SIGNS: usize = 3;
 
 /// Narrower than this the list has the class `slender`.
 pub const SLENDER: f32 = 232.0;
@@ -376,7 +373,7 @@ impl Area for Left {
                 if !tiles && !lines.is_empty() && bring::is_offered(nova) {
                     <div class="bring-offers">
                         <button id="bring-old" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/><span class="fades">{bring::NAME}</span></button>
-                        <button id="bring-never" class="icon small" title="Do not show this again" aria-label={format!("Do not show {} again", bring::NAME)} on:click={press(bring::closes)}><i:x/></button>
+                        <button id="bring-never" class="icon small" title="Don't show again" aria-label={format!("Don't show {} again", bring::NAME)} on:click={press(bring::closes)}><i:x/></button>
                     </div>
                 }
                 if many > 0 {
@@ -508,7 +505,7 @@ fn rest_place(doc: &mut Document, at: NodeId, nova: &Nova, settled: &[ThingId], 
         <div class="rest-place" style:--tall={settled_row(nova)}>
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, shown > 0, |doc, at| ui!(retain doc, at =>
                 <div class="rest scrolls soft-end" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
-                    if today > 1 { <button id="settled-today" class="head" on:click={press(|n| n.act(Desk::bring_back_today))}>"Bring back all of today"</button> }
+                    if today > 1 { <button id="settled-today" class="head" on:click={press(|n| n.act(Desk::bring_back_today))}>"Reopen all from today"</button> }
                     if shown > MOST {
                         <div>{|doc: &mut Document, host| long(doc, host, nova, &settled[..shown])}</div>
                     } else {
@@ -749,7 +746,7 @@ fn lead(nova: &mut Nova, group: Option<&str>) {
 fn stuck(doc: &mut Document, at: NodeId, name: &str, [asks, failed]: [u32; 2], group: Option<String>) -> NodeId {
     let [asks, failed] = [words::need_you(asks), words::fell(failed)];
     ui!(retain doc, at =>
-        <button class="stuck digits" tabindex="-1" title="Go there" aria-label={marks::listed(&[name, &asks, &failed, "go there"])} on:click={press(move |n| lead(n, group.as_deref()))}>
+        <button class="stuck digits" tabindex="-1" title="Go to it" aria-label={marks::listed(&[name, &asks, &failed, "go to it"])} on:click={press(move |n| lead(n, group.as_deref()))}>
             if !asks.is_empty() { <span class="asks">{asks}</span> }
             if !failed.is_empty() { <span class="fails">{failed}</span> }
         </button>
@@ -804,11 +801,11 @@ fn page(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, alike: bool) ->
 
 /// What a part of the list leaves out.
 fn rest(doc: &mut Document, at: NodeId, nova: &Nova, id: &str, more: u32, does: fn(&mut Desk)) -> NodeId {
-    let heard = if more == 0 { "Show fewer".to_string() } else { format!("{more} more") };
+    let heard = if more == 0 { "Show less".to_string() } else { format!("{more} more") };
     let says = if !slim(nova) {
         heard.clone()
     } else if more == 0 {
-        "Less".into()
+        "Show less".into()
     } else {
         format!("+{more}")
     };
@@ -889,7 +886,7 @@ enum Place {
 }
 
 /// The id of the line that a session has now: that in Default, or that in its group.
-fn line_of(nova: &Nova, id: ThingId) -> String {
+pub fn line_of(nova: &Nova, id: ThingId) -> String {
     let settled = nova.desk.thing(id).is_some_and(|t| t.settled);
     if settled || nova.desk.is_default(id) { format!("side-{id}") } else { format!("in-{id}") }
 }
@@ -900,28 +897,24 @@ fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
     clock::tells(doc, at, then, move |ms| words::by_itself(then, then + ms, ahead))
 }
 
-/// One who helps, and how that goes. `away`: with the computer of the session, so nobody knows whether they still work.
-fn helper(doc: &mut Document, at: NodeId, id: ThingId, fares: Fares, away: bool) -> NodeId {
-    match fares {
-        Fares::Needs => signs::helper(doc, at, Some(id), Far::Waits),
-        Fares::Stopped { .. } => signs::helper(doc, at, Some(id), Far::Stopped),
-        _ if away => signs::helper(doc, at, Some(id), Far::ToCome),
-        _ => signs::named(doc, at, id),
-    }
+/// How one who helps stands. `gone`: the computer of the session, while nothing comes from it.
+fn helper(fares: Fares, gone: Option<&Absent>) -> Stands {
+    let over = matches!(fares, Fares::Needs | Fares::Stopped { .. });
+    gone.filter(|_| !over).map_or_else(|| fares.into(), Stands::gone)
 }
 
-/// Those who help, one over the edge of the other. They stand still: the one light is that in the name of the session.
-fn crew(doc: &mut Document, at: NodeId, all: &[(ThingId, Fares)], away: bool) -> NodeId {
-    let signs = if all.len() > SIGNS { SIGNS - 1 } else { all.len() };
-    let more = all.len() - signs;
-    ui!(retain doc, at =>
-        <span class="crew digits">
-            for (id, fares) in all.iter().copied().take(signs), key = id {
-                <span class="crew-one">{|doc: &mut Document, at| helper(doc, at, id, fares, away)}</span>
-            }
-            if more > 0 { <span class="crew-more">{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
-        </span>
-    )
+/// Those who help, one over the other.
+fn crew(doc: &mut Document, at: NodeId, nova: &Nova, all: &[(ThingId, Fares)], gone: Option<&Absent>) -> NodeId {
+    let (many, more) = signs::split(all.len());
+    let one = |&(id, fares): &(ThingId, Fares)| signs::One {
+        key: id.to_string(),
+        agent: nova.desk.provider(id),
+        stands: helper(fares, gone),
+        name: nova.desk.thing(id).map_or_else(String::new, |it| it.name.clone()),
+        thing: None,
+    };
+    let seen: Vec<_> = all.iter().take(many).map(one).collect();
+    signs::together(doc, at, signs::ROW, &seen, more)
 }
 
 /// A session: at the left how it stands, then what it is about, and at the end the time. With two lines the project and the
@@ -991,9 +984,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let stands = match left {
         Some(_) if lines == Lines::One && !tile => {
             if is_there() {
-                "Went on"
+                "Continued"
             } else {
-                "Goes"
+                "Moving"
             }
         }
         _ => stands,
@@ -1021,7 +1014,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     // Nobody pressed that, and the day stands behind it for the eye.
     let by_itself = nova.desk.settled_by_itself(id).filter(|_| settled);
-    let its = if by_itself.is_some() { "settled by itself" } else { "" };
+    let its = if by_itself.is_some() { "settled automatically" } else { "" };
     let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
     let lies = unsent::of(nova, id).filter(|_| !tile);
     let unsent = lies.as_ref().map_or("", |it| &it.says);
@@ -1042,9 +1035,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     // A terminal without a session is only closed, and opens again.
     let closed = settled && nova.desk.thing(id).is_some_and(|t| !t.settled);
     let settle = if closed {
-        "Open again"
+        "Reopen"
     } else if settled {
-        "Bring back"
+        "Reopen"
     } else {
         words::SETTLE
     };
@@ -1140,7 +1133,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
                         if let Some(it) = lies.as_ref().filter(|_| lines == Lines::One || whole_asks.is_some()) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
-                        if counts && lines == Lines::One { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
+                        if counts && lines == Lines::One { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone)} }
                         if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }
                     }
                 </span>
@@ -1159,7 +1152,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             <span class="grows"></span>
                         }
                         if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
-                        if counts { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
+                        if counts { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone)} }
                         if !alone && works_there { {|doc: &mut Document, at| far(doc, at, false)} }
                     </span>
                 }
@@ -1168,7 +1161,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         {|doc: &mut Document, at| far(doc, at, true)}
                         <span class="grows"></span>
                         if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
-                        if counts { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
+                        if counts { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone)} }
                         {|doc: &mut Document, at| end(doc, at)}
                     </span>
                 }

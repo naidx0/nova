@@ -100,10 +100,10 @@ pub fn is_over(w: &Write, thing: ThingId) -> Result<Option<String>> {
     let Some(it) = elsewhere.filter(|it| it.is_shut()) else { return Ok(None) };
     let name = plain(it.nick.as_deref().unwrap_or(&it.host.name));
     Ok(Some(match it.way {
-        Leaving::Lost => format!("This was given to {name}, which is not paired any more."),
-        Leaving::Closed => format!("This goes on at {name} as soon as it answers."),
-        Leaving::Went => format!("This went on at {name}."),
-        Leaving::Waits | Leaving::Goes => format!("This is on its way to {name}."),
+        Leaving::Lost => format!("This was moved to {name}, which is no longer connected."),
+        Leaving::Closed => format!("This continues on {name} as soon as it responds."),
+        Leaving::Went => format!("Continued on {name}."),
+        Leaving::Waits | Leaving::Goes => format!("Moving to {name}."),
     }))
 }
 
@@ -111,16 +111,16 @@ pub fn is_over(w: &Write, thing: ThingId) -> Result<Option<String>> {
 fn can_go(w: &Write, nova: ThingId, it: &Thing) -> Result<()> {
     let no = |why: &str| refuse(NoCode::Invalid, why);
     if !matches!(it.kind, Kind::Thread { pick: Some(_) }) || it.id == nova {
-        return no("Only a session with an agent can go on elsewhere.");
+        return no("Only a session with an agent can be moved.");
     }
     if it.from.is_some() || it.inside {
-        return no("This one helps another session. It goes with that one's work.");
+        return no("This is a helper. It moves with its session.");
     }
     if it.on.is_some() || it.cloud || it.caller.is_some() || it.routine.is_some() {
-        return no("Nova did not start this for you on this computer, so it stays.");
+        return no("This session wasn't started in Nova on this computer, so it can't be moved.");
     }
     if rooms::shared_room(w, it.id)?.is_some() {
-        return no("Others are in this room, so it stays.");
+        return no("This session is shared, so it can't be moved.");
     }
     Ok(())
 }
@@ -131,7 +131,7 @@ pub fn wants(
     host: &Host,
     (thing, new, on): (ThingId, ThingId, Option<HostId>),
 ) -> Result<Vec<(ThingId, Order)>> {
-    let Some(row) = w.thing(thing)? else { return refuse(NoCode::Missing, "This is not there any more.") };
+    let Some(row) = w.thing(thing)? else { return refuse(NoCode::Missing, "This no longer exists.") };
     let now = goes(w, thing)?;
     let Some(on) = on else {
         return match now {
@@ -141,22 +141,22 @@ pub fn wants(
             // The person knows that it may have begun there, for that stood beside the press.
             Some(it) if it.is == Leaving::Lost => {
                 stays(w, thing)?;
-                let note = format!("It goes on here again. It may go on at {} too.", whose(&it.to));
+                let note = format!("Resumed here. It may still be running on {} too.", whose(&it.to));
                 w.add(thing, ItemId::new(), None, Body::Note(note))?;
                 Ok(vec![(thing, Order::Look)])
             }
-            _ => refuse(NoCode::Late, "It is there already."),
+            _ => refuse(NoCode::Late, "It's already there."),
         };
     };
     can_go(w, host.nova, &row)?;
     if now.is_some() || row.elsewhere.is_some() {
-        return refuse(NoCode::Clash, "It goes on elsewhere already.");
+        return refuse(NoCode::Clash, "It was already moved.");
     }
     if w.row(new.0)?.is_some() {
-        return refuse(NoCode::Clash, "This is already there.");
+        return refuse(NoCode::Clash, "This already exists.");
     }
     let Some(to) = afar::known(w, &host.me, on)?.filter(|_| on != host.me.id) else {
-        return refuse(NoCode::Missing, "This computer is not paired any more.");
+        return refuse(NoCode::Missing, "This computer is no longer connected.");
     };
     stands(w, thing, &Goes { to, new, now: false, is: Leaving::Waits })?;
     host.moves.news.notify_one();
@@ -483,7 +483,7 @@ impl Host {
                 return Ok(((), vec![]));
             }
             stays(w, thing)?;
-            w.add(thing, ItemId::new(), None, Body::Note(format!("It stayed here. {}", sentence(why))))?;
+            w.add(thing, ItemId::new(), None, Body::Note(format!("Couldn't move it. {}", sentence(why))))?;
             Ok(((), vec![(thing, Order::Look)]))
         });
     }
@@ -510,7 +510,7 @@ impl Host {
             };
             let Some(taken) = self.write(Keep::Soon, takes)? else { return Ok(false) };
             let Kind::Thread { pick: Some(pick) } = &taken.thing.kind else {
-                return refuse(NoCode::Invalid, "Nobody answers here.");
+                return refuse(NoCode::Invalid, "You can't send messages here.");
             };
             let agent = of_account(&pick.agent).0.to_owned();
             let (taken, packs) = self.packs(thing, it, taken).await?;
@@ -536,7 +536,7 @@ impl Host {
                 Some(false) => {}
             }
         }
-        refuse(NoCode::Failed, "It went on changing while it was sent.")
+        refuse(NoCode::Failed, "It changed while it was being sent.")
     }
 
     /// Its program could begin a turn by itself.
@@ -545,7 +545,7 @@ impl Host {
         let Some(worker) = worker else { return Ok(()) };
         let (done, wait) = tokio::sync::oneshot::channel();
         if worker.send(Order::Settles(done)).is_ok() && timeout(Duration::from_secs(5), wait).await.is_err() {
-            return refuse(NoCode::Failed, "Its agent did not end.");
+            return refuse(NoCode::Failed, "Its agent couldn't be stopped.");
         }
         Ok(())
     }
@@ -641,13 +641,13 @@ impl Host {
             Ok::<_, Error>((taken, Packs { peer, parts, _room: room }))
         })
         .await
-        .map_err(|_| Error::No(no(NoCode::Failed, "It could not be packed.")))?
+        .map_err(|_| Error::No(no(NoCode::Failed, "Couldn't prepare it.")))?
     }
 
     /// The computers at which it can go on, with what stands in the way and what of its folder would stay here.
     pub(crate) async fn elsewhere_for(self: &Arc<Self>, thing: ThingId) -> Result<Vec<Place>> {
         let (agent, folder, own, mut items, plan) = self.write(Keep::Soon, |w| {
-            let Some(it) = w.thing(thing)? else { return refuse(NoCode::Missing, "This is not there any more.") };
+            let Some(it) = w.thing(thing)? else { return refuse(NoCode::Missing, "This no longer exists.") };
             can_go(w, self.nova, &it)?;
             let agent = if let Kind::Thread { pick: Some(it) } = &it.kind {
                 of_account(&it.agent).0.to_owned()
@@ -676,7 +676,7 @@ impl Host {
                     Err(format!("{} is not there", self.label_of(&agent)))
                 }
                 (_, Some(Takes { agent: HasAgent::SignedOut, .. })) => {
-                    Err(format!("{} is not signed in there", self.label_of(&agent)))
+                    Err(format!("{} isn't signed in there", self.label_of(&agent)))
                 }
                 (_, Some(takes)) => Ok(takes.free),
             };
@@ -775,24 +775,24 @@ impl Host {
         match takes.agent {
             HasAgent::Yes => {}
             HasAgent::NotThere => return refuse(NoCode::Invalid, format!("{name} is not there.")),
-            HasAgent::SignedOut => return refuse(NoCode::Invalid, format!("{name} is not signed in there.")),
+            HasAgent::SignedOut => return refuse(NoCode::Invalid, format!("{name} isn't signed in there.")),
         }
         let size = it.parts.iter().try_fold(0_u64, |all, it| all.checked_add(it.1));
         let Some(size) = size.filter(|it| fits(*it, takes.free, self.limits.room)) else {
-            return refuse(NoCode::Failed, "There is no room for it there.");
+            return refuse(NoCode::Failed, "That computer doesn't have enough disk space.");
         };
         if size > 2 * repo::MOST {
-            return refuse(NoCode::Invalid, "It is too large to go there.");
+            return refuse(NoCode::Invalid, "It's too large to move.");
         }
         let one = self.moves.one.clone().lock_owned().await;
         if self.write(Keep::Soon, |w| w.kept::<Came>(COMES, thing.0))?.is_some_and(|it| it.who != who) {
-            return refuse(NoCode::Clash, "It comes from another computer already.");
+            return refuse(NoCode::Clash, "It's already being moved from another computer.");
         }
         self.throws(thing).await;
         let room = self.folder.join("comes").join(Uuid::now_v7().simple().to_string());
         self.write(Keep::Disk, |w| {
             if w.row(thing.0)?.is_some() {
-                return refuse(NoCode::Clash, "It is there already.");
+                return refuse(NoCode::Clash, "It's already there.");
             }
             let (from, who, room) = (it.from.clone(), who.to_owned(), room.clone());
             w.keep(COMES, thing.0, Some(&Came { from, at: w.now, who, room, folder: None, files: vec![] }))
@@ -820,7 +820,7 @@ impl Host {
         for (n, (_, size)) in it.parts.iter().enumerate() {
             let at = room.join(n.to_string());
             if !afar::takes_in(ear, &at, *size, active).await? {
-                return refuse(NoCode::Failed, "It did not come whole.");
+                return refuse(NoCode::Failed, "The transfer was incomplete.");
             }
         }
         std::fs::write(room.join("parts"), serde_json::to_vec(&it.parts).map_err(std::io::Error::from)?)?;
@@ -873,7 +873,7 @@ impl Host {
     ) -> Result<()> {
         self.write(Keep::Disk, |w| {
             let Some(it) = came_into(w, thing, room)? else {
-                return refuse(NoCode::Failed, "It is not wanted there any more.");
+                return refuse(NoCode::Failed, "The move was canceled.");
             };
             for (id, mut other) in w.all_kept::<Came>(COMES)?.into_iter().filter(|it| it.0 != thing.0) {
                 let (both, own) = other.files.into_iter().partition(|at| lands.iter().any(|it| it.1 == *at));
@@ -891,7 +891,7 @@ impl Host {
     fn notes_of(self: &Arc<Self>, thing: ThingId, room: &Path, more: impl FnOnce(&mut Came)) -> Result<()> {
         self.write(Keep::Disk, |w| {
             let Some(mut it) = came_into(w, thing, room)? else {
-                return refuse(NoCode::Failed, "It is not wanted there any more.");
+                return refuse(NoCode::Failed, "The move was canceled.");
             };
             more(&mut it);
             w.keep(COMES, thing.0, Some(&it))
@@ -905,7 +905,7 @@ impl Host {
         let it = match came {
             (true, _) => return Ok(()),
             (false, Some(it)) if it.who == who => it,
-            (false, _) => return refuse(NoCode::Missing, "It is not there any more."),
+            (false, _) => return refuse(NoCode::Missing, "It no longer exists."),
         };
         let room = it.room.clone();
         let mut moved = spawn_blocking(move || moved(&room, thing)).await.unwrap_or_else(|_| odd())?;
@@ -993,14 +993,14 @@ impl Host {
         let MovedHere { moved, given, old, .. } = it;
         let old_row = moved.thing;
         let from = plain(&came.from.name);
-        let mut note = format!("This came from {from}.");
+        let mut note = format!("Moved from {from}.");
         let mut stayed = moved.stays;
         let (space, folder) = match (moved.project, &came.folder) {
             (Some(project), Some(own)) => {
                 stayed = with(project.packed.stays.clone(), stayed);
                 match place {
                     Some(it) => {
-                        note += &format!(" It goes on in the project {} here.", plain(&it.name));
+                        note += &format!(" It continues in the project {} here.", plain(&it.name));
                         (it.id, it.folder.map(PathBuf::from))
                     }
                     None => {
@@ -1031,19 +1031,19 @@ impl Host {
             }
         };
         if let Some((name, why)) = half {
-            note += &format!(" Look at the project {} here. {why}", plain(&name));
+            note += &format!(" Check the project {} here. {why}", plain(&name));
         }
         if !stayed.is_empty() {
-            note += &format!(" {} there: {}.", nova_model::afar::STAYED, nova_model::afar::some_of(&stayed, 0, 3));
+            note += &format!(" {}: {}.", nova_model::afar::STAYED, nova_model::afar::some_of(&stayed, 0, 3));
         }
         if moved.plan {
-            note += " Its plan stayed there.";
+            note += " Its plan wasn't moved.";
         }
         let Kind::Thread { pick: Some(pick) } = &old_row.kind else { return odd() };
         let pick = crate::accounts::plain(pick);
         let pick = self.meant(pick.clone(), true).unwrap_or_else(|_| {
             note +=
-                &format!(" {} does not have its model here, so it takes the usual one.", self.label_of(&pick.agent));
+                &format!(" {} doesn't have its model here, so it uses the default model.", self.label_of(&pick.agent));
             Pick { model: None, effort: None, ..pick }
         });
         w.put_thing(Thing {
@@ -1189,7 +1189,7 @@ fn came_into(w: &Write, thing: ThingId, room: &Path) -> Result<Option<Came>> {
 }
 
 fn odd<T>() -> Result<T> {
-    refuse(NoCode::Invalid, "That computer cannot read it.")
+    refuse(NoCode::Invalid, "That computer can't read it.")
 }
 
 /// Reads what came, and whether it is this one.

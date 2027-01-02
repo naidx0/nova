@@ -260,7 +260,7 @@ fn a_newer_file_takes_over_while_the_window_is_open_and_an_older_one_says_so() {
     t.close();
 
     t.open(&first);
-    t.hears("said The file you opened is Nova 0.1. This is 0.2, which is newer, so it stays.");
+    t.hears("said You opened Nova 0.1. This computer already has 0.2, which is newer, so it's kept.");
     assert_eq!(t.counts(), "0.2");
     t.close();
 
@@ -404,7 +404,7 @@ fn a_new_one_that_ends_or_shows_no_window_twice_makes_room_for_the_one_before() 
         t.hears("settled 0.1");
         t.open(&second);
         t.hears("changes 0.1");
-        t.hears("said Nova 0.2 did not open, so this is 0.1 again.");
+        t.hears("said Nova 0.2 didn't open, so Nova went back to 0.1.");
         assert_eq!(t.log().matches("tries 0.2").count(), tries, "{wrong}");
         assert_eq!(t.counts(), "0.1");
         assert_eq!(t.home.now().unwrap().bad.unwrap().version.to_string(), "0.2");
@@ -464,7 +464,7 @@ fn a_folder_of_another_program_is_not_taken() {
     fs::write(root.join("theirs.txt"), "theirs").unwrap();
     let file = t.file("0.1.0");
     t.open(&file);
-    t.wait("words", |t| t.log().contains("trouble Another program lies in"));
+    t.wait("words", |t| t.log().contains("trouble Nova can't be installed in"));
     assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
 }
 
@@ -496,7 +496,7 @@ fn a_mac_program_of_the_same_name_that_is_not_ours_is_left_alone() {
         t.open(&file);
         // In their own there is no other place for it, and it says so.
         t.wait("the first open", |t| {
-            t.log().contains(if everybody { "settled 0.1" } else { "trouble Another program lies in" })
+            t.log().contains(if everybody { "settled 0.1" } else { "trouble Nova can't be installed in" })
         });
         whole(&t, at, "first open");
         assert!(t.folder.join("Applications/Nova.app").exists());
@@ -527,7 +527,7 @@ fn a_mac_program_of_the_same_name_that_is_not_ours_is_left_alone() {
         let newer = t.file("0.2.0");
         t.open(&newer);
         t.wait("a new version", |t| {
-            t.log().contains(if everybody { "settled 0.2" } else { "trouble Another program lies in" })
+            t.log().contains(if everybody { "settled 0.2" } else { "trouble Nova can't be installed in" })
         });
         whole(&t, at, "a new version");
         t.children.pop().unwrap().kill().unwrap();

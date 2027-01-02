@@ -283,7 +283,7 @@ fn passed() -> (Stand, String) {
 }
 
 fn ran() -> (Stand, String) {
-    (Stand::Unsaid, "The tests ran".into())
+    (Stand::Unsaid, "Tests ran".into())
 }
 
 /// From the moment the tests began until the end came nothing but looking.
@@ -362,7 +362,7 @@ fn what_still_works_when_the_tests_begin_takes_the_green_away() {
     t.ended.seen = Some(true);
     t.wrote("src/till.ts", 3, 1, "").long("python3 fix.py", "1 line", 60_000, true);
     runs(&mut t, "npm test", GOOD, 0, true);
-    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+    assert_eq!(stands(&mut t), "Unsaid: Tests ran");
     let mut t = Turn::new();
     t.ended.seen = Some(true);
     t.wrote("src/till.ts", 3, 1, "").long("python3 fix.py", "1 line", 500, false);
@@ -390,7 +390,7 @@ fn behind_a_pipe_a_runner_can_be_green_and_a_script_cannot() {
         "npx jest | head -50",
         "npx jest | grep Tests",
     ] {
-        assert_eq!(of(not), "Unsaid: The tests ran", "{not}");
+        assert_eq!(of(not), "Unsaid: Tests ran", "{not}");
     }
 }
 
@@ -416,7 +416,7 @@ fn without_a_count_the_tests_only_ran() {
         ("npm test; echo $?", "Tests: 9 passed, 9 total\n1"),
         ("npm test; echo \"rc=$?\"", "Tests: 9 passed, 9 total\nrc=1"),
     ] {
-        assert_eq!(after_a_change(command, out, 0, true), "Unsaid: The tests ran", "{command}: {out}");
+        assert_eq!(after_a_change(command, out, 0, true), "Unsaid: Tests ran", "{command}: {out}");
     }
     // These speak against nothing.
     for out in ["\nexit 0", "\n0", "\nFailures: 0", "\n  Error handling\n    \u{2713} says what failed (2 ms)"] {
@@ -428,20 +428,20 @@ fn without_a_count_the_tests_only_ran() {
     t.wrote("src/till.go", 3, 1, "");
     runs(&mut t, "go test ./...", "--- FAIL: TestRounds (0.00s)\nFAIL", 1, true);
     runs(&mut t, "go test ./...", "ok  \tshop/till\t0.012s", 0, true);
-    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+    assert_eq!(stands(&mut t), "Unsaid: Tests ran");
 }
 
 /// The shell of some agents stays where it went.
 #[test]
 fn tests_of_another_folder_are_not_green_wherever_it_was_said() {
     for elsewhere in ["cd shop && npm test", "cd /shop && npx jest", "npm --prefix=shop test", "npx jest ../other"] {
-        assert_eq!(after_a_change(elsewhere, GOOD, 0, true), "Unsaid: The tests ran", "{elsewhere}");
+        assert_eq!(after_a_change(elsewhere, GOOD, 0, true), "Unsaid: Tests ran", "{elsewhere}");
     }
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "");
     runs(&mut t, "cd ../other && ls", "2 lines", 0, true);
     runs(&mut t, "npm test", GOOD, 0, true);
-    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+    assert_eq!(stands(&mut t), "Unsaid: Tests ran");
     // Also where it went there in the turn before.
     let mut t = Turn::new();
     runs(&mut t, "cd ../other && ls", "2 lines", 0, true);
@@ -449,7 +449,7 @@ fn tests_of_another_folder_are_not_green_wherever_it_was_said() {
     t.again();
     t.wrote("src/till.ts", 3, 1, "");
     runs(&mut t, "npm test", GOOD, 0, true);
-    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+    assert_eq!(stands(&mut t), "Unsaid: Tests ran");
 }
 
 /// What hides in a command that looks as if it only looks.
@@ -548,7 +548,7 @@ fn tests_are_of_the_folder_of_the_work_where_the_agent_says_both() {
         (&[], "/shop"),
     ];
     for (wrote, ran) in not {
-        assert_eq!(of(wrote, ran), "Unsaid: The tests ran", "{wrote:?} in {ran}");
+        assert_eq!(of(wrote, ran), "Unsaid: Tests ran", "{wrote:?} in {ran}");
     }
 }
 
@@ -605,7 +605,7 @@ fn checks_after_the_tests_leave_them_green_and_what_mends_does_not() {
     t.wrote("src/till.ts", 3, 1, "");
     runs(&mut t, "npm test", GOOD, 0, true);
     runs(&mut t, "npx tsc", "no output", 0, true);
-    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+    assert_eq!(stands(&mut t), "Unsaid: Tests ran");
 }
 
 /// The pipe ends well whatever the first one did, and with that the second one begins. Its own count says nothing of the first.
@@ -626,14 +626,10 @@ fn of_two_runs_in_one_command_the_first_is_not_hidden_behind_a_pipe() {
 #[test]
 fn opened_the_grey_line_says_what_is_missing() {
     for (command, out, says) in [
-        ("go test ./...", "ok  \tshop/till\t0.012s", "It does not say how many passed"),
-        (
-            "npx jest",
-            "Error: no tax\nTests: 9 passed, 9 total",
-            "9 passed. It printed something that speaks of an error",
-        ),
-        ("make test", "Done: 40 passed", "40 passed. Nova does not know who counted them"),
-        ("cd shop && npm test", GOOD, "9 passed. Nova does not know whether they ran in the right folder"),
+        ("go test ./...", "ok  \tshop/till\t0.012s", "The output doesn't say how many passed"),
+        ("npx jest", "Error: no tax\nTests: 9 passed, 9 total", "9 passed. The output mentions an error"),
+        ("make test", "Done: 40 passed", "40 passed. Nova doesn't recognize this test output"),
+        ("cd shop && npm test", GOOD, "9 passed. Nova can't tell if they ran in the right folder"),
     ] {
         let mut t = Turn::new();
         t.ended.seen = Some(true);

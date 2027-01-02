@@ -190,7 +190,7 @@ fn no_engine(why: &windows::core::Error) -> String {
     if why.code() != windows::Win32::Foundation::ERROR_FILE_NOT_FOUND.to_hresult() {
         return why.message();
     }
-    "Pages need WebView2 by Microsoft, which is not on this computer. It is free at \
+    "Pages need Microsoft WebView2, which isn't installed on this computer. It's free at \
      developer.microsoft.com/microsoft-edge/webview2. Then open the page again."
         .into()
 }
