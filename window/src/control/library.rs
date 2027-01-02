@@ -1,26 +1,32 @@
 //! What agents made for the person: files, pages, pictures, tables, charts, the newest first. In the Inbox it is that of all
 //! sessions and computers, with one line on top: what is looked for by, in menus, and the search. Beside Nova's talk it
 //! is what Nova and its errands made. The rows are the same.
+//! What belongs together is one stack there: of a session, a project or a kind. One click opens it where it is, and while one
+//! searches there is none.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 
-use nova_desk::table::{self, MadeBy};
+use nova_desk::table::{self, MadeBy, MadeIn};
 use nova_desk::{Desk, Strip, is_code, known, words};
 use nova_model::{Kind, Made, Ms, Piece, PieceId, Profile, ThingId, files, tools::Shape};
 use stencil_kit::MenuItem;
-use stencil_ui::{Document, ItemSelection, Key, NodeId, Tag, ui};
+use stencil_ui::gfx::Vec2;
+use stencil_ui::{Document, ItemSelection, Key, NodeId, ScrollBlock, Tag, ui};
 
 use super::{Page, bar::drop_down, change, row::Entry};
 use crate::clock;
 use crate::files as shown;
 use crate::float::Under;
+use crate::glide::{self, SLIDES};
 use crate::invites::Invites;
 use crate::nova::Nova;
 use crate::press::{choice, item as lined, opens, press, soon};
 use crate::rove::{goes as goes_to, stop};
+use crate::signs::{self, Stands};
 use crate::start::Icon;
 
 /// So many stand beside the talk at first. With more there is a line to find one.
@@ -36,6 +42,10 @@ const MOST: usize = 8;
 /// Under its picture, with the room to the next row, and how high that is for its width.
 const UNDER: f32 = 62.0;
 const HIGH: f32 = 0.75;
+/// How high the line of an open stack is, with the room under it. `.stack-line` has the same.
+const LINE: f32 = 46.0;
+/// The same of what parts its last cards from those that stand behind it: `.stack-ends`.
+const ENDS: f32 = 24.0;
 /// Pictures go when they are so many rows out of sight.
 const AWAY: usize = 12;
 /// So many rows that went out of sight wait to become the next that come: as many as are made ready in one direction.
@@ -54,6 +64,10 @@ pub struct Library {
     at: Option<PieceId>,
     /// The keyboard is at that card now, and not in the search, a menu or what was open meanwhile.
     on: Cell<bool>,
+    /// The stack that is open, by its `Heap::key`.
+    open: Option<u64>,
+    /// One was opened or closed, and the cards go from here to where they stand now.
+    stood: RefCell<Option<Stood>>,
     seen: RefCell<Option<Rc<Seen>>>,
     laid: RefCell<Option<Laid>>,
     /// What came meanwhile is wanted now.
@@ -62,10 +76,10 @@ pub struct Library {
     swept: Cell<usize>,
     /// Rows that stand nowhere now. To make a card anew is what scrolling would wait for.
     spare: RefCell<Vec<NodeId>>,
-    /// The rooms that have only their sign yet, each with the place of its thing among all.
-    empty: RefCell<Vec<(NodeId, usize)>>,
+    /// The rooms that have only their sign yet.
+    empty: RefCell<Vec<Room>>,
     /// The same, of those that are being made, and how many had come when one looked last.
-    asked: RefCell<Vec<(NodeId, usize)>>,
+    asked: RefCell<Vec<Room>>,
     arrived: Cell<u64>,
     /// In this picture so many were filled already: it is asked more than once in one.
     filled: Cell<(u64, usize)>,
@@ -77,6 +91,11 @@ struct Seen {
     /// The same, but for what there is: of what is looked for, and in which order.
     how: u64,
     all: Vec<(usize, Piece)>,
+    /// What of it belongs together, and what stands beside each other while no stack is open.
+    heaps: Vec<Heap>,
+    places: Vec<Place>,
+    /// It is in stacks. Of one alone there is none: it would stand there by itself and say nothing.
+    stacked: bool,
     /// So many came since, and would push the cards away under the hand. And from where, when all are from one place.
     came: (usize, Option<String>),
     /// What there is to choose in each menu, and how much of it. Nothing where one alone chooses nothing.
@@ -87,6 +106,32 @@ struct Seen {
     knew: HashMap<usize, Ms>,
     /// Some that are no newer came behind the others, for the hand that was at these.
     late: bool,
+}
+
+/// Several that belong together.
+struct Heap {
+    /// What they have in common, as a number.
+    key: u64,
+    name: String,
+    /// Each by its place among all, in that order, and the newest, which lies on top.
+    all: Vec<usize>,
+    top: usize,
+}
+
+/// A card, or several as a stack.
+#[derive(Clone, Copy)]
+enum Place {
+    Card(usize),
+    Stack(usize),
+}
+
+impl Seen {
+    fn piece(&self, place: Place) -> &(usize, Piece) {
+        match place {
+            Place::Card(n) => &self.all[n],
+            Place::Stack(n) => &self.all[self.heaps[n].top],
+        }
+    }
 }
 
 /// The menus, each with its name for the code and for the person.
@@ -104,6 +149,102 @@ struct Laid {
     seen: Rc<Seen>,
     wide: f32,
     across: usize,
+    open: Option<u64>,
+    /// One after the other, as the arrows go: in the place of a stack that is open stands what is in it.
+    places: Vec<Place>,
+    rows: Vec<Row>,
+}
+
+/// From side to side.
+struct Row {
+    key: u64,
+    is: Line,
+}
+
+enum Line {
+    /// Whose cards stand under it.
+    Open(usize),
+    /// Here its cards end, and others stand behind them.
+    Ends,
+    Places(Range<usize>),
+}
+
+/// Where each card stood in the list, and the newest of the stack that opens, from whose place all in it come.
+struct Stood {
+    at: HashMap<PieceId, Vec2>,
+    opens: Option<u64>,
+}
+
+/// Where a small picture goes, the place of its thing among all, and its row.
+type Room = (NodeId, usize, usize);
+
+impl Laid {
+    fn place_of(&self, at: Option<PieceId>) -> Option<usize> {
+        let at = at?;
+        self.places.iter().position(|it| self.seen.piece(*it).1.id == at)
+    }
+
+    fn row_of(&self, place: usize) -> Option<usize> {
+        self.rows.iter().position(|it| matches!(&it.is, Line::Places(all) if all.contains(&place)))
+    }
+
+    /// The stack that is open, and not only asked for.
+    fn opened(&self) -> Option<&Heap> {
+        self.rows.iter().find_map(|it| if let Line::Open(n) = it.is { Some(&self.seen.heaps[n]) } else { None })
+    }
+
+    /// Up and down it stays in its column. The line of an open stack is none of the rows for that, and the last row can be a
+    /// short one.
+    fn beside(&self, now: usize, down: bool) -> usize {
+        let Some(row) = self.row_of(now) else { return now };
+        let places = |it: &Row| if let Line::Places(all) = &it.is { Some(all.clone()) } else { None };
+        let Some(from) = places(&self.rows[row]).map(|it| it.start) else { return now };
+        let (above, below) = (&self.rows[..row], &self.rows[row + 1..]);
+        let next = if down { below.iter().find_map(places) } else { above.iter().rev().find_map(places) };
+        next.map_or(now, |it| (it.start + now - from).min(it.end - 1))
+    }
+}
+
+/// The rows of it. The line of an open stack comes where the row of that stack was, its cards under it, and whatever stood in
+/// that row or after it goes down.
+fn rows(seen: &Seen, across: usize, open: Option<u64>) -> (Vec<Place>, Vec<Row>) {
+    let (mut places, mut rows) = (seen.places.clone(), vec![]);
+    let key = |place: Place, part: u8| {
+        let mut hash = DefaultHasher::new();
+        (seen.piece(place).1.id, across, part).hash(&mut hash);
+        hash.finish()
+    };
+    let is = |it: &Place| matches!(it, Place::Stack(n) if Some(seen.heaps[*n].key) == open);
+    let at = places.iter().position(is).filter(|_| open.is_some());
+    let mut ends = [0, 0, places.len()];
+    let mut line = None;
+    if let Some(at) = at
+        && let Place::Stack(heap) = places[at]
+    {
+        let above = at / across * across;
+        // The page holds on to the row on top of it by its key: with the one of the row that stood there, the line stays.
+        line = Some(Row { key: key(places[above], 0), is: Line::Open(heap) });
+        places.remove(at);
+        let cards = &seen.heaps[heap].all;
+        places.splice(above..above, cards.iter().map(|it| Place::Card(*it)));
+        ends = [above, above + cards.len(), places.len()];
+    }
+    let mut from = 0;
+    for (part, to) in ends.into_iter().enumerate() {
+        // Without one that is open all of them are the last part.
+        let part = if at.is_some() { part as u8 } else { 0 };
+        rows.extend(
+            (from..to)
+                .step_by(across)
+                .map(|n| Row { key: key(places[n], part), is: Line::Places(n..(n + across).min(to)) }),
+        );
+        rows.extend(line.take());
+        if at.is_some() && part == 1 && to < places.len() {
+            rows.push(Row { key: key(places[to], 3), is: Line::Ends });
+        }
+        from = to;
+    }
+    (places, rows)
 }
 
 type All<'a> = Vec<(usize, &'a Piece)>;
@@ -137,16 +278,21 @@ fn few(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, mut all: All) -
     ui!(retain doc, at => <div>
         if all.is_empty() { <p class="centre-lead">{NONE}</p> }
         if !all.is_empty() { <div class="pieces across-2">
-            for (h, it) in all.iter().copied(), key = it.id.0.to_string() { <div>{|doc: &mut Document, at| one(doc, at, nova, h, it, None)}</div> }
+            for (h, it) in all.iter().copied(), key = it.id.0.to_string() { <div>{|doc: &mut Document, at| one(doc, at, nova, h, it, true, None)}</div> }
         </div> }
         if more > 0 { <button id="more-made" class="head" on:click={press(|n| change(n, |page, _| page.library.more += 100))}>{format!("{more} more")}</button> }
     </div>)
 }
 
 impl Library {
-    /// Only the card where one was is still known, and what `closes` has yet to remove.
+    /// Only the card where one was is still known with the stack that it is in, and what `closes` has yet to remove.
     pub fn leave(&self) -> Self {
-        Self { at: self.at, spare: RefCell::new(self.spare.take()), ..Self::default() }
+        Self { at: self.at, open: self.open, spare: RefCell::new(self.spare.take()), ..Self::default() }
+    }
+
+    /// Every result is a card then.
+    fn searches(&self) -> bool {
+        !self.find.trim().is_empty()
     }
 
     /// The person has scrolled, or the pointer or the keys are at a card.
@@ -166,9 +312,9 @@ impl Library {
 
     /// `held`: somebody is at the cards, so they stay where they are.
     fn seen(&self, d: &Desk, held: bool) -> Rc<Seen> {
-        let (now, ahead, by) = (d.now(), super::wall(), d.made_by());
+        let (now, ahead, by, within) = (d.now(), super::wall(), d.made_by(), d.made_in());
         let mut hash = DefaultHasher::new();
-        (&self.find, &self.chosen, by).hash(&mut hash);
+        (&self.find, &self.chosen, by, within).hash(&mut hash);
         let how = hash.finish();
         (d.library_state(), table::day_of(now, ahead)).hash(&mut hash);
         let of = hash.finish();
@@ -205,8 +351,8 @@ impl Library {
         // How many there would be, and how many there are at all.
         let mut many: [HashMap<String, (usize, usize)>; MENUS.len()] = Default::default();
         // Beyond this something of another computer may be missing, and would come between.
-        let from = d.library_from().filter(|_| self.find.trim().is_empty() && by == MadeBy::Newest);
-        let looks = !self.find.trim().is_empty();
+        let looks = self.searches();
+        let from = d.library_from().filter(|_| !looks && by == MadeBy::Newest);
         let mut all = if looks { d.found_made(&self.find) } else { library.clone() };
         // Programs show when somebody looks for one, or chose them.
         let asks = looks || self.chosen[KIND].as_deref() == Some(CODE);
@@ -242,15 +388,57 @@ impl Library {
             }
             shows
         });
+        // What of it belongs together. While one searches nothing does.
+        let within = if looks { MadeIn::None } else { within };
+        let mut all: Vec<_> = all.into_iter().map(|(h, it)| (belongs(d, it, within), h, it)).collect();
+        // Of each so many, and the newest of them.
+        let mut heaps: HashMap<u64, (usize, &Piece)> = HashMap::new();
+        for (key, _, it) in all.iter().filter(|_| within != MadeIn::None) {
+            let heap = heaps.entry(*key).or_insert((0, it));
+            *heap = (heap.0 + 1, if it.at > heap.1.at { it } else { heap.1 });
+        }
+        // Under a hand no card goes into a stack, and none comes out of one.
+        let stacked = had.as_ref().map_or(heaps.len() > 1, |it| it.stacked);
+        heaps.retain(|_, it| stacked && it.0 > 1);
         match by {
             MadeBy::Newest => {}
-            MadeBy::Name => all.sort_by(|a, b| table::reads(&name(a.1).0, &name(b.1).0)),
-            MadeBy::Type => all.sort_by_key(|it| name(it.1).1),
+            MadeBy::Name => {
+                // A stack stands at its own name, and what is in it goes by theirs. Of one name the newest is first.
+                let labels: HashMap<_, _> = heaps.iter().map(|(key, it)| (*key, called(d, it.1, within))).collect();
+                let mut firsts = HashMap::new();
+                let named = all.into_iter().enumerate().map(|(n, it)| {
+                    let name = name(it.2).0;
+                    let first = *firsts.entry(it.0).or_insert(n);
+                    (Named(labels.get(&it.0).unwrap_or(&name).clone(), first, name), it)
+                });
+                let mut named: Vec<_> = named.collect();
+                named.sort_by(|a, b| a.0.cmp(&b.0));
+                all = named.into_iter().map(|it| it.1).collect();
+            }
+            MadeBy::Type => all.sort_by_key(|it| name(it.2).1),
         }
         // Under a hand none of them moves: what was only looked up now stands behind them.
-        let late = had.is_some() && all.iter().any(|it| !stood.contains_key(&it.1.id));
+        let late = had.is_some() && all.iter().any(|it| !stood.contains_key(&it.2.id));
         if had.is_some() {
-            all.sort_by_key(|it| stood.get(&it.1.id).map_or(usize::MAX, |it| it.0));
+            all.sort_by_key(|it| stood.get(&it.2.id).map_or(usize::MAX, |it| it.0));
+        }
+        let (mut stacks, mut stand): (Vec<Heap>, _) = (vec![], Vec::with_capacity(all.len()));
+        let mut stacks_at = HashMap::new();
+        for (n, (key, _, it)) in all.iter().enumerate() {
+            let Some((many, top)) = heaps.get(key) else {
+                stand.push(Place::Card(n));
+                continue;
+            };
+            let at = *stacks_at.entry(*key).or_insert_with(|| {
+                stand.push(Place::Stack(stacks.len()));
+                let name = called(d, top, within);
+                stacks.push(Heap { key: *key, name, all: Vec::with_capacity(*many), top: n });
+                stacks.len() - 1
+            });
+            stacks[at].all.push(n);
+            if it.id == top.id {
+                stacks[at].top = n;
+            }
         }
         let mut n = 0;
         let many = many.map(|many| {
@@ -277,7 +465,10 @@ impl Library {
             how,
             came: (came, places.into_iter().next().filter(|it| one && !it.is_empty())),
             many,
-            all: all.into_iter().map(|(h, it)| (h, it.clone())).collect(),
+            all: all.into_iter().map(|(_, h, it)| (h, it.clone())).collect(),
+            heaps: stacks,
+            places: stand,
+            stacked,
             empty: library.is_empty(),
             knew,
             late: late || had.as_ref().is_some_and(|it| it.late),
@@ -285,6 +476,43 @@ impl Library {
         self.seen.replace(Some(seen.clone()));
         seen
     }
+}
+
+/// How it stands by its name: that of its stack or its own, the first of that stack among all, and its own.
+struct Named(String, usize, String);
+
+impl Named {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let stacks = table::reads(&self.0, &other.0).then(self.1.cmp(&other.1));
+        stacks.then_with(|| table::reads(&self.2, &other.2))
+    }
+}
+
+/// The same number for all that belong together.
+fn belongs(d: &Desk, it: &Piece, within: MadeIn) -> u64 {
+    let mut hash = DefaultHasher::new();
+    within.hash(&mut hash);
+    match within {
+        MadeIn::Session => it.thing.hash(&mut hash),
+        MadeIn::Project => project(d, it).unwrap_or(words::NO_PROJECT).hash(&mut hash),
+        MadeIn::Kind => name(it).1.hash(&mut hash),
+        MadeIn::None => it.id.hash(&mut hash),
+    }
+    hash.finish()
+}
+
+/// What a stack is called that has this one in it.
+fn called(d: &Desk, it: &Piece, within: MadeIn) -> String {
+    match within {
+        MadeIn::Project => reads(project(d, it).unwrap_or(words::NO_PROJECT)).into(),
+        MadeIn::Kind => name(it).1.into(),
+        _ => it.from.clone(),
+    }
+}
+
+/// A project as a person reads it. Who works in none is at home, as in the list.
+fn reads(name: &str) -> &str {
+    if name == words::NO_PROJECT { words::FIRST_SPACE } else { name }
 }
 
 /// "3 new from Studio"
@@ -316,7 +544,7 @@ fn lines(seen: &Seen, chosen: &Chosen, menu: usize) -> Vec<MenuItem> {
     let all = choice("All", now.is_none(), move |n| turns(n, menu, None));
     let one = |(name, many): &(String, usize)| {
         let to = name.clone();
-        choice(name, Some(name) == now, move |n| turns(n, menu, Some(to.clone()))).sub(many.to_string())
+        choice(reads(name), Some(name) == now, move |n| turns(n, menu, Some(to.clone()))).sub(many.to_string())
     };
     std::iter::once(all).chain(seen.many[menu].iter().map(one)).collect()
 }
@@ -324,6 +552,26 @@ fn lines(seen: &Seen, chosen: &Chosen, menu: usize) -> Vec<MenuItem> {
 fn sorts(d: &Desk) -> Vec<MenuItem> {
     let now = d.made_by();
     SORTS.map(|(by, name)| choice(name, by == now, move |n| n.act(|d| d.sort_made(by)))).into()
+}
+
+const GROUP: &str = "made-group";
+const GROUPS: [(MadeIn, &str); 4] =
+    [(MadeIn::Session, "Session"), (MadeIn::Project, "Project"), (MadeIn::Kind, "Kind"), (MadeIn::None, "None")];
+
+fn groups(d: &Desk) -> Vec<MenuItem> {
+    let now = d.made_in();
+    let turns = |n: &mut Nova, by| {
+        change(n, |page, d| {
+            (page.library.open, page.library.at) = (None, None);
+            d.group_made(by);
+        });
+    };
+    GROUPS.map(|(by, name)| choice(name, by == now, move |n| turns(n, by))).into()
+}
+
+fn group(nova: &mut Nova) {
+    let all = groups(&nova.desk);
+    nova.menu(Under::Node(GROUP.into()), "Group by", all);
 }
 
 fn what_is_there(nova: &Nova) -> (Rc<Seen>, Chosen) {
@@ -352,6 +600,9 @@ fn filters(nova: &mut Nova) {
     let there = (0..MENUS.len()).filter(|n| !seen.many[*n].is_empty());
     let mut all: Vec<_> = there.map(|n| MenuItem::submenu(MENUS[n].1, lines(&seen, &chosen, n))).collect();
     all.push(MenuItem::submenu("Sort by", sorts(&nova.desk)));
+    if !nova.see::<super::Mine>().0.borrow().library.searches() {
+        all.push(MenuItem::submenu("Group by", groups(&nova.desk)));
+    }
     nova.menu(Under::Node(FILTERS.into()), "Filters", all);
 }
 
@@ -359,16 +610,17 @@ fn filters(nova: &mut Nova) {
 fn bar(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, seen: &Seen) -> NodeId {
     let mine = &page.library;
     let there: Vec<_> = (0..MENUS.len()).filter(|n| !seen.many[*n].is_empty()).collect();
-    let chosen: Vec<_> = mine.chosen.iter().flatten().map(String::as_str).collect();
+    let chosen: Vec<_> = mine.chosen.iter().flatten().map(|it| reads(it)).collect();
     let chosen = (!chosen.is_empty()).then(|| chosen.join(", "));
     let by = SORTS.iter().find(|it| it.0 == nova.desk.made_by()).map_or("", |it| it.1);
     ui!(retain doc, at =>
         <div class="bar-top library-bar glass"><div class="bar-in">
             <div class="bar-ways library-ways">
                 for n in there, key = MENUS[n].0 {
-                    <div>{|doc: &mut Document, at| drop_down(doc, at, MENUS[n].0, MENUS[n].1, mine.chosen[n].as_deref(), move |it| menu(it, n))}</div>
+                    <div>{|doc: &mut Document, at| drop_down(doc, at, MENUS[n].0, MENUS[n].1, mine.chosen[n].as_deref().map(reads), move |it| menu(it, n))}</div>
                 }
                 <div>{|doc: &mut Document, at| drop_down(doc, at, SORT, by, None, sort)}</div>
+                if !mine.searches() { <div>{|doc: &mut Document, at| drop_down(doc, at, GROUP, "Group", None, group)}</div> }
             </div>
             <div class="library-folded">{|doc: &mut Document, at| drop_down(doc, at, FILTERS, "Filters", chosen.as_deref(), filters)}</div>
             <div class="bar-finds library-finds">{|doc: &mut Document, at| finds(doc, at, page)}</div>
@@ -378,43 +630,79 @@ fn bar(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, seen: &Seen) ->
 
 /// So many rows, for as many cards beside each other as there is room for. True when they stand in another way now.
 fn lays(doc: &mut Document, list: NodeId, page: &Library, seen: &Rc<Seen>) -> bool {
-    let had = page.laid.borrow().as_ref().map(|it| (it.list, it.wide, it.across, Rc::ptr_eq(&it.seen, seen)));
+    let had = page.laid.borrow().as_ref().map(|it| (it.list, it.wide, it.across, it.open, Rc::ptr_eq(&it.seen, seen)));
     let wide = match doc.box_size(list).w {
         // Before it was laid out for the first time: as in a window of the usual size.
         0.0 => had.map_or(FOUR, |it| it.1),
         wide => wide,
     };
     let across = if wide < FOUR { 2 } else { (4 + ((wide - FOUR) / ONE_MORE) as usize).min(MOST) };
-    let at = page.at.and_then(|at| seen.all.iter().position(|it| it.1.id == at));
-    if had == Some((list, wide, across, true)) {
-        doc.pin_item(list, at.map(|at| at / across));
-        return false;
+    let same = had == Some((list, wide, across, page.open, true));
+    if !same {
+        if had.is_some_and(|it| it.0 == list && it.3 != page.open) {
+            remembers(doc, list, page);
+        }
+        let high = (wide - GAP * (across - 1) as f32) / across as f32 * HIGH + UNDER;
+        let (places, rows) = rows(seen, across, page.open);
+        let keys = rows.iter().map(|it| (it.key, wide.to_bits().into()));
+        let high = |n: usize, _: &u64| match rows[n].is {
+            Line::Open(_) => LINE,
+            Line::Ends => ENDS,
+            Line::Places(_) => high,
+        };
+        doc.sync_items(list, ItemSelection::Widget, keys, high);
+        // With more of them ready they come many at once and seldom, and that one picture takes long.
+        doc.set_item_overscan(list, 1);
+        page.laid.replace(Some(Laid { list, seen: seen.clone(), wide, across, open: page.open, places, rows }));
     }
-    let high = (wide - GAP * (across - 1) as f32) / across as f32 * HIGH + UNDER;
-    let keys = seen.all.chunks(across).map(|row| {
-        let mut hash = DefaultHasher::new();
-        (row[0].1.id, across).hash(&mut hash);
-        (hash.finish(), wide.to_bits().into())
-    });
-    doc.sync_items(list, ItemSelection::Widget, keys, |_, _| high);
-    // With more of them ready they come many at once and seldom, and that one picture takes long.
-    doc.set_item_overscan(list, 1);
-    doc.pin_item(list, at.map(|at| at / across));
-    page.laid.replace(Some(Laid { list, seen: seen.clone(), wide, across }));
-    true
+    let row = page.laid.borrow().as_ref().and_then(|it| it.row_of(it.place_of(page.at)?));
+    doc.pin_item(list, row);
+    !same
+}
+
+/// A stack opens or closes, and nothing has moved yet: where each card stands. By key, and for whoever wants less motion, all
+/// of it is there at once.
+fn remembers(doc: &mut Document, list: NodeId, page: &Library) {
+    if crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") {
+        return;
+    }
+    let all = cards(doc, list).into_iter();
+    let at = all.filter_map(|(it, _)| Some((piece_of(doc, it)?, doc.offset_in(it, list)))).collect();
+    page.stood.replace(Some(Stood { at, opens: page.open }));
+}
+
+/// They go from there to where they stand now, and what was in a stack comes out of it.
+fn glides(doc: &mut Document, list: NodeId, page: &Library) {
+    let Some(Stood { at, opens }) = page.stood.take() else { return };
+    let laid = page.laid.borrow();
+    let heap = laid.as_ref().and_then(|it| it.opened().filter(|its| Some(its.key) == opens).map(|its| (&it.seen, its)));
+    let from = heap.and_then(|(seen, its)| at.get(&seen.all[its.top].1.id));
+    let within: HashSet<_> = heap.iter().flat_map(|(seen, its)| its.all.iter().map(|it| seen.all[*it].1.id)).collect();
+    doc.rect(list);
+    for (it, _) in cards(doc, list) {
+        let Some(id) = piece_of(doc, it) else { continue };
+        let Some(from) = at.get(&id).or(from.filter(|_| within.contains(&id))) else { continue };
+        let by = *from - doc.offset_in(it, list);
+        if let Some(card) = doc.parent(it).filter(|_| by.length() > 1.0) {
+            glide::goes(doc, card, by, SLIDES);
+        }
+    }
 }
 
 /// Those that came in sight, and with `again` all that are.
 fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bool) {
-    let Some((seen, across, wide)) = page.laid.borrow().as_ref().map(|it| (it.seen.clone(), it.across, it.wide)) else {
-        return;
-    };
+    let laid = page.laid.borrow();
+    let Some(laid) = laid.as_ref() else { return };
+    let (seen, across, wide) = (&laid.seen, laid.across, laid.wide);
     // A small table and a chart fill their card, however large it is.
     let card = (wide - GAP * (across - 1) as f32) / across as f32;
     let parts =
         format!("--few: {:.2}; --chart: {:.2}", (card / 226.0).clamp(0.6, 1.1), (card / 330.0).clamp(0.45, 0.85));
-    let rows = seen.all.len().div_ceil(across);
-    let pinned = page.at.and_then(|at| seen.all.iter().position(|it| it.1.id == at)).map(|at| at / across);
+    let rows = laid.rows.len();
+    let pinned = laid.place_of(page.at).and_then(|it| laid.row_of(it));
+    // In the stack of a session its name stands in the line, and not on each card once more.
+    let within = laid.opened().filter(|_| nova.desk.made_in() == MadeIn::Session);
+    let says = |n: usize| within.is_none_or(|it| it.all.binary_search(&n).is_err());
     let band = doc.item_band(list, doc.wanted_items(list));
     let there: Vec<_> = band.indices().map(|i| (i, doc.item_element(list, i))).collect();
     let stay: HashSet<_> = there.iter().filter_map(|it| it.1).collect();
@@ -444,37 +732,52 @@ fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bo
             continue;
         }
         let host = old.or_else(|| spare.pop()).unwrap_or_else(|| doc.create(Tag::Div));
-        let row = seen.all.iter().enumerate().skip(i * across).take(across);
-        ui!(retain doc, host => <div class={format!("pieces across-{across}")} style={&parts}>
-            for (n, (h, it)) in row, key = n % across { <div>{|doc: &mut Document, at| one(doc, at, nova, *h, it, Some((&page.empty, n)))}</div> }
+        let is = &laid.rows[i].is;
+        let room = |n| Some((&page.empty, n, i));
+        ui!(retain doc, host => <div>
+            if let Line::Open(heap) = is { <div>{|doc: &mut Document, at| line(doc, at, nova, seen, &seen.heaps[*heap])}</div> }
+            if matches!(is, Line::Ends) { <div class="stack-ends"></div> }
+            if let Line::Places(row) = is { <div class={format!("pieces across-{across}")} style={&parts}>
+                for (n, place) in laid.places[row.clone()].iter().copied().enumerate(), key = n {
+                    <div>{|doc: &mut Document, at| match place {
+                        Place::Card(n) => one(doc, at, nova, seen.all[n].0, &seen.all[n].1, says(n), room(n)),
+                        Place::Stack(heap) => stack(doc, at, nova, seen, &seen.heaps[heap], (&page.empty, seen.heaps[heap].top, i)),
+                    }}</div>
+                }
+            </div> }
         </div>);
         all.push(host);
     }
     band.place(doc, &all);
+    drop(spare);
     fills(doc, list, nova, page, if first_time { usize::MAX } else { FILLS });
     // All of them are one stop for Tab: the one that the keys are at, or the first in sight.
     let cards = cards(doc, list);
-    let here = page.at.and_then(|at| cards.iter().position(|it| piece_of(doc, it[0]) == Some(at))).unwrap_or(0);
-    for (n, card) in cards.into_iter().enumerate() {
-        card.into_iter().for_each(|it| doc.set_attr(it, "tabindex", stop(n == here)));
+    let here = page.at.and_then(|at| cards.iter().position(|it| piece_of(doc, it.0) == Some(at))).unwrap_or(0);
+    for (n, (card, more)) in cards.into_iter().enumerate() {
+        std::iter::once(card).chain(more).for_each(|it| doc.set_attr(it, "tabindex", stop(n == here)));
     }
     if first < rows && first.abs_diff(page.swept.get()) >= AWAY {
         page.swept.set(first);
-        let near = first.saturating_sub(AWAY) * across..(last + 1 + AWAY) * across;
-        let near: HashSet<_> = seen.all.iter().take(near.end).skip(near.start).map(|(_, it)| room_of(it)).collect();
+        let near = laid.rows[first.saturating_sub(AWAY)..(last + 1 + AWAY).min(rows)].iter();
+        let near =
+            near.filter_map(|it| if let Line::Places(all) = &it.is { Some(&laid.places[all.clone()]) } else { None });
+        let near: HashSet<_> = near.flatten().map(|it| room_of(&seen.piece(*it).1)).collect();
         soon(doc, move |n| shown::lets_go(n, |id| id.starts_with(ROOM) && !near.contains(id)));
     }
 }
 
 /// Of each card what opens it and what stands on it, by the way they are built: to search for them goes through all that is
-/// in the cards.
-fn cards(doc: &Document, list: NodeId) -> Vec<[NodeId; 2]> {
+/// in the cards. On a stack nothing stands.
+fn cards(doc: &Document, list: NodeId) -> Vec<(NodeId, Option<NodeId>)> {
     let mut all = vec![list];
-    // The row, what it holds, the place of a card, the card.
-    for _ in 0..4 {
+    // The row, what it holds, the cards beside each other, the place of a card, the card.
+    for _ in 0..5 {
         all = all.into_iter().flat_map(|it| doc.children(it).to_vec()).collect();
     }
-    all.into_iter().filter_map(|it| doc.children(it).first_chunk().copied()).collect()
+    let parts =
+        all.into_iter().filter_map(|it| doc.children(it).split_first().map(|(it, more)| (*it, more.first().copied())));
+    parts.filter(|it| doc.attr(it.0, "data-piece").is_some()).collect()
 }
 
 /// So many of the cards that have only their sign get what is in them, those in sight first. The others come with the next
@@ -485,23 +788,23 @@ fn fills(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, most: us
     if page.arrived.replace(arrived) != arrived {
         empty.append(&mut page.asked.borrow_mut());
     }
-    let Some((seen, across)) = page.laid.borrow().as_ref().map(|it| (it.seen.clone(), it.across)) else { return };
+    let Some(seen) = page.laid.borrow().as_ref().map(|it| it.seen.clone()) else { return };
     let is_its = |doc: &Document, room: NodeId, it: &Piece| {
         doc.is_attached(room) && doc.attr(room, "id").is_some_and(|id| id.text().is_some_and(|id| *id == *room_of(it)))
     };
-    empty.retain(|(room, n)| seen.all.get(*n).is_some_and(|it| is_its(doc, *room, &it.1)));
+    empty.retain(|(room, n, _)| seen.all.get(*n).is_some_and(|it| is_its(doc, *room, &it.1)));
     let in_sight = doc.visible_items(list);
-    empty.sort_by_key(|(_, n)| !in_sight.contains(&(n / across)));
+    empty.sort_by_key(|(_, _, row)| !in_sight.contains(row));
     let stamp = doc.refresh_stamp();
     let (_, mut came) = Some(page.filled.get()).filter(|it| it.0 == stamp).unwrap_or((stamp, 0));
-    empty.retain(|(room, n)| {
+    empty.retain(|(room, n, row)| {
         if came >= most {
             return true;
         }
         let it = &seen.all[*n].1;
         pictured(doc, *room, nova, it, room_of(it));
         if doc.children(*room).is_empty() {
-            page.asked.borrow_mut().push((*room, *n));
+            page.asked.borrow_mut().push((*room, *n, *row));
         } else {
             came += 1;
         }
@@ -528,51 +831,87 @@ pub fn fit(doc: &mut Document, list: NodeId, nova: &Nova, page: &Page) {
     } else if !mine.empty.borrow().is_empty() || mine.arrived.get() != shown::arrived(nova) {
         fills(doc, list, nova, mine, FILLS);
     }
+    glides(doc, list, mine);
 }
 
-/// The keys go from card to card in two directions, and Enter opens. False: it is for somebody else.
+/// This one is open from now on, or none. The keys are at the newest in it, or at the stack that it is again. `scrolls`: into
+/// sight with that. Whoever pressed on it sees it, and it stays where it is.
+fn opens_stack(nova: &mut Nova, open: Option<u64>, scrolls: bool) {
+    let at = {
+        let page = nova.see::<super::Mine>().0.borrow();
+        let laid = page.library.laid.borrow();
+        let Some(laid) = laid.as_ref() else { return };
+        let heap = match open {
+            Some(key) => laid.seen.heaps.iter().find(|it| it.key == key).and_then(|it| it.all.first().copied()),
+            None => laid.opened().map(|it| it.top),
+        };
+        let Some(at) = heap else { return };
+        laid.seen.all[at].1.id
+    };
+    change(nova, |page, _| (page.library.open, page.library.at) = (open, Some(at)));
+    nova.later(move |doc, _| {
+        let Some(it) = card_of(doc, at) else { return };
+        if scrolls {
+            return goes_to(doc, it);
+        }
+        doc.focus(it);
+        // A stack can be pressed while its upper part is under the line on top of the page, and there nobody would see this.
+        if let Some(line) = doc.query_all(".stack-line").ok().and_then(|it| it.first().copied()) {
+            doc.scroll_into_view(line, ScrollBlock::Nearest);
+        }
+    });
+}
+
+fn card_of(doc: &Document, at: PieceId) -> Option<NodeId> {
+    doc.query_all(&format!("[data-piece=\"{}\"]", at.0)).ok()?.first().copied()
+}
+
+/// The keys go from card to card in two directions, Enter opens, and Escape closes the stack that is open. False: it is for somebody else.
 pub fn walks(nova: &mut Nova, key: Key) -> bool {
     if key == Key::Char('/') {
         nova.focus_on(FIND, None);
         return true;
     }
-    let (now, to) = {
+    let (now, to, heap, opened) = {
         let page = nova.see::<super::Mine>().0.borrow();
         let mine = &page.library;
-        let Some((seen, across)) = mine.laid.borrow().as_ref().map(|it| (it.seen.clone(), it.across)) else {
-            return false;
-        };
-        let now = mine.at.and_then(|at| seen.all.iter().position(|it| it.1.id == at));
-        let by = match key {
-            Key::Left => -1,
-            Key::Right => 1,
-            Key::Up | Key::Char('k') => -(across as isize),
-            Key::Down | Key::Char('j') => across as isize,
-            Key::Enter => 0,
-            _ => return false,
-        };
-        let last = seen.all.len().saturating_sub(1);
-        let to = now.map_or(0, |now| match now.checked_add_signed(by) {
+        let laid = mine.laid.borrow();
+        let Some(laid) = laid.as_ref() else { return false };
+        let now = laid.place_of(mine.at);
+        let last = laid.places.len().saturating_sub(1);
+        let to = now.map_or(0, |now| match key {
             // From elsewhere one comes back to it first.
             _ if !mine.on.get() => now,
-            Some(to) if to <= last => to,
-            // The last row can be a short one.
-            Some(_) if by > 1 && now / across < last / across => last,
+            Key::Left => now.saturating_sub(1),
+            Key::Right => (now + 1).min(last),
+            Key::Up | Key::Char('k') => laid.beside(now, false),
+            Key::Down | Key::Char('j') => laid.beside(now, true),
             _ => now,
         });
-        (now, seen.all.get(to).map(|it| it.1.id))
+        let to = laid.places.get(to).copied();
+        let heap = to.and_then(|it| if let Place::Stack(n) = it { Some(laid.seen.heaps[n].key) } else { None });
+        (now, to.map(|it| laid.seen.piece(it).1.id), heap, laid.opened().is_some())
     };
+    match key {
+        Key::Escape if opened => {
+            opens_stack(nova, None, true);
+            return true;
+        }
+        Key::Left | Key::Right | Key::Up | Key::Down | Key::Char('j' | 'k') | Key::Enter => {}
+        _ => return false,
+    }
     let Some(to) = to else { return true };
     if key == Key::Enter {
-        if now.is_some() {
-            opens_made(nova, to);
+        match heap {
+            _ if now.is_none() => {}
+            Some(key) => opens_stack(nova, Some(key), true),
+            None => opens_made(nova, to),
         }
         return true;
     }
     change(nova, |page, _| page.library.at = Some(to));
     nova.later(move |doc, _| {
-        let it = doc.query_all(&format!("[data-piece=\"{}\"]", to.0)).ok().and_then(|it| it.first().copied());
-        if let Some(it) = it {
+        if let Some(it) = card_of(doc, to) {
             goes_to(doc, it);
         }
     });
@@ -783,12 +1122,12 @@ fn choices(nova: &mut Nova, under: String, it: &Piece, folder: Option<String>) {
     nova.menu(Under::Node(under), "More", all);
 }
 
-/// Rooms that wait for what is in them, and the place of this one among all.
-type Empty<'a> = (&'a RefCell<Vec<(NodeId, usize)>>, usize);
+/// Rooms that wait for what is in them, and of this one the place among all and the row.
+type Empty<'a> = (&'a RefCell<Vec<Room>>, usize, usize);
 
 /// A card: what it looks like, what it is called, and from which session and when. Beside the talk are only a few, and
-/// nothing waits.
-fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits: Option<Empty>) -> NodeId {
+/// nothing waits. `says`: from where it is, for nothing over it says that.
+fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, says: bool, waits: Option<Empty>) -> NodeId {
     #[cfg(test)]
     crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
     let side = waits.is_none();
@@ -810,7 +1149,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits:
             <button ref={&mut button} class="piece-one" data-piece={it.id.0.to_string()} title={path.as_ref().map(|it| nova_desk::words::short_path(it))} on:click={opens(move |n| goes(n, thing, &is, item, side, host.clone()))}>
                 <span class="made-picture"><span class="made-none"><b>{&name}</b><span>{kind}</span></span><span ref={&mut room} id={&id} class="made-small"></span></span>
                 <span class="piece-name fades">{&name}</span>
-                <span class="piece-about"><span class="piece-from fades">{&from}</span><span class="piece-when">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></span>
+                <span class="piece-about">if says { <span class="piece-from fades">{&from}</span> }<span class="piece-when">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></span>
             </button>
             <button id={&more} class="icon mid piece-more" title="More" aria-label={format!("More for {name}")} aria-haspopup="menu" on:click={press(move |n| choices(n, under.clone(), &whole, folder.clone()))}><i:more-horizontal/></button>
         </div>
@@ -818,10 +1157,53 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits:
     let opens = format!("Open {name}, {kind}, {place}");
     clock::names(doc, button, "aria-label", it.at, move |ms| format!("{opens}{}", words::ago(ms)));
     match waits {
-        Some((empty, n)) if shown::is_due(doc, room, &id) => empty.borrow_mut().push((room, n)),
+        Some((empty, n, row)) if shown::is_due(doc, room, &id) => empty.borrow_mut().push((room, n, row)),
         _ => pictured(doc, room, nova, it, id),
     }
     node
+}
+
+/// What belongs together, as one: the newest of it on top as it looks as a card, and behind it the edges of two more at most.
+/// These are plain fills, in the room between two rows, so that it stands in line with the cards beside it.
+fn stack(doc: &mut Document, at: NodeId, nova: &Nova, seen: &Seen, heap: &Heap, (empty, n, row): Empty) -> NodeId {
+    #[cfg(test)]
+    crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
+    let it = &seen.all[heap.top].1;
+    let ((top, kind), id, key) = (name(it), room_of(it), heap.key);
+    let many = format!("{} items", heap.all.len());
+    let (mut room, mut button) = (NodeId::default(), NodeId::default());
+    let node = ui!(retain doc, at =>
+        <div class="piece made-upper stack">
+            <button ref={&mut button} class="piece-one" data-piece={it.id.0.to_string()} title={&heap.name} aria-expanded="false" on:click={press(move |n| opens_stack(n, Some(key), false))}>
+                if heap.all.len() > 2 { <span class="stack-under stack-far"></span> }
+                <span class="stack-under"></span>
+                <span class="made-picture"><span class="made-none"><b>{&top}</b><span>{kind}</span></span><span ref={&mut room} id={&id} class="made-small"></span></span>
+                <span class="piece-name fades">{&heap.name}</span>
+                <span class="piece-about"><span class="piece-from fades">{&many}</span><span class="piece-when">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></span>
+            </button>
+        </div>
+    );
+    let says = format!("{}, {many}, ", heap.name);
+    clock::names(doc, button, "aria-label", it.at, move |ms| format!("{says}{}", words::ago(ms)));
+    if shown::is_due(doc, room, &id) {
+        empty.borrow_mut().push((room, n, row));
+    } else {
+        pictured(doc, room, nova, it, id);
+    }
+    node
+}
+
+/// Over the cards of an open stack: whose they are, and the way back.
+fn line(doc: &mut Document, at: NodeId, nova: &Nova, seen: &Seen, heap: &Heap) -> NodeId {
+    let session = nova.desk.made_in() == MadeIn::Session;
+    let agent = nova.desk.provider(seen.all[heap.top].1.thing);
+    ui!(retain doc, at =>
+        <div class="stack-line">
+            if session { <span class="stack-who">{|doc: &mut Document, at| signs::helps(doc, at, agent, Stands::Named)}</span> }
+            <span class="stack-name fades">{&heap.name}</span>
+            <button class="act stack-close" aria-label={format!("Close {}", heap.name)} on:click={press(|n| opens_stack(n, None, false))}>"Close"</button>
+        </div>
+    )
 }
 
 /// What it looks like, in its room.

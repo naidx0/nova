@@ -732,7 +732,7 @@ fn bookmarks_are_done_when_all_of_them_came() {
     assert!(s.says(".card-wide .card-rows").contains("Couldn't read any bookmarks from Edge"));
     assert_eq!(
         (s.says("#card-do"), s.all(".card-wide .card-tick").len()),
-        ("Try again".into(), 1),
+        ("Retry".into(), 1),
         "the other one came"
     );
     // The next start does not forget it.

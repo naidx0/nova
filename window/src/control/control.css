@@ -30,7 +30,7 @@
 .set-finds input { flex: 1; min-width: 0; height: 100%; font: var(--row-still); color: var(--words); caret-color: var(--words); }
 .set-finds input::placeholder { color: var(--words3); }
 .set-list.on { font: var(--name); }
-#to-connections .ico:not(.set-mark) { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
+:is(#to-connections, #to-agents-page) .ico:not(.set-mark) { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
 .set-count { margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); }
 /* "Set up": one card is wide, it is the next press, and the others stand under it, as many beside each other as fit. */
 .cards { display: grid; gap: 12px; padding-top: 6px; }
@@ -562,6 +562,17 @@
 .piece-when { flex: none; }
 .piece-more { pointer-events: none; position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--box-ground); }
 .piece:hover .piece-more, .piece-more:is(:focus-visible, [aria-expanded="true"]) { pointer-events: auto; opacity: 1; }
+/* What belongs together lies in a stack: behind its newest the edges of two more at most, plain fills in the room over it. */
+.stack { z-index: 0; }
+.stack-under { position: absolute; z-index: -1; top: -6px; left: 4%; right: 4%; height: 40px; border-radius: var(--r-row); background: linear-gradient(color-mix(in srgb, var(--raised) 88%, var(--words)) 4.5px, transparent 4.5px); }
+.stack-far { top: -11px; left: 9%; right: 9%; background: linear-gradient(color-mix(in srgb, var(--raised) 94%, var(--words)) 3.5px, transparent 3.5px); }
+/* One that is open has a line in its place. So high is `LINE` in library.rs. */
+.stack-line { display: flex; align-items: center; gap: 10px; height: 46px; padding-bottom: 14px; }
+.stack-who { flex: none; display: grid; }
+.stack-name { min-width: 0; font: var(--name); color: var(--words); }
+/* Behind its last cards the others go on. */
+.stack-ends { height: 24px; padding-top: 2px; }
+.stack-ends::before { content: ''; display: block; height: 1px; background: var(--hair); }
 /* Under the cards that are there. Most computers answer before one could read it. */
 .library-waits { animation: appears var(--comes) var(--lands) var(--seen) backwards; }
 .library-top { position: sticky; top: 8px; z-index: 2; margin-bottom: 16px; }
@@ -610,6 +621,7 @@
 .may-says { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .may-says b { font: var(--row-still); color: var(--words); }
 .may-about { font: var(--interface); }
+.may-differs { margin: 4px 12px 0; font: var(--second); color: var(--words2); }
 .may-who { font: var(--second); color: var(--words3); }
 .may-head { margin-top: 12px; }
 #may-each { margin: 4px 0 0 2px; }
@@ -1283,6 +1295,8 @@
 .shop { container: shop / inline-size; position: relative; height: 100%; }
 .shop:focus-visible { outline: 0; }
 .shop-side { height: 100%; }
+/* What one comes to by key stands under the head, which stays. */
+.shop-side:has(.shop-open) { scroll-padding-top: 52px; }
 .shop-in { width: min(640px, 100% - 40px); margin: 0 auto; padding: 34px 0 40px; }
 .shop-top { display: flex; align-items: center; gap: 4px; min-height: 40px; margin-bottom: 12px; }
 .shop-top h2 { flex: 1; min-width: 0; }
@@ -1330,6 +1344,9 @@
 .shop-end.good { display: flex; align-items: center; gap: 6px; }
 .shop-end.wrong { color: var(--stopped); }
 .shop-end.asks { color: var(--ask-words); }
+.shop-first-of { margin-bottom: 8px; }
+.shop-logos { flex: none; display: flex; align-items: center; gap: 8px; color: var(--words3); }
+.shop-logos .ico { width: 14px; height: 14px; }
 .shop-asks { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 12px; }
 .shop-asks p { flex: 1; margin: 0; font: var(--second); color: var(--words3); }
 
@@ -1358,8 +1375,52 @@
 .shop-is p { flex: 1; min-width: 0; margin: 0; color: var(--words3); }
 .shop-way { min-height: 56px; }
 
+/* The page for agents: a row for each, and under the one that is open all that one can do about it. */
+.roster { margin: 0 -12px; }
+.roster > .shop-asks { padding-right: 8px; }
+:is(.roster, .roster-all) > .shop-head { margin: 20px 12px 4px; font: var(--second); }
+.roster-all .head { height: 28px; margin: 20px 0 4px; font: var(--second); }
+.roster-all .may-do { padding-bottom: 4px; }
+.roster-row { display: flex; align-items: center; min-height: 42px; padding-right: 8px; border-radius: var(--r-row); }
+.roster-row:hover { background: var(--kind); }
+.roster-row .shop-line { flex: 1 1 0; min-width: 0; width: auto; height: 42px; }
+.roster-row .shop-line:hover { background: none; }
+.roster-row .shop-line:focus-visible { outline-offset: -2px; }
+.shop-line .roster-name, .shop-line .roster-of { flex: none; }
+.roster-whose { flex: 1; min-width: 0; font: var(--second); color: var(--words3); }
+.roster-whose.asks { color: var(--ask-words); }
+.roster-whose.wrong { color: var(--stopped); }
+.roster-end { flex: none; display: flex; align-items: center; gap: 12px; font: var(--second); color: var(--words3); white-space: nowrap; }
+/* Open, its accounts say it each for itself. */
+.roster-end > span { transition: opacity var(--unrolls) var(--lands); }
+.roster-row.open .roster-end > span { opacity: 0; }
+.roster-may { color: var(--words2); }
+.roster-turns { flex: none; margin-left: 4px; }
+.roster-turns .ico { transition: transform var(--unrolls) var(--lands); }
+.roster-row.open .roster-turns .ico { transform: rotate(180deg); }
+.roster-row:not(:has(.roster-turns)) { padding-right: 36px; }
+.roster-part { padding: 2px 12px 16px 40px; }
+.roster-rest { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.roster-part .shop-is { margin-bottom: 4px; }
+.roster-group { display: flex; align-items: flex-start; gap: 4px 12px; padding: 4px 0; }
+.roster-label { flex: none; width: 96px; font: var(--second); line-height: 32px; color: var(--words3); }
+.roster-these { flex: 1; min-width: 0; }
+.roster-ways { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.roster-no { margin: 0; font: var(--second); line-height: 24px; color: var(--words3); }
+.roster-ways > .roster-no { line-height: 32px; }
+.roster-adds { width: max-content; margin-left: -10px; }
+.seat { display: flex; align-items: center; gap: 8px; height: 32px; }
+.seat b { flex: 0 1 auto; min-width: 0; font: var(--interface); color: var(--words); }
+.seat-sign { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--words2); }
+.seat-acts { flex: none; display: flex; align-items: center; justify-content: flex-end; }
+.seat-acts:empty { display: none; }
+.seat-acts.seat-each { display: flex; min-width: 66px; }
+.seat-plan { flex: 1; min-width: 0; font: var(--second); color: var(--words3); }
+.seat-left { flex: none; font: var(--second); color: var(--words3); white-space: nowrap; }
+
 /* Narrower: a little less around it, and fewer in a row. */
 @container shop (max-width: 740px) { .shop-in { padding-top: 14px; } }
+@container shop (max-width: 560px) { .roster-group { display: block; } .roster-label { line-height: 24px; } .roster-part { padding-right: 8px; } .seat.seat-two { flex-wrap: wrap; height: auto; min-height: 32px; } .seat-two .seat-acts { flex: 1 1 100%; justify-content: flex-start; margin-left: -10px; } }
 @container shop (max-width: 560px) { .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* The skills as a table. Their names begin where the head above them does, and the box to choose stands before them. */

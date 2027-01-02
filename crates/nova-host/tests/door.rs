@@ -331,6 +331,9 @@ async fn a_program_starts_a_session_follows_it_says_more_and_stops_it() {
     let row = thing(&owner, it).unwrap();
     assert_eq!(row.caller, Some(Caller { id, name: "Editor".into() }));
     assert_eq!(row.workspace, house.space);
+    let fork = owner.act(Act::Fork { id: ThingId::new(), from: it }).await;
+    let why = "Another app started this session, so it can't be forked.";
+    assert!(matches!(&fork, Outcome::No(no) if no.words == why), "{fork:?}");
     owner.until("what it did last", |s| door(s).programs[0].last.is_some()).await;
 
     let more = Call::Say { thing: it, item: ItemId::new(), text: "say And no more.".into(), files: vec![], now: false };

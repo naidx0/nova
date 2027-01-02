@@ -590,7 +590,7 @@ fn nothing_in_the_inbox_has_more_than_two_buttons_or_two_that_lead_to_the_same_p
     let dots = format!("Comment on GitHub, {later}, Remove from this list");
     assert_eq!(says(merge), format!("Merge, Ask an agent to check | {dots} | Open"));
     assert_eq!(says(review), format!("Ask an agent to check | {dots} | Open"));
-    assert_eq!(says(stuck), format!("Try again | {later}, Remove from this list | "));
+    assert_eq!(says(stuck), format!("Retry | {later}, Remove from this list | "));
     // An agent gets it as words in a box, and that decides nothing.
     told(&mut w);
     let mut t = Through::default();
@@ -1608,4 +1608,30 @@ fn a_yes_to_old_sessions_opens_the_list_first() {
     assert!(w.app.desk.questions(thread)[0].open, "nobody answered it");
     assert_eq!(t.press(&mut w.app.desk, &answer(1)), Then::Nothing);
     assert_eq!(t.justs().count(), 1, "that one is an answer");
+}
+
+/// The message has that button already, so the one of its card goes, also that of a card from an older Nova.
+#[test]
+fn what_sends_a_message_again_is_known_by_what_it_does_and_not_by_its_words() {
+    let mut w = World::new();
+    let space = w.all[0].space("Shop");
+    let thread = w.all[0].thread(space, "Till");
+    for words in ["Try again", "Retry", "Resume", "Go on", "Send it again"] {
+        let ways = [(words, Does::Back), ("Start fresh", Does::Final), ("Leave it", Does::Back)];
+        let id = w.put("trouble", "Till", "The agent couldn't continue", |it| {
+            it.about = Some((thread, None));
+            it.choices = ways.map(|(label, does)| Way::new(label, does)).into();
+        });
+        w.rest();
+        let card = w.app.desk.card(Need::Decision(id), None).unwrap();
+        let sends: Vec<_> = card.answers.iter().map(|it| w.app.desk.sends_again(it)).collect();
+        assert_eq!(sends, [true, false], "{words}");
+    }
+    let id = w.put("trouble", "Till", "Plan limit reached", |it| {
+        it.about = Some((thread, None));
+        it.choices = vec![Way::new("Go on then", Does::Back), Way::new("Leave it", Does::Back)];
+    });
+    w.rest();
+    let card = w.app.desk.card(Need::Decision(id), None).unwrap();
+    assert!(card.answers.iter().all(|it| !w.app.desk.sends_again(it)), "that one waits for the hour");
 }

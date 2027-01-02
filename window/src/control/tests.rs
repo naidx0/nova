@@ -831,9 +831,9 @@ fn the_settings_float_over_what_is_open_with_the_keys_and_leave_nothing_behind()
     // Left and right go from list to list, and none is larger than another.
     for (goes, name) in [
         (Key::Right, "Appearance"),
-        (Key::Right, "Agents"),
+        (Key::Right, "Sessions"),
         (Key::Right, "Browser"),
-        (Key::Left, "Agents"),
+        (Key::Left, "Sessions"),
         (Key::Left, "Appearance"),
     ] {
         key(&mut s, goes);
@@ -1223,7 +1223,7 @@ fn what_the_box_offers_is_switched_off_in_the_settings() {
     let mut s = Screen::new();
     s.types("what is the differ");
     assert_eq!(s.says(".quiet .fades"), "ence");
-    s.sheet("agents");
+    s.sheet("sessions");
     let on = |s: &Screen, id: &str| {
         s.window.ui.attr(s.one(id), "aria-checked").and_then(|it| it.text()).as_deref() == Some("true")
     };
@@ -1489,7 +1489,7 @@ pub fn connected(s: &mut Screen) {
     s.run(200.0);
     settings(s, "connected");
     s.until("who is here", |s| {
-        !s.all("[id^=\"program-\"], .shop-open").is_empty()
+        !s.all("[id^=\"program-\"], .shop-open, #to-agents").is_empty()
             && s.window.nova.desk.agents_at(0).is_some_and(|all| all.iter().all(|it| !it.silent()))
     });
 }
@@ -1500,6 +1500,12 @@ fn agrees(s: &mut Screen) {
     s.run(300.0);
     assert_eq!(s.window.ui.focused(), Some(s.one("#yes")));
     key(s, Key::Enter);
+}
+
+/// The same, and there the page of all agents.
+pub fn agents(s: &mut Screen) {
+    connected(s);
+    super::roster_tests::page(s);
 }
 
 pub fn connects(s: &mut Screen, words: &str) {
@@ -1524,7 +1530,7 @@ pub fn allows(s: &mut Screen, times: usize) {
 fn of_rows(s: &Screen, what: &str) -> Vec<String> {
     let of = |it| Some(s.window.ui.attr(it, what)?.text()?.into_owned());
     // One that is open stands in the place of its line.
-    s.all(".row-of, .shop-line, .shop-need, .shop-open").into_iter().filter_map(of).collect()
+    s.all(".row-of, .shop-line, .shop-need, .shop-open, .roster-row").into_iter().filter_map(of).collect()
 }
 
 /// Each as it is heard.
@@ -1547,7 +1553,7 @@ fn an_agent_that_says_who_it_is_only_in_a_talk_is_asked_by_a_press_and_when_its_
         tells(data, "agents.json", &it);
     };
     let mut s = Screen::with(|data| tells_it(data, false));
-    connected(&mut s);
+    agents(&mut s);
     let opens = |s: &Screen| s.log().matches("opens antigravity").count();
     let in_front = |s: &mut Screen| {
         for _ in 0..3 {
@@ -1560,7 +1566,7 @@ fn an_agent_that_says_who_it_is_only_in_a_talk_is_asked_by_a_press_and_when_its_
     in_front(&mut s);
     assert_eq!(opens(&s), 0);
     assert!(hears(&s, "Antigravity, not checked yet"), "{:?}", rows(&s));
-    s.press("#program-1");
+    s.opens("#program-1");
     // Who opens it wants to know, so that asks it.
     s.until("it wants a sign-in", |s| hears(s, "Antigravity, not signed in, needs you"));
     in_front(&mut s);
@@ -1574,7 +1580,7 @@ fn an_agent_that_says_who_it_is_only_in_a_talk_is_asked_by_a_press_and_when_its_
     let folder = s.folder().to_owned();
     tells_it(&folder, true);
     std::fs::write(folder.join("go"), "").unwrap();
-    connected(&mut s);
+    agents(&mut s);
     s.until("it is signed in", |s| hears(s, "Antigravity, signed in"));
     assert_eq!(opens(&s), 2);
 }
@@ -1592,18 +1598,19 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
     let all = [
         "GitHub, not signed in, needs you",
         "Codex, not signed in, needs you",
-        "Pretend, signed in, Default",
-        "Claude Code, 2.1.290, 2.1.358 available",
+        "Agents, 1 update",
         "MacBook Pro, This computer",
     ];
     assert_eq!(rows(&s), all, "what needs the person stands on top");
-    assert_eq!(s.each(".shop-side h3"), ["Needs you", "Agents", "Computers"], "its one service stands on top");
+    assert_eq!(s.each(".shop-side h3"), ["Needs you", "Computers"], "its one service stands on top");
     s.acts("#program-2");
     assert_eq!(s.all(".term").len(), 1, "the command is in a terminal of its own");
     assert_eq!(crate::terminal::tests::first(&s), ["echo Welcome"]);
     connected(&mut s);
 
     // It was done there, and the window is in front again.
+    super::roster_tests::page(&mut s);
+    assert!(hears(&s, "Claude Code, 2.1.290, 2.1.358 available") && hears(&s, "Pretend, signed in, Default"));
     tells(s.folder(), "agents.json", &made_up("2.1.300", true));
     stencil_window::Doc::window_focus(&mut s.window, true);
     s.until("both are good", |s| hears(s, "Claude Code, signed in") && hears(s, "Codex, signed in"));
@@ -1625,12 +1632,15 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
     s.run(300.0);
     assert_eq!(of_rows(&s, "id"), before);
     s.wheel(".shop-side", -600.0);
-    s.opens("#program-2");
+    let open = s.opens("#program-2");
+    let when = s.one(&format!("{open} [aria-label=\"Version\"] [title]"));
+    let when = s.window.ui.attr(when, "title").unwrap().text().unwrap().into_owned();
+    assert!(when.contains("Version 0.179.0. Checked "), "{when}");
     assert!(
-        // Nothing says that it is signed in, and only who does not see it hears the words.
+        // Its row does not say that it is signed in, and only who does not see it hears the words.
         hears(&s, "Codex, signed in")
-            && !s.told("#program-2").contains("Signed in")
-            && s.told("#program-2").contains("Version 0.179.0. Checked "),
+            && !s.says("#need-program-2").contains("Signed in")
+            && s.told("#program-2").contains("0.179.0"),
         "{}",
         s.told("#program-2")
     );
@@ -1648,20 +1658,19 @@ fn an_agent_says_that_it_was_updated_and_what_is_in_the_way() {
     let mut s = Screen::with(|data| {
         tells(data, "agents.json", &of(now, "Installing version 0.180.0 needs an administrator.", "echo Update"))
     });
-    connected(&mut s);
+    agents(&mut s);
     assert!(!rows(&s).iter().any(|it| it.starts_with("Codex") && it.contains("needs you")), "{:?}", rows(&s));
-    assert!(
-        s.told("#program-2").contains("Installing version 0.180.0 needs an administrator."),
-        "{}",
-        s.told("#program-2")
-    );
+    s.opens("#program-2");
+    let says = s.told("#program-2");
+    assert!(says.contains("Installing version 0.180.0 needs an administrator."), "{says}");
     s.opens("#program-1");
-    assert!(s.told("#program-1").contains("Version 2.1.358. Updated today."), "{}", s.told("#program-1"));
+    let says = s.told("#program-1");
+    assert!(says.contains("2.1.358") && says.contains("Updated today"), "{says}");
     s.shot("updated");
     s.acts("#program-2");
     assert_eq!(crate::terminal::tests::first(&s), ["echo Update"]);
     tells(s.folder(), "agents.json", &of(now - 3 * 86_400_000, "", ""));
-    connected(&mut s);
+    agents(&mut s);
     stencil_window::Doc::window_focus(&mut s.window, true);
     s.until("nothing is in the way", |s| hears(s, "Codex, signed in"));
     assert!(!s.told("#program-1").contains("Updated"), "that was days ago");
@@ -1696,10 +1705,10 @@ fn update_is_offered_only_for_a_newer_one_that_is_known_and_with_both_numbers() 
         all.iter().map(one).collect::<Vec<_>>().into()
     };
     let mut s = Screen::with(|data| tells(data, "agents.json", &six("")));
-    connected(&mut s);
+    agents(&mut s);
     s.until("all six", |s| hears(s, "Devin, signed in"));
     let offers = |s: &Screen, at: usize| {
-        let pill = format!("#open-program-{at} .shop-is [data-does=\"does\"]");
+        let pill = format!("#need-program-{at} [data-does=\"does\"]");
         if s.all(&pill).is_empty() { String::new() } else { s.says(&pill) }
     };
     for at in 1..=6 {
@@ -1716,15 +1725,13 @@ fn update_is_offered_only_for_a_newer_one_that_is_known_and_with_both_numbers() 
     s.window.nova.act(nova_desk::Desk::look_again);
     let all = ["Claude Code", "Codex", "Antigravity", "Grok Build", "Devin", "OMP"];
     // Each comes when it has answered.
-    s.home();
     s.until("all six again", |s| all.iter().all(|it| hears(s, &format!("{it}, 1.0.0, 1.1.0 available"))));
     for (at, label) in (1..).zip(all) {
-        s.home();
         assert!(hears(&s, &format!("{label}, 1.0.0, 1.1.0 available")), "{:?}", rows(&s));
         let row = format!("#program-{at}");
-        assert_eq!(s.says(&format!("{row} .shop-end")), "1.1.0 available");
-        s.opens(&row);
         assert_eq!(offers(&s, at), "Update");
+        let open = s.opens(&row);
+        assert_eq!(s.says(&format!("{open} [aria-label=\"Version\"] .seat-left")), "1.1.0 available");
     }
     assert!(s.all("#updates-yes").is_empty(), "they come by themselves already");
     s.shot("newer");
@@ -1753,7 +1760,7 @@ fn whoever_has_updates_off_is_asked_once_in_the_row_of_the_first_one() {
         let mut s = Screen::with(|data| tells(data, "agents.json", &newer));
         s.until("its engine", |s| s.window.nova.desk.setting("renews").is_some());
         s.window.nova.act(|d| d.set("renews", "off"));
-        connected(&mut s);
+        agents(&mut s);
         s.until("it asks", |s| s.all("#updates-yes").len() == 1);
         s.shot("updates-asked");
         s.press(press);
@@ -1769,9 +1776,9 @@ fn whoever_has_updates_off_is_asked_once_in_the_row_of_the_first_one() {
 fn of_several_programs_the_row_says_which_one_counts_and_lets_one_take_another() {
     let all = json!([{"name": "codex", "label": "Codex", "version": "1.0.0", "signed_in": true, "program": "/a/bin/codex", "others": ["/b/bin/codex"]}]);
     let mut s = Screen::with(|data| tells(data, "agents.json", &all));
-    connected(&mut s);
+    agents(&mut s);
     s.opens("#program-1");
-    let says = "Nova uses /a/bin/codex. This computer also has another version.";
+    let says = "Nova uses /a/bin/codex";
     assert!(s.told("#program-1").contains(says), "{}", s.told("#program-1"));
     s.press("#open-program-1 [data-does=\"more\"]");
     let menu = s.each(".pop:not(.closing) [role=\"menuitem\"]");
@@ -1851,7 +1858,7 @@ fn github_has_its_row_at_once_when_it_was_there_the_last_time() {
     s.run(300.0);
     let mut s = s.again();
     settings(&mut s, "connected");
-    assert_eq!(rows(&s)[0], "GitHub, checking");
+    assert_eq!(rows(&s)[..2], ["Agents", "GitHub, checking"]);
     s.until("it says how it stands", |s| hears(s, "GitHub, not signed in, needs you"));
 }
 
@@ -1893,7 +1900,7 @@ fn each_page_of_the_settings_has_one_left_and_one_right_edge() {
             let page = s.one(page);
             // The words of the field stand behind its sign, and its ground on the edge. A computer's sign is on the edge, as in
             // Connections, and the names and versions have columns of their own: `both_tests` holds each to one edge.
-            let but = ".shop-field input, .shop-field .act, .connect input, .update-name, .update-has";
+            let but = ".shop-field input, .shop-field .act, .connect input, .update-name, .update-has, .roster-these";
             s.one_edge(page, but, &format!("{name} at {wide}"));
         }
     };
@@ -1901,7 +1908,13 @@ fn each_page_of_the_settings_has_one_left_and_one_right_edge() {
     for what in OPENS {
         let mut s = with_open(what);
         // What one typed has the page for itself, and its words stand behind a sign.
-        let page = if what == "looked" || s.all(".shop-more").is_empty() { ".shop-in" } else { ".shop-more" };
+        let page = match what {
+            // Under its row it begins where the names do.
+            "agent" => "#open-program-2",
+            "looked" => ".shop-in",
+            _ if s.all(".shop-more").is_empty() => ".shop-in",
+            _ => ".shop-more",
+        };
         holds(&mut s, page, what);
     }
     let mut s = Screen::new();
@@ -1945,9 +1958,8 @@ fn an_agent_that_waits_to_be_added_says_so_and_one_press_adds_it() {
         let unknown = json!({"name": "devin", "label": "Devin", "version": "1.0.0", "says_who": false, "talks": true});
         tells(data, "agents.json", &json!([unknown, waits]));
     });
-    connected(&mut s);
-    assert!(!rows(&s).iter().any(|it| it.starts_with("GitHub Copilot")), "{:?}", rows(&s));
-    s.adds("#add-agent");
+    agents(&mut s);
+    assert_eq!(s.each(".roster > h3"), ["Add agent"]);
     s.until("it can be added", |s| hears(s, "GitHub Copilot, installed, not added to Nova"));
     s.run(400.0);
     s.shot("agents-not-added");
@@ -1970,7 +1982,7 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
         std::fs::write(data.join("absent"), "").unwrap();
         tells(data, "agents.json", &json!([{"name": "opencode", "label": "OpenCode"}]));
     });
-    connected(&mut s);
+    agents(&mut s);
     s.until("it was looked for", |s| hears(s, "OpenCode, not installed, with free models"));
     assert_eq!(s.act_says("#program-1"), "Install");
     s.run(400.0);
@@ -1985,9 +1997,11 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
         "works_without_sign_in": true, "models": ["OpenCode Zen / First Free"]}]);
     tells(s.folder(), "agents.json", &works);
     s.jump(5.0);
-    connected(&mut s);
+    agents(&mut s);
     s.until("it works", |s| hears(s, "OpenCode, works without a sign-in"));
-    assert_eq!(s.act_says("#program-1"), "Sign in");
+    // It asks for nothing, and plans of the person come by its own sign-in.
+    let open = s.opens("#program-1");
+    assert_eq!(s.says(&format!("{open} [data-does=\"add-provider\"]")), "Add provider");
     s.shot("opencode-works");
     works[0]["models"] = json!([]);
     works[0]["works_without_sign_in"] = json!(false);
@@ -1998,13 +2012,13 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
     assert_eq!(s.act_says("#program-1"), "Sign in");
     let open = s.opens("#program-1");
     let also = format!("{open} [data-does=\"also\"]");
-    assert_eq!(s.says(&also), "Try again");
+    assert_eq!(s.says(&also), "Retry");
     s.shot("opencode-without-models");
     works[0]["signed_in"] = json!(true);
     tells(s.folder(), "agents.json", &works);
     s.press(&also);
     s.until("it was asked again", |s| hears(s, "OpenCode, couldn't load models, needs you"));
-    assert_eq!(s.act_says("#program-1"), "Try again");
+    assert_eq!(s.act_says("#program-1"), "Retry");
     assert!(s.all(&also).is_empty());
 }
 
@@ -2015,6 +2029,7 @@ fn what_is_to_do_is_a_tile_and_all_of_the_connections_ends_on_one_edge() {
     use stencil_ui::css::Property;
     let mut s = Screen::with(|data| {
         let mut all = two(Some("2.1.300"), None);
+        all[0]["newer"] = json!("2.1.301");
         all.as_array_mut()
             .unwrap()
             .push(json!({"name": "grok", "label": "Grok Build", "version": "1.0.0", "signed_in": false}));
@@ -2071,7 +2086,7 @@ fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_i
             s.run(300.0);
             let tops: Vec<_> = s.all(".set-list").into_iter().map(|it| s.rect(it)[1]).collect();
             assert!(
-                tops.len() == super::SETTINGS.len() + 2 && tops.iter().all(|it| *it == tops[0]),
+                tops.len() == super::SETTINGS.len() + 3 && tops.iter().all(|it| *it == tops[0]),
                 "{size}: {tops:?}"
             );
             let ([x, _, w, _], [left, _, room, _]) = (s.rect(s.one(".set-list.on")), s.rect(s.one(".set-lists")));
@@ -2167,15 +2182,16 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
                     "can": {"signs_out": leaves}}]);
                 tells(data, "agents.json", &one);
             });
-            connected(&mut s);
+            agents(&mut s);
             s.until("its row", |s| hears(s, &format!("{label}, signed in")));
-            s.opens("#program-1");
-            s.press("#open-program-1 [data-does=\"more\"]");
             if press == "Sign out" && !leaves {
-                assert!(!s.says(".pop:not(.closing)").contains(press), "{name} has no such command");
+                let open = s.opens("#program-1");
+                s.press("#more-program-1");
+                let all = s.says(&open) + &s.says(".pop:not(.closing)");
+                assert!(!all.replace("Sign out in", "").contains(press), "{name} has no such command");
                 continue;
             }
-            s.choose(press);
+            s.manages("#program-1", press);
             // Its maker has one sign-in for its app as well.
             if press == "Sign out" && name == "antigravity" {
                 s.run(300.0);
@@ -2198,7 +2214,7 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
     let (gpt, opus) = ("openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6");
     let mut s = Screen::with(|data| tells(data, "agents.json", &omp(&[])));
     let folder = s.folder().to_owned();
-    connected(&mut s);
+    agents(&mut s);
     let comes_about = |s: &mut Screen, models: &[&str], says: &str| {
         s.jump(5.0);
         s.run(500.0);
@@ -2206,16 +2222,22 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         tells(&folder, "agents.json", &omp(models));
         s.jump(5.0);
         s.until("its terminal goes", |s| s.all(".term").is_empty());
-        connected(s);
+        agents(s);
         s.until(says, |s| hears(s, says));
     };
     s.until("what it needs", |s| hears(s, "OMP, needs an account or model, needs you"));
     for (press, plan, begins, models, says) in [
         ("Choose", 0, ["ChatGPTYour plan", CLAUDE], &[gpt][..], "OMP, uses ChatGPT"),
-        ("Add a plan", 1, ["ChatGPTSigned in", CLAUDE], &[gpt, opus], "OMP, uses ChatGPT and Claude"),
+        ("Add provider", 1, ["ChatGPTSigned in", CLAUDE], &[gpt, opus], "OMP, uses ChatGPT and Claude"),
     ] {
-        assert_eq!(s.act_says("#program-1"), press);
-        s.acts("#program-1");
+        // It works with one plan, so one more is no longer what its row asks for.
+        match plan {
+            0 => {
+                assert_eq!(s.act_says("#program-1"), press);
+                s.acts("#program-1");
+            }
+            _ => s.manages("#program-1", press),
+        }
         s.run(300.0);
         let menu = s.each(".pop:not(.closing) .mi");
         assert_eq!((&menu[..2], menu.len()), (&begins.map(str::to_owned)[..], 8));
@@ -2229,8 +2251,8 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         comes_about(&mut s, models, says);
     }
     s.opens("#program-1");
-    s.press("#open-program-1 [data-does=\"more\"]");
-    s.choose("Sign out of ChatGPT");
+    s.run(400.0);
+    s.press("#open-program-1 [aria-label=\"Sign out: ChatGPT\"]");
     assert_eq!(crate::terminal::tests::first(&s), ["echo auth-broker logout openai-codex"]);
     comes_about(&mut s, &[opus], "OMP, uses Claude");
 }
@@ -2246,17 +2268,14 @@ fn omp_says_who_goes_by_a_key_and_one_can_sign_in_there() {
     };
     let mut s = Screen::with(|data| tells(data, "agents.json", &omp("OpenRouter by key")));
     let folder = s.folder().to_owned();
-    connected(&mut s);
+    agents(&mut s);
     s.until("what it uses", |s| hears(s, "OMP, uses ChatGPT and OpenRouter by key"));
-    s.opens("#program-1");
-    s.press("#open-program-1 [data-does=\"more\"]");
-    s.run(300.0);
-    let menu = s.each(".pop:not(.closing) .mi");
-    let out: Vec<_> = menu.iter().filter(|it| it.starts_with("Sign out")).collect();
-    assert_eq!(out, ["Sign out of ChatGPT"], "{menu:?}");
-    s.key(stencil_ui::Key::Escape, Default::default());
-    s.run(300.0);
-    s.acts("#program-1");
+    let open = s.opens("#program-1");
+    s.run(400.0);
+    let all = s.each(&format!("{open} [aria-label=\"Providers\"] .seat"));
+    let outs: Vec<_> = all.iter().filter(|it| it.contains("Sign out")).collect();
+    assert!(all.len() == 2 && outs.len() == 1 && outs[0].starts_with("ChatGPT"), "{all:?}");
+    s.manages("#program-1", "Add provider");
     s.run(300.0);
     let menu = s.each(".pop:not(.closing) .mi");
     assert_eq!((&*menu[0], &*menu[4]), ("ChatGPTSigned in", "OpenRouterPay as you go"));
@@ -2269,7 +2288,7 @@ fn omp_says_who_goes_by_a_key_and_one_can_sign_in_there() {
     tells(&folder, "agents.json", &omp("OpenRouter"));
     s.jump(5.0);
     s.until("its terminal goes", |s| s.all(".term").is_empty());
-    connected(&mut s);
+    agents(&mut s);
     s.until("it is signed in", |s| hears(s, "OMP, uses ChatGPT and OpenRouter"));
 }
 
@@ -2277,57 +2296,52 @@ fn omp_says_who_goes_by_a_key_and_one_can_sign_in_there() {
 #[test]
 fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     let mut s = Screen::with(|data| tells(data, "agents.json", &two(Some("2.1.300"), None)));
-    connected(&mut s);
-    let agents = |s: &Screen| {
+    agents(&mut s);
+    let those = |s: &Screen| {
         rows(s)
             .into_iter()
             .filter(|it| ["Claude", "Codex", "Pretend"].iter().any(|name| it.starts_with(name)))
             .collect::<Vec<_>>()
     };
-    assert_eq!(agents(&s), ["Pretend, signed in, Default", "Claude Code, signed in"]);
-    s.adds("#add-agent");
-    s.until("the one that is not here", |s| hears(s, "Codex, not installed, works with a ChatGPT plan"));
+    assert_eq!(
+        those(&s),
+        ["Pretend, signed in, Default", "Claude Code, signed in", "Codex, not installed, works with a ChatGPT plan"]
+    );
     assert_eq!(s.act_says("#program-2"), "Install");
-    s.home();
-    s.run(400.0);
-    assert_eq!(agents(&s).len(), 2, "{:?}", agents(&s));
 
     // The usual one says so, and new sessions begin with it.
-    assert!(s.told("#program-0").contains("Default") && !s.told("#program-1").contains("Default"));
     s.opens("#program-1");
     s.press("#open-program-1 [data-does=\"usual\"]");
     s.run(200.0);
-    assert!(s.told("#program-1").contains("Default") && !s.told("#program-0").contains("Default"));
+    assert!(hears(&s, "Claude Code, signed in, Default") && hears(&s, "Pretend, signed in"), "{:?}", those(&s));
     s.press("#new-tab");
     s.run(300.0);
     assert!(s.says(".model").starts_with("Opus 5.6"), "{}", s.says(".model"));
 
     // Taken out it is nowhere in Nova, its row has the way back, and new sessions begin with another.
-    connected(&mut s);
-    if s.all("#open-program-1 [data-does=\"more\"]").is_empty() {
-        s.opens("#program-1");
-    }
-    s.press("#open-program-1 [data-does=\"remove\"]");
-    // It is nothing that one has any longer, and stays open with the way back.
-    s.until("it is out", |s| s.all("#program-1").is_empty() && s.says("#open-program-1").contains("Removed from Nova"));
+    agents(&mut s);
+    s.manages("#program-1", "Remove");
+    // It is nothing that one has any longer, and stands with those that one can add.
+    s.until("it is out", |s| s.says("#need-program-1").contains("Removed from Nova"));
+    let [head, out] = [".roster > h3", "#need-program-1"].map(|it| s.rect(s.all(it)[0])[1]);
+    assert!(head < out, "{head} {out}");
     s.press("#new-tab");
     s.until("another one begins", |s| s.says(".model").starts_with("fine"));
-    connected(&mut s);
-    s.press("#open-program-1 .shop-is [data-does=\"does\"]");
+    agents(&mut s);
+    s.press("#need-program-1 [data-does=\"does\"]");
     s.until("it is back", |s| hears(s, "Claude Code, signed in"));
 
     // Its own program signs it out, where one sees it.
-    if s.all("#open-program-1 [data-does=\"more\"]").is_empty() {
-        s.opens("#program-1");
+    s.opens("#program-1");
+    s.run(400.0);
+    let out = "#open-program-1 [data-does=\"sign-out\"]";
+    let was = s.rect(s.one(out));
+    s.window.nova.act(nova_desk::Desk::look_again);
+    for _ in 0..20 {
+        s.run(50.0);
+        assert_eq!(s.rect(s.one(out)), was, "a check that reports between down and up must not move Sign out");
     }
-    let more = "#open-program-1 [data-does=\"more\"]";
-    let [_, y, _, height] = s.rect(s.one("#open-program-1 .shop-of"));
-    assert!(
-        s.rect(s.one(more))[1] < y + height + 12.0,
-        "a check that reports between down and up must not move Sign out"
-    );
-    s.press(more);
-    s.choose("Sign out");
+    s.press(out);
     // Its engine says first whether anything works with that account.
     s.until("its command", |s| crate::terminal::tests::first(s) == ["echo logout"]);
 }
@@ -2357,14 +2371,14 @@ fn what_one_has_stands_before_what_one_could_have_and_the_field_is_on_top() {
     s.until("those that are not here", |s| hears(s, "Codex, not installed, works with a ChatGPT plan"));
     assert!(!s.says(".shop").contains("Default"), "one alone is always the usual one");
     s.home();
-    assert_eq!(s.each(".shop-head"), ["Services", "Agents", "Computers"]);
+    assert_eq!(s.each(".shop-head"), ["Services", "Computers"]);
     let y = |s: &mut Screen, what: &str| {
         let it = s.one(what);
         s.rect(it)[1]
     };
-    assert!(y(&mut s, "#github") < y(&mut s, "#program-0"));
+    assert!(y(&mut s, "#to-agents") < y(&mut s, "#github"));
     let [_, top, _, high] = s.rect(s.one(".shop-side"));
-    assert!(y(&mut s, "#program-0") < top + high - 52.0, "nobody has to scroll to see what there is");
+    assert!(y(&mut s, "#this-computer") < top + high - 52.0, "nobody has to scroll to see what there is");
     s.every();
     s.press("#connect");
     s.types("lin");
@@ -2737,7 +2751,7 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.run(200.0);
 
     // #6: After 3 failures, panel does not repeat the error above identical run lines,
-    // and Inbox card does not contradict "Try again" with "stopped trying".
+    // and Inbox card does not contradict "Retry" with "stopped trying".
     for n in 1..=3 {
         s.press(&format!("#itself-{rid} [data-does=\"now\"]"));
         s.until("wrong", |s| s.window.nova.desk.routines()[0].wrong == n);
@@ -2755,8 +2769,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
         !s.all(".need-in .need-mark .who > .sign-wrong").is_empty() && s.all(".need-in .needs").is_empty(),
         "red there, too"
     );
-    assert!(!card.contains("stopped trying"), "stuck card should not say stopped trying beside Try again: {card}");
-    assert!(card.contains("Try again"), "{card}");
+    assert!(!card.contains("stopped trying"), "stuck card should not say stopped trying beside Retry: {card}");
+    assert!(card.contains("Retry"), "{card}");
 
     // #8: Failed server shows one retry button and one error line.
     connected(&mut s);
@@ -2875,7 +2889,7 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
 
     site.forgets(true);
     s.press(&format!("{open} [data-does=\"more\"]"));
-    s.choose("Try again");
+    s.choose("Retry");
     s.until("it ran out", |s| s.says(&does) == "Sign in again" && s.told(&row).contains("Sign-in expired"));
     s.run(300.0);
     assert_eq!(s.window.nova.went.len(), 4, "no browser opens that nobody asked for");
@@ -3081,9 +3095,7 @@ fn forty_skills_do_not_push_the_agents_away() {
     s.home();
     s.until("all of them", |s| s.says("#skills") == "Skills40");
     let ([_, y, _, _], [_, top, _, high]) = (s.rect(s.one("#skills")), s.rect(s.one(".shop-side")));
-    let agent =
-        s.all(".shop-yours .shop-line").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("Pretend"));
-    let agent = s.rect(agent.expect("the agent"))[1];
+    let agent = s.rect(s.one("#to-agents"))[1];
     assert!(top <= agent && agent < y && y < top + high, "{y} under {agent}");
 }
 
@@ -3687,9 +3699,9 @@ fn pictures_of_skills_that_come_and_go() {
 #[test]
 fn the_settings_say_who_begins_whether_nova_calls_and_where_the_work_lies() {
     let mut s = Screen::new();
-    s.general();
-    list(&mut s, "agents");
+    s.sheet("agents");
     s.until("who begins", |s| s.says("#begins-with") == "fineHigh");
+    s.general();
     list(&mut s, "computers");
     assert!(s.says(".settings-page").contains(&*s.folder().to_string_lossy()), "{}", s.says(".settings-page"));
     assert_eq!(s.all("#show-work").len(), 1);
@@ -3729,7 +3741,7 @@ fn no_switch_of_the_settings_has_a_line_under_it() {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good"));
-    s.sheet("agents");
+    s.sheet("sessions");
     s.until("the switches", |s| !s.all("#names").is_empty() && !s.all("#help-next").is_empty());
     let under: Vec<_> = s
         .all(".settings-line:has([role=switch]) .settings-about")
@@ -3906,15 +3918,15 @@ fn what_agents_may_do_is_one_sentence_in_the_inbox_and_the_agent_is_told() {
 
 /// Find knew it as "permission" and led to the memory of the Inbox.
 #[test]
-fn what_agents_may_do_stands_in_the_settings_and_find_leads_there() {
+fn what_agents_may_do_stands_on_their_page_and_find_leads_there() {
     let mut s = Screen::new();
     let at = nova_desk::connected::here(&s.window.nova.desk).unwrap();
     s.until("what they may", |s| s.window.nova.desk.rights_at(at).is_some());
     super::to_setting(&mut s.window.nova, "agents-may");
     s.run(400.0);
-    let it = s.one(".settings-page #agents-may-bypass");
+    let it = s.one(".roster #agents-may-bypass");
     assert_eq!(s.window.ui.focused(), Some(it));
-    // It was one line among those of the agents. Now it is the first thing in the settings, with all three to be seen.
+    // All three are to be seen, and it stands before what else is set for all of them.
     assert!(s.rect(it)[1] < s.rect(s.one("#begins-with"))[1]);
     s.shot("settings-agents");
     let on = |s: &Screen| {
@@ -4884,7 +4896,7 @@ fn a_service_is_connected_with_one_question() {
     s.jump(5.0);
     assert!(hears(&s, "Linear, Couldn't load issues, needs you"), "it stays: {:?}", rows(&s));
     let id = s.window.nova.desk.servers()[0].id;
-    assert_eq!(s.act_says(&format!("#server-{id}")), "Try again");
+    assert_eq!(s.act_says(&format!("#server-{id}")), "Retry");
     let before = site.looks();
     s.acts(&format!("#server-{id}"));
     s.until("it is asked", |_| site.looks() > before);
@@ -4952,7 +4964,7 @@ fn a_service_that_changed_its_tools_offers_no_other_try() {
         }
         s.press(&more);
         let all = s.all(".pop:not(.closing) .mi");
-        let many = all.into_iter().filter(|it| s.window.ui.text_content(*it).contains("Try again")).count();
+        let many = all.into_iter().filter(|it| s.window.ui.text_content(*it).contains("Retry")).count();
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);
         many
@@ -5034,7 +5046,7 @@ fn a_service_of_one_computer_is_used_on_another() {
     site.forgets(true);
     let open = a.opens(&row);
     a.press(&format!("{open} [data-does=\"more\"]"));
-    a.choose("Try again");
+    a.choose("Retry");
     a.until("it ran out", |s| s.told(&row).contains("Sign in again"));
     connected(&mut b);
     let open = b.opens(&row);
@@ -5451,7 +5463,7 @@ fn each_skill_has_the_sign_of_skills_and_the_box_takes_its_place() {
 fn no_group_of_the_settings_has_a_sign_at_its_head() {
     let mut s = Screen::new();
     let mut seen = 0;
-    for name in ["appearance", "agents"] {
+    for name in ["appearance", "sessions", "computers"] {
         s.sheet(name);
         for head in s.all(".set .centre-head") {
             let says = s.window.ui.text_content(head);
@@ -6145,7 +6157,7 @@ fn pictures_of_no_telemetry() {
 #[test]
 fn what_the_box_learned_is_forgotten_with_one_press() {
     let mut s = Screen::new();
-    s.sheet("agents");
+    s.sheet("sessions");
     s.until("the switches", |s| !s.all("#help-learns").is_empty());
     assert!(s.all("#forget-habits").is_empty(), "nothing was learned yet");
     s.key(Key::Escape, Modifiers::default());
@@ -6153,7 +6165,7 @@ fn what_the_box_learned_is_forgotten_with_one_press() {
     s.types("say It works.");
     s.key(Key::Enter, Modifiers::default());
     s.until("an answer", |s| s.says(".row-answer").contains("It works"));
-    s.sheet("agents");
+    s.sheet("sessions");
     s.until("what it learned", |s| !s.all("#forget-habits").is_empty());
     let line = s.one("#forget-habits");
     for ground in ["gray", "black"] {
@@ -6361,8 +6373,8 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
 #[test]
 fn the_wheel_over_the_head_of_the_settings_moves_the_page() {
     let mut s = Screen::new();
-    s.window.ui.set_viewport(480.0, 700.0, 1.0);
-    s.sheet("agents");
+    s.window.ui.set_viewport(480.0, 560.0, 1.0);
+    s.sheet("sessions");
     s.run(600.0);
     let at = |s: &Screen| s.window.ui.node(s.one(".set .centre-scroll")).scroll.y;
     let turns = |s: &mut Screen, dy: f32, precise: bool| {

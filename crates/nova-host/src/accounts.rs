@@ -4,12 +4,12 @@
 //! Every run asks here which one it has, and keeps it to its end. Only a press of the person changes which one that is: not a
 //! limit, not a sign-in that is over, not a folder that is gone.
 
-use crate::{Host, decisions::clean, tools::refuse};
+use crate::{Host, decisions::clean, signed, tools::refuse};
 use nova_agents::{Agent, Key};
 use nova_model::health::{Span, Who};
 use nova_model::{
-    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEPT_ACCOUNT, Kind, NoCode, Pick, Stage,
-    Thing, ThingId, account_folder, account_key, gone, of_account, unnamed,
+    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEPT_ACCOUNT, Kind, NoCode, OutOf, Pick,
+    Stage, Thing, ThingId, account_folder, account_key, gone, of_account, unnamed,
 };
 use nova_store::{Keep, Result, Write};
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,15 @@ pub fn had(w: &mut Write, thing: ThingId, key: &str) -> Result<()> {
     Ok(())
 }
 
+/// Another talk begins with all that was said in this one, so the same one has heard it.
+pub fn heard_too(w: &mut Write, from: ThingId, to: ThingId, key: &str) -> Result<()> {
+    had(w, from, key)?;
+    match heard(w, from, key)? {
+        Some(it) => hears(w, to, key, Some(&it)),
+        None => Ok(()),
+    }
+}
+
 /// What the store keeps of one agent. Nobody who has one sign-in has any of it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Kept {
@@ -131,21 +140,29 @@ pub fn then(w: &Write, agent: &str) -> Result<Option<Pick>> {
     Ok(kept(w, agent)?.then)
 }
 
-/// A turn runs with the only account of this agent or is about to, or something that such a turn left behind.
-fn at_work(w: &Write, agent: &str) -> Result<bool> {
-    if w.running_with(agent)? {
+/// A turn runs with this account or is about to, or something that such a turn left behind.
+pub fn at_work(w: &Write, key: &str) -> Result<bool> {
+    if w.running_with(key)? {
         return Ok(true);
     }
+    let agent = of_account(key).0;
+    // What has no turn yet gets the account that is in use, or that of whoever started it.
+    let gets = |id: ThingId, it: &Pick| -> Result<bool> { Ok(it.agent == agent && resolve(w, id, it)?.agent == key) };
     // Between two turns of a goal Nova runs its command, and nobody is busy.
     let goes_on = |it: &Thing| it.goal.as_ref().is_some_and(|goal| goal.is == Stage::Works);
-    let its = |it: Thing| if let Kind::Thread { pick } = it.kind { pick } else { None };
-    if w.copied()?.into_iter().filter(goes_on).filter_map(its).any(|it| it.agent == agent) {
-        return Ok(true);
+    for it in w.copied()?.into_iter().filter(goes_on) {
+        if let Kind::Thread { pick: Some(pick) } = &it.kind
+            && gets(it.id, pick)?
+        {
+            return Ok(true);
+        }
     }
     for id in w.busy()? {
         let Some(it) = w.thing(id)?.filter(|it| it.busy() || it.background.is_some()) else { continue };
         let chosen = if let Kind::Thread { pick } = &it.kind { pick.clone() } else { None };
-        if it.background.is_some() && it.answers.clone().or(chosen.clone()).is_some_and(|it| it.agent == agent) {
+        let left =
+            it.background.is_some() && it.answers.as_ref().or(chosen.as_ref()).is_some_and(|it| it.agent == agent);
+        if left && it.account.as_deref().unwrap_or(agent) == key {
             return Ok(true);
         }
         if !it.busy() {
@@ -153,9 +170,12 @@ fn at_work(w: &Write, agent: &str) -> Result<bool> {
         }
         // What was just sent has no turn yet.
         let comes = |it: Item| if let Body::Said(said) = it.body { Some(said) } else { None };
-        let mut comes = w.unfinished(id)?.into_iter().filter_map(comes);
-        if comes.any(|said| said.pick.or(chosen.clone()).is_some_and(|it| it.agent == agent)) {
-            return Ok(true);
+        for said in w.unfinished(id)?.into_iter().filter_map(comes) {
+            if let Some(pick) = said.pick.as_ref().or(chosen.as_ref())
+                && gets(id, pick)?
+            {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -450,6 +470,20 @@ impl Host {
         account_key(name, &uses)
     }
 
+    /// What the command of a maker signs out of on this computer. Not each has one.
+    pub fn can_leave(&self, w: &Write) -> Result<Vec<OutOf>> {
+        let mut all = vec![OutOf::Github];
+        for agent in self.agents.iter().filter(|it| it.help().sign_out.is_some()) {
+            let key = |id| OutOf::Account(account_key(agent.name(), id));
+            all.extend(kept(w, agent.name())?.all().map(key));
+        }
+        for agent in self.agents.iter().filter(|it| it.help().no_model) {
+            let plan = |it| OutOf::Plan(agent.name().into(), it);
+            all.extend(signed::plans(w, agent.name())?.into_keys().map(plan));
+        }
+        Ok(all)
+    }
+
     /// Every sign-in of every agent, by the name that runs have for it.
     pub fn sign_ins(self: &Arc<Self>) -> Vec<String> {
         let of = |w: &mut Write| {
@@ -487,9 +521,10 @@ impl Host {
         {
             let mut core = self.core();
             // Who signed in while this was asked has numbers of their own by now.
-            let out = said.iter().filter(|it| core.changes(&is.name) == programs && it.1 == Some(false));
-            let out: Vec<_> = out.map(|it| account_key(&is.name, &it.0)).collect();
-            out.iter().for_each(|key| core.plan_of_nobody(key));
+            let now = said.iter().filter(|_| core.changes(&is.name) == programs);
+            let now: Vec<_> = now.filter_map(|it| Some((account_key(&is.name, &it.0), it.1?))).collect();
+            now.iter().filter(|it| !it.1).for_each(|(key, _)| core.plan_of_nobody(key));
+            _ = core.store.write(Keep::Soon, |w| now.iter().try_for_each(|(key, is)| signed::is_in(w, key, *is)));
         }
         self.came(&is.name, &mut all, &said);
         let one = |id: &str| {
@@ -523,7 +558,10 @@ impl Host {
     pub fn signed_out(self: &Arc<Self>, command: &str) {
         let Some(agent) = self.whose_sign_out(command) else { return };
         let mut core = self.core();
-        let _ = core.store.write(Keep::Soon, |w| crate::said::is_out(w, agent));
+        let _ = core.store.write(Keep::Soon, |w| {
+            crate::said::is_out(w, agent)?;
+            signed::is_in(w, agent, false)
+        });
         self.account_done(&mut core, &DoAccount::SignsOut { agent: agent.into() });
     }
 
@@ -545,12 +583,30 @@ impl Host {
 
     /// That command is over, and whoever is in there now wants to see what is used of their own plan. Only who is known to be the same
     /// as before keeps the rest: the limit, and the programs that began with that account.
-    pub fn signed_in(self: &Arc<Self>, command: &str) {
+    pub fn signed_in(self: &Arc<Self>, command: &str, completed: bool) {
+        if completed && self.control.signs_in(command) {
+            _ = self.write(Keep::Soon, |w| signed::came_in(w, signed::GITHUB));
+        }
         let Some(key) = self.whose_sign_in(command) else { return };
         let was = {
             let mut core = self.core();
             // A question that has begun can still be answered about the one before.
             core.changed(&key);
+            // Also the same one as before: what was said before this moment is not about them.
+            if completed {
+                _ = core.store.write(Keep::Soon, |w| {
+                    signed::came_in(w, &key)?;
+                    let help = self.agent_of(&key).map(|it| it.help());
+                    let plan = help
+                        .filter(|it| it.no_model)
+                        .and_then(|help| {
+                            command.strip_prefix(help.sign_in.as_deref()?).filter(|it| it.starts_with(' '))
+                        })
+                        .map(str::trim)
+                        .filter(|it| !it.is_empty() && !it.contains(' '));
+                    plan.map_or(Ok(()), |plan| signed::came_in_to(w, &key, plan))
+                });
+            }
             core.plan_of(&key)
         };
         let host = self.clone();
@@ -560,6 +616,10 @@ impl Host {
                 let same = who.zip(was).is_some_and(|(who, was)| was.same(who) == Some(true));
                 if !same {
                     host.another_is_in(core, &key);
+                    // Even without a terminal exit code, a newly signed-in or changed account proves a fresh login.
+                    if who.is_some() {
+                        _ = core.store.write(Keep::Soon, |w| signed::came_in(w, &key));
+                    }
                 }
                 match who {
                     Some(who) => _ = core.plan_is_of(&key, who),

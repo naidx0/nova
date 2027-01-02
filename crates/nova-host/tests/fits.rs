@@ -170,7 +170,8 @@ async fn what_a_maker_said_instead_of_an_answer_is_neither_printed_nor_kept() {
         raw(&file, 1, it).unwrap();
         let raw = std::fs::read_to_string(&file).unwrap();
         assert!(
-            raw.contains(said.strip_prefix("fail ").unwrap_or_default()) && raw.contains("It is for some"),
+            raw.contains(&nova_model::plainly(said.strip_prefix("fail ").unwrap_or_default()))
+                && raw.contains("It is for some"),
             "{raw}"
         );
     }

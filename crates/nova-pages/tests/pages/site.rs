@@ -122,6 +122,8 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
         let Some((name, value)) = line.trim().split_once(':') else { break };
         heads.insert(name.to_lowercase(), value.trim().to_owned());
     }
+    // The Nova that these tests run in looks at each port that they open. Every engine says its name.
+    heads.get("user-agent")?;
     let long = heads.get("content-length").and_then(|n| n.parse().ok()).unwrap_or(0);
     let mut body = vec![0; long];
     reader.read_exact(&mut body).ok()?;
@@ -137,6 +139,18 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     };
     let (path, query) = path.split_once('?').unwrap_or((&path, ""));
     let (more, page) = match path {
+        "/app/signed-cookie" => {
+            ("Set-Cookie: signed_path=old; Path=/app; HttpOnly\r\n".into(), "<title>set</title>".into())
+        }
+        "/app/signed-check" => {
+            (String::new(), format!("<title>{}</title>", if cookie.contains("signed_path=") { "in" } else { "out" }))
+        }
+        "/app/signed-domain-cookie" => {
+            ("Set-Cookie: who=old; Domain=shop.localhost; Path=/app; HttpOnly\r\n".into(), "<title>set</title>".into())
+        }
+        "/app/signed-domain-check" => {
+            (String::new(), format!("<title>{}</title>", if cookie.contains("who=") { "in" } else { "out" }))
+        }
         "/next-key" => new_key(&cookie, &mut *all.lock().ok()?),
         _ => answer(path, query, &body, &cookie, port),
     };

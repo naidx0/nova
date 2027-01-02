@@ -411,7 +411,7 @@ fn the_line_says_what_came_and_what_did_not() {
         asked(s);
         s.press("#set-signs");
         let tick = |s: &Screen| !s.all("#set-passwords .set-tick").is_empty();
-        s.until("it is over", |s| tick(s) || s.says("#set-passwords").contains("Try again"));
+        s.until("it is over", |s| tick(s) || s.says("#set-passwords").contains("Retry"));
         let says = s.says("#set-passwords");
         s.key(Key::Escape, PLAIN);
         s.run(600.0);
@@ -599,7 +599,7 @@ fn pictures_of_passwords_and_sign_ins() {
             asked(&mut s);
             shot(&mut s, "5-whose");
             s.press("#set-signs");
-            s.until("it says why", |s| s.says("#set-passwords").contains("Try again"));
+            s.until("it says why", |s| s.says("#set-passwords").contains("Retry"));
             shot(&mut s, "6-no");
         }
     }

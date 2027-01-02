@@ -45,7 +45,7 @@ const ALL: [Can; 17] = [
     Can {
         words: "settings setting preferences permission permissions allow allowed",
         tool: "settings",
-        says: "Settings: `settings` without anything lists them, and changes one when the person asks. Agent permissions: the person opens Settings, General, Agents.",
+        says: "Settings: `settings` without anything lists them, and changes one when the person asks. Agent permissions: the person opens Connections, Agents.",
     },
     Can {
         words: "plan",

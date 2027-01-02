@@ -88,6 +88,8 @@ const CHOSEN: &[(&str, &str)] = &[
     ("silent", "own/silent"),
     ("hears", "own/hears"),
     ("looks", "own/looks"),
+    // All agents together. The filled cell is Nova's own agent alone.
+    ("agents", "own/agents"),
     // How Nova looks. The one before is a camera.
     ("half", "own/half"),
     ("users", "material/group-outline-sharp"),

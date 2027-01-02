@@ -311,8 +311,7 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
             let of = |s: &mut Screen, what: &str| {
                 s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.5).collect::<Vec<_>>()
             };
-            let (hops, work) =
-                (of(&mut s, ".row-hops .work-head"), of(&mut s, if over { ".told-quiet" } else { ".told-does" }));
+            let (hops, work) = (of(&mut s, ".row-hops .work-head"), of(&mut s, ".told-does"));
             assert!(hops.len() == 2 && !work.is_empty(), "{wide}: {}", s.text());
             let (left, right) = (hops[0][0], hops[0][0] + hops[0][2]);
             // The part that they came into is folded, and they stay (99, #743): at the edge of the words, over the steps of the next.
@@ -328,7 +327,7 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
                 "{wide}: {many:?} and {right}"
             );
             let failed = of(&mut s, ".told-now .told-wrong");
-            assert_eq!(failed.is_empty(), over, "the step that failed says so in its line");
+            assert!(!failed.is_empty(), "the step that failed says so in its line, also when the turn is opened");
             assert!(failed.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6), "{wide}: {failed:?} and {right}");
             let says = of(&mut s, ".row-hops .hop-line");
             assert!(says.iter().all(|it| it[2] > 60.0), "{wide}: nothing of its words is left: {says:?}");

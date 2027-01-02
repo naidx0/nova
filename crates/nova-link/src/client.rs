@@ -755,6 +755,7 @@ impl Kept {
             | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
+            | Down::Signed(_)
             | Down::Renewal(_)
             | Down::Busy(_) => true,
         }

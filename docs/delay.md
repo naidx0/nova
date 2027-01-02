@@ -343,26 +343,31 @@ place of the 20 s in the table above.
   Packets with which the kit only tries a larger size do not count: a VPN that takes
   1,280 bytes loses those, and every word arrives.
 * Who lost an answer on a direct way sets that way aside. Later calls on it are left
-  to the relay. Where the relay does not bring that computer for two seconds, one of
-  them is let in. Others who come meanwhile do not make those two seconds begin anew.
-  Who has lost its own relay takes each call at once.
+  to the relay, or to another direct way. Who still calls there after two seconds has
+  nothing else and is let in. Where this computer has lost its own usual line to the
+  relay it is one second. Others who come meanwhile do not make that time begin anew.
+  After a silence of three and a half seconds it is another call.
 * Most computers have two direct ways or more. Who missed an answer on one calls again,
   and that call can come first on another one that is as bad. So for five seconds after
-  a loss the calls on all direct ways are left to the relay, those not yet known as bad
-  for 20 s at first. Without that the first call in such a time took 13 s with two ways
-  and 33 s with three, with it 3.2 s.
+  a loss the calls on the other direct ways are left to the relay too, for one second
+  each, and a way that a call was left on stays set aside for 20 s at first. This does
+  not hold for a way on which a line stands, and not without the relay. Without this
+  rule the first call in such a time took 13 s with two ways and 33 s with three, with
+  it 3.2 s.
 * Such a way counts again when a full packet went there and a full one came back, on
   a line that came in or on one that was opened here. The kit looks at that beside the
   line over the relay, at least once a minute. It is never tried in the place of the
   relay, so nobody waits for it.
 * Who answers a call on a direct way and is not greeted within half a second sets that
   way aside for 20 s, then for 40 s, and so on up to five minutes. Whoever called can
-  have left in that moment, and that says nothing of the way.
+  have left in that moment, and that says nothing of the way. Far apart a greeting
+  takes longer than that. As soon as it is done the way counts again, and no answer
+  got lost.
 * As long as a line to a computer stands, also one that it opened itself, the kit
   sends each call only where that line goes. So a call that brought nothing for three
-  seconds closes it, if it goes the direct way and this computer has its relay. The
-  other computer may also just be busy, so for each of them that happens at most once
-  in five minutes.
+  seconds closes it, if it goes the direct way and this computer has its relay, or as
+  soon as it has it back. The other computer may also just be busy, so for each of them
+  that happens at most once in five minutes.
 
 Measured on Linux on 2 January 2027, before on 3fda99319. The first five rows are the
 tests in `road/tests/simulated/gap.rs`, the last two used real sockets, and in the
@@ -380,3 +385,17 @@ first of these a rule of the firewall dropped all over 500 bytes for 150 s.
 
 After those 150 s the line goes the direct way again within a minute, 29 s here, and
 is there over the relay until then. A real VPN and two real computers were not tried.
+
+Often only one of two direct ways is bad. Here a window opens, its call is heard first
+on the bad one, and another window opens a few seconds after that one has closed. Also
+from `gap.rs`, in 0.0.15 (ce420f0d1) and now:
+
+| | 0.0.15 | Now |
+| --- | --- | --- |
+| Both have the relay | 3.1 s, and 3.1 s the next time | 3.1 s, then 0.1 s |
+| Who is called has lost the relay | 3.1 s and 3.1 s | 3.1 s, then 0.1 s |
+| Who calls has no relay | 3.1 s and 3.1 s | 4.1 s, then 0.1 s |
+| The relay is back after 40 s, its usual line is not yet | 3.1 s and 3.1 s | 3.1 s, then 0.1 s |
+| The same with one direct way, and that one is bad | 3.2 s, then 0.2 s | 3.2 s, then 0.2 s |
+| Nothing is bad, with 300 ms from one to the other | 1.9 s | 1.9 s |
+| The relay comes back while a window waits for its line | there 5.0 to 9.0 s later | 0.5 to 1.2 s later |

@@ -36,6 +36,17 @@ impl Post {
         it.clone()
     }
 
+    /// One right after the other, and only then the answers. None is a no.
+    async fn at_once(&mut self, all: impl Iterator<Item = AskBrain>) {
+        let (mut due, no) = (self.w.got.len(), self.w.no.len());
+        for ask in all {
+            (self.asks, due) = (self.asks + 1, due + 1);
+            self.w.send(Up::Get { id: self.asks, get: Get::Inbox(ask) });
+        }
+        self.w.until("all answers of the inbox", |w| w.got.len() + w.no[no..].len() >= due).await;
+        assert!(self.w.no[no..].is_empty(), "{:?}", &self.w.no[no..]);
+    }
+
     async fn stream(&mut self, which: Which) -> Stream {
         let look = Look { which, count: 50, ..Look::default() };
         let GotBrain::Stream(it) = self.asked(AskBrain::Look(look)).await else { panic!("no stream") };
@@ -305,6 +316,48 @@ async fn all_of_a_list_goes_as_one_and_comes_back_as_one() {
     assert_eq!(left(s.stream(Which::Open).await), ["Letter 1", "Letter 3", "Letter 41", "Letter 42"]);
     s.asked(AskBrain::Undo(batch)).await;
     assert_eq!(s.stream(Which::Open).await.talks.len(), 50);
+}
+
+/// A way back goes out right after the press, and a switch is pressed twice: nobody waits for an answer in between.
+#[tokio::test]
+async fn what_the_person_does_last_counts_also_right_after_the_opposite() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let now = nova_store::now();
+    let mut b = nova_brain::Brain::open(&at.join("brain.db")).unwrap();
+    b.feed("old", brain::Kind::Message, "Messages", "").unwrap();
+    let came = |n: i64| nova_brain::Came {
+        ext: n.to_string(),
+        talk: n.to_string(),
+        title: format!("Letter {n}"),
+        handle: format!("who{n}@example.com"),
+        at: now - n * 60_000,
+        text: "It is out.".into(),
+        ..Default::default()
+    };
+    b.put("old", &(1..=20).map(came).collect::<Vec<_>>(), None, now).unwrap();
+    drop(b);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let talks: Vec<_> = s.stream(Which::Open).await.talks.iter().map(|it| it.id).collect();
+    assert_eq!(talks.len(), 20);
+    for turn in 0..10 {
+        let worth = |worth| talks.iter().map(move |talk| AskBrain::Worth { talk: *talk, worth, always: false });
+        let feed = |key: &str, does| AskBrain::Feed { key: key.into(), does };
+        let switches = [
+            feed("old", DoFeed::Agents(true)),
+            feed("old", DoFeed::Agents(false)),
+            feed("messages", DoFeed::On(false)),
+            feed("messages", DoFeed::Messages),
+        ];
+        s.at_once(worth(false).chain(worth(true)).chain(switches)).await;
+        let seen = s.stream(Which::Open).await;
+        assert_eq!(seen.talks.iter().map(|it| it.id).collect::<Vec<_>>(), talks, "all are there in turn {turn}");
+        let gone: Vec<_> = seen.talks.iter().filter(|it| !it.worth).map(|it| &it.title).collect();
+        assert!(gone.is_empty(), "taken back in turn {turn}, and still away: {gone:?}");
+        let there: Vec<_> = seen.feeds.iter().map(|it| (&*it.key, it.agents)).filter(|it| it.0 != "agents").collect();
+        assert_eq!(there, [("messages", false), ("old", false)], "the sources in turn {turn}");
+    }
 }
 
 /// #748, 4. The mailbox hears of a hundred letters one after the other, and a file waited behind all of them.

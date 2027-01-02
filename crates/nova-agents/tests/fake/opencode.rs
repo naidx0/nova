@@ -285,6 +285,12 @@ fn main() {
                         question("form", if ask == "question" { "ses_here" } else { "other" });
                         continue;
                     }
+                    "no answer" => {
+                        send(
+                            json!({"jsonrpc":"2.0","id":id,"error":serde_json::from_str::<Value>(&std::fs::read_to_string("no-answer").unwrap()).unwrap()}),
+                        );
+                        continue;
+                    }
                     "quota" | "reset" | "busy" | "limit" | "no time" | "bad wait" | "login" => {
                         let (code, data) = match ask {
                             "quota" => (-32003, json!({"service":"session","errorName":"provider.quota"})),

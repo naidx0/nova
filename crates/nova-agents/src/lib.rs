@@ -32,7 +32,8 @@ pub use limits::{Key, who};
 pub use logs::{Are, GROK, Logs, Memo, Reads, Rows, Said, Talk, grok, grok_counts, priced_as};
 use nova_model::health::{Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, Can, Compacted, Fill, ModelInfo, Ms, Pick, Plan, Rights, Slash, Spent, Wants, Why,
+    AgentInfo, Answer, AskKind, Call, Can, Compacted, Fill, ModelInfo, Ms, Pick, Plan, Reason, Rights, Slash, Spent,
+    Wants, Why,
 };
 pub use omp::Omp;
 pub use reads::Read;
@@ -47,8 +48,8 @@ pub use straight::Straight;
 pub use talk::holds;
 use tokio::sync::mpsc;
 pub use words::{
-    Away, THEIRS, copy_of, is_copy, is_outside, made_no_copy, no_copy, opens_outside, original, proven, ran,
-    talk_is_gone,
+    Away, THEIRS, copy_at, copy_of, is_copy, is_outside, made_no_copy, no_copy, opens_no_copy, opens_outside, original,
+    place, proven, ran, talk_is_gone,
 };
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -153,6 +154,16 @@ pub trait Agent: Send + Sync {
         false
     }
 
+    /// Whether its program can begin a talk with all that was said in another one: `copy_of`. One that cannot is told it.
+    fn forks(&self) -> bool {
+        false
+    }
+
+    /// How many bytes the file is that its program keeps of this talk, for the one whose program reads all of it at each start.
+    fn weighs(&self, _resume: &str) -> Option<u64> {
+        None
+    }
+
     /// Whether it takes `about` anew when it goes on with an old talk. Else what it was told once stays in there.
     fn hears_anew(&self) -> bool {
         true
@@ -230,6 +241,18 @@ pub trait Agent: Send + Sync {
     fn help(&self) -> Help {
         Help::default()
     }
+
+    /// Runs what `help` says for signing out. True: its program says that it did. Nobody hears what else it says, for that can
+    /// name the account.
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async { false })
+    }
+
+    /// The same for one of the plans of others that it works with, see `nova_model::plan_of`.
+    fn signs_out_of(&self, _plan: String) -> Later<'_, bool> {
+        Box::pin(async { false })
+    }
+
     /// One answer in words to one question, with nothing to act with: no tools, no files, nothing kept. An agent that
     /// cannot promise that says nothing.
     fn think(&self, _question: String) -> Later<'_, Option<String>> {
@@ -451,9 +474,15 @@ pub enum Event {
         no: Option<String>,
     },
     Plan(Plan),
+    /// What its program calls the place at which this turn ends, for a copy that goes up to here: `copy_at`. Right before the end
+    /// of the turn, and only where the program can begin at one.
+    Place(String),
     /// The limit that ends this turn is one of credits or money, or its program does not say which. An hour can stand beside it all
     /// the same. Only before the end of the turn.
     Pays,
+    /// Why the request failed that ends this turn, where the program or its provider says so. Only right before that end, which
+    /// has the words for it.
+    Refused(Reason),
     /// `text` is the question, `why` its reason. It waits until answered or the turn ends.
     Ask {
         key: String,

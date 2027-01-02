@@ -701,6 +701,10 @@ pub fn along<K: PartialEq>(doc: &mut Document, was: &[(K, NodeId, f32)], now: &[
             (None, Some((by, _))) if before.is_none() && by.abs() > LEAST => {
                 goes(doc, *node, Vec2::new(0.0, by), UNROLLS);
             }
+            // All goes up, and it came between: it goes along, or it stands on what is still over it.
+            (None, Some((by, _))) if by > LEAST && before.is_some_and(|it| it > LEAST) => {
+                goes(doc, *node, Vec2::new(0.0, before.unwrap_or(by)), UNROLLS);
+            }
             (None, Some((by, edge))) if by < -LEAST => uncovers(doc, *node, [y - edge - by, y - edge], UNROLLS),
             // It came into sight from below, with what stands over it.
             (None, None) if before.is_some_and(|it| it > LEAST) => {

@@ -1074,7 +1074,7 @@ pub fn wrong(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
                         }
                     })}>{it.press}</button>
                     if let Some(agent) = it.next.as_ref().filter(|it| it.both()).map(|it| it.agent.clone()) {
-                        <button class="act bare cannot-again" on:click={press(move |n| asks_again(n, thing, agent.clone()))}>"Try again"</button>
+                        <button class="act bare cannot-again" on:click={press(move |n| asks_again(n, thing, agent.clone()))}>"Retry"</button>
                     }
                 </div>
             }
@@ -1148,7 +1148,7 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
         details,
         why,
         says: if next.retry { format!("{} {}", next.name, next.lacks) } else { format!("Sign in to {}", next.to()) },
-        press: if next.only_retry() { "Try again" } else { "Sign in" },
+        press: if next.only_retry() { "Retry" } else { "Sign in" },
         next: next.clone(),
     };
     Some(match brings {
@@ -1164,7 +1164,7 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
             details: Some(it.details),
             why: it.failed.clone(),
             says: format!("Couldn't install {}", next.name),
-            press: "Try again",
+            press: "Retry",
             next,
         },
         Some((it, next)) => {
@@ -1202,14 +1202,13 @@ fn line(nova: &Nova, asks: &Next) -> Line {
     };
     let to = if let Some(uses) = it.uses { next.clone().with(uses).to() } else { next.to() };
     match &it.failed {
-        Some(why) => Line::Failed(why.clone(), if it.signs { "Sign in" } else { "Try again" }),
+        Some(why) => Line::Failed(why.clone(), if it.signs { "Sign in" } else { "Retry" }),
         None if it.signs => {
             Line::Signs(format!("Sign in to {to} {}", if next.talks { "next to this" } else { "in your browser" }))
         }
-        None if next.retry && terminal::rests(nova, it.terminal) => Line::Failed(
-            format!("{} {}", next.name, next.lacks),
-            if next.only_retry() { "Try again" } else { "Sign in" },
-        ),
+        None if next.retry && terminal::rests(nova, it.terminal) => {
+            Line::Failed(format!("{} {}", next.name, next.lacks), if next.only_retry() { "Retry" } else { "Sign in" })
+        }
         None if next.here && terminal::rests(nova, it.terminal) => Line::Waits,
         None => Line::Comes(it.since),
     }
@@ -1503,7 +1502,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                     if next.both() { <button class="act bare minute-press minute-again" on:click={press({
                         let agent = next.agent.clone();
                         move |n| asks_again(n, thing, agent.clone())
-                    })}>"Try again"</button> }
+                    })}>"Retry"</button> }
                 </div>
                 <div class="minute-ways">
                     if let Some(open) = open {

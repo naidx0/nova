@@ -820,6 +820,8 @@ pub(crate) struct Places {
     #[serde(default)]
     pub made_by: crate::table::MadeBy,
     #[serde(default)]
+    pub made_in: crate::table::MadeIn,
+    #[serde(default)]
     pub memory_as: crate::table::MemoryAs,
     /// The last number that a tab, a pane or a split got.
     last: u64,
@@ -1549,6 +1551,18 @@ impl Places {
         let before = before.map(|t| t.id);
         self.reorder(new, before);
         self.tab_mut(new).into_iter().for_each(|t| t.from = Some(opener));
+    }
+
+    /// The tab with this one stands right of the other's, and in its group.
+    pub fn comes_after(&mut self, new: View, other: View) {
+        let id_of = |it: &Self, view| it.tab_of(view).map(|t| (t.id, t.group.clone()));
+        let (Some((new, _)), Some((other, group))) = (id_of(self, new), id_of(self, other)) else { return };
+        if new == other {
+            return;
+        }
+        let next = self.tabs.iter().skip_while(|t| t.id != other).skip(1).find(|t| t.id != new).map(|t| t.id);
+        self.reorder(new, next);
+        self.tab_mut(new).into_iter().for_each(|t| t.group.clone_from(&group));
     }
 
     pub fn opened_by(&self, tab: TabId) -> Option<TabId> {

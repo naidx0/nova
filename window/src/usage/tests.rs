@@ -224,6 +224,7 @@ fn at_the_foot_a_long_plan_stands_under_its_name_and_a_short_one_beside_it() {
 #[test]
 fn a_card_repeats_no_other_and_never_cuts_the_stretch_that_tells_two_lines_apart() {
     let mut s = opened();
+    // Nobody else answers yet, so OMP stands there with its one press.
     agents(&mut s, &["omp", "grok"], "", false);
     s.press("#joins-omp");
     s.run(300.0);
@@ -232,7 +233,7 @@ fn a_card_repeats_no_other_and_never_cuts_the_stretch_that_tells_two_lines_apart
     s.key(Key::Escape, Modifiers::default());
     s.window.ui.set_viewport(1440.0, 1300.0, 1.0);
     paced(&mut s, "two");
-    assert!(s.all("#joins-omp").is_empty() && !s.all(".usage-joins").is_empty());
+    assert!(s.all(".usage-joins").is_empty() && !s.all("#usage-agents").is_empty());
     let theirs = s.each(".usage-theirs");
     assert_eq!(theirs[0], "Uses Codex, Work");
     assert!(theirs[1].starts_with("Claude, Max 5xnot the account of Claude CodeWeek100%"), "{theirs:?}");
@@ -248,9 +249,8 @@ fn a_card_repeats_no_other_and_never_cuts_the_stretch_that_tells_two_lines_apart
         let names: Vec<_> = names.into_iter().map(|it| s.window.ui.text_content(it)).collect();
         assert_eq!(names, ["5 hours", "Week"], "{wide}");
     }
-    let (card, last) = (s.rect(s.one(".usage-joins")), s.all(".usage-joins .usage-join, .usage-joins .usage-more"));
-    let below = last.into_iter().map(|it| s.rect(it)).map(|it| it[1] + it[3]).fold(0.0, f32::max);
-    assert!(card[1] + card[3] - below < 24.0, "it is as high as what is in it");
+    let below = s.all(".usage-plan").into_iter().map(|it| s.rect(it)).map(|it| it[1] + it[3]).fold(0.0, f32::max);
+    assert!(s.rect(s.one("#usage-agents"))[1] > below, "the way to the page for agents stands under all of them");
 }
 
 #[test]
@@ -381,7 +381,7 @@ fn a_card_is_as_high_as_what_is_in_it_and_the_next_one_stands_in_the_shorter_col
         all.collect::<Vec<_>>()
     };
     let all = places(&mut s);
-    assert_eq!(all.len(), 7, "{all:?}");
+    assert_eq!(all.len(), 6, "{all:?}");
     let ends = |x: f32| all.iter().filter(|it| it.1[0] == x).map(|it| it.1[1] + it.1[3]).fold(0.0, f32::max);
     let (left, right) = (all[0].1[0], all.iter().map(|it| it.1[0]).fold(0.0, f32::max));
     let least = all.iter().map(|it| it.1[3]).fold(f32::MAX, f32::min);
@@ -420,7 +420,7 @@ fn a_card_is_as_high_as_what_is_in_it_and_the_next_one_stands_in_the_shorter_col
     s.window.ui.set_viewport(480.0, 1500.0, 1.0);
     s.run(300.0);
     let says: Vec<_> = cards(&mut s).into_iter().map(|it| s.window.ui.text_content(it)).collect();
-    let begins = ["Claude Code", "Antigravity", "Claude Code", "Codex", "Grok", "OMP", "Add a provider"];
+    let begins = ["Claude Code", "Antigravity", "Claude Code", "Codex", "Grok", "OMP"];
     let order = |all: &[&str]| {
         let mut all: Vec<_> = all.iter().map(|it| it.to_string()).collect();
         all.sort();
@@ -428,7 +428,6 @@ fn a_card_is_as_high_as_what_is_in_it_and_the_next_one_stands_in_the_shorter_col
     };
     assert_eq!(says.len(), begins.len());
     assert!(says[0].starts_with("Claude Code") && says[1].starts_with("Claude Code"), "one maker together: {says:?}");
-    assert!(says[6].starts_with("Add a provider"), "{says:?}");
     let short: Vec<_> = says.iter().map(|it| *begins.iter().find(|name| it.starts_with(**name)).unwrap()).collect();
     assert_eq!(order(&short), order(&begins));
 }
@@ -864,7 +863,7 @@ fn span(now: i64, minutes: u32, percent: u8, hours: i64) -> Span {
     Span { minutes: Some(minutes), model: String::new(), percent, until: Some(now + hours * 3_600_000 + 60_000) }
 }
 
-fn plan(now: i64, agent: &str, plan: &str, day: u8, week: u8) -> Used {
+pub fn plan(now: i64, agent: &str, plan: &str, day: u8, week: u8) -> Used {
     let spans = vec![span(now, 300, day, 3), span(now, 10_080, week, 60)];
     Used { agent: agent.into(), at: now, spans, plan: plan.into(), ..Used::default() }
 }
@@ -901,7 +900,7 @@ fn agents(s: &mut Screen, besides: &[&str], uses: &str, is_in: bool) {
     said_agents(s, agents);
 }
 
-fn said_agents(s: &mut Screen, agents: Vec<nova_model::AgentInfo>) {
+pub fn said_agents(s: &mut Screen, agents: Vec<nova_model::AgentInfo>) {
     use nova_desk::Out;
     use nova_model::{Get, Got, Up};
     let desk = &mut s.window.nova.desk;
@@ -957,7 +956,7 @@ fn only_a_plan_with_limits_has_a_card_and_all_others_share_one_line() {
     ];
     let all = cards(&mut s);
     let says: Vec<_> = all[..4].iter().map(|it| s.window.ui.text_content(*it)).collect();
-    assert_eq!(all.len(), plans.len() + 1, "{says:?}");
+    assert_eq!(all.len(), plans.len(), "{says:?}");
     for (says, begins) in says.iter().zip(plans) {
         assert!(says.starts_with(begins), "{begins} and not {says}");
     }
@@ -966,7 +965,7 @@ fn only_a_plan_with_limits_has_a_card_and_all_others_share_one_line() {
         ["grok", "github copilot", "opencode", "gemini", "cursor", "pretend"],
         "what was used most first"
     );
-    assert_eq!(s.says(".usage-joins"), "Add a providerAntigravitySign in", "one press for whoever is missing");
+    assert_eq!(s.says("#usage-agents"), "Add or manage agents", "one press for whoever is missing");
     let page = s.says(".usage-in").to_lowercase();
     for lacks in ["not signed", "no limit", "not used", "paid by", "lessons", "club"] {
         assert!(!page.contains(lacks), "{lacks} in {page}");
@@ -989,7 +988,7 @@ fn only_a_plan_with_limits_has_a_card_and_all_others_share_one_line() {
                 assert!(cards.windows(2).all(|it| it[0][0] == it[1][0] && it[0][1] < it[1][1]), "{cards:?}");
             }
             // It took all of its row, and beside a short card that left a hole.
-            assert!((cards[4][2] - cards[0][2]).abs() < 0.6, "the last one is as wide as the others: {cards:?}");
+            assert!((cards[3][2] - cards[0][2]).abs() < 0.6, "the last one is as wide as the others: {cards:?}");
             for it in s.all(".usage-seats :not(.usage-column)") {
                 // The age of new numbers says nothing, and has no place.
                 if s.window.ui.has_class(it, "digits") && s.window.ui.text_content(it).is_empty() {
@@ -1022,12 +1021,11 @@ fn the_account_in_use_is_named_whatever_is_known_of_it() {
     assert_eq!(s.says(".usage-besides"), "Also connectedClaude Code, Lessons");
     agents(&mut s, &[], "4", true);
     assert!(s.all(".usage-besides").is_empty());
-    assert_eq!(s.each(".usage-join"), ["Claude CodeHomeSign in", "AntigravitySign in"]);
     s.shots("usage-in-use-Home", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
-    assert_eq!(terminals(&s), 0);
-    s.press("[id=\"joins-claude@4\"]");
-    s.run(300.0);
-    assert_eq!(terminals(&s), 1, "it begins in a terminal beside this");
+    // Who is signed out stands on the page for agents, and one signs in there.
+    s.press("#usage-agents");
+    s.run(500.0);
+    assert_eq!(s.says("#need-program-0 .roster-name"), "Claude");
 }
 
 /// Nobody is signed in: the one card offers all of them, each one press away.
@@ -1047,7 +1045,7 @@ fn while_there_is_no_plan_the_page_offers_to_sign_in() {
     s.run(300.0);
     assert_eq!(terminals(&s), 1);
     set_up(&mut s, &[]);
-    assert_eq!(s.each(".usage-join"), ["AntigravitySign in"]);
+    assert!(s.all(".usage-join").is_empty() && !s.all("#usage-agents").is_empty(), "then it is one way");
 }
 
 /// The cost stands where the tokens are, for the same days. It is at list prices since 28 December, so it is there for whoever
@@ -1088,7 +1086,7 @@ fn a_stretch_that_is_over_keeps_its_place_and_is_new_again() {
     s.run(300.0);
     let all = cards(&mut s);
     let says: Vec<_> = all[..3].iter().map(|it| s.window.ui.text_content(*it)).collect();
-    assert_eq!(all.len(), 4, "{says:?}");
+    assert_eq!(all.len(), 3, "{says:?}");
     assert!(says[0].starts_with("Claude CodeWork, Max5 hourshas resetWeek61%resets "), "{says:?}");
     assert_eq!(says[1], "Claude CodeStudio, ProUse5 hourshas resetWeekhas reset");
     let full: Vec<_> =
@@ -1710,7 +1708,6 @@ fn what_unrolls_goes_a_bit_in_each_picture_and_turns_round_where_it_is() {
         ("#usage-more-providers", ".usage-providers > .rolls", "#usage-more-providers"),
         ("#usage-more-by-models", ".usage-list > .rolls", "#usage-more-by-models"),
         ("#usage-more-seats", ".usage-seats > .rolls", ".usage-overview"),
-        ("#usage-more-joins", ".usage-joins .rolls", ".usage-overview"),
     ] {
         s.over_nothing();
         let rests = unrolls(&mut s, 1, place, below)[0];
@@ -1844,38 +1841,23 @@ fn six(s: &mut Screen) {
     s.run(300.0);
 }
 
-const DOTS: [(&str, &str); 7] = [
+const DOTS: [(&str, &str); 6] = [
     ("claude", "[id='plan-more-claude']"),
     ("claude-2", "[id='plan-more-claude@2']"),
     ("codex", "[id='plan-more-codex']"),
     ("antigravity", "[id='plan-more-antigravity']"),
-    ("grok", "[id='join-more-grok']"),
     ("omp", "[id='plan-more-omp']"),
     ("devin", "[id='beside-more-devin']"),
 ];
 
 /// "I like the three dots so you can remove an account, do this and that. Just want to keep that consistent across all
-/// providers." What one cannot do is not there.
+/// providers." What is about the plan is there, and all else of an agent stands on its page, to which the last line leads.
 #[test]
-fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
+fn the_same_menu_is_behind_the_dots_of_all_and_the_keys_reach_it() {
     let mut s = opened();
     six(&mut s);
     let offers = |s: &Screen| s.each(".pop:not(.closing) [role=\"menuitem\"]");
-    let order = [
-        "Check again",
-        "Add a plan",
-        "Sign in",
-        "Sign in again",
-        "Change account",
-        "Sign out",
-        "Rename account",
-        "Switch account",
-        "When this plan reaches its limit",
-        "Add another account",
-        "Check for updates",
-        "Show in folder",
-        "Remove",
-    ];
+    let order = ["Check again", "Switch account", "When this plan reaches its limit", "Manage agents"];
     for (who, dots) in DOTS {
         let node = s.one(dots);
         s.over_nothing();
@@ -1883,76 +1865,13 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         s.window.ui.focus(node);
         s.key(Key::Enter, Modifiers::default());
         s.run(300.0);
-        let mut is: Vec<_> = order.to_vec();
-        let lacks: &[&str] = match who {
-            "claude" | "claude-2" => &["Sign in", "Change account"],
-            "codex" => &["Sign in", "Change account", "Switch account"],
-            // Their programs keep one sign-in: another one takes its place.
-            "antigravity" | "devin" => {
-                &["Sign in", "Sign in again", "Rename account", "Switch account", "Add another account"]
-            }
-            "grok" => &[
-                "Sign in again",
-                "Change account",
-                "Sign out",
-                "Rename account",
-                "Switch account",
-                "Add another account",
-            ],
-            // It takes the plans of others, and is signed out of each by itself.
-            _ => &[
-                "Sign in",
-                "Sign in again",
-                "Change account",
-                "Sign out",
-                "Rename account",
-                "Switch account",
-                "Add another account",
-            ],
-        };
-        is.retain(|it| !lacks.contains(it) && (*it != "Add a plan" || who == "omp"));
+        let several = who.starts_with("claude");
+        let is: Vec<_> = order.into_iter().filter(|it| several || *it != "Switch account").collect();
         assert_eq!(offers(&s), is, "{who}");
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);
         assert!(offers(&s).is_empty() && s.window.ui.focused() == Some(node), "{who}: the keys are where they were");
     }
-}
-
-/// It asks once, and what stays is said there.
-#[test]
-fn what_is_behind_the_dots_shows_the_folder_names_and_removes() {
-    let mut s = opened();
-    six(&mut s);
-    for (who, dots) in DOTS {
-        s.window.nova.went.clear();
-        s.press(dots);
-        s.choose("Show in folder");
-        let place =
-            if who == "claude-2" { s.folder().join("accounts/claude-2") } else { ["/made-up", who].iter().collect() };
-        // As the system writes it: on Windows each stroke goes the other way.
-        let place: std::path::PathBuf = place.components().collect();
-        assert_eq!(s.window.nova.went, [format!("show {}", place.display())]);
-        s.run(300.0);
-        s.press(dots);
-        s.choose("Remove");
-        s.run(300.0);
-        let says = s.each(".pop:not(.closing) .mi").concat();
-        let name = if who == "claude-2" { "Remove Studio" } else { "from Nova" };
-        assert!(
-            says.contains(name)
-                && (says.contains("stays") || says.contains("stay signed in"))
-                && says.contains("Cancel"),
-            "{who}: {says}"
-        );
-        s.choose("Cancel");
-        s.run(300.0);
-    }
-    s.press(DOTS[1].1);
-    s.choose("Rename account");
-    s.run(400.0);
-    assert_eq!(s.all("#account-name").len(), 1, "one writes at once");
-    s.key(Key::Escape, Modifiers::default());
-    s.run(300.0);
 }
 
 #[test]
@@ -1968,11 +1887,6 @@ fn pictures_of_the_dots() {
             s.press(dots);
             s.run(400.0);
             s.shot(&format!("dots-{who}-{dark}"));
-            if who == "claude" {
-                s.choose("Remove");
-                s.run(400.0);
-                s.shot(&format!("dots-remove-{dark}"));
-            }
             s.key(Key::Escape, Modifiers::default());
             s.run(300.0);
         }
@@ -1980,37 +1894,31 @@ fn pictures_of_the_dots() {
     }
 }
 
-/// All that one does with a provider is behind the three dots of its card.
+/// Switching begins at the card, and stands there with all accounts.
 #[test]
-fn the_dots_of_a_card_switch_add_sign_out_and_remove() {
+fn the_dots_of_a_card_switch_the_account() {
     let mut s = opened();
     set_up(&mut s, &[]);
     s.press("#plan-more-claude");
-    let offers = |s: &Screen| s.each("[role=\"menuitem\"]");
-    assert_eq!(
-        offers(&s),
-        [
-            "Check again",
-            "Sign in again",
-            "Rename account",
-            "Switch account",
-            "When this plan reaches its limit",
-            "Add another account",
-            "Check for updates",
-            "Remove"
-        ],
-        "its command to sign out is empty"
-    );
     s.shots("usage-more", &[(1440.0, 900.0)], 300.0);
     s.choose("Switch account");
     s.run(300.0);
     assert_eq!(s.each(".account-one b"), ["Work", "Studio", "Lessons", "Home"]);
-    s.key(Key::Escape, Modifiers::default());
+}
+
+/// From the menu of its card to its page, and there "Remove". Then back to the plans.
+fn removes(s: &mut Screen) {
+    s.press("#plan-more-pretend");
+    s.choose("Manage agents");
+    s.run(500.0);
+    if s.all("#open-program-0").is_empty() {
+        s.press("#program-0");
+        s.run(500.0);
+    }
+    s.press("#open-program-0 [data-does=remove]");
+    s.run(200.0);
+    s.press("#usage");
     s.run(300.0);
-    s.press("#plan-more-claude");
-    s.choose("Add another account");
-    s.run(300.0);
-    assert_eq!(terminals(&s), 1, "its sign-in begins beside this");
 }
 
 #[test]
@@ -2020,18 +1928,12 @@ fn a_provider_that_is_removed_comes_back_with_one_press() {
     s.until("the answer", |s| s.says(".answer").contains("There"));
     s.press("#usage");
     s.until("the plan", |s| !s.all(".usage-limit").is_empty());
-    s.press("#plan-more-pretend");
-    s.choose("Remove");
-    s.run(200.0);
-    press_line(&mut s, "Remove Pretend from Nova");
+    removes(&mut s);
     s.until("its card has gone", |s| s.all(".usage-limit").is_empty());
     s.until("it can be added", |s| s.each(".usage-join") == ["PretendAdd"]);
     s.press("#joins-pretend");
     s.until("it is there again", |s| !s.all(".usage-limit").is_empty() && s.all(".usage-join").is_empty());
-    s.press("#plan-more-pretend");
-    s.choose("Remove");
-    s.run(200.0);
-    press_line(&mut s, "Remove Pretend from Nova");
+    removes(&mut s);
     s.until("it can be undone", |s| s.window.nova.way().is_some() && s.all(".usage-limit").is_empty());
     s.live(1_000.0, |_, _| ());
     assert!(s.all(".usage-limit").is_empty(), "it stays away");

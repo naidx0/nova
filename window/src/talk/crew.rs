@@ -260,6 +260,9 @@ impl Crew {
         let (on, open, title) = button(nova, thing);
         let stack = faces && own.is_none() && ends.over < ends.all;
         let says = match (own, &broke) {
+            (Some(it), _) if nova.desk.is_fork(thing) => {
+                it.copy.as_ref().map_or_else(String::new, |it| words::copied(it, false, false))
+            }
             (Some(it), _) => it.does.clone(),
             (_, Some(broke)) => broke.clone(),
             _ if needs => words::in_short(&self.all),
@@ -282,7 +285,7 @@ impl Crew {
                 on:click={move |doc: &mut Document, ev: &mut Event| toggle(doc, ev, thing, on)}>
                 if stack {
                     {|doc: &mut Document, at| stack_of(doc, at, thing, &self.all, says.is_empty())}
-                } else { <i:{if own.is_some() { Icon::Goal } else { Icon::Users }}/> }
+                } else { <i:{match own { Some(_) if nova.desk.is_fork(thing) => Icon::Diff, Some(_) => Icon::Goal, None => Icon::Users }}/> }
                 if !says.is_empty() { <span>{says}</span> }
             </button>
         )

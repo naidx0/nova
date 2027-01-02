@@ -172,7 +172,12 @@ fn it_folds_with_the_work_that_it_came_into() {
     let mut s = screen();
     puts(&mut s, within(compacted())[..5].to_vec(), 59);
     row(&s);
-    puts(&mut s, within(compacted()), 60);
+    // Three newer ones stand under it then (#755, number 182).
+    let works = || [within(compacted()), vec![did(Tool::Read, "src/tax.ts", "30 lines")]].concat();
+    puts(&mut s, works(), 60);
+    // Those that came at once wait for a second until they have their place.
+    crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
+    s.run(600.0);
     assert!(!s.text().contains("Memory compacted"), "{}", s.text());
     s.press(".told-quiet[aria-expanded=false]");
     s.run(600.0);
@@ -180,7 +185,7 @@ fn it_folds_with_the_work_that_it_came_into() {
     s.press(".told-quiet[aria-expanded=true]");
     s.run(600.0);
     assert_eq!(s.all(".told-chapter").len(), 1, "what it said first is still over all of it: {}", s.text());
-    let mut all = within(compacted());
+    let mut all = works();
     all.extend([words("Both show the same total now."), ended()]);
     puts(&mut s, all, 61);
     let here = thing(&s);

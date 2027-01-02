@@ -173,6 +173,11 @@ impl Used {
         self.verb[2] == "Read" || self.verb[2] == SEARCH[2]
     }
 
+    /// One step there, the same before it and after: "Read Receipt is one cent short", "Search for cent".
+    pub fn does(&self, place: &str, of: &str) -> String {
+        self.alone(self.verb[0], place, of)
+    }
+
     /// The same while it is at it: "Reading Receipt is one cent short", "Searching for cent".
     pub fn now(&self, place: &str, of: &str) -> String {
         self.alone(self.verb[1], place, of)

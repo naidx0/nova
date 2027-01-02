@@ -31,6 +31,8 @@ fn hears(t: &mut Told, body: Body) {
     t.n += 1;
     let n = t.n;
     t.hears(ItemId::new(), n, body, 0);
+    // Each step stands a second before it makes way for the next, so the clock at the wall goes on with what comes.
+    crate::nova::WALL.set(Some(crate::nova::now() + 1_000));
 }
 
 fn follows(t: &Told) -> bool {
@@ -51,10 +53,16 @@ fn reads(t: &mut Told) -> Option<(NodeId, f32)> {
     whole.min_by(|a, b| a.1[1].total_cmp(&b.1[1])).map(|(node, it)| (node, it[1]))
 }
 
-/// How far the end of the last row is under the upper edge of the box.
+/// How far the end of the last row is under the upper edge of the box. The last step of a part that goes on has the room of the next ones
+/// under it (182, #755), and nobody misses what is empty: of that row its end is that of what stands in it, with the air under that.
 fn hides(t: &mut Told) -> f32 {
-    let rows = t.s.all(".talk-row");
-    let end = rows.into_iter().map(|it| t.s.rect(it)).map(|it| it[1] + it[3]).fold(f32::NEG_INFINITY, f32::max);
+    let ends = |s: &mut crate::tests::Screen, it| s.rect(it)[1] + s.rect(it)[3];
+    let end = |s: &mut crate::tests::Screen, row| {
+        let (all, whole) = (s.window.ui.children(row).to_vec(), ends(s, row));
+        let drawn = all.into_iter().map(|it| ends(s, it)).fold(f32::NEG_INFINITY, f32::max) + 6.0;
+        if s.window.ui.has_class(row, "row-live") { whole.min(drawn) } else { whole }
+    };
+    let end = t.s.all(".talk-row").into_iter().map(|it| end(&mut t.s, it)).fold(f32::NEG_INFINITY, f32::max);
     end - t.s.rect(t.s.one(".dock"))[1]
 }
 
@@ -171,9 +179,9 @@ fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
             t.s.run(1_000.0);
         };
         press(&mut t);
-        // The next step comes while nobody is at this one, and it stays, for it is open.
+        // Three more come while nobody is at this one, and it stays, for it is open.
         t.s.over_nothing();
-        hears(&mut t, Body::Call(read("src/second.ts")));
+        ["second", "third", "fourth"].map(|it| hears(&mut t, Body::Call(read(&format!("src/{it}.ts")))));
         t.s.run(1_000.0);
         press(&mut t);
         let line = |t: &Told| t.s.all(".told-quiet")[0];
@@ -183,8 +191,13 @@ fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
             t.s.over_nothing();
         }
         if presses {
-            let line = line(&t);
-            t.s.press_with(line, PointerButton::Primary);
+            // It has one step alone, which opens in its place. Once the pointer left it has both, and each has its line.
+            let (line, mut worst) = (line(&t), Worst::default());
+            self::presses(&mut t, line, &mut worst, &format!("goes: {goes}"));
+            assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
+            let what = if goes { ".told-does" } else { ".told-came" };
+            assert!(t.s.each(what).join("").contains("first.ts"), "goes: {goes}, {:?}", t.s.each(".talk-row"));
+            continue;
         }
         for picture in 0..60 {
             let now = t.s.rect(line(&t))[1];
@@ -192,6 +205,60 @@ fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
             t.s.frame();
         }
         assert_eq!(says(&t, line(&t)), "Read 1 file, ran 1 command", "and then it is in its line");
+    }
+}
+
+/// What one opened while it went on one can shut when the turn is over. A press led to the file then, and it stood open for good (182,
+/// #755, storm 28).
+#[test]
+fn a_step_that_one_opened_can_be_shut_when_the_turn_is_over() {
+    let mut t = Told::new();
+    hears(&mut t, Body::Call(read("src/first.ts")));
+    hears(&mut t, Body::Call(read("src/second.ts")));
+    t.s.run(1_000.0);
+    let last = |t: &Told| *t.s.all(".told-does").last().unwrap();
+    let line = last(&t);
+    t.s.press_with(line, PointerButton::Primary);
+    t.s.run(600.0);
+    hears(&mut t, words("All of it works."));
+    hears(&mut t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+    t.run = Some(RunId::new());
+    hears(&mut t, super::film_tests::said("And now the next thing."));
+    t.s.run(1_000.0);
+    assert!(t.s.says(".told-came").contains("second.ts"), "it stays open: {:?}", t.s.each(".talk-row"));
+    let line = last(&t);
+    let open = t.s.window.ui.attr(line, "aria-expanded").and_then(|it| it.text().map(|it| it.to_string()));
+    assert_eq!(open.as_deref(), Some("true"), "and says so");
+    t.s.press_with(line, PointerButton::Primary);
+    t.s.run(1_000.0);
+    assert!(t.s.all(".told-came").is_empty(), "{:?}", t.s.each(".talk-row"));
+}
+
+/// Who shut a step at the end keeps it under the pointer, with a little of the room that its part has under the box. They read the end as
+/// before, and each step that comes is in sight (182, #755, storm 68).
+#[test]
+fn who_shut_a_step_at_the_end_sees_each_one_that_comes() {
+    for before in 0..4 {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+        hears(&mut t, words("Now the shop."));
+        (0..=before).for_each(|n| hears(&mut t, Body::Call(read(&format!("src/first-{n}.ts")))));
+        t.s.run(1_000.0);
+        for _ in 0..2 {
+            let line = *t.s.all(".told-does").last().unwrap();
+            t.s.press_with(line, PointerButton::Primary);
+            t.s.run(1_000.0);
+        }
+        t.s.over_nothing();
+        let mut hidden = vec![];
+        for n in 0..8 {
+            hears(&mut t, Body::Call(ran(&format!("npm run part-{n}"), "9 passed")));
+            t.s.run(1_000.0);
+            assert!(t.s.each(".told-does").last().unwrap().contains(&format!("part-{n}")));
+            hidden.push(hides(&mut t));
+        }
+        assert!(hidden.iter().all(|it| *it <= 1.0), "{before} before it: {hidden:?}");
     }
 }
 
@@ -213,8 +280,9 @@ fn a_line_that_one_shuts_keeps_its_place_under_a_step_that_stays_open() {
     hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
     hears(&mut t, Body::Call(read("src/first.ts")));
     hears(&mut t, Body::Call(ran("npm run mill", "29 passed")));
-    // The newest one has its line for itself.
+    // The last three have their lines for themselves.
     hears(&mut t, Body::Call(ran("npm run bakery", "19 passed")));
+    ["second", "third"].map(|it| hears(&mut t, Body::Call(read(&format!("src/{it}.ts")))));
     t.s.run(1_000.0);
     let find = |t: &mut Told, says: &str| {
         let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does)");
@@ -294,7 +362,7 @@ fn a_step_that_waited_becomes_the_line_where_it_stands() {
     t.s.run(1_000.0);
     t.s.over_nothing();
     hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
-    hears(&mut t, Body::Call(read("src/last.ts")));
+    ["second", "third", "last"].map(|it| hears(&mut t, Body::Call(read(&format!("src/{it}.ts")))));
     t.s.run(1_000.0);
     press(&mut t, "first.ts");
     t.s.run(1_000.0);

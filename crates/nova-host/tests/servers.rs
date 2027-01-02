@@ -14,6 +14,8 @@ use crate::house;
 mod crosses;
 #[path = "servers/linear.rs"]
 mod linear;
+#[path = "servers/long.rs"]
+mod long;
 #[path = "servers/once.rs"]
 mod once;
 #[path = "servers/pressed.rs"]
@@ -26,6 +28,8 @@ mod reads;
 mod search;
 #[path = "servers/sign_in.rs"]
 mod sign_in;
+#[path = "servers/signed_out.rs"]
+mod signed_out;
 #[path = "servers/slack.rs"]
 mod slack;
 #[path = "servers/uses.rs"]

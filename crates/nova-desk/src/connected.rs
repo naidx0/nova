@@ -578,7 +578,7 @@ impl Connected {
             Works::No(why) => (BAD, why.clone()),
             Works::Yes if self.adds.no_mail(d, it) => (IDLE, "connected, but Nova found no email in it".into()),
             Works::Trying | Works::Yes if lacks => {
-                return stands(title, BAD, good, (!brings::changed(it)).then_some(("Try again", Does::Look)));
+                return stands(title, BAD, good, (!brings::changed(it)).then_some(("Retry", Does::Look)));
             }
             Works::Trying | Works::Yes => (GOOD, good),
         };
@@ -800,7 +800,7 @@ fn runs_with(why: &str) -> Option<(&'static str, &'static str)> {
 }
 
 const LOOK: (&str, Does) = ("Check again", Does::Look);
-const AGAIN: Pill = Some(("Try again", Does::Look));
+const AGAIN: Pill = Some(("Retry", Does::Look));
 
 pub const STARTS: &str = if cfg!(windows) { "starts with Windows" } else { "starts with your Mac" };
 
@@ -889,7 +889,12 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if !it.stuck.is_empty() => (
             GOOD,
             it.stuck.clone(),
-            Some(if it.renew.is_empty() { LOOK } else { ("Update", Does::Run(it.renew.clone())) }),
+            match () {
+                // It comes by itself, and a press would change nothing.
+                () if it.stuck == nova_model::waits_for_idle(&it.newer) => None,
+                () if it.renew.is_empty() => Some(("Retry", Does::Renew(at))),
+                () => Some(("Update", Does::Run(it.renew.clone()))),
+            },
         ),
         Is::Good if !it.newer.is_empty() => {
             let about = format!("{}, {} available", version(d, at, row).unwrap_or_default(), it.newer);

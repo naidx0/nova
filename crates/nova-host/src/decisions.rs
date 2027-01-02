@@ -31,6 +31,7 @@ use nova_model::{
     Who, WorkspaceId, servers::May,
 };
 use nova_store::{Error, Keep, News, Result, Wait, Write, now};
+pub(crate) use outside::has_left;
 use outside::{Going, Held, Out};
 pub use outside::{Source, clean, nothing_goes, watch};
 pub use pages::Pages;
@@ -88,6 +89,12 @@ impl Control {
         self.looks.subscribe()
     }
 
+    /// Whether this command signs in at GitHub. On Windows the program can stand there with its whole place, in quotes.
+    pub(crate) fn signs_in(&self, command: &str) -> bool {
+        let command = command.replace(".exe\"", "");
+        lock(&self.sources).iter().filter_map(|it| it.sign_in()).any(|it| command.contains(it))
+    }
+
     pub fn was_tried(&self, name: &'static str) {
         self.tried.send_modify(|all| *all.entry(name).or_default() += 1);
     }
@@ -104,6 +111,9 @@ struct Behind {
     /// The second choice tells the whole talk again, to whoever is signed in there now.
     #[serde(skip_serializing_if = "Option::is_none")]
     anew: Option<trouble::Anew>,
+    /// Who is to begin without its memory of this session, when the person chose the second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh: Option<(ThingId, String)>,
     /// What each choice does, in their order.
     deeds: Vec<Deed>,
     /// The person took back what a rule decided, so no rule decides it again.
@@ -298,6 +308,9 @@ fn follow(w: &mut Write, id: DecisionId, source: &str, behind: &mut Behind, choi
     }
     if let Some(it) = behind.anew.as_ref().filter(|_| choice == 1) {
         it.tells(w)?;
+    }
+    if let Some((thing, agent)) = behind.fresh.as_ref().filter(|_| choice == 1) {
+        crate::mends::wants_anew(w, *thing, agent)?;
     }
     match behind.deeds.get_mut(choice as usize) {
         None | Some(Deed::Nothing | Deed::Where { .. }) => Ok(()),
@@ -615,7 +628,7 @@ pub fn calms(w: &mut Write, routine: RoutineId) -> Result<()> {
     trouble::pass(w, routine.went_wrong())
 }
 
-pub use trouble::{all_stay, chose, needs_newer, plain, refuses, refuses_no_more, stopped, went_well};
+pub use trouble::{all_stay, chose, refuses, refuses_no_more, stopped, told, went_well};
 
 /// After every write, under its lock: whether there is something to do here.
 pub fn heard(host: &Host, news: &News) {

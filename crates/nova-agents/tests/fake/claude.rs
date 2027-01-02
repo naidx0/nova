@@ -36,6 +36,8 @@ struct Claude {
     dollars: f64,
     /// In its memory. An old one does not say so.
     used: u64,
+    /// Its plan is at its end when it compacts.
+    no_plan: bool,
     old: bool,
     /// It does not say how small its memory got.
     silent_size: bool,
@@ -112,6 +114,10 @@ fn main() {
     }
     let start = start();
     let after = |name: &str| args.iter().position(|arg| arg == name).map(|at| args[at + 1].clone()).unwrap_or_default();
+    if start == "older" {
+        eprintln!("error: unknown option '--resume-session-at'");
+        std::process::exit(1);
+    }
     if start == "lost" {
         send(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "total_cost_usd": 0,
             "errors": ["No conversation found with session ID: s1"], "startup_failure_reason": "resume_target_not_found"}));
@@ -170,6 +176,7 @@ fn main() {
         dollars,
         used: 0,
         old: start == "old",
+        no_plan: start == "no plan",
         silent_size: start == "unsized",
         offers: false,
         no: 0,
@@ -736,6 +743,10 @@ impl Fake for Claude {
             End::Failed(words) => {
                 json!({"is_error": true, "result": words, "api_error_status": 500, "terminal_reason": "api_error"})
             }
+            End::NoAnswer(mut says) => {
+                (says["is_error"], says["terminal_reason"]) = (true.into(), "api_error".into());
+                says
+            }
             End::Limit => {
                 let (kind, says) = reached();
                 let mut info = json!({"status": "rejected", "resetsAt": 1_800_000_000});
@@ -751,6 +762,16 @@ impl Fake for Claude {
     fn shortens(&mut self) {
         let little = self.used == 0;
         self.began();
+        // It asks its model for the summary, so its plan can be at its end. It calls that no error.
+        if self.no_plan {
+            send(
+                json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1_800_000_000}}),
+            );
+            self.running = false;
+            let says = "You've hit your session limit \u{b7} resets 3:45pm";
+            return send(json!({"type": "result", "subtype": "success", "is_error": false, "result": says,
+                "terminal_reason": "completed", "total_cost_usd": self.dollars, "usage": {}, "user_message_uuids": [self.prompt]}));
+        }
         if !little {
             self.boundary("manual");
         }
@@ -825,10 +846,18 @@ impl Fake for Claude {
             self.model,
             self.effort,
             if self.args.iter().any(|it| it == "--fork-session") {
-                format!("copy of {}", self.after("--resume"))
+                let place = Some(self.after("--resume-session-at")).filter(|it| !it.is_empty());
+                let place = place.map_or_else(String::new, |it| format!(" at {it}"));
+                format!("copy of {}{place}", self.after("--resume"))
             } else {
                 self.after("--resume").into()
             },
         )
     }
 }
+
+/// As it says that since 2.1: the words around it are for itself alone.
+const SUMMED: &str = "This session is being continued from a previous conversation that ran out of context. The summary below \
+                      covers the earlier portion of the conversation.\n\nThey said hello.\n\nIf you need specific details \
+                      from before compaction (like exact code snippets, error messages, or content you generated), read the \
+                      full transcript at: /home/somebody/.claude/projects/shop/s1.jsonl";

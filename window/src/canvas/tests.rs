@@ -789,7 +789,7 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
     }
     s.until("they are lit", |s| lit(s) == 4);
     // The step that was pressed: beside the drawing the talk is narrower, and its line can be out of sight (#730).
-    assert!(said.contains("Drew 4 shapes on Launch"), "{said}");
+    assert!(said.contains("Draw 4 shapes on Launch"), "{said}");
     assert!(!said.contains(".stx") && !said.contains("\u{2212}"), "{said}");
 }
 
@@ -2041,7 +2041,7 @@ fn an_agent_points_at_what_it_talks_about() {
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
     crate::talk::tests::later(&mut s);
     crate::talk::tests::opens_work(&mut s);
-    s.until("it says so", |s| s.text().contains("Showed Checkout on Checkout"));
+    s.until("it says so", |s| s.text().contains("Show Checkout on Checkout"));
     assert_eq!(view_of(&s, thing).editor().doc().snapshot(), was);
     s.say(&steps("Drawing", serde_json::json!([{"show": "Nowhere"}])));
     s.until("it hears why", |s| s.text().contains("There is no shape Nowhere"));
@@ -3220,9 +3220,10 @@ fn an_agent_draws_on_one_that_comes_in_the_same_breath() {
     holds(&mut s, &file, 1);
 }
 
-/// The list waits for words that are still on their way to the eye, and so does who asks for what is in it.
+/// What is new in the list does not wait for the words of another session, and who asks for it gets it at once. Until 0.0.15
+/// all of the list waited until those words had come to the eye.
 #[test]
-fn an_agent_draws_on_one_whose_list_waits_for_words() {
+fn an_agent_draws_on_one_that_came_while_words_were_written() {
     use nova_model::{Down, ItemId, Row};
     let (mut s, work) = begun();
     let (it, ask, file) = one_that_just_came(&s, &work);
@@ -3239,7 +3240,7 @@ fn an_agent_draws_on_one_whose_list_waits_for_words() {
         Down::Page(ask),
     ];
     s.window.nova.hear(crate::nova::HERE, all);
-    assert!(s.window.nova.desk.thing(new).is_none(), "nothing waits, so it proves nothing");
+    assert!(s.window.nova.desk.thing(new).is_some(), "it waits for words that are not about it");
     // The agent gave this one up before it was begun.
     s.window.nova.hear(crate::nova::HERE, vec![Down::PageCut { id: not }]);
     s.until("an answer", |s| answer(s, id).is_some());

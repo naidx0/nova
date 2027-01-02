@@ -129,6 +129,8 @@ pub struct Puppet {
     pub sign_in: Mutex<Option<String>>,
     /// Nobody is signed in to it, as its program says when it is looked at.
     pub out: AtomicBool,
+    /// Whose logs say what was used in it. Nothing: nobody writes that down.
+    pub logs: Mutex<Option<Arc<dyn Agent>>>,
     started: mpsc::UnboundedSender<Program>,
 }
 
@@ -184,6 +186,7 @@ impl Puppet {
             who_waits,
             sign_in,
             out,
+            logs: Mutex::default(),
             started,
         };
         (Arc::new(new), Programs(programs))
@@ -198,6 +201,15 @@ impl Agent for Puppet {
     fn hears_anew(&self) -> bool {
         // One with this name was told all of it once, as some programs are.
         self.name != "goes on"
+    }
+
+    fn logs(&self, home: &Path) -> Option<nova_agents::Logs> {
+        self.logs.lock().unwrap().as_ref()?.logs(home)
+    }
+
+    fn forks(&self) -> bool {
+        // One with this name can only be told what was said.
+        self.name != "tells"
     }
 
     fn keeps_start(&self) -> bool {

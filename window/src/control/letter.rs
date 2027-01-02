@@ -629,7 +629,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
             }
             if it.it.comes { <span class="letter-file plate letter-comes" role="status"><i:file-text/><span>"Loading attachments"</span></span> }
         </div> }
-        if let Some(wrong) = wrong { <p class="letter-wrong" role="status"><span>{wrong}</span>if again { <button class="act" data-does="again" on:click={press(move |n| n.act(|d| d.begin_again(id)))}>"Try again"</button> }</p> }
+        if let Some(wrong) = wrong { <p class="letter-wrong" role="status"><span>{wrong}</span>if again { <button class="act" data-does="again" on:click={press(move |n| n.act(|d| d.begin_again(id)))}>"Retry"</button> }</p> }
         <div class="letter-acts">
             <button class="act large main" data-does="send-letter" disabled={it.sends() || it.begins} 
                 on:pointerdown={move |doc: &mut Document, _: &mut Event| { let root = doc.root(); doc.set_state(root, Down(id)); }} on:click={move |doc: &mut Document, ev: &mut Event| presses(doc, ev, id)}>{if unknown { "Send again" } else { "Send" }}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
