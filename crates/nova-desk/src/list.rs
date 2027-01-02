@@ -235,6 +235,8 @@ pub struct Computer<'a> {
     pub made: computer::Kind,
     /// The Nova that ran there when it was last here. Nothing: it never was. See `nova_model::beside`.
     pub version: Option<&'a str>,
+    /// It answers, so that is what it has. Else that is only what it had then.
+    pub now: bool,
     /// It answered, and its Nova and this one no longer speak the same words.
     pub strange: bool,
     pub road: Option<&'a str>,
@@ -556,9 +558,29 @@ impl Desk {
         own || self.is_nova(parent)
     }
 
-    /// Each computer on which that session could be has said once what it has.
-    pub(crate) fn each_said(&self) -> bool {
-        self.hosts.iter().all(|it| it.said_all() || !it.may_say())
+    /// Each computer on which that session could be has said once what it has, or does not answer: what one has settled does not
+    /// wait for that.
+    fn each_said(&self) -> bool {
+        self.hosts.iter().all(|it| it.said_all() || !it.may_say() || it.reach == Reach::Away)
+    }
+
+    /// Its session is not known here, and a computer that has not said what it has since this one began can have it.
+    pub(crate) fn may_come(&self, it: &Thing) -> bool {
+        self.may_be_at(it).next().is_some()
+    }
+
+    /// Those computers.
+    pub(crate) fn may_be_at(&self, it: &Thing) -> impl Iterator<Item = usize> {
+        let made = it.made - self.host_of(it.id.0).map_or(0, |h| self.hosts[h].fast);
+        let lost = it.from.is_some_and(|of| self.places.lost.contains(&of));
+        self.hosts.iter().enumerate().filter(move |(_, host)| !lost && host.may_have(made)).map(|(h, _)| h)
+    }
+
+    /// The person has more than one computer. This helps a session that none of them has here, and nobody knows yet that it
+    /// is gone.
+    pub(crate) fn helps_unseen(&self, it: &Thing) -> bool {
+        let of = it.from.filter(|_| it.is_thread() && !it.pinned && it.group.is_none());
+        of.is_some_and(|of| self.thing(of).is_none() && !self.is_nova(of)) && self.may_come(it)
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
@@ -677,7 +699,7 @@ impl Desk {
     }
 
     /// Whom or what it waits for while it does nothing itself.
-    pub(crate) fn waits_on(&self, thing: &Thing) -> String {
+    pub fn waits_on(&self, thing: &Thing) -> String {
         let goes_on = |it: &&Thing| it.from == Some(thing.id) && goes_on(it, self.now);
         let mut helpers = self.rows.kin(thing.id).filter(goes_on);
         match (helpers.next(), helpers.count()) {
@@ -792,6 +814,7 @@ impl Desk {
             laptop: h.laptop,
             made,
             version: (!h.version.is_empty()).then_some(&*h.version),
+            now: h.reach == Reach::Here,
             strange: h.reach == Reach::Away && h.trouble == words::STRANGE,
             road: h.road.as_deref(),
             reach,

@@ -162,6 +162,13 @@ pub struct Engine {
     pub carry_fails: Vec<(String, String)>,
     /// The other computer went away before these.
     pub carry_waits: Vec<String>,
+    /// What another computer put in the place of something here, and what stands in two skills.
+    pub carry_swaps: Vec<carry::Swapped>,
+    pub carry_words: Vec<carry::Words>,
+    /// Why nothing goes back now.
+    pub carry_stuck: Option<String>,
+    /// And nothing of it is kept any more.
+    pub carry_gone: bool,
     /// Skills that the person changed since they came.
     pub skills_changed: Vec<String>,
 }
@@ -245,6 +252,10 @@ impl Engine {
             carry_asked: vec![],
             carry_fails: vec![],
             carry_waits: vec![],
+            carry_swaps: vec![],
+            carry_words: vec![],
+            carry_stuck: None,
+            carry_gone: false,
             skills_changed: vec![],
             given: HashMap::new(),
             full: false,
@@ -658,19 +669,36 @@ impl Engine {
                     return true;
                 }
                 if let Get::Carry(ask) = &get {
-                    self.carry_asked.push(ask.clone());
+                    // What a window asks by itself when it begins.
+                    if *ask != carry::AskCarry::Swaps {
+                        self.carry_asked.push(ask.clone());
+                    }
                     let came = |it: &carry::Ticked| {
                         let why = self.carry_fails.iter().find(|no| no.0 == it.key).map(|no| no.1.clone());
                         let has_id = matches!(it.kind, carry::Carries::Plugin | carry::Carries::Service);
                         let waits = self.carry_waits.contains(&it.key);
                         let why = why.or(waits.then(|| "The other computer is offline.".into()));
                         let id = (has_id && why.is_none()).then(Uuid::now_v7);
-                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits }
+                        let over = it.over.as_ref().filter(|it| it.stays != carry::Stays::Both);
+                        let swap = over.filter(|_| why.is_none()).map(|it| Uuid::new_v5(&it.here, b"swap"));
+                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits, swap }
                     };
                     let got = match ask {
                         carry::AskCarry::Has(_) => Ok(carry::GotCarry::Has),
                         carry::AskCarry::From { .. } => self.carries.clone().map(carry::GotCarry::There),
                         carry::AskCarry::Bring { all, .. } => Ok(carry::GotCarry::Came(all.iter().map(came).collect())),
+                        carry::AskCarry::Swaps => Ok(carry::GotCarry::Swaps(self.carry_swaps.clone())),
+                        carry::AskCarry::Set(_) => Ok(carry::GotCarry::Has),
+                        carry::AskCarry::Undo { here, there, .. } => {
+                            let one = |id: &Uuid| {
+                                let away = self.carry_waits.iter().any(|_| there.contains(id));
+                                let why = away.then(|| "The other computer is away.".into());
+                                let why = why.or(self.carry_stuck.clone());
+                                carry::Undone { id: *id, why, waits: away, gone: self.carry_gone }
+                            };
+                            Ok(carry::GotCarry::Undone(here.iter().chain(there).map(one).collect()))
+                        }
+                        carry::AskCarry::Words { .. } => Ok(carry::GotCarry::Words(self.carry_words.clone())),
                     };
                     line.down.push_back(Down::Got { id, got: got.map(Got::Carry) });
                     return true;
@@ -1870,6 +1898,7 @@ impl Link {
             | Down::Waits(_)
             | Down::Renewal(_)
             | Down::ComesNewest
+            | Down::Swaps
             | Down::Clock(_)
             | Down::Busy(_) => true,
         }

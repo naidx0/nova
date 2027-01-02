@@ -155,6 +155,8 @@ pub struct Helper {
     pub busy: bool,
     /// Its model and effort, and how full its memory is, as far as its program says so.
     pub by: String,
+    /// The same for who points at it, and as long as nobody has said a model yet the name of its program.
+    pub model: String,
     pub full: Option<f32>,
     pub failed: bool,
     /// The limit of its plan is reached, which is no fault.

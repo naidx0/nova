@@ -2,7 +2,8 @@
 
 use crate::{Absent, Desk, HERE, Helper, Show, View, chat::Slot, words};
 use nova_model::{
-    Body, Fares, Host, Item, ItemId, Kind, Lies, Mark, Ms, Pick, Ran, Rights, Thing, ThingId, Work, of_account,
+    Body, Fares, Host, Item, ItemId, Kind, Lies, Mark, Ms, Pick, Ran, Rights, Thing, ThingId, Work, computer,
+    of_account,
 };
 
 const CLOUD: &str = "Cloud";
@@ -17,10 +18,14 @@ pub(crate) fn agent_of(it: &Thing) -> Option<&str> {
 /// On which computer one ran.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RanOn {
+    /// Identity of the computer, independent of its display name.
+    pub host_id: Option<nova_model::HostId>,
     /// In words: the whole name, "Follows DESKTOP", "Cloud" or "Not known".
     pub says: String,
     /// The same as short as a line has it. Nothing when nobody wrote it down.
     pub nick: String,
+    /// What kind of computer that is, for its sign. Nothing when it is none, or nobody knows.
+    pub made: Option<computer::Kind>,
     /// It only watches what goes on there, and that one is away.
     pub away: Option<Absent>,
 }
@@ -105,6 +110,19 @@ impl Desk {
         Some((of_account(&agent).0.to_owned(), model))
     }
 
+    /// Its model for who points at it, and the name of its program as long as nobody has said one.
+    pub fn runs_as(&self, id: ThingId) -> String {
+        let Some(it) = self.thing(id) else { return String::new() };
+        // Whoever is at it may be another one than who answered last.
+        let other = |who: &&Pick| it.busy() && it.answers.as_ref().is_some_and(|it| it.agent != who.agent);
+        let known = match it.at_it.as_ref().filter(other) {
+            Some(who) => Some((who.agent.clone(), who.model.as_ref().map(|it| self.model_called(id, it)))),
+            None => self.agent_and_model(id),
+        };
+        let Some((agent, model)) = known else { return String::new() };
+        model.unwrap_or_else(|| self.agent_called(id, &agent))
+    }
+
     /// On which computer one ran last. The one place that says so. Nothing: it has not begun, and what is planned is no fact.
     pub fn where_it_ran(&self, id: ThingId) -> Option<RanOn> {
         let it = self.thing(id)?;
@@ -113,18 +131,26 @@ impl Desk {
             return Some(self.followed(what));
         }
         if it.cloud {
-            return Some(RanOn { says: CLOUD.into(), nick: CLOUD.into(), away: None });
+            return Some(RanOn { host_id: None, says: CLOUD.into(), nick: CLOUD.into(), made: None, away: None });
         }
         // Known before it begins, and when an older engine there wrote nothing down.
         if let Some(on) = self.works_on(it) {
-            return Some(RanOn { says: on.name.into(), nick: on.nick, away: None });
+            return Some(RanOn {
+                host_id: it.on.as_ref().map(|it| it.host.id),
+                says: on.name.into(),
+                nick: on.nick,
+                made: Some(on.made),
+                away: None,
+            });
         }
         match it.ran.last() {
             Some(ran) => Some(self.ran_there(&ran.host)),
             // The owner's engine tells a guest nothing of it.
             None => (!it.busy() && !self.is_guest(id)).then(|| RanOn {
+                host_id: None,
                 says: words::NOT_KNOWN.into(),
                 nick: String::new(),
+                made: None,
                 away: None,
             }),
         }
@@ -132,7 +158,9 @@ impl Desk {
 
     fn ran_there(&self, host: &Host) -> RanOn {
         let (says, nick) = self.names_of(host);
-        RanOn { says, nick, away: None }
+        let here = self.hosts.iter().position(|it| it.id == Some(host.id)).map(|h| self.computer(h).made);
+        let made = here.or(host.made).unwrap_or_else(|| computer::kind(&host.name, host.laptop));
+        RanOn { host_id: Some(host.id), says, nick, made: Some(made), away: None }
     }
 
     /// Whoever started it wrote down what it watches. When that is the name of a computer that this window knows, that one is meant.
@@ -142,10 +170,13 @@ impl Desk {
                 .iter()
                 .any(|it| it.eq_ignore_ascii_case(what))
         };
-        let h = (0..self.hosts.len()).find(is);
+        let mut matches = (0..self.hosts.len()).filter(is);
+        let h = matches.next().filter(|_| matches.next().is_none());
         RanOn {
+            host_id: h.and_then(|h| self.hosts[h].id),
             says: format!("Follows {what}"),
             nick: h.map_or_else(|| what.into(), |h| self.nick(h)),
+            made: h.map(|h| self.computer(h).made),
             away: h.and_then(|h| self.absent(h)),
         }
     }
@@ -338,7 +369,7 @@ impl Desk {
     }
 
     /// By the name that people know, also when it is on no computer that this window sees.
-    fn agent_called(&self, id: ThingId, agent: &str) -> String {
+    pub(crate) fn agent_called(&self, id: ThingId, agent: &str) -> String {
         let agent = of_account(agent).0;
         let here = self.agents(id).into_iter().flatten().find(|it| it.name == agent).map(|it| it.label.as_str());
         here.or_else(|| crate::known::label(agent)).unwrap_or(agent).to_owned()

@@ -22,6 +22,7 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{drawn_in, hand, item, press, soon, taken};
 use crate::start::Icon;
+use crate::talk::crew;
 use crate::{float, left, marks, moving, pages, reach, rove, signs};
 
 mod all;
@@ -923,7 +924,8 @@ const SWEEP: &str = "Close unused tabs";
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, view: View, calls: bool) -> NodeId {
     match marks::view(nova, view) {
         _ if let Some((agent, sign)) = helps(nova, view) => {
-            signs::helps(doc, at, agent, if calls { Sign::NeedsYou } else { sign })
+            let name = view.thing().map(|it| crew::named_of(nova, it)).unwrap_or_default();
+            signs::named(doc, at, agent, if calls { Sign::NeedsYou } else { sign }, &name)
         }
         Icon::Globe => pages::mark(doc, at, nova, view.thing(), calls),
         kind => marks::what(doc, at, kind, calls),
@@ -966,7 +968,8 @@ pub fn picture(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open) -> NodeI
         Sign::None | Sign::Seen if settled(nova, tab.main) => marks::what(doc, at, Icon::Settle, false),
         // One that helps keeps its icon in every state.
         state if let Some((agent, sign)) = helps(nova, tab.main) => {
-            signs::helps(doc, at, agent, if matches!(state, Sign::Works(_)) { sign } else { state })
+            let name = tab.main.thing().map(|it| crew::named_of(nova, it)).unwrap_or_default();
+            signs::named(doc, at, agent, if matches!(state, Sign::Works(_)) { sign } else { state }, &name)
         }
         state if marks::looks(state).1.is_some() => marks::small(doc, at, state, marks::view(nova, tab.main)),
         _ => sign(doc, at, nova, tab.main, false),

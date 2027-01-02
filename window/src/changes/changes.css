@@ -104,6 +104,10 @@
 .came .ch-mark { background: rgb(31 184 92 / 18%); }
 .went .ch-mark { background: rgb(255 107 87 / 20%); }
 .ch-after { display: block; font: var(--second); color: var(--words3); user-select: none; }
+/* One that is only read, on a sheet between other words: as high as it is, and with less room around it. */
+.ch-code.ch-slim { height: auto; }
+.ch-slim > .ch-number { width: 30px; padding-right: 8px; }
+.ch-slim > .ch-text { padding-right: 4px; }
 
 /* What the person says about a line. */
 .ch-word { padding: 6px 20px 10px 52px; }

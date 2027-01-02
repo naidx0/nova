@@ -222,8 +222,10 @@ fn in_a_window_at_rest_a_time_that_is_due_waits_for_the_others_whatever_wakes_it
 
 #[test]
 fn words_last_until_they_are_others() {
-    let all: [fn(Ms) -> String; 6] =
-        [words::ago, words::passed, words::said, words::quiet, words::last_seen, words::silent];
+    let all: [fn(Ms) -> String; 7] =
+        [words::ago, words::passed, words::said, words::quiet, words::last_seen, words::silent, |ms| {
+            words::last_had(ms, "0.0.13")
+        }];
     for says in all {
         for from in [-90_000, 0, 59_999, MINUTE, 17 * MINUTE + 5, HOUR, 30 * HOUR, 49 * HOUR, 400 * DAY] {
             let (was, until) = (says(from), lasts(from, &says(from), &says));

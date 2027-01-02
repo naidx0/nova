@@ -59,6 +59,8 @@ pub struct Group {
     pub project: Option<WorkspaceId>,
     /// The person made it here.
     pub own: bool,
+    /// No group: who stands in it helps a session that is not known here. Nobody puts anything into it.
+    pub helpers: bool,
     /// How many in it wait for the person, how many failed, and how many work.
     pub asks: u32,
     pub failed: u32,
@@ -151,6 +153,9 @@ const ALIKE: usize = 16;
 /// And so many of the end leave the beginning some room.
 const END: usize = 12;
 
+/// Whether the line for helpers of sessions that cannot be seen is open. Its words change with the computers.
+const UNSEEN: &str = " helpers";
+
 /// The network is of no use to most.
 pub(crate) const ASKED_FOR: [Fact; 1] = [Fact::Network];
 
@@ -200,7 +205,12 @@ impl Desk {
 
     /// Whether one opened it, also before the list is made anew. No name: Default.
     pub fn is_unfolded(&self, group: Option<&str>) -> bool {
-        group.map_or(!self.places.shut, |name| self.places.open.contains(name))
+        group.map_or(!self.places.shut, |name| self.places.open.contains(self.fold_of(name)))
+    }
+
+    /// Under what is kept whether this one is open.
+    fn fold_of<'a>(&self, name: &'a str) -> &'a str {
+        if self.groups.all.iter().any(|it| it.helpers && it.name == name) { UNSEEN } else { name }
     }
 
     /// And the rest of Default.
@@ -213,6 +223,7 @@ impl Desk {
         let Some(it) = self.thing(id).filter(|it| !it.pinned) else { return };
         match it.group.clone() {
             Some(name) => _ = self.places.open.insert(name),
+            None if self.helps_unseen(it) => _ = self.places.open.insert(UNSEEN.into()),
             None if self.groups.old.contains(&id) => {
                 let name = self.folder_of(it).to_owned();
                 self.places.open.insert(name);
@@ -366,6 +377,7 @@ impl Desk {
 
     /// Opens a group, or folds it again.
     pub fn fold_group(&mut self, name: &str) {
+        let name = self.fold_of(name);
         if !self.places.open.remove(name) {
             self.places.open.insert(name.into());
         }
@@ -515,11 +527,7 @@ impl Desk {
         let open = self.remember_sections();
         let helps = |t: &Thing| self.under_its_boss(t, t.pinned || t.group.is_some());
         // Whose helper it is a computer has not said yet. It has a line of its own once that session is known to be gone.
-        let said = self.each_said();
-        let nobodys = |t: &Thing| {
-            let own = t.pinned || t.group.is_some();
-            !said && !own && t.is_thread() && t.from.is_some_and(|f| self.thing(f).is_none() && !self.is_nova(f))
-        };
+        let mut unseen: Vec<Stands<'_>> = vec![];
         let mut waits: HashSet<ThingId> = HashSet::new();
         let mut all: Vec<Stands<'_>> = vec![];
         for thing in self.rows.awake() {
@@ -535,11 +543,15 @@ impl Desk {
                 continue;
             }
             // A run of a routine never stands here. When it needs the person Nova says so.
-            if self.by_itself(thing) || !needs && nobodys(thing) {
+            if self.by_itself(thing) {
                 continue;
             }
             if needs {
                 waits.insert(thing.id);
+            }
+            if self.helps_unseen(thing) {
+                unseen.push((thing, sign));
+                continue;
             }
             all.push((thing, sign));
         }
@@ -764,6 +776,7 @@ impl Desk {
                 open,
                 project: folders.get(name).copied(),
                 own: own_one && !folders.contains_key(name),
+                helpers: false,
                 asks,
                 failed,
                 stuck,
@@ -783,6 +796,33 @@ impl Desk {
         }
         if left_out > 0 || many && self.places.every {
             new.lines.push(Left::MoreFolders(left_out));
+        }
+        if !unseen.is_empty() {
+            unseen.sort_by_cached_key(|(t, _)| place(t));
+            let (asks, failed, stuck) = stuck_in(&unseen.iter().collect::<Vec<_>>());
+            let open = self.places.open.contains(UNSEEN);
+            new.lines.push(Left::Group(new.all.len()));
+            // Who needs the person is seen, whether the others are or not.
+            new.lines.extend(unseen.iter().filter(|(t, _)| open || waits.contains(&t.id)).map(|(t, _)| Left::In(t.id)));
+            let at: HashSet<usize> = unseen.iter().flat_map(|(t, _)| self.may_be_at(t)).collect();
+            let nick = at.iter().next().filter(|_| at.len() == 1).map(|h| self.nick(*h));
+            let mut name = words::unseen_helpers(nick.as_deref());
+            // The person can have a group of that name, and a press would fold both.
+            while new.all.iter().any(|it| it.name == name) {
+                name.insert_str(0, "Other ");
+            }
+            new.all.push(Group {
+                name,
+                count: unseen.len(),
+                open,
+                project: None,
+                own: false,
+                helpers: true,
+                asks,
+                failed,
+                works: unseen.iter().filter(|it| works(it)).count() as u32,
+                stuck,
+            });
         }
         new.waits = waits;
         new.ends = self.differ(&new.lines);

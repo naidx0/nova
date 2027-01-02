@@ -1,13 +1,14 @@
-//! Where and how a helper ran: the name of its computer in its line, and the rest under the pointer.
+//! Where and how a helper ran and what it does now: short in its line, and the rest under the pointer.
 
-use nova_desk::{Desk, RanOn, words};
-use nova_model::ThingId;
+use nova_desk::{Desk, Helper, RanOn, words};
+use nova_model::{Fares, Mark, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
-use crate::{clock, signs};
+use crate::start::Icon;
+use crate::{clock, marks, signs};
 
 /// A name that is wider is longer than what stands under each other begins behind.
-const LONG: usize = 1372;
+const LONG: usize = 2200;
 
 /// So many runs are told under the pointer.
 const TOLD: usize = 3;
@@ -28,7 +29,12 @@ pub fn briefly(d: &Desk, id: ThingId) -> String {
     let it = d.helper(id);
     let ended = it.and_then(|it| Some(format!("Ended {}", d.at_the_wall(it.since + it.took?))));
     let all = first.into_iter().chain(runs[before..].iter().map(says)).chain(more).chain(ended);
-    all.map(|it| format!("\n{it}")).collect()
+    let says: String = all.map(|it| format!("\n{it}")).collect();
+    // What no run says: the model that its sign names, and where it is now.
+    let on = d.where_it_ran(id).map(|it| it.says).unwrap_or_default();
+    let more: Vec<_> =
+        [d.runs_as(id), on].into_iter().filter(|it| !says.to_lowercase().contains(&it.to_lowercase())).collect();
+    if more.is_empty() { says } else { format!("\n{}{says}", more.join(", ")) }
 }
 
 /// All of it, for who hears the line.
@@ -50,37 +56,58 @@ fn wide(text: &str) -> usize {
     text.chars().map(one).sum()
 }
 
-/// How wide the longest name, model and computer of the list are. What gives way for a name is counted from these, so
-/// that it does in every line at the same place.
-pub fn columns<'a>(all: impl Iterator<Item = (&'a str, &'a str, Option<&'a RanOn>)>) -> String {
-    let long = |all: [usize; 3], (name, model, on): (&str, &str, Option<&RanOn>)| {
-        let on = on.map_or(0, |it| wide(&it.nick));
-        [all[0].max(wide(name).min(LONG)), all[1].max(wide(model)), all[2].max(on)]
+/// How wide the longest name and computer of a table are, so that each column begins at one place in all its lines.
+pub fn columns<'a>(all: impl Iterator<Item = (&'a str, Option<&'a RanOn>)>) -> String {
+    let long = |all: [usize; 2], (name, on): (&str, Option<&RanOn>)| {
+        [all[0].max(wide(name).min(LONG)), all[1].max(on.map_or(0, |it| wide(&it.nick)))]
     };
-    let [name, model, on] = all.fold([0; 3], long);
-    format!("--names: {name}; --models: {model}; --nicks: {on}")
+    let [name, on] = all.fold([0; 2], long);
+    format!("--names: {name}; --nicks: {on}")
 }
 
-/// Of one line. A name that is longer than all others takes the room in its own line alone.
-pub fn letters(name: &str) -> String {
-    format!("--name-is: {}", wide(name))
+/// What it does now, what it asks, what is missing or what came of it. Nothing of one that is done and said nothing.
+pub fn now(d: &Desk, it: &Helper) -> String {
+    let row = it.thing.and_then(|id| d.thing(id));
+    let line = || Some(it.line.clone()).filter(|it| !it.is_empty() && !words::says_nothing(it));
+    let asks = || Some(it.question.clone()).filter(|it| !it.is_empty());
+    let says = match it.fares(d.now()) {
+        Fares::Needs if it.took.is_none() => {
+            asks().or_else(|| line().filter(|_| row.is_some_and(|it| it.mark == Mark::Asks)))
+        }
+        Fares::Done => return line().unwrap_or_default(),
+        Fares::Stopped { failed: true } => line(),
+        _ if it.away.is_some() => None,
+        Fares::Works => line(),
+        // What is missing, or whom it waits for: else its line is still the last thing that it did.
+        Fares::Waits if row.is_some_and(|it| it.lacks.is_some() || it.limit.is_some()) => line(),
+        Fares::Waits => row.map(|it| d.waits_on(it)).filter(|it| !it.is_empty()),
+        _ => None,
+    };
+    says.unwrap_or_else(|| d.word_of(it).into())
 }
 
-/// Where it ran, by the name of that computer. One that is away has its sign before it.
-pub fn on(doc: &mut Document, at: NodeId, it: &RanOn) -> NodeId {
-    let away = it.away.as_ref();
+/// Where it ran, by what kind of computer that is and its name. One that is away has its sign there, and `gone` it is now.
+pub fn on(doc: &mut Document, at: NodeId, it: Option<&RanOn>, gone: Option<&nova_desk::Absent>) -> NodeId {
+    let away = gone.or(it.and_then(|it| it.away.as_ref()));
     let node = ui!(retain doc, at =>
         <span class="helpers-on">
-            if let Some(away) = away { {|doc: &mut Document, at| signs::gone(doc, at, away, false)} }
-            else { <span class="computer-name">{&it.nick}</span> }
+            if let Some(away) = away { {|doc: &mut Document, at| signs::gone(doc, at, away, gone.is_some())} }
+            else if let Some(it) = it {
+                if let Some(made) = it.made { <i:{marks::computer(made)}/> }
+                <span class="computer-name">{&it.nick}</span>
+            }
         </span>
     );
-    match away.cloned() {
-        Some(away) => {
+    match it.zip(away.cloned()).filter(|_| gone.is_none()) {
+        Some((it, away)) => {
             let says = (it.says != away.nick).then(|| format!("{}. ", it.says)).unwrap_or_default();
             clock::names(doc, node, "title", away.seen, move |ms| format!("{says}{}", away.tells(ms)));
         }
-        None => clock::forgets(doc, node, "title", &it.says),
+        // The line it stands in says where that is, and with which model.
+        None => {
+            clock::forgets(doc, node, "title", "");
+            doc.remove_attr(node, "title");
+        }
     }
     node
 }

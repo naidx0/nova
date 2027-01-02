@@ -15,11 +15,12 @@ impl Desk {
         told.chain(&self.taste.heads).filter(|it| it.rank().is_some()).max_by_key(|it| it.rank())
     }
 
-    /// The names of those that show, from top to bottom.
+    /// The names of those that show, from top to bottom. The line for helpers of sessions that cannot be seen is always the last
+    /// one and none of them.
     pub fn heads(&self) -> Vec<&str> {
         let name = |line: &Left| match *line {
             Left::Default { .. } => Some(""),
-            Left::Group(at) => Some(&*self.group(at)?.name),
+            Left::Group(at) => self.group(at).filter(|it| !it.helpers).map(|it| &*it.name),
             _ => None,
         };
         self.left().iter().filter_map(name).collect()

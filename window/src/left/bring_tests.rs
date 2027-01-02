@@ -303,6 +303,8 @@ fn the_list_offers_them_until_one_came_or_it_was_closed() {
     let mut s = begins(Screen::new());
     s.press("#bring-old");
     s.until("the session", |s| s.all(".bring-row").len() == 1);
+    // It is there a picture before it has a place.
+    s.run(300.);
     s.press(".bring-row");
     s.press("#bring-now");
     s.until("its talk", |s| s.all(".bring-sheet").is_empty() && s.text().contains("Done: Mend the checkout"));

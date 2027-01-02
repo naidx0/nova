@@ -926,7 +926,7 @@ fn first(doc: &mut Document, at: NodeId, nova: &Nova, sorts: [u32; 2], open: boo
     let heard = marks::listed(&[words::DEFAULT, &words::in_group(asks, failed, count)]);
     let says = !slim(nova) && asks + failed > 0;
     ui!(retain doc, at =>
-        <div class="first-head" class:has-stuck={says} data-place={nova.desk.group(0).map(|_| "")} on:pointerdown={|doc: &mut Document, ev: &mut Event| takes(doc, ev)}>
+        <div class="first-head" class:has-stuck={says} data-place={nova.desk.group(0).filter(|it| !it.helpers).map(|_| "")} on:pointerdown={|doc: &mut Document, ev: &mut Event| takes(doc, ev)}>
             <button id="default" class="head" aria-expanded={open.to_string()} aria-label={heard} on:click={press(|n| n.act(|d| d.fold_default()))}>
                 if slim(nova) { <span class="letters">{short(words::DEFAULT)}</span> } else { <span class="fades">{words::DEFAULT}</span>{|doc: &mut Document, at| arrow(doc, at, open)} }
                 <span class="grows"></span>
@@ -991,12 +991,12 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, it: &Group) -> NodeId {
     let naming = nova.see::<Mine>().naming.as_ref() == Some(&named);
     let (of, open) = (name.clone(), it.open && !holds_head(nova));
     ui!(retain doc, at =>
-        <div class="group-head" class:has-stuck={says} data-place={&*it.name} on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
+        <div class="group-head" class:has-stuck={says} data-place={(!it.helpers).then_some(&*it.name)} on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
             takes(doc, ev);
             let name = of.clone();
             float::asks(doc, ev, move |n, at| change::group(n, &name, at));
         }}>
-        <button id={format!("group-{name}")} class="head group" class:empty={empty} aria-label={heard} title={if slim(nova) { it.name.clone() } else { folder.unwrap_or_default() }} aria-expanded={open.to_string()}
+        <button id={format!("group-{name}")} class="head group" class:empty={empty} aria-label={heard} title={if slim(nova) { it.name.clone() } else if it.helpers { words::HELP_UNSEEN.into() } else { folder.unwrap_or_default() }} aria-expanded={open.to_string()}
             // With nothing in it there is nothing to open: a press begins there.
             on:click={press(move |n| match project.filter(|_| empty) {
                 Some(project) => begin_in(n, project),
@@ -1093,7 +1093,7 @@ fn crew(doc: &mut Document, at: NodeId, nova: &Nova, all: &[(ThingId, Fares)], g
         key: id.to_string(),
         agent: nova.desk.provider(id),
         stands: helper(fares, gone),
-        name: nova.desk.thing(id).map_or_else(String::new, |it| it.name.clone()),
+        name: crate::talk::crew::named_of(nova, id),
         thing: None,
     };
     let seen: Vec<_> = all.iter().take(many).map(one).collect();

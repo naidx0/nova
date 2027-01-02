@@ -167,7 +167,7 @@ fn lines(nova: &mut Nova, at: Under) {
 
 /// What can be done with a group.
 pub fn group(nova: &mut Nova, name: &str, at: Under) {
-    let Some(it) = (0..).map_while(|at| nova.desk.group(at)).find(|g| g.name == name) else { return };
+    let Some(it) = (0..).map_while(|at| nova.desk.group(at)).find(|g| g.name == name && !g.helpers) else { return };
     let (project, own) = (it.project, it.own.then(|| name.to_owned()));
     let into = own.clone();
     let begins = item(Icon::MessageSquare, "New session here", move |n| super::begin(n, project, own.clone()));

@@ -6215,7 +6215,7 @@ fn two_parts_of_the_work_are_a_line_each_and_open_alone() {
 }
 
 /// "See all" has everybody under each other beside the talk: who works as they were sent, then who is over, as they were sent.
-/// Since 29 December a line says it in one word, and what one can do with one is done in its talk.
+/// A line says what it does now or what came of it, and what one can do with one is done in its talk.
 #[test]
 fn all_who_help_stand_under_each_other_beside_the_talk() {
     let mut s = talk(&format!("{}help h2 fail It ran out of memory.\nhelp h4 done Fine.\nwait", many(9).1));
@@ -6234,12 +6234,12 @@ fn all_who_help_stand_under_each_other_beside_the_talk() {
     // Who failed waits for the person and is first.
     let sent: Vec<_> = [2, 0, 1, 3, 5, 6, 7, 8, 4].map(|it| format!("Look at h{it}.rs")).into();
     assert_eq!(names(&s), sent);
-    // Who is done has the green check and says how long ago that was, and no word beside it.
+    // Who is done has the green check, and what came of it.
     let last = s.all(".helpers-line")[8];
-    assert_eq!((s.each(".helpers-word").len(), s.each(".helpers-word")[0].as_str()), (8, "Failed"));
-    assert!(s.window.ui.query_all_in(last, ".helpers-word").unwrap().is_empty());
+    let words = s.each(".helpers-word");
+    assert_eq!((words.len(), &*words[0], &*words[8]), (9, "It ran out of memory.", "Fine."));
     assert_eq!(s.window.ui.query_all_in(last, ".helper-sign .done").unwrap().len(), 1);
-    assert_eq!(s.each(".helpers-line.broke .helpers-word"), ["Failed"]);
+    assert_eq!(s.each(".helpers-line.broke .helpers-word"), ["It ran out of memory."]);
     let opens = |s: &mut Screen, name: &str| {
         let at = names(s).iter().position(|it| it.contains(name)).unwrap();
         s.press_with(s.all(".helpers-line")[at], PointerButton::Primary);
@@ -6856,7 +6856,7 @@ fn a_step_of_one_builds_only_that_one() {
         std::fs::write(s.folder().join("go"), "").unwrap();
         s.until("its step", |s| {
             s.each(".helper-step").iter().any(|it| it == "Running npm test")
-                && s.each(".helpers-word").iter().filter(|it| *it == "Testing").count() == 1
+                && s.each(".helpers-word").iter().filter(|it| *it == "Running npm test").count() == 1
         });
         s.window.ui.scene(&gpu, &mut renderer);
         let (built, drawn) = (crate::tests::BUILT.get(), s.window.ui.take_paint_counts());
@@ -6995,13 +6995,14 @@ fn in_a_narrow_window_a_helper_stands_in_the_place_of_its_session() {
     assert_eq!(s.all(".session.on").len(), 1, "no session is the one that one is in");
 }
 
-/// One that is done says what it found and how long it took, as the ones at work say theirs (28 December).
+/// One that is done says what it found, and where the ones at work say their time it says "Done", and a minute later how long ago
+/// that was (185). How long it took is under the pointer.
 #[test]
 fn a_line_of_one_that_is_done_has_its_time_too() {
     let mut s = Screen::new();
     job(&mut s, 2, 1);
     let lines = s.each(".job .helper");
-    assert!(lines[0].contains("Found 2 places") && lines[0].contains("1 min"), "{lines:?}");
+    assert!(lines[0].contains("Found 2 places") && lines[0].contains("Done"), "{lines:?}");
     let times: Vec<_> = s.all(".job .helper-time").into_iter().map(|it| s.rect(it)).collect();
     assert!(times.len() == 2 && times[0][0] + times[0][2] == times[1][0] + times[1][2], "{times:?}");
 }

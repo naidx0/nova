@@ -37,6 +37,9 @@ struct Gone {
     moving: bool,
     /// Those that lead into it. Only what led nowhere without it goes with it.
     links: Vec<Link>,
+    /// Another one of its name took its place, so it is not in the list of those that went.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    swapped: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -437,6 +440,17 @@ impl Host {
         skill: &SkillId,
         is: Option<uuid::Uuid>,
     ) -> Result<(), No> {
+        self.goes_aside(id, workspace, skill, is, false)
+    }
+
+    fn goes_aside(
+        self: &Arc<Self>,
+        id: SkillGoneId,
+        workspace: WorkspaceId,
+        skill: &SkillId,
+        is: Option<uuid::Uuid>,
+        swapped: bool,
+    ) -> Result<(), No> {
         let project = self.skill_project(workspace);
         let _one = lock(&self.skills_move);
         if let Some(before) = self.gone(id)? {
@@ -474,7 +488,7 @@ impl Host {
             return Err(stays(&format!("{name} wasn't deleted because you changed it here.")));
         }
         let links = links_into(&bases, &whole);
-        let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links };
+        let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links, swapped };
         self.notes(id, Some(&gone))?;
         let away = Away::of(self, id, &gone);
         away.goes().and_then(|()| away.links_go(&gone.links)).map_err(|e| {
@@ -519,10 +533,11 @@ impl Host {
     }
 
     pub(crate) fn bring_skill(self: &Arc<Self>, id: SkillGoneId, workspace: WorkspaceId) -> Result<(), No> {
-        let project = self.skill_project(workspace)?;
+        let project = self.skill_project(workspace);
         let _one = lock(&self.skills_move);
         let gone = self.gone(id)?.filter(|it| !it.moving).ok_or_else(too_late)?;
-        if matches!(gone.skill, SkillId::Project(_)) && gone.base != project {
+        // One of the home folder is there for all projects, and comes back where there is none as well.
+        if matches!(gone.skill, SkillId::Project(_)) && gone.base != project? {
             return Err(too_late());
         }
         let away = Away::of(self, id, &gone);
@@ -537,7 +552,8 @@ impl Host {
                 return Err(clash());
             }
         } else {
-            if gone.at + KEPT <= now() {
+            // How long another one's place can be taken back is known where that is written down.
+            if !gone.swapped && gone.at + KEPT <= now() {
                 return Err(too_late());
             }
             if !gone.base.is_dir() {
@@ -557,6 +573,45 @@ impl Host {
             away.comes().map_err(|e| if there(&away.whole) { clash() } else { refused_back(&e) })?;
         }
         away.links_come(&gone.links);
+        Ok(())
+    }
+
+    /// It makes room for another one of its name, as long as it is still what the person saw.
+    pub(crate) fn puts_skill_aside(self: &Arc<Self>, id: SkillGoneId, key: &str, is: uuid::Uuid) -> Result<(), No> {
+        self.goes_aside(id, WorkspaceId(uuid::Uuid::nil()), &SkillId::Home(key.into()), Some(is), true)?;
+        self.write(Keep::Disk, |w| went(self, w, id)).map_err(crate::failed)
+    }
+
+    /// An error: nobody can tell now.
+    pub(crate) fn skill_is_aside(&self, id: SkillGoneId) -> Result<bool, No> {
+        match self.folder.join(ASIDE).join(id.to_string()).join("skill").symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if super::missing(&e) => Ok(false),
+            Err(e) => Err(refused_back(&e)),
+        }
+    }
+
+    /// What led to the one that went leads to the one in its place.
+    pub(crate) fn links_skill(self: &Arc<Self>, id: SkillGoneId) {
+        let _one = lock(&self.skills_move);
+        if let Ok(Some(gone)) = self.gone(id) {
+            Away::of(self, id, &gone).links_come(&gone.links);
+        }
+    }
+
+    /// Also when it was cut off on its way out, and as often as one likes.
+    pub(crate) fn brings_skill_again(self: &Arc<Self>, id: SkillGoneId) -> Result<(), No> {
+        if let Some(gone) = self.gone(id)?.filter(|it| it.moving) {
+            let _one = lock(&self.skills_move);
+            return match self.puts_back(id, &gone) {
+                true if there(&Away::of(self, id, &gone).whole) => Ok(()),
+                true => Err(too_late()),
+                false => Err(refused_back(&ErrorKind::Other.into())),
+            };
+        }
+        self.bring_skill(id, WorkspaceId(uuid::Uuid::nil()))?;
+        self.write(Keep::Disk, |w| came(self, w, id)).map_err(crate::failed)?;
+        self.clear_skill(id);
         Ok(())
     }
 
@@ -589,6 +644,9 @@ impl Host {
         let _one = lock(&self.skills_move);
         let Ok(all) = self.write(Keep::Soon, |w| w.all_kept::<Gone>(GONE)) else { return };
         for (id, gone) in all.into_iter().filter(|(_, it)| !it.moving && it.at + KEPT + LATER <= now()) {
+            if gone.swapped && self.swap_moves(id) {
+                continue;
+            }
             let id = SkillGoneId(id);
             self.ends_gone(id, &Away::of(self, id, &gone));
         }
@@ -631,7 +689,7 @@ impl Host {
         let mine = |(id, it): (uuid::Uuid, Gone)| {
             let (id, until) = (SkillGoneId(id), it.at + KEPT);
             let of = matches!(it.skill, SkillId::Home(_)) || it.base == project;
-            let can = of && !it.moving && until > now() && there(&Away::of(self, id, &it).skill);
+            let can = of && !it.moving && !it.swapped && until > now() && there(&Away::of(self, id, &it).skill);
             can.then_some((it.at, SkillGone { id, skill: it.skill, name: it.name, until }))
         };
         let mut gone: Vec<_> = kept.into_iter().filter_map(mine).collect();
@@ -687,7 +745,11 @@ fn tracked(project: &Path) -> HashSet<String> {
 pub async fn keep(host: Arc<Host>) {
     loop {
         let clears = host.clone();
-        let _ = tokio::task::spawn_blocking(move || clears.clear_skills()).await;
+        let clear = move || {
+            clears.clear_skills();
+            clears.clear_swaps();
+        };
+        let _ = tokio::task::spawn_blocking(clear).await;
         tokio::time::sleep(Duration::from_millis(DAY as u64)).await;
     }
 }

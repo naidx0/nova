@@ -7,44 +7,74 @@
 .helpers-back { margin-left: -6px; }
 /* The ring of the keyboard around the first one has its room. */
 .helpers-list { flex: 1; min-height: 0; padding: 8px 6px; }
+/* What one message sent. Its table stands on a ground of its own, and there is no other edge or ground in it. */
+.helpers-mission { flex: none; margin-bottom: 4px; padding: 0 6px; border-radius: 14px; transition: background-color var(--changes) var(--lands); }
+.helpers-mission.helpers-opened { --lifts: var(--kind); --ground: var(--kind); background: var(--kind); }
+.helpers-of { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 10px; border-radius: 10px; font: var(--interface); color: var(--words3); text-align: left; }
+.helpers-mission:not(.helpers-opened) > .helpers-of:hover { background: var(--soft); --ground: color-mix(in srgb, var(--words) 9%, var(--page)); }
+.helpers-of > .arrow { flex: none; display: grid; transition: transform var(--unrolls) var(--lands); }
+.helpers-of[aria-expanded="true"] > .arrow { transform: rotate(90deg); }
+.helpers-of-name { flex: 1; font: var(--name); color: var(--words); }
+.helpers-more { margin-left: 7px; }
+.helpers-when { flex: none; min-width: 76px; text-align: right; white-space: nowrap; }
+.helpers-table { padding-bottom: 6px; }
+.helpers-pills { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 0 6px; }
+.act.bare.helpers-only { border-radius: var(--r-pill); color: var(--words3); }
+.act.bare.helpers-only[aria-pressed="true"] { background: var(--soft-on); color: var(--words); }
+.helpers-many { opacity: .7; }
+/* Each column begins at one place in all lines. How wide a name and a computer are is counted in `how::wide`. */
+.helpers-line, .helpers-cols { display: grid; align-items: center; gap: var(--line-gap); width: 100%; padding: 0 10px; font: var(--interface); color: var(--words3); text-align: left;
+  grid-template-columns: 20px var(--line-name) minmax(56px, .8fr) minmax(0, 1fr) 62px; }
+.helpers-table { --line-gap: 12px; --line-name: clamp(56px, var(--names) * .01em + 6px, 32%); --line-on: clamp(88px, var(--nicks) * .01em + 26px, 120px); }
+.says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) var(--line-on) minmax(56px, .8fr) minmax(0, 1fr) 62px; }
+.helpers-cols { height: 28px; }
+.helpers-cols > span { min-width: 0; overflow: hidden; font: var(--second); white-space: nowrap; }
+.helpers-cols > :first-child { grid-column: 1 / 3; }
+.helpers-cols > :last-child { text-align: right; }
 /* Of a hundred only those near the sight are laid out and drawn. */
 .helpers-row { position: relative; border-radius: 10px; content-visibility: auto; contain-intrinsic-height: 38px; }
-.helpers-line { display: grid; align-items: center; width: 100%; height: 38px; padding: 0 10px; border-radius: 10px; font: var(--interface); color: var(--words3); text-align: left; }
-/* A name is whole while anything beside it can give way: first the name of the computer goes, all of it at once, then the model.
-   How wide they are is counted in `how::wide`. The edge where words fade goes 8 into the gap. */
-.helpers-line { --line-gap: 10px; --line-sign: 0px; --line-on: 0px; --line-end: 72px;
-  --line-rest: calc(100% - 16px - var(--line-end) - 3 * var(--line-gap) - var(--line-on));
-  --line-name: min(max(var(--names), var(--name-is)) * .01em + 6px, var(--line-rest) - var(--line-sign));
-  --line-model: calc(var(--models) * .01em + 3px); }
-.helpers-line { gap: var(--line-gap); grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(var(--line-sign), 1.35fr) var(--line-end); }
-.says-words .helpers-line { --line-end: 144px; }
-.says-where .helpers-line { --line-on: var(--line-gap); --line-nick: calc(var(--nicks) * .01em + 4px);
-  grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(clamp(var(--line-sign), var(--line-rest) - var(--line-name), var(--line-model)), 1.25fr) clamp(0px, (var(--line-rest) - var(--line-name) - var(--line-model) - var(--line-nick)) * 999, var(--line-nick)) var(--line-end); }
-.helpers-on { min-width: 0; overflow: hidden; white-space: nowrap; }
-/* What it does stands before since when, and of one that is over how long ago that was. */
-.helpers-end { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
-.helpers-word { flex: 1 0 72px; }
-.helpers-end > :last-child { flex: 1 0 auto; text-align: right; }
-/* Of one that waits: what is missing, in the place of its model, its computer and its word. */
-.helpers-line .helpers-waits { grid-column: 3 / -2; flex-wrap: nowrap; }
-.says-words .helpers-line .helpers-waits { margin-right: -80px; }
-/* These words are longer than a model, so only its own name has to be whole beside them, and not the longest of all. */
-.helpers-line:has(.helpers-waits) { --line-name: min(var(--name-is) * .01em + 6px, var(--line-rest) - var(--line-sign)); }
-/* What one can do for it comes with the pointer, over the end of the line. */
-.helpers-starts { position: absolute; display: flex; align-items: center; top: 0; right: 0; height: 38px; padding: 0 10px 0 24px; border-radius: 10px; background: linear-gradient(var(--soft), var(--soft)), var(--page); opacity: 0; pointer-events: none; }
-.helpers-row:hover > .helpers-starts, .helpers-starts:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
-.helpers-row:has(.helpers-starts):hover .helpers-line { background: var(--soft); }
-@container pane (max-width: 640px) { .helpers-row:has(.helpers-starts):hover .helpers-waits { visibility: hidden; } }
-.helpers-where { margin: 0; padding: 0 10px 6px 36px; font: var(--second); color: var(--words3); }
-.helpers-line:hover { background: var(--soft); }
-.helpers-name { min-width: 0; font: var(--name); color: var(--words); }
-/* Its words are whole, or they go under what stands before them as those of the computer do. */
-.helpers-line .helpers-model { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 0; min-width: 0; height: 18px; overflow: hidden; }
-.helpers-model > i { flex: none; width: 0; height: 18px; }
-.helpers-model > .model-words { flex: none; line-height: 18px; white-space: nowrap; }
+.helpers-line { height: 38px; border-radius: 10px; }
+.helpers-line:hover, .helpers-row:has(.helpers-starts):hover .helpers-line { background: var(--soft); }
+.helpers-line > :first-child, .helpers-line .who { width: 20px; height: 20px; }
+.helpers-name { font: var(--name); color: var(--words); }
+.helpers-on { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.helpers-on > .ico { flex: none; width: 16px; height: 16px; }
+.helpers-on > .computer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.helpers-model { min-width: 0; color: var(--words2); }
+.helpers-word { display: flex; min-width: 0; }
+.helpers-line > :last-child { text-align: right; white-space: nowrap; }
 .helpers-line.calls-you .helpers-word { color: var(--ask-words); }
 .helpers-line.broke .helpers-word { color: var(--stopped); }
-#helpers-stop { display: block; margin: 6px 0 0 26px; }
+/* In a narrow list the model stays beside the name and computer. Now has the second line, so names keep their room. */
+@container pane (max-width: 640px) {
+  .helpers-table { --line-gap: 8px; --line-name: clamp(56px, var(--names) * .01em + 6px, calc(100% - 162px)); }
+  .helpers-table.says-where { --line-name: clamp(56px, var(--names) * .01em + 6px, calc(100% - 170px - var(--line-on))); }
+  .helpers-line, .helpers-cols, .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) minmax(56px, 1fr) 62px; }
+  .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) var(--line-on) minmax(56px, 1fr) 62px; }
+  .helpers-cols > :nth-last-child(2) { display: none; }
+  .helpers-row { contain-intrinsic-height: 52px; }
+  .helpers-line { height: 52px; padding: 7px 10px; grid-template-rows: 18px 18px; row-gap: 2px; }
+  .helpers-line > .helper-sign { grid-column: 1; grid-row: 1 / 3; }
+  .helpers-line > .helpers-name { grid-column: 2; grid-row: 1; }
+  .helpers-line > .helpers-model { grid-column: 3; grid-row: 1; }
+  .says-where .helpers-line > .helpers-model { grid-column: 4; }
+  .helpers-line > .helpers-on { grid-column: 3; grid-row: 1; }
+  .helpers-line > .helpers-word { grid-column: 2 / -2; grid-row: 2; }
+  .helpers-line > .helper-time { grid-column: -2; grid-row: 1 / 3; }
+}
+/* Only the smallest panes replace computer names with their signs. */
+@container pane (max-width: 500px) {
+  .helpers-table { --line-on: 20px; }
+  .helpers-on :is(.computer-name, .fades), .helpers-col-on { visibility: hidden; }
+}
+/* What one can do for it comes with the pointer, over the end of the line. */
+.helpers-starts { position: absolute; display: flex; align-items: center; top: 0; right: 0; height: 38px; padding: 0 10px 0 24px; border-radius: 10px; background: linear-gradient(var(--soft), var(--soft)), var(--kind); opacity: 0; pointer-events: none; }
+.helpers-row:hover > .helpers-starts, .helpers-starts:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+@container pane (max-width: 640px) {
+  .helpers-starts { height: 52px; }
+  .helpers-row:has(.helpers-starts):hover .helpers-waits { visibility: hidden; }
+}
+.act.bare.helpers-stop { width: max-content; margin: 4px 0 0 calc(20px + var(--line-gap)); }
 .helpers-none { margin: 0; padding: 8px 10px; font: var(--interface); color: var(--words3); }
 .helpers-passed { flex: 0 1 auto; font: var(--second); color: var(--words3); }
 

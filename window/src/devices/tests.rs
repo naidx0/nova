@@ -1424,3 +1424,24 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
         s.run(400.0);
     }
 }
+
+/// Another window took it away while this one was shut, so what this one kept of it is of a computer that lets nobody in. What it
+/// began here waits for it no more.
+#[test]
+fn a_computer_that_was_taken_away_in_another_window_is_waited_for_no_more() {
+    let mut s = Screen::new();
+    let [gone, mine] = [1, 2].map(|n| iroh::SecretKey::from_bytes(&[n; 32]).public());
+    let bye = |words: &str| nova_model::Down::Bye { words: words.into() };
+    s.window.nova.act(|d| {
+        for road in [gone, mine] {
+            d.link(&road.to_string());
+            d.hear(&road.to_string(), bye(nova_model::AWAY));
+        }
+    });
+    let peer = Peer { id: mine, outgoing: true, incoming: true };
+    super::heard(&mut s.window.nova, vec![peer]);
+    let words = |id: EndpointId| s.window.nova.desk.computer_at(&id.to_string()).map(|it| it.words);
+    assert_eq!(words(gone).as_deref(), Some(nova_model::NO_ENTRY));
+    assert_ne!(words(mine).as_deref(), Some(nova_model::NO_ENTRY));
+    assert!(s.window.nova.desk.computer_at(HERE).is_some_and(|it| it.words != nova_model::NO_ENTRY));
+}
