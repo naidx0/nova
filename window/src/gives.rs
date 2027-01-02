@@ -445,7 +445,10 @@ pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
                 nova.tell(ELSEWHERE);
                 return false;
             }
-            if let Some((thing, began)) = begins(nova, group.clone()) {
+            let named = project_of(nova, group.as_deref());
+            let place = nova.desk.place_to_give(it, named);
+            if let Some((thing, began)) = begins_in(nova, None, group.clone().filter(|_| named.is_none())) {
+                nova.act(|d| d.begins_at(thing, place));
                 chips(nova, thing, it, true, began, plate);
             }
         }
