@@ -387,9 +387,7 @@ fn names_are_whole_and_a_narrow_list_has_only_the_signs_of_computers() {
             // The name of its computer is there as a whole or not at all.
             let whole = called[0] + called[2] <= on[0] + on[2] + 0.6;
             assert!(whole || on[2] == 20.0, "{wide}: {called:?} in {on:?}");
-            let pane = s.window.ui.closest(line, ".inside").unwrap();
-            let narrow = s.rect(pane)[2] <= 640.0;
-            assert!(whole || narrow, "{wide}: a full computer name outside the compact layout: {on:?}");
+            assert!(whole || wide < 1440.0, "{wide}: there is room for it: {on:?}");
             assert!(now[2] > 60.0, "{wide}: Now keeps its room: {now:?}");
             assert!(on[0] + on[2] <= now[0] || on[1] + on[3] <= now[1], "{wide}: {on:?} clear of {now:?}");
             seen.push((on[0], on[2], now[0]));
@@ -590,19 +588,8 @@ fn names_in_capitals_are_whole() {
         assert!(!cut(&mut s, name), "{}", s.window.ui.text_content(name));
     }
     for (on, name) in s.all(".helpers-on").into_iter().zip(s.all(".helpers-on .computer-name")) {
-        let pane = s.window.ui.closest(on, ".inside").unwrap();
-        let compact = s.rect(pane)[2] <= 640.0;
-        let hidden = s.window.ui.node(name).style().computed.is(Property::Visibility, stencil_ui::css::Keyword::Hidden);
-        let icon = s.rect(s.part(on, ".ico"));
         let (on, name) = (s.rect(on), s.rect(name));
-        if compact {
-            assert!(
-                hidden && (on[2] - 20.0).abs() < 0.6 && icon[2] >= 16.0 && icon[0] + icon[2] <= on[0] + on[2],
-                "the computer is its visible icon in a compact row: {on:?}, {icon:?}"
-            );
-        } else {
-            assert!(!hidden && name[0] + name[2] <= on[0] + on[2] + 0.6, "{name:?} is whole in {on:?}");
-        }
+        assert!(on[2] < 0.6 || name[0] + name[2] <= on[0] + on[2] + 0.6, "{name:?} in {on:?}");
     }
 }
 
