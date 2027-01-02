@@ -291,6 +291,7 @@ fn what_was_made_before_is_known_from_the_talks() {
         shown: None,
         sites: vec![],
         changed_at: None,
+        reason: None,
         seen: None,
         numbers: vec![],
     });

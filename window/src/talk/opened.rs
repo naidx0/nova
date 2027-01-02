@@ -2,26 +2,26 @@
 //! the newest step that says something. Over: a sentence for each thing that it set out to do, what it thought, the services it used,
 //! the lines it changed, and one quiet line for all else. Raw commands lie only behind that, in one block.
 
-use nova_desk::{CARD, Line, Now, OpenPlace, RowId, Uses, words};
+use nova_desk::{CARD, Line, Now, RowId, Uses, words};
 use nova_model::{Changes, ThingId, Tool};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, NodeId, ui};
 
 use super::rows::{lacks, lines, unfold};
-use super::{there, thinks};
+use super::there::{self, Leads};
+use super::thinks;
 use crate::clock;
 use crate::nova::Nova;
-use crate::press::{made, made_in};
+use crate::press::{self, made, made_in};
 use crate::signs;
 use crate::start::Icon;
-
-/// So many lines of a change stand there at once.
-const LINES: usize = 6;
 
 type At = (ThingId, RowId);
 
 /// How high one line of what goes on is.
 pub const LINE: f32 = 30.0;
+/// So long the newest line of a command stands there, or nobody could read it.
+const READS: nova_model::Ms = 1_000;
 /// What began so long ago came just now.
 const LATELY: f64 = 2_000.0;
 /// So long the open place takes to open or to close: `--place`.
@@ -30,17 +30,20 @@ pub const PLACE: f64 = 250.0;
 const SIX: f32 = 6.0 * 22.0;
 const CUT: f32 = 4.0;
 
-/// Lines, their colours, and how many more there are.
-type Says = (Vec<String>, Vec<String>, usize);
-type Next = (f64, Says);
+/// A press goes there instead of opening it. The file that it is about, which another button opens as a tab. And its sign.
+#[derive(Clone)]
+struct Way {
+    leads: Option<Leads>,
+    file: Option<String>,
+    sign: Icon,
+}
 
-/// A step as it stands there: whose it is, and from when on what it says is under it, and until when.
+/// A step as it stands there: whose it is, and from when on what it says is under it.
 struct Step {
     of: At,
     it: Now,
-    under: [f64; 2],
-    /// What is new under a line whose place was open, and from when on: of quick steps only the last one is read there.
-    next: Option<Next>,
+    under: f64,
+    way: Way,
     /// What is said of its lines that are not here.
     lacks: Option<String>,
 }
@@ -75,107 +78,64 @@ fn here(at: nova_model::Ms, now: f64, wall: nova_model::Ms) -> f64 {
     now + ((at - wall) as f64).clamp(-LATELY, CARD as f64)
 }
 
-/// From when on one has time to read what it says.
-fn opens(it: &Now, now: f64, wall: nova_model::Ms) -> f64 {
-    here(it.since + CARD, now, wall)
-}
-
-/// From when on what a step says is under it, and until when, by the clock of the document. `was`: as it was until now.
-fn under(it: &Now, was: Option<[f64; 2]>, now: f64, wall: nova_model::Ms) -> [f64; 2] {
-    const NEVER: [f64; 2] = [f64::INFINITY; 2];
+/// From when on what a step says is under it, by the clock of the document. `was`: as it was until now. Why it failed stands there
+/// at once, and what a command says only when it runs on.
+fn under(it: &Now, was: Option<f64>, now: f64, wall: nova_model::Ms) -> f64 {
     if it.open.is_some() || it.last.is_empty() {
-        return NEVER;
+        return f64::INFINITY;
     }
-    let at = |at| here(at, now, wall);
-    let from = was.map_or_else(|| opens(it, now, wall), |it| it[0]);
-    let from = if from.is_finite() { from } else { opens(it, now, wall) };
-    match it.under {
-        OpenPlace::Yes => [from, f64::INFINITY],
-        // It goes on to the next one in the moment in which it opens there. One that is only just opening then goes back: else it
-        // would push down the line that came under it.
-        OpenPlace::Until(until) => {
-            let until = was.filter(|it| it[1].is_finite()).map_or_else(|| at(until), |it| it[1]);
-            if until > now && from + PLACE <= now { [from, until] } else { NEVER }
-        }
-        OpenPlace::No => NEVER,
-    }
+    let from = if it.runs { here(it.since + CARD, now, wall) } else { now };
+    was.filter(|it| it.is_finite()).map_or(from, |was| was.min(from))
 }
 
 /// A step stands where it was done, and stays there.
-pub fn live(doc: &mut Document, node: NodeId, of: At, it: &Now, lacks: Option<String>) {
+pub fn live(
+    doc: &mut Document,
+    node: NodeId,
+    nova: &Nova,
+    of: At,
+    it: Now,
+    (leads, file): (Option<Leads>, Option<String>),
+    lacks: Option<String>,
+) {
     let now = doc.now;
     let was = doc.take_state::<Step>(node).filter(|was| was.of == of);
-    let wall = wall(doc);
-    // One that was over went into this line: what it said stands under this one now, as it stood there.
-    let gone = doc.state::<Goes>(doc.root()).is_some_and(|it| it.0 == now && it.1);
-    let more = was.as_ref().is_some_and(|was| was.it.many < it.many);
-    let had = was.as_ref().map(|it| it.under);
-    let open = had.is_some_and(|it| shows(it, now));
-    let had = if more { (open || gone).then_some([now - PLACE, f64::INFINITY]) } else { had };
-    let under = under(it, had, now, wall);
-    let (mut it, mut next) = (it.clone(), None);
-    if let Some(was) = was.as_ref().filter(|_| open) {
-        let at = if more && !gone { Some(opens(&it, now, wall)) } else { was.next.as_ref().map(|it| it.0) };
-        if let Some(at) = at.filter(|at| *at > now) {
-            let old = (was.it.last.clone(), was.it.inked.clone(), was.it.more);
-            next = Some((at, puts(&mut it, old)));
-            doc.after_for(node, at - now, move |doc| {
-                let now = doc.now + 1.0;
-                let Some(had) = doc.state_mut::<Step>(node) else { return };
-                if let Some((_, new)) = had.next.take_if(|it| it.0 <= now) {
-                    puts(&mut had.it, new);
-                    draws(doc, node);
-                }
-            });
-        }
-    }
-    let turns = under.into_iter().filter(|at| at.is_finite() && *at > now).reduce(f64::min);
-    let since = it.since;
-    doc.set_state(node, Step { of, it, under, next, lacks });
-    if let Some(at) = turns {
-        doc.after_for(node, at - now, move |doc| draws(doc, node));
+    let (wall, way) = (wall(doc), Way { leads, file, sign: icon(nova, &it) });
+    // What a command said stood for a second after its end. The next step under it goes up into its room: `takes-room`.
+    let over = was.as_ref().is_some_and(|was| !was.it.runs && was.it.wrong.is_empty() && !was.it.last.is_empty());
+    let over = over && it.last.is_empty() && it.open.is_none();
+    let (since, under) = (it.since, under(&it, was.as_ref().map(|it| it.under), now, wall));
+    doc.set_state(node, Step { of, it, under, way, lacks });
+    if under.is_finite() && under > now {
+        doc.after_for(node, under - now, move |doc| draws(doc, node));
     }
     draws(doc, node);
-    if more && gone && !open && shows(under, now) {
+    if over {
         doc.add_class(node, "told-there");
-        doc.add_class(node, "told-takes");
     }
     let came = was.is_none() && crate::nova::now() - since < LATELY as nova_model::Ms;
     comes(doc, node, came);
 }
 
-/// This stands under it now, all of it together. What stood there until now comes back.
-fn puts(it: &mut Now, says: Says) -> Says {
-    let was = (std::mem::take(&mut it.last), std::mem::take(&mut it.inked), it.more);
-    (it.last, it.inked, it.more) = says;
-    was
-}
-
 /// Whether what a step says is under it now. A timer comes a little early at times.
-fn shows(under: [f64; 2], now: f64) -> bool {
-    under[0] <= now + 1.0 && now + 1.0 < under[1]
+fn shows(under: f64, now: f64) -> bool {
+    under <= now + 1.0
 }
 
-/// A step went into the line over it in this picture, and whether what it said stood under it.
-struct Goes(f64, bool);
+/// How high a step is with what it says under it: its line, and for each of those one, in the air around them.
+pub fn high(it: &Now) -> f32 {
+    LINE + if it.last.is_empty() || it.open.is_some() { 0.0 } else { says_high(it.last.len()) }
+}
+
+/// So high are as many lines of what a command says, with the air around them: `.told-says` in `.told-room`.
+pub fn says_high(many: usize) -> f32 {
+    18.0 + 19.0 * many as f32
+}
 
 /// This step goes into the line above, or did with others: all over it stays where it is.
-pub fn joins(doc: &mut Document, gone: &[NodeId]) {
+pub fn joins(doc: &mut Document) {
     let (root, now) = (doc.root(), doc.now);
-    let open = gone.iter().any(|it| doc.state::<Step>(*it).is_some_and(|it| shows(it.under, now)));
-    doc.set_state(root, Goes(now, open));
     doc.set_state(root, GoesOn(now, None));
-}
-
-/// The line that took it, and what stood under that one, come up by the line that went.
-pub fn joined(doc: &mut Document, list: NodeId, by: f32) {
-    for node in doc.query_all_in(list, ".told-takes").unwrap_or_default() {
-        doc.remove_class(node, "told-takes");
-        let place = doc.query_all_in(node, ".told-place").unwrap_or_default().first().copied();
-        if let Some(place) = place {
-            crate::glide::goes(doc, place, Vec2::new(0.0, by), PLACE);
-        }
-    }
 }
 
 /// It came just now, and not with the talk.
@@ -194,7 +154,7 @@ pub fn takes_turn(doc: &mut Document) {
     doc.set_state(root, Turn(now));
 }
 
-fn icon(it: &Now) -> Icon {
+fn icon(nova: &Nova, it: &Now) -> Icon {
     match it.sign {
         Uses::Service(key) => crate::control::connect::mark_of(key),
         Uses::Read => Icon::FileText,
@@ -202,15 +162,15 @@ fn icon(it: &Now) -> Icon {
         Uses::Run => Icon::Terminal,
         Uses::Search => Icon::Search,
         Uses::Web => Icon::Globe,
-        Uses::Deed => Icon::Monitor,
+        Uses::Deed(did) => super::rows::deed(nova, it, did),
     }
 }
 
 /// With what came of it at its end. A press opens it, also while it runs.
 fn draws(doc: &mut Document, node: NodeId) {
     let now = doc.now;
-    let step = doc.state::<Step>(node).map(|it| (it.of, it.it.clone(), it.under, it.lacks.clone()));
-    let Some((of, it, under, lacks)) = step else { return };
+    let step = doc.state::<Step>(node).map(|it| (it.of, it.it.clone(), it.under, it.way.clone(), it.lacks.clone()));
+    let Some((of, it, under, way, lacks)) = step else { return };
     let it = &it;
     let shows = shows(under, now);
     if doc.query_all_in(node, ".told-place > .rolls.opens").is_ok_and(|it| it.is_empty() == shows) {
@@ -221,7 +181,7 @@ fn draws(doc: &mut Document, node: NodeId) {
     // Each of the two that roll has a node around it: beside each other the kit takes the second one for the first.
     ui!(retain doc, node =>
         <div class="told-now" class:told-open={it.open.is_some()} class:told-runs={it.runs}>
-            {|doc: &mut Document, at| line(doc, at, (of, it))}
+            {|doc: &mut Document, at| line(doc, at, (of, it), way.clone())}
             <div class="told-place">{|doc: &mut Document, at| crate::unroll::rolls(doc, at, shows, |doc, at| room(doc, at, |doc, at| says(doc, at, it)))}</div>
             <div>{|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open.is_some(), |doc, at| room(doc, at, |doc, at| whole(doc, at, it, lacks.as_deref())))}</div>
         </div>
@@ -233,9 +193,8 @@ fn room(doc: &mut Document, at: NodeId, draws: impl Fn(&mut Document, NodeId) ->
     ui!(retain doc, at => <div class="told-room">{|doc: &mut Document, at| draws(doc, at)}</div>)
 }
 
-fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
-    // One that says several steps opens into them.
-    let open = if it.many > 1 { it.shows } else { it.open.is_some() };
+fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now), way: Way) -> NodeId {
+    let (Way { leads, file, sign }, open) = (way, it.open.is_some());
     let changes = it.changes.filter(|_| !it.runs && it.wrong.is_empty());
     let came = if it.wrong.is_empty() && changes.is_none() { &*it.came } else { "" };
     let mut lit = None;
@@ -244,23 +203,21 @@ fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
         Some(parts) if !it.code.is_empty() => parts,
         _ => (it.words(), ""),
     };
-    let (leads, opens) = (it.leads.clone(), it.leads.is_none());
+    let opens = leads.is_none() && !it.bare;
     let node = ui!(retain doc, at =>
-        <button class="told-does" aria-expanded={opens.then(|| open.to_string())} on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
-            Some(to) => super::rows::leads(doc, of, to),
+        <button class="told-does" title={Some(it.whole.clone()).filter(|it| !it.is_empty())} disabled={leads.is_none() && it.bare} data-tab-file={file} aria-expanded={opens.then(|| open.to_string())} on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
+            Some(to) => press::open(doc, move |n| there::follow(n, of, to)),
             None => unfold(doc, ev, of, id),
         }}>
-            if it.wrong.is_empty() { <i:{icon(it)}/> } else { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
+            if it.wrong.is_empty() { <i:{sign}/> } else { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
             if !it.who.is_empty() { <span class="told-who">{&it.who}</span> }
             // What runs is one step, and so all of its words are the command or none.
             if it.runs { <span ref={&mut lit} class="fades told-what step-lit told-lit" class:told-command={!it.code.is_empty()}>{it.words()}</span> }
             else { <span class="fades told-what">{before}if !it.code.is_empty() { <span class="told-command">{&it.code}</span> }{after}</span> }
             if opens { <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span> }
             <span class="told-figure digits">
-                if it.runs { <span class="told-long">{|doc: &mut Document, at| clock::step(doc, at, it.since)}</span> }
                 if let Some(c) = changes { {|doc: &mut Document, at| lines(doc, at, c.added, c.removed)} }
                 if !it.wrong.is_empty() { <span class="told-result told-wrong">{&it.wrong}</span> } else if !came.is_empty() { <span class="told-result">{came}</span> }
-                if !it.took.is_empty() { <span class="told-took">{&it.took}</span> }
             </span>
         </button>
     );
@@ -268,19 +225,14 @@ fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
     node
 }
 
-/// The last lines of what it says, as they come: with the picture that its clock needs, however much it says. Of a change the
-/// lines that it changes.
+/// The newest line of what it says, as it comes: with the picture that its clock needs, however much it says. Of one that failed
+/// the last lines.
 fn says(doc: &mut Document, at: NodeId, it: &Now) -> NodeId {
-    let change = it.changes.is_some();
-    let of = |n: usize| if change { part(&it.last[n]) } else { ("", &**it.inked.get(n).unwrap_or(&it.last[n])) };
+    let of = |n: usize| &**it.inked.get(n).unwrap_or(&it.last[n]);
     let now = !it.runs;
-    let more = if it.more > 0 { words::many(it.more, "more line", "more lines") } else { String::new() };
     ui!(retain doc, at =>
-        <div class="told-says" class:told-code={change} class:wrong={!it.wrong.is_empty()}>
-            for n in 0..it.last.len(), key = n {
-                <div class={of(n).0}>{|doc: &mut Document, at| clock::holds(doc, at, of(n).1, now)}</div>
-            }
-            if !more.is_empty() { <p class="digits">{&more}</p> }
+        <div class="told-says" class:wrong={!it.wrong.is_empty()}>
+            for n in 0..it.last.len(), key = n { <div>{|doc: &mut Document, at| clock::holds(doc, at, of(n), READS, now)}</div> }
         </div>
     )
 }
@@ -298,7 +250,7 @@ fn whole(doc: &mut Document, at: NodeId, it: &Now, lacks: Option<&str>) -> NodeI
                 <div class="told-code scrolls open">for (n, (is, line)) in open.out.lines().map(part).enumerate(), key = n { <pre class={is}>{if line.is_empty() { " " } else { line }}</pre> }</div>
             } else if !none {
                 <div class="told-out" class:goes-on={it.runs}>{|doc: &mut Document, at| {
-                    let node = clock::holds(doc, at, &open.out, !it.runs);
+                    let node = clock::holds(doc, at, &open.out, 1_000, !it.runs);
                     doc.add_class(node, "scrolls");
                     made::<Prints>(doc, node);
                     node
@@ -425,25 +377,6 @@ pub fn head(
     )
 }
 
-pub fn chapter(
-    doc: &mut Document,
-    node: NodeId,
-    (thing, id): At,
-    ([name, figure], services): ([&str; 2], &[&str]),
-    changes: Option<Changes>,
-    wrong: bool,
-    open: bool,
-) -> NodeId {
-    // What stands under it says the rest.
-    let (figure, changes) = if open && !wrong { ("", None) } else { (figure, changes) };
-    ui!(retain doc, node =>
-        <button class="told-head" class:wrong={wrong} class:open={open} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
-            <span class="fades">{name}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
-            <span class="told-figure digits">if !services.is_empty() { <span class="told-signs">for (n, key) in services.iter().enumerate(), key = n { <i:{crate::control::connect::mark_of(key)}/> }</span> } if let Some(c) = changes { {|doc: &mut Document, at| lines(doc, at, c.added, c.removed)} } if !figure.is_empty() { <span class="told-result">{figure}</span> }</span>
-        </button>
-    )
-}
-
 /// All of it while it comes, word by word. Over, a long one shows its first six lines, and a press all of it.
 pub fn thinks(
     doc: &mut Document,
@@ -472,22 +405,6 @@ pub fn thinks(
     it
 }
 
-pub fn service(
-    doc: &mut Document,
-    node: NodeId,
-    (thing, id): At,
-    key: &str,
-    [name, says, figure]: [&str; 3],
-    open: bool,
-) -> NodeId {
-    let sign = crate::control::connect::mark_of(key);
-    ui!(retain doc, node =>
-        <button class="told-service" aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
-            <i:{sign}/><span class="told-who">{name}</span><span class="fades told-what">{says}</span><span class="told-figure digits"><span class="told-result">{figure}</span></span>
-        </button>
-    )
-}
-
 /// A line of a change without its sign, and whether it came or went.
 pub(super) fn part(line: &str) -> (&'static str, &str) {
     match line.as_bytes().first() {
@@ -497,42 +414,6 @@ pub(super) fn part(line: &str) -> (&'static str, &str) {
         Some(b' ') => ("told-same", &line[1..]),
         _ => ("told-same", line),
     }
-}
-
-pub fn change(
-    doc: &mut Document,
-    node: NodeId,
-    nova: &Nova,
-    (thing, id): At,
-    (path, out): (&str, &str),
-    changes: Changes,
-    open: bool,
-) -> NodeId {
-    let mut all: Vec<_> = out.lines().map(part).collect();
-    let whole = all.len();
-    if !open {
-        let new = |it: &(&str, &str)| matches!(it.0, "told-more" | "told-less");
-        let from = all.iter().position(|it| new(it)).unwrap_or(0);
-        all = all.into_iter().skip(from).filter(|it| it.0 != "told-where").take(LINES).collect();
-        all.truncate(all.iter().rposition(|it| new(it)).map_or(0, |it| it + 1));
-    }
-    let lacks = lacks(nova, thing, id);
-    // It begins at the left edge, however deep it stands in its file.
-    let depth = |it: &str| it.len() - it.trim_start_matches(' ').len();
-    let said = all.iter().filter(|it| it.0 != "told-where" && !it.1.trim().is_empty());
-    let deep = said.map(|it| depth(it.1)).min().unwrap_or(0);
-    let all =
-        all.into_iter().map(|(is, line)| (is, if is == "told-where" { line } else { line.get(deep..).unwrap_or("") }));
-    ui!(retain doc, node =>
-        <div class="told-change" data-tab-file={path}>
-            <button class="told-file" disabled={whole <= 1} title={path} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
-                <span class="fades">{nova.desk.file_called(path)}</span><span class="told-figure digits">{|doc: &mut Document, at| lines(doc, at, changes.added, changes.removed)}</span>
-            </button>
-            if open { {|doc: &mut Document, at| there::file(doc, at, thing, path.to_owned())} }
-            if let Some(lacks) = lacks { <p>{lacks}</p> }
-            if whole > 0 { <div class="told-code scrolls" class:open={open}>for (n, (is, line)) in all.enumerate(), key = n { <pre class={is}>{if line.is_empty() { " " } else { line }}</pre> }</div> }
-        </div>
-    )
 }
 
 pub fn quiet(

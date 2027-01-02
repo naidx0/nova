@@ -22,6 +22,8 @@ fn comes(s: &mut Screen, n: usize, body: Body) {
     let item = Item { id: ItemId::new(), thing, n, rev: 50 + n, at: n as i64, run: None, stands: None, body };
     let down = Down::Items { thing, rev: 50 + n, items: vec![item], older: None, anew: false };
     s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    // Each step stands a second before it makes way for the next, so the clock at the wall goes on with what comes.
+    crate::nova::WALL.set(Some(crate::nova::now() + 1_000));
 }
 
 /// Days of talk, a sentence, and so many steps that nothing was said behind.
@@ -111,7 +113,7 @@ fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
 #[test]
 fn one_more_step_moves_nothing_over_it() {
     let (mut s, mut n) = works(9);
-    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (1, vec!["Changed 8 files".to_owned()]));
+    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (3, vec!["Changed 6 files".to_owned()]));
     for at in 9..11 {
         let from = high(&mut s, ".told-quiet", "files");
         comes(&mut s, n, step(at));
@@ -121,7 +123,7 @@ fn one_more_step_moves_nothing_over_it() {
             let now = high(&mut s, ".told-quiet", "files");
             assert!((now - from).abs() < 0.6, "step {at}, picture {picture}: from {from} to {now}");
         }
-        assert_eq!((s.all(".told-now").len(), s.says(".told-quiet")), (1, format!("Changed {at} files")));
+        assert_eq!((s.all(".told-now").len(), s.says(".told-quiet")), (3, format!("Changed {} files", at - 2)));
     }
 }
 
@@ -137,7 +139,7 @@ fn its_words_come_under_its_steps_and_no_step_goes() {
         assert!(now <= was + 0.6 && was - now < 12.0, "in one movement: {was} {now}");
         was = now;
     }
-    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (1, vec!["Changed 8 files".to_owned()]));
+    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (3, vec!["Changed 6 files".to_owned()]));
     assert!(high(&mut s, ".answer", "Now I know.") > was + 28.0);
 }
 
@@ -177,12 +179,12 @@ fn each_step_comes_under_the_one_before_it_and_nothing_jumps() {
             println!("long {long}, step {at}: {way:.1?}");
             let most = way.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
             assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6) && most < 12.0, "{most}: {way:?}");
-            // The line that counts comes with the second one, and after that nothing moves for a step (99, #743).
-            let up = if long && at == 1 { 30.0 } else { 0.0 };
+            // The line that counts comes with the fourth one, and after that nothing moves for a step (#755, number 182).
+            let up = if long && at <= 3 { 30.0 } else { 0.0 };
             assert!((said - way[way.len() - 1] - up).abs() < 1.0, "long {long}, step {at}: {way:?}");
         }
         let (first, last) = (high(&mut s, ".told-quiet", "files"), high(&mut s, ".told-now", "part-5.ts"));
-        assert!((last - first - 30.0).abs() < 0.6, "{first} {last}");
+        assert!((last - first - 90.0).abs() < 0.6, "{first} {last}");
         let free = s.rect(s.one(".dock"))[1] - last - 30.0;
         assert!(!bubble || free >= 60.0, "{free} under the last step");
     }

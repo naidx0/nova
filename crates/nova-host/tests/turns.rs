@@ -441,14 +441,15 @@ async fn an_agent_that_stalls_is_ended_and_the_thread_says_so() {
     w.ended(thing, 1).await;
     assert_eq!(w.sent(unsure), Some(Sent::Unsure));
     assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("didn't accept")));
-    // It says something and then nothing more.
+    // It says something and then nothing more. It has changed nothing, so it is asked once more, and no third time.
     w.say(thing, "say hello\nwait").await;
-    w.ended(thing, 2).await;
-    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("was silent")));
+    w.ended(thing, 3).await;
+    let silent = |why: &Why| matches!(why, Why::Failed(words) if words.contains("No response"));
+    assert!(w.ends(thing)[1..].iter().all(silent), "{:?}", w.ends(thing));
     // A command that runs may be silent for long.
     w.say(thing, "run a long build\nsleep 900\nran a long build\nsay built").await;
-    w.ended(thing, 3).await;
-    assert_eq!(w.ends(thing)[2], Why::Done);
+    w.ended(thing, 4).await;
+    assert_eq!(w.ends(thing)[3], Why::Done);
     assert_eq!(times_told(folder.path(), "hush"), 1);
     w.assert_closed(thing);
 }
@@ -460,16 +461,16 @@ async fn an_agent_that_says_how_long_it_waits_is_not_ended_for_that() {
     w.say(thing, "say One\nagain 1500 1 10 Overloaded\nsleep 900\nsay Two").await;
     w.ended(thing, 1).await;
     assert_eq!((w.ends(thing), w.words(thing)), (vec![Why::Done], vec!["One", "Two"]));
-    // Who says nothing more after that is ended as ever.
+    // Who says nothing more after that is ended as ever, when it was asked once more.
     w.say(thing, "again 300 1 10 Overloaded\nwait").await;
-    w.ended(thing, 2).await;
-    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("was silent")));
+    w.ended(thing, 3).await;
+    assert!(matches!(&w.ends(thing)[2], Why::Failed(words) if words.contains("No response")));
     // After a press on Stop it gets no time for that.
     w.say(thing, "deaf\nsay Three\nsleep 100\nagain 60000 1 10 Overloaded\nwait").await;
     w.until("words", |w| w.words(thing).last() == Some(&"Three")).await;
     let start = std::time::Instant::now();
     w.ok(Act::Stop { thing }).await;
-    w.ended(thing, 3).await;
+    w.ended(thing, 4).await;
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
 }
 
@@ -478,8 +479,8 @@ async fn an_agent_that_says_how_long_it_waits_is_not_ended_for_that() {
 async fn progress_ends_the_extra_time_for_a_retry() {
     let (_folder, _host, mut w, thing) = quick().await;
     w.say(thing, "again 60000 1 10 Overloaded\nthinks\nwait").await;
-    w.ended(thing, 1).await;
-    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("was silent")));
+    w.ended(thing, 2).await;
+    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("No response")));
     assert_eq!(w.thing(thing).again, None);
 }
 
@@ -818,8 +819,12 @@ async fn the_main_agent_is_always_there_and_stays() {
     w.ok(Act::Tidy { id, tidy: tidy(0, 6) }).await;
     assert_eq!(w.thing(nova).tidy, Some(tidy(0, 6)));
     // The order of what it knows, the same way.
-    let sorted =
-        |hand: &[&str], at| Sorted { by: SortedBy::Hand, hand: hand.iter().map(|it| (*it).into()).collect(), at, rev: 0 };
+    let sorted = |hand: &[&str], at| Sorted {
+        by: SortedBy::Hand,
+        hand: hand.iter().map(|it| (*it).into()).collect(),
+        at,
+        rev: 0,
+    };
     assert_eq!(w.no(Act::Panels { id: other, panels: sorted(&["shop"], 5) }).await, NoCode::Invalid);
     assert_eq!(w.no(Act::Panels { id, panels: sorted(&["x".repeat(2_000).as_str()], 5) }).await, NoCode::Invalid);
     for at in [5, 4] {
@@ -1361,10 +1366,8 @@ async fn it_is_said_once_of_each_agent_that_asks_first_and_of_none_that_cannot()
         w.ended(thing, n + 1).await;
     }
     assert!(matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("can't be set to ask")), "{:?}", w.ends(thing));
-    assert_eq!(
-        w.notes(thing),
-        ["one doesn't support Auto, so it asks first.", "two doesn't support Auto, so it asks first."]
-    );
+    let notes: Vec<_> = w.notes(thing).into_iter().filter(|it| !it.contains("got a summary")).collect();
+    assert_eq!(notes, ["one doesn't support Auto, so it asks first.", "two doesn't support Auto, so it asks first."]);
 }
 
 /// A device that was away for a week does not widen what was narrowed at the computer meanwhile.

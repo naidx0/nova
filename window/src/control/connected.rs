@@ -6,6 +6,7 @@ use std::rc::Rc;
 use nova_desk::adds::{GOOGLE, KEY, Step};
 use nova_desk::connected::{Does, Gets, Row, Stands, agent, ask, asked, asking, here, looked};
 use nova_desk::services::{self, Service};
+use nova_desk::signed::What;
 use nova_desk::words::{self, NO_PROJECT};
 use nova_desk::works::{self, Plugged};
 use nova_desk::{Absent, Added, Desk, HERE, known as programs};
@@ -16,6 +17,7 @@ use stencil_ui::{Document, NodeId, ScrollBlock, ui};
 use stencil_window::system::OpenDialog;
 
 use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
+use super::out::{self, Out};
 use super::places;
 use super::row::{Way, switch_line, way, ways_more};
 use super::{At, Field, Links, List, Page, accounts, carries, connect, links, may_one, open, service, shop};
@@ -58,9 +60,14 @@ pub fn devices_changed(nova: &mut Nova) {
     links(nova, |page, _| page.connected.phones = phones);
 }
 
+/// What leads to the page for agents says this.
+pub const ALL_AGENTS: &str = "Add or manage agents";
+
 /// From the first question, show all agents even when some are here already.
 pub fn all_agents(nova: &mut Nova) {
     open(nova, List::Connected);
+    // From elsewhere the way back is the list, whatever one looked at there before.
+    links(nova, |page, _| page.side = shop::Side::Shop);
     shop::to(nova, shop::Side::Agents);
     nova.focus_on("program-0", None);
 }
@@ -309,7 +316,7 @@ pub fn asks_what(nova: &mut Nova, name: &str) {
         soon(doc, move |n| {
             let Some(at) = agents(&n.desk).iter().position(|it| it.name == name) else { return };
             let row = Row::Agent(at);
-            links(n, |page, _| (page.at, page.open) = (Some(At::Connected(row)), Some(At::Connected(row))));
+            shop::shows(n, At::Connected(row));
             n.later(move |doc, _| {
                 if let Some(node) = doc.get_element_by_id(&id_of(row)) {
                     doc.scroll_into_view(node, ScrollBlock::Nearest);
@@ -733,6 +740,13 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         });
         Some((accounts::SWITCH.into(), does))
     });
+    let what = match row {
+        Row::Agent(at) => agent(d, at).map(|it| What::Agent(it.name.clone())),
+        Row::Server(id) => Some(What::Server(id)),
+        Row::GitHub => Some(What::GitHub),
+        _ => None,
+    };
+    let later = what.and_then(|it| d.says_later(&it)).unwrap_or_default();
     // What is missing says the press already, and by the name that one gets it under.
     let gets = it.does.as_ref().filter(|_| it.bad).and_then(|(words, _)| words.strip_prefix("Get "));
     // What is wrong on another computer says on which.
@@ -753,7 +767,8 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         },
         told: gets.map(|it| format!("Needs {it}")).or(what).unwrap_or_else(|| it.about.clone()),
         whose: address,
-        ends: [away.or(through).unwrap_or_default(), writes.into(), differs.into(), state]
+        // In the list there is room for the first one alone.
+        ends: [later, away.or(through).unwrap_or_default(), writes.into(), differs.into(), state]
             .into_iter()
             .filter(|it| !it.is_empty())
             .collect(),
@@ -819,11 +834,6 @@ fn computer(d: &Desk, row: Row) -> Option<usize> {
     }
 }
 
-/// Whether this computer said already which ones it has.
-pub(super) fn knows_agents(d: &Desk) -> bool {
-    here(d).and_then(|at| d.agents_at(at)).is_some()
-}
-
 fn agents(d: &Desk) -> &[AgentInfo] {
     here(d).and_then(|at| d.agents_at(at)).unwrap_or_default()
 }
@@ -834,14 +844,14 @@ pub(super) fn begins(d: &Desk, at: usize) -> bool {
 }
 
 /// What else one can do about an agent: what one comes for, and the rest.
-fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>) {
+pub(super) fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>) {
     let Some(it) = agent(d, at) else { return (vec![], vec![]) };
     // After Add the row can already say signed in while the list still lacks the version.
     let there = it.version.is_some() || (!stands.idle && !stands.bad);
     let (mut first, mut ways) = (vec![], vec![]);
     if there && !stands.bad && !begins(d, at) {
         let name = it.name.clone();
-        first.push(way("usual", "Set as default", move |n| {
+        first.push(way("usual", "Use for new sessions", move |n| {
             links(n, |_, d| {
                 if let Some(h) = here(d) {
                     d.begin_with(h, &name)
@@ -858,7 +868,13 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
             let leaves = move |n: &mut Nova| first::change::signs_out(n, home, &own, &out);
             ways.push((Icon::X, way("sign-out", "Sign out", leaves)));
         } else {
-            ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+            let (name, home) = (it.name.clone(), here(d));
+            let uses = it.accounts.as_ref().map_or(String::new(), |it| it.uses.clone());
+            let leaves = move |n: &mut Nova| match home {
+                Some(home) => accounts::signs_out(n, home, &name, &uses, &out),
+                None => first::go(n, &out),
+            };
+            ways.push((Icon::X, way("sign-out", "Sign out", leaves)));
         }
     }
     // Of the plans of others it is signed out of one at a time.
@@ -890,7 +906,8 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
         here(d).filter(|_| there).and_then(|home| may_one::one(d, home, it, format!("more-{}", id_of(Row::Agent(at))))),
     );
     if there {
-        first.push(way("remove", "Remove", move |n| uses(n, at, Some(""))));
+        let (name, label) = (it.name.clone(), it.label.clone());
+        first.push(way("remove", "Remove", move |n| accounts::forgets(n, &name, &label)));
     }
     (first, ways)
 }
@@ -1022,7 +1039,19 @@ pub(super) fn of_server(
         if it.works == Works::Yes { rest.push((Icon::RefreshCw, again)) } else { first.push(again) }
     }
     if it.login == Some(Login::Saved) {
-        rest.push((Icon::X, ("sign-out", "Sign out".into(), does(DoServer::SignOut { id }))));
+        let (row, called) = (Row::Server(id), services::known(it).map_or(&**name, |it| it.name).to_owned());
+        let sign = if let Mark::Is(_, icon) = picture(d, row, known(d, row)) { icon } else { Icon::Plug };
+        let (at, leaves) = (d.host_of(id.0), does(DoServer::SignOut { id }));
+        let asks = move |n: &mut Nova| {
+            let (Some(at), leaves) = (at, leaves.clone()) else { return leaves(n) };
+            let (what, name) = (What::Server(id), called.clone());
+            let it = Out { at, what, sign, name, line: String::new(), always: false };
+            out::asks(n, it, move |n, said| {
+                said.goes(n);
+                leaves(n);
+            });
+        };
+        rest.push((Icon::X, way("sign-out", "Sign out", asks)));
     }
     if let Some(address) = mailbox.map(str::to_owned) {
         rest.push((Icon::Pencil, way("password", "Change password", move |n| again(n, &address))));

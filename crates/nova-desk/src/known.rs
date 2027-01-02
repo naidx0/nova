@@ -212,7 +212,7 @@ pub fn used(agent: &AgentInfo) -> Vec<(&str, String)> {
 
 /// Whether somebody signed in to this one there. A key that it found does not go away with a sign-out, nor come with a sign-in.
 pub fn has_signed_in(agent: &AgentInfo, id: &str) -> bool {
-    used(agent).iter().any(|it| it.0 == id && !it.1.ends_with(nova_model::BY_KEY))
+    takes_others(&agent.name) && nova_model::signed_in_to(&agent.models).any(|it| it == id)
 }
 
 /// The command that signs it out of one of them. `omp logout` would begin a talk.
@@ -243,6 +243,11 @@ pub fn says_nobody(agent: &str) -> bool {
 /// Where else its one sign-in counts, by what its maker says: who changes it here changes it there.
 pub fn reaches(agent: &str) -> Option<&'static str> {
     (agent == "antigravity").then_some("the Antigravity app")
+}
+
+/// Neither has a way to say how much of its plan is used.
+pub fn says_limits(agent: &str) -> bool {
+    !["devin", "opencode"].contains(&agent)
 }
 
 /// Its installer signs in by itself, so what Nova would type there goes into its questions.

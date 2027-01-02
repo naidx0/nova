@@ -329,7 +329,7 @@ fn a_turn_that_changed_no_code_keeps_its_line() {
     t.wrote("README.md", 3, 1, "").wrote("shop.png", 0, 0, "").ran("ls", "", "README.md").ends();
     assert_eq!(t.proof(), None);
     let told = t.w.app.desk.told(t.t, t.row()).unwrap();
-    assert_eq!(told.end.unwrap().says, "Done in 27 s");
+    assert_eq!(told.end.unwrap().says, "Done", "how long stands in the line of its work (#755, number 182)");
     // And one that only answers.
     let mut t = Turn::new();
     t.ends();

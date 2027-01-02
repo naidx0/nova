@@ -1023,7 +1023,7 @@ fn lacking(it: &mut Value) {
 }
 
 #[test]
-fn add_has_the_agents_that_one_cannot_use_yet_each_with_one_press() {
+fn add_leads_to_the_page_with_the_agents_that_one_cannot_use_yet_each_with_one_press() {
     let mut s = screen(lacking);
     for (n, (wide, high)) in SIZES.into_iter().enumerate() {
         s.window.ui.set_viewport(wide, high, 1.0);
@@ -1032,7 +1032,6 @@ fn add_has_the_agents_that_one_cannot_use_yet_each_with_one_press() {
         s.run(500.0);
         assert_eq!(s.each(".models-provider").len(), 4, "{wide}: only what one can use");
         assert!(s.all(".models-other").is_empty() && !s.says(".models").contains("Grok"), "{wide}");
-        let field = s.rect(s.one(".models-field"));
         // It is there as the list opens, right over the effort, and stays there however far one scrolls.
         let add = s.rect(s.one(".models-add"));
         let effort = s.rect(s.one(".hard"));
@@ -1044,35 +1043,32 @@ fn add_has_the_agents_that_one_cannot_use_yet_each_with_one_press() {
         }
         s.run(300.0);
         assert_eq!(s.rect(s.one(".models-add")), add, "{wide}: it scrolls away");
-        assert_eq!(s.says(".models-add"), "Add an agent", "{wide}");
+        assert_eq!(s.says(".models-add"), "Add or manage agents", "{wide}");
         assert!(s.all(".models-provider .models-does").is_empty(), "{wide}: what works has no press here");
-        s.press(".models-add");
-        s.run(500.0);
-        let all = s.each(".models-other");
-        assert!(all.len() == 2, "{wide}: {all:?}");
-        assert!(all[0] == "Grok BuildSign in", "{wide}: {all:?}");
-        assert!(all[1] == "Devinworks with a Devin planInstall", "{wide}: {all:?}");
-        for name in ["Grok Build", "Devin"] {
-            let it = s.all(".models-other").into_iter().find(|it| s.window.ui.text_content(*it).starts_with(name));
-            let it = it.unwrap();
-            let ([x, y, w, h], [px, _, pw, _]) = (s.rect(it), s.rect(s.part(it, ".models-does")));
-            let ([_, top, _, _], [_, end, ..]) = (s.rect(s.one(".models-add")), s.rect(s.one(".hard")));
-            assert!(h > 0.0 && y > top && y + h <= end + 0.5, "{wide}: {name} is out of sight");
-            assert!(px + pw <= x + w - 10.0, "{wide}: its press is under the bar");
-        }
-        assert_eq!(s.rect(s.one(".models-field")), field, "{wide}: the field moves");
-        // The keys go to it, and Enter is its press. The other way is a press itself.
+        // The keys go to it, and Enter is its press.
         if n % 2 == 0 {
-            s.key(Key::Down, Modifiers::default());
-            s.run(100.0);
-            assert!(s.window.ui.has_class(s.all(".models-other")[0], "on"), "{wide}");
+            while !s.window.ui.has_class(s.one(".models-add"), "on") {
+                s.key(Key::Up, Modifiers::default());
+            }
             s.key(Key::Enter, Modifiers::default());
         } else {
-            let press = s.part(s.all(".models-other")[0], ".models-does");
-            s.press_with(press, PointerButton::Primary);
+            s.press(".models-add");
         }
+        s.run(600.0);
+        assert!(s.all(".models").is_empty(), "{wide}: the list goes, and the page comes");
+        for (name, does) in [("Grok Build", "Sign in"), ("Devin", "Install")] {
+            let row = s.all(".roster-row").into_iter().find(|it| s.window.ui.text_content(*it).starts_with(name));
+            let press = s.part(row.unwrap_or_else(|| panic!("{wide}: no {name} in {}", s.text())), ".act");
+            assert_eq!(s.window.ui.text_content(press), does, "{wide}: {name}");
+            s.window.ui.scroll_into_view(press, stencil_ui::ScrollBlock::Nearest);
+            s.run(100.0);
+            let [x, y, w, h] = s.rect(press);
+            assert!(x > 0.0 && x + w <= wide && y > 0.0 && y + h <= high, "{wide}: {name} is out of sight");
+        }
+        let row = s.all(".roster-row").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("Grok Build"));
+        let press = s.part(row.unwrap(), ".act");
+        s.press_with(press, PointerButton::Primary);
         s.run(500.0);
-        assert!(s.all(".models").is_empty(), "{wide}: the list goes, and what signs in comes");
         let terminal =
             |s: &Screen| s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
         s.until("the terminal in which one signs in", terminal);
@@ -1199,23 +1195,19 @@ fn opens_for_new(s: &mut Screen) {
     s.run(500.0);
 }
 
-/// An agent that one signs in to from there goes the same way as from the box.
+/// On the page for agents the list leads back to its rows.
 #[test]
-fn in_the_settings_the_list_adds_an_agent_too() {
+fn on_the_page_for_agents_the_list_leads_to_its_rows() {
     let mut s = screen(lacking);
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.sheet("agents");
     s.until("the line", |s| !s.all("#begins-with").is_empty());
     opens_for_new(&mut s);
     s.press(".models-add");
-    s.run(400.0);
-    let press = s.part(s.all(".models-other")[0], ".models-does");
-    s.press_with(press, PointerButton::Primary);
     s.run(500.0);
-    assert!(s.all(".models").is_empty());
-    let terminal =
-        |s: &Screen| s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
-    s.until("the terminal in which one signs in", terminal);
+    assert!(s.all(".models").is_empty() && s.all("#open-agents").len() == 1);
+    let ([_, y, _, h], [_, top, _, room]) = (s.rect(s.one("#program-0")), s.rect(s.one(".shop-side")));
+    assert!(y >= top && y + h <= top + room, "the first of them is in sight: {y} in {top} {room}");
 }
 
 /// How far the list goes in each of the pictures of `does`, 120 a second.
@@ -1339,24 +1331,19 @@ fn the_list_is_as_high_as_what_stands_in_it() {
     assert!((list[1] + list[3] - last[1] - last[3]).abs() < 1.0, "{last:?} is the end of {list:?}");
 }
 
-/// Seven that one cannot use yet have a place of their own that scrolls, and the keys bring each of them in sight.
+/// Whoever has none yet gets all of them right there. They have a place of their own that scrolls, and the keys bring each of
+/// them in sight.
 #[test]
-fn many_under_add_scroll_and_leave_the_list_its_room() {
-    let mut s = screen(|it| {
-        if it["name"] != "claude" {
-            it["signed_in"] = json!(false);
-        }
-    });
+fn many_under_add_scroll_and_the_keys_bring_each_in_sight() {
+    let mut s = nobody();
     for (wide, high) in SIZES {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
-        s.press(".model");
-        s.run(500.0);
-        s.press(".models-add");
-        s.run(500.0);
+        lists(&mut s);
         let sheet = s.rect(s.one(".models"));
         assert!(sheet[1] + sheet[3] <= high, "{wide}: {sheet:?}");
-        assert!(s.rect(s.one(".models-all"))[3] > 90.0, "{wide}: nothing is left of the list");
+        assert!(s.all(".models-other").len() > 5, "{wide}: they stand there at once");
+        s.key(Key::Down, Modifiers::default());
         for n in 0..s.all(".models-other").len() {
             s.key(Key::Down, Modifiers::default());
             s.run(400.0);
@@ -1370,8 +1357,8 @@ fn many_under_add_scroll_and_leave_the_list_its_room() {
     }
 }
 
-#[test]
-fn whoever_has_nothing_yet_sees_all_of_them_at_once() {
+/// One who is signed in to nobody.
+fn nobody() -> Screen {
     let mut out = agents(|it| it["signed_in"] = json!(false));
     out[5]["version"] = Value::Null;
     let mut s = Screen::with(|data| {
@@ -1379,13 +1366,22 @@ fn whoever_has_nothing_yet_sees_all_of_them_at_once() {
         std::fs::write(data.join("agents.json"), out.to_string()).unwrap();
     });
     s.until("who is here", |s| s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() > 5));
-    let thing = s.window.nova.here();
-    if thing.is_none() {
-        new_chat(&mut s);
+    s
+}
+
+fn lists(s: &mut Screen) {
+    if s.window.nova.here().is_none() {
+        new_chat(s);
     }
     let thing = s.window.nova.here().unwrap();
     super::models::open(&mut s.window.nova, thing);
     s.run(500.0);
+}
+
+#[test]
+fn whoever_has_nothing_yet_sees_all_of_them_at_once() {
+    let mut s = nobody();
+    lists(&mut s);
     assert_eq!((s.each(".models-other").len(), s.all(".models-provider").len()), (6, 0));
     assert!(s.all(".models-none").is_empty(), "{}", s.says(".models"));
 }
@@ -1438,7 +1434,7 @@ fn pictures_of_the_one_list_in_the_box_and_in_the_settings() {
     }
 }
 
-/// "Add an agent" closed and open. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+/// "Add or manage agents" closed and open. `NOVA_PICTURES=<folder>`, run with `--ignored`.
 #[test]
 #[ignore = "leaves pictures for somebody to look at"]
 fn pictures_of_add() {

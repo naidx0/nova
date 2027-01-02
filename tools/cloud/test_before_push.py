@@ -83,6 +83,11 @@ class Pushes(unittest.TestCase):
         self.assertEqual(self.run_it("--quick")[0], 0, self.run_it("--quick")[1])
         self.refused("fix: a\n\nTest: windows:kit:test(it_draws_a_page)", "names no test")
 
+    def test_what_needs_a_relay_of_its_own_runs_on_each_system(self):
+        asked = "".join(f"Test: {on}:engine:package(nova-road)\n" for on in ("linux", "windows", "mac"))
+        said = subprocess.run([sys.executable, os.path.join(self.at, "tools/cloud/asks.py")], input=asked, capture_output=True, text=True).stdout
+        for job in json.loads(said.partition("jobs=")[2].partition("\n")[0]): self.assertIn("--features nova-road/relay-test", job["what"], job["name"])
+
     def test_a_measure_names_no_tests_and_goes(self):
         first = self.git("rev-parse", "HEAD")[:9]
         for it in ("--budget", "--opens 24 --heap", "--streams"):

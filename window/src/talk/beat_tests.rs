@@ -85,7 +85,7 @@ struct Line {
 }
 
 /// What each kind is called for a person, by the class of its row.
-const KINDS: [(&str, &str); 26] = [
+const KINDS: [(&str, &str); 23] = [
     ("row-mine", "Your message"),
     ("row-said", "Message of somebody else"),
     ("row-answer", "Words of the agent"),
@@ -95,11 +95,8 @@ const KINDS: [(&str, &str); 26] = [
     ("row-fold", "All work of a turn"),
     ("row-rest", "Steps in one line"),
     ("row-live", "Step while it works"),
-    ("row-chapter", "Chapter"),
     ("row-heads", "What it set out to do"),
     ("row-thinks", "Thought"),
-    ("row-service", "Service"),
-    ("row-change", "Changed file"),
     ("row-quiet", "All else in one line"),
     ("row-made", "What came out"),
     ("row-saw", "Pictures that it saw"),
@@ -544,6 +541,17 @@ fn a_talk_has_one_left_edge_and_three_distances() {
 #[test]
 fn the_line_over_the_box_stands_a_step_from_the_talk_and_from_the_box() {
     let mut it = long();
+    // A later part has the room that the largest before it needed, so that the page stands still while its steps come (99). Here
+    // as many came as that holds.
+    ["first", "second", "third"]
+        .map(|name| it.puts(Body::Call(call(Tool::Read, &format!("src/{name}.ts"), "")), 2_900));
+    let runs = Call {
+        state: CallState::Running,
+        took: None,
+        out: "12 passed\n14 passed".into(),
+        ..call(Tool::Run, "npm test", "")
+    };
+    it.puts(Body::Call(runs), 2_900);
     let last = Body::Words { text: "The receipt and the till now show".into(), done: false };
     for words in [false, true] {
         if words {

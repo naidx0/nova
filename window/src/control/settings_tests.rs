@@ -5,7 +5,7 @@ use stencil_ui::{Key, Modifiers};
 use crate::tests::Screen;
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
-const PAGES: [&str; 5] = ["appearance", "agents", "browser", "notifications", "computers"];
+const PAGES: [&str; 5] = ["appearance", "sessions", "browser", "notifications", "computers"];
 
 fn opened() -> Screen {
     let mut s = Screen::new();
@@ -28,8 +28,7 @@ fn page(s: &mut Screen, name: &str) {
 fn there(s: &Screen) -> Vec<&'static str> {
     let has = |it: &nova_desk::settings::Setting| {
         let first = it.all.first().map_or(String::new(), |one| format!(", .set-page #{}-{}", it.key, one.0));
-        let may = if it.key == "agents-may" { ", .set-page .may-do" } else { "" };
-        !s.all(&format!(".set-page #{}{first}{may}", it.key)).is_empty()
+        !s.all(&format!(".set-page #{}{first}", it.key)).is_empty()
     };
     s.window.nova.desk.settings().iter().filter(|it| has(it)).map(|it| it.key).collect()
 }
@@ -53,7 +52,12 @@ fn each_setting_is_on_one_page_and_a_page_begins_with_a_few() {
         assert!(few.iter().all(|it| all.contains(it)), "{name}: what was there stays");
         found.extend(all);
     }
-    let mut all: Vec<_> = s.window.nova.desk.settings().iter().map(|it| it.key).collect();
+    // What is set for all agents stands on their page, and only there.
+    use nova_desk::settings::Sheet;
+    let (agents, rest): (Vec<_>, Vec<_>) =
+        s.window.nova.desk.settings().into_iter().partition(|it| it.sheet() == Sheet::Agents);
+    assert_eq!(agents.len(), 4);
+    let mut all: Vec<_> = rest.iter().map(|it| it.key).collect();
     all.sort_unstable();
     found.sort_unstable();
     assert_eq!(found, all);
@@ -63,7 +67,7 @@ fn each_setting_is_on_one_page_and_a_page_begins_with_a_few() {
 #[test]
 fn whoever_is_led_to_a_rare_setting_sees_it() {
     let mut s = opened();
-    for (key, name) in [("visits", "browser"), ("help-learns", "agents"), ("calls", "notifications")] {
+    for (key, name) in [("visits", "browser"), ("help-learns", "sessions"), ("calls", "notifications")] {
         super::to_setting(&mut s.window.nova, key);
         s.run(600.0);
         assert_eq!(s.all(&format!("#list-{name}.on")).len(), 1, "{key}: {}", s.says(".set-page"));
@@ -166,7 +170,7 @@ fn more_says_what_lies_in_it() {
     let mut s = opened();
     for (name, has) in [
         ("appearance", "message box, status bar"),
-        ("agents", "names, old tabs and sessions, typing help, other apps"),
+        ("sessions", "names, old tabs and sessions, typing help, other apps"),
         ("browser", "where agents work, what agents open, browsing history"),
         ("computers", "no telemetry, report a problem"),
     ] {
@@ -182,34 +186,35 @@ fn more_says_what_lies_in_it() {
 /// "Should kind of have a dropdown in general and each separate part under it."
 #[test]
 fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
-    const PARTS: [&str; 5] = ["Appearance", "Agents", "Browser", "Notifications", "Computers"];
+    const PARTS: [&str; 5] = ["Appearance", "Sessions", "Browser", "Notifications", "Computers"];
     let mut s = opened();
     let names = |s: &Screen| s.each(".set-list-name");
     let open = |s: &Screen| {
         s.window.ui.attr(s.one("#list-general"), "aria-expanded").and_then(|it| it.text()).as_deref() == Some("true")
     };
-    assert_eq!(names(&s), ["Set up", "General", "Connections", "Shortcuts"]);
+    assert_eq!(names(&s), ["Set up", "General", "Agents", "Connections", "Shortcuts"]);
     assert!(!open(&s));
     s.press("#list-general");
     s.run(400.0);
-    let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Shortcuts"]).collect();
+    let all: Vec<_> =
+        ["Set up", "General"].into_iter().chain(PARTS).chain(["Agents", "Connections", "Shortcuts"]).collect();
     assert_eq!(names(&s), all);
     assert!(open(&s) && s.says(".set-head h2") == "Appearance", "the first of them shows");
     // All signs are in one column, so what comes after the parts stands apart from them.
     let top = |s: &mut Screen, name: &str| s.rect(s.one(&format!("#list-{name}")))[1];
     let inside = top(&mut s, "computers") - top(&mut s, "notifications");
-    assert!(s.rect(s.one("#to-connections"))[1] - top(&mut s, "computers") > inside + 8.0);
+    assert!(s.rect(s.one("#to-agents-page"))[1] - top(&mut s, "computers") > inside + 8.0);
     s.press("#list-browser");
     s.run(200.0);
     s.press("#list-general");
     s.run(400.0);
-    assert_eq!(names(&s).len(), 4);
+    assert_eq!(names(&s).len(), 5);
     assert_eq!((s.says(".set-head h2"), s.all("#list-general.on").len()), ("Browser".into(), 1), "its page stays");
     // Folded, and so it is the next time, also for who opens the gear where a part of it shows.
     let mut s = s.again();
     s.press("#settings");
     s.run(400.0);
-    assert_eq!(names(&s).len(), 4);
+    assert_eq!(names(&s).len(), 5);
     // A way that leads into it opens it.
     super::to_setting(&mut s.window.nova, "calls");
     s.run(400.0);
@@ -227,22 +232,7 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
     let mut s = opened();
     for (name, all) in [
         ("appearance", &["frame", "glass", "size", "lines", "slim"][..]),
-        (
-            "agents",
-            &[
-                "agents-may",
-                "begins-with",
-                "resumes",
-                "renews",
-                "names",
-                "tidy-tabs",
-                "tidy-sessions",
-                "help-words",
-                "help-slips",
-                "help-next",
-                "help-learns",
-            ],
-        ),
+        ("sessions", &["names", "tidy-tabs", "tidy-sessions", "help-words", "help-slips", "help-next", "help-learns"]),
         (
             "browser",
             &["search-with", "bookmarks-bar", "agents-use", "sign-ins", "agents-pages", "agents-open", "visits"],
@@ -251,7 +241,7 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
     ] {
         super::to_setting(&mut s.window.nova, all[0]);
         s.run(400.0);
-        if !s.all("#settings-more").is_empty() {
+        if s.says("#settings-more").starts_with("More") {
             s.press("#settings-more");
             s.run(600.0);
         }
@@ -266,8 +256,7 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
                     .all
                     .first()
                     .map_or(String::new(), |one| format!(", .set-page #{key}-{}", one.0));
-                let may = if key == "agents-may" { ", .set-page .may-do" } else { "" };
-                let node = s.all(&format!(".set-page #{key}{first}{may}"))[0];
+                let node = s.all(&format!(".set-page #{key}{first}"))[0];
                 (s.rect(node)[1] as i32, key)
             })
             .collect();
@@ -584,8 +573,11 @@ fn the_arrows_go_through_the_pages_in_the_order_in_which_they_stand() {
     s.run(400.0);
     s.press("#list-set-up");
     s.run(400.0);
-    let pages: Vec<_> =
-        s.each(".set-list-name").into_iter().filter(|it| !["General", "Connections"].contains(&&**it)).collect();
+    let pages: Vec<_> = s
+        .each(".set-list-name")
+        .into_iter()
+        .filter(|it| !["General", "Agents", "Connections"].contains(&&**it))
+        .collect();
     let mut seen = vec![s.says(".set-list.on .set-list-name")];
     for _ in 1..pages.len() {
         s.key(Key::Right, PLAIN);

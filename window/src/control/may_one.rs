@@ -10,7 +10,7 @@ use crate::nova::Nova;
 use crate::press::choice;
 use crate::start::Icon;
 
-const AS_OTHERS: &str = "Default";
+pub const AS_OTHERS: &str = "Default";
 
 /// One press, for this agent on all computers of the person, and one that takes it back.
 fn lets(nova: &mut Nova, agent: &str, label: &str, rights: Option<Rights>) {
@@ -52,6 +52,20 @@ pub fn one(d: &Desk, at: usize, it: &AgentInfo, under: String) -> Option<(Icon, 
 /// At the end of its row, where it differs.
 pub fn differs(d: &Desk, at: usize, agent: &str) -> &'static str {
     d.agent_choice(agent).filter(|it| d.rights_at(at).is_some_and(|all| all != *it)).map_or("", |it| may(it).name)
+}
+
+/// Each that may do something else than all of them: "Codex: Bypass".
+pub fn each(d: &Desk) -> String {
+    let mut all: Vec<(&str, String)> = vec![];
+    for (at, _) in d.own_computers() {
+        for it in d.agents_at(at).unwrap_or_default().iter().filter(|it| it.version.is_some()) {
+            let may = differs(d, at, &it.name);
+            if !may.is_empty() && all.iter().all(|one| one.0 != it.name) {
+                all.push((&it.name, format!("{}: {may}", it.label)));
+            }
+        }
+    }
+    all.into_iter().map(|it| it.1).collect::<Vec<_>>().join(", ")
 }
 
 pub fn icon(rights: Rights) -> Icon {

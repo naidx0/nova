@@ -55,6 +55,10 @@ fn main() {
     match words[..] {
         ["usage", "--json"] => return println!("{}", limits()),
         ["models", "--json"] => return println!("{}", json!({"models": models()})),
+        ["auth-broker", ..] => {
+            let place = env::current_exe().unwrap_or_default().with_file_name("signed out");
+            return fs::write(place, words.join(" ")).unwrap_or_default();
+        }
         _ => {}
     }
     let start = start();
@@ -83,6 +87,12 @@ fn main() {
         again: 0,
         compact: Value::Null,
     };
+    if let Some(at) = omp.args.iter().position(|it| it == "--fork").filter(|_| omp.start == "lost") {
+        let from = &omp.args[at + 1];
+        eprintln!("Error: Session \"{from}\" not found.");
+        eprintln!("Run `omp --resume` without an argument to pick from recent sessions, or `omp` to start a new one.");
+        std::process::exit(1);
+    }
     if omp.settings()["retry"].is_null() {
         eprintln!("Error: the settings for this run are not there");
         std::process::exit(1);
@@ -615,7 +625,12 @@ impl Fake for Omp {
             }
             "get_state" => {
                 let model = json!({"provider": self.whose, "id": self.model, "contextWindow": 1000});
-                let data = json!({"sessionId": if self.resume.is_empty() { "s1" } else { &self.resume }, "model": model,
+                let talk = match () {
+                    () if self.start == "the same" => "original",
+                    () if self.resume.is_empty() => "s1",
+                    () => &self.resume,
+                };
+                let data = json!({"sessionId": talk, "model": model,
                     "systemPrompt": "ż".repeat(500),
                     "contextUsage": {"tokens": self.used, "contextWindow": 1000, "percent": self.used as f64 / 10.0}});
                 in_pieces(
@@ -927,6 +942,7 @@ impl Fake for Omp {
             End::Done => self.over("completed", Value::Null),
             End::Stopped => self.over("aborted", Value::Null),
             End::Failed(words) => self.over("error", json!({"message": words, "httpStatus": 500, "retryable": true})),
+            End::NoAnswer(says) => self.over("error", says),
             End::Limit => {
                 self.over("error", json!({"message": "You've hit your limit", "httpStatus": 429, "retryable": false}))
             }
@@ -982,7 +998,10 @@ impl Fake for Omp {
             tools["args"][0].as_str().unwrap_or(""),
             self.model,
             self.effort,
-            self.resume,
+            match self.args.iter().position(|it| it == "--fork") {
+                Some(at) => format!("copy of {}", self.args[at + 1]),
+                None => self.resume.clone(),
+            },
         )
     }
 }

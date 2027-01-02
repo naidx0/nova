@@ -439,7 +439,7 @@ impl Host {
     /// Once, however often it is looked again.
     fn says_it_waits(self: &Arc<Self>, agent: &str) {
         let known = self.renewed(agent);
-        let words = format!("Version {} installs when no session is using this one.", known.newer);
+        let words = nova_model::waits_for_idle(&known.newer);
         if !known.newer.is_empty() && known.stuck != words {
             self.knows(agent, |it| (it.stuck, it.renew) = (words, String::new()));
             self.tells_renewal(agent);

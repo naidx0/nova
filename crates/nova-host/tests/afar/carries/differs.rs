@@ -460,7 +460,7 @@ async fn what_could_not_go_back_is_kept_until_the_thirty_days_are_over() {
     let mine = home.join(".agents/skills/notes/mine.md");
     fs::write(&mine, "My own.").unwrap();
     let back = undoes(&mut near, vec![id], vec![]).await;
-    assert_eq!(back[0].why.as_deref(), Some("notes wasn't deleted because you changed it here."));
+    assert_eq!(back[0].why.as_deref(), Some("notes wasn't changed back because you changed it here."));
     assert!(!back[0].gone && mine.exists() && swapped(&mut near).await.len() == 1);
     fs::remove_file(mine).unwrap();
     it.ends(0);

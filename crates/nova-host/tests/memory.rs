@@ -335,6 +335,30 @@ async fn nova() -> (tempfile::TempDir, Engine, Window, ThingId) {
     (folder, host, w, nova)
 }
 
+/// Nobody waits for Nova because it tidies up by itself. But what is too long goes nowhere before there is room, and another
+/// message does not change that.
+#[tokio::test]
+async fn in_novas_own_talk_another_message_does_not_end_what_the_first_one_needs() {
+    let (folder, _host, mut w, nova) = nova().await;
+    tell(&mut w, nova, "full 62\nsay One").await;
+    w.ended(nova, 1).await;
+    let long = folder.path().join("shortens-long");
+    std::fs::write(&long, "").unwrap();
+    tell(&mut w, nova, "refuse shorter prompt is too long\nsay Two").await;
+    w.until("it makes room", |_| asked(&folder) == 1).await;
+    let (_, mut act) = desk::say(nova, "say Three");
+    if let Act::Say { pick: to, .. } = &mut act {
+        *to = Some(pick("fine"));
+    }
+    w.ok(act).await;
+    w.wait(300).await;
+    std::fs::remove_file(&long).unwrap();
+    w.until("both answers", |w| w.words(nova).len() == 3 && !w.busy(nova)).await;
+    assert_eq!((w.words(nova), asked(&folder)), (vec!["One", "Two", "Three"], 1));
+    let starts = told(folder.path()).iter().filter(|it| it.starts_with("start ")).count();
+    assert_eq!(starts, 1, "it has its memory");
+}
+
 async fn tell(w: &mut Window, thing: ThingId, text: &str) {
     let (item, pick) = (ItemId::new(), Some(pick("fine")));
     w.ok(Act::Say {

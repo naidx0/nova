@@ -1395,14 +1395,14 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     s.run(400.0);
     s.press(".took");
     s.run(400.0);
-    for all in [".told-head[aria-expanded=\"false\"]", ".told-quiet"] {
+    for all in [".told-chapter[aria-expanded=\"false\"]", ".told-quiet"] {
         if let Some(it) = s.all(all).first().copied() {
             s.press_with(it, stencil_ui::PointerButton::Primary);
             s.run(400.0);
         }
     }
     for (step, name) in [("Bank", "page"), ("Order form", "window")] {
-        let lines = s.all(":is(.work-line, .told-line)");
+        let lines = s.all(":is(.work-line, .told-does)");
         let line = lines.into_iter().find(|it| s.window.ui.text_content(*it).contains(step));
         s.window.nova.asked.clear();
         s.press_with(line.unwrap_or_else(|| panic!("no {step} in {}", s.text())), stencil_ui::PointerButton::Primary);

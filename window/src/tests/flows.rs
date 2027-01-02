@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use nova_model::{Body, Down};
+use nova_model::{Body, Down, Mark, Row, Work};
 use stencil_window::perf::thread_cpu_ms;
 
 use stencil_ui::{Modifiers, Pointer, PointerButton};
@@ -212,6 +212,47 @@ fn return_to_answer(covered: bool, posted: bool) {
     s.run(100.0);
     let there = s.says(".answer").len();
     assert!(there > whole && there < whole + line.len() / 2, "{there} after {whole}");
+}
+
+/// Nobody reads them, so they do not have to be written one by one. A session that one does not look at still worked in the list
+/// for two seconds after it was through, with words that nobody saw.
+#[test]
+fn who_works_where_nobody_looks_is_through_when_it_is_through() {
+    let mut s = Screen::new();
+    s.say("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let thing = s.window.nova.here().unwrap();
+    s.window.nova.by_itself();
+    hears(&mut s, [Body::Words { text: "It begins. ".into(), done: false }]);
+    let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
+    let mark = |s: &Screen| s.window.nova.desk.thing(thing).unwrap().mark;
+    let row = |s: &Screen, mark| {
+        let mut it = s.window.nova.desk.thing(thing).unwrap().clone();
+        (it.mark, it.rev) = (mark, it.rev + 1);
+        Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }
+    };
+    let works = row(&s, Mark::Working { work: Work::default() });
+    s.window.nova.hear(nova_desk::HERE, vec![works]);
+    let line = "The reader takes a piece as soon as it is there and never waits for a second one of them. ";
+    let mut at = "It begins. ".len() as u64;
+    let mut ends = |s: &mut Screen| {
+        let down = Down::Grow { thing, item, at, text: line.repeat(15) };
+        at += 15 * line.len() as u64;
+        let rests = row(s, Mark::Fresh);
+        s.window.nova.hear(nova_desk::HERE, vec![down, rests]);
+        s.run(50.0);
+    };
+    ends(&mut s);
+    assert!(matches!(mark(&s), Mark::Working { .. }), "who reads it sees it being written first");
+    s.run(2600.0);
+    assert!(!matches!(mark(&s), Mark::Working { .. }));
+    s.press("#new-tab");
+    let works = row(&s, Mark::Working { work: Work::default() });
+    s.window.nova.hear(nova_desk::HERE, vec![works]);
+    s.run(50.0);
+    assert!(matches!(mark(&s), Mark::Working { .. }));
+    ends(&mut s);
+    assert!(!matches!(mark(&s), Mark::Working { .. }), "nobody waits for words that nobody sees");
 }
 
 /// `NOVA_PICTURES=<folder> cargo nextest run --run-ignored all -E 'test(how_an_answer_comes)'` writes the table there.

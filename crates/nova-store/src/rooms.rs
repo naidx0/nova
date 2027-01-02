@@ -48,6 +48,12 @@ impl Write<'_> {
         self.items(sql, [key * PLACES + after as i64, (key + 1) * PLACES])
     }
 
+    /// This agent does not know what was said before this thread was shared.
+    pub fn is_cut(&self, thing: ThingId, agent: &str) -> Result<bool> {
+        let key = uuid::Uuid::new_v5(&thing.0, agent.as_bytes());
+        Ok(self.kept::<u64>("talk_boundary", key)?.is_some_and(|after| after > 0))
+    }
+
     /// A private resume can contain tool results even when all messages are shared.
     /// Only the agent starting a turn needs to switch to the visible conversation.
     pub fn prepare_talk(&mut self, thing: ThingId, agent: &str, after: Option<u64>) -> Result<()> {

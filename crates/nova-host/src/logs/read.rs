@@ -117,7 +117,16 @@ fn way(are: &Are, name: &str) -> Option<Way> {
 /// What Nova knows of the sessions that it had.
 pub struct Known {
     pub nova: HashMap<String, Uuid>,
+    /// Since when there is each fork.
+    pub forks: HashMap<Uuid, Ms>,
     pub named: Ms,
+}
+
+impl Known {
+    /// The log of a fork repeats what the first one took, and there it counts.
+    fn repeats(&self, session: &str, at: Ms) -> bool {
+        self.nova.get(session).and_then(|it| self.forks.get(it)).is_some_and(|since| at < *since)
+    }
 }
 
 /// Every file that changed since then, the newest first, and how far it was read.
@@ -214,7 +223,8 @@ fn one(logs: &Mutex<&mut Logs>, log: &mut Log, known: &Known, until: Instant) ->
     let mut said: Vec<(Talk, Said)> = vec![];
     let counted = matches!(log.are, Way::Counted(_));
     let keeps = |log: &mut Log, talk: &Talk, said: &mut Vec<(Talk, Said)>, at: u64, changed: Ms| {
-        let answers = said.iter().map(|(talk, it)| Answer {
+        let own = said.iter().filter(|(talk, it)| !known.repeats(&talk.session, it.at));
+        let answers = own.map(|(talk, it)| Answer {
             name: &it.name,
             session: &talk.session,
             model: &talk.model,

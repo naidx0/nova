@@ -90,6 +90,17 @@ fn pane(w: &World, wide: i32, high: i32) -> (crate::world::Room, Option<Place>) 
     (room, place)
 }
 
+/// The person's wheel over a page there, so many dots down.
+#[cfg(windows)]
+fn rolls(w: &World, _: &crate::world::Room, page: PageId, down: i32) {
+    w.touch(page, crate::site::Touch::Wheel { at: [200.0, 300.0], by: [0.0, down.into()] });
+}
+
+#[cfg(target_os = "macos")]
+fn rolls(w: &World, room: &crate::world::Room, _: PageId, down: i32) {
+    w.wheel(room, (200.0, 300.0), -down);
+}
+
 /// Wide and high, as a JPEG says it in its frame.
 fn size_of(jpeg: &[u8]) -> (u32, u32) {
     let mut at = 2;
@@ -346,9 +357,9 @@ fn a_page_that_comes_back_takes_only_what_belongs_to_it() {
     three(&w);
     w.clear();
     w.until("its sleep", || w.heard(asleep, |n| *n == News::Asleep(true)));
-    w.pages.sign_out("https://example.org/");
+    w.pages.sign_out("https://example.org/", || ());
     assert!(w.pages.last(away).is_some(), "that was another site");
-    w.pages.sign_out(&w.site.at("/home"));
+    w.pages.sign_out(&w.site.at("/home"), || ());
     assert!(w.pages.last(away).is_none());
     goes(&w, asleep, "the second one, again");
     assert!(w.pages.last(asleep).is_none());
@@ -380,7 +391,7 @@ fn what_stood_on_a_page_before_a_sign_out_is_never_shown_again() {
     w.clear();
     w.pages.go(sent, &w.site.at("/pass-late"));
     w.until("that it is asked for", || w.site.asked().iter().any(|it| it.contains("/pass-late")));
-    w.pages.sign_out(&w.site.at("/home"));
+    w.pages.sign_out(&w.site.at("/home"), || ());
     w.until("what was asked for before", || w.heard(sent, |n| matches!(n, News::Loaded { .. })));
     w.pages.place(front, None);
     // A window has one at a time.
@@ -425,7 +436,7 @@ fn nor_when_the_window_was_covered_all_the_while() {
     // People look at another window for a moment, so that takes half a minute.
     w.wait(Duration::from_secs(20));
     w.until("its sleep", || w.heard(front, |n| *n == News::Asleep(true)));
-    w.pages.sign_out(&w.site.at("/home"));
+    w.pages.sign_out(&w.site.at("/home"), || ());
     w.pages.has_memory(hardly_any);
     // The last one that sleeps stays.
     left(&w, "/me", "");
@@ -492,7 +503,7 @@ fn in_a_narrow_pane_it_is_where_it_was() {
 
 /// It is left for a moment, and then for so long that it sleeps, in which the engine of a Mac forgets where a page stands. In the
 /// size that an agent has this one is so much shorter that it could not stand where it does.
-#[cfg(target_os = "macos")]
+#[cfg_attr(windows, test)]
 fn one_that_somebody_left_for_a_while_is_where_it_was() {
     let (_data, w) = crate::world();
     begins(&w);
@@ -502,11 +513,13 @@ fn one_that_somebody_left_for_a_while_is_where_it_was() {
     let page = w.open_as(Profile::Mine, "/lines");
     w.pages.place(page, place);
     w.wait(Duration::from_secs(1));
-    w.wheel(&room, (200.0, 300.0), -14_000);
+    rolls(&w, &room, page, 14_000);
+    // Where much else runs, the page moves a good second later.
+    w.until("near its end, and moved sideways", || {
+        top().and_then(|it| it.strip_suffix("-120")?.parse::<u32>().ok()).is_some_and(|line| line > 150)
+    });
     w.wait(Duration::from_secs(1));
     let was = top().expect("what is on top");
-    let (line, side) = was.split_once('-').expect("a line, and how far to the side");
-    assert!(line.parse::<u32>().unwrap() > 150 && side == "120", "near its end, and moved sideways: {was}");
     for sleeps in [false, true] {
         w.pages.place(page, None);
         w.wait(Duration::from_secs(1));
@@ -518,9 +531,51 @@ fn one_that_somebody_left_for_a_while_is_where_it_was() {
         w.wait(Duration::from_secs(1));
         assert_eq!(top().as_deref(), Some(&*was), "it slept: {sleeps}");
     }
+}
+
+/// From the first thing that it does there, and however long ago somebody left it.
+#[cfg_attr(windows, test)]
+fn an_agent_has_one_that_somebody_left_in_the_size_that_it_counts_on() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    w.pages.away_after(Duration::from_secs(600));
+    let (_room, place) = pane(&w, 420, 500);
+    let page = w.open_as(Profile::Mine, "/paces");
+    let says =
+        r#"press("Say"); const was = read("css=#out"); pause(0.3); press("Say"); return was + "\n" + read("css=#out")"#;
+    for left in ["just now", "a second ago", "and it sleeps"] {
+        w.pages.place(page, place);
+        w.wait(Duration::from_secs(1));
+        w.clear();
+        w.pages.place(page, None);
+        match left {
+            "just now" => {}
+            "a second ago" => w.wait(Duration::from_secs(1)),
+            _ => w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true))),
+        }
+        let said = w.does(page, says);
+        let (was, is) = said.split_once('\n').expect("before and since");
+        assert!(was.contains(",420,500") && is.ends_with(",1280,800") && !is.contains('|'), "left {left}: {said}");
+        w.pages.give_back(page);
+    }
+}
+
+/// An agent takes it while the picture of what one saw is still on its way.
+#[cfg_attr(windows, test)]
+fn what_one_saw_of_it_last_is_not_as_large_as_an_agent_has_it() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let (_room, place) = pane(&w, 420, 500);
+    let page = w.open_as(Profile::Mine, "/keeps");
+    w.pages.place(page, place);
+    w.wait(Duration::from_secs(1));
     w.pages.place(page, None);
     w.does(page, "");
-    w.until("the size that an agent has", || top().as_deref() != Some(&*was));
+    w.pages.give_back(page);
+    three(&w);
+    goes(&w, page, "a page that an agent took");
+    let last = w.pages.last(page).map(|it| size_of(&it));
+    assert!(last.is_none_or(|(wide, high)| wide * 500 == high * 420), "{last:?}");
 }
 
 /// The way there and back belongs to the tab, and not to the program that drew it.
@@ -774,6 +829,14 @@ pub const ALL: &[(&str, fn())] = &[
     ),
     ("in_a_narrow_pane_it_is_where_it_was", in_a_narrow_pane_it_is_where_it_was),
     ("one_that_somebody_left_for_a_while_is_where_it_was", one_that_somebody_left_for_a_while_is_where_it_was),
+    (
+        "an_agent_has_one_that_somebody_left_in_the_size_that_it_counts_on",
+        an_agent_has_one_that_somebody_left_in_the_size_that_it_counts_on,
+    ),
+    (
+        "what_one_saw_of_it_last_is_not_as_large_as_an_agent_has_it",
+        what_one_saw_of_it_last_is_not_as_large_as_an_agent_has_it,
+    ),
     ("back_and_forth_go_on_as_before", back_and_forth_go_on_as_before),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),

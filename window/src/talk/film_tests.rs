@@ -21,6 +21,8 @@ use super::tests::{page_png, thing};
 use crate::nova::WALL;
 use crate::tests::Screen;
 
+mod watch;
+
 const THOUGHT: &str = "The till adds the parts of a basket up and rounds at the end. The receipt rounds each line first and adds \
     then, so both can be right by themselves and still differ by a cent. I look at both places before I change one of them, \
     and at the tests that hold them.";
@@ -616,6 +618,17 @@ fn film(wide: f32, high: f32, pictures: bool) {
 }
 
 fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mut Screen) -> Reel) {
+    film_in(Screen::new(), called, [wide, high], pictures, turn);
+}
+
+/// The same with the agents and looks of this window, which comes back as it is at the end.
+fn film_in(
+    mut s: Screen,
+    called: &str,
+    [wide, high]: [f32; 2],
+    pictures: bool,
+    turn: impl Fn(&mut Screen) -> Reel,
+) -> Screen {
     let folder = std::env::var("NOVA_PICTURES").expect("a folder for the film");
     let folder = Path::new(&folder);
     std::fs::create_dir_all(folder).unwrap();
@@ -624,7 +637,6 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
     let name = names.find(|it| !folder.join(format!("{it}.jsonl")).exists()).unwrap();
     // GitHub's machines have none: then its pictures lie there one by one, 30 for each second, in dots of 100 %.
     let joins = pictures && Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).status().is_ok();
-    let mut s = Screen::new();
     s.window.ui.set_viewport(wide, high, if pictures && !joins { 1.0 } else { 2.0 });
     s.window.rate.screen = 60.0;
     let mut reel = turn(&mut s);
@@ -707,6 +719,38 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
     assert!(ffmpeg.is_none_or(|mut it| it.wait().unwrap().success()));
     println!("{wide}: {:.1} s, {drawn} pictures drawn in {:?}", ends / 1000.0, begun.elapsed());
     assert!(s.says(".answer").trim_end().ends_with("prints them anew."), "{}", s.says(".answer"));
+    s
+}
+
+/// For the list that the owner looks at: the turn that is measured and one with forty steps, and each of them opened after it is over
+/// (#755, number 182).
+#[test]
+#[ignore = "a film to look at"]
+fn films_of_what_one_watches() {
+    let turns: [(&str, fn(&mut Screen) -> Reel); 2] = [("chapters", chapters), ("forty", forty)];
+    for (name, turn) in turns {
+        for look in ["black", "night"] {
+            let mut s = crate::six::with("claude");
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            let mut s = film_in(s, &format!("{name}-{look}"), [860.0, 620.0], true, turn);
+            let opens = *s.all(".took").last().unwrap();
+            if s.says(".took.open").is_empty() {
+                s.press_with(opens, PointerButton::Primary);
+            }
+            let still = |s: &mut Screen, what: &str| {
+                s.over_nothing();
+                s.run(1_000.0);
+                s.wheel(".talk-scroll", 9_000.0);
+                s.run(1_000.0);
+                s.still(&format!("{name}-{look}-{what}"));
+            };
+            still(&mut s, "opened");
+            if let Some(part) = s.all(".told-chapter").get(1).copied() {
+                s.press_with(part, PointerButton::Primary);
+                still(&mut s, "opened-part");
+            }
+        }
+    }
 }
 
 #[test]
@@ -1164,6 +1208,9 @@ fn opens_line(s: &mut Screen, what: &str) -> (RowId, f32, f32) {
 }
 
 fn line_in(s: &mut Screen, row: RowId) -> f32 {
+    // A line with one step alone gives its place to that step.
+    let gave = s.window.nova.desk.gave_place(thing(s)).filter(|it| it.0 == row);
+    let row = gave.map_or(row, |it| it.1);
     let all = s.all(".talk-row");
     let row = all.into_iter().find(|it| super::rows::line_of(&s.window.ui, *it).is_some_and(|it| it.0 == row)).unwrap();
     let line = s.window.ui.query_all_in(row, "[aria-expanded]").unwrap()[0];
@@ -1278,10 +1325,15 @@ fn photos_of_chapters() {
 }
 
 /// The turn, picture by picture. `each` is told how far it is.
-fn plays(s: &mut Screen, mut reel: Reel, mut each: impl FnMut(&mut Screen, f64)) {
+fn plays(s: &mut Screen, reel: Reel, each: impl FnMut(&mut Screen, f64)) {
+    plays_and_presses(s, Reel { presses: VecDeque::new(), ..reel }, each);
+}
+
+/// The same with what the person presses, as in a film.
+fn plays_and_presses(s: &mut Screen, mut reel: Reel, mut each: impl FnMut(&mut Screen, f64)) {
     s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
     s.run(1500.0);
-    let (from, ends) = (s.now, reel.at + 1000.0);
+    let (mut from, ends) = (s.now, reel.at + 1000.0);
     for n in 0..(ends * 0.06) as usize {
         let at = n as f64 * 1000.0 / 60.0;
         WALL.set(Some(reel.wall + at as Ms));
@@ -1292,6 +1344,11 @@ fn plays(s: &mut Screen, mut reel: Reel, mut each: impl FnMut(&mut Screen, f64))
         if !now.is_empty() {
             s.window.nova.hear(nova_desk::HERE, now);
             s.pictures.invalidate();
+        }
+        if let Some((_, it)) = reel.presses.pop_front_if(|it| it.0 <= at) {
+            let it = *s.all(it).last().unwrap_or_else(|| panic!("no {it} in {}", s.text()));
+            s.press_with(it, PointerButton::Primary);
+            from = from.max(s.now - at);
         }
         s.frame_at(from + at + 1.0);
         each(s, at);
@@ -1415,7 +1472,7 @@ fn nothing_over_the_step_that_runs_moves_when_the_step_changes() {
             was = s.text();
         }
         WALL.set(None);
-        assert!(reel.all.is_empty() && steps > 2, "{steps} steps went into the line that counts");
+        assert!(reel.all.is_empty() && steps > 0, "{steps} steps went into the line that counts");
         // What proves the work stands where "Done in" did (61).
         assert!(s.says(".proof-tests").contains("passed") && s.all(".told-end").is_empty(), "{}", s.text());
         s.run(1000.0);

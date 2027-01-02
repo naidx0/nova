@@ -1,6 +1,6 @@
 //! A small page that an agent wrote is shut in, in the engine itself. The same on every system.
 
-use std::time::Duration;
+use std::{io::Read as _, time::Duration};
 
 use base64::Engine as _;
 use nova_pages::*;
@@ -152,6 +152,14 @@ fn a_small_page_calls_nobody() {
     door.set_nonblocking(true).expect("it does not wait");
     let (ear_at, door_at) = (ear.local_addr().expect("its place"), door.local_addr().expect("its place"));
     let came = || ear.recv_from(&mut [0; 2048]).is_ok();
+    // One that is opened ahead says nothing yet. The Nova that this test runs in looks at the port too, and asks at once.
+    let opened = || {
+        std::iter::from_fn(|| door.accept().ok()).any(|(mut line, _)| {
+            line.set_nonblocking(false).expect("it waits");
+            line.set_read_timeout(Some(Duration::from_millis(300))).expect("a while");
+            !line.read(&mut [0; 1]).is_ok_and(|it| it > 0)
+        })
+    };
     let call = format!(
         "const it = new RTCPeerConnection({{ iceServers: [{{ urls: 'stun:{ear_at}' }}] }}); it.createDataChannel('x');
          it.createOffer().then((o) => it.setLocalDescription(o));"
@@ -169,7 +177,7 @@ fn a_small_page_calls_nobody() {
         w.until("it tried", || last(&w, id).is_some_and(|it| it.high >= 333.0));
         w.wait(Duration::from_millis(1500));
         assert!(!came(), "somebody was called: {does}");
-        assert!(door.accept().is_err(), "a line was opened: {does}");
+        assert!(!opened(), "a line was opened: {does}");
         w.pages.close(id);
     }
     // Not shut in, both come out.
@@ -177,7 +185,7 @@ fn a_small_page_calls_nobody() {
     w.pages.go(id, &format!("data:text/html,{}", plain(&page(&call))));
     w.until("the call", came);
     w.pages.go(id, &format!("data:text/html,{}", plain(&page(&near))));
-    w.until("the line", || door.accept().is_ok());
+    w.until("the line", opened);
 }
 
 #[cfg_attr(windows, test)]
@@ -367,6 +375,7 @@ fn a_small_page_says_one_press_and_no_forged_one() {
          };
          addEventListener('message', () => forge('forged'), true);
          const button = document.querySelector('button');
+         button.onfocus = () => document.body.style.height = '51px';
          button.click();
          button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
          forge('forged');
@@ -375,11 +384,14 @@ fn a_small_page_says_one_press_and_no_forged_one() {
     let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
     high(&w, id, 50.0);
     w.looks(id);
-    // On a Mac the first one goes into the frame, and the next to the button.
-    for _ in 0..if cfg!(target_os = "macos") { 2 } else { 1 } {
+    // The page says by its height that the button is reached. On one Mac that takes one, on another two, and one too many goes
+    // past it.
+    let reached = (0..5).any(|_| {
         w.touch(id, Touch::Key("Tab".into()));
-        w.wait(Duration::from_millis(200));
-    }
+        w.wait(Duration::from_millis(500));
+        last(&w, id).is_some_and(|it| it.high == 51.0)
+    });
+    assert!(reached, "the keyboard does not reach the button");
     assert_eq!(last(&w, id).expect("it said").said.0, 0, "nobody pressed the button");
     w.touch(id, Touch::Key("Enter".into()));
     w.until("the press", || last(&w, id).is_some_and(|it| it.said.0 > 0));

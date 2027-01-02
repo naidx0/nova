@@ -90,7 +90,7 @@
 
 /* What one looks at of what came out of a turn, in one row without a ground: one thing in a line of 44, its picture on the edge of the words.
    Places are there before the pictures, so nothing moves when one comes. */
-.made { display: flex; align-items: center; gap: 8px; margin: -4px -8px; }
+.made { display: flex; align-items: center; gap: 8px; margin: -3px -8px -4px; }
 .made:not(:last-child) { margin-bottom: 4px; }
 .made-place { flex: 1; min-width: 0; }
 .made-one { position: relative; }

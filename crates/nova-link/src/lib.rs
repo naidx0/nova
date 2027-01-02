@@ -128,6 +128,9 @@ pub struct Way {
     pub may: Vec<String>,
 }
 
+/// Writes down what happened, for the person who looks why something is not as it should be. No name, address or key.
+pub type Says = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Where a host lets windows in. Whoever comes out of it has been checked. An error is its end: after one nobody comes in
 /// here any more.
 pub trait Door: Send + 'static {
@@ -137,6 +140,9 @@ pub trait Door: Send + 'static {
     fn outside(&self) -> Option<std::sync::Arc<dyn Outside>> {
         None
     }
+
+    /// Where it says what becomes of it and of its lines. It is told before it lets the first one in.
+    fn logs_to(&mut self, _to: Says) {}
 
     fn admit(&mut self) -> Later<'_, io::Result<Accepted>> {
         Box::pin(async {

@@ -460,6 +460,11 @@ fn does(nova: &mut Nova, thing: ThingId, wish: Wish) -> bool {
         Wish::Go(view) => nova.act(|d| d.go(view)),
         Wish::Run(command) => nova.act_then_type(|d| d.run(command)),
         Wish::Shorten => nova.act(|d| d.shorten(thing)),
+        Wish::Fork => super::forked::begins(nova, thing),
+        Wish::NoFork(why) => {
+            nova.tell(why);
+            return false;
+        }
         Wish::Routine(_) => control::itself::begins(nova),
         Wish::Words => {}
     }

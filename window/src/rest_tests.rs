@@ -154,7 +154,7 @@ fn tabs(s: &mut Screen, from: usize, many: usize, turns: usize) -> Vec<ThingId> 
                 s.does(InputEvent::Text(asks(talk, n)));
                 s.for_an_agent();
                 s.key(Key::Enter, Modifiers::default());
-                s.until("a turn is over", |s| {
+                s.until_written("a turn is over", |s| {
                     s.window.nova.desk.running().is_empty() && s.says(".answer").contains(&format!("Part {talk}-{n}. "))
                 });
             }
@@ -397,17 +397,15 @@ fn what_one_left_in_a_talk_is_there_an_hour_later() {
     trip(&mut s, 1.0);
     s.wheel(".talk-scroll", -50_000.0);
     s.run(300.0);
-    for opens in [".took", ".told-quiet"] {
-        s.press(opens);
-        s.run(400.0);
-    }
-    let step = s.all(".told-line").into_iter().find(|it| s.window.ui.text_content(*it).contains("npm test"));
+    s.press(".took");
+    s.run(400.0);
+    let step = s.all(".told-does").into_iter().find(|it| s.window.ui.text_content(*it).contains("Run tests"));
     s.press_with(step.unwrap(), stencil_ui::PointerButton::Primary);
     s.run(500.0);
     let opened = |s: &mut Screen| {
         s.wheel(".talk-scroll", -50_000.0);
         s.run(300.0);
-        (s.says(".told-came"), s.all(".told-line").len())
+        (s.says(".told-came"), s.all(".told-does").len())
     };
     let was = opened(&mut s);
     assert!(was.0.contains("ok 0 till/0/0/0") && was.0.contains("ok 79 till/0/0/0"), "{}", was.0);
@@ -442,12 +440,10 @@ fn a_step_whose_beginning_cannot_come_says_so() {
     s.run(300.0);
     s.wheel(".talk", -50_000.0);
     s.run(300.0);
-    for opens in [".took", ".told-quiet"] {
-        s.press(opens);
-        s.run(400.0);
-    }
-    let is = |it: &_| s.window.ui.text_content(*it).contains("npm test");
-    let step = s.all(".told-line").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
+    s.press(".took");
+    s.run(400.0);
+    let is = |it: &_| s.window.ui.text_content(*it).contains("Run tests");
+    let step = s.all(".told-does").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
     s.press_with(step, stencil_ui::PointerButton::Primary);
     s.run(500.0);
     let came = s.says(".told-came");
@@ -464,21 +460,23 @@ fn changes(s: &mut Screen) -> ThingId {
     s.until("a turn is over", |s| {
         s.window.nova.desk.running().is_empty() && s.says(".answer").contains("It is changed.")
     });
-    s.say(&format!("ran npm run lint => {}\nran npm test => {}\nhold", lines("lint"), lines("ok")));
+    s.say(&format!("ran npm run lint => {}\nrun npm test => {}\nhold", lines("lint"), lines("ok")));
     s.until("it ran", |s| s.says(".told-says").contains("ok_29 "));
+    // The pictures of a test go faster than the clock at the wall, and by that one it has to have run for a moment.
+    crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
     s.window.nova.here().unwrap()
 }
 
-/// A file that changed and the open place under the newest step stand there though nobody pressed their rows.
+/// How many lines changed and the open place under the newest step stand there though nobody pressed their rows.
 #[test]
 fn what_a_turn_shows_without_a_press_is_there_in_the_first_picture() {
     let (mut s, _engine) = apart();
     let talk = changes(&mut s);
     s.press(".took");
     s.run(1_000.0);
-    let shows = |s: &Screen| (s.says(".told-change .told-code"), s.says(".told-says"));
+    let shows = |s: &Screen| (s.says(".told-does .lines"), s.says(".told-says"));
     let was = shows(&s);
-    assert!(was.0.contains("sum_4 ") && was.1.contains("ok_25 "), "{was:?}");
+    assert!(was.0.contains("30") && was.1.contains("ok_29 "), "{was:?}");
     s.press("#new-tab");
     s.run(300.0);
     goes_by(&mut s, 301.0);
@@ -501,21 +499,23 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.press(".took");
     s.run(500.0);
     let says = "29 more lines load when Nova is back online";
-    let file = s.says(".told-change");
+    // What changed in it is one press away (#755, number 182).
+    let step = s.all(".told-does").into_iter().find(|it| s.window.ui.text_content(*it).contains("pay.ts")).unwrap();
+    s.press_with(step, stencil_ui::PointerButton::Primary);
+    s.run(500.0);
+    let file = s.says(".told-came");
     assert!(file.contains(says) && file.contains("sum_29 "), "{file}");
     let copied = s.copies_all();
     assert!(copied.contains(says), "{copied}");
     // The turn that was opened pushed the end away, and then the round button that leads there lies over the middle of the lines.
     s.wheel(".talk-scroll", 50_000.0);
     s.run(600.0);
-    // So does a step of the turn that goes on, once it is opened. It is done, so it stands in the line that counts: "In a section
-    // the finished steps are one line that counts, and under it is the one that runs" (LEAD, 31 December, #743). It is the only
-    // one in that line, and since then one press opens both (99, `de861fe41`). This pressed twice, which shut it again.
+    // So does a step of the turn that goes on, once it is opened. It is one of the last three, so it has its line (#755, number 182).
     let is = |it: &_| s.window.ui.text_content(*it).contains("lint");
-    let step = s.all(".told-quiet").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
+    let step = s.all(".told-does").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
     s.press_with(step, stencil_ui::PointerButton::Primary);
     s.run(500.0);
-    let came = s.says(".told-now.told-open .told-came");
+    let came = s.each(".told-now.told-open .told-came").pop().unwrap_or_default();
     s.shot("lines-that-come-later");
     assert!(came.contains("29 more lines load when Nova is back online"), "{came}");
 }

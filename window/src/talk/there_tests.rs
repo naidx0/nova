@@ -90,16 +90,15 @@ impl There {
             d.stand(talk, u64::MAX);
         });
         s.run(400.0);
+        // A file and two pages are no three of a kind, so each has its line there (#755, number 182).
         super::read_tests::opens_all(&mut s);
-        s.press(".told-quiet");
-        s.run(400.0);
         Self { s, host, talk, page, lent }
     }
 
     /// One press on the step that says this.
     fn press(&mut self, says: &str) {
         self.s.window.nova.asked.clear();
-        let lines = self.s.all(":is(.work-line, .told-line)");
+        let lines = self.s.all(":is(.work-line, .told-does)");
         let line = lines.into_iter().find(|it| self.s.window.ui.text_content(*it).contains(says));
         let line = line.unwrap_or_else(|| panic!("no {says} in {}", self.s.text()));
         self.s.press_with(line, stencil_ui::PointerButton::Primary);

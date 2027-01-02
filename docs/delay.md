@@ -343,7 +343,14 @@ place of the 20 s in the table above.
   Packets with which the kit only tries a larger size do not count: a VPN that takes
   1,280 bytes loses those, and every word arrives.
 * Who lost an answer on a direct way sets that way aside. Later calls on it are left
-  to the relay. Where the relay brings nobody for two seconds, one of them is let in.
+  to the relay. Where the relay does not bring that computer for two seconds, one of
+  them is let in. Others who come meanwhile do not make those two seconds begin anew.
+  Who has lost its own relay takes each call at once.
+* Most computers have two direct ways or more. Who missed an answer on one calls again,
+  and that call can come first on another one that is as bad. So for five seconds after
+  a loss the calls on all direct ways are left to the relay, those not yet known as bad
+  for 20 s at first. Without that the first call in such a time took 13 s with two ways
+  and 33 s with three, with it 3.2 s.
 * Such a way counts again when a full packet went there and a full one came back, on
   a line that came in or on one that was opened here. The kit looks at that beside the
   line over the relay, at least once a minute. It is never tried in the place of the
@@ -353,9 +360,9 @@ place of the 20 s in the table above.
   have left in that moment, and that says nothing of the way.
 * As long as a line to a computer stands, also one that it opened itself, the kit
   sends each call only where that line goes. So a call that brought nothing for three
-  seconds closes it, if it goes the direct way and has the relay beside it. The other
-  computer may also just be busy, so for each of them that happens at most once in
-  five minutes.
+  seconds closes it, if it goes the direct way and this computer has its relay. The
+  other computer may also just be busy, so for each of them that happens at most once
+  in five minutes.
 
 Measured on Linux on 2 January 2027, before on 3fda99319. The first five rows are the
 tests in `road/tests/simulated/gap.rs`, the last two used real sockets, and in the

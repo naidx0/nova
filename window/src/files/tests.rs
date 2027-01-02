@@ -1470,7 +1470,8 @@ fn set(s: &mut Screen, at: &str, parts: usize) -> Vec<String> {
     };
     let mut set = vec![];
     for part in all {
-        for it in [part].into_iter().chain(s.window.ui.query_all_in(part, "*").unwrap()) {
+        // The words that came last faded in, each in a span of its own.
+        for it in [part].into_iter().chain(s.window.ui.query_all_in(part, ":not(.comes)").unwrap()) {
             let r = s.rect(it);
             let is: Vec<_> = ["leads", "titled", "to-do", "even", "broad"]
                 .into_iter()

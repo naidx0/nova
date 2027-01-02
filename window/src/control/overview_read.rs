@@ -72,7 +72,7 @@ fn at(s: &mut Screen, what: &str) -> [f32; 4] {
 #[test]
 fn what_the_pointer_is_at_stays_while_something_comes_that_needs_the_person() {
     let mut moved = vec![];
-    for what in ["#program-6", "#this-computer", "#add-computer", "#shop-add"] {
+    for what in ["#to-agents", "#this-computer", "#add-computer", "#shop-add"] {
         for out in [0, 1] {
             let (mut s, has) = page(out);
             let node: NodeId = s.all(what)[0];

@@ -347,6 +347,8 @@ pub enum Down {
     /// Of what came in all that waits for a word of the person, all of it each time. What is a question on a card of its
     /// own is not in it. Only to the owner.
     Waits(Vec<crate::brain::Talk>),
+    /// Where the person is signed in with Nova's own browser on this computer, all of it each time. Only to the owner.
+    Signed(crate::Signed),
     /// The program of an agent changed, or is about to. Only to the owner.
     Renewal(Renewal),
     /// How busy this computer is: at most once in two seconds, and only to a window of the owner that said `Up::Busy`.
@@ -661,6 +663,9 @@ pub enum Get {
     },
     /// What another computer of the person has and this one lacks. Only for a window of this computer.
     Carry(crate::carry::AskCarry),
+    /// What this window knows of where the person is signed in. Each of them says it, and of two that say something else of one
+    /// site the one counts of which it is so since later. Only for a window of this computer.
+    Signed(Vec<crate::SignedSite>),
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
@@ -785,6 +790,7 @@ pub enum Got {
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
     Carry(crate::carry::GotCarry),
+    Signed,
     Passwords(crate::passwords::GotPasswords),
     ServerUses(crate::ServerUses),
     Visit(Visit),
@@ -1059,6 +1065,11 @@ pub struct AgentInfo {
     /// The person took it out of Nova there, and its program may still be there. So it has no version.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,
+}
+
+/// Why the newer version is not there yet while something works with the one before. The engine says it in `stuck`.
+pub fn waits_for_idle(version: &str) -> String {
+    format!("Version {version} installs when no session is using this one.")
 }
 
 /// Of whom the models are that an agent names, for the sign-in that is in use.

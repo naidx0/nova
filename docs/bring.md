@@ -12,7 +12,7 @@ at most. Links are not followed. Helpers that an agent started are left out. Wha
 and the list says how many those are.
 
 **The word is Import.** "Import sessions" stands in the menu of the list, in an empty list, in "Set up this computer", in the
-settings of the agents and in the search. Before one imports the sheet says that each goes on with its agent and its whole talk at
+settings under "Sessions" and in the search. Before one imports the sheet says that each goes on with its agent and its whole talk at
 the next message, and how many of those that are ticked can only be read.
 
 **One line at the foot of the list, until it was used.** Once at its start the window asks with `Get::SessionsThere` whether other

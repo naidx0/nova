@@ -54,22 +54,37 @@ impl Shelf {
     /// Makes one. What a kill left of an earlier one there goes first.
     pub fn copy(&self, project: &Path, to: &Path) -> Result<()> {
         let _alone = self.alone(to);
-        self.makes(project, to)
+        self.makes(project, to, false)
     }
 
-    fn makes(&self, project: &Path, to: &Path) -> Result<()> {
+    /// Makes another one of a copy, as that lies there now. What changed in the one and in the other goes into the project, each
+    /// by itself.
+    pub fn copy_too(&self, copy: &Path, to: &Path) -> Result<()> {
+        let _alone = self.alone(to);
+        self.makes(copy, to, true)
+    }
+
+    fn makes(&self, project: &Path, to: &Path, too: bool) -> Result<()> {
         #[cfg(feature = "pretend")]
         crate::holds(&self.home, "a copy");
         self.clears(to)?;
         let book = self.book(project)?;
         let mut it = book.inner();
+        let origin = if too { Some(it.origin()?) } else { None };
         let (now, place) = (it.repo.moment()?, to.to_string_lossy());
         it.repo.git.run(&["worktree", "add", "--force", "--detach", "--no-checkout", &*place, "HEAD"], b"")?;
         #[cfg(feature = "pretend")]
         crate::holds(&self.home, "half a copy");
         let own = Repo::own(&whole(to), &self.home);
-        let of = it.repo.own.join("objects").display().to_string();
         let failed = |e| no(NoCode::Failed, format!("Couldn't create the copy of the project: {e}"));
+        // All that lies in any of its copies is kept beside the project.
+        let of = match &origin {
+            Some(_) => match fs::read_to_string(it.repo.own.join(OF)) {
+                Ok(of) => of,
+                Err(e) => return failed(e),
+            },
+            None => it.repo.own.join("objects").display().to_string(),
+        };
         fs::create_dir_all(&own).and_then(|()| fs::write(own.join(OF), of)).or_else(failed)?;
         let book = self.opens(to, true)?;
         let mut copy = book.inner();
@@ -94,7 +109,8 @@ impl Shelf {
         // For git too it is as the project: what is in no commit there is in none here.
         copy.repo.git.run(&["reset", "--quiet"], b"")?;
         let began = copy.repo.moment()?;
-        copy.state.origin = Some(Origin { project: it.repo.root.clone(), began, lay: BTreeMap::new(), clash: None });
+        let new = || Origin { project: it.repo.root.clone(), began, lay: BTreeMap::new(), clash: None };
+        copy.state.origin = Some(origin.unwrap_or_else(new));
         copy.save()
     }
 
@@ -159,7 +175,7 @@ impl Shelf {
         let _alone = self.alone(at);
         // A whole one is there when the engine died after this, or when something in it could not go along.
         if self.opens(at, true).is_ok_and(|copy| copy.inner().state.origin.is_none()) || !at.exists() {
-            self.makes(project, at)?;
+            self.makes(project, at, false)?;
         }
         let (copy, book) = (self.opens(at, true)?, self.book(project)?);
         let (mut copy, mut it) = (copy.inner(), book.inner());

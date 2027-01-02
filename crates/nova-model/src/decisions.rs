@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 /// On the card of a message that did not get through. The message in its talk has a button of its own.
 pub const SEND_IT_AGAIN: &str = "Send it again";
+/// The agent begins without its memory of the session, and what that takes from it.
+pub const START_FRESH: &str = "Start fresh";
+pub const FORGETS: &str = "If it starts fresh, it only keeps a summary of this session.";
 /// What Nova writes to an agent that was cut off in its work.
 pub const GO_ON: &str = "Go on where you stopped.";
 const FOLDER: (&str, &str) = ("The folder ", " no longer exists.");

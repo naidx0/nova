@@ -130,18 +130,49 @@ fn no_line_has_the_name_of_a_tool_in_it() {
             s.run(300.0);
         }
     }
-    let says = s.each(".work-line, .told-service, .told-line, .told-quiet").join("\n") + &live;
+    let says = s.each(".work-line, .told-does, .told-quiet").join("\n") + &live;
     for no in ["_", "claude ai", "codex", "mcp"] {
         assert!(!says.to_lowercase().contains(no), "{no}: {says}");
     }
     for line in
         // The name of the service stands before what was done there.
-        ["GmailSearched", "GmailRead 2 conversations", "LinearRead an issue", "DocusignCreated an envelope"]
+        ["GmailSearch", "GmailRead a conversation", "LinearRead an issue", "DocusignCreate an envelope"]
     {
         assert!(says.contains(line), "{line}: {says}");
     }
     let (first, all) = (s.all(".work-line .ico").len(), s.all(".work-line").len());
     assert!(first >= all, "each has a sign: {first} for {all}");
+}
+
+/// "subagent sometimes too long, fix, it goes beyond boundaries" (the owner, 1 January, #753). A line for several steps says the name of a
+/// site and of a file and no address, and ends where the words of the talk end, also in a narrow window.
+#[test]
+fn no_line_of_steps_is_longer_than_the_talk_or_says_a_whole_address() {
+    use super::stream_tests::{Told, read};
+    let far = "https://vercel.com/docs/deployments/environments/preview-environment-pre-production/with-a-very-long-name?from=search";
+    let other = "https://docs.railway.com/guides/deployments/healthchecks-and-restarts/and-all-that-belongs-to-it/in-one-page";
+    for wide in [480.0, 860.0] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(wide, 900.0, 1.0);
+        t.puts(did(What::Opened, far), 0);
+        t.puts(did(What::Opened, other), 0);
+        for n in 0..4 {
+            t.does(read(&format!("/home/a/shop/src/in/a/folder/that/lies/very/deep/part-{n}.ts")));
+        }
+        let end = {
+            let [x, _, w, _] = t.s.rect(t.s.one(".row-quiet"));
+            x + w - 28.0
+        };
+        let says = t.s.says(".told-quiet");
+        assert!(says.contains("vercel.com") || says.contains("2 pages"), "{says}");
+        for short in ["/docs", "/guides", "https:", "/home"] {
+            assert!(!says.contains(short), "{says}");
+        }
+        for it in [t.s.all(".told-quiet > *"), t.s.all(".told-now .told-does")].concat() {
+            let [x, _, w, _] = t.s.rect(it);
+            assert!(x + w <= end + 0.5, "{wide}: {} ends at {} and the talk at {end}", t.s.window.ui.text_content(it), x + w);
+        }
+    }
 }
 
 /// Steps with a sentence of their agent, and one without.
@@ -166,12 +197,9 @@ fn a_step_says_what_it_is_for() {
     let mut s = shows(whole, false);
     super::tests::later(&mut s);
     super::tests::opens_work(&mut s);
-    // One that stands alone says it in its line, and what lies in a block is the command as it was.
-    assert_eq!(s.says(".told-quiet.wrong .fades"), "Run all tests once more");
-    let says = s.says(".told-step");
-    for of in ["npm test -- till", "rg -n 'round' src", "receipt.ts"] {
-        assert!(says.contains(of), "{of}: {says:?}");
-    }
+    // In the same words as while it worked, and the command stands in what a press opens.
+    let says = ["Run the tests of the till", "Find everybody who rounds", "Read receipt.ts", "Run all tests once more"];
+    assert_eq!(s.each(".told-what"), says);
     let sizes = [(1440.0, 900.0), (480.0, 900.0)];
     s.shots("why-opened", &sizes, 400.0);
     shows(with_why(), false).shots("why-at-work", &sizes, 400.0);

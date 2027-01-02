@@ -86,6 +86,18 @@ impl Agent for Omp {
         Help { sign_in: Some(types(&self.program, "login")), no_model: true, ..Help::default() }
     }
 
+    /// Its `logout` would begin a talk.
+    fn signs_out_of(&self, plan: String) -> Later<'_, bool> {
+        Box::pin(async move {
+            let Some(program) = self.found().map(Program::quietly) else { return false };
+            program.says(&["auth-broker", "logout", &plan], &env::temp_dir()).await.is_ok()
+        })
+    }
+
+    fn forks(&self) -> bool {
+        true
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             let can = Can {
@@ -239,6 +251,8 @@ impl Agent for Omp {
                 let both = own.and_then(|own| files.says(&format!("{}\n\n{own}", start.about)).ok());
                 add("--append-system-prompt", both.as_deref().unwrap_or(&start.about));
             }
+            let original = start.resume.as_deref().and_then(words::original);
+            args.extend(original.into_iter().flat_map(|it| ["--fork".into(), it.into()]));
             let speak = Speaks {
                 model: start.pick.model.clone(),
                 effort: start.pick.effort.clone(),
@@ -581,7 +595,8 @@ impl Speak for Speaks {
         desk.send(json!({"id": "helpers", "type": "set_subagent_subscription", "level": "progress"}));
         // Else it reads only one of several messages after each step.
         desk.send(json!({"id": "steering", "type": "set_steering_mode", "mode": "all"}));
-        if let Some(resume) = &self.resume {
+        // A copy it makes as it starts.
+        if let Some(resume) = self.resume.as_ref().filter(|it| words::original(it).is_none()) {
             // Asked for here and not at the start: here it says so when the talk is not there any more.
             let mut switch = json!({"id": SWITCH, "type": "switch_session", "sessionId": resume});
             if let Some((who, model)) = self.model.as_deref().and_then(|model| model.split_once('/')) {
@@ -671,6 +686,10 @@ impl Speak for Speaks {
 
     /// Its last line names a file that one could write by hand.
     fn why_it_ended(&self, complaints: &str) -> Option<String> {
+        let original = self.resume.as_deref().and_then(words::original);
+        if let Some(why) = original.and_then(|it| words::why_no_copy(LABEL, complaints, it)) {
+            return Some(why);
+        }
         // "No default model selected" since 19, and "No model available matching" what the person set there.
         let none = ["No default model", "No model available", "No models available"];
         none.iter()
@@ -832,6 +851,12 @@ impl Speaks {
                 desk.memory(known);
             }
             _ if id.starts_with(FILL) => {}
+            OPEN if good
+                && let Some(original) = self.resume.as_deref().and_then(words::original)
+                && !words::is_copy(original, text(&data["sessionId"])) =>
+            {
+                desk.gone(Why::Failed(words::no_copy(LABEL)));
+            }
             OPEN if good => {
                 desk.memory(in_mind(data));
                 self.window = data["model"]["contextWindow"].as_u64();
@@ -1202,7 +1227,7 @@ impl Speaks {
             "completed" => Why::Done,
             "aborted" => Why::Stopped,
             _ if error["httpStatus"] == 429 => Why::Limit { until: None },
-            _ => Why::Failed(text(&error["message"]).into()),
+            _ => desk.refuses(error["httpStatus"].as_u64(), "", text(&error["message"])),
         };
         let spent = self.spent();
         self.forget();
@@ -1659,12 +1684,11 @@ mod tests {
         speaks.shortened(&json!({"tokensBefore": 100_000, "summary": "second"}), &mut desk);
         let second = desk.sent().last().unwrap()["id"].as_str().unwrap().to_owned();
         assert_ne!(first, second);
-        let reply = |id: &str, used: u64| {
-            json!({"type": "response", "id": id, "success": true, "data": {"contextUsage": {"tokens": used, "contextWindow": 200_000}}})
-        };
+        let reply = |id: &str, used: u64| json!({"type": "response", "id": id, "success": true, "data": {"contextUsage": {"tokens": used, "contextWindow": 200_000}}});
         speaks.answered(&reply(&first, 18_000), &mut desk);
         speaks.answered(&reply(&second, 10_000), &mut desk);
-        let measured: Vec<_> = desk.told().iter().filter_map(|e| if let Event::Measured(u) = e { Some(*u) } else { None }).collect();
+        let measured: Vec<_> =
+            desk.told().iter().filter_map(|e| if let Event::Measured(u) = e { Some(*u) } else { None }).collect();
         assert_eq!(measured, [10_000]);
     }
 }

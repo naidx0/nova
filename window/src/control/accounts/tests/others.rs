@@ -2,7 +2,6 @@
 //! pretend.
 
 use serde_json::{Value, json};
-use stencil_ui::PointerButton;
 
 use super::names;
 use crate::tests::Screen;
@@ -273,15 +272,15 @@ fn the_other_agents_stand_under_the_accounts() {
     // Where nobody stands at a limit one chooses there who goes on each time.
     s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
     s.run(300.0);
-    s.press("#settings");
-    s.press("#to-connections");
-    s.until("both agents", |s| s.all("[id^=\"program-\"]").len() == 2);
+    crate::control::tests::agents(&mut s);
+    s.until("both agents", |s| {
+        ["Claude Code", "Codex"].iter().all(|it| s.each(".roster-name").contains(&it.to_string()))
+    });
     let first = s.all("[id^=\"program-\"]")[0];
-    s.press_with(first, PointerButton::Primary);
-    s.until("the button", |s| s.says(super::SWITCH) == "Switch account");
-    s.press(super::SWITCH);
+    let first = format!("#{}", s.window.ui.attr(first, "id").unwrap().text().unwrap());
+    s.manages(&first, crate::control::accounts::USED_UP);
     s.run(300.0);
-    assert_eq!((names(&s).len(), s.each(".agent-one b"), each(&s)), (2, vec!["Codex".into()], false));
+    assert_eq!((s.each(".agent-one b"), each(&s)), (vec!["Codex".into()], false));
 }
 
 /// A turn that met the limit in the middle of its work: the task goes on, and the way stands at the line of the limit.

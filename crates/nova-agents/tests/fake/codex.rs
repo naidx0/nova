@@ -393,10 +393,13 @@ impl Fake for Codex {
             {
                 fail(&self.id, "Invalid request: unknown variant `auto_review`, expected `user`")
             }
+            // So says one that is from before it, and one that does not find the place.
+            "thread/fork" if self.lost => fail(&self.id, "Invalid request: unknown variant `thread/fork`"),
             "thread/fork" => {
                 self.open = params.clone();
                 let from = params["threadId"].as_str().unwrap_or_default();
-                self.open["threadId"] = format!("copy of {from}").into();
+                let place = params["lastTurnId"].as_str().map_or_else(String::new, |it| format!(" at {it}"));
+                self.open["threadId"] = format!("copy of {from}{place}").into();
                 assert_eq!(params["excludeTurns"], true, "it would send back all that was ever said");
                 let id = match &*self.names {
                     "the same" => from.into(),
@@ -763,6 +766,7 @@ impl Fake for Codex {
             }
             End::Stopped => self.over("interrupted", Value::Null),
             End::Failed(words) => self.over("failed", json!({"message": words, "codexErrorInfo": "serverOverloaded"})),
+            End::NoAnswer(says) => self.over("failed", says),
             End::Limit => {
                 let (kind, says) = reached();
                 let mut limits = json!({"primary": {"usedPercent": 100, "resetsAt": 1_800_000_000}, "secondary": null});

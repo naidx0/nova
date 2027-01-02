@@ -62,6 +62,19 @@ fn goes_up(s: &mut Screen, far: f32) {
     panic!("no points above");
 }
 
+/// The first of them that stands so far under the edge that it may go some lines up and is still in sight. It stands near the edge:
+/// what lies between the two grows with the letters, so in the middle of the page a line moves although the place is kept.
+fn first(s: &mut Screen, may: f32) -> (String, f32) {
+    for _ in 0..40 {
+        if let Some(it) = points(s).into_iter().find(|it| it.1 >= may).filter(|it| it.1 < may + 100.0) {
+            return it;
+        }
+        s.wheel(".pane.on .talk-scroll", 40.0);
+        s.run(300.0);
+    }
+    panic!("no point near the edge");
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Way {
     List,
@@ -108,8 +121,7 @@ fn finds(shows: bool, away: impl Fn(&mut Screen), may: f32) -> Vec<String> {
         let talk = talk(&mut s, &mut luck, shows);
         s.window.ui.blur();
         goes_up(&mut s, 900.0 + 700.0 * seed as f32);
-        // Where it may stand some lines further up it does not go out over the edge.
-        let (read, at) = points(&mut s).into_iter().find(|it| it.1 >= may).unwrap();
+        let (read, at) = first(&mut s, may);
         s.press("#new-tab");
         s.run(300.0);
         away(&mut s);
