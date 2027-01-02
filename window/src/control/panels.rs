@@ -29,8 +29,9 @@ const BESIDE: [usize; 3] = [2, 3, 4];
 const GAP: usize = 10;
 /// So many stand there at first.
 const FIRST: usize = 9;
-/// Of more sentences and more letters nobody would see anything, in a panel of the first rows and of all after them.
-const ROOM: [(usize, usize); 3] = [(9, 1_200), (7, 700), (5, 400)];
+/// So many sentences are on a panel of the first rows and of all after them. More of them is a wall of text, and as many
+/// lines of each as there is room for stand in control.css.
+const ROOM: [usize; 3] = [4, 2, 1];
 /// So many that wait are answered on their panel. The next one comes when one of them was.
 const DECIDED: usize = 4;
 /// Given so often in four weeks, a sentence on a panel is as bright as it gets.
@@ -243,17 +244,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, mut all: V
     )
 }
 
-/// The first of its sentences, as many as there is room for, and whether each was given often.
+/// The first of its sentences, and whether each was given often.
 fn says(d: &Desk, it: &Panel, row: usize) -> Vec<(MemoryId, String, bool)> {
-    let (most, fill) = ROOM[row.min(ROOM.len() - 1)];
-    let (mut all, mut letters) = (vec![], 0);
-    for (it, times) in it.rows.iter().take(most).filter_map(|(id, times)| Some((d.sentence_of(*id)?, *times))) {
-        if letters < fill {
-            letters += it.text.chars().count();
-            all.push((it.id, it.text.clone(), times >= OFTEN));
-        }
-    }
-    all
+    let all = it.rows.iter().take(ROOM[row.min(ROOM.len() - 1)]);
+    all.filter_map(|(id, times)| d.sentence_of(*id).map(|it| (it.id, it.text.clone(), *times >= OFTEN))).collect()
 }
 
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, (n, row): (usize, usize), it: &Panel) -> NodeId {
