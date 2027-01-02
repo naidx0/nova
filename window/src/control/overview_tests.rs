@@ -185,6 +185,44 @@ fn what_one_just_connected_and_does_not_work_gets_its_line_under_the_pointer_too
     assert_eq!(s.all(".shop-needs .shop-need").len(), 1, "{}", s.says(".shop-side"));
 }
 
+/// And for a plugin, whose row tells how the server in it stands. It stood in the list with its fault, and the part that needs
+/// the person did not come until the pointer went away.
+#[test]
+fn a_plugin_that_one_just_added_and_does_not_work_gets_its_line_under_the_pointer_too() {
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let link = format!("http://{}/mcp", door.local_addr().unwrap());
+    let waits = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let it = Arc::clone(&waits);
+    super::orchard::serve(door, move |_, _, _| {
+        while it.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
+    });
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::create_dir(bundle.path().join(".claude-plugin")).unwrap();
+    std::fs::write(bundle.path().join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
+    let servers = json!({"mcpServers": {"tea": {"type": "http", "url": link}}});
+    std::fs::write(bundle.path().join(".mcp.json"), servers.to_string()).unwrap();
+    let mut s = arrives(0);
+    super::tests::connects(&mut s, bundle.path().to_str().unwrap());
+    s.until("the preview", |s| s.all("#plugin-add").len() == 1);
+    s.press("#plugin-add");
+    s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
+    s.run(400.0);
+    s.over_nothing();
+    s.run(100.0);
+    s.over(s.one(".shop-side .shop-in"));
+    s.run(100.0);
+    assert!(s.all(".shop-needs").is_empty(), "nobody knows yet: {}", s.says(".shop-side"));
+    waits.store(false, std::sync::atomic::Ordering::SeqCst);
+    s.until("it does not answer", |s| {
+        matches!(s.window.nova.desk.servers()[0].works, nova_model::servers::Works::No(_))
+    });
+    s.run(400.0);
+    assert_eq!(s.all(".shop-needs .shop-need").len(), 1, "{}", s.says(".shop-side"));
+}
+
 /// With six that need the person all that one has is there as well, and every line ends where the others do.
 #[test]
 fn with_six_that_need_the_person_each_is_one_line() {
