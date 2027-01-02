@@ -5,7 +5,7 @@
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Your message: Is the order form |  | 24.5 | 24.5 |  |
 | Words of the agent: It is. All nine | 0 | 24.5 | 6.5 |  |
-| What came out: before.png Image by just | 0 | 6.5 | 24 |  |
+| What came out: before.png Image Open just | 0 | 6.5 | 24 | 0 |
 | Your message: Print it. |  | 24 | 24.5 |  |
 | Words of the agent: I print the first | 0 | 24.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -32,7 +32,7 @@
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Your message: Is the order form |  | 24.5 | 24.5 |  |
 | Words of the agent: It is. All nine | 0 | 24.5 | 6.5 |  |
-| What came out: before.png Image by just | 0 | 6.5 | 24 |  |
+| What came out: before.png Image Open just | 0 | 6.5 | 24 | 0 |
 | Your message: Print it. |  | 24 | 24.5 |  |
 | Words of the agent: I print the first | 0 | 24.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -61,7 +61,7 @@
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Your message: Is the order form |  | 24.5 | 24.5 |  |
 | Words of the agent: It is. All nine | 0 | 24.5 | 6.5 |  |
-| What came out: before.png Image by just | 0 | 6.5 | 24 |  |
+| What came out: before.png Image Open just | 0 | 6.5 | 24 | 0 |
 | Your message: Print it. |  | 24 | 24.5 |  |
 | Words of the agent: I print the first | 0 | 24.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -85,7 +85,7 @@
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Your message: Is the order form |  | 24.5 | 24.5 |  |
 | Words of the agent: It is. All nine | 0 | 24.5 | 6.5 |  |
-| What came out: before.png Image by just | 0 | 6.5 | 24 |  |
+| What came out: before.png Image Open just | 0 | 6.5 | 24 | 0 |
 | Your message: Print it. |  | 24 | 24.5 |  |
 | Words of the agent: I print the first | 0 | 24.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -109,7 +109,7 @@
 | Words of the agent: I look. | 0 |  | 24.5 |  |
 | Your message: Is the order form |  | 24.5 | 24.5 |  |
 | Words of the agent: It is. All nine | 0 | 24.5 | 6.5 |  |
-| What came out: before.png Image by just | 0 | 6.5 | 24 |  |
+| What came out: before.png Image Open just | 0 | 6.5 | 24 | 0 |
 | Your message: Print it. |  | 24 | 24.5 |  |
 | Words of the agent: I print the first | 0 | 24.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |

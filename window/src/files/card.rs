@@ -1,20 +1,21 @@
-//! What came out of a turn, under its last words: each with a small picture, what it is, how large and what
-//! changed: one thing in a line of 44, more of them beside each other. Below it the names of what one hears, in one line. The whole of a thing opens it. The
-//! small pictures are made away from the window, once, when a row comes near the eye, and those that cost something are kept
-//! on the disk.
+//! What came out of a turn, under its last words. Its one result is a card: what it looks like, as wide as the words, and under that
+//! its name and "Open". All else is small: each with a small picture, what it is, how large and what changed: one thing in a line of
+//! 44, more of them beside each other. Below it the names of what one hears, in one line. The whole of a thing opens it. The
+//! pictures are made away from the window, once, when a row comes near the eye, and those that cost something are kept on the disk.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use nova_desk::{CameOut, words};
+use nova_desk::{ASKING, Asking, CameOut, View, words};
 use nova_model::files::{self, FileKind};
 use nova_model::{Ended, ItemId, Kind, Profile, ThingId};
 use stencil_image::PremulBitmap;
 use stencil_math::Vec3;
 use stencil_mesh::{AlphaMode, Mesh, Part, Primitive};
 use stencil_ui::color::PremulRgba8;
+use stencil_ui::gfx::{Rect, Size};
 use stencil_ui::{Document, Event, NodeId, ui};
 
 #[cfg(test)]
@@ -22,13 +23,15 @@ use super::draws::Draws;
 use super::picture::Stage;
 use super::read::{self, Drawn, Got, Seen};
 use super::rows::cells;
-use super::{Files, icon, kept, small};
+use super::{Files, far, icon, kept, small};
 use crate::fresh::runs;
 use crate::news::News;
 use crate::nova::{Nova, Post};
 use crate::pages;
 use crate::plugs::Plugged;
-use crate::press::{hand, press};
+use crate::press::{self, hand, press};
+use crate::shown::pictures;
+use crate::signs::{self, Stands};
 use crate::start::Icon;
 use crate::talk::{self, rows};
 
@@ -36,6 +39,13 @@ use crate::talk::{self, rows};
 const ROOM: [f32; 2] = [132.0, 84.0];
 /// The same in the Library, of the form that a card has there: how its room begins, and how large it is.
 const IN_LIBRARY: (&str, [f32; 2]) = ("library-", [128.0, 96.0]);
+/// The same of the one result of a turn: as wide as the words of a talk, and not higher than that. In a narrower pane it is less, of
+/// the same form.
+const RESULT: (&str, [f32; 2]) = ("result-", [680.0, 320.0]);
+/// Before the name of the same picture, all of it.
+const WHOLE: &str = "whole-";
+/// The name of it, and where it opens.
+const RESULT_LINE: f32 = 44.0;
 /// The picture of a page is kept for so many: a card of the Library is larger than one in a talk.
 const LAST: [f32; 2] = [160.0, 120.0];
 /// A new picture replaces just the oldest one at capacity.
@@ -56,6 +66,13 @@ pub struct Things {
     facts: HashMap<String, String>,
     /// Nothing lies there any more, or nobody answers.
     pub gone: HashSet<String>,
+    /// These rooms wait for no picture: nobody could make one.
+    none: HashSet<String>,
+}
+
+/// Whether all that came out of it, or that waits under it, is shown.
+pub fn stands_open(nova: &Nova, item: ItemId) -> bool {
+    nova.see::<Things>().all.contains(&item)
 }
 
 pub fn changed(news: &News) -> bool {
@@ -68,18 +85,23 @@ pub fn looks(nova: &Nova, thing: ThingId, item: ItemId, ended: &Ended) -> u64 {
     mine.all.contains(&item).hash(&mut hash);
     kept::of(nova, thing).map(|it| &it.url).hash(&mut hash);
     ended.came().for_each(|it| (mine.gone.contains(it), mine.facts.get(it)).hash(&mut hash));
+    ended.came().for_each(|it| mine.none.contains(&result_id(item, it)).hash(&mut hash));
+    pages::small::can(nova).hash(&mut hash);
     hash.finish()
 }
 
 pub fn card(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, item: ItemId, ended: &Ended) -> NodeId {
-    let all = nova.desk.made(thing, item, ended);
+    let mut all = nova.desk.made(thing, item, ended);
+    let main = if all.first().is_some_and(|it| it.main) { Some(all.remove(0)) } else { None };
     let (mut seen, mut named): (Vec<_>, Vec<_>) = all.iter().partition(|it| !it.old && !quiet(it.url));
     // Two stand there at first. What is made to be looked at has those places.
     seen.sort_by_key(|it| !matches!(FileKind::of(it.url), FileKind::Picture | FileKind::Video));
     // Keep one expansion target for a mixed batch. Hidden names need no watches or layout.
     let whole = nova.see::<Things>().all.contains(&item);
-    let shown = if whole { seen.len() } else { seen.len().min(BESIDE) };
-    let folded = !whole && shown == BESIDE;
+    // Beside a result nothing else asks for a look.
+    let beside = if main.is_some() { 0 } else { BESIDE };
+    let shown = if whole { seen.len() } else { seen.len().min(beside) };
+    let folded = !whole && shown == beside;
     let more = seen.len() - shown + if folded { named.len() } else { 0 };
     if folded {
         named.clear();
@@ -95,7 +117,9 @@ pub fn card(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, item:
     let mut line = NodeId::default();
     let node = ui!(retain doc, node =>
         <div class="made-all" class:stands-open={whole} role="group" aria-label="What came out of it">
-            if !seen.is_empty() {
+            if let Some(it) = &main { <div class="result-place">{|doc: &mut Document, at| result(doc, at, nova, thing, item, it)}</div> }
+            if main.is_some() && more > 0 { <button class="act bare made-more result-more" aria-expanded="false" on:click={move |doc: &mut Document, ev: &mut Event| turn(doc, ev, thing, item)}>{format!("{more} more")}</button> }
+            if !seen.is_empty() && (whole || main.is_none()) {
                 <div class="made" class:made-many={seen.len() > 1}>
                     for it in &seen[..shown], key = it.url.to_owned() {
                         <div class="made-place">{|doc: &mut Document, at| one(doc, at, nova, thing, item, it, seen.len() > 1)}</div>
@@ -153,13 +177,155 @@ fn turn(doc: &mut Document, ev: &mut Event, thing: ThingId, item: ItemId) {
     });
 }
 
+fn result_id(item: ItemId, url: &str) -> String {
+    format!("{}{item}-{url}", RESULT.0)
+}
+
+/// What the person is to look at. All of it opens the thing, and what else one can do with it stands behind the right click.
+fn result(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, item: ItemId, it: &CameOut) -> NodeId {
+    let (url, name, here) = (it.url, &it.name, nova.desk.is_here(thing));
+    let (gone, id) = (is_gone(nova, thing, url), result_id(item, url));
+    let looks = !gone && has_place(nova, thing, url, &id);
+    let blender = here && FileKind::of(url) == FileKind::Blender && nova.see::<Files>().blender.find().is_none();
+    let kind = match url {
+        _ if gone => lost(url),
+        _ if blender => super::NO_BLENDER,
+        _ => it.is,
+    };
+    let mut room = NodeId::default();
+    let at = ui!(retain doc, at =>
+        <button class="made-go made-one result" class:made-gone={gone} data-go={if gone { None } else { Some(url) }} data-name={name} disabled={gone} aria-label={says(name, gone, kind)} title={title(url)}>
+            if looks { <span class="made-picture"><i:{sign(url)}/><span ref={&mut room} id={&id} class="made-small"></span></span> }
+            <span class="result-line">
+                <i:{sign(url)}/>
+                <b class="made-name fades">{name}</b>
+                <span class="made-kind fades"><span>{kind}</span></span>
+                if !gone { <span class="act main result-open">"Open"</span> }
+            </span>
+        </button>
+    );
+    if here {
+        nova.see::<super::watch::Watch>().looks(nova, url);
+    }
+    if looks {
+        small_in(doc, room, nova, here, id, url);
+        if !here {
+            doc.set_state(room, Afar(item, url.into()));
+        }
+    }
+    at
+}
+
+/// The result of this turn lies on another computer, which is asked for its picture once somebody sees its place.
+#[derive(Clone)]
+struct Afar(ItemId, String);
+
+/// Whether the card of this has a place for a picture.
+fn has_place(nova: &Nova, thing: ThingId, url: &str, id: &str) -> bool {
+    if nova.see::<Things>().none.contains(id) {
+        return false;
+    }
+    if nova.desk.is_here(thing) {
+        return can_show(nova, url);
+    }
+    // Only a picture comes over the road: a page is drawn where it lies.
+    let picture = files::file_path(url).is_some_and(|it| FileKind::of(&it) == FileKind::Picture);
+    picture && (nova.see::<Files>().small.contains_key(id) || far::keeps_shots(nova, thing).is_none())
+}
+
+/// The rows have their places, and what somebody sees is asked for.
+pub fn asks_afar(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
+    if nova.desk.is_here(thing) {
+        return;
+    }
+    let (room, mine) = (doc.rect(scroll).raw(), nova.see::<Files>());
+    let mut free = far::free_for_shots(nova, thing);
+    for at in doc.query_all_in(scroll, ".result .made-small").unwrap_or_default() {
+        let Some(Afar(item, url)) = doc.state::<Afar>(at).cloned() else { continue };
+        // As long as it is empty it has no place of its own.
+        let place = doc.parent(at).map_or(Rect::default(), |it| doc.rect(it).raw());
+        let id = result_id(item, &url);
+        let seen = place.y < room.y + room.h && place.y + place.h > room.y;
+        if free == 0 || !seen || mine.small.contains_key(&id) || mine.asked.borrow().contains_key(&id) {
+            continue;
+        }
+        let Some(path) = files::file_path(&url) else { continue };
+        free -= 1;
+        mine.asked.borrow_mut().insert(id.clone(), url);
+        // As wide as the card, and of a high one enough of it.
+        let wide = (RESULT.1[0] * 2.0) as u32;
+        let wants = pictures::Wants::of_card(thing, item, &path, [wide, wide * 3], id);
+        hand(doc, move |n| far::asks_shot(n, wants));
+    }
+}
+
+/// What came of it. Nothing: then there is no place for it either.
+pub fn came_from_afar(nova: &mut Nova, id: String, seen: Option<Seen>) {
+    match seen {
+        Some(it) => {
+            let got = upper(&id, Got::Picture(it)).with_tiny();
+            came(nova, id, Some(got));
+        }
+        None => missed(nova, &id),
+    }
+}
+
+/// The road broke. Once it is there again, whoever sees its place asks for it.
+pub fn not_yet_from_afar(nova: &mut Nova, id: &str) {
+    nova.my::<Files>().asked.get_mut().remove(id);
+}
+
+/// What the sessions that Nova tells of ask, each as the line of a result: a press goes there, where one sees all of it and
+/// answers. `item`: the words that they stand under.
+pub fn asking(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, item: ItemId, all: &[Asking<'_>]) -> NodeId {
+    let whole = nova.see::<Things>().all.contains(&item);
+    let shown = if whole { all.len() } else { all.len().min(ASKING) };
+    let more = all.len() - shown;
+    ui!(retain doc, at =>
+        <div class="made-all asking" role="group" aria-label="What waits for your answer">
+            for it in &all[..shown], key = it.thing {
+                <button class="made-go made-one result" title={it.asks} on:click={goes(it.thing)}>
+                    <span class="result-line">
+                        {|doc: &mut Document, at| signs::helps(doc, at, nova.desk.provider(it.thing), Stands::Named)}
+                        <b class="made-name fades">{it.name}</b>
+                        <span class="made-kind fades"><span>{it.asks}</span></span>
+                        <span class="act main result-open">"Open"</span>
+                    </span>
+                </button>
+            }
+            if more > 0 { <button class="act bare made-more result-more" aria-expanded="false" on:click={move |doc: &mut Document, ev: &mut Event| turn(doc, ev, thing, item)}>{format!("{more} more")}</button> }
+        </div>
+    )
+}
+
+fn goes(to: ThingId) -> press::Press {
+    press::opens(move |n| n.act_then_type(|d| d.go(View::Thing(to))))
+}
+
+/// Whether there can be a picture of it at all, as far as one knows before somebody tries.
+fn can_show(nova: &Nova, url: &str) -> bool {
+    match files::file_path(url).map(|it| FileKind::of(&it)) {
+        None | Some(FileKind::Page) => pages::small::can(nova),
+        // The system makes them, where it can.
+        Some(FileKind::Video | FileKind::Pdf) => cfg!(target_os = "macos"),
+        Some(FileKind::Blender) => nova.see::<Files>().blender.find().is_some(),
+        Some(FileKind::Sound) => false,
+        Some(_) => true,
+    }
+}
+
 /// One hears it: there is nothing to see of it.
 fn quiet(url: &str) -> bool {
     files::file_path(url).is_some_and(|it| FileKind::of(&it) == FileKind::Sound)
 }
 
 /// Estimate the two bands once when building the list. Older files may collapse into names later.
-pub fn row_height(ended: &Ended) -> f32 {
+pub fn row_height(nova: &Nova, thing: ThingId, item: ItemId, ended: &Ended) -> f32 {
+    if let Some(it) = nova.desk.made(thing, item, ended).first().filter(|it| it.main) {
+        let looks = has_place(nova, thing, it.url, &result_id(item, it.url));
+        let more = if ended.came().nth(1).is_some() { 32.0 } else { 0.0 };
+        return RESULT_LINE + more + if looks { RESULT.1[1] } else { 0.0 };
+    }
     let mut pictures = 0;
     let mut names = false;
     for url in ended.came() {
@@ -208,7 +374,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, item: ItemId
     let facts: Vec<String> = match it.port {
         _ if gone => vec![lost(url).to_owned()],
         Some(port) => vec![format!("localhost:{port}")],
-        None if blender() => vec!["Needs Blender, free at blender.org".into()],
+        None if blender() => vec![super::NO_BLENDER.into()],
         None => {
             let changed = it.lines.map(|(more, less)| {
                 let of = |n: u32, sign: &str| if n > 0 { format!("{sign}{n}") } else { String::new() };
@@ -274,7 +440,13 @@ pub fn is_due(doc: &mut Document, room: NodeId, id: &str) -> bool {
 /// The same, made for so many points.
 pub fn picture_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id: String, url: &str, points: [f32; 2]) {
     let mine = nova.see::<Files>();
-    let got = mine.small.get(&id, nova.clock);
+    // It stood where the agent spoke of it, and stands at the end of that turn now.
+    let moved = || {
+        let of = mine.asked.borrow();
+        let same = of.iter().find(|(was, of)| is_result(was) && *of == url && mine.small.contains_key(*was))?;
+        mine.small.get(same.0, nova.clock)
+    };
+    let got = mine.small.get(&id, nova.clock).or_else(|| if is_result(&id) { moved() } else { None });
     // One that stands there needs no other copy of itself.
     let stands = |doc: &Document, there: bool| {
         doc.state::<Whose>(room).is_some_and(|it| it.0 == id && it.1.is_some() == there)
@@ -333,7 +505,7 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
             // For a look at many things no page is opened: the last picture of it, or its sign.
             let made = || path.as_ref().and_then(|path| small::of_file(path, ROOM, &data));
             let got = small::last_of(&url, &data).or_else(|| small::read(&made()?));
-            let got = got.map(|it| begins(&id, it));
+            let got = got.map(|it| begins(&id, no_finer(it)));
             return post.send(move |n| came(n, id, got));
         }
         // What Blender makes of its file comes later than the file.
@@ -358,21 +530,69 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
             kept.iter().for_each(|at| small::write(at, &got));
             Some(got)
         });
-        let got = got.map(Got::with_tiny);
         let size = got
             .as_ref()
             .and_then(|it| if let Got::Picture(it) = it { Some(it.size) } else { None })
             .filter(|_| kind == FileKind::Picture);
+        // Its card shows only the upper part. Whoever opens it sees all of it at once, so that is kept too, small.
+        let all = match &got {
+            Some(Got::Picture(it)) if kind == FileKind::Picture && is_result(&id) => {
+                Some((format!("{WHOLE}{id}"), Got::Picture(it.clone().fitting([512.0; 2]))))
+            }
+            _ => None,
+        };
+        let got = got.map(|it| upper(&id, it)).map(Got::with_tiny);
         post.send(move |n| {
+            if let Some((id, all)) = all {
+                n.quiet::<Files>().asked.get_mut().insert(id.clone(), url.clone());
+                came(n, id, Some(all));
+            }
             if let Some(size) = size {
                 n.my::<Things>().facts.insert(url, format!("{:.0} by {:.0}", size.w, size.h));
             }
             match got {
                 Some(Got::Plug(it)) => plugged(n, id, it, kept),
+                None => missed(n, &id),
                 got => came(n, id, got),
             }
         });
     });
+}
+
+/// The picture of a page was made for the card of a talk, which is larger.
+fn no_finer(got: Got) -> Got {
+    if let Got::Picture(it) = got { Got::Picture(it.fitting([1_000.0; 2])) } else { got }
+}
+
+/// Of a result only what its card shows: as wide as that, from the top.
+fn upper(id: &str, got: Got) -> Got {
+    match got {
+        Got::Picture(it) if is_result(id) && is_cut(it.size) => Got::Picture(it.filling(RESULT.1.map(|it| it * 2.0))),
+        got => got,
+    }
+}
+
+/// The card of a turn has only the upper part of it.
+pub(super) fn is_part(id: &str) -> bool {
+    is_result(id)
+}
+
+fn is_result(id: &str) -> bool {
+    id.starts_with(RESULT.0)
+}
+
+/// As wide as the card it is higher than that, and it is no small sign that would be seen much too large.
+fn is_cut(size: Size) -> bool {
+    let [w, h] = RESULT.1;
+    size.w >= w / 1.5 && size.h * w > size.w * h * 1.02
+}
+
+/// Nobody can make this one. Then there is no place for it: a result is its line alone, and all others have their sign.
+fn missed(nova: &mut Nova, id: &str) {
+    if is_result(id) {
+        nova.quiet::<Files>().asked.get_mut().remove(id);
+        nova.my::<Things>().none.insert(id.into());
+    }
 }
 
 /// Of a page and a paper the Library shows the upper part as wide as its card, so that one can read it, and it fades out
@@ -456,6 +676,7 @@ fn page(nova: &mut Nova, id: String, url: String, points: [f32; 2], more: u32, k
                 let data = n.data.clone();
                 _ = std::thread::spawn(move || {
                     let got = of_a_site(it, [points[0].max(LAST[0]), points[1].max(LAST[1])]);
+                    let shows = upper(&id, got.clone());
                     let at = kept.unwrap_or_else(|| small::of_page(&url, &data));
                     small::write_page(&at, &url, &data, &got);
                     post.send(move |n| {
@@ -463,19 +684,20 @@ fn page(nova: &mut Nova, id: String, url: String, points: [f32; 2], more: u32, k
                         let mine = n.my::<Files>();
                         mine.small.retain(|id| !(in_library(id) && id.ends_with(&url)));
                         mine.asked.get_mut().retain(|id, of| !in_library(id) || *of != url);
-                        came(n, id, Some(got));
+                        came(n, id, Some(shows));
                     });
                 })
             }
-            _ => {}
+            _ => missed(n, &id),
         }
     });
 }
 
 /// With as many dots as the small picture of a file has at most.
 fn of_a_site(it: PremulBitmap, points: [f32; 2]) -> Got {
-    let most = (points[0] * 4.0).clamp(512.0, 1_000.0);
-    Got::Picture(Seen::dots(pages::no_wider(it, 1_000)).fitting([most; 2]))
+    // One that is as wide as the words is read, so it has a dot for each of a fine screen.
+    let most = if points[0] >= RESULT.1[0] { points[0] * 2.0 } else { (points[0] * 4.0).clamp(512.0, 1_000.0) };
+    Got::Picture(Seen::dots(pages::no_wider(it, most.max(1_000.0) as u32 * 3 / 2)).fitting([most; 2]))
 }
 
 /// A page that has drawn nothing yet: one colour everywhere. It is no picture of anything.
@@ -488,7 +710,9 @@ fn blank(it: &PremulBitmap) -> bool {
 pub fn again(nova: &mut Nova, path: &Path) {
     // One whose picture is not kept any more stands there still.
     let url = files::file_url(&path.to_string_lossy());
+    let its = url.clone();
     nova.later(move |doc, nova| {
+        let url = its;
         for at in doc.query_all(".made-small").unwrap_or_default() {
             let id = doc.attr(at, "id").and_then(|it| it.text()).filter(|it| it.ends_with(&url));
             let Some(id) = id.map(|it| it.into_owned()) else { continue };
@@ -497,8 +721,13 @@ pub fn again(nova: &mut Nova, path: &Path) {
             }
         }
     });
+    if nova.see::<Things>().none.iter().any(|it| it.ends_with(&url)) {
+        nova.my::<Things>().none.retain(|it| !it.ends_with(&url));
+    }
     let all = nova.see::<Files>().asked.borrow().clone();
-    let its = all.into_iter().filter(|(_, url)| files::file_path(url).is_some_and(|it| Path::new(&it) == path));
+    let its = all
+        .into_iter()
+        .filter(|(id, url)| !id.starts_with(WHOLE) && files::file_path(url).is_some_and(|it| Path::new(&it) == path));
     its.for_each(|(id, url)| {
         let room = room_of(&id);
         asks(nova, id, url, room, 2)
@@ -509,6 +738,7 @@ fn room_of(id: &str) -> [f32; 2] {
     match id {
         _ if id.starts_with("large-") => super::kept::ROOM,
         _ if id.starts_with(IN_LIBRARY.0) => IN_LIBRARY.1,
+        _ if is_result(id) => RESULT.1,
         _ => ROOM,
     }
 }
@@ -586,10 +816,18 @@ fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
             let [w, h] = room_of(id);
             let (x, y) = (w / size.w.max(1.0), h / size.h.max(1.0));
             let library = in_library(id);
-            let shot = ui!(retain doc, at => <span class="made-shot" class:made-on-light={seen.on_light} class:made-fades={library && !has_faded(id)}></span>);
-            let near = if x.max(y) < x.min(y) * 1.4 { x.max(y) / x.min(y).min(1.0) } else { 1.0 };
+            // What was cut from a higher one is just as high as the card.
+            let cut = is_result(id) && size.w >= w / 1.5 && size.h * w >= size.w * h * 0.99;
+            let shot = ui!(retain doc, at => <span class="made-shot" class:made-on-light={seen.on_light} class:made-fades={library && !has_faded(id) || cut}></span>);
+            let near = match &seen.is {
+                // All of a picture is there, and a drawing as large as it can be.
+                Drawn::Lines(_) if is_result(id) => x.min(y).max(1.0),
+                _ if is_result(id) => 1.0,
+                _ if x.max(y) < x.min(y) * 1.4 => x.max(y) / x.min(y).min(1.0),
+                _ => 1.0,
+            };
             let mut stage = Stage::new(doc, shot, seen, near);
-            stage.upper = library;
+            stage.upper = library || cut;
             doc.set_painted(shot, stage);
         }
         Some(Got::Words(text)) => {

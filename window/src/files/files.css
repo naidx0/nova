@@ -139,6 +139,28 @@
 .made-names .ico { width: 14px; height: 14px; color: var(--words3); }
 .made-fact { flex: none; font: var(--second); color: var(--words3); }
 
+/* The one result of a turn: what it looks like, as wide as the words, and its name under that. Its place is there before its picture. */
+.made-go.result { display: block; width: 100%; height: auto; padding: 0; border-radius: 12px; overflow: hidden; background: var(--raised); }
+.made-go.result:hover:not([disabled]) { background: var(--chosen); }
+.result > .made-picture { display: block; width: 100%; height: auto; padding-top: min(320px, 47.06%); border-radius: 0; background: none; --made-part: 1; }
+.result > .made-picture > .ico { position: absolute; top: calc(50% - 8px); left: calc(50% - 8px); }
+.result .made-small { border-radius: 0; }
+.result .made-fades { mask-image: linear-gradient(#000 70%, transparent); }
+.result .made-page { width: 100%; height: 100%; padding: 20px 24px; mask-image: linear-gradient(#000 70%, transparent); }
+.result-line { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 12px; }
+.result-line > .ico { flex: none; width: 16px; height: 16px; color: var(--words3); }
+.result-open { margin-left: auto; }
+/* What sessions ask, in Nova's own talk. */
+.asks-here { width: 100%; min-width: 0; }
+.asking { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.asking .result-line { min-width: 0; }
+.asking .result-line > :first-child { flex: none; }
+.asking .made-name { flex: none; max-width: 55%; }
+.asking .made-kind { flex: 0 1 auto; }
+.result-open { flex: none; }
+.act.result-more { width: max-content; margin-left: -10px; padding: 0 10px; height: 28px; }
+.result-place:not(:last-child) { margin-bottom: 4px; }
+
 /* One thing kept in sight: a pill at the right on the upper edge of the box. It takes no room. */
 .kept-place { position: relative; z-index: 1; height: 0; }
 .kept-pill { position: absolute; right: 0; bottom: 8px; display: flex; align-items: center; height: 28px; border-radius: 14px; font: var(--interface); color: var(--words); white-space: nowrap; max-width: min(280px, 55%); gap: 2px; padding: 0 4px 0 0; }

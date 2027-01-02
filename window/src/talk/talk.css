@@ -1531,7 +1531,7 @@ a.named:hover { background: var(--pressed); }
 /* Where a press led to, for a moment. */
 .is-meant::before { content: ''; position: absolute; z-index: 1; inset: 0 14px; border-radius: 18px; background: var(--soft-on); pointer-events: none; opacity: 0; animation: meant var(--meant); }
 @keyframes meant { 0% { opacity: 0; } 12%, 55% { opacity: 1; } 100% { opacity: 0; } }
-.bubbles { display: grid; justify-items: start; gap: 4px; }
+.bubbles { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; }
 .bubbles .bubble { animation: comes var(--comes) var(--lands); }
 .typing { display: flex; align-items: center; max-width: 100%; height: 40px; font: var(--work); color: var(--words2); border-right: 0 solid transparent; }
 /* As high as the bubble that will come there, with the same room around it. */
