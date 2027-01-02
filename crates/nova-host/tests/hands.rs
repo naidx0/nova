@@ -45,6 +45,22 @@ async fn long(w: &mut Window) -> ThingId {
     thing
 }
 
+const SENTENCE: &str = "Always round the till to five.";
+
+async fn remember(w: &mut Window) -> MemoryId {
+    let id = MemoryId::new();
+    w.ok(Act::Remember { id, text: SENTENCE.into(), folder: None, at: None }).await;
+    id
+}
+
+/// An older Nova told each session what is remembered. Today only Nova's own hears it, and such a session knows it still.
+fn had_heard(folder: &Path, when: &str, thing: ThingId, id: MemoryId) {
+    let wording = uuid::Uuid::new_v5(&id.0, SENTENCE.as_bytes());
+    let mut store = nova_store::Store::open(&folder.join("nova.db")).unwrap();
+    let heard = serde_json::json!({"pretend": [wording]});
+    store.write(nova_store::Keep::Disk, |w| w.keep(when, thing.0, Some(&heard))).unwrap();
+}
+
 /// What the last program that began was told of the session: at its start, and with its message.
 fn heard(folder: &Path) -> (String, String) {
     let mut all = told(folder);
@@ -156,13 +172,12 @@ async fn one_that_lost_a_long_session_is_told_of_all_of_it() {
         w.say(other, "full 1 1000000\nsay Known").await;
         w.ended(other, 1).await;
         let thing = long(&mut w).await;
-        // It hears that with its next message, so it stays in what its program knows.
-        let id = MemoryId::new();
-        let text = "Always round the till to five.".to_owned();
-        w.ok(Act::Remember { id, text, folder: None, at: None }).await;
+        let id = remember(&mut w).await;
         w.say(thing, "say I know").await;
         w.ended(thing, 62).await;
         host.kill();
+        // It came with a message, so it stays in what its program knows.
+        had_heard(folder.path(), "told_since", thing, id);
         if how == "lost" {
             fs::write(folder.path().join("refuses"), "Pretend no longer has this session. Start a new one.").unwrap();
         }
@@ -186,10 +201,9 @@ async fn one_that_lost_a_long_session_is_told_of_all_of_it() {
 #[tokio::test]
 async fn what_an_agent_noted_goes_with_a_sentence_that_it_heard_there() {
     let (folder, _host, mut w) = desk().await;
-    let id = MemoryId::new();
-    let text = "Always round the till to five.".to_owned();
-    w.ok(Act::Remember { id, text, folder: None, at: None }).await;
+    let id = remember(&mut w).await;
     let thing = long(&mut w).await;
+    had_heard(folder.path(), "told", thing, id);
     w.say(thing, "full 62\nshorten The boss wants it to round to five\nsay Shorter").await;
     w.ended(thing, 62).await;
     let noted = || {
