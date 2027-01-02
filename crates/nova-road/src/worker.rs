@@ -54,7 +54,7 @@ impl Road for Browser {
 
 /// Not `gone`: the line had no part in it.
 fn unkept(_: JsValue) -> io::Error {
-    io::Error::other("Nova could not keep this on the phone.")
+    io::Error::other("Couldn't save this on your phone.")
 }
 
 async fn device(bytes: &[u8]) -> io::Result<()> {
@@ -228,7 +228,7 @@ async fn run(
             view.rest.insert("inbox".into(), json!(inbox.view(&desk)));
             view.rest.insert("prints".into(), prints.view());
             if changed_page && piece(PAGE.into(), Some(page.clone())).await.is_err() {
-                note.get_or_insert_with(|| "Nova could not save a copy for offline reading.".into());
+                note.get_or_insert_with(|| "Couldn't save a copy for offline reading.".into());
             }
             show(
                 &json!({"ack":ack, "awake":wake.heard, "view":tab::news(&mut shown, view, splices), "goes":std::mem::take(&mut goes),

@@ -50,10 +50,10 @@ impl Two {
         let pane = a.window.nova.desk.tab().unwrap().at;
         a.press(&format!("#more-{pane}"));
         if of(&a.window.nova, thing).is_some() {
-            a.choose("People in it");
+            a.choose("People in this session");
             a.press("#room-invite");
         } else {
-            a.choose("Invite somebody");
+            a.choose("Invite people");
         }
         a.run(200.0);
         choose.iter().for_each(|key| a.press(key));
@@ -129,7 +129,7 @@ fn somebody_is_invited_writes_asks_the_agent_and_is_let_go_with_one_press() {
     let mut two = Two::new();
     two.comes(&["#may-ask"], "Ben");
     let thing = two.thing;
-    assert!(two.a.says(".room-person").contains("BenCan write and ask the agent"), "{}", two.a.says(".room-sheet"));
+    assert!(two.a.says(".room-person").contains("BenCan use the agent"), "{}", two.a.says(".room-sheet"));
     // What was there before is not theirs, nor is anything else of that computer.
     assert_eq!(two.b.window.nova.here(), Some(thing), "the room is in front");
     assert!(!two.b.text().contains("Before anybody"), "{}", two.b.text());
@@ -157,7 +157,7 @@ fn somebody_is_invited_writes_asks_the_agent_and_is_let_go_with_one_press() {
     assert_eq!(field(&two.b, thing), (ENDED.to_owned(), false), "nothing gets there");
     assert_eq!(two.b.all(".send"), []);
     two.b.press(&format!("#people-{thing}"));
-    assert!(two.b.says(".room-sheet").contains("Its owner ended it for you"), "{}", two.b.says(".room-sheet"));
+    assert!(two.b.says(".room-sheet").contains("The owner removed your access"), "{}", two.b.says(".room-sheet"));
     two.b.press("#room-leave");
     two.there("nothing of it stays", |s| s.window.nova.desk.thing(thing).is_none() && s.window.nova.roads() == [HERE]);
     assert_eq!(two.b.window.nova.desk.computers().len(), 1);
@@ -179,7 +179,7 @@ fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
     two.here("the card at its owner", |s| !s.all(SEND).is_empty());
     two.there("the card at the guest", |s| !s.all(".ask-foot").is_empty());
     assert!(two.b.all(SEND).is_empty(), "nothing there does nothing");
-    assert_eq!(two.b.says(".ask-foot"), "Only who may ask the agent here can answer");
+    assert_eq!(two.b.says(".ask-foot"), "You don't have permission to answer");
     two.a.window.nova.act(|d| d.let_guest(thing, guest, May::Ask));
     two.there("they may ask now", |s| !s.all(SEND).is_empty());
     let line = two.b.all(".ask-line")[3];
@@ -191,7 +191,7 @@ fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
     let answered = |s: &Screen| s.all(SEND).is_empty() && s.each(".ask-line.is-done").len() == 4;
     two.go("both see the answer", |t| answered(&t.a) && answered(&t.b));
     for s in [&two.a, &two.b] {
-        assert_eq!(s.each(".said .bubble").last().map(String::as_str), Some("As you guessed"));
+        assert_eq!(s.each(".said .bubble").last().map(String::as_str), Some("Used the agent's guesses"));
     }
     two.go("its agent has it", |t| t.a.log().contains("Which boxes? | Small, Family | as you guessed"));
     two.go("and is done", |t| t.a.window.nova.desk.running().is_empty());
@@ -249,10 +249,13 @@ fn a_tab_of_my_chrome_is_never_lent_into_somebody_elses_room() {
     two.there("they are in it", |s| s.window.nova.here() == Some(thing));
     let said = lent::tab(&mut two.b, 1, "Till");
     assert!(lent::ended(&said) && two.b.all(".tab-line").is_empty(), "{}", two.b.text());
-    assert!(two.b.says(".note").contains("not yours"), "and Nova says why");
+    assert!(
+        two.b.says(".note").contains("This session isn't yours. Open one of yours and click again"),
+        "and Nova says why"
+    );
     // In the room of one's own it is one's own agent.
     let said = lent::tab(&mut two.a, 1, "Till");
-    assert!(!lent::ended(&said) && two.a.says(".tab-line").contains("May use Till"));
+    assert!(!lent::ended(&said) && two.a.says(".tab-line").contains("Can use Till"));
 }
 
 /// The sixth digit is enough, and many press Enter after it all the same. When they were in by then that Enter was an empty
@@ -312,7 +315,7 @@ fn a_letter_goes_into_a_room_only_after_who_will_see_it_was_said() {
     for (answer, there) in [("#gives-no", 0), ("#gives-yes", 1)] {
         pulls_the_boat(&mut two.a);
         assert_eq!(lies(&two), 0, "not before the answer");
-        assert!(two.a.says(".deletes").contains("The boat for the week in May\" to Ben?"), "{}", two.a.text());
+        assert!(two.a.says(".deletes").contains("The boat for the week in May\" with Ben?"), "{}", two.a.text());
         two.a.press(answer);
         two.a.run(300.0);
         assert_eq!(lies(&two), there);
@@ -335,13 +338,13 @@ fn each_letter_in_the_box_is_asked_about_by_its_name() {
     two.comes(&[], "Ben");
     escape(&mut two.a);
     pulls_the(&mut two.a, "Your order");
-    assert!(two.a.says(".deletes").contains("Your order\" to Ben?"), "{}", two.a.says(".deletes"));
+    assert!(two.a.says(".deletes").contains("Your order\" with Ben?"), "{}", two.a.says(".deletes"));
     two.a.press("#gives-yes");
     two.a.run(300.0);
     assert_eq!(two.a.window.nova.desk.paper(thing).files.len(), 2);
     two.a.press(".session .what");
     two.a.say("@agent What is left for me?");
-    two.here("the question", |s| s.says(".deletes").contains("The boat for the week in May\" to Ben?"));
+    two.here("the question", |s| s.says(".deletes").contains("The boat for the week in May\" with Ben?"));
     assert!(!two.a.log().contains(nova_model::FROM_INBOX));
     two.a.press("#gives-yes");
     two.here("the agent has both", |s| s.log().contains(nova_model::FROM_INBOX));
@@ -359,7 +362,7 @@ fn over_the_session_of_somebody_else_a_letter_says_why_it_cannot_go_there() {
     let line = s.one(&format!("#side-{thing}, #in-{thing}"));
     let (from, to) = (s.middle(row_of(s, "The boat")), s.middle(line));
     s.carries(from, to);
-    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), ("Not your session".into(), 0));
+    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), ("This isn't your session".into(), 0));
     // It opens for nobody who holds something that it cannot take.
     s.run(900.0);
     assert_eq!(s.window.nova.desk.front(), View::Control);
@@ -382,7 +385,7 @@ fn a_file_over_the_session_of_somebody_else_goes_nowhere() {
     let line = s.one(&format!("#side-{thing}, #in-{thing}"));
     let (at, tabs) = (s.middle(line), s.window.nova.desk.tabs().len());
     comes(s, at, 1);
-    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), ("Not your session".into(), 0));
+    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), ("This isn't your session".into(), 0));
     drops(s, at, &[&path]);
     assert_eq!((s.window.nova.desk.paper(thing).files.len(), s.window.nova.desk.tabs().len()), (0, tabs));
     nothing_is_left(s);
@@ -398,7 +401,7 @@ fn a_letter_that_lay_there_before_somebody_came_waits_for_a_yes() {
     two.comes(&[], "Ben");
     escape(&mut two.a);
     two.a.say("@agent What is left for me?");
-    two.here("the question", |s| s.says(".deletes").contains("The boat for the week in May\" to Ben?"));
+    two.here("the question", |s| s.says(".deletes").contains("The boat for the week in May\" with Ben?"));
     assert!(!two.a.log().contains(nova_model::FROM_INBOX) && !two.b.text().contains("What is left"));
     two.a.press("#gives-yes");
     two.here("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
@@ -434,10 +437,10 @@ fn a_file_that_goes_with_a_message_is_read_by_everybody_until_it_is_ended() {
     two.a.run(48.0);
     let chip = two.a.one(".chip");
     let heard = two.a.window.ui.attr(chip, "aria-label").and_then(|it| it.text()).unwrap().into_owned();
-    assert_eq!(heard, "prices.txt, for everybody here, take away");
+    assert_eq!(heard, "Remove prices.txt, for everyone here");
     two.a.say("Our prices");
     two.here("its card", |s| card(s, thing).is_some());
-    two.there("the card", |s| s.says(".room-card").contains("prices.txtA file, as it was when shared"));
+    two.there("the card", |s| s.says(".room-card").contains("prices.txtFile, as it was when shared"));
     let id = card(&two.b, thing).unwrap().id;
     two.b.press(&format!("#card-{id}"));
     two.there("its words", |s| s.says(".room-reads").contains("Coffee 3") && s.says(".room-reads").contains("Tea 2"));
@@ -450,9 +453,9 @@ fn a_file_that_goes_with_a_message_is_read_by_everybody_until_it_is_ended() {
     assert!(copy < sheet, "Copy ends at {copy}, the sheet at {sheet}");
     two.people();
     two.a.press(&format!("#unshare-{id}"));
-    two.there("it goes from the screen", |s| s.says(".room-reads").contains("This is not shared any more."));
+    two.there("it goes from the screen", |s| s.says(".room-reads").contains("This is no longer shared."));
     assert!(!two.b.text().contains("Coffee 3"), "{}", two.b.text());
-    two.here("and says so here", |s| s.says(".room-card").contains("prices.txtNot shared any more"));
+    two.here("and says so here", |s| s.says(".room-card").contains("prices.txtNo longer shared"));
 }
 
 #[test]
@@ -489,7 +492,7 @@ fn a_terminal_goes_in_with_a_drag_or_one_key_and_is_only_looked_at() {
     let nodes = [two.a.one(&format!("#tab-{tab}")), two.a.one(&format!("#paper-{thing}"))];
     let [from, onto] = nodes.map(|node| two.a.middle(node));
     two.a.carries(from, onto);
-    assert_eq!(two.a.says(".lands"), "Let go to share it with Ben");
+    assert_eq!(two.a.says(".lands"), "Drop to share with Ben");
     let ((x, y), pointer, mods) = (onto, Pointer::default(), Modifiers::default());
     two.a.does(InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer, mods });
     two.a.run(64.0);
@@ -545,7 +548,7 @@ fn the_key_for_sharing_opens_a_sheet_that_says_who_gets_it() {
         two.a.says(".deletes")
     };
     for leaves in [true, false] {
-        assert!(sheet(&mut two).contains("Show \"Shop\" to Ben?"), "{}", two.a.text());
+        assert!(sheet(&mut two).contains("Share \"Shop\" with Ben?"), "{}", two.a.text());
         for _ in 0..20 {
             two.a.frame();
             two.b.frame();
@@ -564,7 +567,7 @@ fn the_key_for_sharing_opens_a_sheet_that_says_who_gets_it() {
     assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
     two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
     assert_eq!(sheet(&mut two), "", "once is enough");
-    assert_eq!((shared(&two), two.a.window.nova.note()), (1, Some("Shared with Ben already.")));
+    assert_eq!((shared(&two), two.a.window.nova.note()), (1, Some("Already shared with Ben")));
 
     // What a session changed has the same sheet.
     two.a.window.nova.act(|d| d.go(View::Thing(thing)));
@@ -576,7 +579,7 @@ fn the_key_for_sharing_opens_a_sheet_that_says_who_gets_it() {
     assert_eq!(two.a.window.nova.desk.front(), View::Changes(thing));
     two.a.key(Key::Char('s'), SHARES);
     two.a.run(300.0);
-    assert!(two.a.says(".deletes").starts_with("Show \"Changes\" to Ben?"), "{}", two.a.says(".deletes"));
+    assert!(two.a.says(".deletes").starts_with("Share \"Changes\" with Ben?"), "{}", two.a.says(".deletes"));
 }
 
 /// The sign says who gets it only under the pointer.
@@ -594,7 +597,7 @@ fn the_sign_for_sharing_opens_the_sheet_that_the_key_opens() {
     for leaves in [true, false] {
         two.a.press(SIGN);
         two.a.run(300.0);
-        assert!(two.a.says(".deletes").contains("to Ben?"), "{}", two.a.text());
+        assert!(two.a.says(".deletes").contains("with Ben?"), "{}", two.a.text());
         for _ in 0..20 {
             two.a.frame();
             two.b.frame();
@@ -671,7 +674,7 @@ fn workspace_pictures() {
     let a = &mut two.a;
     let pane = a.window.nova.desk.tab().unwrap().at;
     a.press(&format!("#more-{pane}"));
-    a.choose("Invite somebody");
+    a.choose("Invite people");
     a.run(200.0);
     for (name, choice) in [("session", "#scope-session"), ("workspace", "#scope-workspace")] {
         a.press(choice);
@@ -703,23 +706,23 @@ fn the_choices_of_an_invitation_say_themselves_what_they_give() {
     let a = &mut two.a;
     let pane = a.window.nova.desk.tab().unwrap().at;
     a.press(&format!("#more-{pane}"));
-    a.choose("Invite somebody");
+    a.choose("Invite people");
     a.run(200.0);
     for (what, says) in [
-        ("#scope-workspace", "This workspace, with its new sessions"),
-        ("#may-ask", "Write and ask the agent, on your plan"),
-        ("#see-now", "Only what is said from now on"),
-        ("#see-all", "All messages, also those from before"),
+        ("#scope-workspace", "This workspace, including new sessions"),
+        ("#may-ask", "Use the agent, on your plan"),
+        ("#see-now", "New messages only"),
+        ("#see-all", "Full history"),
     ] {
         a.press(what);
         assert_eq!(a.says(what), says);
         assert_eq!(a.all(".room-sheet .room-more").len(), 0);
     }
     // What the agent does for them is no part of those words, so it is said once somebody chooses that.
-    assert_eq!(a.says("#may-means"), "It changes files, and asks before commands");
+    assert_eq!(a.says("#may-means"), "The agent can edit files and asks before running commands");
     a.press("#may-write");
     assert!(a.all("#may-means").is_empty());
-    assert_eq!(a.sees(".room-in .head"), ["Share", "They can", "They see", "Your name, as they see it"]);
+    assert_eq!(a.sees(".room-in .head"), ["Share", "Permissions", "History", "Your name, as others see it"]);
 }
 
 #[test]
@@ -769,11 +772,11 @@ fn room_names_pictures() {
     let s = &mut two.a;
     s.key(Key::Up, Modifiers::default());
     s.key(Key::Enter, Modifiers::default());
-    s.until("both kinds of agent", |s| s.says(".name-row").contains("Shares personal instructions"));
+    s.until("both kinds of agent", |s| s.says(".name-row").contains("Includes your personal instructions"));
     for ground in ["night", "black"] {
         s.window.nova.act(|d| d.set("frame", ground));
         s.shots(&format!("names-add-{ground}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
-        assert!(s.says(".name-row").contains("Shares personal instructions"));
+        assert!(s.says(".name-row").contains("Includes your personal instructions"));
         assert!(!s.all(".name-row:disabled").is_empty());
         assert!(!s.all(".name-row.on:not(:disabled)").is_empty());
     }
@@ -1278,7 +1281,7 @@ fn a_guest_sees_nothing_of_what_works_where() {
         "Needs the other",
         "Needs another",
         "Works while",
-        "Works through",
+        "Works via",
         "Sign in to all",
         "a sign-in",
         "Desk",
@@ -1317,7 +1320,7 @@ fn from_the_menu_it_asks_before_it_is_shared() {
                 two.a.choose(&to);
             }
             two.a.run(300.0);
-            assert!(two.a.says(".deletes").contains("Shop\" to Ben?"), "{}", two.a.text());
+            assert!(two.a.says(".deletes").contains("Shop\" with Ben?"), "{}", two.a.text());
             assert_eq!(card(&two.a, thing).map(|it| it.id), was, "not before the answer");
             two.a.press(answer);
             if there {

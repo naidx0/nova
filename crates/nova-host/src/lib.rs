@@ -651,7 +651,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     // Beside the log of the pretended agent, and `examples/fits` changes them from one session to the next.
     #[cfg(feature = "pretend")]
     nova_mcp::OTHERS.get_or_init(|| folder.join("words"));
-    let cannot = |e: std::io::Error| format!("Nova cannot use its folder {}: {e}", folder.display());
+    let cannot = |e: std::io::Error| format!("Nova can't use its folder {}: {e}", folder.display());
     fs::create_dir_all(&folder).map_err(cannot)?;
     #[cfg(unix)]
     fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(cannot)?;
@@ -902,8 +902,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
 fn tell_of_damage(store: &mut Store) -> nova_store::Result<()> {
     let Some(aside) = store.aside().map(|p| p.display().to_string()) else { return Ok(()) };
     store.write(Keep::Disk, |w| {
-        let title = "Nova could not read its file and started a new one";
-        let why = format!("The old one was damaged. Nothing in it was changed; it is now at {aside}");
+        let title = "Nova couldn't read its data and started fresh";
+        let why = format!("The old file was damaged. It wasn't changed and is now at {aside}");
         let mut it = Decision::new(DecisionId::new(), "nova", title, why, w.now);
         it.choices = vec![Way::new("All right", Does::Back)];
         w.put_decision(it)
@@ -1240,10 +1240,10 @@ async fn listen(
 /// Why a file of this computer does not go to another one.
 fn unread(e: std::io::Error) -> No {
     match e.kind() {
-        std::io::ErrorKind::NotFound => no(NoCode::Missing, "The file is not there any more."),
-        std::io::ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova may not read this file."),
-        std::io::ErrorKind::IsADirectory => no(NoCode::Failed, "This is a folder, and it lies on another computer."),
-        _ => no(NoCode::Failed, format!("The file cannot be read: {e}")),
+        std::io::ErrorKind::NotFound => no(NoCode::Missing, "The file no longer exists."),
+        std::io::ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova doesn't have permission to read this file."),
+        std::io::ErrorKind::IsADirectory => no(NoCode::Failed, "This is a folder on another computer."),
+        _ => no(NoCode::Failed, format!("Couldn't read the file: {e}")),
     }
 }
 
@@ -1274,7 +1274,7 @@ fn put(line: &Line, out: std::io::Result<Out>) {
         Ok(out) => line.send(out),
         // The limits in `acts` and `turn` are there so that this never happens. If it does, it must not be in silence.
         Err(_) => {
-            let words = "Something in here is too big to be shown. Nothing is lost.";
+            let words = "Something here is too large to show. Nothing is lost.";
             line.end(Out::words(&Down::Bye { words: words.into() }).ok());
         }
     }
@@ -1788,7 +1788,7 @@ impl Host {
         }
         match core.store.act(it, |w| match guest {
             Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here).map(Vec::from_iter),
-            None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
+            None if over => tools::refuse(NoCode::Late, "This is no longer running here."),
             None if other => tools::refuse(NoCode::Late, nova_model::BEGAN_SINCE),
             None => {
                 if let Act::Batch { batch, things, does, tasks, with, at } = &it.act {
@@ -2074,7 +2074,7 @@ impl Host {
                 } else if own && it == AskServer::Plugins {
                     self.spawn(async move { give(host.plugins_there()) });
                 } else {
-                    give(Err(no(NoCode::Forbidden, "Open Nova on the computer that has this service.")));
+                    give(Err(no(NoCode::Forbidden, "Open Nova on the computer with this service.")));
                 }
             }
             Get::Carry(ask) => {
@@ -2198,7 +2198,8 @@ impl Host {
             Get::Showed { thing, id: item } => {
                 tokio::task::spawn_blocking(move || {
                     let it = host.write(Keep::Soon, |w| w.item_in(thing, item)).map_err(failed);
-                    let words = it.and_then(|it| library::showed(it).ok_or_else(|| no(NoCode::Missing, "It is gone.")));
+                    let words = it
+                        .and_then(|it| library::showed(it).ok_or_else(|| no(NoCode::Missing, "It no longer exists.")));
                     give(words.map(Got::Shared));
                 });
             }
@@ -2233,7 +2234,7 @@ impl Host {
             Get::Bring { id, name, at, piece, last } => {
                 tokio::task::spawn_blocking(move || {
                     let got = given::piece(&host.folder, id, &name, at, &piece, last);
-                    let why = |e: std::io::Error| no(NoCode::Failed, format!("The file {name} did not arrive: {e}"));
+                    let why = |e: std::io::Error| no(NoCode::Failed, format!("The file {name} didn't arrive: {e}"));
                     give(got.map(Got::Brought).map_err(why));
                 });
             }
@@ -2254,9 +2255,9 @@ impl Host {
                 tokio::task::spawn_blocking(move || {
                     let why = |e: std::io::Error| match e.kind() {
                         std::io::ErrorKind::PermissionDenied => {
-                            no(NoCode::Failed, "Nova may not look into this folder.")
+                            no(NoCode::Failed, "Nova doesn't have permission to open this folder.")
                         }
-                        _ => no(NoCode::Failed, "This folder is not there."),
+                        _ => no(NoCode::Failed, "This folder doesn't exist."),
                     };
                     give(place::folders(&at).map(Got::Folders).map_err(why));
                 });
@@ -2276,7 +2277,7 @@ impl Host {
             }),
             Get::Picture { thing, name, dots } => {
                 tokio::task::spawn_blocking(move || {
-                    let none = || no(NoCode::Failed, "This is no picture.");
+                    let none = || no(NoCode::Failed, "This isn't an image.");
                     let made = host.files_of(thing).and_then(|all| place::picture(&all, &name, dots).map_err(unread));
                     give(made.and_then(|it| it.map(Got::File).ok_or_else(none)));
                 });
@@ -2288,9 +2289,7 @@ impl Host {
                     // The windows here look again at who there is.
                     host.core().say_devices();
                 }
-                give(
-                    joined.ok_or_else(|| no(NoCode::Failed, "It could not get to the computer you sit at. Try again.")),
-                );
+                give(joined.ok_or_else(|| no(NoCode::Failed, "Couldn't reach the computer you're using. Try again.")));
             }),
         }
     }
@@ -2508,7 +2507,8 @@ impl Host {
     async fn those_before_are_gone(self: &Arc<Self>) {
         let ends = async || {
             let file = self.folder.join(LEFT);
-            let left = fs::read(&file).ok().and_then(|it| serde_json::from_slice::<(PathBuf, Vec<(u32, i64)>)>(&it).ok());
+            let left =
+                fs::read(&file).ok().and_then(|it| serde_json::from_slice::<(PathBuf, Vec<(u32, i64)>)>(&it).ok());
             if let Some((_, left)) = left.filter(|it| it.0 == self.folder && !it.1.is_empty()) {
                 _ = tokio::task::spawn_blocking(move || nova_agents::runs::end_those(&left)).await;
                 _ = fs::remove_file(file);
@@ -2844,7 +2844,7 @@ impl Core {
                 }
             };
             if behind {
-                let words = "This window fell too far behind and has to catch up.";
+                let words = "This window fell too far behind and needs to reload.";
                 window.line.end(Out::words(&Down::Bye { words: words.into() }).ok());
             }
             !behind

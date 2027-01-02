@@ -30,7 +30,7 @@ pub fn keeps_at(w: &mut Write, it: Memory, at: Option<Ms>) -> Result<()> {
 /// sentence, under the older name, wherever they meet.
 pub fn knows(w: &mut Write, mut it: Memory) -> Result<()> {
     if it.folder.is_some() || !it.counts() {
-        return refuse(NoCode::Invalid, "Only what is about everything goes from one computer to the other.");
+        return refuse(NoCode::Invalid, "Only memories that apply everywhere can sync to other computers.");
     }
     // The last word about it, also when that is that it is forgotten.
     if matches!(w.row(it.id.0)?, Some(nova_model::Row::Memory(its)) if !it.after(&its)) {

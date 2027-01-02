@@ -107,10 +107,10 @@ impl Desk {
         let name = |id: ThingId| self.thing(id).map_or_else(|| words::NEW_THREAD.to_owned(), |it| it.name.clone());
         let its = name(ThingId(about));
         match act {
-            Act::NameAnew { .. } => format!("named {its} anew"),
-            Act::Shorten { .. } => format!("shortened the memory of {its}"),
+            Act::NameAnew { .. } => format!("renamed {its}"),
+            Act::Shorten { .. } => format!("compacted the memory of {its}"),
             Act::Switch { .. } => format!("switched {its}"),
-            Act::GoOn { thing, .. } => format!("went on with {}", name(*thing)),
+            Act::GoOn { thing, .. } => format!("resumed {}", name(*thing)),
             Act::Job { thing, job, .. } | Act::KeepJob { thing, job } => {
                 let job = self.jobs_of(*thing).into_iter().find(|it| it.id == *job).map(|it| {
                     // As it stands in the list.
@@ -125,7 +125,7 @@ impl Desk {
                 job.map_or_else(|| format!("{does} a command in {its}"), |it| format!("{does} {it}"))
             }
             Act::StopCall { .. } => format!("stopped a command in {its}"),
-            Act::SendNow { .. } => format!("sent now in {its}"),
+            Act::SendNow { .. } => format!("sent a message in {its}"),
             Act::Plan(DoPlan::Stop { thing, step: Some(_), .. }) => {
                 format!("stopped a step of the plan of {}", name(*thing))
             }
@@ -135,9 +135,9 @@ impl Desk {
                 [one] => format!("stopped {}", name(*one)),
                 all => format!("stopped {} helpers", all.len()),
             },
-            act => {
-                act.halts().map_or_else(|| format!("a press in {its}"), |(thing, _)| format!("stopped {}", name(thing)))
-            }
+            act => act
+                .halts()
+                .map_or_else(|| format!("an action in {its}"), |(thing, _)| format!("stopped {}", name(thing))),
         }
     }
 }

@@ -45,7 +45,7 @@ pub fn under(s: &Screen, what: &str) -> Vec<String> {
     let all =
         s.all(".shop [aria-label=\"Services\"] .shop-line:not(#add-service), .shop [aria-label=\"Agents\"] .shop-line");
     let heard = |it| ui.attr(it, "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-    let there = |it| ["on Desk", "through", "while ", " is away"].iter().any(|words| heard(it).contains(words));
+    let there = |it| ["on Desk", "via ", "while ", " is offline"].iter().any(|words| heard(it).contains(words));
     all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).filter(|it| !needs.contains(it)).collect()
 }
 
@@ -114,7 +114,7 @@ fn who_has_an_agent_at_the_other_computer_is_not_told_to_get_one_first() {
         std::fs::write(data.join("absent"), "").unwrap();
     });
     connected(&mut b);
-    assert_eq!(b.each(".shop-side h3")[0], "No agent is on this computer yet");
+    assert_eq!(b.each(".shop-side h3")[0], "No agents installed yet");
     joins(&mut b, &mut a);
     b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
     no(&mut b);
@@ -153,10 +153,10 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     let road = b.window.nova.roads().into_iter().find(|it| it != nova_desk::HERE).unwrap();
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(64.0);
-    assert!(b.says(&row).contains("Desk is away"), "{}", b.says(&row));
+    assert!(b.says(&row).contains("Desk is offline"), "{}", b.says(&row));
     assert!(!b.says(&row).contains("on Desk"), "{}", b.says(&row));
     let heard = b.window.ui.attr(b.one(&row), "aria-label").unwrap().text().unwrap().into_owned();
-    assert!(heard.contains("Desk is away"), "{heard}");
+    assert!(heard.contains("Desk is offline"), "{heard}");
     assert_eq!(under(&b, THERE).len(), 3);
 
     // Signed in here it works here. Whoever signed in sees it go up at once, also with the pointer over it.
@@ -236,7 +236,7 @@ fn a_first_page_goes_on_with_what_works_on_the_other_computer() {
     b.window.nova.act(|d| d.choose_computer(here, home.unwrap()));
     b.until("who works there", |s| !s.all("#lends-codex").is_empty());
     let says = b.says(".minute-lends");
-    assert!(says.contains("Codex") && says.contains("Works while Desk is on"), "{says}");
+    assert!(says.contains("Codex") && says.contains("Works while Desk is online"), "{says}");
     assert!(!says.contains("Grok"), "nobody is signed in there: {says}");
     assert!(b.says(".minute").contains("Sign in to Grok Build"), "and one can still have it here");
     let signs: Vec<_> = b.all(".pane.on button").into_iter().map(|it| b.window.ui.text_content(it)).collect();
@@ -284,13 +284,13 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     assert_eq!(all(&b).matches("on Desk").count(), 3, "{}", all(&b));
 
     engine.off();
-    b.until("it is away, everywhere in the list", |s| all(s).matches("Desk is away").count() == 3);
+    b.until("it is away, everywhere in the list", |s| all(s).matches("Desk is offline").count() == 3);
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was, "nothing moves for that");
     assert!(!all(&b).contains("on Desk"), "{}", all(&b));
     assert!(chooses(&mut b), "what one writes there waits for it, so its list stands as it was");
 
     engine.on();
-    b.until("it is back", |s| !all(s).contains("Desk is away"));
+    b.until("it is back", |s| !all(s).contains("Desk is offline"));
     b.until("and says so", |s| {
         let all = all(s);
         all.matches("on Desk").count() == 3
@@ -324,7 +324,9 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     a.run(300.0);
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
-    b.until("why", |s| s.says(".shop [id^=\"computer-\"]").contains("did not let you in"));
+    b.until("why", |s| {
+        s.says(".shop [id^=\"computer-\"]").contains("The other computer refused the connection. Ask for a new code.")
+    });
     b.run(64.0);
     assert!(under(&b, THERE).is_empty(), "one computer again: {}", b.says(".shop"));
     assert!(!b.says(".shop").contains("Mine") && !b.says(".shop").contains("while Desk"), "{}", b.says(".shop"));

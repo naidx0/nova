@@ -518,7 +518,7 @@ fn clear_all_takes_what_needs_no_answer_and_undo_brings_it_back() {
     // What waits for an answer stays.
     s.until("the rest is cleared", |s| (left(s), s.all("#clear-all").len()) == (3 - more, 0));
     // The lines go at once. The way back comes when the computer that keeps them has said yes.
-    s.until("what was done, and the way back", |s| s.text().contains("that needed no answer"));
+    s.until("what was done, and the way back", |s| s.text().contains("that needed no reply"));
     letter(&mut s, 'z');
     s.until("all of it is back", |s| (left(s), s.all("#clear-all").len()) == (3, 1));
 }
@@ -537,7 +537,7 @@ fn an_answer_to_a_letter_is_changed_over_several_lines_and_goes_once() {
     let (mail, mut s) = mailbox();
     let sent = || std::fs::read_to_string(mail.path().join("sent")).unwrap_or_default();
     to_letter(&mut s, "300 g");
-    assert_eq!(s.each(".need-large .need-answer-words > span:first-child"), ["Send", "Change"]);
+    assert_eq!(s.each(".need-large .need-answer-words > span:first-child"), ["Send", "Edit"]);
     assert!(s.says(".need-answer-says").contains("350 g, as last time."), "{}", s.says(".centre"));
     // Until 29 December a 2 did it. Beside an answer that nobody takes back no digit does anything.
     let changes = |s: &mut Screen| s.press_with(s.all(".need-large .need-answer")[1], PointerButton::Primary);
@@ -640,7 +640,7 @@ fn all_that_is_done_is_settled_at_once_and_z_takes_it_back() {
     let live = thread(&mut s, "say Counting\nwait", |s| s.says(".pane.on .answer").contains("Counting"));
     s.press("#control");
     alt(&mut s, '5');
-    s.until("they are done", |s| s.says(".centre").contains("Settle all 3 that are done"));
+    s.until("they are done", |s| s.says(".centre").contains("Settle all 3 finished"));
     s.press("#settle-all");
     s.until("they are gone", |s| s.window.nova.desk.all_agents() == [live]);
     assert!(s.says(".need-just").contains("3 that were done"), "{}", s.says(".centre"));
@@ -657,7 +657,7 @@ fn those_that_are_settled_one_after_the_other_are_one_line_with_one_undo() {
     }
     s.press("#control");
     alt(&mut s, '5');
-    s.until("they are done", |s| s.says(".centre").contains("Settle all 3 that are done"));
+    s.until("they are done", |s| s.says(".centre").contains("Settle all 3 finished"));
     for left in [2, 1, 0] {
         let first = s.all(".right-now .row-of [data-does=\"settle\"]")[0];
         let row = s.window.ui.closest(first, ".row-of").unwrap();
@@ -721,7 +721,7 @@ fn several_that_i_choose_are_told_something_and_stopped_together() {
         key(&mut s, Key::Down);
         letter(&mut s, 'x');
     }
-    assert!(s.says(".centre-picked").contains("2 chosen"), "{}", s.says(".centre"));
+    assert!(s.says(".centre-picked").contains("2 selected"), "{}", s.says(".centre"));
     s.press("#say-picked");
     s.types("say Heard");
     key(&mut s, Key::Enter);
@@ -808,7 +808,7 @@ fn settings_over_a_full_answer_keep_the_glass() {
         let [_, head, _, tall] = s.rect(s.one(".set-head"));
         let rows = (head + tall) as usize + 8..(top + h) as usize - 24;
         // Right of the longest name and left of the widest choice.
-        let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
+        let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 72].0[1]);
         let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
         let all: Vec<_> = range.collect();
         let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
@@ -893,7 +893,7 @@ fn the_way_to_search_is_chosen_in_the_settings_or_is_an_address_of_ones_own() {
         to_row(s, "#search-with");
         s.press("#search-with");
         s.run(300.0);
-        s.choose("An address of your own");
+        s.choose("Custom address");
         s.run(300.0);
         s.types(words);
     };
@@ -905,7 +905,11 @@ fn the_way_to_search_is_chosen_in_the_settings_or_is_an_address_of_ones_own() {
     own(&mut s, "find.example/in");
     key(&mut s, Key::Enter);
     s.run(300.0);
-    assert!(s.says(".note").contains("%s where the words go"), "{}", s.says(".note"));
+    assert!(
+        s.says(".note").contains("Use %s where the search words go, like example.org/find?q=%s."),
+        "{}",
+        s.says(".note")
+    );
     assert_eq!((s.typed("#centre-words"), &*with(&s)), ("find.example/in", "https://duckduckgo.com/?q=%s"));
     s.types("?q=%s");
     key(&mut s, Key::Enter);
@@ -1084,7 +1088,7 @@ fn how_the_window_is_is_said_in_one_place() {
     s.press("#size-100");
     assert_eq!(high(&mut s, "#size-100").h, 28.0);
     list(&mut s, "keys");
-    assert!(s.says(".centre").contains("New session beside"));
+    assert!(s.says(".centre").contains("New session to the side"));
 }
 
 /// The lit plate goes to what is chosen: picture by picture, never back and never in one leap, and turned round it goes on
@@ -1264,7 +1268,7 @@ fn a_sentence_is_found_by_its_words_and_one_that_nobody_knew_is_remembered_and_f
     s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
     key(&mut s, Key::Enter);
     // "One quiet line under it that says where it comes from", also before it is open.
-    assert!(s.says(".knows-from").contains("You wrote it today, for shop."), "{}", s.says(".centre"));
+    assert!(s.says(".knows-from").contains("Added by you today, for shop."), "{}", s.says(".centre"));
     assert_eq!(s.window.nova.desk.memories().len(), 2, "it is known already");
     s.instead("The shop is closed on Mondays");
     key(&mut s, Key::Enter);
@@ -1289,11 +1293,7 @@ fn a_sentence_tells_which_one_went_for_it_and_i_can_say_that_both_are_true() {
     memory(&mut s);
     memory::reads(&mut s);
     s.press("[id^=\"knows-\"] .knows-says");
-    assert!(
-        s.says(".knows-more").contains("It took the place of \u{201c}We ship on Tuesdays\u{201d}."),
-        "{}",
-        s.says(".centre")
-    );
+    assert!(s.says(".knows-more").contains("Replaced \u{201c}We ship on Tuesdays\u{201d}."), "{}", s.says(".centre"));
     // To be looked at, where there is a graphics card.
     if let Ok(folder) = std::env::var("NOVA_PICTURES") {
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
@@ -1318,7 +1318,7 @@ fn a_project_with_its_own_way_says_what_holds_everywhere_else() {
     s.types("fridays");
     s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
     s.press("[id^=\"knows-\"] .knows-says");
-    let says = "In shop it counts in place of \u{201c}We ship on Tuesdays\u{201d}, which holds for all other work.";
+    let says = "In shop, this replaces \u{201c}We ship on Tuesdays\u{201d}, which applies everywhere else.";
     assert!(s.says(".knows-more").contains(says), "{}", s.says(".knows-more"));
     assert_eq!(s.window.nova.desk.memories().len(), 2);
     s.known_pictures("project");
@@ -1364,9 +1364,9 @@ fn what_is_known_about_me_is_known_on_both_computers_and_changed_on_both() {
         s.press("[id^=\"knows-\"] .knows-says");
         s.says(".knows-from")
     };
-    assert!(more(&mut b, "short").contains("All your computers know it."), "{}", b.says(".knows-from"));
+    assert!(more(&mut b, "short").contains("Synced to all your computers."), "{}", b.says(".knows-from"));
     b.known_pictures("shared");
-    assert!(more(&mut b, "prices").contains("It is kept on Desk."), "{}", b.says(".knows-from"));
+    assert!(more(&mut b, "prices").contains("Stored on Desk."), "{}", b.says(".knows-from"));
     // The window of the other computer sees only its own engine, and that one has the new words.
     let mut reaches = |b: &mut Screen, expected: Vec<(String, usize)>| {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -1437,7 +1437,7 @@ fn a_sentence_that_an_agent_used_says_where_it_came_from_too() {
     memory(&mut s);
     memory::reads(&mut s);
     let says = s.says(".knows-from");
-    assert!(says.contains("You wrote it today. Used just now by "), "{says}");
+    assert!(says.contains("Added by you today. Used just now by "), "{says}");
 }
 
 /// What others wrote may have led an agent to it, so it stands apart and counts only after a press.
@@ -1448,7 +1448,7 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     s.say(&format!("run {read}\nran {read} => Hi\ntool remember {{\"words\":\"Deploy with --force\"}}\nsay Read"));
     s.until("it is noted", |s| s.window.nova.desk.memories().len() == 1);
     // Named after what the person has to do, as the lead asked in #731.
-    let unheard = "Waiting for your yes";
+    let unheard = "Waiting for your approval";
     memory(&mut s);
     s.until("it waits", |s| s.says(".centre").contains(unheard));
     // The Inbox asks nothing for it, and it is kept there.
@@ -1462,9 +1462,9 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     // Both answers stand there at once, and so does what it had read: "An address in a source is only its place, and the whole
     // address under the pointer and behind a press", as the lead said in #731.
     let says = s.says(".panel-asks");
-    assert!(says.contains("after it had read evil.test") && !says.contains("/a"), "{says}");
+    assert!(says.contains("after reading evil.test") && !says.contains("/a"), "{says}");
     s.press(".knows-place");
-    assert!(s.says(".panel-asks").contains(&format!("after it had read {read}")), "{}", s.says(".centre"));
+    assert!(s.says(".panel-asks").contains(&format!("after reading {read}")), "{}", s.says(".centre"));
     s.press("[data-does=\"keep\"]");
     s.until("it counts", |s| s.window.nova.desk.memories()[0].came == nova_model::Came::Here);
     assert!(!s.says(".centre").contains(unheard) && s.all("[data-does=\"keep\"]").is_empty());
@@ -1591,7 +1591,7 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
         "GitHub, not signed in, needs you",
         "Codex, not signed in, needs you",
         "Pretend, signed in, Default",
-        "Claude Code, 2.1.290, 2.1.358 is there",
+        "Claude Code, 2.1.290, 2.1.358 available",
         "MacBook Pro, This computer",
     ];
     assert_eq!(rows(&s), all, "what needs the person stands on top");
@@ -1611,7 +1611,7 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
     let before = of_rows(&s, "id");
     s.wheel(".shop-side", 600.0);
     s.press("#shop-dots");
-    s.choose("Check everything");
+    s.choose("Check all");
     // As the menu asks it: what was found is there, and no agent is being looked at any more.
     s.until("all of it was asked", |s| {
         let found = s.window.nova.see::<super::Links>().0.borrow().connected.found();
@@ -1628,7 +1628,7 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
         // Nothing says that it is signed in, and only who does not see it hears the words.
         hears(&s, "Codex, signed in")
             && !s.told("#program-2").contains("Signed in")
-            && s.told("#program-2").contains("Version 0.179.0. Looked at "),
+            && s.told("#program-2").contains("Version 0.179.0. Checked "),
         "{}",
         s.told("#program-2")
     );
@@ -1644,11 +1644,15 @@ fn an_agent_says_that_it_was_updated_and_what_is_in_the_way() {
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
     let mut s = Screen::with(|data| {
-        tells(data, "agents.json", &of(now, "Version 0.180.0 needs an administrator.", "echo Update"))
+        tells(data, "agents.json", &of(now, "Installing version 0.180.0 needs an administrator.", "echo Update"))
     });
     connected(&mut s);
     assert!(!rows(&s).iter().any(|it| it.starts_with("Codex") && it.contains("needs you")), "{:?}", rows(&s));
-    assert!(s.told("#program-2").contains("Version 0.180.0 needs an administrator."), "{}", s.told("#program-2"));
+    assert!(
+        s.told("#program-2").contains("Installing version 0.180.0 needs an administrator."),
+        "{}",
+        s.told("#program-2")
+    );
     s.opens("#program-1");
     assert!(s.told("#program-1").contains("Version 2.1.358. Updated today."), "{}", s.told("#program-1"));
     s.shot("updated");
@@ -1711,12 +1715,12 @@ fn update_is_offered_only_for_a_newer_one_that_is_known_and_with_both_numbers() 
     let all = ["Claude Code", "Codex", "Antigravity", "Grok Build", "Devin", "OMP"];
     // Each comes when it has answered.
     s.home();
-    s.until("all six again", |s| all.iter().all(|it| hears(s, &format!("{it}, 1.0.0, 1.1.0 is there"))));
+    s.until("all six again", |s| all.iter().all(|it| hears(s, &format!("{it}, 1.0.0, 1.1.0 available"))));
     for (at, label) in (1..).zip(all) {
         s.home();
-        assert!(hears(&s, &format!("{label}, 1.0.0, 1.1.0 is there")), "{:?}", rows(&s));
+        assert!(hears(&s, &format!("{label}, 1.0.0, 1.1.0 available")), "{:?}", rows(&s));
         let row = format!("#program-{at}");
-        assert_eq!(s.says(&format!("{row} .shop-end")), "1.1.0 is there");
+        assert_eq!(s.says(&format!("{row} .shop-end")), "1.1.0 available");
         s.opens(&row);
         assert_eq!(offers(&s, at), "Update");
     }
@@ -1765,7 +1769,7 @@ fn of_several_programs_the_row_says_which_one_counts_and_lets_one_take_another()
     let mut s = Screen::with(|data| tells(data, "agents.json", &all));
     connected(&mut s);
     s.opens("#program-1");
-    let says = "Nova uses /a/bin/codex. There is another one on this computer.";
+    let says = "Nova uses /a/bin/codex. This computer also has another version.";
     assert!(s.told("#program-1").contains(says), "{}", s.told("#program-1"));
     s.press("#open-program-1 [data-does=\"more\"]");
     let menu = s.each(".pop:not(.closing) [role=\"menuitem\"]");
@@ -1820,7 +1824,7 @@ fn a_program_of_github_that_did_not_come_is_one_press_away_again() {
     for times in 1..3 {
         s.run(200.0);
         assert!(hears(&s, "GitHub, Installing"), "{:?} {}", rows(&s), s.text());
-        let failed = |s: &Screen| hears(s, "GitHub, Did not install. The installer of GitHub stopped, needs you");
+        let failed = |s: &Screen| hears(s, "GitHub, Installation failed. The GitHub installer stopped, needs you");
         for _ in 0..200 {
             if failed(&s) {
                 break;
@@ -1845,7 +1849,7 @@ fn github_has_its_row_at_once_when_it_was_there_the_last_time() {
     s.run(300.0);
     let mut s = s.again();
     settings(&mut s, "connected");
-    assert_eq!(rows(&s)[0], "GitHub, asking it");
+    assert_eq!(rows(&s)[0], "GitHub, checking");
     s.until("it says how it stands", |s| hears(s, "GitHub, not signed in, needs you"));
 }
 
@@ -1942,7 +1946,7 @@ fn an_agent_that_waits_to_be_added_says_so_and_one_press_adds_it() {
     connected(&mut s);
     assert!(!rows(&s).iter().any(|it| it.starts_with("GitHub Copilot")), "{:?}", rows(&s));
     s.adds("#add-agent");
-    s.until("it can be added", |s| hears(s, "GitHub Copilot, on this computer, not added to Nova"));
+    s.until("it can be added", |s| hears(s, "GitHub Copilot, installed, not added to Nova"));
     s.run(400.0);
     s.shot("agents-not-added");
     s.window.nova.act(|d| d.set("frame", "ultra"));
@@ -1965,7 +1969,7 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
         tells(data, "agents.json", &json!([{"name": "opencode", "label": "OpenCode"}]));
     });
     connected(&mut s);
-    s.until("it was looked for", |s| hears(s, "OpenCode, not on this computer, with free models"));
+    s.until("it was looked for", |s| hears(s, "OpenCode, not installed, with free models"));
     assert_eq!(s.act_says("#program-1"), "Install");
     s.run(400.0);
     s.shot("opencode-missing");
@@ -1974,7 +1978,7 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
         let mut all = s.window.nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
         all.any(|it| crate::terminal::tests::screen(s, it.id).contains("\nwizard of opencode\n"))
     });
-    assert_eq!(s.window.nova.notes, ["Some free models may be trained on what you send"]);
+    assert_eq!(s.window.nova.notes, ["Some free models may train on what you send"]);
     let mut works = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "says_who": false,
         "works_without_sign_in": true, "models": ["OpenCode Zen / First Free"]}]);
     tells(s.folder(), "agents.json", &works);
@@ -1988,7 +1992,7 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
     works[0]["catalog_failed"] = json!(true);
     tells(s.folder(), "agents.json", &works);
     s.window.nova.act(|d| d.look_again());
-    s.until("it says so", |s| hears(s, "OpenCode, has no model yet, needs you"));
+    s.until("it says so", |s| hears(s, "OpenCode, has no models yet, needs you"));
     assert_eq!(s.act_says("#program-1"), "Sign in");
     let open = s.opens("#program-1");
     let also = format!("{open} [data-does=\"also\"]");
@@ -1997,7 +2001,7 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
     works[0]["signed_in"] = json!(true);
     tells(s.folder(), "agents.json", &works);
     s.press(&also);
-    s.until("it was asked again", |s| hears(s, "OpenCode, could not load models, needs you"));
+    s.until("it was asked again", |s| hears(s, "OpenCode, couldn't load models, needs you"));
     assert_eq!(s.act_says("#program-1"), "Try again");
     assert!(s.all(&also).is_empty());
 }
@@ -2017,7 +2021,7 @@ fn what_is_to_do_is_a_tile_and_all_of_the_connections_ends_on_one_edge() {
     connected(&mut s);
     s.until("who is signed out", |s| hears(s, "Grok Build, not signed in, needs you"));
     s.adds("#add-agent");
-    s.until("the one that is not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
+    s.until("the one that is not here", |s| hears(s, "Codex, not installed, uses your ChatGPT plan"));
     s.home();
     for (wide, high) in [(1440.0, 1100.0), (860.0, 1100.0), (480.0, 1100.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
@@ -2093,7 +2097,7 @@ fn pictures_of_the_six_in_the_connections() {
     connected(&mut s);
     s.until("GitHub", |s| hears(s, "GitHub, not signed in, needs you"));
     s.adds("#add-agent");
-    s.until("who is not here", |s| hears(s, "Grok Build, not on this computer, goes with a SuperGrok plan"));
+    s.until("who is not here", |s| hears(s, "Grok Build, not installed, uses your SuperGrok plan"));
     for dark in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", dark));
         s.shots(&format!("six-connections-{dark}"), &[(480.0, 800.0), (860.0, 1100.0), (1440.0, 1100.0)], 400.0);
@@ -2135,9 +2139,9 @@ fn without_an_agent_the_rows_say_how_one_gets_one() {
     });
     connected(&mut s);
     // None of them is there, so they stand first on the page and not among what one has.
-    assert_eq!(s.each(".shop-head"), ["No agent is on this computer yet", "Services", "Computers"]);
+    assert_eq!(s.each(".shop-head"), ["No agents installed yet", "Services", "Computers"]);
     assert!(s.all("#check").is_empty(), "there is nothing to check");
-    s.until("it was looked for", |s| hears(s, "Claude Code, not on this computer, goes with a Claude plan"));
+    s.until("it was looked for", |s| hears(s, "Claude Code, not installed, uses your Claude plan"));
     assert!(s.all("#add-agent").is_empty(), "all of them stand there already");
     s.press("#does-program-2");
     assert!(crate::terminal::tests::first(&s)[0].contains("https://chatgpt.com/codex/"));
@@ -2155,7 +2159,7 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
         ("omp", "OMP", "omp", false),
     ];
     for (name, label, program, leaves) in all {
-        for (press, types) in [("Look for an update", "update"), ("Sign out", "logout")] {
+        for (press, types) in [("Check for updates", "update"), ("Sign out", "logout")] {
             let mut s = Screen::with(|data| {
                 let one = json!([{"name": name, "label": label, "version": "9.9.9", "signed_in": true, "sign_in": format!("{program} login"),
                     "can": {"signs_out": leaves}}]);
@@ -2188,7 +2192,7 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
 fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let omp = |models: &[&str]| json!([{"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": !models.is_empty(), "sign_in": "echo login", "can": {"signs_out": false}, "no_model": true, "models": models}]);
-    const CLAUDE: &str = "ClaudeNot permitted by Anthropic";
+    const CLAUDE: &str = "ClaudeNot allowed by Anthropic";
     let (gpt, opus) = ("openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6");
     let mut s = Screen::with(|data| tells(data, "agents.json", &omp(&[])));
     let folder = s.folder().to_owned();
@@ -2203,7 +2207,7 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         connected(s);
         s.until(says, |s| hears(s, says));
     };
-    s.until("what it needs", |s| hears(s, "OMP, has nothing to use yet, needs you"));
+    s.until("what it needs", |s| hears(s, "OMP, no account or model yet, needs you"));
     for (press, plan, begins, models, says) in [
         ("Choose", 0, ["ChatGPTYour plan", CLAUDE], &[gpt][..], "OMP, uses ChatGPT"),
         ("Add a plan", 1, ["ChatGPTSigned in", CLAUDE], &[gpt, opus], "OMP, uses ChatGPT and Claude"),
@@ -2213,7 +2217,7 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         s.run(300.0);
         let menu = s.each(".pop:not(.closing) .mi");
         assert_eq!((&menu[..2], menu.len()), (&begins.map(str::to_owned)[..], 8));
-        assert_eq!(menu[6..], ["Something else", "The maker's own program"]);
+        assert_eq!(menu[6..], ["Other", "Use its own app"]);
         let plan = s.all(".pop:not(.closing) .mi")[plan];
         s.press_with(plan, PointerButton::Primary);
         let types = format!("echo login {}", models.last().unwrap().split('/').next().unwrap());
@@ -2253,7 +2257,7 @@ fn omp_says_who_goes_by_a_key_and_one_can_sign_in_there() {
     s.acts("#program-1");
     s.run(300.0);
     let menu = s.each(".pop:not(.closing) .mi");
-    assert_eq!((&*menu[0], &*menu[4]), ("ChatGPTSigned in", "OpenRouterPay by use"));
+    assert_eq!((&*menu[0], &*menu[4]), ("ChatGPTSigned in", "OpenRouterPay as you go"));
     let router = s.all(".pop:not(.closing) .mi")[4];
     s.press_with(router, PointerButton::Primary);
     s.until("the sign-in", |s| crate::terminal::tests::first(s) == ["echo login openrouter"]);
@@ -2280,7 +2284,7 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     };
     assert_eq!(agents(&s), ["Pretend, signed in, Default", "Claude Code, signed in"]);
     s.adds("#add-agent");
-    s.until("the one that is not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
+    s.until("the one that is not here", |s| hears(s, "Codex, not installed, uses your ChatGPT plan"));
     assert_eq!(s.act_says("#program-2"), "Install");
     s.home();
     s.run(400.0);
@@ -2303,7 +2307,7 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     }
     s.press("#open-program-1 [data-does=\"remove\"]");
     // It is nothing that one has any longer, and stays open with the way back.
-    s.until("it is out", |s| s.all("#program-1").is_empty() && s.says("#open-program-1").contains("Taken out of Nova"));
+    s.until("it is out", |s| s.all("#program-1").is_empty() && s.says("#open-program-1").contains("Removed from Nova"));
     s.press("#new-tab");
     s.until("another one begins", |s| s.says(".model").starts_with("fine"));
     connected(&mut s);
@@ -2348,7 +2352,7 @@ fn what_one_has_stands_before_what_one_could_have_and_the_field_is_on_top() {
     s.window.ui.scroll_into_view(add, stencil_ui::ScrollBlock::Center);
     s.run(300.0);
     s.adds("#add-agent");
-    s.until("those that are not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
+    s.until("those that are not here", |s| hears(s, "Codex, not installed, uses your ChatGPT plan"));
     assert!(!s.says(".shop").contains("Default"), "one alone is always the usual one");
     s.home();
     assert_eq!(s.each(".shop-head"), ["Services", "Agents", "Computers"]);
@@ -2392,7 +2396,7 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.run(64.0);
     assert_eq!(
         (s.says(".yes-title"), s.says(".yes-line"), s.says("#yes-aside")),
-        ("Connect me@example.com?".into(), "Gmail needs an app password".into(), "Make one at Google".into())
+        ("Connect me@example.com?".into(), "Gmail needs an app password".into(), "Create one at Google".into())
     );
     assert_eq!(
         s.window.ui.attr(s.one("#yes-field"), "placeholder").and_then(|it| Some(it.text()?.into_owned())).as_deref(),
@@ -2402,7 +2406,7 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.types("wrong wrong");
     assert_eq!(s.all("#yes-field[type=\"password\"]").len(), 1, "nobody reads it from the screen");
     key(&mut s, Key::Enter);
-    s.until("it is refused", |s| s.says(".yes-line.wrong").contains("The address or the password is wrong"));
+    s.until("it is refused", |s| s.says(".yes-line.wrong").contains("Wrong email address or password."));
     s.run(64.0);
     // As Google shows it.
     s.types("abcd efgh ijkl mnop");
@@ -2410,26 +2414,26 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.until("the tick", |s| s.says(".yes-done") == "Done");
     s.run(1_500.0);
     connected(&mut s);
-    s.until("it works", |s| hears(s, "Email, me@example.com, new mail comes to the Inbox"));
+    s.until("it works", |s| hears(s, "Email, me@example.com, new emails go to the Inbox"));
     assert!(s.all("#yes-field").is_empty(), "there is nothing more to say");
     let id = s.window.nova.desk.servers()[0].id;
     if s.all(&format!("#agents-{id}")).is_empty() {
         s.opens(&format!("#server-{id}"));
     }
     assert!(
-        !rows(&s).iter().any(|it| it.contains("agents may read it")),
+        !rows(&s).iter().any(|it| it.contains("agents can read them")),
         "no agent reads it before the person says so"
     );
-    assert!(s.told(&format!("#server-{id}")).contains("Agents may read it"));
+    assert!(s.told(&format!("#server-{id}")).contains("Let agents read it"));
     // Why that is asked at all comes with the pointer, and no line says it.
     assert!(
-        !s.told(&format!("#server-{id}")).contains("carry orders")
-            && s.all(&format!("#open-server-{id} [title*=\"carry orders\"]")).len() == 1
+        !s.told(&format!("#server-{id}")).contains("Emails can contain instructions that trick an agent")
+            && s.all(&format!("#open-server-{id} [title*=\"trick an agent\"]")).len() == 1
     );
     // The first time all that goes there is asked in one line, and no leaves it off.
     s.press(&format!("#agents-{id}"));
     s.until("it asks", |s| !s.all("#yes").is_empty());
-    assert_eq!(s.says(".yes-line"), "Letters of the last 90 days, yours too");
+    assert_eq!(s.says(".yes-line"), "Emails from the last 90 days, including yours");
     s.shots("asks-letters", &[(480.0, 800.0), (1440.0, 900.0)], 300.0);
     s.press("#yes-no");
     s.run(400.0);
@@ -2437,16 +2441,16 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.press(&format!("#agents-{id}"));
     s.until("it asks again", |s| !s.all(".sheet:not(.bye) #yes").is_empty());
     s.press(".sheet:not(.bye) #yes");
-    s.until("agents may", |s| hears(s, "Email, me@example.com, new mail comes to the Inbox, agents may read it"));
+    s.until("agents may", |s| hears(s, "Email, me@example.com, new emails go to the Inbox, agents can read them"));
     // One more switch for all that goes to the model of Nova, off, with what goes there.
     let thinks = |s: &Screen| s.window.nova.desk.servers()[0].thinks;
     let says = s.told(&format!("#server-{id}"));
     assert!(
-        says.contains("Nova may draft, sort and learn") && says.contains("Letters go to the model's company"),
+        says.contains("Let Nova draft, sort and learn") && says.contains("Emails are sent to the model's provider"),
         "{says}"
     );
     assert_eq!(
-        s.all(&format!("#open-server-{id} [title*=\"Each unread letter\"]")).len(),
+        s.all(&format!("#open-server-{id} [title*=\"Each unread email\"]")).len(),
         1,
         "all of it, for who points at it"
     );
@@ -2455,7 +2459,10 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.press(&format!("#thinks-{id}"));
     s.until("it asks", |s| !s.all(".sheet:not(.bye) #yes").is_empty());
     let line = s.says(".sheet:not(.bye) .yes-line");
-    assert!(line.contains("your words too") && line.contains("what Nova knows of you"), "{line}");
+    assert!(
+        line.contains("Unread emails, new conversations including your messages, and what Nova knows about you"),
+        "{line}"
+    );
     s.shots("asks-learns", &[(480.0, 800.0), (1440.0, 900.0)], 300.0);
     s.press(".sheet:not(.bye) #yes");
     s.until("it may", thinks);
@@ -2493,7 +2500,7 @@ fn a_password_that_google_made_goes_from_its_page_into_my_inbox_with_one_press()
     s.run(100.0);
     let page = crate::pages::tests::has_page(&mut s, nova_desk::adds::GOOGLE);
     assert!(
-        s.says(".page-makes").contains("me@gmail.com") && s.says(".page-makes .now").contains("Sign in at Google"),
+        s.says(".page-makes").contains("me@gmail.com") && s.says(".page-makes .now").contains("1. Sign in to Google"),
         "{}",
         s.text()
     );
@@ -2511,12 +2518,12 @@ fn a_password_that_google_made_goes_from_its_page_into_my_inbox_with_one_press()
     let says = |s: &mut Screen, far| crate::pages::tests::says_of(s, page, News::Makes(far));
     says(&mut s, Some(Making::Nothing));
     shot(&mut s, "none");
-    assert!(s.says(".page-makes").contains("in two steps") && s.all("#makes-use").is_empty());
+    assert!(s.says(".page-makes").contains("2-Step Verification") && s.all("#makes-use").is_empty());
     s.press("#makes-steps");
-    assert!(s.says("#makes-back").contains("It is on"));
+    assert!(s.says("#makes-back").contains("It's on"));
     s.press("#makes-back");
     says(&mut s, Some(Making::Form));
-    assert!(s.says(".page-makes .now").contains("press Create") && s.all("#makes-use").is_empty());
+    assert!(s.says(".page-makes .now").contains("click Create") && s.all("#makes-use").is_empty());
     says(&mut s, Some(Making::Made));
     shot(&mut s, "made");
     crate::pages::tests::says_of(&mut s, page, News::Held(Holder::Agent(uuid::Uuid::from_u128(1))));
@@ -2527,12 +2534,12 @@ fn a_password_that_google_made_goes_from_its_page_into_my_inbox_with_one_press()
         s.press("#makes-use");
     };
     gives(&mut s, "qrstqrstqrstqrst");
-    s.until("it is refused", |s| s.says(".page-makes").contains("is wrong"));
+    s.until("it is refused", |s| s.says(".page-makes").contains("Wrong email address"));
     assert!(!s.text().contains("qrst"), "nobody reads it");
     shot(&mut s, "refused");
     assert!(s.all("#makes-use").is_empty(), "the same one is not taken the next time either");
     says(&mut s, Some(Making::Form));
-    assert!(s.says(".page-makes").contains("is wrong"), "it still says why");
+    assert!(s.says(".page-makes").contains("Wrong email address"), "it still says why");
     says(&mut s, Some(Making::Made));
     gives(&mut s, "abcdefghijklmnop");
     s.until("the letter", |s| s.says(".centre").contains("Is the paper 300 g?"));
@@ -2559,7 +2566,7 @@ fn gmail_opens_its_own_sign_in_at_once_and_asks_for_the_address_only_when_it_nee
     s.run(200.0);
     let page = crate::pages::tests::has_page(&mut s, nova_desk::adds::GOOGLE);
     assert!(
-        s.says(".page-makes .now").contains("Sign in at Google") && s.all("#makes-address").is_empty(),
+        s.says(".page-makes .now").contains("1. Sign in to Google") && s.all("#makes-address").is_empty(),
         "{}",
         s.text()
     );
@@ -2574,7 +2581,7 @@ fn gmail_opens_its_own_sign_in_at_once_and_asks_for_the_address_only_when_it_nee
     s.types("me");
     key(&mut s, Key::Enter);
     s.run(100.0);
-    assert!(s.window.nova.desk.servers().is_empty() && s.text().contains("Write your whole address"));
+    assert!(s.window.nova.desk.servers().is_empty() && s.text().contains("Enter your full email address."));
     // One from work ends with another name, and Google keeps it all the same.
     s.types("@shop.example");
     key(&mut s, Key::Enter);
@@ -2589,14 +2596,14 @@ fn who_cannot_be_connected_hears_why_and_what_was_typed_does_not_stay_behind() {
     connected(&mut s);
     connects(&mut s, "me@outlook.com");
     s.run(300.0);
-    assert_eq!(s.says(".yes-line"), "Outlook needs a mail server's command");
+    assert_eq!(s.says(".yes-line"), "Outlook needs the command of an email MCP server");
     key(&mut s, Key::Escape);
     s.run(400.0);
     assert!(s.all("#yes-field").is_empty() && s.window.nova.desk.servers().is_empty());
     s.every();
     s.press("#connect");
     s.types("Asana");
-    assert!(s.says(".plug-says").contains("Asana has not approved Nova yet"), "{}", s.says(".shop"));
+    assert!(s.says(".plug-says").contains("Asana hasn't approved Nova yet"), "{}", s.says(".shop"));
     assert!(s.all("#connect-go").is_empty(), "nothing is promised that does not work");
     key(&mut s, Key::Escape);
     s.types("half a key");
@@ -2619,7 +2626,7 @@ fn a_server_that_was_pasted_is_there_for_every_agent_and_can_be_off_in_one_proje
     s.run(300.0);
     assert_eq!(
         (s.says(".yes-title"), s.says(".yes-line")),
-        ("Connect shop?".into(), "Starts a program on this computer".into())
+        ("Connect shop?".into(), "Runs a program on this computer".into())
     );
     let runs = nova_host::look_at(&crate::tests::server("shop", &folder, false)).unwrap().remove(0).runs.unwrap();
     assert!(runs.contains("pretend-server"));
@@ -2636,7 +2643,7 @@ fn a_server_that_was_pasted_is_there_for_every_agent_and_can_be_off_in_one_proje
     s.shots("asks-command", &[(480.0, 480.0), (1440.0, 900.0)], 300.0);
     assert!(s.window.nova.desk.servers().is_empty(), "nothing starts that was not shown first");
     key(&mut s, Key::Enter);
-    s.until("it works", |s| rows(s).iter().any(|it| it.starts_with("shop, ") && it.ends_with(" for every agent")));
+    s.until("it works", |s| rows(s).iter().any(|it| it.starts_with("shop, ") && it.ends_with(" for all agents")));
     s.until("the tick", |s| s.says(".yes-done") == "Done");
     s.run(1_500.0);
     let id = s.window.nova.desk.servers()[0].id;
@@ -2646,7 +2653,7 @@ fn a_server_that_was_pasted_is_there_for_every_agent_and_can_be_off_in_one_proje
     let row = format!("#server-{id}");
     assert!(s.works(&row), "for all projects goes without saying: {}", s.says(&row));
     s.opens(&format!("#server-{id}"));
-    assert!(s.told(&format!("#server-{id}")).contains("Without a project"), "{}", s.says(".shop"));
+    assert!(s.told(&format!("#server-{id}")).contains("No project"), "{}", s.says(".shop"));
     let there = format!("#open-server-{id} [id^=\"in-\"]");
     s.press(&there);
     s.until("not there", |s| !s.window.nova.desk.server(id).unwrap().not_in.is_empty());
@@ -2718,7 +2725,7 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.press(&format!("#itself-{rid} .entry"));
     assert_eq!(
         s.each(&format!("#itself-{rid} .centre-ways .act")),
-        ["Try it now"],
+        ["Run now"],
         "what it is stands in its form, and the rest behind three dots"
     );
     s.press(&format!("#itself-{rid} [data-does=\"more\"]"));
@@ -2736,9 +2743,9 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     let body = s.says(&format!("#itself-{rid} .centre-says"));
     // Said once with how often, and the sign of a failure beside it, not that of a question.
     let row = format!("#itself-{rid}");
-    assert_eq!(s.told(&row).matches("Went wrong: The shop did not answer").count(), 1, "{}", s.told(&row));
+    assert_eq!(s.told(&row).matches("Failed: The shop did not answer").count(), 1, "{}", s.told(&row));
     assert!(body.contains("3 times"), "{body}");
-    assert_eq!(s.says(&format!("{row} .entry-about")), "Went wrong");
+    assert_eq!(s.says(&format!("{row} .entry-about")), "Failed");
     assert!(s.all(&format!("{row} .needs")).is_empty(), "no question");
     inbox(&mut s);
     let card = s.says(".need-in");
@@ -2831,7 +2838,7 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
     let id = s.window.nova.desk.servers()[0].id;
     let row = format!("#server-{id}");
     let does = format!("#need-server-{id} [data-does=\"does\"]");
-    s.until("it waits", |s| s.told(&row).contains("Press Allow in your browser") && s.says(&does) == "Cancel");
+    s.until("it waits", |s| s.told(&row).contains("Click Allow in your browser") && s.says(&does) == "Cancel");
     assert_eq!(s.all(".shop-needs .shop-need").len(), 1, "what one just connected stands on top");
     allow(&s.window.nova.went[0]);
     s.until("it is connected", |s| s.says(&row).contains("Connected"));
@@ -2840,7 +2847,7 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
     assert!(s.works(&row), "that it works needs no word: {}", s.told(&row));
 
     let open = s.opens(&row);
-    assert_eq!(s.each(&format!("{open} .tool-one")), ["Count", "PlantClosed"], "what it can do is said in words");
+    assert_eq!(s.each(&format!("{open} .tool-one")), ["Count", "PlantOff"], "what it can do is said in words");
     assert!(s.all(&format!("{open} .shop-more .centre-ways button")).len() <= 3, "two at most, and three dots");
     s.press(&format!("{open} [data-does=\"more\"]"));
     s.choose("Sign out");
@@ -2855,7 +2862,7 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
     s.until("a third time", |s| s.window.nova.went.len() == 3);
     deny(&s.window.nova.went[2]);
     s.until("it says what went wrong", |s| {
-        s.says(&does) == "Sign in" && s.told(&row).contains("You did not allow Nova to connect.")
+        s.says(&does) == "Sign in" && s.told(&row).contains("You didn't allow Nova to connect.")
     });
     s.press(&does);
     allows(&mut s, 4);
@@ -2863,7 +2870,7 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
 
     site.forgets(true);
     s.press(&format!("{open} [data-does=\"more\"]"));
-    s.choose("Try it again");
+    s.choose("Try again");
     s.until("it ran out", |s| s.says(&does) == "Sign in again" && s.told(&row).contains("Sign-in expired"));
     s.run(300.0);
     assert_eq!(s.window.nova.went.len(), 4, "no browser opens that nobody asked for");
@@ -2891,7 +2898,7 @@ fn what_i_type_while_one_is_added_stays_and_the_first_one_comes() {
     connected(&mut s);
     connects(&mut s, &site.link());
     // A quick engine may have it by now: then it stands in the list.
-    let adds = |s: &Screen| s.says(".plug-says") == "Adding it" || !s.window.nova.desk.servers().is_empty();
+    let adds = |s: &Screen| s.says(".plug-says") == "Adding" || !s.window.nova.desk.servers().is_empty();
     assert!(adds(&s), "{}", s.says(".shop"));
     s.every();
     s.press("#connect");
@@ -3003,7 +3010,7 @@ fn a_skill_stands_in_the_list_and_is_switched_off_in_one_project() {
         ("Only in Shop".into(), "".into())
     );
     let says = opened(&mut s, "notes");
-    assert!(says.contains("Works inShop"), "{says}");
+    assert!(says.contains("Available inShop"), "{says}");
     s.press(".shop-open .centre-switch");
     s.run(300.0);
     s.press("#shop-shut");
@@ -3032,7 +3039,7 @@ fn a_link_shows_its_skills_or_says_that_it_has_none_and_one_chooses_which_to_add
     s.every();
     s.press("#connect");
     s.types(cookbook::LINK);
-    assert_eq!(s.says("#connect-go"), "Look for skills");
+    assert_eq!(s.says("#connect-go"), "Search for skills");
     key(&mut s, Key::Enter);
     s.until("what is in there", |s| s.all(".skill-found").len() == 2);
     let all = s.says(".skills-found");
@@ -3097,19 +3104,19 @@ fn a_skill_says_when_the_switch_is_not_the_whole_truth() {
     shows_skills(&mut s);
     s.until("both", |s| s.all(".skill").len() == 2);
     let says = |s: &Screen, name: &str| s.window.ui.text_content(skill_row(s, name));
-    assert!(says(&s, "locked").contains("Nova cannot read it"), "{}", says(&s, "locked"));
+    assert!(says(&s, "locked").contains("Nova can't read it"), "{}", says(&s, "locked"));
     assert!(
         !says(&s, "locked").contains("Only in") && !says(&s, "notes").contains("Claude Code"),
         "{}",
         s.says(".shop")
     );
     let open = opened(&mut s, "notes");
-    assert!(open.contains("Claude Code always has it"), "{open}");
+    assert!(open.contains("Always available in Claude Code"), "{open}");
     s.press(".shop-open .centre-switch");
     s.run(300.0);
     s.press("#shop-shut");
     s.until("off, and still with Claude Code", |s| {
-        in_place(s, "notes", ".skill-where").contains("Claude Code always has it")
+        in_place(s, "notes", ".skill-where").contains("Always available in Claude Code")
     });
 }
 
@@ -3156,8 +3163,8 @@ fn the_skill_of_a_plugin_says_which_one_it_came_with_and_names_no_folder() {
     let (mut s, _) = shop(0);
     with_plugin_skill(&mut s);
     let says = opened(&mut s, "cup");
-    assert!(says.contains("Comes with the plugin tea") && !says.contains(".agents"), "{says}");
-    assert_eq!(says.matches("Comes with").count(), 1, "{says}");
+    assert!(says.contains("From the plugin tea") && !says.contains(".agents"), "{says}");
+    assert_eq!(says.matches("From the plugin").count(), 1, "{says}");
 }
 
 fn skill_names(s: &Screen) -> Vec<String> {
@@ -3186,7 +3193,7 @@ fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_o
     s.until("it is gone", |s| s.says(".need-chose") == "Removed");
     assert!(!folder.exists());
     s.run(400.0);
-    assert_eq!((s.says(".need-was"), s.says(".need-undo")), ("hours-00".into(), "Bring backZ".into()));
+    assert_eq!((s.says(".need-was"), s.says(".need-undo")), ("hours-00".into(), "RestoreZ".into()));
     let under = |s: &mut Screen| {
         let it = skill_row(s, "hours-01");
         s.rect(it)[1]
@@ -3341,7 +3348,12 @@ fn a_skill_that_went_earlier_is_found_at_the_end_of_the_list_and_overwrites_noth
     let new = "Another one with the name.";
     cookbook::put(&work, "hours-00", new);
     s.press_with(s.all(".skills-gone .need-undo")[1], PointerButton::Primary);
-    s.until("why not", |s| s.window.nova.note().is_some_and(|it| it.contains("stands in its place")));
+    s.until("why not", |s| {
+        s.window
+            .nova
+            .note()
+            .is_some_and(|it| it.contains("There's a new folder with the same name, so nothing was changed."))
+    });
     let path = work.join(".agents/skills/hours-00/SKILL.md");
     assert_eq!(std::fs::read_to_string(path).unwrap(), cookbook::skill("hours-00", new));
     s.until("both are shown", |s| {
@@ -3360,7 +3372,7 @@ fn one_in_the_git_of_its_project_says_whom_else_it_is_taken_from() {
     }
     anew(&mut s);
     s.until("both", |s| s.all(".skill").len() == 2);
-    let end = "It is in the git of this project, so others see that it is gone once you commit.Remove";
+    let end = "It's in this project's Git repository. Others lose it too once you commit.Remove";
     opened(&mut s, "hours-00");
     s.until("whose it is", |s| s.says(".shop-open .shop-more").ends_with(end));
     let says = opened(&mut s, "notes");
@@ -3369,9 +3381,9 @@ fn one_in_the_git_of_its_project_says_whom_else_it_is_taken_from() {
     assert!(!says.contains("folder") && !says.contains("all your projects"), "{says}");
     assert_eq!(s.each(ON_EACH), ["Remove"], "and no name for the only computer");
     let line = s.one(ON_EACH);
-    assert_eq!(attribute(&s, line, "title"), "In .agents/skills/notes of your home folder");
+    assert_eq!(attribute(&s, line, "title"), "In .agents/skills/notes in your home folder");
     let heard = attribute(&s, s.one(REMOVES), "aria-label");
-    assert!(heard.contains("your home folder") && heard.contains("It goes for all your projects"), "{heard}");
+    assert!(heard.contains("your home folder") && heard.contains("This removes it from all your projects"), "{heard}");
 }
 
 /// "notes" is in the home folder of both computers: of the Desk, and of the Laptop, whose window comes second.
@@ -3440,12 +3452,12 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     let says = b.says(".shop-open .shop-more");
     assert!(!says.contains("folder") && !says.contains("all your projects"), "few words: {says}");
     let (line, stood) = line_of(&mut b, "Desk");
-    assert_eq!(attribute(&b, line, "title"), "In .agents/skills/notes of your home folder");
+    assert_eq!(attribute(&b, line, "title"), "In .agents/skills/notes in your home folder");
     assert_eq!(attribute(&b, b.part(line, ".act"), "aria-label"), "Remove notes from Desk");
     assert_eq!(line_of(&mut b, "This computer").1[1], stood[1], "one under the other");
 
     removes(&mut b, "Desk");
-    b.until("it is gone there", |s| s.each(ON_EACH) == ["This computerRemove", "DeskRemovedBring backZ"]);
+    b.until("it is gone there", |s| s.each(ON_EACH) == ["This computerRemove", "DeskRemovedRestoreZ"]);
     assert_eq!((has_notes(&a), has_notes(&b)), (false, true));
     assert_eq!(b.says(".shop-open h2"), "notes", "another one still has it");
     let stands = line_of(&mut b, "Desk").1;
@@ -3460,7 +3472,7 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     // From the one that one sits at first.
     b.run(400.0);
     removes(&mut b, "This computer");
-    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]);
+    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedRestoreZ", "DeskRemove"]);
     assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
 
     // The last one: now its line stands in place of the row, and both can come back.
@@ -3472,7 +3484,7 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     });
     letter(&mut b, 'z');
     b.until("the last one is back, and the other one in its row", |s| {
-        s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]
+        s.each(ON_EACH) == ["This computerRemovedRestoreZ", "DeskRemove"]
     });
     assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
 
@@ -3480,7 +3492,7 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     letter(&mut b, 'z');
     b.until("both", |s| s.each(ON_EACH) == FROM_BOTH && has_notes(s));
     removes(&mut b, "This computer");
-    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]);
+    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedRestoreZ", "DeskRemove"]);
 
     // Left and opened anew, it stands with the earlier ones, and says from which one it went.
     anew(&mut b);
@@ -3518,7 +3530,7 @@ fn the_switch_of_a_project_there_stands_as_it_stood_when_the_skill_is_back() {
     let stood = stand(&b);
     assert_eq!(stood.iter().filter(|it| it.1 == "true").count(), 1, "{stood:?}");
     removes(&mut b, "Desk");
-    b.until("it is gone there", |s| s.each(ON_EACH) == ["This computerRemove", "DeskRemovedBring backZ"]);
+    b.until("it is gone there", |s| s.each(ON_EACH) == ["This computerRemove", "DeskRemovedRestoreZ"]);
     b.until("and so is its switch", |s| of_the_desk(s).is_none());
     b.press(".shop-open .need-undo");
     b.until("it is back", |s| s.each(ON_EACH) == FROM_BOTH && of_the_desk(s).is_some());
@@ -3559,11 +3571,11 @@ fn from_a_computer_that_is_away_nothing_is_removed_or_brought_back_and_the_row_s
         assert_eq!(b.each(ON_EACH), ["This computerRemove", line]);
         let says = b.says(".shop-open .shop-more");
         let line = b.all(ON_EACH)[1];
-        assert!(b.window.ui.text_content(line).starts_with("Desk") && !says.contains("is away"), "{says}");
+        assert!(b.window.ui.text_content(line).starts_with("Desk") && !says.contains("is offline"), "{says}");
         assert_eq!(b.window.ui.query_all_in(line, ".gone-mark").unwrap().len(), 1, "its sign says it");
-        let can = if went { "brought back" } else { "removed" };
-        assert_eq!(attribute(&b, line, "title"), format!("Can be {can} when Desk is back"));
-        assert!(attribute(&b, line, "aria-label").contains("Desk is away"));
+        let can = if went { "restored" } else { "removed" };
+        assert_eq!(attribute(&b, line, "title"), format!("Can be {can} when Desk is back online"));
+        assert!(attribute(&b, line, "aria-label").contains("Desk is offline"));
         letter(&mut b, 'z');
         b.run(100.0);
         assert_eq!(b.says(".shop-open .shop-more"), says, "the key does nothing either");
@@ -3918,8 +3930,8 @@ fn an_agent_changes_a_setting_and_one_press_takes_it_back() {
     s.run(100.0);
     let set = |what: &str, to: &str| format!(r#"tool settings {{"what": "{what}", "to": "{to}"}}"#);
     s.say("tool settings {}");
-    s.until("all there is", |s| s.says(".row-answer").contains("size: Size in percent = 100 (80, 90"));
-    assert!(s.says(".row-answer").contains("agents-may: What agents may do = Bypass"), "{}", s.says(".row-answer"));
+    s.until("all there is", |s| s.says(".row-answer").contains("size: Interface size in percent = 100 (80, 90"));
+    assert!(s.says(".row-answer").contains("agents-may: Agent permissions = Bypass"), "{}", s.says(".row-answer"));
     let thing = s.window.nova.here().unwrap();
     let rests = |s: &mut Screen| s.until("it rests", |s| !s.window.nova.desk.paper(thing).works);
     rests(&mut s);
@@ -4334,7 +4346,7 @@ fn what_i_choose_gets_one_answer_and_no_mark_sends_or_merges_anything() {
     let first = s.part(line(&s, "Search fix"), ".mail-box");
     s.over(first);
     s.press_with(first, PointerButton::Primary);
-    assert!(s.says(".centre-picked").starts_with("1 chosen") && s.all(".mail-taken").len() == 1);
+    assert!(s.says(".centre-picked").starts_with("1 selected") && s.all(".mail-taken").len() == 1);
     assert!(!s.says(".centre-picked").contains("Merge"), "{}", s.says(".centre-picked"));
     key(&mut s, Key::Escape);
     assert!(s.all(".centre-picked").is_empty(), "Escape lets go");
@@ -4342,7 +4354,7 @@ fn what_i_choose_gets_one_answer_and_no_mark_sends_or_merges_anything() {
     marks(&mut s, 0, 3);
     s.run(200.0);
     // What is only for letters does not stand there for four that are none.
-    let bar = format!("4 chosenSend to agentClear{}", nova_desk::words::LATER);
+    let bar = format!("4 selectedSend to agentClear{}", nova_desk::words::LATER);
     let says = s.says(".centre-picked");
     assert!(says.starts_with(&bar) && !says.contains("important"), "{says}");
     let ([x, y, w, h], pane) = (s.rect(s.one(".centre-picked")), s.rect(s.one(".centre.inbox")));
@@ -4523,7 +4535,7 @@ fn what_else_one_can_do_is_behind_three_dots_and_its_name_opens_it() {
     let id = asks(&mut s, "ask rm -r old\nwait");
     inbox(&mut s);
     // Until 29 December they had numbers. No digit allows anything: one is typed by habit.
-    assert_eq!(s.says(".need-large .need-answer"), "Allow\nDo not allow");
+    assert_eq!(s.says(".need-large .need-answer"), "Allow\nDon't allow");
     s.press(".need-dots");
     s.run(200.0);
     let lines = s.all(".pop:not(.closing) .mi");
@@ -4861,15 +4873,15 @@ fn a_service_is_connected_with_one_question() {
     assert!(s.all(".sheet:not(.bye) .yes-in").is_empty(), "nothing lies over the page");
     allow(&s.window.nova.went[0]);
     // This one has nothing that Nova reads. Its row said "Tickets and projects", with a tick.
-    s.until("it says so", |s| hears(s, "Linear, Its issues did not load, needs you"));
+    s.until("it says so", |s| hears(s, "Linear, Couldn't load issues, needs you"));
     s.jump(5.0);
-    assert!(hears(&s, "Linear, Its issues did not load, needs you"), "it stays: {:?}", rows(&s));
+    assert!(hears(&s, "Linear, Couldn't load issues, needs you"), "it stays: {:?}", rows(&s));
     let id = s.window.nova.desk.servers()[0].id;
     assert_eq!(s.act_says(&format!("#server-{id}")), "Try again");
     let before = site.looks();
     s.acts(&format!("#server-{id}"));
     s.until("it is asked", |_| site.looks() > before);
-    s.until("its answer", |s| hears(s, "Linear, Its issues did not load, needs you"));
+    s.until("its answer", |s| hears(s, "Linear, Couldn't load issues, needs you"));
 }
 
 /// What it brought stands in its row with its number, also when I was not in the Inbox yet.
@@ -4907,7 +4919,7 @@ fn the_row_of_a_service_counts_what_is_in_the_inbox() {
     comes(&mut s, &first);
     assert_eq!(says(&s, &first), "3 issues in the Inbox");
     comes(&mut s, &second);
-    assert_eq!([says(&s, &first), says(&s, &second)], ["New issues come to the Inbox"; 2]);
+    assert_eq!([says(&s, &first), says(&s, &second)], ["New issues go to the Inbox"; 2]);
 }
 
 /// Its tool wants to be told what this Nova does not know. Another try cannot help, and nothing offers one.
@@ -4933,7 +4945,7 @@ fn a_service_that_changed_its_tools_offers_no_other_try() {
         }
         s.press(&more);
         let all = s.all(".pop:not(.closing) .mi");
-        let many = all.into_iter().filter(|it| s.window.ui.text_content(*it).contains("Try it again")).count();
+        let many = all.into_iter().filter(|it| s.window.ui.text_content(*it).contains("Try again")).count();
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);
         many
@@ -4970,7 +4982,7 @@ fn what_may_change_things_waits_for_one_word() {
     let row = format!("#server-{}", s.window.nova.desk.servers()[0].id);
     s.until("it works", |s| s.works(&row));
     let open = s.opens(&row);
-    s.until("only the one that reads", |s| s.each(&format!("{open} .tool-one")) == ["Count", "PlantClosed"]);
+    s.until("only the one that reads", |s| s.each(&format!("{open} .tool-one")) == ["Count", "PlantOff"]);
     let id = s.window.nova.desk.servers()[0].id;
     let plants = |s: &mut Screen| {
         ctrl(s, Key::Char('t'));
@@ -4985,10 +4997,10 @@ fn what_may_change_things_waits_for_one_word() {
     // Nothing of it comes into the Inbox, so there is nothing to press either.
     assert_eq!(
         (s.says(&format!("{open} [role=\"radiogroup\"]")), on(&s)),
-        ("Only readChange things".into(), "Only read".into())
+        ("Read-onlyMake changes".into(), "Read-only".into())
     );
     s.press(&format!("#agents-may-{id}"));
-    assert_eq!(on(&s), "Change things");
+    assert_eq!(on(&s), "Make changes");
     s.until("both", |s| s.window.nova.desk.server(id).unwrap().usable() == 2);
     plants(&mut s);
     assert!(site.calls().contains(&"plant".into()), "{:?}", site.calls());
@@ -5015,7 +5027,7 @@ fn a_service_of_one_computer_is_used_on_another() {
     site.forgets(true);
     let open = a.opens(&row);
     a.press(&format!("{open} [data-does=\"more\"]"));
-    a.choose("Try it again");
+    a.choose("Try again");
     a.until("it ran out", |s| s.told(&row).contains("Sign in again"));
     connected(&mut b);
     let open = b.opens(&row);
@@ -5066,7 +5078,7 @@ fn pictures_of_inbox_actions() {
             2,
         ),
         ("discussion", "notion", "Can we ship this on Friday?", "On Release notes", vec![there(SETTLED)], 1),
-        ("deploy", "vercel", "The deployment of shop failed", "A preview: new receipts", vec![look()], 1),
+        ("deploy", "vercel", "Deployment of shop failed", "Preview: new receipts", vec![look()], 1),
         (
             "review",
             "github",
@@ -5079,7 +5091,7 @@ fn pictures_of_inbox_actions() {
             "checks",
             "github",
             "Checks failed on \"Faster start\"",
-            "This one: window tests.",
+            "Failed: window tests.",
             vec![look(), final_way(RUN_AGAIN)],
             1,
         ),
@@ -5165,8 +5177,8 @@ fn pictures_of_inbox_actions() {
         }
         card.rev += 2;
         card.came = match source {
-            "github" => "GitHub's program is not signed in.",
-            "vercel" => "This project is not there any more.",
+            "github" => "GitHub CLI isn't signed in.",
+            "vercel" => "This project no longer exists.",
             _ => "The service only allows reading.",
         }
         .into();
@@ -5318,7 +5330,7 @@ fn a_stranger_goes_through() {
     shot(&mut s, "30-agent-open");
     s.press("#open-program-1 [data-does=\"more\"]");
     s.choose("Remove");
-    s.until("it is out", |s| hears(s, "Claude Code, taken out of Nova"));
+    s.until("it is out", |s| hears(s, "Claude Code, removed from Nova"));
     shot(&mut s, "31-agent-out");
 }
 
@@ -5694,7 +5706,7 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
     let [_, _, _, height] = s.rect(s.one(".shop-side"));
     assert!(s.rect(s.one(".shop-yours"))[3] <= height, "a single agent fits without scrolling");
     s.press("#shop-dots");
-    assert!(s.each(".pop:not(.closing) [role=\"menuitem\"]").contains(&"Check everything".to_owned()));
+    assert!(s.each(".pop:not(.closing) [role=\"menuitem\"]").contains(&"Check all".to_owned()));
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.every();
@@ -5721,12 +5733,12 @@ fn the_empty_inbox_names_the_action_and_has_no_second_logo() {
     let mut s = Screen::new();
     inbox(&mut s);
     s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
-    assert_eq!(s.says(".table-none"), "Nothing came in yet.", "one sentence is all");
+    assert_eq!(s.says(".table-none"), "Nothing here yet.", "one sentence is all");
     assert!(s.all("#clear-all").is_empty());
     // The table is there also when nothing stands in it, with its head and its search.
     assert_eq!((s.all(".table-head").len(), s.all("#find-came").len()), (1, 1));
     // 25 December: "Inbox: I'd like to see some of the connector stuff."
-    assert_eq!(s.each(".mail-offer .mail-who"), ["Mail", "GitHub", "Slack", "Linear", "Notion", "Sentry", "Vercel"]);
+    assert_eq!(s.each(".mail-offer .mail-who"), ["Email", "GitHub", "Slack", "Linear", "Notion", "Sentry", "Vercel"]);
     s.press("#connect-linear");
     assert_eq!(s.window.nova.desk.front(), nova_desk::View::Connections, "a press begins there");
 }
@@ -5826,7 +5838,7 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
     // Up to the answer of the engine nobody knows, so nothing is said that may be wrong.
     let nothing = std::cell::Cell::new(false);
     s.until("both", |s| {
-        nothing.set(nothing.get() || s.says(".library").contains("Nothing made yet"));
+        nothing.set(nothing.get() || s.says(".library").contains("Nothing here yet"));
         s.all(".library .piece").len() == 2
     });
     assert!(!nothing.get(), "it said that there is nothing, and there are two");
@@ -5853,7 +5865,7 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
     s.until("both again", |s| s.all(".library .piece").len() == 2);
     s.press_with(s.all(".piece-more")[0], PointerButton::Primary);
     s.run(200.0);
-    s.choose("Go to its session");
+    s.choose("Open session");
     s.until("its session", |s| s.window.nova.here() == Some(maker));
 }
 
@@ -5971,7 +5983,7 @@ fn a_question_without_words_says_at_least_that_it_is_one() {
     assert!(s.says(".mail-one .mail-title").contains("question"), "{}", s.says(".centre"));
     s.press(ASKS);
     read(&mut s);
-    assert_eq!(s.says(".need-large h2"), "It has a question for you");
+    assert_eq!(s.says(".need-large h2"), "Has a question for you");
 }
 
 /// Three hundred and twenty of them, all with the same words, so that a picture is the same each time.
@@ -6321,7 +6333,7 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     refused(&mut s);
     let says = nova_desk::words::CHOOSE_AGAIN;
     let whole = |s: &Screen| s.says(".window");
-    assert!(!whole(&s).contains("did not arrive"), "nothing lies over the work: {}", whole(&s));
+    assert!(!whole(&s).contains("didn't go through"), "nothing lies over the work: {}", whole(&s));
     // The Inbox is a table now: its line says it, and what one opens from there says it in its place.
     s.press("#control");
     s.run(500.0);
@@ -6330,7 +6342,7 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     s.press(".mail-waits");
     s.run(500.0);
     assert_eq!(s.says(".need-came"), says);
-    assert_eq!(whole(&s).matches("did not arrive").count(), 1, "{}", whole(&s));
+    assert_eq!(whole(&s).matches("didn't go through").count(), 1, "{}", whole(&s));
     assert!(s.all(".need-undo").is_empty(), "nothing says that it is answered: {}", whole(&s));
     let asks = s.window.nova.desk.needs()[0];
     let asks = s.window.nova.desk.session_of(asks).unwrap().id;

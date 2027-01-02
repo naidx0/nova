@@ -47,7 +47,7 @@ pub fn fit(doc: &mut Document, area: NodeId, nova: &Nova) {
 }
 
 /// Nobody knows how often one was used that came before that was counted.
-const BEFORE: &str = "Not counted before 0.0.12";
+const BEFORE: &str = "Not tracked before version 0.0.12";
 
 /// The columns beside the name. One that would say nothing stays out.
 fn columns(page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
@@ -62,7 +62,7 @@ fn columns(page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
         all.push((By::Used, "of-used", "Used", 60));
     }
     if skills.fit != Fit::Small && known {
-        all.push((By::Adds, "of-adds", "Words each session", if wide { 122 } else { 88 }));
+        all.push((By::Adds, "of-adds", "Words per session", if wide { 122 } else { 88 }));
     }
     if !wide && known {
         all.push((By::Used, "of-used", "Last used", 76));
@@ -124,7 +124,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         <div id="open-skills" class="shop-in shop-open skilled" role="group" aria-label="Skills" style={format!("--cols: minmax(0, 1fr){cols}")}>
             <div class="skill-top"><div class="shop-of">{|doc: &mut Document, at| shop::back(doc, at)}<h2>"Skills"</h2>
                 <div class="skill-find"><i:search/>
-                    <input id={FIND} autocomplete="off" placeholder="Name or what it does" aria-label="Find a skill"
+                    <input id={FIND} autocomplete="off" placeholder="Search skills" aria-label="Search skills"
                         on:input={|doc: &mut Document, ev: &mut Event| typing(doc, ev, |n, text| finds_these(n, &text))}
                         on:keydown={|doc: &mut Document, ev: &mut Event| {
                             match ev.key {
@@ -149,7 +149,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                 </div>
             }</div>
             <div>{|doc: &mut Document, at| list(doc, at, nova, page)}</div>
-            if skills.len() == 0 { <p class="connected-when">{if finds { "Nothing is called that" } else { "No skills yet" }}</p> }
+            if skills.len() == 0 { <p class="connected-when">{if finds { "No results" } else { "No skills yet" }}</p> }
             if !finds { <div>{|doc: &mut Document, at| skills::ends(doc, at, &nova.desk, page)}</div> }
         </div>
     )
@@ -224,7 +224,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
     let what = if place.is_empty() { skill.description.clone() } else { format!(". {}", skill.description) };
     let of = cells.iter().map(|(class, (says, more))| match *class {
         "of-added" => format!("added {says}"),
-        "of-adds" => format!("{says} words in each session"),
+        "of-adds" => format!("{says} words in every session"),
         "of-used" if !more.is_empty() => more.clone(),
         "of-used" => format!("used {}", says.to_lowercase()),
         _ => says.clone(),
@@ -249,11 +249,11 @@ pub fn taken(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
     let skills = &page.skills;
     let many = skills.taken.len();
     let adds: u32 = skills.chosen().filter_map(|it| it.facts.adds).sum();
-    let says = format!("{} in each session", words::many(adds as usize, "word", "words"));
+    let says = format!("{} in every session", words::many(adds as usize, "word", "words"));
     let acts = |doc: &mut Document, at: NodeId| {
         ui!(retain doc, at => <div class="centre-ways">
             if adds > 0 { <span class="need-note">{says.clone()}</span> }
-            <button id={IN} class="act" data-does={IN} aria-haspopup="menu" on:click={press(switches)}>"Works in"<i:{Icon::ChevronDown12} class="caret"/></button>
+            <button id={IN} class="act" data-does={IN} aria-haspopup="menu" on:click={press(switches)}>"Available in"<i:{Icon::ChevronDown12} class="caret"/></button>
             <button class="act main" data-does="skills-away" on:click={press(puts_away)}>"Remove"</button>
         </div>)
     };
@@ -283,7 +283,7 @@ fn switches(nova: &mut Nova) {
         });
         MenuItem::new(words::in_project(&name)).checked(on).on_click(move |doc| does.now(doc))
     };
-    nova.menu(Under::Node(IN.into()), "Works in", all.into_iter().map(one).collect());
+    nova.menu(Under::Node(IN.into()), "Available in", all.into_iter().map(one).collect());
 }
 
 fn puts_away(nova: &mut Nova) {
@@ -301,7 +301,7 @@ fn puts_away(nova: &mut Nova) {
     });
     // It cannot go, and says why where it is open.
     if !stay.is_empty() {
-        nova.tell(format!("{} stays", words::and(stay)));
+        nova.tell(format!("{} wasn't removed", words::and(stay)));
     }
 }
 
@@ -353,8 +353,8 @@ pub fn opened(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -
     );
     let mut lines: Vec<(&str, String)> = vec![];
     if let Some(adds) = facts.adds {
-        lines.push(("Each session reads", words::many(adds as usize, "word", "words")));
-        lines.push(("When it is used", words::many(facts.reads as usize, "word", "words")));
+        lines.push(("Added to every session", words::many(adds as usize, "word", "words")));
+        lines.push(("Added when used", words::many(facts.reads as usize, "word", "words")));
         lines.push(("Used", used_says));
     }
     if let Some(here) = facts.here {
@@ -364,7 +364,7 @@ pub fn opened(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -
         <div>
             <div>{|doc: &mut Document, at| skills::places(doc, at, it)}</div>
             if facts.adds.is_some() {
-                <div class="skill-has"><div class="skill-line"><h3>"What is in it"</h3><span class="skill-says">{files}</span></div>
+                <div class="skill-has"><div class="skill-line"><h3>"Contents"</h3><span class="skill-says">{files}</span></div>
                     <div class="skill-line"><span>"SKILL.md"</span></div>
                     for it in has.iter(), key = it.clone() { <div class="skill-line"><span class="fades">{it.trim_end_matches('/')}</span>if it.ends_with('/') { <span class="skill-says">"Folder"</span> }</div> }
                 </div>

@@ -556,7 +556,7 @@ impl Through {
         let is = |at: &&At| matches!(at, At::Need(need) if all.iter().any(|it| it.0 == *need));
         let Some(first) = lines.iter().find(is).copied().or(lines.first().copied()) else { return };
         let mine = self.at.as_ref().is_some_and(|at| is(&at));
-        let title = if let [(need, _)] = &all[..] { d.title_of(*need) } else { format!("{} chosen", all.len()) };
+        let title = if let [(need, _)] = &all[..] { d.title_of(*need) } else { format!("{} selected", all.len()) };
         let one = all.first().and_then(|it| if let Need::Decision(id) = it.0 { d.decision(id) } else { None });
         let chose = label.map_or_else(|| d.later().1.into(), |it| one.map_or(it.clone(), |one| d.chosen(one, &it)));
         self.marks.retain(|need| !all.iter().any(|it| it.0 == *need));
@@ -744,7 +744,7 @@ impl Through {
         }
         match d.decision(id).map_or(Letter::Final, |it| letter(it, self.letters.get(&id).map(|it| &**it))) {
             Letter::Ready => {}
-            Letter::Gap => return Then::Say("First say what stands in the brackets."),
+            Letter::Gap => return Then::Say("Fill in the text in brackets first."),
             Letter::Blank | Letter::Final => return Then::Nothing,
         }
         let words = self.words(d, id);
@@ -837,7 +837,7 @@ impl Through {
         }) else {
             return;
         };
-        let title = words::many(all.len(), "thing", "things") + " that needed no answer";
+        let title = words::many(all.len(), "thing", "things") + " that needed no reply";
         self.answered(
             d,
             first,
@@ -851,8 +851,8 @@ impl Through {
     /// Off the page with one press, and back with one. What has a quiet way to be done with is done that way. Of all else
     /// nobody is answered: it only does not stand here any longer.
     fn clear_of(&self, d: &Desk, need: Need) -> Of {
-        const QUIET: [&str; 4] = ["Done", "Take it off this list", words::LEAVE_IT, "All right"];
-        let quiet = |it: &(Option<String>, Of)| it.0.as_deref().is_some_and(|it| QUIET.contains(&it));
+        let quiet = ["Done", words::OFF_THE_LIST, words::of_choice(words::LEAVE_IT), words::of_choice("All right")];
+        let quiet = |it: &(Option<String>, Of)| it.0.as_deref().is_some_and(|it| quiet.contains(&it));
         let quiet = matches!(need, Need::Decision(_)).then(|| self.offers(d, need).into_iter().find(quiet)).flatten();
         quiet.map_or(Of::Cleared(need), |it| it.1)
     }

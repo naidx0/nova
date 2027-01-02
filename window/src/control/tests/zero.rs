@@ -176,7 +176,9 @@ fn walk_from_nothing_to_a_service_that_signs_in() {
     w.sees("pressed");
     w.tells("presses Allow in the browser");
     allow(&w.s.window.nova.went[0]);
-    w.s.until("it works", |s| rows(s).iter().any(|it| it.contains("for every agent") || it.contains("1 tool")));
+    w.s.until("it works", |s| {
+        rows(s).iter().any(|it| it.contains("for all agents, updates in the Inbox") || it.contains("1 tool"))
+    });
     w.ends();
 }
 
@@ -240,7 +242,9 @@ fn walk_from_nothing_to_a_service_with_a_key() {
     } else {
         w.types("good-key", "the key");
     }
-    let works = w.comes(|s| rows(s).iter().any(|it| it.contains("for every agent") || it.contains("1 tool")));
+    let works = w.comes(|s| {
+        rows(s).iter().any(|it| it.contains("for all agents, updates in the Inbox") || it.contains("1 tool"))
+    });
     assert!(works, "{:?}", rows(&w.s));
     let wrong = rows(&w.s).iter().filter(|it| it.ends_with("needs you")).count();
     w.tells(format!("rows that still say something is wrong: {wrong}"));
@@ -255,8 +259,8 @@ fn a_service_that_takes_a_key_asks_for_it_when_only_its_link_was_pasted() {
     connected(&mut s);
     connects(&mut s, &link);
     let does = "[id^=\"need-server-\"] [data-does=\"does\"]";
-    s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("so it needs a key")));
-    assert_eq!(s.says(does), "Give it a key");
+    s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("Add an API key")));
+    assert_eq!(s.says(does), "Add key");
     s.press(does);
     s.run(300.0);
     for (words, works) in [("bad-key", false), ("good-key", true)] {
@@ -264,13 +268,11 @@ fn a_service_that_takes_a_key_asks_for_it_when_only_its_link_was_pasted() {
         assert_eq!(s.all("#yes-field[type=\"password\"]").len(), 1, "nobody reads it from the screen");
         key(&mut s, Key::Enter);
         s.until(words, |s| {
-            rows(s)
-                .iter()
-                .any(|it| it.contains(if works { "1 tool for every agent" } else { "does not take this one" }))
+            rows(s).iter().any(|it| it.contains(if works { "1 tool for all agents" } else { "wasn't accepted" }))
         });
         if !works {
             // The popup says it, too, and has the keyboard in an empty field.
-            s.until("it asks again", |s| s.says(".yes-line").contains("does not take this one"));
+            s.until("it asks again", |s| s.says(".yes-line").contains("wasn't accepted"));
             s.run(64.0);
             assert_eq!((s.typed("#yes-field"), s.window.ui.focused()), ("", Some(s.one("#yes-field"))));
         }
@@ -285,7 +287,7 @@ fn a_key_is_written_in_the_one_popup() {
     let mut s = Screen::new();
     connected(&mut s);
     connects(&mut s, &link);
-    s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("so it needs a key")));
+    s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("Add an API key")));
     s.run(100.0);
     assert_eq!(s.window.nova.note(), None, "its row says it");
     let does = "[id^=\"need-server-\"] [data-does=\"does\"]";
@@ -299,7 +301,7 @@ fn a_key_is_written_in_the_one_popup() {
     s.still("key-typed");
     assert_eq!(off(&s), 0);
     s.press("#yes");
-    s.until("it works", |s| rows(s).iter().any(|it| it.contains("1 tool for every agent")));
+    s.until("it works", |s| rows(s).iter().any(|it| it.contains("1 tool for all agents")));
     s.until("the tick", |s| s.says(".yes-done") == "Done");
     s.run(1_500.0);
     assert!(s.all("#yes-field").is_empty() && s.all(does).is_empty());
@@ -320,9 +322,9 @@ fn allow_is_asked_for_only_once_there_is_a_page_for_it() {
     });
     s.run(100.0);
     s.still("looks-for-sign-in");
-    assert!(rows(&s)[0].contains("Looking for its sign-in"), "{:?}", rows(&s));
+    assert!(rows(&s)[0].contains("Getting the sign-in page"), "{:?}", rows(&s));
     drop(go);
-    s.until("what it needs", |s| rows(s)[0].contains("so it needs a key"));
+    s.until("what it needs", |s| rows(s)[0].contains("Add an API key"));
 }
 
 /// A Mac that has a lot to do: the engine asks for GitHub, and has no answer yet.
@@ -337,7 +339,7 @@ fn of_github_nothing_is_said_before_it_is_known() {
     let row = nova_desk::connected::Row::GitHub;
     assert!(nova_desk::connected::asked(&s.window.nova.desk, row).is_none(), "nobody knows");
     assert!(!s.text().contains("GitHub is connected already"), "{}", s.text());
-    assert!(s.text().contains("Looking for GitHub"), "{}", s.text());
+    assert!(s.text().contains("Checking GitHub"), "{}", s.text());
 }
 
 /// One stood before an empty tab called "mv gh.new" and did not see that anything happened.
@@ -391,7 +393,7 @@ fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() 
     connected(&mut s);
     s.run(300.0);
     // Whoever opens the list has it looked at once more, and until that is over it says so.
-    s.until("it was looked at", |s| hears(s, "GitHub, Sign in in the terminal"));
+    s.until("it was looked at", |s| hears(s, "GitHub, Sign in using the terminal"));
     s.still("github-signs-in");
     tells(&folder, "gh.json", &json!({"does": "well", "data": {}}));
     std::fs::write(folder.join("signed"), "").unwrap();

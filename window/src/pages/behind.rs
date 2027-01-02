@@ -199,8 +199,8 @@ fn one(nova: &Nova, address: &str, all: Vec<ThingId>) -> Line {
     match turn {
         Some(says) => Line { says, calls: true, since: None, end: None, ..line },
         None if it.is_some_and(waits) => {
-            let end = End { sign: None, says: "Let it go on", does: press(move |n| let_go_on(n, thing)) };
-            Line { says: "You have this page".into(), since: None, end: Some(end), ..line }
+            let end = End { sign: None, says: "Hand back", does: press(move |n| let_go_on(n, thing)) };
+            Line { says: "You're in control".into(), since: None, end: Some(end), ..line }
         }
         None => Line { since, looks: Some(thing), ..line },
     }

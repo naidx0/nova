@@ -196,7 +196,7 @@ async fn a_window_that_knows_of_none_does_not_end_the_question() {
     question(&mut far, 2).await;
     assert_eq!(gets(&mut beside, knows(&ask, 0)).await, Ok(GotPasswords::Heard));
     closes(far);
-    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
+    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk and try again.");
 }
 
 /// How many there are says the window that knows of most, whoever answers first. One that goes without a word is not
@@ -289,7 +289,7 @@ async fn what_was_new_and_is_gone_since_is_no_error() {
 /// A key store that cannot be read is no empty one. What another window could read counts more, and "none" counts less.
 #[tokio::test]
 async fn passwords_that_could_not_be_read_are_not_none() {
-    const WHY: &str = "The passwords on Desk could not be read.";
+    const WHY: &str = "Couldn't read the passwords on Desk.";
     let (it, mut near, mut far) = Two::new().await;
     let mut beside = it.seat(1).await;
     let unread = |ask: &PasswordsAsk| AskPasswords::Says { id: ask.id, gives: Some(Gives::Unread) };
@@ -340,7 +340,7 @@ async fn a_command_in_a_terminal_is_not_asked_and_not_waited_for() {
     question(&mut far, 0).await;
     // The only window goes, and with it whoever could say yes.
     closes(far);
-    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
+    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk and try again.");
     for seat in &mut commands {
         _ = timeout(Duration::from_millis(200), async { while seat.hear().await.is_ok() {} }).await;
         assert!(questions(seat).is_empty(), "it does not even hear of it");
@@ -362,7 +362,7 @@ async fn what_is_taken_back_at_once_leaves_no_question_there() {
         let (_, wish, id) = brings(&near);
         assert_eq!(gets(&mut near, AskPasswords::Leave(wish.id)).await, Ok(GotPasswords::Heard));
         let no = said(&mut near, id).await.unwrap_err();
-        assert!(!no.words.starts_with("Nobody said yes"), "the question stood there to its end, round {round}");
+        assert!(!no.words.starts_with("Not approved"), "the question stood there to its end, round {round}");
     }
 }
 
@@ -461,7 +461,10 @@ async fn a_request_is_over_after_its_time_and_a_late_yes_gives_nothing() {
     let (it, mut near, mut far) = Two::new().await;
     let (_, _, id) = brings(&near);
     let ask = question(&mut far, 0).await;
-    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Nobody said yes on Desk. Try again when you are there.");
+    assert_eq!(
+        said(&mut near, id).await.unwrap_err().words,
+        "Not approved on Desk. Try again when you're at that computer."
+    );
     is_over(&mut far, ask.id).await;
     assert_eq!(gets(&mut far, yes(&ask)).await.unwrap_err().code, NoCode::Missing);
     nobody_read_it(&it, &[&near, &far]);
@@ -504,9 +507,9 @@ async fn what_ends_in_the_middle_leaves_nothing_behind() {
     let (_, _, id) = brings(&near);
     question(&mut far, 3).await;
     closes(far);
-    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
+    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk and try again.");
     let (_, _, id) = brings(&near);
-    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
+    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk and try again.");
     let mut far = it.seat(1).await;
     assert_eq!(questions(&far).len(), 0);
     // After all of that it still works.
@@ -536,11 +539,11 @@ async fn an_older_nova_over_there_and_one_that_is_away_are_said() {
     it.wire.old.store(true, SeqCst);
     let bring = || AskPasswords::Bring { road: ROAD.into(), wish: wants().1 };
     let no = gets(&mut near, bring()).await.unwrap_err();
-    assert_eq!(no.words, "The other computer gave no answer. It may need the new Nova.");
+    assert_eq!(no.words, "The other computer didn't respond. It may need a Nova update.");
     it.wire.old.store(false, SeqCst);
     it.wire.cut();
     let no = gets(&mut near, bring()).await.unwrap_err();
-    assert_eq!(no.words, "The other computer is away. Try again when it is back.");
+    assert_eq!(no.words, "The other computer is offline. Try again when it's back online.");
 }
 
 /// Nobody knows whether that computer is away, as when it wakes just now or its line only broke. Then nobody says so: it is

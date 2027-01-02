@@ -627,7 +627,7 @@ fn every_state_of_a_helper_has_its_place() {
     assert_eq!(set(&it.over), set(&[limit, stopped, aside, unknown]));
     let word = |id| desk.word_of(&desk.helper(id).unwrap());
     let words = [quiet, away, room, command, limit, stopped, aside, unknown].map(word);
-    assert_eq!(words, ["Quiet", "Away", "Waits", "Waits", "Stopped", "Stopped", "Set aside", "Done"]);
+    assert_eq!(words, ["Quiet", "Offline", "Waiting", "Waiting", "Stopped", "Stopped", "Dismissed", "Done"]);
     assert_eq!(desk.helper(away).unwrap().away.unwrap().seen, now - 5 * MINUTE);
     let ran = |id| desk.where_it_ran(id).unwrap().says;
     assert_eq!([cloud, follows, unknown, away].map(ran), ["Cloud", "Follows The build", "Not known", "Office PC"]);

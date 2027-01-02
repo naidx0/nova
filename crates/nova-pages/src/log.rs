@@ -553,7 +553,7 @@ mod tests {
         log.sends(2, Sort::Page, "GET", "https://shop.example/");
         log.is_given();
         // What the person's page still waited for comes only now.
-        log.ends(9, Some("the site does not answer"));
+        log.ends(9, Some("the site isn't responding"));
         log.answers(2, Some(200), Some(5_120), false);
         log.ends(2, None);
         log.sends(3, Sort::Fetch, "post", "https://shop.example/cart?id=7");
@@ -567,14 +567,14 @@ mod tests {
         }
         log.sends(4, Sort::Script, "GET", "https://cdn.example/a.js");
         log.moves(4, "https://gone.example/a.js");
-        log.ends(4, Some("there is no site by that name"));
+        log.ends(4, Some("the site doesn't exist"));
         let new = log.tells(false);
         let lines: Vec<_> = new.lines().collect();
         assert_eq!(lines[0], "2 requests since you last looked, 2 failed, 3 errors");
         assert!(
             lines[1].starts_with("failed script https://gone.example/a.js (sent on from https://cdn.example/a.js), ")
         );
-        assert!(lines[1].ends_with(": there is no site by that name"), "the newest first: {new}");
+        assert!(lines[1].ends_with(": the site doesn't exist"), "the newest first: {new}");
         assert_eq!(lines[2], "error x is not a function (app.js:12), 3 times");
         assert!(lines[3].starts_with("500 fetch POST https://shop.example/cart?id=…, "), "{new}");
         let all = log.tells(true);

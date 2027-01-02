@@ -64,7 +64,7 @@
 .usage-is-wrote { background: var(--words); }
 .usage-is-thought { background: var(--idle); }
 .usage-words { display: grid; grid-template-columns: repeat(5, auto); justify-content: start; gap: 12px 36px; margin: 14px 0 0 -15px; }
-.usage-word { font: var(--second); color: var(--words3); }
+.usage-word { min-width: 72px; font: var(--second); color: var(--words3); }
 .usage-word > span { white-space: nowrap; }
 /* What stands beside the number goes under it where there is no room. */
 .usage-word p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 3px 0 0 15px; font: var(--interface); }

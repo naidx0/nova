@@ -303,8 +303,8 @@ fn the_talk_has_the_name_and_nothing_of_how_it_was_handed_over() {
     assert!(w.swap().is_some_and(|it| it.3));
     let says = w.says();
     assert_eq!(says[..2], ["said Mend it ".to_owned(), says[1].clone()]);
-    assert!(says[1].starts_with("said And this") && says[1].ends_with("answers next"), "{says:?}");
-    assert!(says[2].starts_with("said And that") && !says[2].contains("answers next"), "that one is at work: {says:?}");
+    assert!(says[1].starts_with("said And this") && says[1].ends_with("replies next"), "{says:?}");
+    assert!(says[2].starts_with("said And that") && !says[2].contains("replies next"), "that one is at work: {says:?}");
     assert_eq!(says.len(), 3, "nobody said the rest: {says:?}");
     w.all[0].add(
         w.talk,
@@ -445,7 +445,7 @@ fn what_was_cut_off_with_nova_and_goes_on_is_one_quiet_line() {
                 steps\">\nnpm test\n</data 1>\nLook what is done already before you do any of it again.";
     w.all[0].add(w.talk, said(Who::Agent(w.talk), text, of("claude", "opus", "high"), Sent::Taken));
     w.rest();
-    assert_eq!(quiet(&w), ["said Mend it", "Nova ended in the middle of this, and it goes on."]);
+    assert_eq!(quiet(&w), ["said Mend it", "Resumed after Nova restarted"]);
 
     let mut w = World::new();
     let ask = {

@@ -26,7 +26,7 @@ fn service(key: &str) -> Server {
 
 /// Its sign-in is over, from one moment to the next.
 fn breaks(it: &Server) -> Server {
-    let works = Works::No("Sign in again to use this service.".into());
+    let works = Works::No("Sign in to use this service. again".into());
     Server { rev: it.rev + 1, login: Some(Login::Expired), works, ..it.clone() }
 }
 

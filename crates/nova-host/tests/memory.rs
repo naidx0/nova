@@ -86,7 +86,7 @@ async fn one_that_does_not_look_how_full_it_is_now_is_not_said_to_be_shorter() {
     let (_folder, _host, mut w, thing) = desk().await;
     w.say(thing, "full 90\nshorten unseen\nsay And on").await;
     w.ended(thing, 1).await;
-    let says = "Earlier messages are summed up now. Made up gives the new size with its next answer.";
+    let says = "Memory compacted. Made up reports the new size with its next reply.";
     assert_eq!(w.notes(thing), [says]);
 }
 
@@ -103,7 +103,7 @@ async fn what_it_cannot_do_it_says_and_nobody_has_to_help() {
     w.ended(thing, 2).await;
     w.ok(Act::Shorten { thing }).await;
     w.until("why not", |w| !w.notes(thing).is_empty() && !w.busy(thing)).await;
-    assert_eq!(w.notes(thing), ["The memory of the agent is as before: There is too little in it."]);
+    assert_eq!(w.notes(thing), ["Couldn't compact memory: There is too little in it."]);
     let it = w.thing(thing);
     assert_eq!((&*it.line, &it.mark, it.fill.unwrap().shortened), ("Hello again", &Mark::Seen, 0));
     assert!(w.decisions.iter().all(|it| it.state != Decided::Open), "{:?}", w.decisions);
@@ -126,7 +126,7 @@ async fn while_it_does_so_the_line_says_it() {
     let line = |w: &Window| w.thing(thing).line.clone();
     w.say(thing, "full 90\nsay One\nshorten\nwait").await;
     w.until("in its work", |w| line(w) == "Shortening its memory").await;
-    w.until("it is through and says nothing yet", |w| line(w) == "At work").await;
+    w.until("it is through and says nothing yet", |w| line(w) == "Working").await;
     w.ok(Act::Stop { thing }).await;
     w.ended(thing, 1).await;
     w.say(thing, "full 90").await;
@@ -150,7 +150,7 @@ async fn between_two_steps_it_does_not_wait_for_the_model() {
         w.all(thing).any(|it| matches!(&it.body, Body::Call(it) if it.state == CallState::Done))
     })
     .await;
-    w.until("it is at work", |w| w.thing(thing).line == "At work").await;
+    w.until("it is at work", |w| w.thing(thing).line == "Working").await;
 }
 
 /// Its program gives no words for what it thinks, and once its request got no answer. Both stood there as "Waiting for the model".
@@ -160,10 +160,10 @@ async fn that_it_thinks_without_words_and_asks_again_is_said() {
     w.say(thing, "sleep 100\nagain\nsleep 200\nthinks\nsleep 200\nsay Half\nagain\nsleep 200\nthinks\nwait").await;
     for line in [
         "Waiting for the model",
-        "The model did not answer. Trying again",
+        "The model didn't respond. Trying again",
         "Thinking",
-        "Writing the answer",
-        "The model did not answer. Trying again",
+        "Writing",
+        "The model didn't respond. Trying again",
         "Thinking",
     ] {
         w.until(line, |w| w.thing(thing).line == line).await;
@@ -275,7 +275,7 @@ async fn a_kill_in_the_middle_leaves_the_thread_as_it_was() {
     w.until("the agent does it again", |_| asked(&folder) == 2).await;
     w.ok(Act::Stop { thing }).await;
     w.until("it rests again", |w| !w.busy(thing) && !w.notes(thing).is_empty()).await;
-    assert_eq!(w.notes(thing), ["The memory of the agent is as before: you stopped it"]);
+    assert_eq!(w.notes(thing), ["Couldn't compact memory: you stopped it"]);
     assert_eq!(w.thing(thing).fill.unwrap().shortened, 0);
     w.say(thing, "say Three").await;
     w.ended(thing, 3).await;

@@ -12,7 +12,7 @@ use crate::nova::Post;
 const WAITS: Duration = Duration::from_secs(1);
 const EACH: Duration = Duration::from_millis(50);
 
-pub const HELD: &str = "Not copied: another program holds the clipboard. Copy it again.";
+pub const HELD: &str = "Not copied. Another app is using the clipboard. Try again.";
 
 /// Right before the kit hands it to the system. That happens on another thread, so nobody waits here.
 pub fn watches(post: Post) {
@@ -85,9 +85,9 @@ mod tests {
         let tab = s.one(".tab.on");
         s.press_with(tab, PointerButton::Secondary);
         s.run(300.0);
-        s.choose("Copy a link");
+        s.choose("Copy link");
         s.run(48.0);
-        assert_eq!(s.says(".note"), "The link is copied.");
+        assert_eq!(s.says(".note"), "Link copied.");
         s.clipboard().expect("the kit is asked to copy it")
     }
 

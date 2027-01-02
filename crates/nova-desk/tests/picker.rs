@@ -145,7 +145,7 @@ fn one_at_its_limit_or_signed_out_says_so_on_its_line() {
     w.app.desk.hear(&road, Down::Plans(vec![Used { agent: "codex".into(), at: now, spans, ..Used::default() }]));
     w.app.desk.choose_model(t);
     let c = w.app.desk.choosing().unwrap();
-    assert!(c.note(at(c, "codex", "gpt-6.2-sol")).starts_with("at its limit until"));
+    assert!(c.note(at(c, "codex", "gpt-6.2-sol")).starts_with("limit reached until"));
     assert_eq!(c.note(at(c, "claude", "sonnet")), "");
     w.all[0].agents[1].signed_in = Some(false);
     w.app.desk.look_again();
@@ -259,7 +259,7 @@ fn a_helper_on_another_computer_never_shows_the_models_of_this_one() {
     w.app.desk.choose_model(t);
     let c = w.app.desk.choosing().unwrap();
     assert!(c.all.is_empty() && c.providers.is_empty(), "{:?}", c.all);
-    assert_eq!(c.lacks.as_deref(), Some("It works on another computer. Its models are chosen there."));
+    assert_eq!(c.lacks.as_deref(), Some("This runs on another computer. Choose its model there."));
     assert_eq!(c.rows()[1..], [InList::Unlisted]);
     assert_eq!(c.unlisted.as_ref().unwrap().says, "", "nobody here knows better");
     assert!(w.app.desk.wrong(t).is_none());
@@ -290,7 +290,7 @@ fn a_helper_on_another_computer_speaks_of_that_one() {
         w.app.desk.wrong(t).map(|it| (it.says, it.press, it.next.is_some()))
     };
     assert_eq!(wrong(true, true), None);
-    assert_eq!(wrong(true, false), Some(("Codex is not signed in on PC 1".into(), "Choose another", false)));
+    assert_eq!(wrong(true, false), Some(("Codex isn't signed in on PC 1".into(), "Choose another", false)));
     assert_eq!(wrong(false, true), None, "nobody asks this one for it");
     let begins = w.app.desk.new_sessions_begin_with();
     takes(&mut w.app.desk, t, "claude", "haiku", 0);
@@ -386,9 +386,9 @@ fn what_is_gone_is_the_first_of_those_used_last_and_says_why() {
     };
     all[1].models.pop();
     let gone = why(&all);
-    assert!(gone.starts_with("does not list"), "{gone}");
+    assert!(gone.starts_with("doesn't offer"), "{gone}");
     all[1].version = None;
-    assert_eq!(why(&all), "is not on this computer");
+    assert_eq!(why(&all), "isn't installed on this computer");
 }
 
 #[test]
@@ -527,7 +527,7 @@ fn only_what_one_is_signed_in_to_stands_in_the_list_and_add_has_the_others() {
     w.app.desk.move_model(Move::Enter);
     let (grok, omp) = ("Grok Build".to_owned(), "OMP".to_owned());
     // What the button says stands nowhere else.
-    let all = [(grok, String::new(), "Sign in"), (omp, "takes all your plans".into(), "Install")];
+    let all = [(grok, String::new(), "Sign in"), (omp, "works with all your plans".into(), "Install")];
     assert_eq!(others(&w.app.desk), all);
     let rows = w.app.desk.choosing().unwrap().rows();
     assert_eq!(rows[..closed.len()], closed, "nothing over it moves");

@@ -95,6 +95,6 @@ fn a_file_that_comes_too_late_or_when_its_letter_was_left_opens_nothing() {
         w.rest();
         assert!(!w.app.desk.is_wanted(letter.on, 7, "2"), "it is here");
         assert_eq!(w.app.desk.takes_attached().is_some(), opens, "after {waits} ms, left: {leaves}");
-        assert_eq!(w.app.notes.iter().any(|it| it == "plan.pdf is here"), !opens, "{:?}", w.app.notes);
+        assert_eq!(w.app.notes.iter().any(|it| it == "plan.pdf is downloaded"), !opens, "{:?}", w.app.notes);
     }
 }

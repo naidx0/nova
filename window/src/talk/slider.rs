@@ -26,7 +26,7 @@ pub fn draw(doc: &mut Document, at: NodeId, efforts: &[String], step: usize) -> 
     let node = ui!(retain doc, at =>
         <div class="hard">
             if names.len() < 2 {
-                <p class="hard-none">"Effort: its own"</p>
+                <p class="hard-none">"Effort: set by the model"</p>
             } else {
                 <span class="hard-says">"Effort"</span>
                 <span ref={&mut name} class="hard-name">{&said}</span>

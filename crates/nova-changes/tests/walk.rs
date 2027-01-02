@@ -178,7 +178,7 @@ fn a_job_is_told_apart_from_what_the_person_had_and_from_another_job() {
     assert_eq!(w.look(Span::Job(run)).id, look.id, "by its name or as the last, it is the same and worked out once");
     assert_eq!(look.files[0].whys[0].words, "Twenty reads better as a word.");
     assert_eq!(look.files[0].parts[0].why, Some(0));
-    assert!(look.notes.iter().any(|n| n.starts_with("1 file that another session")), "{:?}", look.notes);
+    assert!(look.notes.iter().any(|n| n.contains("1 file that another session")), "{:?}", look.notes);
     // The person goes on.
     w.write("a.txt", TWO.replace("10\n", "ten\n"));
     let by: Vec<By> = w.file(Span::Last, "a.txt").parts.iter().map(|p| p.by).collect();
@@ -408,17 +408,17 @@ fn a_job_that_goes_on_and_one_that_was_cut_off_are_told_apart() {
     w.book.begins(w.thing, run).unwrap();
     w.write("a.txt", TWO);
     w.book.step(run, None, Some(&w.root.join("a.txt")), "").unwrap();
-    assert_eq!(w.look(Span::Last).notes, ["The agent still works. This is how it is so far."]);
+    assert_eq!(w.look(Span::Last).notes, ["The agent is still working. These are the changes so far."]);
     let again = shelf(w.room.path(), None).book(&w.root).unwrap();
     assert_eq!(
         again.look(w.thing, Span::Last, "").unwrap().notes,
-        ["The agent was cut off here. This is how it was left."]
+        ["The agent was interrupted. These are the changes it had made."]
     );
     // Another one goes on after it. The first stays cut off, both together go on.
     again.begins(w.thing, nova_model::RunId::new()).unwrap();
     let says = |span| again.look(w.thing, span, "").unwrap().notes[0].clone();
-    assert_eq!(says(Span::Job(run)), "The agent was cut off here. This is how it was left.");
-    assert_eq!(says(Span::Since(run)), "The agent still works. This is how it is so far.");
+    assert_eq!(says(Span::Job(run)), "The agent was interrupted. These are the changes it had made.");
+    assert_eq!(says(Span::Since(run)), "The agent is still working. These are the changes so far.");
 }
 
 /// A plan is read as its first job to its last. What another session or the person did in the same folder meanwhile is not

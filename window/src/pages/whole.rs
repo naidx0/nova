@@ -96,7 +96,7 @@ fn moves(nova: &mut Nova) {
 /// Nobody pressed, so it is only what really lies in the folder in which the session works.
 pub fn looks_at(nova: &mut Nova, thing: ThingId, name: &str) {
     if !nova.desk.is_here(thing) {
-        let why = format!("{name} lies on another computer, so this page cannot show it.");
+        let why = format!("{name} is on another computer, so this page can't show it.");
         return came(nova, thing, name.into(), File { why, ..File::default() });
     }
     let folder = crate::files::works_in(nova, thing);
@@ -118,9 +118,9 @@ fn lies(folder: &Path, name: &str) -> Option<PathBuf> {
         .or_else(|| files::within(folder, name).filter(|it| plain && it.starts_with(folder) && !it.exists()))
 }
 
-const AWAY: &str = "is not in the folder of this session.";
+const AWAY: &str = "isn't in this session's folder.";
 const LONG: &str = "is too long for a page.";
-const HALF: &str = "is not whole JSON yet.";
+const HALF: &str = "isn't complete JSON yet.";
 
 /// As JSON, whatever it is: a table gives its rows, each with the names of its columns, and all else is one text.
 fn says(folder: &Path, name: &str) -> Result<String, &'static str> {
@@ -137,7 +137,7 @@ fn says(folder: &Path, name: &str) -> Result<String, &'static str> {
     if read.as_ref().is_ok_and(|it| *it as u64 > MOST) {
         return Err(LONG);
     }
-    read.map_err(|_| "is no text, so this page cannot show it.")?;
+    read.map_err(|_| "isn't text, so this page can't show it.")?;
     let ends = |it: &str| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(it));
     let json = if ends("json") {
         serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).map_err(|_| HALF)?
@@ -202,7 +202,7 @@ pub fn opens(nova: &mut Nova, thing: ThingId, title: &str, data: &str, html: &st
         std::fs::write(&path, html)
     };
     let there = put().ok().and_then(|()| files::there(&path));
-    let Some((url, _)) = there else { return nova.tell("This page could not be written to the disk.") };
+    let Some((url, _)) = there else { return nova.tell("Couldn't save this page. The disk may be full.") };
     let page = Kind::Page { url, profile: Profile::Mine };
     nova.act_then_type(|d| if alone { d.page_as_tab(thing, page, &name) } else { d.page_beside(thing, page, &name) });
 }
@@ -335,13 +335,13 @@ pub fn hear(nova: &mut Nova, thing: ThingId, says: &Says) -> bool {
 /// Into the box of the session whose answer it is. It is never sent.
 fn writes(nova: &mut Nova, to: ThingId, wrote: &str, words: &str) {
     if nova.desk.thing(to).is_none() {
-        return nova.tell("The session of this page is not there any more.");
+        return nova.tell("The session for this page no longer exists.");
     }
     let text = tiny::joins(&nova.desk.paper(to).text, wrote, words);
     nova.act(|d| d.typed(to, &text));
     let there = nova.desk.tab().is_some_and(|tab| tab.pane_of(View::Thing(to)).is_some());
     if !there {
-        nova.tell("It stands in the box of its session.");
+        nova.tell("Added to the session's message box");
     }
 }
 
@@ -380,11 +380,11 @@ mod tests {
     /// The file is not there, comes, changes, is written half, and gets too long. No new answer is needed for any of it.
     #[test]
     fn a_page_shows_what_its_file_says_whenever_that_changes() {
-        let mut s = answer("Good");
+        let mut s = answer("OK");
         web(&mut s.window.nova).tiny.pretend();
         says_page(&mut s, PAGE);
         let line = |s: &Screen| s.each(".inlay-lacks:not([hidden])").join("");
-        s.until("that it is not there", |s| line(s) == "rooms.json is not in the folder of this session.");
+        s.until("that it is not there", |s| line(s) == "rooms.json isn't in this session's folder.");
         s.until("a page without it", |s| asked(s).as_deref() == Some("null"));
         let file = folder(&s).join("rooms.json");
         for title in ["May", "June"] {
@@ -393,7 +393,7 @@ mod tests {
             assert_eq!(line(&s), "");
         }
         std::fs::write(&file, r#"{"title":"#).unwrap();
-        s.until("that somebody writes it", |s| line(s) == "rooms.json is not whole JSON yet.");
+        s.until("that somebody writes it", |s| line(s) == "rooms.json isn't complete JSON yet.");
         assert!(asked(&s).is_some_and(|it| it.contains("June")), "and what it said counts meanwhile");
         std::fs::write(&file, format!("[{}1]", "1,".repeat(MOST as usize))).unwrap();
         s.until("that it is too long", |s| line(s) == "rooms.json is too long for a page.");
@@ -409,14 +409,14 @@ mod tests {
         std::fs::write(&file, r#"{"title":"August"}"#).unwrap();
         s.until("August", |s| holds(s).contains("August"));
         std::fs::remove_file(&file).unwrap();
-        s.until("that it is gone", |s| line(s) == "rooms.json is not in the folder of this session.");
+        s.until("that it is gone", |s| line(s) == "rooms.json isn't in this session's folder.");
         assert_eq!(holds(&s), "null", "no number stands there that is not true any more");
     }
 
     /// Who works in a copy of the project writes its file there, and once that went into the project it lies there.
     #[test]
     fn a_page_follows_its_session_into_its_copy_and_back() {
-        let mut s = answer("Good");
+        let mut s = answer("OK");
         web(&mut s.window.nova).tiny.pretend();
         let own = folder(&s);
         std::fs::write(own.join("rooms.json"), r#"{"title":"Project"}"#).unwrap();
@@ -494,13 +494,13 @@ mod tests {
     /// what the person says there stands in the box of its session.
     #[test]
     fn an_answer_stands_beside_its_session_and_is_shut_in_there_too() {
-        let mut s = answer("Good");
+        let mut s = answer("OK");
         web(&mut s.window.nova).tiny.pretend();
         says_page(&mut s, PAGE);
         std::fs::write(folder(&s).join("rooms.json"), r#"{"title":"May"}"#).unwrap();
         s.until("its file", |s| asked(s).is_some_and(|it| it.contains("May")));
         let of_ = thing(&s);
-        let button = s.one(".inlay-ways [title='Open beside']");
+        let button = s.one(".inlay-ways [title='Open to the side']");
         s.window.ui.click(button);
         s.until("it stands there", |s| web_of(s).open.values().any(|it| it.whole.is_some()));
         let (it, url) = web_of(&s).open.iter().map(|(it, page)| (*it, page.address.clone())).next().unwrap();
@@ -539,7 +539,7 @@ mod tests {
         std::fs::remove_file(works(&s).join("rooms.json")).unwrap();
         s.until("that it is gone", |s| !web_of(s).open[&it].whole.as_ref().unwrap().why.is_empty());
         // In the same picture. The line waited until something else changed there.
-        assert_eq!(s.says(".file-lies"), "rooms.json is not in the folder of this session.");
+        assert_eq!(s.says(".file-lies"), "rooms.json isn't in this session's folder.");
         assert_eq!(s.says(".file-line b"), "Rooms May", "and not where Nova keeps it");
         assert_eq!(web_of(&s).open[&it].whole.as_ref().unwrap().data.as_deref(), Some("null"));
     }

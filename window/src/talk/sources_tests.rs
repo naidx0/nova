@@ -55,7 +55,7 @@ fn read_then() -> Read {
 
 /// So many, with names that no line has room for.
 fn many() -> Read {
-    let long = "How the ferry to the island came to be what it is, told by those who built it and by those who go with it every day of the year";
+    let long = "How the ferry to the island came to be what it is, told by those who built the project and by those who go with it every day of the year";
     let one = |n: u32| {
         let site =
             if n % 3 == 0 { "a-very-long-name-of-a-site-about-boats-and-harbours.example" } else { "harbour.example" };
@@ -220,17 +220,17 @@ fn one_press_shows_which_pages_and_one_more_what_could_not_be_read() {
     let tips: Vec<_> = s.all(".read-one").into_iter().map(|it| title(&s, it)).collect();
     assert_eq!(tips[0], "https://harbour.example/ferry\n14 May 2026\nSame text: https://copies.example/a/ferry");
     assert_eq!(tips[2], "https://boats.example/sunday\non Laptop");
-    assert_eq!(tips[3], "https://sea.example/boats\nOpened by the agent itself");
+    assert_eq!(tips[3], "https://sea.example/boats\nOpened by the agent");
     let now = stands(&mut s);
     assert_eq!(now[..now.len() - 1], was[..was.len() - 1], "it opens under the line, and the words stay");
     assert!(now.last().unwrap()[1] > was.last().unwrap()[1] + 80.0);
     let highs: Vec<_> = s.all(".read-one").into_iter().map(|it| s.rect(it)[3]).collect();
     assert!(highs.iter().all(|it| *it <= 30.0), "{highs:?}");
-    assert_eq!(s.each(".read-rest"), ["2 could not be read, 2 searches"]);
+    assert_eq!(s.each(".read-rest"), ["Couldn't read 2, 2 searches"]);
     assert!(s.all(".read-no").is_empty());
     s.press(".read-rest");
     s.run(600.0);
-    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot there", "club.example/ferryNeeds a sign-in"]);
+    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot found", "club.example/ferrySign-in required"]);
     assert_eq!(s.each(".read-own"), ["ferry island price", "last boat on sundays"]);
     let last = s.all(".read-one")[2];
     s.press_with(last, PointerButton::Primary);

@@ -81,7 +81,7 @@ fn one_press_counts_for_all_six_from_their_next_words_on() {
     let names: Vec<_> = s.all(".may-one b").into_iter().map(|it| s.window.ui.text_content(it)).collect();
     assert_eq!(names, ["Ask before commands", "Auto", "Bypass"]);
     // Only the one that has no such mode is named, and what it does instead.
-    assert_eq!(s.says(".may-who"), "OMP asks instead");
+    assert_eq!(s.says(".may-who"), "OMP asks first instead");
     assert!(s.says("#agents-may-auto").contains("OMP asks"));
     for about in s.each(".may-about") {
         assert!(about.split(' ').count() <= 5, "{about}");
@@ -105,7 +105,7 @@ fn one_press_counts_for_all_six_from_their_next_words_on() {
     opens(&mut s);
     s.press("#agents-may-auto");
     s.until("it is so", |s| s.window.nova.desk.rights_at(0) == Some(Rights::Auto));
-    assert_eq!(s.window.nova.note(), Some("What agents may do: Auto"));
+    assert_eq!(s.window.nova.note(), Some("Agent permissions: Auto"));
     // The one before it is still on its way out, in the same place. Its Undo would have led back past this choice.
     assert_eq!(s.all(".note").len(), 2);
     s.press(".note.bye button");
@@ -124,13 +124,13 @@ fn who_lets_agents_only_read_sees_that_until_they_choose_another() {
     hello(&mut s);
     opens(&mut s);
     assert_eq!(s.all(".may-one").len(), 4);
-    assert!(s.says(".may-one.on").starts_with("Only read"));
+    assert!(s.says(".may-one.on").starts_with("Read-only"));
     s.press("#agents-may-asks");
     s.until("it is gone", |s| s.all(".may-one").len() == 3);
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     here(&mut s);
-    assert!(!s.says(MENU).contains("Only read"), "{}", s.says(MENU));
+    assert!(!s.says(MENU).contains("Read-only"), "{}", s.says(MENU));
 }
 
 const MENU: &str = ".pop:not(.closing)";
@@ -147,7 +147,7 @@ fn line(s: &mut Screen) -> String {
     s.press(".pane.on [aria-label=More]");
     s.run(300.0);
     let all = s.each(&format!("{MENU} .mi"));
-    all.into_iter().find(|it| it.trim().starts_with("May: ")).unwrap_or_default().trim().to_owned()
+    all.into_iter().find(|it| it.trim().starts_with("Permissions: ")).unwrap_or_default().trim().to_owned()
 }
 
 fn closes(s: &mut Screen) {
@@ -205,7 +205,7 @@ fn a_helper_inside_of_a_program_has_no_choice_of_its_own() {
     let mut s = screen();
     let one = begins(&mut s, "claude");
     hello(&mut s);
-    assert_eq!(line(&mut s), "May: as in the settings");
+    assert_eq!(line(&mut s), "Permissions: default");
     closes(&mut s);
     let mut it = s.window.nova.desk.thing(one).unwrap().clone();
     (it.inside, it.rev) = (true, it.rev + 1);
@@ -234,14 +234,14 @@ fn one_session_may_less_than_the_others_from_its_three_dots() {
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
     s.shot("may-dots");
-    assert!(s.says(MENU).contains("May: as in the settings"), "{}", s.says(MENU));
-    s.choose("May: as in the settings");
+    assert!(s.says(MENU).contains("Permissions: default"), "{}", s.says(MENU));
+    s.choose("Permissions: default");
     s.run(400.0);
     s.shot("may-dots-open");
     chooses(&mut s, "Ask before commands");
     s.until("it holds", |s| s.window.nova.desk.own_rights(one) == Some(Rights::Asks));
     s.run(300.0);
-    assert_eq!(line(&mut s), "May: Ask before commands");
+    assert_eq!(line(&mut s), "Permissions: Ask before commands");
     closes(&mut s);
     s.press(".pane.on textarea");
     hello(&mut s);
@@ -249,7 +249,7 @@ fn one_session_may_less_than_the_others_from_its_three_dots() {
     assert_eq!(s.window.nova.desk.rights_at(0), Some(Rights::All));
     begins(&mut s, "codex");
     hello(&mut s);
-    assert_eq!(line(&mut s), "May: as in the settings", "no other one");
+    assert_eq!(line(&mut s), "Permissions: default", "no other one");
     closes(&mut s);
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(one)));
     s.run(300.0);
@@ -257,7 +257,7 @@ fn one_session_may_less_than_the_others_from_its_three_dots() {
     chooses(&mut s, "Bypass");
     s.until("it follows its computer again", |s| s.window.nova.desk.own_rights(one).is_none());
     s.run(300.0);
-    assert_eq!(line(&mut s), "May: as in the settings");
+    assert_eq!(line(&mut s), "Permissions: default");
 }
 
 /// Behind the three dots of each of the six, with only what that one can be told.
@@ -286,12 +286,12 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
         }
         s.press(&format!("#more-program-{at}"));
         s.run(300.0);
-        s.choose("May: as the others");
+        s.choose("Permissions: default");
         s.run(400.0);
         let all = lines(&s);
         assert_eq!(all.len(), if auto { 4 } else { 3 }, "{all:?}");
         assert_eq!(all.iter().any(|it| it.starts_with("Auto")), auto, "{all:?}");
-        let gets = if auto { "As the othersAuto".into() } else { format!("As the others{label} asks instead") };
+        let gets = if auto { "DefaultAuto".into() } else { format!("Default{label} asks first instead") };
         assert_eq!(all[0], gets);
         if n == 0 || !auto {
             s.shot(&format!("may-one-{agent}"));
@@ -332,10 +332,12 @@ fn one_without_a_mode_of_its_own_says_in_its_talk_once_that_it_asks() {
         hello(&mut s);
         let after = [told(&s, "Auto"), told(&s, "Asks")];
         assert_eq!(after, [before[0] + usize::from(auto), before[1] + usize::from(!auto)], "{agent} is told {rights}");
-        let says = s.says(".pane.on [role=log]").matches(" has no Auto, so it asks first.").count();
+        let says = s.says(".pane.on [role=log]").matches(" doesn't support Auto, so it asks first.").count();
         assert_eq!(says, usize::from(!auto), "{agent}");
         if !auto {
-            assert!(s.says(".pane.on [role=log]").contains(&format!("{label} has no Auto, so it asks first.")));
+            assert!(
+                s.says(".pane.on [role=log]").contains(&format!("{label} doesn't support Auto, so it asks first."))
+            );
             s.shot("may-no-auto");
         }
     }
@@ -441,7 +443,7 @@ fn pictures_of_what_agents_may_do() {
             hello(&mut s);
             line(&mut s);
             s.shot(&format!("may-here-{look}-{wide}"));
-            s.choose("May: as in the settings");
+            s.choose("Permissions: default");
             s.run(400.0);
             s.shot(&format!("may-here-{look}-{wide}-open"));
             closes(&mut s);

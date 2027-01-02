@@ -481,9 +481,9 @@ fn look_in(nova: &mut Nova, project: WorkspaceId, link: &str) {
 pub fn says(d: &Desk, page: &Page) -> Option<(String, bool)> {
     let (project, link) = page.skills.look.as_ref()?;
     match d.skill_links(*project, link) {
-        None => Some(("Looking at what is in there".into(), false)),
+        None => Some(("Searching for skills".into(), false)),
         Some(Err(why)) => Some((why.into(), true)),
-        Some(Ok([])) => Some(("No SKILL.md is in there".into(), false)),
+        Some(Ok([])) => Some(("No SKILL.md found".into(), false)),
         Some(Ok(_)) => None,
     }
 }
@@ -577,12 +577,12 @@ fn apart(d: &Desk) -> Option<(String, String)> {
 /// The press with which all agents have them.
 fn brings(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     let comes = d.brings_own_skills();
-    ui!(retain doc, at => <button id="skills-over" class="act" title="Then all your agents have them" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Importing" } else { "Import" }}</button>)
+    ui!(retain doc, at => <button id="skills-over" class="act" title="Makes them available to all your agents" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Importing" } else { "Import" }}</button>)
 }
 
 fn stay(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     let stays = d.own_skills().map(|own| own.stays.clone()).unwrap_or_default();
-    ui!(retain doc, at => <div>for (name, why) in stays.iter(), key = name.clone() { <p class="skills-trouble">{format!("{name} did not come. {why}")}</p> }</div>)
+    ui!(retain doc, at => <div>for (name, why) in stays.iter(), key = name.clone() { <p class="skills-trouble">{format!("Couldn't add {name}. {why}")}</p> }</div>)
 }
 
 /// On the first page, among what would help. Where none can come, only which ones and why.
@@ -590,7 +590,7 @@ pub fn next(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     let (all, over) = (apart(d), d.needs_it_not(OWN));
     let says = match &all {
         // It goes as soon as the pointer has left.
-        _ if over => Some(("Skills".to_owned(), "Not offered again")),
+        _ if over => Some(("Skills".to_owned(), "Won't be suggested again")),
         Some((agents, _)) => Some((format!("Skills from {agents}"), "Use them with every agent")),
         None => None,
     };
@@ -614,7 +614,7 @@ fn own(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     ui!(retain doc, at =>
         <div class="own-skills">
             if let Some((agents, names)) = &all {
-                <div class="whole-over"><p class="whole-line" role="status">{format!("Skills only in {agents}: {names}")}</p>{|doc: &mut Document, at| brings(doc, at, d)}</div>
+                <div class="whole-over"><p class="whole-line" role="status">{format!("Only {agents} can use: {names}")}</p>{|doc: &mut Document, at| brings(doc, at, d)}</div>
             }
             {|doc: &mut Document, at| stay(doc, at, d)}
         </div>
@@ -671,12 +671,12 @@ pub fn went(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &Went) ->
     let says = match it.is {
         Is::Going => "Removing".into(),
         Is::Gone => format!("Removed{}", which(d, "from", it.host)),
-        Is::Coming => "Coming back".into(),
+        Is::Coming => "Restoring".into(),
     };
     let away = absent(d, it.host);
     // Z brings this one back.
     let key = page.skills.last(d, page.open).is_some_and(|last| last.id == it.id);
-    let back = (it.is == Is::Gone && away.is_none()).then(|| Back { words: "Bring back", key, does: does() });
+    let back = (it.is == Is::Gone && away.is_none()).then(|| Back { words: "Restore", key, does: does() });
     ui!(retain doc, at =>
         <div class="skill-went">
             {|doc: &mut Document, at| was(doc, at, &it.name, (&says, it.is == Is::Gone), back)}
@@ -691,12 +691,12 @@ fn lies(d: &Desk, id: &SkillId) -> Result<String, String> {
         SkillId::Home(path) if path.starts_with("plugins/") => {
             let of = path.split('/').nth(1).and_then(|it| it.parse().ok());
             Err(match works::plugins(d).iter().find(|it| Some(it.id) == of) {
-                Some(it) => format!("Comes with the plugin {}", it.name),
-                None => "Comes with a plugin".into(),
+                Some(it) => format!("From the plugin {}", it.name),
+                None => "From a plugin".into(),
             })
         }
-        SkillId::Home(folder) => Ok(format!("In .agents/skills/{folder} of your home folder")),
-        SkillId::Project(folder) => Ok(format!("In .agents/skills/{folder} of the project")),
+        SkillId::Home(folder) => Ok(format!("In .agents/skills/{folder} in your home folder")),
+        SkillId::Project(folder) => Ok(format!("In .agents/skills/{folder} in the project")),
     }
 }
 
@@ -747,11 +747,16 @@ fn each<'a>(d: &Desk, it: &'a One, note: Option<&str>) -> Vec<On<'a>> {
             Some(it) if it.engine => it.says(),
             Some(_) if why.is_some() => lies.clone(),
             Some(it) => {
-                format!("Can be {} when {} is back", if went.is_some() { "brought back" } else { "removed" }, it.nick)
+                format!(
+                    "Can be {} when {} is back online",
+                    if went.is_some() { "restored" } else { "removed" },
+                    it.nick
+                )
             }
             None => lies.clone(),
         };
-        let all = goes.filter(|_| matches!(id, SkillId::Home(_))).map_or("", |_| "It goes for all your projects");
+        let all =
+            goes.filter(|_| matches!(id, SkillId::Home(_))).map_or("", |_| "This removes it from all your projects");
         let is_away = away.as_ref().filter(|it| !it.engine).map(Absent::says).unwrap_or_default();
         let said = if tells == lies { "" } else { &*tells };
         let heard = listed(&[name.as_deref().unwrap_or_default(), &is_away, said, &lies, all]);
@@ -776,11 +781,11 @@ fn removes(doc: &mut Document, at: NodeId, d: &Desk, skill: &Skill, project: Wor
 /// One line: which computer, and the one thing that one can do there. What was removed stands in the same line until one
 /// leaves the page, and its way back in the place of the button.
 fn on(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, skill: &Skill, on: &On) -> NodeId {
-    const GIT: &str = "It is in the git of this project, so others see that it is gone once you commit.";
+    const GIT: &str = "It's in this project's Git repository. Others lose it too once you commit.";
     let shared = on.goes.is_some_and(|it| it.1);
     let made = d.own_computers().iter().find(|it| it.0 == on.host).map(|it| it.1.made).unwrap_or_default();
     let gone = on.away.as_ref().filter(|it| !it.engine);
-    let back = format!("Bring back {}{}", skill.name, which(d, "to", Some(on.host)));
+    let back = format!("Restore {}{}", skill.name, which(d, "to", Some(on.host)));
     let key = on.went.is_some_and(|it| page.skills.last(d, page.open).is_some_and(|last| last.id == it.id));
     ui!(retain doc, at =>
         <div>
@@ -792,12 +797,12 @@ fn on(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, skill: &Skill, on: 
                 } else if shared { <span class="skill-git">{GIT}</span> }
                 if let Some(why) = &on.why { <span class="skill-why">{why}</span> }
                 if let Some(it) = on.went {
-                    <span class="need-chose">if it.is == Is::Gone { <i:check/> }<span class="fades">{match it.is { Is::Going => "Removing", Is::Gone => "Removed", Is::Coming => "Coming back" }}</span></span>
+                    <span class="need-chose">if it.is == Is::Gone { <i:check/> }<span class="fades">{match it.is { Is::Going => "Removing", Is::Gone => "Removed", Is::Coming => "Restoring" }}</span></span>
                     if it.is == Is::Gone && on.away.is_none() {
                         <button class="act bare need-undo" aria-label={&back} on:click={press({
                             let (project, id) = (it.project, it.id);
                             move |n| links(n, |_, d| d.bring_skill(project, id))
-                        })}>{"Bring back"}if key { <kbd>"Z"</kbd> }</button>
+                        })}>{"Restore"}if key { <kbd>"Z"</kbd> }</button>
                     }
                 } else if let Some((project, _)) = on.goes { {|doc: &mut Document, at| removes(doc, at, d, skill, project, on)} }
             </div>
@@ -877,7 +882,7 @@ pub fn places(doc: &mut Document, at: NodeId, it: &One) -> NodeId {
         <div class="centre-says">
             if let Some(note) = it.note { <p class="skill-note">{note}</p> }
             if switchable {
-                <h3>"Works in"</h3>
+                <h3>"Available in"</h3>
                 for p in it.projects.iter(), key = p.id.to_string() {
                     <div>{|doc: &mut Document, at| {
                         let (project, on, skill_id) = (p.id, p.on, id.clone());

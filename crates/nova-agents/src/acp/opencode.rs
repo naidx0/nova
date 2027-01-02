@@ -218,7 +218,7 @@ impl Speaks {
             self.go_on(desk);
         } else {
             self.prompt = None;
-            desk.refused(Why::Failed("OpenCode did not confirm the selection. Choose again.".into()));
+            desk.refused(Why::Failed("OpenCode didn't confirm the model. Choose again.".into()));
         }
     }
 

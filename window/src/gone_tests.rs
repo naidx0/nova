@@ -11,7 +11,7 @@ use crate::looks_tests::wears;
 use crate::tests::Screen;
 
 const ROAD: &str = "ssh:studio";
-const SAYS: &str = "Studio is away, last seen 5 min ago. What you write goes out when it is back";
+const SAYS: &str = "Studio is offline, last seen 5 min ago. Messages send when it's back online";
 
 fn mac(id: HostId) -> Host {
     let (name, system) = ("Mac Studio".into(), "macos".into());
@@ -78,8 +78,12 @@ fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep
             let said = |it| Some(ui.attr(it, name)?.text()?.to_string());
             all.extend(s.all(&format!("[{name}]")).into_iter().filter_map(said));
         }
-        lacks.so(place, all.iter().any(|it| it.to_lowercase().contains("not answering")), "nobody says it");
-        let no = ["is away", "Away", "asleep"];
+        lacks.so(
+            place,
+            all.iter().any(|it| it.contains("isn't responding") || it.contains("Not responding")),
+            "nobody says it",
+        );
+        let no = ["is offline", "Offline", "asleep"];
         let wrong: Vec<_> = no.iter().filter(|no| all.iter().any(|it| it.contains(**no))).collect();
         lacks.so(place, wrong.is_empty(), (wrong, &all));
         lacks.so(place, s.all(".gone-mark").is_empty(), "a moon");
@@ -115,14 +119,14 @@ fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep
     s.press(".word-computer");
     s.run(300.0);
     let rows = s.each(".pop:not(.closing) .mi");
-    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Not answering")), rows);
+    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Not responding")), rows);
     looks(&mut lacks, &s, "the menu of computers");
     s.key(stencil_ui::Key::Escape, Default::default());
 
     s.press("#connections");
     s.run(500.0);
     let row = s.each(".shop-yours .shop-line:has(.gone-is)");
-    lacks.so("its row in Connections", row.len() == 1 && row[0].contains("Not answering"), row);
+    lacks.so("its row in Connections", row.len() == 1 && row[0].contains("Not responding"), row);
     looks(&mut lacks, &s, "Connections");
     lacks.end();
 }
@@ -205,7 +209,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     let once = |lacks: &mut Lacks, s: &Screen| {
         lacks.so(
             "one line",
-            s.each(".talk-relay") == ["Studio is awayWhat you write goes out when it is back"],
+            s.each(".talk-relay") == ["Studio is offlineMessages send when it's back online"],
             s.each(".talk-relay"),
         );
         lacks.so("with its sign", s.all(".talk-relay .gone-mark").len() == 1, s.all(".talk-relay .gone-mark"));
@@ -215,7 +219,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
             title(s, s.one(".talk-relay b")),
         );
         lacks.so("nothing to press", s.all(".talk-relay button").is_empty(), s.each(".talk-relay button"));
-        let said = s.text().matches("is away").count();
+        let said = s.text().matches("is offline").count();
         lacks.so("no other sentence", said == 1 && s.all(".foot-away").is_empty(), (said, s.each(".foot-away")));
         let signs = s.all(".gone-mark").len() - s.all(".session .gone-mark").len();
         lacks.so("no other sign but in the list", signs == 1, signs);
@@ -234,7 +238,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     // Nothing of this talk came before it went.
     lacks.so(
         "a talk that is not here says when",
-        s.each(".talk-later") == ["The conversation shows when Studio is back"],
+        s.each(".talk-later") == ["The session loads when Studio is back online"],
         s.each(".talk-later"),
     );
 
@@ -246,7 +250,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     s.press("#new-tab");
     s.run(400.0);
     let foot = s.each(".foot-away");
-    lacks.so("the foot", foot == ["Mac Studio is away. What you write goes out when it is back"], foot);
+    lacks.so("the foot", foot == ["Mac Studio is offline. Messages send when it's back online"], foot);
     s.window.nova.act(|d| d.go(View::Thing(rests)));
     s.run(400.0);
 
@@ -286,8 +290,8 @@ fn a_helper_that_is_looked_at_says_it_once_as_well() {
     s.run(400.0);
     let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
     let (line, foot) = (
-        "Studio is awayWhat you write goes out when it is back",
-        "Mac Studio is away. What you write goes out when it is back",
+        "Studio is offlineMessages send when it's back online",
+        "Mac Studio is offline. Messages send when it's back online",
     );
     // No talk of that computer is in sight in the list.
     assert_eq!(says(&s), (vec![], vec![foot.to_owned()]), "in the list: {}", s.text());
@@ -344,7 +348,7 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
     s.run(400.0);
     assert!(s.text().contains("Which jars?") && s.all(".talk-relay").is_empty(), "{}", s.text());
-    assert_eq!(s.each(".foot-away"), ["Mac Studio is away. What you write goes out when it is back"]);
+    assert_eq!(s.each(".foot-away"), ["Mac Studio is offline. Messages send when it's back online"]);
 }
 
 /// In the list it is that sign, with one line at the end of the row and with two and three where the computer stands else. With
@@ -368,14 +372,14 @@ fn in_the_list_the_computer_of_a_session_is_that_sign() {
         let ends = [works, rests].map(|id| s.says(&part(id, ".end")));
         lacks.so(&format!("{lines:?}: its end says since when"), ends == ["5 min", "40 min"], ends);
         let line = heard(&s, s.one(&format!("#side-{works}")));
-        lacks.so("it is heard once", line.contains(SAYS) && !line.contains("Away"), line);
+        lacks.so("it is heard once", line.contains(SAYS) && !line.contains("Offline"), line);
     }
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(400.0);
     s.over(s.one(&format!("#side-{works}")));
     s.run(700.0);
     let card = s.says("#about");
-    lacks.so("the card of the session", card.contains(SAYS) && card.contains("Away"), card);
+    lacks.so("the card of the session", card.contains(SAYS) && card.contains("Offline"), card);
     lacks.end();
 }
 
@@ -415,7 +419,7 @@ fn the_pages_have_that_sign_too() {
     s.press("#new-tab");
     s.run(500.0);
     let ends = s.each(".goes-when");
-    lacks.so("a new tab", !s.all(".goes-when .gone").is_empty() && !ends.contains(&"Away".into()), ends);
+    lacks.so("a new tab", !s.all(".goes-when .gone").is_empty() && !ends.contains(&"Offline".into()), ends);
     let thing = s.window.nova.desk.front().thing().unwrap();
     let at = s.window.nova.desk.own_computers().iter().find(|it| it.1.road == Some(ROAD)).unwrap().0;
     s.window.nova.act(|d| d.choose_computer(thing, at));
@@ -424,7 +428,7 @@ fn the_pages_have_that_sign_too() {
     s.press(".word-computer");
     s.run(300.0);
     let rows = s.each(".pop:not(.closing) .mi");
-    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Away")), rows);
+    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Offline")), rows);
     s.key(stencil_ui::Key::Escape, Default::default());
 
     s.press("#connections");
@@ -451,11 +455,14 @@ fn a_session_that_works_elsewhere_has_the_sign_of_that_computer() {
         d.show_lines(Lines::Two);
     });
     s.run(500.0);
-    let says = "Mini is away, last seen 5 min ago";
+    let says = "Mini is offline, last seen 5 min ago";
     assert_eq!(s.all(&format!(".session:has(#side-{works}) .far .gone-is")).len(), 1, "{}", s.text());
-    assert_eq!((s.each(".talk-relay"), title(&s, s.one(".talk-relay b"))), (vec!["Mini is away".into()], says.into()));
+    assert_eq!(
+        (s.each(".talk-relay"), title(&s, s.one(".talk-relay b"))),
+        (vec!["Mini is offline".into()], says.into())
+    );
     let line = heard(&s, s.one(&format!("#side-{works}")));
-    assert!(line.contains(says) && !line.contains("waits here"), "{line}");
+    assert!(line.contains(says) && !line.contains("Your message is queued here. It sends automatically"), "{line}");
     assert!(s.all(".foot-away").is_empty(), "the one that it came from is there");
 }
 

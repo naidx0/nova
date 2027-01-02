@@ -120,7 +120,7 @@ impl Area for Find {
         let called = |hit: &Hit| if let Hit::Thing(id, _) = hit { Some(&*nova.desk.thing(*id)?.name) } else { None };
         let names: Vec<_> = all.iter().take(drawn).map(called).collect();
         let alike = |i: usize| names[i].is_some() && names.iter().filter(|it| **it == names[i]).count() > 1;
-        let quiet = if nova.desk.searching() { "Looking." } else { "Nothing has these words." };
+        let quiet = if nova.desk.searching() { "Searching." } else { "No results." };
         let not_searched = nova.desk.not_searched().filter(|_| !words.is_empty());
         // The keyboard stays in the field, and only what has it is read aloud: so this says the line.
         let says = all.get(at).filter(|_| !first && nova.see::<Typed>().steps);
@@ -131,7 +131,7 @@ impl Area for Find {
         });
         let gives = nova.see::<Typed>();
         let gives = gives.gives.is_some() && (!first || gives.fresh);
-        let hint = if gives { "Give to which session" } else { "Find a session, or something to do" };
+        let hint = if gives { "Send to which session" } else { "Search sessions and commands" };
         let (mut field, mut lit) = (NodeId::default(), None);
         ui!(retain doc, self.at =>
             <div class="find">
@@ -142,7 +142,7 @@ impl Area for Find {
                         on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
                 </label>
                 <span class="find-at" role="status" aria-label={says.unwrap_or_default()}></span>
-                <div class="hits scrolls soft-end" role="listbox" aria-label="What was found"
+                <div class="hits scrolls soft-end" role="listbox" aria-label="Results"
                     on:scroll={move |doc: &mut Document, ev: &mut Event| {
                         let (y, most) = (doc.node(ev.current).scroll.y, doc.max_scroll(ev.current).y);
                         if y > 0.0 && most - y < 200.0 {
@@ -298,7 +298,7 @@ fn kind(nova: &Nova, hit: &Hit) -> &'static str {
     match hit {
         Hit::Thing(id, _) if !is_page(nova, *id) => "Session",
         Hit::Thing(..) | Hit::Visited(..) => "Page",
-        Hit::Made(_) => "Made",
+        Hit::Made(_) => "Created",
         Hit::Begin(_) => "Project",
         Hit::Connect(_) => "Service",
         Hit::Do(_) => "Command",
@@ -324,12 +324,12 @@ fn head(nova: &Nova, all: &[Hit], i: usize, last: bool) -> Option<&'static str> 
     let does = |hit: &Hit| matches!(hit, Hit::Begin(_) | Hit::Do(_) | Hit::Connect(_));
     let group = |i: usize| match &all[i] {
         Hit::Thing(..) if last => "Last used",
-        Hit::Thing(..) if all[..i].iter().any(does) => "Said in",
+        Hit::Thing(..) if all[..i].iter().any(does) => "Messages",
         Hit::Thing(id, _) if !is_page(nova, *id) => "Sessions",
         Hit::Thing(..) | Hit::Visited(..) => "Pages",
-        Hit::Made(_) => "Made",
+        Hit::Made(_) => "Created",
         Hit::Nova => "",
-        _ => "Do",
+        _ => "Commands",
     };
     let name = group(i);
     (!name.is_empty() && i.checked_sub(1).map(group) != Some(name)).then_some(name)

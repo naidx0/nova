@@ -29,7 +29,7 @@ impl Stage {
         let [mut node, mut foot] = [NodeId::default(); 2];
         ui!(retain doc, at =>
             <div class="file-solid">
-                <div ref={&mut node} id={body_id(thing)} class="file-stage" role="img" aria-label="A 3D model. Pull to turn it."></div>
+                <div ref={&mut node} id={body_id(thing)} class="file-stage" role="img" aria-label="3D model. Drag to rotate."></div>
                 <div ref={&mut foot} class="file-foot"></div>
             </div>
         );

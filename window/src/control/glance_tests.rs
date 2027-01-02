@@ -391,7 +391,7 @@ fn pictures_of_every_other_state_of_connections() {
     shoots(&mut s, "open");
     s.home();
     engine.off();
-    s.until("the Desk is away", |s| s.says(".shop-side").contains("Desk is away"));
+    s.until("the Desk is away", |s| s.says(".shop-side").contains("Desk is offline"));
     shoots(&mut s, "away");
     let two = || {
         Screen::with(|data| {

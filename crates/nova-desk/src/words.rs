@@ -70,7 +70,7 @@ pub const SETTLE: &str = "Settle";
 
 /// Behind "Settled": the way back, or with which session it went.
 pub fn put_away(with: Option<&str>) -> String {
-    with.map_or_else(|| "A new message brings it back".into(), |name| format!("With {name}"))
+    with.map_or_else(|| "A new message reopens it".into(), |name| format!("Settled with {name}"))
 }
 
 /// Of what the box offers to say next: those agents work it out themselves.
@@ -79,106 +79,115 @@ pub fn costs(whose: Vec<String>) -> String {
 }
 
 /// In the place of a new routine, where no agent could run one.
-pub const NOBODY_ALONE: &str = "No agent here can work alone yet";
+pub const NOBODY_ALONE: &str = "No agent on this computer can run on its own yet";
 /// In the place of an invitation.
-pub const NOT_WITH_OTHERS: &str = "It does not work in rooms. Another model can";
+pub const NOT_WITH_OTHERS: &str = "This model doesn't work in shared sessions. Choose another";
 
 /// What an agent cannot be told, behind its name in the list of models.
 pub fn cannot_hold(rights: Rights) -> &'static str {
-    if rights == Rights::Reads { "cannot only read" } else { "cannot ask first" }
+    if rights == Rights::Reads { "no read-only mode" } else { "can't ask first" }
 }
 
 /// Under Auto: whose maker has no mode in which it decides what is risky.
 pub fn asks_instead(whose: Vec<String>) -> String {
     let ask = if whose.len() == 1 { "asks" } else { "ask" };
-    format!("{} {ask} instead", and(whose))
+    format!("{} {ask} first instead", and(whose))
 }
 
 /// Over the box, before one sends.
 pub fn held_back(rights: Rights) -> &'static str {
-    if rights == Rights::Reads { "It cannot only read" } else { "It cannot ask first" }
+    if rights == Rights::Reads { "No read-only mode" } else { "Can't ask first" }
 }
 
 /// Who still may do more than the person just said.
 pub fn as_begun(many: usize) -> String {
     match many {
-        1 => "One session still works as before".into(),
-        _ => format!("{many} sessions still work as before"),
+        1 => "One running session keeps its old permissions".into(),
+        _ => format!("{many} running sessions keep their old permissions"),
     }
 }
 
 /// Its program does not say who settled that.
 pub fn forbidden(label: &str) -> String {
-    format!("{label} may not work without asking here")
+    format!("{label} isn't allowed to run without asking here")
 }
 
 /// The way out of it, and what is so then.
 pub fn lets(next: Rights) -> (&'static str, &'static str) {
     if next == Rights::Asks {
-        ("Let agents ask first", "Agents ask first now")
+        ("Let agents ask first", "Agents now ask first")
     } else {
-        ("Let agents do everything", "Agents do not ask now")
+        ("Let agents run without asking", "Agents no longer ask")
     }
 }
 
-pub const GONE_TAB: &str = "Not here any more";
-pub const GONE_LINK: &str = "It is not here any more";
+pub const GONE_TAB: &str = "No longer available";
+pub const GONE_LINK: &str = "No longer available";
 
-pub const ASK_FIRST: &str = "Say what to do, or type an address";
-pub const ASK_MORE: &str = "Say something";
+pub const ASK_FIRST: &str = "Ask an agent, or type a web address";
+pub const ASK_MORE: &str = "Ask a follow-up";
 /// In the box of Nova.
-pub const ERRAND: &str = "Give Nova an errand";
-pub const ADD_TO_IT: &str = "Say something";
+pub const ERRAND: &str = "Ask Nova to do something";
+pub const ADD_TO_IT: &str = "Add to this task";
 pub const CHOOSE_MODEL: &str = "Choose a model";
 
 pub const SEND: &str = "Send";
 pub const STOP: &str = "Stop";
 pub const STOP_COMMAND: &str = "Stop this command";
 pub const STOPPING: &str = "Stopping";
-pub const SLOW_STOP: &str = "It has not stopped yet. Your talk stays when you end it.";
-pub const END_NOW: &str = "End it now";
+pub const SLOW_STOP: &str = "Still stopping. You can force it. Your session is kept.";
+pub const END_NOW: &str = "Force stop";
 pub const SHORTEN: &str = "Shorten now";
 /// In place of `nova_model::GO_ON`.
-pub const WENT_ON: &str = "It goes on where it stopped.";
+pub const WENT_ON: &str = "Continues where it stopped.";
 pub const SEND_AGAIN: &str = "Send again";
 /// The same on the card, where the message does not stand.
 pub const SEND_IT_AGAIN: &str = nova_model::SEND_IT_AGAIN;
 pub const SEND_NOW: &str = "Send now";
-pub const STOPS_NEXT: &str = "Esc again to stop";
+pub const STOPS_NEXT: &str = "Press Esc again to stop";
 /// Beside a command that could not be ended by itself.
-pub const STOP_TURN: &str = "Stop the turn";
+pub const STOP_TURN: &str = "Stop the agent";
 /// What an agent hears when the person is done with a page it had.
 pub const GO_ON: &str = "I am done on the page. What I changed stays. Go on.";
 pub const GO_ON_WINDOW: &str = "I am done in the window. Go on.";
-pub const TAKE_BACK: &str = "Take back";
+pub const TAKE_BACK: &str = "Undo";
 pub const CANCEL: &str = "Cancel";
 pub const ALLOW: &str = "Allow";
 pub const ALLOW_ALWAYS: &str = "Always allow this";
 /// On the computer of that session, for that agent.
-pub const ALLOW_LASTING: &str = "Always allow this, in every session";
+pub const ALLOW_LASTING: &str = "Always allow in every session";
 /// Nova cannot tell it apart from others, so what it holds for is up to the program that asked.
-pub const ALLOW_THEIRS: &str = "Always, by its program's own rules";
-pub const DISALLOW: &str = "Take back what is always allowed";
-pub const DENY: &str = "Do not allow";
+pub const ALLOW_THEIRS: &str = "Always allow, by the app's own rules";
+/// What that button said before. Who types it still means it, and never the one of another reach.
+pub(crate) fn always_before(button: &str) -> Option<&'static str> {
+    match button {
+        ALLOW_LASTING => Some("always allow this, in every session"),
+        ALLOW_THEIRS => Some("always, by its program's own rules"),
+        _ => None,
+    }
+}
+pub const DISALLOW: &str = "Remove from always allowed";
+pub const DENY: &str = "Don't allow";
 /// Each of them says yes by itself to what an agent wants to do, but for "do", which needs one more.
 pub(crate) const YES: [&str; 10] = ["yes", "y", "yeah", "ok", "okay", "sure", "allow", "go", "do", "run"];
 /// They may stand beside one that does.
 pub(crate) const WITH_YES: [&str; 3] = ["ahead", "it", "please"];
-pub(crate) const NO: [&str; 6] = ["no", "n", "nope", "don't", "dont", "do not allow"];
+pub(crate) const NO: [&str; 9] =
+    ["no", "n", "nope", "don't", "dont", "do not allow", "don't allow", "dont allow", "deny"];
 pub const LATER: &str = "Later";
 pub const OPEN: &str = "Open";
 pub const REPLY: &str = "Answer";
 pub const DONE: &str = "Done";
-pub const AT_ITS_LIMIT: &str = "At its limit";
+pub const AT_ITS_LIMIT: &str = "Limit reached";
 /// An answer that came from an old message, or from a place that did not know yet.
-pub const ANSWERED: &str = "That was answered already";
+pub const ANSWERED: &str = "Already answered";
 pub const UNDO: &str = "Undo";
 
 /// Where a line of the last four weeks begins. That is so on every day, so no clock says it.
 pub const WEEKS: &str = "4 weeks ago";
-pub const TAKEN_BACK: &str = "taken back";
+pub const TAKEN_BACK: &str = "undone";
 /// Of a drawing.
-pub const UNSEEN: &str = "new since you closed it";
+pub const UNSEEN: &str = "changed since you closed it";
 /// Agents write behind an answer that they would take it. What it is called without that.
 pub fn advised(label: &str) -> Option<&str> {
     const SAYS: &str = "(recommended)";
@@ -186,11 +195,11 @@ pub fn advised(label: &str) -> Option<&str> {
     label[at..].eq_ignore_ascii_case(SAYS).then(|| label[..at].trim_end())
 }
 
-pub const OWN_WORDS: &str = "Or say it in your own words";
+pub const OWN_WORDS: &str = "Or type your own answer";
 /// While a plan waits for Start.
-pub const CHANGE_PLAN: &str = "Or say what to change";
+pub const CHANGE_PLAN: &str = "Or describe what to change";
 /// The same where only a yes or a no counts.
-pub const INSTEAD: &str = "Or say what to do instead";
+pub const INSTEAD: &str = "Or tell it what to do instead";
 /// The same, once there are words in the box.
 pub const YOUR_ANSWER: &str = "Your answer";
 pub const DO_THIS: &str = "Do this instead";
@@ -200,22 +209,70 @@ pub fn answers_to(asks: &str, free: bool) -> String {
 }
 pub const LATER_TODAY: &str = "Later today";
 pub const TOMORROW: &str = "Tomorrow";
-pub const OFF_THE_LIST: &str = "Take it off this list";
-pub const TAKEN_OFF: &str = "Taken off this list";
-pub const GIVE: &str = "Give it to an agent";
-pub const CHECK: &str = "Check it for me";
+pub const OFF_THE_LIST: &str = "Remove from this list";
+pub const TAKEN_OFF: &str = "Removed from this list";
+pub const GIVE: &str = "Send to agent";
+pub const CHECK: &str = "Ask an agent to check";
 
 /// In place of the second line of a thread where something is typed and not sent.
 pub const DRAFT: &str = "Draft";
-pub const TAKE_IT: &str = "Take it";
+pub const TAKE_IT: &str = "Use it";
 pub const BOTH: &str = "Both";
+pub const DISCARD: &str = "Discard";
+/// What a card of the host calls the way that changes nothing. It goes over the wire and is kept, so it stays as it is.
 pub const LEAVE_IT: &str = "Leave it";
-pub const TYPED_BEFORE_IT_WENT: &str = "You typed this before";
-pub const UNREADABLE: &str = "Something could not be read. A copy is kept";
-pub const DISK: &str = "The disk is full, so nothing is sent. Make some room";
-pub const DISK_TYPED: &str = "The disk is full, so your words are not kept. Make some room";
+
+/// How a button of a card is called for the person. Hosts of every age send the words at the left, and keep them.
+pub fn of_choice(label: &str) -> &str {
+    match label {
+        LEAVE_IT => "Dismiss",
+        "All right" => "OK",
+        "Look at it" => OPEN,
+        "Keep it" => "Keep",
+        "Go on" => "Resume",
+        "Take over" => "Apply",
+        "Throw away" => DISCARD,
+        "Let them go on" => "Let them continue",
+        "Get it" => "Download",
+        "Tell it all again" => "Resend full history",
+        "Go on with this account" => "Continue with this account",
+        nova_model::SEND_IT_AGAIN => "Send again",
+        nova_model::LOOKS => CHECK,
+        nova_model::RUN_AGAIN => "Rerun on GitHub",
+        nova_model::QUIET => "Mute until it grows",
+        nova_model::DONE_THERE => "Mark as done",
+        nova_model::SOLVED => "Mark as resolved",
+        nova_model::SETTLED => "Resolve",
+        _ => label,
+    }
+}
+pub const STRANGE: &str = "This window and Nova's background process have different versions. They update when nothing is running. \
+                           If not, quit Nova everywhere and reopen it.";
+pub const CLOSED: &str = "You don't have access to this session. Ask its owner for a new invitation.";
+/// What engines of every age send or keep for one thing, as the person reads it. Those of other ages know it by the words at
+/// the left, and so does the agent, where it hears them.
+pub fn of_note(text: &str) -> &str {
+    match text {
+        nova_model::STRANGE => STRANGE,
+        nova_model::CLOSED => CLOSED,
+        nova_model::NOT_BACK => "Couldn't undo this.",
+        nova_model::NOT_ENDED => "Couldn't stop it",
+        nova_model::NOT_LET => {
+            "macOS hasn't allowed it yet. In System Settings, Privacy & Security, turn on ChatGPT Computer Use under \
+             Accessibility and under Screen Recording."
+        }
+        nova_model::plans::AT_LIMIT => "The agent's plan limit is reached.",
+        "Nova ended in the middle of this, and it goes on." => "Resumed after Nova restarted",
+        nova_model::HAD_ENDED_GOES_ON => "It had already finished. What's running now continues.",
+        _ => text,
+    }
+}
+pub const TYPED_BEFORE_IT_WENT: &str = "You typed this earlier";
+pub const UNREADABLE: &str = "Nova couldn't read a file. A copy was kept";
+pub const DISK: &str = "Disk full. Free up space to send messages";
+pub const DISK_TYPED: &str = "Disk full. Free up space to save your draft";
 /// The window closes.
-pub const DISK_LEAVES: &str = "The disk is full. Make room before you press OK, or your last words are lost.";
+pub const DISK_LEAVES: &str = "The disk is full. Free up space before you press OK, or your last message is lost.";
 /// What the disk refuses beside words when the window closes.
 pub struct Unkept {
     /// Its name, and why.
@@ -228,28 +285,28 @@ pub struct Unkept {
 pub fn leaves(typed: bool, unkept: &[Unkept]) -> String {
     let mut lines: Vec<String> = typed.then(|| DISK_LEAVES.into()).into_iter().collect();
     lines.extend(unkept.iter().map(|it| match it.comes_back {
-        true => format!("{} It comes back at the next start.", it.says),
+        true => format!("{} It returns when Nova restarts.", it.says),
         false => it.says.clone(),
     }));
     if unkept.iter().any(|it| !it.comes_back) {
-        lines.push("OK tries once more. What fails then is lost.".into());
+        lines.push("OK tries again. Anything that fails again is lost.".into());
     }
     lines.join("\n\n")
 }
-pub const TWIN: &str = "This computer is already here";
-pub const NO_PLAN: &str = "Nothing known yet";
+pub const TWIN: &str = "This computer is already added";
+pub const NO_PLAN: &str = "No data yet";
 /// The same while somebody can be signed in.
 pub const NO_PLAN_YET: &str = "Sign in to see your plan";
 /// Who is away. One sits at this computer, so of the two only Nova's engine can be gone there.
-pub const ENGINE: &str = "Nova's engine";
+pub const ENGINE: &str = "Nova";
 /// In the note of an older engine, after the name of the agent.
 pub const RESTED: &str = " had nothing to do for a while, so Nova ended its program.";
-pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
+pub const ENGINE_AWAY: &str = "Nova isn't responding";
 /// In the place of a talk that is not here yet.
-pub const SHOWS_LATER: &str = "The conversation shows when it is back";
+pub const SHOWS_LATER: &str = "The session loads when it's back online";
 /// The same where the line that says who is away stands elsewhere.
 pub fn shows_when(name: &str) -> String {
-    format!("The conversation shows when {name} is back")
+    format!("The session loads when {name} is back online")
 }
 /// While a line to it is made.
 pub fn connects(computer: &str) -> String {
@@ -259,73 +316,73 @@ pub fn connects(computer: &str) -> String {
 /// Of a letter that was sent in that moment.
 pub(crate) fn line_broke(computer: &str) -> String {
     let (it, to) = if computer.is_empty() { ("it", String::new()) } else { (computer, format!(" to {computer}")) };
-    format!("The line{to} broke. You see here whether it went once {it} is back.")
+    format!("Lost the connection{to}. You'll see whether it was sent once {it} is back online.")
 }
 pub(crate) fn did_not_arrive(computer: &str) -> String {
     let to = if computer.is_empty() { String::new() } else { format!(" to {computer}") };
-    format!("It did not go, the line{to} broke. Press Send again.")
+    format!("Not sent. Lost the connection{to}. Press Send again.")
 }
 
-pub(crate) const FIRST_ONE_WENT: &str = "The first one has gone, with the words before. These have not.";
+pub(crate) const FIRST_ONE_WENT: &str = "The first message was sent with the earlier text. This one wasn't.";
 
 pub(crate) fn of_letter(it: &nova_model::wrote::Wrote, words: &str) -> String {
-    let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
+    let name = if it.says.subject.is_empty() { "Your email" } else { &it.says.subject };
     format!("{name}: {words}")
 }
 
 /// Of a letter that the person sent.
 pub(crate) fn did_not_go(it: &nova_model::wrote::Wrote) -> String {
-    let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
+    let name = if it.says.subject.is_empty() { "Your email" } else { &it.says.subject };
     if it.stage == nova_model::wrote::Stage::Unknown {
-        return format!("Nobody knows whether \"{name}\" went. Look in your mailbox.");
+        return format!("\"{name}\" may have been sent. Check your mailbox.");
     }
-    format!("\"{name}\" came back. {}.", it.wrong.trim_end_matches('.'))
+    format!("\"{name}\" wasn't sent. {}.", it.wrong.trim_end_matches('.'))
 }
 
-pub const COMPUTER_AWAY: &str = "Its computer is away";
+pub const COMPUTER_AWAY: &str = "Its computer is offline";
 /// Of a computer to which no line came about in a minute. It can be awake in a net that lets nothing through.
-pub const SILENT: &str = "Not answering";
+pub const SILENT: &str = "Not responding";
 /// No line came about, and nobody knows whether it is away.
-pub const COMPUTER_SILENT: &str = "Its computer is not answering";
+pub const COMPUTER_SILENT: &str = "Its computer isn't responding";
 /// The computer did not take what they chose, and a question is open.
-pub const CHOOSE_AGAIN: &str = "That did not arrive. Choose again";
-pub const BACK_IN_THE_BOX: &str = "Your words are in its box";
+pub const CHOOSE_AGAIN: &str = "That didn't go through. Choose again";
+pub const BACK_IN_THE_BOX: &str = "Your text is in the message box";
 /// What a later version made and this one has no words for.
 pub const NEWER_ITEM: &str = "Update Nova to see this";
 pub const NEWER_THING: &str = "Update Nova to open this";
 pub const NEWER_ROWS: &str = "Update Nova to see all of it";
 
 /// In the place of the model, until it is known who can answer.
-pub const LOOKS_FOR_AGENTS: &str = "Looking for your agents";
+pub const LOOKS_FOR_AGENTS: &str = "Finding your agents";
 pub const FIND_MODEL: &str = "Find a model";
-pub const FOR_NEW: &str = "Use for new chats";
-pub const FIND: &str = "Find anything";
+pub const FOR_NEW: &str = "Set as default";
+pub const FIND: &str = "Search";
 
 /// Where something counts, a project by its name.
 pub fn in_project(name: &str) -> String {
-    if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
+    if name == NO_PROJECT { "No project".into() } else { format!("In {name}") }
 }
 
 /// Behind the name of one whose program answers and names no model.
 pub fn without_models(it: &nova_model::AgentInfo) -> &'static str {
-    if it.lacks_model() { "has no model yet" } else { "could not load models" }
+    if it.lacks_model() { "has no models yet" } else { "couldn't load models" }
 }
 
 /// The same under its name.
 pub fn without_models_under(it: &nova_model::AgentInfo) -> &'static str {
-    if it.lacks_model() { "Has no model yet" } else { "Could not load models" }
+    if it.lacks_model() { "No models yet" } else { "Couldn't load models" }
 }
 
 /// The same where the words before it say that it is a place.
 pub fn plain_project(name: &str) -> &str {
-    if name == NO_PROJECT { "Without a project" } else { name }
+    if name == NO_PROJECT { "No project" } else { name }
 }
 
 /// In the list of a helper that works where this window does not reach.
-pub const MODELS_ELSEWHERE: &str = "It works on another computer. Its models are chosen there.";
+pub const MODELS_ELSEWHERE: &str = "This runs on another computer. Choose its model there.";
 
 pub fn no_model(find: &str) -> String {
-    format!("No model is called \"{find}\".")
+    format!("No models match \"{find}\".")
 }
 
 /// The address and the name of the page or the file, when what was typed is one and not a message. On one's own computer it
@@ -364,7 +421,7 @@ pub fn door(url: &str) -> Option<u16> {
 /// What was typed names a file, and there is none.
 pub fn no_file(typed: &str) -> Option<String> {
     let gone = files::means_file(typed) && address(typed).is_none();
-    gone.then(|| format!("There is no file {} there.", files::names(&file_link(typed).0).next().unwrap_or(typed)))
+    gone.then(|| format!("Can't find the file {}.", files::names(&file_link(typed).0).next().unwrap_or(typed)))
 }
 
 /// The address and the name of what these words lead to, when they are nothing else. A site of this computer needs no scheme.
@@ -466,24 +523,24 @@ pub fn sign(sign: Sign) -> &'static str {
     match sign {
         Sign::None => "",
         Sign::Works(shape) => doing(shape),
-        Sign::Waits => "Waits",
+        Sign::Waits => "Waiting",
         Sign::NeedsYou => "Needs you",
-        Sign::New => "Done, new",
-        Sign::Seen => "Done, seen",
+        Sign::New => "Done, unread",
+        Sign::Seen => "Done",
         Sign::Limit => "Limit",
         Sign::Stopped => "Failed",
     }
 }
 
 pub const A_QUESTION: &str = "a question";
-pub const ASKS_SOMETHING: &str = "It has a question for you";
+pub const ASKS_SOMETHING: &str = "Has a question for you";
 
 /// What a question is about, behind the name of a project.
 pub fn waits_for_you(ask: &nova_model::Ask) -> &'static str {
     match &ask.kind {
-        _ if ask.window.is_some() => "lend a window",
+        _ if ask.window.is_some() => "share a window",
         _ if ask.needs == Some(Needs::Mouse) => "use your mouse",
-        _ if ask.needs == Some(Needs::Turn) => "your turn",
+        _ if ask.needs == Some(Needs::Turn) => "needs your help",
         AskKind::Permission { tool, .. } => match tool {
             Tool::Run => "run a command",
             Tool::Write => "edit a file",
@@ -504,7 +561,7 @@ pub fn doing(shape: Shape) -> &'static str {
         Shape::Read => "Reading",
         Shape::Write => "Editing",
         Shape::Run => "Running",
-        Shape::Helpers => "Helpers at work",
+        Shape::Helpers => "Helpers working",
     }
 }
 
@@ -513,8 +570,8 @@ pub fn kind(kind: &Kind) -> &'static str {
         Kind::Thread { .. } => "Session",
         Kind::Page { .. } => "Page",
         Kind::Terminal { .. } => "Terminal",
-        Kind::Room => "Room",
-        Kind::Unknown(_) => "Something new",
+        Kind::Room => "Shared session",
+        Kind::Unknown(_) => "New item",
     }
 }
 
@@ -545,12 +602,12 @@ pub(crate) fn verb_of(call: &Call) -> &'static str {
 
 /// Neither of them names anything that it has in hand.
 pub fn says_nothing(line: &str) -> bool {
-    [WAITS, AT_WORK].contains(&line)
+    [WAITS, AT_WORK, AT_WORK_BEFORE].contains(&line)
 }
 
 /// What it does with nothing but its model.
 pub fn is_its_own(line: &str) -> bool {
-    [WAITS, LOOKS, AT_WORK, THINKING, WRITES].contains(&line) || tries(line)
+    [WAITS, LOOKS, AT_WORK, AT_WORK_BEFORE, THINKING, WRITES].contains(&line) || tries(line)
 }
 
 /// Its request got no answer, and its program sends it once more. The engine says why: "Overloaded. Trying again, 2 of 10".
@@ -576,31 +633,33 @@ pub const STARTING: &str = "Starting";
 /// Before its turn begins, when that takes long. As the engine says it.
 pub const LOOKS: &str = "Looking at the project";
 /// It has answered, and says of this moment neither what it thinks nor what it does.
-pub const AT_WORK: &str = "At work";
+pub const AT_WORK: &str = "Working";
+/// The same from a computer with a Nova before 0.0.15.
+const AT_WORK_BEFORE: &str = "At work";
 /// Over the steps of the work that goes on.
 pub const WORKING: &str = "Working";
 /// As the engine says it.
 pub const SHORTENS: &str = "Shortening its memory";
-pub const WRITES: &str = "Writing the answer";
+pub const WRITES: &str = "Writing";
 pub const THOUGHT: &str = "Thought";
-pub const HEARD: &str = "Heard from";
+pub const HEARD: &str = "Reply from";
 pub const FAILED: &str = "failed";
 pub const HALTED: &str = "stopped";
 /// Of a helper that did not get to its end and is decided, alone and behind a number.
-pub const ASIDE: &str = "Set aside";
-pub const PUT_ASIDE: &str = "set aside";
-pub const CUT_OFF: &str = "cut off";
+pub const ASIDE: &str = "Dismissed";
+pub const PUT_ASIDE: &str = "dismissed";
+pub const CUT_OFF: &str = "interrupted";
 /// Behind what is known of a turn whose beginning is not here.
-pub(crate) const MORE_BEFORE: &str = ", and more before";
+pub(crate) const MORE_BEFORE: &str = ", and more earlier";
 /// In the place of a thing that an agent only had by its number.
-pub const GONE: &str = "something that is not there";
+pub const GONE: &str = "something that doesn't exist";
 /// What came of a look for such a thing.
 pub const MISSING: &str = "not found";
 pub const NOT_ALLOWED: &str = "Not allowed";
 /// A question that was left open.
 pub const SKIPPED: &str = "Skipped";
 /// It wanted another browser, and got the page in Nova.
-pub const KEPT: &str = "Kept in Nova";
+pub const KEPT: &str = "Opened in Nova";
 
 pub fn many(n: usize, one: &str, more: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {more}") }
@@ -735,11 +794,11 @@ fn shapes(all: &[&Did]) -> Option<String> {
 pub(crate) fn deed(did: &Did) -> &'static str {
     match did.what {
         _ if did.no.is_none() => did.verb(),
-        What::Opened => "Could not open",
-        What::Read => "Could not read",
-        What::Looked => "Could not look at",
-        What::Drew => "Could not draw on",
-        What::Showed => "Could not show",
+        What::Opened => "Couldn't open",
+        What::Read => "Couldn't read",
+        What::Looked => "Couldn't view",
+        What::Drew => "Couldn't draw on",
+        What::Showed => "Couldn't show",
         _ => did.verb(),
     }
 }
@@ -752,13 +811,13 @@ pub(crate) fn why(did: &Did) -> Option<&'static str> {
         () if deed(did) == did.verb() => FAILED,
         () if has(&["agents only read", "is asked before"]) => "not allowed",
         () if has(&["did not answer in time"]) => "took too long",
-        () if has(&["Nothing was drawn"]) => "a step was wrong",
-        () if has(&["outside of your project", "in a folder of your project"]) => "outside its project",
+        () if has(&["Nothing was drawn"]) => "invalid step",
+        () if has(&["outside of your project", "in a folder of your project"]) => "outside the project",
         () if has(&["There is no", "not there", "is no address"]) => MISSING,
         () if has(&["http or https"]) => "not a web address",
         () if has(&["still open", "things here already", "things this turn"]) => "too many open",
-        () if has(&["has ended"]) => "its turn was over",
-        () => "did not work",
+        () if has(&["has ended"]) => "the turn had ended",
+        () => "failed",
     })
 }
 
@@ -970,10 +1029,10 @@ pub fn end(why: &Why, now: Ms, ahead: Ms) -> Option<String> {
         Why::Stopped | Why::CutOff => String::new(),
         Why::Failed(words) => words.clone(),
         Why::Limit { until: Some(until) } if *until > now => {
-            format!("The plan's limit is reached. {}", opens(*until, now, ahead))
+            format!("Plan limit reached. {}", opens(*until, now, ahead))
         }
-        Why::Limit { until: Some(_) } => "The plan's limit was reached.".into(),
-        Why::Limit { until: None } => "The plan's limit is reached.".into(),
+        Why::Limit { until: Some(_) } => "Plan limit reached.".into(),
+        Why::Limit { until: None } => "Plan limit reached.".into(),
     })
 }
 
@@ -1054,26 +1113,26 @@ fn when(until: Ms, now: Ms, ahead: Ms) -> String {
 
 /// When a plan goes on.
 pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
-    if until <= now { "It is open again.".into() } else { format!("It opens again {}.", when(until, now, ahead)) }
+    if until <= now { "It has reset.".into() } else { format!("Resets {}.", when(until, now, ahead)) }
 }
 
 /// The way on that a session has at the limit of its plan. The computer calls it so and does not know the hour of who reads it.
 pub const GO_ON_THEN: &str = "Go on then";
 
 pub fn goes_on_when(until: Ms, now: Ms, ahead: Ms) -> String {
-    if until <= now { "Go on now".into() } else { format!("Go on {}", when(until, now, ahead)) }
+    if until <= now { "Resume now".into() } else { format!("Resume {}", when(until, now, ahead)) }
 }
 
 /// Once that was pressed.
 pub fn goes_on_itself(until: Ms, now: Ms, ahead: Ms) -> String {
-    if until <= now { "It goes on".into() } else { format!("It goes on by itself {}", when(until, now, ahead)) }
+    if until <= now { "Resuming".into() } else { format!("Resumes automatically {}", when(until, now, ahead)) }
 }
 
 /// The same right under a line that says the hour.
-pub const THEN_BY_ITSELF: &str = "Then it goes on by itself";
+pub const THEN_BY_ITSELF: &str = "Resumes automatically";
 
 /// Takes that back.
-pub const DO_NOT: &str = "Do not";
+pub const DO_NOT: &str = "Cancel";
 
 /// Over a message that waits for that, and goes by itself then.
 pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
@@ -1081,9 +1140,9 @@ pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
     // A narrow window has room for this and "Switch account", and the hour stands at the end.
     // Then it is tried, and tried again when it was refused all the same.
     if until - now < 60_000 {
-        "Plan opens soon".into()
+        "Plan resets soon".into()
     } else {
-        says.replacen("It opens again", "Plan opens", 1).trim_end_matches('.').to_owned()
+        says.replacen("Resets", "Plan resets", 1).trim_end_matches('.').to_owned()
     }
 }
 
@@ -1091,87 +1150,87 @@ pub const SWITCH_NOW: &str = "Switch now";
 
 /// Under a message for somebody else than the one at work.
 pub fn answers_next(name: &str) -> String {
-    format!("{} answers next", name.trim_end())
+    format!("{} replies next", name.trim_end())
 }
 
 /// Under a message that the agent has or gets at once: it reads between two steps.
-pub const READS_SOON: &str = "Reads it after this step";
+pub const READS_SOON: &str = "Sends after this step";
 /// Beside a message that waits for a command, whose name can be as long as a page.
 pub const AFTER_STEP: &str = "After this step";
 /// Its agent has it, and has not read it yet. One word for that, and none once it was read.
 pub const SENT: &str = "Sent";
 /// Under one that was said into the work, once it is read.
-pub const STEERED: &str = "Steered";
+pub const STEERED: &str = "Added to this turn";
 /// What that is.
-pub const WHAT_STEERED: &str = "It read this and went on";
+pub const WHAT_STEERED: &str = "The agent read this while working";
 /// In the "+" of the box, while one works that would take it at once.
-pub const SEND_LATER: &str = "Send when it is done";
+pub const SEND_LATER: &str = "Send when the agent is done";
 /// What "Send now" does.
-pub const WHAT_NOW: &str = "It leaves this step and reads it";
+pub const WHAT_NOW: &str = "Interrupts the agent and sends this now";
 /// Under one that this command keeps it from.
 pub fn reads_after(command: &str) -> String {
-    format!("Reads it after {command}")
+    format!("Sends after {command}")
 }
 
 /// Under one for an agent that hears nothing while it works, and in its box before one sends.
-pub const READS_DONE: &str = "Reads it when it is done";
+pub const READS_DONE: &str = "Sends when the agent is done";
 /// Somebody wanted a message back a moment too late.
-pub const HAS_READ: &str = "It has read this already.";
+pub const HAS_READ: &str = "The agent has already read this.";
 /// It was read while the person changed it, and the changed words stand in the box.
-pub const WAS_READ: &str = "It was read already. Your changed words are in the box.";
+pub const WAS_READ: &str = "The agent has already read it. Your edit is in the message box.";
 /// The same when that window is gone: they stand in the list of what waits.
-pub const CHANGED_LATE: &str = "Changed, not sent";
-pub const WAS_REMOVED: &str = "It was removed elsewhere. Your changed words are in the box.";
-pub const NOT_KEPT: &str = "It is being changed elsewhere. Your words are in the box.";
-pub const ONE_AT_A_TIME: &str = "Another waiting message is still being changed.";
+pub const CHANGED_LATE: &str = "Edited, not sent";
+pub const WAS_REMOVED: &str = "It was removed on another device. Your edit is in the message box.";
+pub const NOT_KEPT: &str = "It's being edited on another device. Your text is in the message box.";
+pub const ONE_AT_A_TIME: &str = "Finish editing the other queued message first.";
 /// Nobody has it yet.
 pub const QUEUED: &str = "Queued";
-pub const WAITS_FOR_YOU: &str = "Waits until you are done";
-pub const CHANGED_ELSEWHERE: &str = "Being changed on another computer";
+pub const WAITS_FOR_YOU: &str = "Paused while you edit";
+pub const CHANGED_ELSEWHERE: &str = "Being edited on another computer";
 /// In a window that was closed, or a computer that went to sleep.
-pub const WERE_CHANGING: &str = "You were changing this";
+pub const WERE_CHANGING: &str = "You were editing this";
 /// Its agent can neither give a message back nor leave it out: under the pointer.
-pub const TOO_LATE: &str = "It is too late to change it";
+pub const TOO_LATE: &str = "Too late to edit";
 
 /// The person wanted a message back that this one had and could not give back.
 pub fn left_out(name: &str) -> String {
-    format!("{name} was told to leave it out")
+    format!("{name} was told to ignore it")
 }
 
 /// The same where nobody knows its name.
-pub const LEFT_OUT: &str = "The agent was told to leave it out";
+pub const LEFT_OUT: &str = "The agent was told to ignore it";
 
 /// What stands under a message that is not simply sent.
 pub fn sent(sent: Sent) -> Option<&'static str> {
     match sent {
         Sent::Starting | Sent::Taken => None,
-        Sent::Waiting => Some("Waits for its turn"),
-        Sent::Unsure => Some("Not sure it was sent"),
+        Sent::Waiting => Some("Queued"),
+        Sent::Unsure => Some("May not have been sent"),
         Sent::NotSent => Some("Not sent"),
-        Sent::TakenBack => Some("Taken back"),
+        Sent::TakenBack => Some("Canceled"),
     }
 }
 
 /// `away`: who is.
 pub fn no_stop(away: &str) -> String {
-    format!("{away}, so nothing there can be stopped now.")
+    format!("Can't stop it. {away}.")
 }
 
 /// The same of what would have begun there.
 pub fn no_start(away: &str) -> String {
-    format!("{away}, so nothing there can be started now.")
+    format!("Can't start it. {away}.")
 }
 
 /// The same of what counts only at once.
 pub fn no_change(away: &str) -> String {
-    format!("{away}, so nothing there was changed.")
+    format!("Nothing changed. {away}.")
 }
 
 /// "Do it now" came too late for these.
 pub fn changed_meanwhile(did: &[String]) -> String {
     match did {
-        [one] => format!("Changed meanwhile, so not done: {one}"),
-        all => format!("Changed meanwhile, so {} presses were not done", all.len()),
+        [one] => format!("Something changed in the meantime. Not done: {one}"),
+        all => format!("Something changed in the meantime. {} actions weren't done", all.len()),
     }
 }
 
@@ -1180,44 +1239,44 @@ pub fn presses_missed<'a>(did: impl Iterator<Item = &'a str>, left: bool) -> Str
     let did: Vec<_> = did.collect();
     match (&did[..], left) {
         ([one], false) => format!("Not sent: {one}"),
-        ([one], true) => format!("No answer: {one}"),
-        (all, false) => format!("{} presses were not sent", all.len()),
-        (all, true) => format!("{} presses were not answered", all.len()),
+        ([one], true) => format!("No response: {one}"),
+        (all, false) => format!("{} actions weren't sent", all.len()),
+        (all, true) => format!("No response to {} actions", all.len()),
     }
 }
 
 /// `is`: "is away", or that it does not answer.
 pub fn lost(computer: &str, is: &str) -> String {
-    format!("{} {is}. This goes on when it is back", or_computer(computer))
+    format!("{} {is}. Continues when it's back online", or_computer(computer))
 }
 
 /// Behind the name of a computer from which nothing comes. Away is only one that said so, or that is known to be.
 pub fn is_gone(silent: bool) -> &'static str {
-    if silent { "is not answering" } else { "is away" }
+    if silent { "isn't responding" } else { "is offline" }
 }
 
 /// Under a message that waits: this command runs before it.
 pub fn waits_behind(command: &str) -> String {
-    format!("Waits for {command}")
+    format!("Waiting for {command}")
 }
 
 pub fn waits_for(computer: &str) -> String {
-    format!("Goes out when {} is back", or_computer(computer))
+    format!("Sends when {} is back online", or_computer(computer))
 }
 
 /// Above the box: other words were typed there.
 pub fn typed_on(device: &str, here_too: bool) -> String {
     let device = if device.is_empty() { "another device" } else { device };
-    if here_too { format!("Also typed on {device}") } else { format!("Typed on {device}") }
+    if here_too { format!("Also edited on {device}") } else { format!("Edited on {device}") }
 }
 
 pub fn not_sent(why: &str) -> String {
     format!("Not sent. {why}")
 }
 
-pub const AWAY: &str = "Away";
+pub const AWAY: &str = "Offline";
 /// What that means, and the same as short as it stands at the box.
-pub const GOES_LATER: &str = "What you write goes out when it is back";
+pub const GOES_LATER: &str = "Messages send when it's back online";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {
@@ -1259,7 +1318,7 @@ pub use crate::usage::weekday;
 pub fn by_itself(at: Ms, now: Ms, ahead: Ms) -> String {
     format!("{BY_ITSELF}, {}", day_alone(at, now, ahead))
 }
-pub const BY_ITSELF: &str = "by itself";
+pub const BY_ITSELF: &str = "automatically";
 
 /// The day alone, as short as one says it.
 pub fn day_alone(at: Ms, now: Ms, ahead: Ms) -> String {
@@ -1319,28 +1378,28 @@ pub fn minutes(ms: Ms) -> String {
 /// What waits in the copy of a helper or came of it. Nothing while there is nothing that a person needs to know.
 pub fn copied(it: &Copied, works: bool, no_env: bool) -> String {
     if let Copying::Goes(_) = it.is {
-        return "goes into the project".into();
+        return "applying to the project".into();
     } else if it.is == Copying::Returns {
-        return "comes out of the project again".into();
+        return "removing from the project".into();
     } else if works && it.back.is_some() {
-        return "settles a clash with the project".into();
+        return "resolving a conflict".into();
     } else if let Some(why) = &it.stuck {
         return why.clone();
     }
     let files = many(it.changed as usize, "file", "files");
     let what = match (it.changed, it.taken) {
-        (1.., Some(_)) => format!("{files} in the project now"),
+        (1.., Some(_)) => format!("{files} applied"),
         (1.., None) => format!("{files} changed"),
-        (0, Some(_)) => "in the project now".into(),
+        (0, Some(_)) => "applied".into(),
         (0, None) => String::new(),
     };
     let left = match &it.left[..] {
         [] => String::new(),
-        [one] => format!("{one} lies only in its copy"),
-        [one, more @ ..] => format!("{one} and {} more lie only in its copy", more.len()),
+        [one] => format!("{one} is only in its copy"),
+        [one, more @ ..] => format!("{one} and {} more are only in its copy", more.len()),
     };
     let large = if it.there() && it.size > LARGE { size(it.size) } else { String::new() };
-    let env = if no_env { "the project's .env is not there".into() } else { String::new() };
+    let env = if no_env { "the project's .env is missing".into() } else { String::new() };
     [what, left, large, env].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
@@ -1350,11 +1409,11 @@ const LARGE: u64 = 500_000_000;
 /// What else there is to know of a copy, for who points at it.
 pub fn copy_told(it: &Copied) -> String {
     if !it.there() {
-        return "Undo takes it out of the project again, into a copy.".into();
+        return "Undo removes the changes from the project and keeps them in a copy.".into();
     }
-    let env = if it.no_env { " The .env of the project is not in it." } else { "" };
-    let left = if it.left.is_empty() { String::new() } else { format!(" Only there: {}.", it.left.join(", ")) };
-    format!("In its own copy of the project, {}.{env}{left}", size(it.size))
+    let env = if it.no_env { " It doesn't include the project's .env." } else { "" };
+    let left = if it.left.is_empty() { String::new() } else { format!(" Only in this copy: {}.", it.left.join(", ")) };
+    format!("In a separate copy of the project, {}.{env}{left}", size(it.size))
 }
 
 /// How much something takes on the disk.
@@ -1413,8 +1472,8 @@ pub fn met(who: &[String]) -> String {
 pub fn took_a_meeting(it: &Met) -> Option<String> {
     match (it.broke, it.long.and_then(took)) {
         (false, long) => long,
-        (true, None) => Some("Broke off".into()),
-        (true, Some(long)) => Some(format!("Broke off after {long}")),
+        (true, None) => Some("Cut short".into()),
+        (true, Some(long)) => Some(format!("Cut short after {long}")),
     }
 }
 
@@ -1424,7 +1483,7 @@ pub const QUIET: Ms = nova_model::SILENT;
 /// Beside what a helper does: nothing while something came of it lately. A step can take its time, and between two of
 /// them nobody knows what its model does.
 pub fn quiet(ms: Ms) -> String {
-    if ms < QUIET { String::new() } else { format!("Quiet for {}", minutes(ms)) }
+    if ms < QUIET { String::new() } else { format!("No activity for {}", minutes(ms)) }
 }
 
 /// The same behind a step that goes on.
@@ -1434,12 +1493,12 @@ pub fn runs_for(ms: Ms) -> String {
 
 /// Where the signs beside it say of whom.
 pub fn at_work_now(count: usize) -> String {
-    format!("{count} at work")
+    format!("{count} working")
 }
 
 /// While one of them is at work. How many they are is said over the box.
 pub fn were_sent(count: usize) -> String {
-    if count == 1 { "Sent a helper".into() } else { "Sent helpers".into() }
+    if count == 1 { "Started a helper".into() } else { "Started helpers".into() }
 }
 
 /// "5 helpers done, 12 min", or "3 of 5 helpers done, 1 failed, 1 stopped, 12 min". Less than a second is no time that anybody asks for.
@@ -1569,11 +1628,7 @@ impl Stand {
     /// And the others: "1 failed, 2 at work, 2 wait", and when it is over "1 failed, 14 min".
     pub fn rest(self, took: Ms) -> String {
         let count = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
-        let goes = [
-            count(self.works, "at work"),
-            count(self.waits, if self.waits == 1 { "waits" } else { "wait" }),
-            count(self.done, "done"),
-        ];
+        let goes = [count(self.works, "working"), count(self.waits, "waiting"), count(self.done, "done")];
         let goes = goes.into_iter().flatten().filter(|_| !self.over());
         let took = took_them(took).filter(|_| self.over());
         let over = self.ends.halted().into_iter().chain(self.ends.put_aside());
@@ -1589,8 +1644,8 @@ pub fn in_short(all: &[Helper]) -> String {
         (1, _) => "1 needs you".into(),
         (2.., _) => format!("{needs} need you"),
         (_, works @ 1..) if works > waits => at_work_now(works - waits),
-        (_, 1) => "1 waits".into(),
-        (_, 2..) => format!("{waits} wait"),
+        (_, 1) => "1 waiting".into(),
+        (_, 2..) => format!("{waits} waiting"),
         _ if ends.done() > 0 => format!("{} done", ends.done()),
         _ => ends.rest().next().unwrap_or_default(),
     }
@@ -1598,7 +1653,7 @@ pub fn in_short(all: &[Helper]) -> String {
 
 /// "3 helpers at work"
 pub fn at_work(helpers: usize) -> String {
-    format!("{} at work", many(helpers, "helper", "helpers"))
+    format!("{} working", many(helpers, "helper", "helpers"))
 }
 
 /// "Waits for Schema", "Waits for 2 helpers", and before that who needs the person.
@@ -1616,8 +1671,8 @@ pub fn waits_for_help(all: &[Helper]) -> String {
 pub fn help_goes_on(all: &[Helper]) -> String {
     match all {
         _ if all.iter().any(|it| it.asks) => waits_for_help(all),
-        [one] => format!("{} goes on", one.does),
-        _ => format!("{} helpers go on", all.len()),
+        [one] => format!("{} is still running", one.does),
+        _ => format!("{} helpers are still running", all.len()),
     }
 }
 
@@ -1627,7 +1682,7 @@ pub fn stop_them(many: usize) -> &'static str {
 }
 
 pub fn waits_for_it(it: &str) -> String {
-    format!("Waits for {it}")
+    format!("Waiting for {it}")
 }
 
 /// The first of these words alone, for the end of a line: "48 s", "5 min", "3 h".
@@ -1665,7 +1720,7 @@ pub fn aged(ms: Ms, plan: &str) -> String {
 
 /// A computer that is silent, by how long. Mostly it sleeps, and from here nobody can tell whether it is off.
 pub fn silent(ms: Ms) -> String {
-    if ms < 60_000 { "does not answer".into() } else { format!("asleep for {}", minutes(ms)) }
+    if ms < 60_000 { "not responding".into() } else { format!("asleep for {}", minutes(ms)) }
 }
 
 /// So long before its end the hour of a limit says enough.
@@ -1711,7 +1766,7 @@ pub fn worked(took: Ms) -> String {
 
 /// Behind the files of a plan, of those beside them: Nova cannot tell whose they are.
 pub fn unsure(files: usize) -> String {
-    format!("and {} that others may have changed", many(files, "file", "files"))
+    format!("and {} that may have been changed by others", many(files, "file", "files"))
 }
 
 /// What a whole plan was: "6 steps in 14 min, 2 by helpers".
@@ -1727,7 +1782,7 @@ pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
         Why::Done if fails => (End::Wrong, after("Ended")),
         Why::Done => (End::Done, worked(took)),
         Why::Stopped => (End::Stopped, after("Stopped")),
-        Why::CutOff => (End::Stopped, after("Cut off")),
+        Why::CutOff => (End::Stopped, after("Interrupted")),
         Why::Failed(_) => (End::Failed, after("Failed")),
         // When it is open again says more than how long it went.
         Why::Limit { .. } => return None,
@@ -1751,13 +1806,13 @@ pub fn gave_up(took: Ms) -> (End, String) {
 /// What came of one time that something happened by itself.
 pub fn came(came: &Came) -> String {
     match came {
-        Came::Runs => "At it".into(),
-        Came::Done(said) if said.is_empty() => "Nothing to say".into(),
+        Came::Runs => "Running".into(),
+        Came::Done(said) if said.is_empty() => "Nothing to report".into(),
         Came::Done(said) => plain_line(said),
-        Came::Wrong(why) => format!("Went wrong: {}", first_line(why)),
+        Came::Wrong(why) => format!("Failed: {}", first_line(why)),
         Came::Stopped => "Stopped".into(),
-        Came::LeftOut { why, times: 1 } => format!("Left out: {}", first_line(why)),
-        Came::LeftOut { why, times } => format!("Left out {times} times: {}", first_line(why)),
+        Came::LeftOut { why, times: 1 } => format!("Skipped: {}", first_line(why)),
+        Came::LeftOut { why, times } => format!("Skipped {times} times: {}", first_line(why)),
     }
 }
 
@@ -1786,39 +1841,41 @@ pub fn effort(id: &str) -> String {
 
 /// Of these computers only names and last lines are found.
 pub fn not_searched(gone: &str) -> String {
-    format!("{gone} Only names and last lines from there are searched.")
+    format!("{gone} Only its session names and last lines are searched.")
 }
 
 /// Why something that was sent is not in the list. `old`: these computers cannot say what was sent.
 pub fn of_sent(sorting: bool, old: Vec<String>) -> Option<String> {
     let has = if old.len() == 1 { "has" } else { "have" };
-    let old = (!old.is_empty()).then(|| format!("{} {has} an older Nova. What you sent there is not here.", and(old)));
-    let sorting = sorting.then(|| "Older mail is still being sorted.".to_owned());
+    let old = (!old.is_empty())
+        .then(|| format!("{} {has} an older version of Nova. Emails sent there aren't shown.", and(old)));
+    let sorting = sorting.then(|| "Still sorting older emails.".to_owned());
     let all: Vec<_> = sorting.into_iter().chain(old).collect();
     (!all.is_empty()).then(|| all.join(" "))
 }
 
 /// `silent`: these do not answer, and nobody knows why.
 pub fn are_away(away: Vec<String>, silent: Vec<String>) -> Option<String> {
-    let says = |all: Vec<String>, how: &str| {
-        let are = if all.len() == 1 { "is" } else { "are" };
-        (!all.is_empty()).then(|| format!("{} {are} {how}.", and(all)))
+    let says = |all: Vec<String>, one: &str, many: &str| {
+        let how = if all.len() == 1 { one } else { many };
+        (!all.is_empty()).then(|| format!("{} {how}.", and(all)))
     };
-    let all: Vec<_> = says(away, "away").into_iter().chain(says(silent, "not answering")).collect();
+    let silent = says(silent, "isn't responding", "aren't responding");
+    let all: Vec<_> = says(away, "is offline", "are offline").into_iter().chain(silent).collect();
     (!all.is_empty()).then(|| all.join(" "))
 }
 
 pub fn who_should(agent: &str) -> String {
-    format!("{agent} does not answer. Who should?")
+    format!("{agent} isn't responding. Choose another agent.")
 }
 
 pub fn not_known(computer: &str) -> String {
-    format!("{computer} was never reached, so nothing can start there yet.")
+    format!("Nova hasn't connected to {computer} yet, so nothing can start there.")
 }
 
-pub const ONLY_READ: &str = "You can read here";
-pub const TO_THE_ROOM: &str = "Write to everybody here";
-pub const TO_THE_ROOM_OR_AGENT: &str = "Write to everybody, or @agent";
+pub const ONLY_READ: &str = "You have read-only access";
+pub const TO_THE_ROOM: &str = "Message everyone here";
+pub const TO_THE_ROOM_OR_AGENT: &str = "Message everyone, or @agent";
 
 /// "34.5k", "903M", "1.2B": three digits at most. Rounded and never cut. `exact` is the same to the last one.
 pub fn tokens(count: u64) -> String {
@@ -1889,13 +1946,14 @@ pub fn used(wrote: Option<u64>, read: Option<u64>) -> Option<String> {
 
 /// How full the context is, for whoever points at its number.
 pub fn context(it: &nova_model::Fill) -> String {
-    let itself = it.mark().map_or(String::new(), |at| format!(", compacts by itself at {:.0}%", at * 100.0));
+    let itself = it.mark().map_or(String::new(), |at| format!(", compacts automatically at {:.0}%", at * 100.0));
     format!("{} of {}{itself}", tokens(it.used), tokens(it.all))
 }
 
 /// What fills an agent's memory, as far as its program says it.
 pub fn fills(it: &nova_model::Fill) -> Vec<(&'static str, u64)> {
-    let all = it.parts.map(|it| [("Talk", Some(it.talk)), ("Files", it.files), ("Tools and rules", Some(it.tools))]);
+    let all =
+        it.parts.map(|it| [("Messages", Some(it.talk)), ("Files", it.files), ("Tools and rules", Some(it.tools))]);
     all.into_iter().flatten().filter_map(|(name, count)| Some((name, count.filter(|n| *n > 0)?))).collect()
 }
 
@@ -2839,10 +2897,10 @@ mod tests {
             (in_short(&all), Stand::helpers(&all, 0).rest(0))
         };
         let same = |it: &str| (it.to_owned(), it.to_owned());
-        assert_eq!(says(&[&works, &works]), same("2 at work"));
-        assert_eq!(says(&[&works, &waits, &waits]), ("1 at work".into(), "1 at work, 2 wait".into()));
-        assert_eq!(says(&[&waits]), same("1 waits"));
-        assert_eq!(says(&[&waits, &waits]), same("2 wait"));
+        assert_eq!(says(&[&works, &works]), same("2 working"));
+        assert_eq!(says(&[&works, &waits, &waits]), ("1 working".into(), "1 working, 2 waiting".into()));
+        assert_eq!(says(&[&waits]), same("1 waiting"));
+        assert_eq!(says(&[&waits, &waits]), same("2 waiting"));
     }
 
     #[test]

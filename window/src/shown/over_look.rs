@@ -53,10 +53,10 @@ fn easter(steps: &str, seen: &str) -> Screen {
 
 /// The plan of its agent is used up. What one says now is heard once it opens.
 pub fn plan_waits() -> Screen {
-    let mut s = easter("ran ls shop => 4 files\nlimit 209", "limit is reached");
+    let mut s = easter("ran ls shop => 4 files\nlimit 209", "limit reached");
     s.window.nova.focus_box();
     s.say("Look at the prices too");
-    s.until("it waits for its plan", |s| s.says(".talk-now").contains("Plan opens"));
+    s.until("it waits for its plan", |s| s.says(".talk-now").contains("Plan resets"));
     s.run(900.0);
     s
 }

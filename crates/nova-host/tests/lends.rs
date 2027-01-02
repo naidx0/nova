@@ -184,7 +184,7 @@ async fn an_agent_gets_the_window_that_the_person_picks_and_only_that() {
     let question = p.w.asks(one)[0].clone();
     assert_eq!(
         (question.text.as_str(), question.window.as_deref()),
-        ("May I use the window \"Invoices\"?", Some("Invoices"))
+        ("Let this agent use the window \"Invoices\"?", Some("Invoices"))
     );
     assert!(p.w.windows.is_empty(), "nothing is lent by asking");
     let it = lent(one, "Invoices 2026");
@@ -306,8 +306,7 @@ async fn the_answered_question_says_whether_one_window_or_the_whole_program_was_
     let mut p = Place::new(Engine::start).await;
     let one = p.thread("Clerk").await;
     let mut all = vec![];
-    for (n, (whole, says)) in
-        [(false, "Lend this window"), (true, "Lend Ledger for this session")].into_iter().enumerate()
+    for (n, (whole, says)) in [(false, "Share window"), (true, "Share Ledger for this session")].into_iter().enumerate()
     {
         let name = ["Invoices", "Budget"][n];
         p.w.say(one, &tool("borrow", json!({"window": name}))).await;
@@ -358,11 +357,7 @@ async fn another_window_of_a_program_that_is_lent_whole_comes_without_a_question
         let AskKind::Choice { options, .. } = &ask.kind else { panic!() };
         options.iter().map(|it| it.label.clone()).collect::<Vec<_>>()
     };
-    assert_eq!(
-        labels(p.w.asks(one)[0]),
-        ["Lend this window", "Not now"],
-        "what is more is offered at the computer alone"
-    );
+    assert_eq!(labels(p.w.asks(one)[0]), ["Share window", "Not now"], "what is more is offered at the computer alone");
 }
 
 /// What a program opens of its own while an agent works in it comes along, and the agent and the talk hear of it.
@@ -393,14 +388,14 @@ async fn a_late_yes_comes_as_the_next_message() {
     let mut p = Place::new(Engine::quick).await;
     let one = p.thread("Clerk").await;
     let said = p.does(one, &tool("borrow", json!({"window": "Invoices"}))).await;
-    assert!(said[0].contains("has not answered yet"), "{said:?}");
+    assert!(said[0].contains("not answered yet"), "{said:?}");
     let it = lent(one, "Invoices");
     p.w.send(Up::Lent(vec![it.clone()]));
     let ask = p.w.asks(one)[0].id;
     p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
     p.w.until("its next turn", |w| w.ends(one).len() == 2).await;
     let log = told(p.folder.path()).join("\n");
-    assert!(log.contains("My answer: Lend this window"), "{log}");
+    assert!(log.contains("My answer: Share window"), "{log}");
     assert!(log.contains(&format!("{} window \"Invoices\" of Ledger", short(it.id.0))), "{log}");
     // It asks for what it has.
     let said = p.does(one, &tool("borrow", json!({"window": "invoices"}))).await;
@@ -462,7 +457,7 @@ async fn in_a_room_nothing_is_lent() {
 
 fn needs(what: Needs) -> LentNeeds {
     let text = match what {
-        Needs::Mouse => "May I use your mouse to press \"Save\"?",
+        Needs::Mouse => "Let Nova use your mouse to press \"Save\"?",
         Needs::Turn => "Type your name, then I go on.",
     };
     LentNeeds { id: AskId::new(), what, text: text.into(), why: "In \"Invoices\", on the computer Till.".into() }
@@ -487,7 +482,7 @@ async fn what_a_window_needs_the_person_for_is_a_question_of_its_thread() {
     let ask = p.w.asks(one)[0].clone();
     assert_eq!((ask.id, &ask.text, &ask.why, ask.needs), (mouse.id, &mouse.text, &mouse.why, Some(Needs::Mouse)));
     let AskKind::Choice { options, free: false, .. } = &ask.kind else { panic!("{ask:?}") };
-    assert_eq!(options.iter().map(|it| &*it.label).collect::<Vec<_>>(), ["Let it press", "Not now"]);
+    assert_eq!(options.iter().map(|it| &*it.label).collect::<Vec<_>>(), ["Allow mouse", "Not now"]);
     let mut other = Window::open(p.folder.path());
     other.until("the list", |w| w.things.get(&one).is_some_and(|t| t.mark == Mark::Asks)).await;
     other.ok(Act::Answer { ask: mouse.id, answer: Answer::Picked(vec![0]) }).await;
@@ -763,7 +758,7 @@ async fn a_guest_does_not_say_yes_to_what_only_the_owner_can_give() {
     let (_, mut guest) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     let said = guest.act(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![0]) }).await;
     assert!(matches!(&said, Outcome::No(no) if no.code == NoCode::Forbidden), "{said:?}");
-    assert!(!guest.all().contains("May I use the window"), "{}", guest.all());
+    assert!(!guest.all().contains("Let this agent use the window"), "{}", guest.all());
     let said = owner.act(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![1]) }).await;
     assert_eq!(said, Outcome::Ok, "the refusal did not answer it");
 }
@@ -903,7 +898,7 @@ async fn a_press_on_a_step_shows_the_lent_window_where_it_is() {
         }
         shows(&mut p.w, 3 + n as u64, thing, InFront::Lent(it.id)).await;
         p.w.until("why", |w| !w.no.is_empty()).await;
-        assert_eq!((p.w.no[0].code, &*p.w.no[0].words), (NoCode::Missing, "It is not lent any more."));
+        assert_eq!((p.w.no[0].code, &*p.w.no[0].words), (NoCode::Missing, "This window is no longer shared."));
     }
     assert_eq!(there.shows.len(), 2, "it hears nothing of that");
 }

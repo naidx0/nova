@@ -6,7 +6,7 @@ const room = el("room")
 const members = el("members")
 const form = el("calling")
 const name = el("myName")
-const role = {owner:"Owner", read:"Can read", write:"Can read and write", ask:"Can write and ask the agent"}
+const role = {owner:"Owner", read:"Can view", write:"Can view and comment", ask:"Can use the agent"}
 let thread, me, was, last
 
 function list() {
@@ -84,8 +84,8 @@ export function people(view, reach, press) {
     el("rename").disabled = !me || reach !== "Here"
     el("leaveRoom").hidden = !guest
     el("leaveRoom").disabled = el("go").disabled = reach === "Connecting" && !cut
-    el("roomNote").textContent = guest && cut ? "Leave to remove this room from your phone." :
-        reach !== "Here" ? "Waiting for the computer." :
+    el("roomNote").textContent = guest && cut ? "Leave to remove this session from your phone." :
+        reach !== "Here" ? "Waiting for the computer" :
         was && was !== me ? "Your name changed. Cancel and check it again." : view.note || ""
     const leave = discard => {
         if (press("leave", {thread, discard})) closeRoom()

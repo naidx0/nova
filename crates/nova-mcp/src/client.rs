@@ -183,7 +183,7 @@ impl Client {
             Reach::Program { command, args } => {
                 let program = find(Path::new(command)).ok_or(NO_PROGRAM.join(command))?;
                 let process = Process::start(&program, args, Path::new(&ready.folder), &ready.with);
-                let process = process.map_err(|e| format!("{command} could not be started: {e}"))?;
+                let process = process.map_err(|e| format!("Couldn't start {command}: {e}"))?;
                 loaded = downloads(command, args);
                 if !loaded {
                     said = Some(process.said.clone());
@@ -236,9 +236,9 @@ impl Client {
                     }
                     () = tokio::time::sleep_until(deadline) => {
                         return Err(Fault::Says(if loaded && deadline >= began + cap {
-                            format!("It was still loading after {}.", span(cap))
+                            format!("Still loading after {}.", span(cap))
                         } else {
-                            format!("It did not answer within {}.", span(start))
+                            format!("It didn't respond within {}.", span(start))
                         }));
                     }
                 }
@@ -283,7 +283,7 @@ impl Client {
         };
         let version = said["protocolVersion"].as_str().unwrap_or_default();
         if !KNOWN.contains(&version) {
-            return Err(Fault::Says("It speaks a version of MCP that Nova does not know.".into()));
+            return Err(Fault::Says("It uses a version of MCP that Nova doesn't support.".into()));
         }
         if let To::Address(address) = &mut self.to {
             address.version = version.into();
@@ -332,7 +332,7 @@ impl Client {
         let mut ended = self.ended.subscribe();
         let answer = tokio::select! {
             answer = self.answer(id, line, silent) => answer,
-            _ = ended.wait_for(|ended| *ended) => Err(Fault::Lost("It was switched off.".into())),
+            _ = ended.wait_for(|ended| *ended) => Err(Fault::Lost("It was turned off.".into())),
         };
         let mut answer = answer.map_err(|fault| match fault {
             Fault::SignIn => Fault::SignIn,
@@ -340,7 +340,7 @@ impl Client {
             Fault::Lost(words) => Fault::Lost(self.hide(words)),
         })?;
         if self.newest && !matches!(answer["resultType"].as_str(), None | Some("complete")) {
-            return Err(Fault::Says("It asks for something that Nova does not give.".into()));
+            return Err(Fault::Says("It requested something Nova doesn't support.".into()));
         }
         // The protocol version and next page cursor stay between us and the service.
         let error = answer["isError"] == true;
@@ -388,7 +388,7 @@ impl Client {
                 let (back, answer) = oneshot::channel();
                 // When nobody takes it, `answer` ends at once.
                 _ = tell.send(Told::Ask { id, line, silent, back });
-                answer.await.unwrap_or_else(|_| Err(Fault::Lost("It has ended.".into())))
+                answer.await.unwrap_or_else(|_| Err(Fault::Lost("It's no longer running.".into())))
             }
             To::Address(address) if address.slack.is_some() => address.slack(&line, silent).await,
             To::Address(address) => address.ask(id, &line, silent).await,
@@ -419,14 +419,14 @@ fn span(time: Duration) -> String {
 }
 
 fn silent(time: Duration) -> Fault {
-    Fault::Lost(format!("It said nothing for {}.", span(time)))
+    Fault::Lost(format!("No response for {}.", span(time)))
 }
 
 /// What an answer holds.
 fn read(mut line: Value) -> Answer {
     if let Some(error) = line.get("error") {
         let words = error["message"].as_str().filter(|words| !words.is_empty());
-        return Err(Fault::Says(words.unwrap_or("The server says that this went wrong.").into()));
+        return Err(Fault::Says(words.unwrap_or("The server reported an error.").into()));
     }
     // Not every address that answers is a server, so this may be a list or a word.
     Ok(line.get_mut("result").map(Value::take).unwrap_or_default())
@@ -497,7 +497,7 @@ async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, fol
         }
     }
     drop(news);
-    let words = format!("It ended by itself{}.", process.last_words().await.trim_end_matches('.'));
+    let words = format!("It quit unexpectedly{}.", process.last_words().await.trim_end_matches('.'));
     for (_, waits) in open {
         _ = waits.back.send(Err(Fault::Lost(words.clone())));
     }
@@ -530,7 +530,7 @@ const CANNOT_REACH: &str = "Can't reach this address. Check your internet connec
 
 /// Its errors would name the address, and that can hold a key.
 fn plain(error: &reqwest::Error) -> String {
-    let words = if error.is_connect() { CANNOT_REACH } else { "The line broke off." };
+    let words = if error.is_connect() { CANNOT_REACH } else { "The connection was lost." };
     words.into()
 }
 
@@ -592,7 +592,7 @@ impl Address {
         let http = http(url)?
             .connect_timeout(Duration::from_millis(ready.patience.start))
             .build()
-            .map_err(|_| "Nova cannot call addresses here.")?;
+            .map_err(|_| "Nova can't connect to addresses here.")?;
         let (head, folder) = (ready.with.clone(), ready.folder.clone());
         let pasted = !head.is_empty() || !ready.secrets.is_empty();
         let access = Mutex::new(ready.access.clone());
@@ -653,14 +653,12 @@ impl Address {
             StatusCode::UNAUTHORIZED if !self.pasted && crate::sign_in::offered(&came) => return Err(Fault::SignIn),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => WANTS_KEY.into(),
             StatusCode::NOT_FOUND if self.session().is_some() => {
-                return Err(Fault::Lost("It forgot this talk.".into()));
+                return Err(Fault::Lost("The server ended the session.".into()));
             }
-            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => "There is no MCP server at this address.".into(),
-            StatusCode::TOO_MANY_REQUESTS => "It was asked too often. Try again later.".into(),
-            status if status.is_redirection() => {
-                "This address sends us elsewhere. Use the one that it leads to.".into()
-            }
-            status => format!("The address answers with the error {}.", status.as_u16()),
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => "No MCP server found at this address.".into(),
+            StatusCode::TOO_MANY_REQUESTS => "Too many requests. Try again later.".into(),
+            status if status.is_redirection() => "This address redirects to another one. Use that one instead.".into(),
+            status => format!("The server returned error {}.", status.as_u16()),
         };
         Err(Fault::Says(words))
     }
@@ -699,7 +697,7 @@ impl Address {
             let Some(more) = more.map_err(|e| Fault::Lost(plain(&e)))? else { break };
             text.extend_from_slice(&more);
             if text.len() > MOST {
-                return Err(Fault::Says("The answer was too long.".into()));
+                return Err(Fault::Says("The response was too long.".into()));
             }
             while events && let Some((event, end)) = event(&text[done..]) {
                 done += end;
@@ -714,7 +712,7 @@ impl Address {
             text.drain(..std::mem::take(&mut done));
         }
         let line = if events { None } else { serde_json::from_slice(&text).ok() };
-        line.map_or_else(|| Err(Fault::Lost("It gave no answer.".into())), read)
+        line.map_or_else(|| Err(Fault::Lost("No response.".into())), read)
     }
 }
 
@@ -836,7 +834,7 @@ async fn only_a_challenge_without_a_pasted_key_offers_browser_sign_in() {
         let Err(words) = opened else { panic!("accepted") };
         assert_eq!(
             words,
-            if signs_in { "Sign in to use this service." } else { "It wants a key, or does not take this one." }
+            if signs_in { "Sign in to use this service." } else { "The API key is missing or wasn't accepted." }
         );
     }
 }

@@ -1,6 +1,6 @@
 // The saved profile names a platform credential. The wrapping key lives only in this session.
 const random = size => crypto.getRandomValues(new Uint8Array(size))
-const unavailable = () => new Error("Nova could not open this device's key store.")
+const unavailable = () => new Error("Couldn't open this device's secure storage.")
 
 export async function unlock(profile, credentials = navigator.credentials) {
     let result

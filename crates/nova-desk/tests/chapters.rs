@@ -195,7 +195,7 @@ fn a_command_that_runs_again_is_one_row_with_what_came_of_the_last_run() {
     for passed in ["44 passed", "45 passed", "46 passed"] {
         w.does(call(Tool::Run, "npm test", passed));
     }
-    assert_eq!(w.opened(), ["Ran the tests, 3 times | 46 passed"]);
+    assert_eq!(w.opened(), ["Ran tests, 3 times | 46 passed"]);
 }
 
 /// "Worked in the terminal says nothing. A command without words of its own shows itself, in the letters of code. Nothing that looks
@@ -221,7 +221,7 @@ fn a_command_without_words_of_its_own_shows_itself() {
     w.does(ran("npm test"));
     w.does(ran("git status"));
     w.opened();
-    let known = [both(&format!("2 times {shown}"), shown), both("Ran the tests", ""), both("Used Git", "")];
+    let known = [both(&format!("2 times {shown}"), shown), both("Ran tests", ""), both("Used Git", "")];
     assert_eq!(code(&w)[..3], known, "what is known by name keeps its words");
     let mut w = Works::new();
     for it in [long, long, "npm test", "git status", "node scripts/list.mjs"] {
@@ -510,7 +510,7 @@ fn what_it_says_before_it_begins_is_the_head_of_what_it_does_then() {
             "[over, shut] I look at how both round. | 2 files read",
             "[over, shut] Now I mend it. | +19 -10",
             "[over] I run the tests. | 46 passed",
-            ". Ran the tests | 46 passed",
+            ". Ran tests | 46 passed",
             "\"Both round once now.\"",
         ]
     );
@@ -541,7 +541,7 @@ fn of_several_sentences_the_last_one_is_the_head() {
 #[test]
 fn a_test_that_nobody_put_right_is_said_at_the_end() {
     for (then, says) in [
-        ("npm test export", (true, "1 test fails")),
+        ("npm test export", (true, "1 test failed")),
         ("npm test receipt", (false, "2 tests passed")),
         ("npm test", (false, "2 tests passed")),
     ] {
@@ -744,7 +744,7 @@ fn what_is_done_is_one_line_that_counts_and_under_it_is_the_one_that_runs() {
 #[test]
 fn a_turn_of_two_hundred_steps_is_two_rows_and_weighs_little() {
     let mut w = Works::new();
-    let known = |w: &Works| w.0.app.desk.weighs().iter().find(|it| it.what == "rows of talks").map_or(0, |it| it.bytes);
+    let known = |w: &Works| w.0.app.desk.weighs().iter().find(|it| it.what == "session rows").map_or(0, |it| it.bytes);
     for n in 0..200 {
         w.does(one(n));
     }
@@ -784,10 +784,10 @@ fn a_step_before_a_helper_that_works_is_in_the_line_that_counts() {
     let helper = w.runs(asks(CallState::Running));
     let counts = "Read 1 file, ran 1 command";
     let sees = w.sees();
-    assert!(sees.len() == 2 && sees[0] == counts && sees[1].contains("Sent a helper"), "{sees:#?}");
+    assert!(sees.len() == 2 && sees[0] == counts && sees[1].contains("Started a helper"), "{sees:#?}");
     w.does(changed("src/pay.rs", 1, 1));
     let sees = w.sees();
-    assert!(sees.len() == 3 && sees[0] == counts && sees[2].contains("Sent a helper"), "{sees:#?}");
+    assert!(sees.len() == 3 && sees[0] == counts && sees[2].contains("Started a helper"), "{sees:#?}");
     w.ends(&helper, asks(CallState::Done));
     w.does(read("src/till.rs"));
     assert_eq!(w.sees().len(), 2, "{:#?}", w.sees());

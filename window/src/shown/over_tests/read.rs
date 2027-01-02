@@ -36,7 +36,7 @@ fn enter_in_the_empty_box_answers_nothing() {
     }
     s.run(400.0);
     assert_eq!(open(&s), "Who may change a day?");
-    assert_eq!(lines(&s), ["Which library?: date-fns", "From when on?: Nothing yet"]);
+    assert_eq!(lines(&s), ["Which library?: date-fns", "From when on?: Not answered"]);
     assert_eq!(s.window.nova.desk.questions(thing(&s)).len(), 3);
 }
 

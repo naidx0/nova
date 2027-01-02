@@ -248,7 +248,7 @@ fn choices(nova: &mut Nova, thing: ThingId, item: ItemId, at: Under) {
                     .keys(keys("\u{2325}\u{23ce}", "Alt+Enter"))
             }),
             it.changes
-                .then(|| line(Icon::Pencil, "Change", move |n| edit(n, thing, item)).keys(keys("\u{23ce}", "Enter"))),
+                .then(|| line(Icon::Pencil, "Edit", move |n| edit(n, thing, item)).keys(keys("\u{23ce}", "Enter"))),
         ],
         vec![
             place
@@ -258,8 +258,7 @@ fn choices(nova: &mut Nova, thing: ThingId, item: ItemId, at: Under) {
                 .filter(|at| at + 1 < moves.len())
                 .map(|_| line(Icon::ChevronDown, "Down", step(true)).keys(keys("\u{2325}\u{2193}", "Alt+\u{2193}"))),
             nova.desk.joins(thing, item).map(|_| {
-                let joins =
-                    line(Icon::Plus, "Join with the one before", move |n| n.act(|d| d.join_waiting(thing, item)));
+                let joins = line(Icon::Plus, "Merge with previous", move |n| n.act(|d| d.join_waiting(thing, item)));
                 joins.keys(keys("\u{2325}\u{21e7}\u{2191}", "Alt+Shift+\u{2191}"))
             }),
         ],
@@ -268,7 +267,7 @@ fn choices(nova: &mut Nova, thing: ThingId, item: ItemId, at: Under) {
         })],
     ]);
     if !all.is_empty() {
-        nova.menu(at, "Message that waits", all);
+        nova.menu(at, "Queued message", all);
     }
 }
 
@@ -320,7 +319,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
                 if ev.button == PointerButton::Secondary { ev.stop() }
             }}>
             <span class="waits-grip" class:none={!moves} aria-hidden="true"></span>
-            <button id={line_id(item)} class="waits-says" title={if changes { "Change it" } else if it.there { words::TOO_LATE } else { "" }} aria-label={format!("Waits: {says}")} aria-disabled={(!changes).to_string()}
+            <button id={line_id(item)} class="waits-says" title={if changes { "Edit" } else if it.there { words::TOO_LATE } else { "" }} aria-label={format!("Queued: {says}")} aria-disabled={(!changes).to_string()}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| {
                     if keys(doc, ev, thing, item) { return }
                     if let Some(Key::Backspace | Key::Delete) = ev.key && changes {
@@ -358,12 +357,12 @@ fn changed_late(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, lat
                 <span class="waits-note"><span class="fades">{words::CHANGED_LATE}</span></span>
                 <span class="waits-acts">
                     <button class="act bare waits-goes-late" aria-label={format!("Send {says}")} on:click={press(move |n| n.act_then_type(|d| _ = d.late_goes(thing, true)))}>"Send"</button>
-                    <button class="act bare waits-drops-late" aria-label={format!("Take away {says}")} on:click={press(move |n| {
+                    <button class="act bare waits-drops-late" aria-label={format!("Discard {says}")} on:click={press(move |n| {
                         if let Some(words) = n.act(|d| d.late_goes(thing, false)) {
                             n.tell_with("Removed", words::UNDO, move |n| n.act(|d| d.late_back(thing, &words)));
                         }
                         n.focus_box();
-                    })}>"Take away"</button>
+                    })}>"Discard"</button>
                 </span>
             </div>
         </div>
@@ -376,13 +375,13 @@ fn changes(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Wai
     let (model, effort) = nova.desk.pick_words_of(thing, edit.pick.as_ref());
     let whole = ui!(retain doc, at =>
         <div class="waits-edit" class:waits-moves={!it.there}>
-            <textarea ref={&mut field} id={field_id(thing)} class="waits-field" rows="1" aria-label="Message that waits"
+            <textarea ref={&mut field} id={field_id(thing)} class="waits-field" rows="1" aria-label="Queued message"
                 on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| n.act(|d| d.edited(thing, |it| it.text = text)))}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| written(doc, ev, thing, item)}></textarea>
             <div class="waits-with">
                 <button class="icon small" title="Add files" aria-label="Add files" on:click={press(move |n| adds(n, thing))}><i:plus/></button>
                 for (i, path) in edit.files.iter().enumerate(), key = path.clone() {
-                    <button class="act chip" title={given::title(nova, path)} aria-label={format!("{}, take away", nova.desk.is_called(path))}
+                    <button class="act chip" title={given::title(nova, path)} aria-label={format!("Remove {}", nova.desk.is_called(path))}
                         on:click={press(move |n| { n.act(|d| d.edited(thing, |it| if i < it.files.len() { it.files.remove(i); })); writes(n, thing); })}><i:{given::of(nova, path)}/><span class="fades">{nova.desk.is_called(path)}</span><i:{Icon::X12} class="small"/></button>
                 }
                 if !it.there {
@@ -393,7 +392,7 @@ fn changes(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Wai
                 if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
                 <span class="waits-ends">
                     <button class="act bare waits-cancel" title="Escape" on:click={press(move |n| n.act_then_type(|d| d.let_go(thing)))}>{words::CANCEL}</button>
-                    <button class="act pill waits-keep" title="Enter" on:click={press(move |n| keeps(n, thing))}>"Keep"</button>
+                    <button class="act pill waits-keep" title="Enter" on:click={press(move |n| keeps(n, thing))}>"Save"</button>
                 </span>
             </div>
         </div>
@@ -444,7 +443,8 @@ fn written(doc: &mut Document, ev: &mut Event, thing: ThingId, item: ItemId) {
 fn adds(nova: &mut Nova, thing: ThingId) {
     if nova.desk.is_far(thing) {
         // They go there with the box, which waits for them.
-        return nova.tell("Add files in the box. Those of a message that waits on another computer stay as they are.");
+        return nova
+            .tell("Add files in the message box. Files of a message queued on another computer can't be changed.");
     }
     let dialog = OpenDialog { multiple: true, ..OpenDialog::default() };
     nova.choose(dialog, move |n, all| {

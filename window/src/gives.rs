@@ -45,10 +45,10 @@ const LEAST: f32 = 32.0;
 /// So near to the left edge of a window without the list one asks for that.
 const EDGE_OF_ALL: f32 = 12.0;
 const LATELY: usize = 8;
-const ASKS: &str = "Who will see it";
-const HOLD_STILL: &str = "Hold still for the sessions";
+const ASKS: &str = "Who can see this";
+const HOLD_STILL: &str = "Hold to see your sessions";
 const ELSEWHERE: &str = "On another computer";
-pub const GONE: &str = "That session is not there any more.";
+pub const GONE: &str = "That session no longer exists.";
 /// The box of a talk says itself what happens there.
 const IN_ROOM: &str = "lands in-room";
 
@@ -101,7 +101,7 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
         |it: &Letter| if it.feed == MAIL { Some(Came::Mail) } else { Some(nova.desk.came().feed(&it.feed)?.kind) };
     let all = |is: Came| letters.iter().all(|it| kind(it) == Some(is));
     if all(Came::Mail) {
-        "letter"
+        "email"
     } else if all(Came::Message) {
         "message"
     } else if all(Came::Meeting) {
@@ -341,9 +341,9 @@ fn talks(nova: &Nova, thing: ThingId) -> bool {
 fn refuses(nova: &Nova, thing: ThingId) -> Option<&'static str> {
     // Only words go into the room of somebody else, and what came to the person is theirs.
     if guest(nova, thing) {
-        return Some("Not your session");
+        return Some("This isn't your session");
     }
-    nova.desk.room(thing).filter(|room| room.may() == May::Read).map(|_| "You can only read")
+    nova.desk.room(thing).filter(|room| room.may() == May::Read).map(|_| "You have read-only access")
 }
 
 fn is_settled(nova: &Nova, thing: ThingId) -> bool {
@@ -385,17 +385,15 @@ pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Opt
             let to = if place == Place::Box { To::Box(thing) } else { To::Line(thing) };
             // In a room it is shared, with a question of its own.
             if let Some(names) = rooms::goes_in(nova, hold, thing) {
-                let says = format!("Let go to share it with {names}");
+                let says = format!("Drop to share with {names}");
                 return Some(is_over(nova, to, says, light, if place == Place::Box { IN_ROOM } else { row }, was));
             }
             if !alone {
                 return None;
             }
-            let no = refuses(nova, thing).or(rooms::of(nova, thing).map(|_| "Not into a room")).or(nova
-                .desk
-                .chip_of(thing, it)
-                .is_none()
-                .then_some(ELSEWHERE));
+            let no = refuses(nova, thing)
+                .or(rooms::of(nova, thing).map(|_| "Can't add this to a shared session"))
+                .or(nova.desk.chip_of(thing, it).is_none().then_some(ELSEWHERE));
             match no {
                 // Over the box of a talk one sees whose it is.
                 Some(_) if place == Place::Box => None,
@@ -460,16 +458,16 @@ fn chips(nova: &mut Nova, thing: ThingId, it: ThingId, goes: bool, began: Option
 
 fn says(nova: &Nova, thing: ThingId) -> String {
     if nova.desk.nova() == Some(thing) {
-        return "Give to Nova".into();
+        return "Send to Nova".into();
     }
     let name = nova.desk.thing(thing).map(|it| it.name.clone());
-    name.map_or_else(|| "Give to the new session".into(), |name| format!("Give to {name}"))
+    name.map_or_else(|| "Send to the new session".into(), |name| format!("Send to {name}"))
 }
 
 /// The same of a row. It can stand under Settled.
 fn says_row(nova: &Nova, thing: ThingId) -> String {
     let says = says(nova, thing);
-    if is_settled(nova, thing) { format!("{says}, back from Settled") } else { says }
+    if is_settled(nova, thing) { format!("{says} and reopen it") } else { says }
 }
 
 /// Of one alone, when it has a page of its own.
@@ -719,7 +717,7 @@ fn back(nova: &mut Nova, thing: ThingId, new: &[String], began: Option<Began>, s
     let paper = nova.desk.paper(thing);
     let files: Vec<String> = paper.files.iter().filter(|it| !new.contains(it)).cloned().collect();
     if files.len() == paper.files.len() {
-        return nova.tell("It does not lie there any more.");
+        return nova.tell("That's no longer there.");
     }
     let empty = files.is_empty() && paper.text.trim().is_empty();
     nova.act(|d| d.attach(thing, files));
@@ -804,9 +802,9 @@ fn lies_there(nova: &mut Nova, thing: ThingId, had: usize, goes: bool, began: Op
         }
         nova.focus_box();
     }
-    let to = says(nova, thing).replacen("Give", "Given", 1);
+    let to = says(nova, thing).replacen("Send", "Sent", 1);
     if new.is_empty() {
-        return nova.tell(format!("{} already", to));
+        return nova.tell(format!("Already {}", to));
     }
     nova.tell_back(to, move |n| back(n, thing, &new, began, settled));
 }
@@ -828,7 +826,7 @@ impl Area for Asks {
         }
         self.of = others(nova, self.thing);
         let (thing, of, yes) = (self.thing, self.of.clone(), Rc::clone(&self.yes));
-        let who = rooms::of(nova, thing).map_or_else(|| "whoever comes in".into(), rooms::names);
+        let who = rooms::of(nova, thing).map_or_else(|| "everyone who joins".into(), rooms::names);
         let says = move |n: &mut Nova| {
             // Somebody came in since it was read, and this is drawn again with their name.
             if others(n, thing) == of {
@@ -838,10 +836,10 @@ impl Area for Asks {
         };
         ui!(retain doc, self.at =>
             <div class="deletes">
-                <p>{format!("Show \"{}\" to {who}?", self.name)}</p>
+                <p>{format!("Share \"{}\" with {who}?", self.name)}</p>
                 <div class="answers two">
-                    <button id="gives-yes" class="act pill main" on:click={press(says)}>"Show"</button>
-                    <button id="gives-no" class="act pill" on:click={press(Nova::shut)}>"Leave"</button>
+                    <button id="gives-yes" class="act pill main" on:click={press(says)}>"Share"</button>
+                    <button id="gives-no" class="act pill" on:click={press(Nova::shut)}>"Cancel"</button>
                 </div>
             </div>
         );
@@ -849,7 +847,7 @@ impl Area for Asks {
 }
 
 /// The menu with all who can have it.
-pub const GIVE: &str = "Give to";
+pub const GIVE: &str = "Send to";
 
 /// The same without a mouse: the last sessions, a new one, Nova, and every other by its name. The table is asked as by hand, so
 /// nobody stands there who would not take it.
@@ -903,7 +901,7 @@ pub fn offers(nova: &Nova, given: Option<Rc<dyn Taken>>, under: Under) -> Option
 /// All that one can do with something that has no other menu.
 pub fn only(nova: &mut Nova, given: Option<Rc<dyn Taken>>, opens: MenuItem, under: Under) {
     let gives = offers(nova, given, under.clone());
-    nova.menu(under, "What to do with it", [opens].into_iter().chain(gives).collect());
+    nova.menu(under, "More options", [opens].into_iter().chain(gives).collect());
 }
 
 /// What stands in the window already, by the keys: a tab, a session, a page.
@@ -1002,8 +1000,8 @@ pub fn state(nova: &Nova, it: &Letter) -> Option<String> {
     use nova_desk::went::Lies;
     match nova.desk.lies(it) {
         Lies::Here | Lies::Comes => None,
-        Lies::Cut => Some("Only the last of it".into()),
+        Lies::Cut => Some("Only the last part".into()),
         Lies::Away(says) => Some(says),
-        Lies::Gone => Some("Not in the Inbox any more".into()),
+        Lies::Gone => Some("No longer in the Inbox".into()),
     }
 }

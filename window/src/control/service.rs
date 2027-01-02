@@ -78,7 +78,7 @@ fn spoken(it: &Server, tool: &str) -> String {
 fn does(reads: usize, changes: usize) -> &'static str {
     match (reads, changes) {
         (0, 0) => "",
-        (_, 0) => "Read only",
+        (_, 0) => "Read-only",
         _ => "Read and change",
     }
 }
@@ -103,13 +103,13 @@ pub fn tools(
     let hidden = it.tools.len() - some.len();
     let folds = open && (reads.len() > READS || changes.len() > CHANGES);
     let closed = it.may() != May::Agents;
-    let words = if folds { "Show fewer".to_owned() } else { format!("Show {hidden} more") };
+    let words = if folds { "Show less".to_owned() } else { format!("Show {hidden} more") };
     ui!(retain doc, at =>
         <div class="tool-list">
-            <div class="skill-line"><h3>"What it can do"</h3><span class="skill-says tool-many">{says}</span></div>
+            <div class="skill-line"><h3>"Tools"</h3><span class="skill-says tool-many">{says}</span></div>
             <div>{|doc: &mut Document, at| may(doc, at)}</div>
             for tool in some.iter(), key = tool.name.clone() {
-                <div class="skill-line tool-one" title={&tool.name}><span class="fades">{spoken(it, &tool.name)}</span>if closed && !tool.reads { <span class="skill-says">"Closed"</span> }</div>
+                <div class="skill-line tool-one" title={&tool.name}><span class="fades">{spoken(it, &tool.name)}</span>if closed && !tool.reads { <span class="skill-says">"Off"</span> }</div>
             }
             if hidden > 0 || folds { <div class="tool-more">{|doc: &mut Document, at| can(doc, at, "tools", &words, move |n| links(n, |page, _| page.tools = (!open).then_some(id)))}</div> }
         </div>
@@ -183,7 +183,7 @@ mod tests {
         }
         assert_eq!(
             [does(61, 27), does(1, 1), does(0, 3), does(2, 0), does(0, 0)],
-            ["Read and change", "Read and change", "Read and change", "Read only", ""]
+            ["Read and change", "Read and change", "Read and change", "Read-only", ""]
         );
     }
 }

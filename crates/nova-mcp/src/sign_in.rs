@@ -30,13 +30,13 @@ use tokio::{
 use url::{Host, Url, form_urlencoded};
 use uuid::Uuid;
 
-const INVALID: &str = "This service did not give Nova the details it needs to sign you in.";
+const INVALID: &str = "This service didn't provide the details needed to sign you in.";
 const DIFFERENT: &str = "The sign-in came from a different service. Start again.";
-const AWAY: &str = "The sign-in service did not answer. Try again.";
-const CLOSED: &str = "Nova could not open the way back from your browser. Try again.";
-const TIMED_OUT: &str = "The time to sign in ran out. Start again.";
-const UNFINISHED: &str = "This service could not finish signing you in. Try again.";
-const NOT_SAVED: &str = "Nova could not read the saved sign-in. Sign in again.";
+const AWAY: &str = "The sign-in service didn't respond. Try again.";
+const CLOSED: &str = "Couldn't return from your browser to Nova. Try again.";
+const TIMED_OUT: &str = "Sign-in timed out. Start again.";
+const UNFINISHED: &str = "This service couldn't sign you in. Try again.";
+const NOT_SAVED: &str = "Couldn't read the saved sign-in. Sign in again.";
 /// The steps, as the log names them.
 const RESOURCE: &str = "what the service says of its sign-in";
 const SERVER: &str = "what the sign-in service says of itself";
@@ -229,7 +229,7 @@ impl Pages {
             return Err(at(DIFFERENT, format!("{SERVER}: another issuer")));
         }
         if !list(&server, "code_challenge_methods_supported").any(|m| m == "S256") {
-            return Err("Nova cannot confirm that this service protects the sign-in code.".into());
+            return Err("Nova can't confirm that this service protects the sign-in code.".into());
         }
         let reads = only_reads(&scope, &list(&server, "scopes_supported").collect::<Vec<_>>());
         let apart = !writes && reads != scope;
@@ -509,7 +509,7 @@ impl Pending {
             ("code_verifier", &self.verifier),
         ];
         let token =
-            self.registration.exchange(&form).await?.ok_or("The service did not accept the sign-in. Start again.")?;
+            self.registration.exchange(&form).await?.ok_or("The service didn't accept the sign-in. Start again.")?;
         self.registration.grant(token, None)
     }
 
@@ -522,7 +522,7 @@ impl Pending {
             let (status, words) = match &code {
                 Some(Ok(_)) => ("200 OK", "Return to Nova to finish signing in."),
                 Some(Err(why)) => ("400 Bad Request", why.says),
-                None => ("400 Bad Request", "This is not the sign-in Nova started."),
+                None => ("400 Bad Request", "This isn't the sign-in Nova started."),
             };
             let response = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{words}",
@@ -555,9 +555,9 @@ impl Pending {
         }
         if let Some(error) = fields.get("error") {
             let says = if error == "access_denied" {
-                "You did not allow Nova to connect."
+                "You didn't allow Nova to connect."
             } else {
-                "Sign-in did not finish. Try again."
+                "Sign-in wasn't completed. Try again."
             };
             return Some(Err(at(says, format!("{BACK}: {}", named(error)))));
         }

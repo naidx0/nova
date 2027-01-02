@@ -246,12 +246,12 @@ fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
     d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
     // A version alone says nothing about which models OpenCode has enabled.
     for (version, signed_in, model, button, about) in [
-        (None, None, None, Some("Install"), "not on this computer, with free models"),
+        (None, None, None, Some("Install"), "not installed, with free models"),
         (Some("2.7.0"), None, Some("opencode/free"), Some("Sign in"), "works without a sign-in"),
         (Some("2.7.0"), None, Some("local/own"), Some("Sign in"), "works without a sign-in"),
-        (Some("2.7.0"), None, None, Some("Sign in"), "has no model yet"),
+        (Some("2.7.0"), None, None, Some("Sign in"), "has no models yet"),
         (Some("2.7.0"), Some(true), Some("partner/one"), None, "signed in"),
-        (Some("2.7.0"), Some(true), None, Some("Try again"), "could not load models"),
+        (Some("2.7.0"), Some(true), None, Some("Try again"), "couldn't load models"),
         (Some("2.7.0"), Some(false), None, Some("Sign in"), "not signed in"),
     ] {
         d.take();
@@ -280,7 +280,7 @@ fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
         let row = Connected::default().stands(&d, Row::Agent(0));
         assert_eq!(row.about, about);
         assert_eq!(row.does.as_ref().map(|it| it.0), button);
-        let also = (about == "has no model yet").then_some(("Try again", Does::Look));
+        let also = (about == "has no models yet").then_some(("Try again", Does::Look));
         assert_eq!(row.also, also, "{about}");
         if button == Some("Sign in") {
             assert_eq!(row.does.unwrap().1, Does::Run("opencode auth login".into()));
@@ -592,7 +592,7 @@ fn a_plan_says_that_it_is_new_and_not_only_a_day() {
     let spans = [(300, 34, now + 7_200_000), (10_080, 62, now + 3 * day), (43_200, 5, now + 20 * day)];
     w.app.desk.hear(&road(0), Down::Plans(vec![used("made-up", now, &spans)]));
     let until: Vec<_> = w.app.desk.plans()[0].limits.iter().map(|it| it.until.clone()).collect();
-    assert!(until.len() == 3 && until.iter().all(|it| it.starts_with("new ")), "{until:?}");
+    assert!(until.len() == 3 && until.iter().all(|it| it.starts_with("resets ")), "{until:?}");
 }
 
 /// The owner drew it anew on 23 December: each plan with all of its stretches, and the computer first at the right. The
@@ -622,7 +622,7 @@ fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_want
         ),
         one("12%", "Processor 12%"),
         one("9.3 GB", "9.3 GB of memory in use"),
-        one("38 GB free", "38 GB free on the disk"),
+        one("38 GB free", "38 GB of disk space free"),
     ];
     assert_eq!(says(&w), all);
     assert!(w.app.desk.numbers(None)[0].nearly);
@@ -646,11 +646,12 @@ fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_want
     assert_eq!(loud(Some([9.44, 926.0])), Some(("9.4 GB free".into(), true)));
     assert_eq!(loud(None), None, "a computer from before this says nothing");
     let disk = &load_meters(&load, Fact::Disk)[0];
-    assert_eq!((&*disk.name, &*disk.words), ("Free on the disk", "38 GB of 494 GB"));
+    assert_eq!((&*disk.name, &*disk.words), ("Free disk space", "38 GB of 494 GB"));
 
     let plan = &w.app.desk.plans()[0];
     let limits: Vec<_> = plan.limits.iter().map(|it| (&*it.name, it.percent, &*it.until)).collect();
-    let anew = [("5 hours", 34, "new in 2 h 00"), ("Week", 91, "new in 2 h 34"), ("Fable", 34, "new in 2 h 00")];
+    let anew =
+        [("5 hours", 34, "resets in 2 h 00"), ("Week", 91, "resets in 2 h 34"), ("Fable", 34, "resets in 2 h 00")];
     assert_eq!((&*plan.about(0), &limits[..]), ("Max", &anew[..]));
     let memory = &load_meters(&load, Fact::Memory)[0];
     assert_eq!((&*memory.words, memory.under.as_deref()), ("9.3 GB", Some("14.7 GB free of 24 GB")));
@@ -1019,7 +1020,7 @@ fn a_hanging_server_says_after_ten_seconds_what_it_waits_for_and_when_it_gives_u
     let _ = c.turn(&w.app.desk, None, 100.0);
     // Under 10 s it says "trying it" and schedules a redraw right at 10 s.
     let turn_mid = c.turn(&w.app.desk, None, 105.0);
-    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "trying it");
+    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "connecting");
     assert!(turn_mid.next.is_some_and(|at| (at - 110.0).abs() < 0.5), "should wake at 10 s: {:?}", turn_mid.next);
     // After 10 s it says what it waits for and when it gives up, and keeps ticking.
     let a = make(prog, "hangs", Reach::Program { command: "hang".into(), args: vec![] }, now - 15_000, false);
@@ -1027,14 +1028,8 @@ fn a_hanging_server_says_after_ten_seconds_what_it_waits_for_and_when_it_gives_u
     w.all[0].write(vec![Row::Server(a), Row::Server(b)], vec![]);
     w.rest();
     let turn_late = c.turn(&w.app.desk, None, 115.0);
-    assert_eq!(
-        c.stands(&w.app.desk, ConnRow::Server(prog)).about,
-        "waiting for its program to answer, gives up in 45 s"
-    );
-    assert_eq!(
-        c.stands(&w.app.desk, ConnRow::Server(addr)).about,
-        "waiting for the server to answer, gives up in 45 s"
-    );
+    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "connecting to its program, 45 s left");
+    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(addr)).about, "connecting to the server, 45 s left");
     assert!(
         turn_late.next.is_some_and(|at| (at - 116.0).abs() < 0.2),
         "should tick while hanging: {:?}",
@@ -1048,7 +1043,7 @@ fn a_hanging_server_says_after_ten_seconds_what_it_waits_for_and_when_it_gives_u
     let loading_late = make(prog, "hangs", Reach::Program { command: "npx".into(), args: vec![] }, now - 15_000, true);
     w.all[0].write(vec![Row::Server(loading_late)], vec![]);
     w.rest();
-    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "loading, gives up in 45 s");
+    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "loading, 45 s left");
 }
 
 /// A service was connected, every look there failed, and its row only said what the service is for.
@@ -1092,12 +1087,12 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
     };
     // While it is tried again there is no tick yet.
     let tried = seen(id, "https://mcp.linear.app/mcp", Works::Trying, Some(true), vec![one("issues", wants())]);
-    let changed = |name: &str| format!("{name} changed its tools. A Nova update brings this back");
+    let changed = |name: &str| format!("{name} changed its tools. This needs a Nova update");
     assert_eq!((tried.0, tried.1), (changed("Linear"), true));
     let mut says = |at: &str, mail, brings| seen(id, at, Works::Yes, mail, brings);
     let (linear, wispr) = ("https://mcp.linear.app/mcp", "https://api.wisprflow.ai/connect/mcp");
     let again = || Some(("Try again", Does::Look));
-    let failed = |many: &str| (format!("Its {many} did not load"), true, again());
+    let failed = |many: &str| (format!("Couldn't load {many}"), true, again());
     assert_eq!(says(linear, Some(true), vec![one("issues", Went::Refused)]), failed("issues"));
     // It wants to be told what Nova does not know. Trying again helps nobody.
     let answers = one("answers", wants());
@@ -1111,7 +1106,7 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
     }
     // It loads, and only an answer would not go there. It says no, and a later one wants more: that is still a no.
     let good = says(linear, Some(true), vec![one("issues", Went::Well), answers.clone()]);
-    assert_eq!(good, ("New issues come to the Inbox".into(), false, None));
+    assert_eq!(good, ("New issues go to the Inbox".into(), false, None));
     assert_eq!(says(linear, Some(true), vec![one("issues", Went::Refused), answers]), failed("issues"));
     for (at, brings, many) in [
         ("https://mcp.notion.com/mcp", vec![one("me", Went::Well), one("pages", Went::NoTool)], "pages"),
@@ -1129,19 +1124,19 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
         let it = says("https://mcp.notion.com/mcp", Some(true), notion(went));
         (it.0, it.1)
     };
-    assert_eq!(part([Went::Refused, Went::Well, Went::Well]), ("Its names did not load".into(), false));
-    assert_eq!(part([Went::Refused, Went::Well, Went::Refused]), ("Its comments did not load".into(), false));
+    assert_eq!(part([Went::Refused, Went::Well, Went::Well]), ("Couldn't load names".into(), false));
+    assert_eq!(part([Went::Refused, Went::Well, Went::Refused]), ("Couldn't load comments".into(), false));
     // The person switched that off, or it never brought anything: agents have it.
-    let agents = || ("Your agents can use it".to_owned(), false, None);
+    let agents = || ("Available to your agents".to_owned(), false, None);
     assert_eq!(says(linear, Some(false), vec![one("issues", wants())]), agents());
     assert_eq!(says(wispr, None, vec![]), agents());
     // Before the first look nobody knows.
-    assert_eq!(says(linear, Some(true), vec![]).0, "Loading its issues");
+    assert_eq!(says(linear, Some(true), vec![]).0, "Loading issues");
     let good = says(linear, Some(true), vec![one("issues", Went::Well), one("comments", Went::Well)]);
-    assert_eq!(good, ("New issues come to the Inbox".into(), false, None), "nobody has counted them here");
+    assert_eq!(good, ("New issues go to the Inbox".into(), false, None), "nobody has counted them here");
     // Talks are the person's own, so with both switches off nobody reads them.
     let slack = says("https://slack.com/api", Some(false), vec![]);
-    assert_eq!((&*slack.0, slack.1), ("nothing uses it", false));
+    assert_eq!((&*slack.0, slack.1), ("not used", false));
 }
 
 /// The hour is one of the wall, and what is days away is not called tomorrow.
@@ -1154,22 +1149,17 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
     let all = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR];
     // It was to be open by now, or is in less than a minute.
     let soon = [now - HOUR, now, now + 59_000, now + 60_000].map(|until| plan_opens(until, now, ahead));
-    assert_eq!(soon, ["Plan opens soon", "Plan opens soon", "Plan opens soon", "Plan opens at 20:01"]);
+    assert_eq!(soon, ["Plan resets soon", "Plan resets soon", "Plan resets soon", "Plan resets at 20:01"]);
     let was = nova_desk::words::end(&nova_model::Why::Limit { until: Some(now) }, now, ahead);
-    assert_eq!(was.as_deref(), Some("The plan's limit was reached."), "nobody knows more than that");
+    assert_eq!(was.as_deref(), Some("Plan limit reached."), "nobody knows more than that");
     let says = all.map(|until| opens(until, now, ahead));
-    assert_eq!(
-        says,
-        [
-            "It is open again.",
-            "It opens again at 21:07.",
-            "It opens again tomorrow at 1:00.",
-            "It opens again in 4 days."
-        ]
-    );
+    assert_eq!(says, ["It has reset.", "Resets at 21:07.", "Resets tomorrow at 1:00.", "Resets in 4 days."]);
     // Over a message that waits for it.
     let says = all.map(|until| plan_opens(until, now, ahead));
-    assert_eq!(says, ["Plan opens soon", "Plan opens at 21:07", "Plan opens tomorrow at 1:00", "Plan opens in 4 days"]);
+    assert_eq!(
+        says,
+        ["Plan resets soon", "Plan resets at 21:07", "Plan resets tomorrow at 1:00", "Plan resets in 4 days"]
+    );
 }
 
 /// Every setting there is, so that a new one is tried here by itself: an agent sets it, and the person takes it back.
@@ -1328,7 +1318,7 @@ fn a_card_says_who_takes_the_computer_and_an_older_engine_leaves_that_out() {
     );
     assert_eq!(
         says(&w, Fact::Network, Some([31e6, 0.0])),
-        own(&[("Network", "2.5 MB/s"), ("Comes in", "2.5 MB/s"), ("Came in, last minute", "31 MB")])
+        own(&[("Network", "2.5 MB/s"), ("Receiving", "2.5 MB/s"), ("Received in the last minute", "31 MB")])
     );
     // Somebody looks again later: the numbers are old and go, and every line stays where the new ones come.
     let mut later = World::new();
@@ -1420,8 +1410,8 @@ fn omp_says_which_plans_it_uses_and_the_list_offers_only_what_it_needs() {
         (it.about, it.bad, does, wrong)
     };
     let more = |words| Some((words, Does::Uses(0)));
-    let nothing = "has nothing to use yet";
-    let wrong = Some((format!("OMP {nothing}"), "Choose"));
+    let nothing = "no account or model yet";
+    let wrong = Some(("OMP needs a plan or model".to_owned(), "Choose"));
     assert_eq!(row(&[]), (nothing.into(), true, more("Choose"), wrong));
     for (models, says) in [
         (&["openai-codex/gpt-6.2-sol"][..], "uses ChatGPT"),
@@ -1496,14 +1486,14 @@ fn a_row_that_says_what_is_wrong_has_the_press_that_changes_it() {
     let look = |it: &Does| *it == Does::Look;
     type Leads<'a> = &'a dyn Fn(&Does) -> bool;
     let all: [(Reach, &[&str], String, &str, Leads); 7] = [
-        (at(), &[], WANTS_KEY.into(), "Give it a key", &key),
-        (at(), &["Authorization"], WANTS_KEY.into(), "Give it a key", &key),
-        (by("fruit"), &["FRUIT_KEY"], format!("FRUIT_KEY {NO_KEY}"), "Give it a key", &key),
+        (at(), &[], WANTS_KEY.into(), "Add key", &key),
+        (at(), &["Authorization"], WANTS_KEY.into(), "Add key", &key),
+        (by("fruit"), &["FRUIT_KEY"], format!("FRUIT_KEY {NO_KEY}"), "Add key", &key),
         (by("npx"), &[], missing("npx"), "Get Node", &page),
         (by("uvx"), &[], missing("uvx"), "Get uv", &page),
         // Only to try again helps here.
-        (at(), &[], "Can't reach this address. Check your internet connection.".into(), "Connect again", &look),
-        (by("fruit"), &[], missing("fruit"), "Connect again", &look),
+        (at(), &[], "Can't reach this address. Check your internet connection.".into(), "Reconnect", &look),
+        (by("fruit"), &[], missing("fruit"), "Reconnect", &look),
     ];
     for (reach, keys, why, says, leads) in all {
         let mut w = World::new();
@@ -1607,22 +1597,28 @@ fn a_limit_says_where_even_use_would_stand_and_how_long_it_lasts_at_this_pace() 
     };
     let is = |part: u16, says: &str| (part, says.to_owned());
     let (week, day) = (10_080, 1_440);
-    assert_eq!(says(week, 34, 2 * DAY, 0), is(7_142, "34% used, 71% of the week is over: at this pace it lasts."));
-    let ends = "90% used, 71% of the week is over: at this pace it ends about Wednesday 1:00.";
+    assert_eq!(
+        says(week, 34, 2 * DAY, 0),
+        is(7_142, "34% used, 71% of the week has passed. At this pace it will last.")
+    );
+    let ends = "90% used, 71% of the week has passed. At this pace it runs out around Wednesday 1:00.";
     assert_eq!(says(week, 90, 2 * DAY, 0), is(7_142, ends));
-    assert_eq!(says(week, 50, 84 * HOUR, 0), is(5_000, "50% used, 50% of the week is over: at this pace it lasts."));
-    let ends = "80% used, 40% of the 5 hours is over: at this pace it ends about 12:30.";
+    assert_eq!(
+        says(week, 50, 84 * HOUR, 0),
+        is(5_000, "50% used, 50% of the week has passed. At this pace it will last.")
+    );
+    let ends = "80% used, 40% of the 5 hours has passed. At this pace it runs out around 12:30.";
     assert_eq!(says(300, 80, 3 * HOUR, 0), is(4_000, ends));
-    let ends = "60% used, 33% of the month is over: at this pace it ends about 30 December.";
+    let ends = "60% used, 33% of the month has passed. At this pace it runs out around 30 December.";
     assert_eq!(says(30 * day, 60, 20 * DAY, 0), is(3_333, ends));
     // By what was used when it was said, and not as if nothing was since.
-    let old = "50% used, 60% of the 5 hours is over: at this pace it ends about 13:00.";
+    let old = "50% used, 60% of the 5 hours has passed. At this pace it runs out around 13:00.";
     assert_eq!(says(300, 50, 2 * HOUR, HOUR), is(6_000, old));
     // One that has just begun, one that is used up, and one that is said to be over by now have no pace.
-    assert_eq!(says(week, 9, 7 * DAY - HOUR, 0), is(59, "9% used, 0% of the week is over."));
-    assert_eq!(says(week, 100, 2 * DAY, 0), is(7_142, "100% used, 71% of the week is over."));
-    assert_eq!(says(300, 90, HOUR, 3 * HOUR), is(8_000, "90% used, 80% of the 5 hours is over."));
-    assert_eq!(says(week, 0, 2 * DAY, 0), is(7_142, "0% used, 71% of the week is over: at this pace it lasts."));
+    assert_eq!(says(week, 9, 7 * DAY - HOUR, 0), is(59, "9% used, 0% of the week has passed."));
+    assert_eq!(says(week, 100, 2 * DAY, 0), is(7_142, "100% used, 71% of the week has passed."));
+    assert_eq!(says(300, 90, HOUR, 3 * HOUR), is(8_000, "90% used, 80% of the 5 hours has passed."));
+    assert_eq!(says(week, 0, 2 * DAY, 0), is(7_142, "0% used, 71% of the week has passed. At this pace it will last."));
     // Where nobody said when it began there is no mark: also of one that would begin with the next word.
     let none = (0, String::new());
     assert_eq!(says(300, 0, 5 * HOUR - 10 * 60_000, 10 * 60_000), none, "nobody used it yet");
@@ -1820,7 +1816,7 @@ fn a_card_says_what_a_plan_counts_in_a_unit_of_its_own() {
             "Extra usage $12.50 of $50",
             "Credits 1,042.5 left",
             "Week 120 of 300 requests",
-            "Monthly limit up to 40 credits new again",
+            "Monthly limit up to 40 credits has reset",
             "Extra usage 0 CHF used"
         ]
     );
@@ -1959,8 +1955,8 @@ fn what_keeps_stopping_stands_at_its_computer() {
     w.app = App::here(1, 1);
     w.rest();
     for (breaks, says) in [
-        (vec!["routines".to_owned()], "keeps stopping: routines"),
-        (vec!["letters".to_owned(), "routines".to_owned()], "keeps stopping: letters and routines"),
+        (vec!["routines".to_owned()], "keeps crashing: routines"),
+        (vec!["letters".to_owned(), "routines".to_owned()], "keeps crashing: letters and routines"),
         (vec![], ""),
     ] {
         w.app.desk.check(0, Part::Here);
@@ -2035,7 +2031,7 @@ fn the_first_screen_offers_a_sign_in_where_opencode_has_no_model_yet() {
     assert!(first.here && first.retry && first.command == "opencode auth login", "{first:?}");
     d.pick(tab, Pick { agent: "opencode".into(), model: None, effort: None });
     let wrong = d.wrong(tab).unwrap();
-    assert_eq!((&*wrong.says, wrong.press), ("OpenCode has no model yet", "Sign in"));
+    assert_eq!((&*wrong.says, wrong.press), ("OpenCode has no models yet", "Sign in"));
 }
 
 #[test]

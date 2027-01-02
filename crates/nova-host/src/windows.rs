@@ -25,7 +25,7 @@ const GUIDE: &str = include_str!("window.md");
 pub const LENDS: &str = "The person lends you now, to read and to run:";
 /// What a person can say to an agent that wants a window. The window of Nova where it is offers its whole program between
 /// them: that is said nowhere else, and lends this one too.
-const LEND: &str = "Lend this window";
+const LEND: &str = "Share window";
 const NOT_NOW: &str = "Not now";
 /// How long the first look at one that was just lent may take.
 const FIRST: Duration = Duration::from_secs(3);
@@ -183,8 +183,8 @@ fn waits(w: &mut Write, thing: ThingId, it: LentNeeds) -> Result<()> {
     } else {
         let choice = |label: &str| Choice { label: label.into(), note: String::new() };
         let options = match it.what {
-            Needs::Mouse => vec![choice("Let it press"), choice("Not now")],
-            Needs::Turn => vec![choice("Let it go on")],
+            Needs::Mouse => vec![choice("Allow mouse"), choice("Not now")],
+            Needs::Turn => vec![choice("Resume")],
         };
         let kind = AskKind::Choice { options, many: false, free: false };
         let (text, why) = (words::clip(&it.text, SAYS), words::clip(&it.why, SAYS));
@@ -296,7 +296,7 @@ impl Host {
         }
         let choice = |label: &str| Choice { label: label.into(), note: String::new() };
         let kind = AskKind::Choice { options: vec![choice(LEND), choice(NOT_NOW)], many: false, free: false };
-        let text = format!("May I use the window \"{}\"?", plain(&window));
+        let text = format!("Let this agent use the window \"{}\"?", plain(&window));
         let come = self.question(thing, id, kind, text, why.to_owned(), Some(window), Wants::Leave).await?;
         let new = self.new_one(thing, &before);
         Ok(match (come, new) {
@@ -308,8 +308,7 @@ impl Host {
             }
             (Held::Came(_), Some(it)) => self.yours(who, "The person lends it to you.", it).await,
             (Held::Came(words), None) if words.ends_with(LEND) => {
-                "The person said yes, but not at the computer where the window is, so it is not lent yet. Ask them to \
-                 press Lend a window there, and end your turn."
+                "The person said yes, but not at the computer where the window is, so it is not lent yet. Ask them to press Let an agent use a window there, and end your turn."
                     .into()
             }
             (Held::Came(words), None) => format!("{words}. Do without that window."),
@@ -325,7 +324,7 @@ impl Host {
             if let Body::Ask(Ask { kind: AskKind::Choice { options, .. }, .. }) = &mut item.body
                 && let Some(yes) = options.first_mut()
             {
-                yes.label = format!("Lend {} for this session", words::line(program));
+                yes.label = format!("Share {} for this session", words::line(program));
                 w.put_item(item)?;
             }
             Ok(())
@@ -465,7 +464,7 @@ impl Host {
                 let core = self.core();
                 let its = self.lends.of(thing).into_iter().find(|(_, it)| it.id == lent);
                 let Some((window, w)) = its.and_then(|(at, _)| Some((at, core.windows.get(&at)?))) else {
-                    return refuse(NoCode::Missing, "It is not lent any more.");
+                    return refuse(NoCode::Missing, "This window is no longer shared.");
                 };
                 let on = w.device.as_ref().and_then(|id| core.devices.iter().find(|it| it.id == *id));
                 let answer = self.hands.wait(id, window, None);
@@ -481,7 +480,7 @@ impl Host {
                 let here = core.windows.iter().filter(|(_, w)| w.is_here() && !w.small);
                 let Some((window, w)) = here.max_by_key(|(at, w)| (w.said, **at)) else {
                     let name = nick.unwrap_or_else(|| self.me.name.clone());
-                    return refuse(NoCode::Late, format!("Nova is not open on {}. Open it there first.", plain(&name)));
+                    return refuse(NoCode::Late, format!("Nova isn't open on {}. Open it there first.", plain(&name)));
                 };
                 let answer = self.hands.wait(id, *window, None);
                 let show = DoHere { id, deed: Deed::Show, place: None, what: Some(page), on: None, to: None };
@@ -494,7 +493,7 @@ impl Host {
         match done {
             Ok(Ok(it)) if it.ok => Ok(on),
             Ok(Ok(it)) => refuse(NoCode::Missing, it.text),
-            _ => refuse(NoCode::Failed, "Nova does not answer there."),
+            _ => refuse(NoCode::Failed, "Nova isn't responding there."),
         }
     }
 }

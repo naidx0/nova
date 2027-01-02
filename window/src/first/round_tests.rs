@@ -200,7 +200,7 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
             b.run(300.0);
             assert!(!b.all(".shop").is_empty() && b.all(".term").is_empty(), "{name}: the list stays in front");
             let says = b.says(&format!("#need-{id}")) + &b.told(&format!("#{id}"));
-            assert!(says.contains("Sign in in your browser") && says.contains("Show it"), "{name}: {says}");
+            assert!(says.contains("Sign in using your browser") && says.contains("Show"), "{name}: {says}");
             assert!(b.all(ROUND).is_empty(), "one alone needs no line of its own");
 
             makers.yes(name);
@@ -259,7 +259,7 @@ fn all_are_signed_in_to_one_after_the_other_with_one_press() {
     let here = [("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)];
     let (mut a, mut b, makers) = two(&[("codex", "Codex")], &here, Some(&site));
     assert_eq!((under(&b, HERE).len(), under(&b, SIGN_IN).len()), (1, 2), "{}", b.says(".shop"));
-    assert!(b.says(".shop-needs").contains("Codex too, on this computer"), "{}", b.says(".shop-needs"));
+    assert!(b.says(".shop-needs").contains("Also Codex, on this computer"), "{}", b.says(".shop-needs"));
     let went = b.window.nova.went.len();
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("codex.began"));
@@ -355,7 +355,7 @@ fn one_that_did_not_come_about_is_said_at_the_end_and_does_not_hold_up_the_other
     waits(&mut b, "the second one", |_| makers.has("grok.began"));
     makers.yes("grok");
     waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && s.window.nova.notes.iter().any(|it| it.contains("Codex")));
-    assert_eq!(b.window.nova.notes.last().unwrap(), "Codex did not sign in. It was stopped");
+    assert_eq!(b.window.nova.notes.last().unwrap(), "Couldn't sign in to Codex. It was canceled");
     assert_eq!(under(&b, SIGN_IN), ["Codex"]);
     waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     a.run(16.0);
@@ -410,14 +410,14 @@ fn what_it_asks_by_itself_waits_while_somebody_writes_and_is_no_yes_by_accident(
     b.press("#connect");
     b.types(&wants_a_key());
     b.key(Key::Enter, Modifiers::default());
-    b.until("what it needs", |s| s.says(".shop").contains("so it needs a key"));
+    b.until("what it needs", |s| s.says(".shop").contains("Add an API key"));
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("codex.began"));
     goes_elsewhere(&mut b);
     b.window.nova.focus_box();
     b.run(64.0);
     makers.yes("codex");
-    waits(&mut b, "it is done", |s| s.says(ROUND).contains("Codex works here now"));
+    waits(&mut b, "it is done", |s| s.says(ROUND).contains("Codex is connected"));
     for _ in 0..8 {
         b.types("word ");
         b.run(1_000.0);
@@ -589,7 +589,7 @@ fn the_last_one_that_fails_is_said_at_once_also_while_somebody_writes() {
     }
     assert!(b.all(ROUND).is_empty(), "{}", b.says(ROUND));
     assert!(
-        b.window.nova.notes.iter().any(|it| it.contains("Grok Build did not sign in")),
+        b.window.nova.notes.iter().any(|it| it.contains("Couldn't sign in to Grok Build")),
         "{:?}",
         b.window.nova.notes
     );
@@ -607,7 +607,7 @@ fn it_waits_too_while_somebody_writes_in_a_web_page() {
     goes_elsewhere(&mut b);
     b.window.nova.act(|d| d.page_has_keyboard(true));
     makers.yes("codex");
-    waits(&mut b, "it is done", |s| s.says(ROUND).contains("Codex works here now"));
+    waits(&mut b, "it is done", |s| s.says(ROUND).contains("Codex is connected"));
     for _ in 0..10 {
         b.run(1_000.0);
         assert!(!makers.has("devin.began"), "they write in that page");
@@ -630,7 +630,7 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     b.leaves();
     b.run(400.0);
     let says = b.says("#whole-card");
-    assert!(says.contains("1 works here, 1 works through Desk, 1 needs a sign-in"), "{says}");
+    assert!(says.contains("1 works here, 1 works via Desk, 1 needs a sign-in"), "{says}");
     a.leaves();
     a.run(400.0);
     assert!(a.all("#whole-card").is_empty(), "{}", a.text());
@@ -664,8 +664,8 @@ fn the_list_and_the_card_say_in_one_sentence_what_works_through_the_other_comput
     b.until("the list", |s| s.says(".shop-side").matches("on Desk").count() == 2);
     b.leaves();
     b.run(400.0);
-    assert_eq!(b.says(".whole-sums"), "1 works here, 2 work through Desk");
-    assert_eq!(b.says("#whole-card").matches("through Desk").count(), 1, "once is enough: {}", b.says("#whole-card"));
+    assert_eq!(b.says(".whole-sums"), "1 works here, 2 work via Desk");
+    assert_eq!(b.says("#whole-card").matches("via Desk").count(), 1, "once is enough: {}", b.says("#whole-card"));
     a.run(16.0);
     drop(makers);
 }
@@ -677,7 +677,7 @@ fn the_card_knows_of_github_also_before_the_list_was_opened() {
     b.leaves();
     b.run(1_000.0);
     let mut b = b.again();
-    waits(&mut b, "both", |s| s.says("#whole-card").contains("1 works through Desk, 1 needs a sign-in"));
+    waits(&mut b, "both", |s| s.says("#whole-card").contains("1 works via Desk, 1 needs a sign-in"));
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("grok.began"));
     makers.yes("grok");

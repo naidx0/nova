@@ -176,7 +176,7 @@ fn nothing_goes_out_that_was_not_seen_or_without_a_sign_in() {
     assert_eq!(send(&w, &seen).unwrap_err().code, NoCode::Late);
     fs::write(w.room.path().join("gh.does"), "out").unwrap();
     let out = w.look(Span::Folder).out.unwrap();
-    assert!(send(&w, &out).unwrap_err().words.contains("not signed in"));
+    assert!(send(&w, &out).unwrap_err().words.contains("isn't signed in"));
     assert_eq!(run(&far, &["branch", "--format=%(refname:short)"]), "main\n", "nothing was sent");
     // There is one already: it has the new commits now, and this is its place.
     fs::write(w.room.path().join("gh.does"), "twice").unwrap();
@@ -251,7 +251,7 @@ fn a_push_sends_the_branch_and_opens_nothing() {
     // Without another place there is nothing to push to, and it says so.
     w.git(&["remote", "remove", "origin"]);
     assert_eq!(push(&w), None);
-    assert!(w.book.push(&seen.head).unwrap_err().words.contains("Add a remote first"));
+    assert!(w.book.push(&seen.head).unwrap_err().words.contains("no remote. Add one first"));
 }
 
 /// An empty repository somewhere gets its first branch by a push, before anybody knows what others start from.
@@ -276,7 +276,7 @@ fn a_new_branch_takes_everything_along_and_never_takes_the_place_of_one() {
     let look = w.look(Span::Folder);
     assert_eq!((look.branch.as_deref(), look.kept), (Some("pay-once"), 1));
     assert_eq!(fs::read_to_string(w.root.join("a.txt")).unwrap(), "one\n");
-    assert!(w.book.branch("main").unwrap_err().words.contains("There is a branch main already"));
+    assert!(w.book.branch("main").unwrap_err().words.contains("A branch named main already exists"));
     for wrong in ["", " ", "a b", "-f", "a..b", "--detach"] {
         assert_eq!(w.book.branch(wrong).unwrap_err().code, NoCode::Invalid, "{wrong}");
     }
@@ -331,7 +331,7 @@ fn commits_of_others_there_are_never_pushed_over() {
     keep_all_and_commit(&w, "One");
     let out = w.look(Span::Folder).out.unwrap();
     for no in [w.book.push(&out.head).unwrap_err(), send(&w, &out).unwrap_err()] {
-        assert!(no.words.contains("has commits on pay that are not here"), "{}", no.words);
+        assert!(no.words.contains("has commits on pay that you don't have"), "{}", no.words);
     }
     assert_eq!(run(&far, &["rev-parse", "pay"]), theirs);
 }

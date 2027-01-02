@@ -282,10 +282,10 @@ fn the_bar_says_how_many_chosen_skills_a_search_hides() {
     s.types("letters");
     s.run(300.0);
     assert_eq!(s.each(".skill .skill-name"), ["letters"]);
-    assert!(s.says(".centre-picked").starts_with("2 chosen, 1 not in sight"), "{}", s.says(".centre-picked"));
+    assert!(s.says(".centre-picked").starts_with("2 selected, 1 not visible"), "{}", s.says(".centre-picked"));
     s.press("#find-skills");
     s.takes_all();
     s.backspace();
     s.run(500.0);
-    assert!(!s.says(".centre-picked").contains("not in sight"), "{}", s.says(".centre-picked"));
+    assert!(!s.says(".centre-picked").contains("not visible"), "{}", s.says(".centre-picked"));
 }

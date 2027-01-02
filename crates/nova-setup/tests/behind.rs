@@ -194,7 +194,7 @@ fn without_a_window_an_engine_that_does_not_answer_gives_way_to_the_one_before()
         // The next window says it.
         let door = t.home.door();
         t.open(&door);
-        t.hears("said Nova 0.2 did not open, so this is 0.1 again.");
+        t.hears("said Nova 0.2 didn't open, so Nova went back to 0.1.");
     }
 }
 

@@ -3,7 +3,7 @@ import {open, seal} from "./vault.mjs"
 import {restore, persist} from "./storage.mjs"
 
 const list = "computers"
-const failed = () => Error("Nova cannot open the saved computers.")
+const failed = () => Error("Couldn't open your saved computers.")
 
 // After leaving the last room the unlock and an empty sealed list still belong to this phone.
 export function paired(records) {

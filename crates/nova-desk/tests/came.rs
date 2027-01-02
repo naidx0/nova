@@ -398,7 +398,7 @@ fn what_a_computer_had_last_is_there_and_read_while_it_is_away() {
     assert_eq!(w.shows(), ["Friday?", "Of the Studio", "Of the Laptop"]);
     let laptop = w.id(1, 1);
     assert_eq!(w.app.desk.is_of(laptop), None, "as long as it may still answer nothing is marked");
-    w.app.desk.hear(&road(1), Down::Bye { words: "It does not answer.".into() });
+    w.app.desk.hear(&road(1), Down::Bye { words: "It isn't responding.".into() });
     assert_eq!(w.app.desk.is_of(laptop), Some("Laptop".to_owned()));
     w.app.desk.open_talk(laptop);
     let open = w.app.desk.came().talk.as_ref().map(|it| it.1[0].text.clone());
@@ -769,7 +769,7 @@ fn a_service_says_in_its_row_how_much_of_it_is_in_the_inbox() {
     assert_eq!(says(12, Went::Well), "12 issues in the Inbox");
     assert_eq!(says(1, Went::Well), "1 issue in the Inbox");
     assert_eq!(says(0, Went::Well), "No new issues");
-    assert_eq!(says(12, Went::NoTool), "12 issues, comments did not load", "what is missing is said, too");
+    assert_eq!(says(12, Went::NoTool), "12 issues, couldn't load comments", "what is missing is said, too");
 }
 
 /// Ten thousand on each of two computers, and half of them are on both:
@@ -1287,7 +1287,7 @@ fn a_letter_from_before_asks_its_mailbox_where_it_is() {
     assert_eq!(w.app.desk.front(), nova_desk::View::Control);
     w.cut(1);
     w.without_the_laptop();
-    w.app.desk.hear(&road(1), Down::Bye { words: "It does not answer.".into() });
+    w.app.desk.hear(&road(1), Down::Bye { words: "It isn't responding.".into() });
     assert_eq!(w.app.desk.place_outside(there), None);
 }
 
@@ -1367,7 +1367,7 @@ fn an_older_computer_that_knows_no_ways_is_named() {
     w.rest();
     assert_eq!(
         w.app.desk.says_of_sent().as_deref(),
-        Some("Laptop has an older Nova. What you sent there is not here.")
+        Some("Laptop has an older version of Nova. Emails sent there aren't shown.")
     );
     w.all[1].came_old = false;
     w.looks();
@@ -1384,12 +1384,12 @@ fn older_mail_that_is_still_sorted_is_said_in_sent() {
     assert_eq!(w.app.desk.says_of_sent(), None);
     w.app.desk.look_for(|it| it.way = Some(MailWay::Sent));
     w.rest();
-    assert_eq!(w.app.desk.says_of_sent().as_deref(), Some("Older mail is still being sorted."));
+    assert_eq!(w.app.desk.says_of_sent().as_deref(), Some("Still sorting older emails."));
     w.all[0].came_old = true;
     w.looks();
     assert_eq!(
         w.app.desk.says_of_sent().as_deref(),
-        Some("Older mail is still being sorted. Studio has an older Nova. What you sent there is not here.")
+        Some("Still sorting older emails. Studio has an older version of Nova. Emails sent there aren't shown.")
     );
     (w.all[0].came_old, w.all[1].came_sorting) = (false, false);
     w.looks();
@@ -1409,7 +1409,7 @@ fn what_was_sent_and_cleared_opens_again() {
         d.came().talks().filter(|it| d.is_unanswered(it)).count()
     });
     assert_eq!(yet(&w), 0);
-    w.app.desk.do_talks(vec![id], DoTalk::New, "Open again");
+    w.app.desk.do_talks(vec![id], DoTalk::New, "Reopen");
     assert_eq!(yet(&w), 1, "at once");
     assert_eq!(w.app.desk.came().talks().next().map(|it| it.stand), Some(Stand::Seen));
     w.rest();
@@ -1554,8 +1554,8 @@ fn the_line_of_a_meeting_says_who_met_and_how_long() {
         (Met { who: who(&["Ada", "Bo"]), long: Some(65 * minute), broke: false }, "Ada and Bo", "1 h 5 min. "),
         (Met { who: who(&["Ada"]), long: Some(2 * 60 * minute), broke: false }, "Ada", "2 h. "),
         (Met { who: who(&["Ada"]), long: Some(40_000), broke: false }, "Ada", "40 s. "),
-        (Met { who: three, long: Some(30 * minute), broke: true }, "Ada Byron and 2 more", "Broke off after 30 min. "),
-        (Met { who: who(&["Ada"]), long: None, broke: true }, "Ada", "Broke off. "),
+        (Met { who: three, long: Some(30 * minute), broke: true }, "Ada Byron and 2 more", "Cut short after 30 min. "),
+        (Met { who: who(&["Ada"]), long: None, broke: true }, "Ada", "Cut short. "),
         (Met { who: vec![], long: None, broke: false }, "Meetings", ""),
     ] {
         assert_eq!(tells(Some(met.clone())), [by, "The harvest", &format!("{about}{last}")], "{met:?}");

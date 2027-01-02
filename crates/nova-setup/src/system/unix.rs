@@ -59,7 +59,7 @@ pub fn unpack(file: &Path) -> io::Result<PathBuf> {
     if !said.status.success() {
         // Half of it would take the last room there is.
         remove(&to)?;
-        return Err(wrong(&said.stderr, "it could not be unpacked"));
+        return Err(wrong(&said.stderr, "it couldn't be unpacked"));
     }
     Ok(to.join(PROGRAM))
 }
@@ -125,7 +125,7 @@ pub fn same(program: &Path, to: &Path) -> io::Result<()> {
         if !said.status.success() {
             // Half of it would take the last room there is.
             remove(&part)?;
-            return Err(wrong(&said.stderr, "it could not be copied"));
+            return Err(wrong(&said.stderr, "it couldn't be copied"));
         }
     }
     // Came from the internet: the person has just allowed it, and the system need not ask again.
@@ -266,7 +266,7 @@ fn a_copy_that_does_not_work_leaves_nothing() {
 /// The words of `ditto` and `cp`. Everything else that hinders them nobody can name.
 #[test]
 fn a_disk_that_is_full_is_told_from_all_else() {
-    let kind = |said: &[u8]| wrong(said, "it could not be unpacked").kind();
+    let kind = |said: &[u8]| wrong(said, "it couldn't be unpacked").kind();
     assert_eq!(kind(b"ditto: Nova.app/Contents/MacOS/nova: No space left on device\n"), io::ErrorKind::StorageFull);
     assert_eq!(kind(b"ditto: Couldn't read PKZip signature\n"), io::ErrorKind::Other);
 }

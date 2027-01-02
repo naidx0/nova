@@ -294,9 +294,9 @@ def all_of_it(folder):
     # From here on there is no encryption but the one in the program: many servers have none, and one that is whole in itself
     # cannot load it.
     docker("exec", box("server"), "sh", "-c", "rm /usr/lib/*/libssl.so*")
-    is_so("Nova 0.1 runs." in said and "There is no key store for this user here" in said, said)
+    is_so("Nova 0.1 is running." in said and "This user has no credential store" in said, said)
     nova("own", "start", program="/try/nova")
-    is_so(nova("server", "status").startswith("Nova 0.1 runs."), "its state")
+    is_so(nova("server", "status").startswith("Nova 0.1 is running."), "its state")
     is_so("runs already" in nova("server", "start"), "a second start changes nothing")
     is_so((len(engines("server")), len(all_that_run("server"))) == (1, 2), f"one engine and what starts it again: {all_that_run('server')}")
 
@@ -342,7 +342,7 @@ def all_of_it(folder):
         passes("server", hours)
         time.sleep(3)
     said = nova("server", "status")
-    is_so("1 question waits for you" in said, said)
+    is_so("1 question is waiting for you" in said, said)
     docker("unpause", box("own"))
     window = Window()
     window.opens(server, thread)
@@ -423,15 +423,15 @@ def all_of_it(folder):
     ask = until("the first half", lambda: [it for it in window.questions() if it["state"] == "open"])[0]
     updates = subprocess.Popen(["docker", *within("server", DOOR["server"], "update")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     said = ""
-    while "because 1 session works" not in said:
+    while "because 1 session is running" not in said:
         line = updates.stdout.readline()
         is_so(line, f"it waits: {said}")
         said += line
     time.sleep(2)
-    is_so(updates.poll() is None and "Nova 0.1 runs." in nova("server", "status"), "the one before runs as long as something works")
+    is_so(updates.poll() is None and "Nova 0.1 is running." in nova("server", "status"), "the one before runs as long as something works")
     window.acts({"answer": {"ask": ask["id"], "answer": "allow"}})
     said += updates.communicate(timeout=120)[0]
-    is_so(updates.returncode == 0 and "Nova 0.2 runs." in said, said)
+    is_so(updates.returncode == 0 and "Nova 0.2 is running." in said, said)
     until("the second half", lambda: "done with it" in window.words())
     window.acts(says(thread, "say in the newer one"))
     until("an answer of it", lambda: "in the newer one" in window.words())
@@ -440,10 +440,10 @@ def all_of_it(folder):
     step("one that does not run makes room for the one before")
     offers(folder, "0.3.0", "0.3.0 ends")
     code, said = nova("server", "update", ok=False, seconds=120)
-    is_so(code == 1 and "Nova 0.3 did not run here, so it is 0.2 again" in said, said)
+    is_so(code == 1 and "Nova 0.3 didn't run here, so Nova went back to 0.2" in said, said)
     window.acts(says(thread, "say still here"))
     until("an answer", lambda: "still here" in window.words())
-    is_so("Nova 0.2 is the newest one" in nova("server", "update"), "the bad one is not fetched again")
+    is_so("Nova 0.2 is the latest version" in nova("server", "update"), "the bad one is not fetched again")
     is_so(not [it for it in listens("server") if it != "tcp 0100007F:1F40"], f"no port waits for the world: {listens('server')}")
     whole = window.words()
 

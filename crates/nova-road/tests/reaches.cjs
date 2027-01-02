@@ -9,7 +9,7 @@ let browser
 before(async () => { browser = await chromium.launch({executablePath:process.env.CHROMIUM}) })
 after(async () => browser?.close())
 
-const CANNOT = "This phone can’t reach the relay."
+const CANNOT = "Can’t connect right now."
 const said = {id:"1", text:"The signs are up.", md:true}
 const view = more => ({current:"one", draft:"", rows:{from:0, gone:0, fresh:[said]}, computer:"Desk", owner:true, reach:"Here",
     threads:[{id:"one", name:"River"}], others:[], settled:[], inbox:{count:[0, 0, 0, 0], rows:[], works:[], learned:[], done:[]}, ...more})
@@ -102,7 +102,7 @@ test("a guest reads the same and can leave then", async t => {
     assert.equal(await page.isDisabled("#leaveRoom"), true, "it may be there in a moment")
     await page.clock.runFor(6000)
     assert.equal(await notice(), CANNOT)
-    assert.equal(await page.textContent("#roomNote"), "Leave to remove this room from your phone.")
+    assert.equal(await page.textContent("#roomNote"), "Leave to remove this session from your phone.")
     await shot(page, "guest-cannot-reach")
     await page.click("#leaveRoom")
     assert.deepEqual((await sent()).map(it => it.action), ["leave"])

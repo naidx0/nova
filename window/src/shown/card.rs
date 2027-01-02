@@ -477,10 +477,10 @@ impl Card {
     fn says(&self, n: usize, question: &Question) -> String {
         let given = self.given(n);
         match () {
-            () if question.field == Field::Never => "No field for this".into(),
+            () if question.field == Field::Never => "Can't ask for this here".into(),
             () if !given.is_empty() => reads(question, given),
             () if self.touched(n).is_some() => words::SKIPPED.into(),
-            () => "Nothing yet".into(),
+            () => "Not answered".into(),
         }
     }
 
@@ -600,7 +600,7 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
             on:focusin={|doc: &mut Document, ev: &mut Event| has_keys(doc, ev, true)} on:focusout={|doc: &mut Document, ev: &mut Event| has_keys(doc, ev, false)}>
             <div class="ask-ground"/>
             if away {
-                <button class="ask-away" aria-expanded={(!left).then_some("false")} title={if left { "Go to it" } else { "Open it again" }}
+                <button class="ask-away" aria-expanded={(!left).then_some("false")} title={if left { "Go to question" } else { "Reopen" }}
                     on:click={|doc: &mut Document, ev: &mut Event| opens_again(doc, ev.current)}>
                     <i class="ask-mark"><i:asks/></i><b class="ask-title fades">{&title}</b>
                     <span class="ask-is">{if left { "Answer below".into() } else if card.form.title.is_empty() { "Not now".into() } else { questions(card.count()) }}</span>
@@ -625,10 +625,10 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
                 if card.whole && card.place.is_some() && over.is_none() {
                     <div class="ask-foot">
                         if card.heard.may {
-                            <button class="act bare" data-does="not-now" title="It goes on without an answer" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { puts_away(doc, ev.current) }}>"Not now"</button>
+                            <button class="act bare" data-does="not-now" title="The agent continues without an answer" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { puts_away(doc, ev.current) }}>"Not now"</button>
                             if card.heard.later { <span class="ask-later fades">{words::READS_DONE}</span> }
                             <button class="act large" class:main={card.is_next()} data-does="send-card" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { sends(doc, ev.current) }}>"Send"</button>
-                        } else { <span class="ask-only">"Only who may ask the agent here can answer"</span> }
+                        } else { <span class="ask-only">"You don't have permission to answer"</span> }
                     </div>
                 }
             }
@@ -664,8 +664,8 @@ fn line(doc: &mut Document, at: NodeId, card: &Card, n: usize, question: &Questi
 fn record(doc: &mut Document, at: NodeId, question: &Question, told: &Told) -> NodeId {
     let open = matches!(told.how, How::Open | How::Never);
     let is = match told.how {
-        How::Open => "Left open".into(),
-        How::Never => "No field for this".into(),
+        How::Open => "Skipped".into(),
+        How::Never => "Can't ask for this here".into(),
         _ => reads(question, question.given(&told.is)),
     };
     ui!(retain doc, at =>
@@ -696,7 +696,7 @@ fn slot(doc: &mut Document, at: NodeId, card: &Card) -> NodeId {
             </div>
             <div class="ask-ways">
                 if card.open() {
-                    <button class="act bare" data-does="skip" title="Leave it open" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { skips(doc, ev.current) }}>"Skip"</button>
+                    <button class="act bare" data-does="skip" title="Skip this question" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { skips(doc, ev.current) }}>"Skip"</button>
                     if !card.whole || card.next().is_some() { <button class="act" data-does="next" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { goes_on(doc, ev.current) }}>"Next"</button> }
                 }
             </div>
@@ -726,7 +726,7 @@ fn control(doc: &mut Document, at: NodeId, card: &Card, n: usize, question: &Que
         Field::File if card.heard.here => file(doc, at, n, typed.filter(|it| !it.is_empty())),
         Field::File => ui!(retain doc, at => <div class="ask-with ask-none">"Add the file to the box below."</div>),
         Field::Never => {
-            ui!(retain doc, at => <div class="ask-with ask-none">"Nova has no field for passwords, cards and keys."</div>)
+            ui!(retain doc, at => <div class="ask-with ask-none">"Nova never asks for passwords, cards or keys here."</div>)
         }
     }
 }
@@ -1588,11 +1588,11 @@ pub fn bubble(doc: &mut Document, at: NodeId, back: &Back) -> NodeId {
     let guessed = back.lines.iter().any(|it| it.how == How::Guessed);
     let rest = match (own.is_empty(), guessed) {
         _ if back.not_now => "Not now",
-        (true, true) => "As you guessed",
-        (true, false) => "All left open",
-        (false, true) if sums => "The rest as it was",
-        (false, true) => "The rest as you guessed",
-        (false, false) if own.len() < back.lines.len() => "The rest left open",
+        (true, true) => "Used the agent's guesses",
+        (true, false) => "All skipped",
+        (false, true) if sums => "The rest unchanged",
+        (false, true) => "The rest as guessed",
+        (false, false) if own.len() < back.lines.len() => "The rest skipped",
         (false, false) => "",
     };
     ui!(retain doc, at =>

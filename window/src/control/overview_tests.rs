@@ -96,12 +96,12 @@ fn a_site_that_one_is_often_at_is_a_reason_and_one_visit_is_none() {
     assert_eq!(s.each(".shop-next .shop-need b"), ["Linear"]);
     let what = s.one(".shop-next .shop-what");
     let gets = s.window.ui.attr(what, "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert_eq!(gets.as_deref(), Some("Let agents read your tickets"));
+    assert_eq!(gets.as_deref(), Some("Let agents read your issues"));
     // Not now is for good, also in a window that begins anew.
     s.press("#next-not-linear");
     s.run(300.0);
     // Nothing moves up under the pointer, so that a second press is not one for what comes after it.
-    assert!(s.says(".shop-next").contains("Not offered again"));
+    assert!(s.says(".shop-next").contains("Won't be suggested again"));
     s.over_nothing();
     s.run(300.0);
     assert!(s.all(".shop-next").is_empty());
@@ -273,7 +273,7 @@ fn without_any_agent_the_page_begins_with_those_that_one_can_get() {
     for wide in [1440.0, 480.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(500.0);
-        assert_eq!(s.each(".shop-side h3")[0], "No agent is on this computer yet", "{wide}");
+        assert_eq!(s.each(".shop-side h3")[0], "No agents installed yet", "{wide}");
         assert_eq!(s.each(".shop-side .shop-way b"), ["Claude Code", "Codex", "Grok Build", "OMP"], "{wide}");
         assert_eq!(s.each(".shop-side .shop-way .act"), ["Install"; 4], "{wide}");
         for it in s.all(".shop-side .shop-way .act") {

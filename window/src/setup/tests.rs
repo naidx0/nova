@@ -30,7 +30,7 @@ fn the_bottom_line_says_that_a_new_one_is_ready_and_nothing_of_one_that_was_not_
     assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
     s.window.nova.my::<Said>().line = refused(true);
     s.run(48.0);
-    assert_eq!(s.says(".foot-news"), "Update did not comeCheck");
+    assert_eq!(s.says(".foot-news"), "Update failedCheck");
 }
 
 /// The two draw from one place, so a change that comes while the settings are open is in both at once, and whole.
@@ -45,16 +45,20 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
     let runs = Runs { threads: 12, programs: vec!["node".into(), "top".into()] };
     let cases: [(&str, &str, &dyn Fn(&mut Said)); 7] = [
         ("Nova 0.0.9 is ready", "Nova 0.0.9 is ready", &|it| it.line = Line::Ready(v)),
-        ("waits for 12 sessions and 2 programs", "It finishes when 12 sessions and 2 programs are done", &|it| {
-            it.engine = Some(runs.clone())
+        (
+            "is waiting for 12 sessions and 2 programs",
+            "The update finishes when 12 sessions and 2 programs are done",
+            &|it| it.engine = Some(runs.clone()),
+        ),
+        ("Updated to 0.0.9", "Latest version", &|it| it.new = Some(v)),
+        ("Not enough disk space for the update", "Not enough disk space for the update", &|it| {
+            it.line = Line::Full("full".into())
         }),
-        ("Now on 0.0.9", "Latest version", &|it| it.new = Some(v)),
-        ("No room for the update", "No room for the update", &|it| it.line = Line::Full("full".into())),
-        ("Update did not come", "Update could not be checked. Nova tries again by itself", &|it| {
+        ("Update failed", "Couldn't check for updates. Nova tries again automatically", &|it| {
             it.line = Line::Refused { why: "why".into(), long: true }
         }),
-        ("0.0.9 did not open here", "0.0.9 did not open here", &|it| it.back = Some((v, false))),
-        ("", "Getting 0.0.9, 40%", &|it| it.look = Look::Comes(v, 40)),
+        ("0.0.9 didn't start", "0.0.9 didn't start", &|it| it.back = Some((v, false))),
+        ("", "Downloading 0.0.9, 40%", &|it| it.look = Look::Comes(v, 40)),
     ];
     for (foot, set, makes) in cases {
         *s.window.nova.my::<Said>() =
@@ -90,7 +94,7 @@ fn that_a_new_one_did_not_open_goes_from_the_bottom_line_at_a_press_and_stays_in
     let said = s.window.nova.my::<Said>();
     (said.back, said.look) = (Some((Version(0, 0, 9), false)), Look::Looked(crate::nova::now()));
     s.run(48.0);
-    let words = format!("0.0.9 did not open here, so {} is back", super::place::built());
+    let words = format!("0.0.9 didn't start, so {} is back", super::place::built());
     assert_eq!(s.says(".foot-news"), format!("{words}OK"));
     s.press("#news-does");
     s.run(48.0);
@@ -162,7 +166,7 @@ fn no_button_about_updates_is_ever_dead() {
         // Below as well one sees what can be pressed: the one that brings the new version most of all.
         assert_eq!(s.each(".foot-news .act.main"), filled, "{name}");
         let words = s.each(".foot-news .act.bare");
-        assert_eq!(words, if name == "new" { vec!["What is new"] } else { vec![] }, "{name}");
+        assert_eq!(words, if name == "new" { vec!["What's new"] } else { vec![] }, "{name}");
         assert_eq!(s.rect(s.one(".foot"))[3], height, "{name}: the line keeps its height");
         for it in s.all(".foot-news .act") {
             let ([_, y, _, h], [_, top, _, all]) = (s.rect(it), s.rect(s.one(".foot")));
@@ -229,15 +233,15 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     let runs =
         |threads, programs: &[&str]| Runs { threads, programs: programs.iter().map(|it| (*it).into()).collect() };
     let words = |it: Runs, sessions: &[&str]| it.words(sessions.iter().map(|it| (*it).into()).collect());
-    assert_eq!(words(runs(1, &[]), &["Fix the login"]), "The update waits for Fix the login");
-    assert_eq!(words(runs(1, &["node"]), &["Fix the login"]), "The update waits for Fix the login and node");
-    assert_eq!(words(runs(2, &["node", "top"]), &["One", "Two"]), "The update waits for One, Two and 2 more");
-    assert_eq!(words(runs(2, &[]), &["One"]), "The update waits for 2 sessions", "one works that has no row");
+    assert_eq!(words(runs(1, &[]), &["Fix the login"]), "The update is waiting for Fix the login");
+    assert_eq!(words(runs(1, &["node"]), &["Fix the login"]), "The update is waiting for Fix the login and node");
+    assert_eq!(words(runs(2, &["node", "top"]), &["One", "Two"]), "The update is waiting for One, Two and 2 more");
+    assert_eq!(words(runs(2, &[]), &["One"]), "The update is waiting for 2 sessions", "one works that has no row");
 
     let mut s = Screen::new();
     super::waits(&mut s.window.nova, Some(runs(0, &["node"])));
     s.run(48.0);
-    assert_eq!(s.says(".foot-news"), format!("{} waits for 1 programFinish now", super::place::built()));
+    assert_eq!(s.says(".foot-news"), format!("{} is waiting for 1 programUpdate now", super::place::built()));
     let (words, says) = (s.one("#engine-changes"), s.one("#foot-says"));
     let (words, says) = (s.rect(words), s.rect(says));
     assert!(words[0] + words[2] <= says[0], "it stands on nothing: {words:?} {says:?}");
@@ -247,14 +251,14 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     s.run(48.0);
     assert!(s.all(".foot-news").is_empty(), "it was said");
     s.sheet("computers");
-    s.until("the way to it", |s| s.says("#update-now") == "Finish now");
-    assert!(s.text().contains("It finishes when 1 program is done"));
+    s.until("the way to it", |s| s.says("#update-now") == "Update now");
+    assert!(s.text().contains("The update finishes when 1 program is done"));
     // On a Mac each thing that Nova may do there says how it stands, too.
     let about = s.one(".update-stands[role=status]");
     let names = s.window.ui.attr(about, "title").and_then(|it| it.text());
     assert_eq!(
         names.as_deref(),
-        Some("The update waits for top. Finish now stops that."),
+        Some("The update is waiting for top. Updating now stops that."),
         "the names are under the pointer"
     );
     s.press("#update-now");
@@ -279,7 +283,7 @@ fn a_shell_in_which_nothing_runs_does_not_hold_up_an_update_and_a_program_in_it_
         std::fs::write(&newer, "another program").unwrap();
         super::change_engine(&s.window.nova, newer);
         if runs {
-            s.until("that it waits", |s| s.says(".foot-news").contains(" waits for 1 program"));
+            s.until("that it waits", |s| s.says(".foot-news").contains(" is waiting for 1 program"));
             assert!(!nobody(s.folder()));
             s.press("#engine-changes");
         }
@@ -311,7 +315,7 @@ fn from_an_older_engine() {
     let began = std::time::Instant::now();
     super::change_engine(&s.window.nova, std::env::current_exe().unwrap());
     // This engine cannot recheck idle shells. Only a person can tell it to finish with one still open.
-    s.until("the choice", |s| s.says(".foot-news").contains(" waits for 1 program"));
+    s.until("the choice", |s| s.says(".foot-news").contains(" is waiting for 1 program"));
     assert!(!nobody(s.folder()));
     s.press("#engine-changes");
     s.until("the old engine to go", |s| nobody(s.folder()) && s.all(".foot-news").is_empty());
@@ -344,7 +348,7 @@ fn a_link_from_outside_shows_what_it_names_and_waits_for_the_list() {
     links(&mut s.window.nova, &link);
     s.until("the first session", |s| s.window.nova.here() == Some(one));
     links(&mut s.window.nova, &["nova://000000".into()]);
-    s.until("that it is gone", |s| s.window.nova.note() == Some("It is not here any more"));
+    s.until("that it is gone", |s| s.window.nova.note() == Some("No longer available"));
     assert_eq!(s.window.nova.here(), Some(one));
 
     // One that starts the window is there before anything else is.
@@ -404,7 +408,7 @@ fn a_newer_program_waits_for_the_turn_of_the_old_engine_and_then_that_one_goes()
     let newer = s.folder().join("newer");
     std::fs::write(&newer, "another program").unwrap();
     super::change_engine(&s.window.nova, newer);
-    s.until("that it waits", |s| s.says(".foot-news").contains(" waits for 1 session"));
+    s.until("that it waits", |s| s.says(".foot-news").contains(" is waiting for 1 session"));
     assert!(!s.says(".answer").contains("The end"), "it is said while the turn runs");
     s.press(".talk .pill.main");
     s.until("the end of the turn", |s| s.says(".answer").contains("The end"));

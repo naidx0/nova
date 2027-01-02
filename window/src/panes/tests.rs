@@ -494,18 +494,18 @@ fn a_talk_has_the_button_of_its_side_and_the_side_the_same_cross() {
             .map(|it| s.window.ui.attr(it, "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(signs(&s, 0), ["More", "Show the side"]);
+    assert_eq!(signs(&s, 0), ["More", "Show side pane"]);
     let thing = s.window.nova.here().unwrap();
     let pane = s.window.nova.desk.tab().unwrap().pane_of(View::Thing(thing)).unwrap();
     s.window.nova.act(|d| d.open_tool(pane, Opens::Changes));
     s.until("the changes beside it", |s| s.all(".pane").len() == 2);
-    assert_eq!(signs(&s, 0), ["More", "Hide the side"], "the tab is this talk: its cross closes it");
-    assert!(signs(&s, 1).contains(&"Hide the side".to_owned()), "{:?}", signs(&s, 1));
+    assert_eq!(signs(&s, 0), ["More", "Hide side pane"], "the tab is this talk: its cross closes it");
+    assert!(signs(&s, 1).contains(&"Hide side pane".to_owned()), "{:?}", signs(&s, 1));
     // Its menu closes this tab, and hides nothing: that has a button of its own.
     let side = s.window.nova.desk.tab().unwrap().tooled_panes()[0];
     s.press(&format!("#more-{side}"));
     let ends = s.each(".pop:not(.closing) .mi").into_iter().filter(|it| it.contains("Close") || it.contains("Hide"));
-    assert_eq!(ends.collect::<Vec<_>>(), ["Close the tab"]);
+    assert_eq!(ends.collect::<Vec<_>>(), ["Close tab"]);
     s.key(Key::Escape, Modifiers::default());
     s.run(200.0);
     // Two talks beside each other are equal, so each can go.
@@ -513,7 +513,7 @@ fn a_talk_has_the_button_of_its_side_and_the_side_the_same_cross() {
     s.until("one again", |s| s.all(".pane").len() == 1);
     s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
     s.until("two", |s| s.all(".pane").len() == 2);
-    assert_eq!(signs(&s, 0), ["More", "Show the side, 1 in it", "Close the pane"]);
+    assert_eq!(signs(&s, 0), ["More", "Show side pane, 1 in it", "Close pane"]);
 }
 
 fn twelve_pages() -> Screen {
@@ -1096,12 +1096,12 @@ fn others_and_all_close_from_the_menu_of_a_tab_and_undo_has_them_back() {
     s.run(300.0);
     asks_tab(&mut s, "localhost:3100", "Close all");
     assert_eq!(s.window.nova.desk.tabs_beside(talk), [View::Thing(id)]);
-    assert!(s.says(".note").starts_with("12 pages closed, and one that runs stays"), "{}", s.says(".note"));
+    assert!(s.says(".note").starts_with("12 pages closed. One is still running and stays open"), "{}", s.says(".note"));
     // Closed by itself it goes on, which is said with the way to stop it.
     s.press(".tool .cross");
     s.run(300.0);
     assert!(s.window.nova.desk.tabs_beside(talk).is_empty());
-    assert!(s.says(".note").contains("still runs.") && s.says("#note-undo") == "Stop", "{}", s.says(".note"));
+    assert!(s.says(".note").contains("is still running.") && s.says("#note-undo") == "Stop", "{}", s.says(".note"));
 }
 
 /// Tabs, pages, drawings and files are closed, letters and questions wait for later, and a session is settled.
@@ -1613,7 +1613,7 @@ fn a_tab_beside_a_session_is_given_only_when_it_is_a_thing_of_its_own() {
         assert!(!all.is_empty(), "{}", s.text());
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);
-        all.iter().any(|it| it.starts_with("Give to"))
+        all.iter().any(|it| it.starts_with("Send to"))
     };
     super::holds::menu(&mut s.window.nova, view, all[1], Under::Node("tabs".into()));
     assert!(!gives(&mut s), "the menu of its tab");

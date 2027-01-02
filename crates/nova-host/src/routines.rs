@@ -45,7 +45,7 @@ const LEFT: &str = "run-left";
 const SITES: &str = "run-sites";
 /// A run that came to nothing without a window, by its routine.
 const NEEDS: &str = "routine-needs-window";
-const OPEN_NOVA: &str = "Open Nova, and it runs.";
+const OPEN_NOVA: &str = "Open Nova to run it.";
 const SOON: &str = "soon";
 const MET: &str = "met";
 /// So many runs a routine shows.
@@ -142,7 +142,7 @@ fn takes(it: &Routine, can: &[String]) -> Option<Pick> {
 }
 
 fn found(w: &Write, id: RoutineId) -> Result<Routine> {
-    w.routine(id)?.map_or_else(|| refuse(NoCode::Missing, "This is not there any more."), Ok)
+    w.routine(id)?.map_or_else(|| refuse(NoCode::Missing, "This no longer exists."), Ok)
 }
 
 /// The run that it is at.
@@ -362,7 +362,7 @@ pub fn perform(w: &mut Write, act: &DoRoutine, nova: ThingId) -> Result<Then> {
         }
         DoRoutine::Limit { id, a_day, minutes } => {
             if !(1..=1_440).contains(a_day) || !(1..=1_440).contains(minutes) {
-                return refuse(NoCode::Invalid, "At least once a day and one minute, at most 1440 of each.");
+                return refuse(NoCode::Invalid, "Enter 1 to 1440 runs a day and 1 to 1440 minutes.");
             }
             let mut it = found(w, *id)?;
             (it.a_day, it.minutes) = (*a_day, *minutes);
@@ -386,7 +386,7 @@ pub fn perform(w: &mut Write, act: &DoRoutine, nova: ThingId) -> Result<Then> {
         DoRoutine::Now { id } => {
             let it = found(w, *id)?;
             if runs(&it).is_some() {
-                return refuse(NoCode::Late, "It is at it already.");
+                return refuse(NoCode::Late, "It's already running.");
             }
             soon(w, *id, String::new())?;
             // So that whoever watches the rows hears of it.
@@ -429,12 +429,12 @@ pub fn put(
     name: Option<&str>,
 ) -> Result<Routine> {
     if what.is_empty() || what.len() > SENTENCE {
-        return refuse(NoCode::Invalid, "Say in a sentence or two what to do.");
+        return refuse(NoCode::Invalid, "Describe what to do in a sentence or two.");
     }
     if let Some(project) = project
         && w.workspace(project)?.is_none()
     {
-        return refuse(NoCode::Missing, "This project is not there any more.");
+        return refuse(NoCode::Missing, "This project no longer exists.");
     }
     let mut it = match w.row(id.0)? {
         None => Routine::new(id, what.clone(), when.clone(), project, w.now),
@@ -621,9 +621,7 @@ impl Host {
         can.sort_by_key(|agent| own.as_ref().is_none_or(|own| own.agent != agent.name()));
         let plain = |agent: &Arc<dyn Agent>| Pick { agent: agent.name().into(), model: None, effort: None };
         let Some(first) = can.first() else {
-            return Err(
-                "No agent on this computer can be told to ask before it acts, so nothing runs by itself.".into()
-            );
+            return Err("No agent on this computer can be set to ask first, so routines can't run.".into());
         };
         let own = own.filter(|own| own.agent == first.name());
         let (mut models, mut sizes, mut there, price) = (vec![], vec![], None, self.price());
@@ -767,7 +765,7 @@ impl Look<'_, '_> {
                     return self.leaves(thing.id);
                 }
                 if behind.again >= AGAIN {
-                    self.wrong(it, with("It was cut off again and again in the middle.", 200), None)?;
+                    self.wrong(it, with("It was interrupted several times.", 200), None)?;
                     return self.leaves(id);
                 }
                 let item = ItemId::new();
@@ -782,7 +780,7 @@ impl Look<'_, '_> {
                 return Ok(());
             }
             Some((Why::Failed(words), _)) => self.wrong(it, with(words, 200), Some(&behind))?,
-            Some((Why::Limit { .. }, _)) => self.wrong(it, with("The plan's limit is reached.", 200), None)?,
+            Some((Why::Limit { .. }, _)) => self.wrong(it, with("Plan limit reached.", 200), None)?,
             Some((Why::Stopped, _)) | None => self.came(it, Came::Stopped),
             // Its agent may call that done or not. Nothing was, and it does not count for how often it may run.
             Some((Why::Done, _)) if needs => {
@@ -874,7 +872,7 @@ impl Look<'_, '_> {
         if it.chosen
             && let Some((Pick { model: Some(model), .. }, _)) = by.filter(|(by, crew)| crew.lost(by))
         {
-            self.came(it, Came::Wrong(format!("{model} is gone. Choose another model for it.")));
+            self.came(it, Came::Wrong(format!("{model} is no longer available. Choose another model.")));
         }
         if !it.chosen && by.is_some_and(|(by, crew)| crew.price(by).is_none()) {
             it.pick = None;
@@ -902,10 +900,10 @@ impl Look<'_, '_> {
     /// it.
     fn tell(&mut self, it: &Routine, thing: Option<ThingId>, text: &str) -> Result<()> {
         let why = match it.when {
-            When::Red => "a check went red".into(),
-            When::Review => "somebody asked for a review".into(),
+            When::Red => "a check failed".into(),
+            When::Review => "someone asked for a review".into(),
             // Only what the clock began has a day.
-            When::At { .. } if it.runs.first().is_some_and(|run| run.day.is_none()) => "tried by you".into(),
+            When::At { .. } if it.runs.first().is_some_and(|run| run.day.is_none()) => "started by you".into(),
             _ => it.when.words(),
         };
         let name = format!("{}, {}, {why}", it.called(), time(clock::minute(self.w.now, &here)));
@@ -926,12 +924,12 @@ impl Look<'_, '_> {
     /// Whom the person chose, or whom it had the last time, else the smallest there is.
     fn who_does(&self, it: &mut Routine) -> std::result::Result<Pick, String> {
         if it.chosen && takes(it, &self.can).is_some_and(|pick| !self.can.contains(&pick.agent)) {
-            return Err("This agent cannot be told to ask before it acts. Choose another one for it.".into());
+            return Err("This agent can't be set to ask first. Choose another one.".into());
         }
         if let Some(pick) = takes(it, &self.can) {
             return Ok(pick);
         }
-        let Some(who) = &self.who else { return Err("Nobody said who is there.".into()) };
+        let Some(who) = &self.who else { return Err("No agents found yet.".into()) };
         let crew = who.as_ref().map_err(Clone::clone)?;
         it.pick = crew.sizes.first().map(|it| it.0.clone());
         Ok(it.pick.clone().unwrap_or_else(|| crew.usual.clone()))
@@ -954,12 +952,13 @@ impl Look<'_, '_> {
             return Ok(());
         }
         if runs(it).is_some() {
-            left_out(it, now, day, "It was still at the one before.".into());
+            left_out(it, now, day, "The previous run was still going.".into());
         } else if self.needs(it)? {
             left_out(it, now, day, OPEN_NOVA.into());
         } else if now - due > DAY {
             left_out(it, now, day, format!("It was due {}, more than a day ago.", said(due, now)));
-            let words = format!("This was due {}, and the computer was off. I did not do it so late.", said(due, now));
+            let words =
+                format!("This was due {}, but the computer was off. Skipped because it's too late.", said(due, now));
             self.tell(it, None, &words)?;
         } else {
             self.begin(it, (day, late), String::new(), None)?;
@@ -984,10 +983,10 @@ impl Look<'_, '_> {
             it.today = (today, 0);
         }
         if it.today.1 >= it.a_day {
-            let why = format!("It ran {} times today, and more is not allowed.", it.a_day);
+            let why = format!("It already ran {} times today, which is its limit.", it.a_day);
             if !brought.is_empty() {
                 // Else nobody would know that it happened.
-                self.tell(it, None, &format!("{why} So I did not look at this: {}", words::line(&brought)))?;
+                self.tell(it, None, &format!("{why} Skipped: {}", words::line(&brought)))?;
             }
             left_out(it, now, day, why);
             return Ok(());
@@ -1087,11 +1086,11 @@ pub fn list(w: &Write) -> Result<Vec<String>> {
     let line = |it: &Routine| {
         let state = match (&it.paused, it.runs.first().map(|run| &run.came)) {
             (Some(Paused::ByYou), _) => "paused".into(),
-            (Some(Paused::WentWrong(why)), _) => format!("paused, it went wrong: {why}"),
+            (Some(Paused::WentWrong(why)), _) => format!("paused, failed: {why}"),
             (None, None) => "on, has not run yet".into(),
             (None, Some(Came::Runs)) => "at it now".into(),
             (None, Some(Came::Done(says))) => format!("on, the last time: {says}"),
-            (None, Some(Came::Wrong(why))) => format!("on, the last time it went wrong: {why}"),
+            (None, Some(Came::Wrong(why))) => format!("on, last run failed: {why}"),
             (None, Some(Came::Stopped)) => "on, the last time the person stopped it".into(),
             (None, Some(Came::LeftOut { why, .. })) => format!("on, left out: {why}"),
         };

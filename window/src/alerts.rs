@@ -536,7 +536,8 @@ mod tests {
             s.run(300.0);
             assert_eq!(sent(&mut s), [""; 0]);
             let at = s.window.nova.desk.now();
-            let letter = Talk { id: 1, title: "Keys".into(), who: "Iris".into(), at, waits: true, ..Talk::default() };
+            let letter =
+                Talk { id: 1, title: "Shortcuts".into(), who: "Iris".into(), at, waits: true, ..Talk::default() };
             s.window.nova.act(|d| d.hear("other", Down::Waits(vec![letter])));
             assert_eq!((sent(&mut s), s.window.nova.desk.waiting().count()), (vec![], 1), "nobody has said yet where");
             let got = Got::Inbox(GotBrain::Tells(if at_that_one { on } else { here }));
@@ -568,7 +569,7 @@ mod tests {
     fn a_message_of_the_system_says_the_same_of_each_kind_as_every_other_place() {
         use nova_desk::notice::Tells;
         let kinds = [
-            ("ask rm -r old", Tells::Asks, "May I run this?", "Allow, Do not allow, Later"),
+            ("ask rm -r old", Tells::Asks, "Allow this command?", "Allow, Don't allow, Later"),
             ("choose No refund, As a voucher", Tells::Question, "", "No refund, As a voucher, Later"),
             ("fail The disk is full.", Tells::Failed, "", ""),
             ("say The prices are rounded.", Tells::Done, "Done", ""),
@@ -631,7 +632,7 @@ mod tests {
                 if wide < 1440.0 {
                     let heard =
                         s.window.ui.attr(s.one("#fold"), "aria-label").and_then(|it| Some(it.text()?.to_string()));
-                    let says = if many > 0 { "Sessions, Needs you" } else { "Sessions, Done, new" };
+                    let says = if many > 0 { "Sessions, Needs you" } else { "Sessions, Done, unread" };
                     assert_eq!(heard.as_deref(), Some(says));
                     for (ground, name) in [("night", "night"), ("black", "black")] {
                         s.window.nova.act(|d| _ = d.set("frame", ground));

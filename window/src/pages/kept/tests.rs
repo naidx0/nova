@@ -58,11 +58,11 @@ fn the_star_marks_a_page_and_then_asks_for_its_folder() {
     s.run(64.0);
     assert_eq!(folder(&s, "https://bread.example/").as_deref(), Some("Recipes"));
     s.press(&star);
-    s.choose("In no folder");
+    s.choose("No folder");
     s.run(64.0);
     assert_eq!(folder(&s, "https://bread.example/").as_deref(), Some(""));
     s.press(&star);
-    s.choose("Remove the bookmark");
+    s.choose("Remove bookmark");
     s.run(64.0);
     assert_eq!(folder(&s, "https://bread.example/"), None);
     assert!(s.all(".page-star .starred").is_empty());
@@ -86,7 +86,7 @@ fn a_new_tab_has_the_bookmarks_in_a_row_and_in_their_folders() {
     // The right button has what can be done with it.
     let soup = s.all(".pane.on .site")[3];
     s.press_with(soup, PointerButton::Secondary);
-    s.choose("Remove the bookmark");
+    s.choose("Remove bookmark");
     s.run(300.0);
     assert_eq!(names(&s), ["Bank", "Bread", "News"]);
     s.press(".pane.on .sites-more");
@@ -142,7 +142,7 @@ fn the_bar_stands_under_the_address_for_those_who_want_it() {
     assert!(s.says(".pane.on .page-address").starts_with("bank.example"), "{}", s.says(".pane.on .page-address"));
     let bank = s.all(".page-bar .page-mark")[1];
     s.press_with(bank, PointerButton::Secondary);
-    s.choose("Remove the bookmark");
+    s.choose("Remove bookmark");
     s.run(64.0);
     assert_eq!(s.each(".page-bar .page-mark"), ["Recipes", "News"]);
     // A page of an agent has nothing of the person's.

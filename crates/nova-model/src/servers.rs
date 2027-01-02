@@ -202,11 +202,35 @@ pub enum Reach {
 }
 
 /// Why a server does not work, where another press than to try again helps. The rows of Connections go by these words.
-pub const WANTS_KEY: &str = "It wants a key, or does not take this one.";
-pub const NO_SIGN_IN: &str = "It has no sign-in for Nova, so it needs a key.";
-pub const NO_REGISTER: &str = "It does not let Nova sign you in, so it needs a key.";
-pub const NO_KEY: &str = "is not in the key store of this computer any more. Add it again.";
-pub const NO_PROGRAM: [&str; 2] = ["There is no program ", " here."];
+pub const WANTS_KEY: &str = "The API key is missing or wasn't accepted.";
+pub const NO_SIGN_IN: &str = "It doesn't support sign-in from Nova. Add an API key.";
+pub const NO_REGISTER: &str = "It doesn't allow sign-in from Nova. Add an API key.";
+pub const NO_KEY: &str = "is no longer saved on this computer. Add it again.";
+pub const NO_PROGRAM: [&str; 2] = ["Program not found: ", "."];
+/// The same from hosts that are older.
+const KEY_BEFORE: [&str; 3] = [
+    "It wants a key, or does not take this one.",
+    "It has no sign-in for Nova, so it needs a key.",
+    "It does not let Nova sign you in, so it needs a key.",
+];
+const NO_KEY_BEFORE: &str = "is not in the key store of this computer any more. Add it again.";
+const NO_PROGRAM_BEFORE: [&str; 2] = ["There is no program ", " here."];
+
+/// A key that is not there, or one that is not taken. To try once more with the same one gives the same answer.
+pub fn lacks_key(why: &str) -> bool {
+    why == WANTS_KEY || why == KEY_BEFORE[0] || why.ends_with(NO_KEY) || why.ends_with(NO_KEY_BEFORE)
+}
+
+/// Only another key helps, also where there is no way to sign in.
+pub fn wants_key(why: &str) -> bool {
+    lacks_key(why) || [NO_SIGN_IN, NO_REGISTER].contains(&why) || KEY_BEFORE.contains(&why)
+}
+
+/// The program that a server is started with, when that is not here.
+pub fn no_program(why: &str) -> Option<&str> {
+    let of = |says: [&str; 2]| why.strip_prefix(says[0])?.strip_suffix(says[1]);
+    of(NO_PROGRAM).or_else(|| of(NO_PROGRAM_BEFORE))
+}
 
 /// Where Slack takes calls. It has no way in for programs like Nova but this one, which it describes for everybody.
 pub const SLACK: &str = "https://slack.com/api";

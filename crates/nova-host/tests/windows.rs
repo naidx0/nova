@@ -254,7 +254,7 @@ async fn a_bad_place_in_the_file_costs_one_thread_and_says_so() {
     assert_eq!((w.things.len(), w.decisions.len()), (threads.len() + 1, 0));
     w.say(threads[4], "say still good").await;
     w.ended(threads[4], 5).await;
-    assert_eq!(w.starts.len(), 1, "the line broke");
+    assert_eq!(w.starts.len(), 1, "the connection was lost");
 }
 
 /// An older copy of the file is put back while a window stays open. It must not go on showing what is not there.

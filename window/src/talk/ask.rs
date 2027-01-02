@@ -179,7 +179,7 @@ impl Asked {
                     <div class="question" role="group" aria-label={heard} exit={ExitTransition::class("question-goes")}><div class="question-in">
                         <div class="question-words scrolls">
                             <p class="asked" title={q.why}><i class="needs" aria-hidden="true"><i:asks/></i><span>{asks}</span>
-                                if let Some(who) = who { <button class="act bare question-of" title="Show its page" on:click={opens(move |n| helpers::shows(n, to, by))}><span class="fades">{who}</span></button> }
+                                if let Some(who) = who { <button class="act bare question-of" title="Open helper" on:click={opens(move |n| helpers::shows(n, to, by))}><span class="fades">{who}</span></button> }
                                 if more > 0 { <span class="question-more">{format!("{more} more")}</span> }
                             </p>
                             if nova.desk.begins(thing, q.id).is_some() { {|doc: &mut Document, at| goal::draw(doc, at, nova, thing, q)} } else if (q.needs || q.sessions || q.text == nova_model::SIGN_INS) && !q.why.is_empty() { <p class="why">{q.why}</p> }

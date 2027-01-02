@@ -38,7 +38,7 @@ fn once(a: &mut Computer, b: &mut Computer) {
     let (link, digits) = shown(&mut a.screen);
     let wrong = format!("{}{}", &digits[..5], (digits.as_bytes()[5] - b'0' + 1) % 10);
     joins_with(&mut b.screen, &link, &wrong);
-    b.screen.until("a no", |s| s.says(".device-trouble") == "These are not the right digits");
+    b.screen.until("a no", |s| s.says(".device-trouble") == "Wrong code");
     assert_eq!(b.sees(), 1);
     b.screen.types(&digits);
     b.screen.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
@@ -64,7 +64,10 @@ fn once(a: &mut Computer, b: &mut Computer) {
     b.removes();
     b.screen.until("it is gone here", |s| s.window.nova.desk.own_computers().len() == 1);
     a.screen.home();
-    a.screen.until("and says so there", |s| s.says(".shop-yours [id^=\"computer-\"]").contains("did not let you in"));
+    a.screen.until("and says so there", |s| {
+        s.says(".shop-yours [id^=\"computer-\"]")
+            .contains("The other computer refused the connection. Ask for a new code.")
+    });
     a.removes();
     a.screen.until("and is gone there", |s| s.window.nova.desk.own_computers().len() == 1);
     // What went by itself has come to rest, and the next one begins from the talk.

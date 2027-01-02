@@ -257,7 +257,7 @@ impl State {
             }
             Err(e) => {
                 self.whole = was;
-                no(NoCode::Failed, format!("Nova could not write down what changed: {e}"))
+                no(NoCode::Failed, format!("Couldn't record what changed: {e}"))
             }
         }
     }
@@ -533,7 +533,7 @@ mod tests {
         full(&at);
         full(&part);
         let no = state.note(own.path(), &mut pen, vec![begins(run, ThingId::new(), 90)], true).unwrap_err();
-        assert!(no.words.starts_with("Nova could not write down what changed: "), "{}", no.words);
+        assert!(no.words.starts_with("Couldn't record what changed: "), "{}", no.words);
         // There is room for lines again, but one of them is missing: they alone would not do.
         fs::remove_file(&at).unwrap();
         state.note(own.path(), &mut pen, vec![step(run, 1)], false).unwrap_err();

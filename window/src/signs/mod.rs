@@ -320,7 +320,7 @@ pub fn hears_gone(doc: &mut Document, node: NodeId, before: String, it: Option<&
 /// Beside its name, and the foot has the whole sentence.
 pub fn away(nova: &Nova, id: nova_model::ThingId) -> &str {
     match nova.desk.away_from(id) {
-        words::ENGINE_AWAY => "Not answering",
+        words::ENGINE_AWAY => "Not responding",
         it => it,
     }
 }

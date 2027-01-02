@@ -733,11 +733,11 @@ pub fn to_helpers(message: &str) -> Option<(Vec<&str>, &str)> {
             .or_else(|| about(OF_EACH, EACH_DONE))
             .map(|(names, text)| (names.split(BETWEEN).collect(), text))
     };
-    let again = || pressed(FAILED, STARTS_AGAIN).map(|name| (vec![name], "Try again"));
+    let again = || pressed(FAILED, STARTS_AGAIN).map(|name| (vec![name], "Retry"));
     passes_on(message)
         .or_else(done)
         .or_else(again)
-        .or_else(|| pressed(STOPPED, GOES_ON).map(|name| (vec![name], "Go on")))
+        .or_else(|| pressed(STOPPED, GOES_ON).map(|name| (vec![name], "Resume")))
 }
 
 /// What a person wrote of a message. Nothing, where they only pressed "Try again" or "Go on".
@@ -936,7 +936,7 @@ mod tests {
             assert_eq!(to_helpers(&message), Some((names, "Leave out: the \"tea\"")), "{message}");
             assert_eq!(own_words(&message), "Leave out: the \"tea\"");
         }
-        for (failed, says) in [(true, "Try again"), (false, "Go on")] {
+        for (failed, says) in [(true, "Retry"), (false, "Resume")] {
             let message = starts_again("Till", failed);
             assert_eq!((to_helpers(&message), own_words(&message)), (Some((vec!["Till"], says)), ""));
         }

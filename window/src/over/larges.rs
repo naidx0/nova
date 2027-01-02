@@ -22,7 +22,7 @@ const FIRST: u32 = 1;
 const PLACES: &str = "places";
 /// Before the number of a folder with the words of a window that is gone, until another one has them.
 const WORDS: &str = "words-";
-const NOT_KEPT: &str = "The tab stays: what is in it cannot be kept, for the disk takes nothing";
+const NOT_KEPT: &str = "Couldn't move the tab. The disk is full or can't be written to.";
 
 fn folder(data: &Path, no: u32) -> PathBuf {
     lies(data, false, no).own
@@ -33,9 +33,9 @@ fn stands(data: &Path, no: u32) -> PathBuf {
     if no == FIRST { data.into() } else { folder(data, no) }
 }
 
-pub const PART: &str = "Move to its own window";
+pub const PART: &str = "Move to new window";
 /// The same where more than one thing stands in the tab: all of it goes.
-pub const PART_ALL: &str = "Move the tab to its own window";
+pub const PART_ALL: &str = "Move tab to new window";
 
 /// Whether this tab can go into a window of its own. The only one is in one already, and Nova's talk is in each of them.
 pub fn can_part(nova: &Nova, id: TabId) -> bool {
@@ -75,7 +75,7 @@ fn comes(nova: &mut Nova, id: TabId, stands: impl FnOnce(&Host, Ground) -> stood
             });
         }
         Ok(None) => {}
-        Err(why) => nova.tell(format!("Nova could not open another window: {why}")),
+        Err(why) => nova.tell(format!("Couldn't open a new window: {why}")),
     }
 }
 
@@ -299,7 +299,7 @@ pub fn settles(data: &Path) {
         fs::remove_dir(&from)
     };
     if let Err(why) = moves() {
-        eprintln!("The window {no} stays where it is: {why}");
+        eprintln!("Couldn't merge window {no}: {why}");
     }
 }
 
@@ -316,7 +316,7 @@ pub fn rest(nova: &mut Nova) {
     for no in all {
         let new = match Nova::open(start(&nova.data, nova.pretend, no)) {
             Ok(new) => new,
-            Err(why) => return nova.tell(format!("Nova could not open another window: {why}")),
+            Err(why) => return nova.tell(format!("Couldn't open a new window: {why}")),
         };
         both(|b| b.larges.insert(0, Large::of(&new)));
         super::tells_open();
@@ -359,7 +359,7 @@ pub fn forgets(nova: &Nova, (no, other): &(u32, Post)) {
         clears(&from)
     };
     if let Err(why) = gives() {
-        eprintln!("The folder of a window that was closed stays: {why}");
+        eprintln!("Couldn't clean up a closed window: {why}");
     }
     other.send(adopts);
 }
@@ -374,7 +374,7 @@ fn adopts(nova: &mut Nova) {
                 nova.act(|d| d.land(words));
                 nova.takes_over(it.path(), unread);
             }
-            Err(why) => eprintln!("The words in {} cannot be read: {why}", it.path().display()),
+            Err(why) => eprintln!("Couldn't read drafts in {}: {why}", it.path().display()),
         }
     }
 }

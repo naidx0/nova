@@ -125,7 +125,7 @@ impl Calls {
 /// What a tool said, unless that is a no.
 pub fn well(came: Value) -> Result<Value, Fault> {
     if came["isError"] == true {
-        let words = came["content"][0]["text"].as_str().unwrap_or("The server says no.");
+        let words = came["content"][0]["text"].as_str().unwrap_or("The server refused the request.");
         return Err(Fault::Says(clean(words, 200)));
     }
     Ok(came)

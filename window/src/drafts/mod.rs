@@ -45,7 +45,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 <div class="also">
                     <span class="also-on">{&on}</span>
                     <span class="also-says fades" title={first.clone()}>{&first}</span>
-                    for (with, key, name) in [(With::Take, "take", words::TAKE_IT), (With::Both, "both", words::BOTH), (With::Leave, "leave", words::LEAVE_IT)]
+                    for (with, key, name) in [(With::Take, "take", words::TAKE_IT), (With::Both, "both", words::BOTH), (With::Leave, "leave", words::DISCARD)]
                         .into_iter().filter(|(_, key, _)| here_too || *key != "both"), key = (key, id, rev) {
                         <button id={format!("draft-{key}-{id}-{rev}")} class={format!("act bare draft-{key}")} aria-label={format!("{name}. {on}: {first}")} on:click={press(move |n| n.act_then_type(|d| d.take_draft(thing, (id, rev), with)))}>{name}</button>
                     }

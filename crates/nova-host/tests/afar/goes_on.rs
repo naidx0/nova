@@ -331,7 +331,7 @@ async fn a_computer_that_is_away_is_said_and_nothing_is_lost() {
     let (second, third) = (ThingId::new(), ThingId::new());
     near.does(Act::GoOn { thing: old, new: second, on: Some(desk) }).await;
     let row = until_row(&mut near, second, "it says why", |it| !it.busy()).await;
-    assert_eq!(row.line, "It did not begin on Desk: Desk is away.");
+    assert_eq!(row.line, "Couldn't start on Desk: Desk is offline.");
     assert_eq!((row.relay.done, row.relay.of), (4, 6));
     near.does(Act::GoOn { thing: second, new: third, on: None }).await;
     until_row(&mut near, third, "all are done", |it| !it.busy() && it.relay.done == 6).await;
@@ -671,7 +671,7 @@ async fn it_is_said_before_the_press_where_the_project_is_not_the_same() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    timeout(LONG_ENOUGH, is_away).await.expect("Desk is away");
+    timeout(LONG_ENOUGH, is_away).await.expect("Desk is offline");
 }
 
 /// What the stopped one had read stays, too. Its computer says it only with the end of the turn, so after somebody else took

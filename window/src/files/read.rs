@@ -209,7 +209,7 @@ impl Seen {
 
     /// `end`: of its name, for what does not say in its first bytes what it is.
     pub fn of(bytes: &[u8], end: &str, large: u32) -> Result<Self, String> {
-        let no = "This picture cannot be read.";
+        let no = "Can't read this picture.";
         if end == "svg" {
             let svg = Svg::parse(bytes, None).map_err(|_| no)?;
             let on_light = Backdrop::measured(&svg) == Some(Backdrop::Light);
@@ -504,7 +504,7 @@ fn beside(folder: &Path, name: &str) -> Option<Vec<u8>> {
 
 fn solid(path: &Path) -> Result<Got, String> {
     let end = path.extension().and_then(|it| it.to_str()).unwrap_or("");
-    let format = Shape::from_name(end).ok_or("Nova cannot open this kind")?;
+    let format = Shape::from_name(end).ok_or("Nova can't open this file type")?;
     let bytes = std::fs::read(path).map_err(|why| gone(&why))?;
     let folder = path.parent().unwrap_or(path);
     let mut files = Beside::default();
@@ -550,7 +550,7 @@ fn solid(path: &Path) -> Result<Got, String> {
 /// Blender turns its own file into one that others can read, without its window and without the scripts in that file. What
 /// it made is kept until the file is another one.
 pub fn of_blender(path: &Path, blender: Option<&Path>, data: &Path) -> Result<Got, String> {
-    let made = made(path, data).ok_or("The file is not there any more.")?;
+    let made = made(path, data).ok_or("The file no longer exists.")?;
     let Some(blender) = blender else { return before(path, super::NO_BLENDER) };
     // One at a time: it takes much memory, and two at the same file would write over each other.
     static ONE: Mutex<()> = Mutex::new(());
@@ -576,7 +576,7 @@ pub fn of_blender(path: &Path, blender: Option<&Path>, data: &Path) -> Result<Go
             .stderr(Stdio::null());
         let ran = nova_first::status(&mut draws);
         if !ran.is_ok_and(|it| it.success()) || std::fs::rename(&half, &made).is_err() {
-            return Err("Blender could not open this file.".into());
+            return Err("Blender couldn't open this file.".into());
         }
     }
     solid(&made)
@@ -600,15 +600,15 @@ fn before(path: &Path, why: &'static str) -> Result<Got, String> {
 
 fn parse(format: Shape, bytes: &[u8], files: &Beside) -> Result<Mesh, String> {
     stencil_mesh::parse(format, bytes, Input::Complete, files)
-        .map_err(|_| "Nothing in this file can be shown in 3D.".into())
+        .map_err(|_| "This file has nothing to show in 3D.".into())
 }
 
 pub fn gone(why: &std::io::Error) -> String {
     match why.kind() {
-        std::io::ErrorKind::NotFound => "The file is not there any more.".into(),
-        std::io::ErrorKind::PermissionDenied => "Nova may not read this file.".into(),
-        std::io::ErrorKind::FileTooLarge => format!("This file cannot be opened: {why}."),
-        _ => format!("The file cannot be read: {why}"),
+        std::io::ErrorKind::NotFound => "The file no longer exists.".into(),
+        std::io::ErrorKind::PermissionDenied => "Nova doesn't have permission to read this file.".into(),
+        std::io::ErrorKind::FileTooLarge => format!("Can't open this file: {why}."),
+        _ => format!("Can't read the file: {why}"),
     }
 }
 
@@ -617,7 +617,7 @@ fn text(path: &Path, most: u64) -> Result<String, String> {
     let file = std::fs::File::open(path).map_err(|why| gone(&why))?;
     file.take(most).read_to_end(&mut bytes).map_err(|why| gone(&why))?;
     if bytes.iter().take(8_000).any(|b| *b == 0) {
-        return Err("Nova cannot show this kind".into());
+        return Err("Nova can't show this file type".into());
     }
     Ok(String::from_utf8(bytes).unwrap_or_else(|it| String::from_utf8_lossy(it.as_bytes()).into_owned()))
 }

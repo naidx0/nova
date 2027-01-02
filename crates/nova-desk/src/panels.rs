@@ -163,10 +163,10 @@ impl Desk {
         let day = at.next().filter(|_| at.next().is_none()).map(crate::words::weekday);
         match (all, day) {
             (0, _) => String::new(),
-            (1, Some(day)) => format!("Given once in four weeks, on {day}"),
-            (_, Some(day)) => format!("Given {all} times in four weeks, most on {day}"),
+            (1, Some(day)) => format!("Used once in the last four weeks, on {day}"),
+            (_, Some(day)) => format!("Used {all} times in the last four weeks, most on {day}"),
             // Two days have as much, so none has most.
-            (_, None) => format!("Given {all} times in four weeks"),
+            (_, None) => format!("Used {all} times in the last four weeks"),
         }
     }
 

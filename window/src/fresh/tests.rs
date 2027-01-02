@@ -242,7 +242,7 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
     closes_all_but(&mut s, &[]);
     s.run(200.0);
     fresh(&mut s);
-    assert_eq!((s.each(".now-on .goes-first").len(), s.each(".others h3")), (1, vec!["Go on with".to_owned()]));
+    assert_eq!((s.each(".now-on .goes-first").len(), s.each(".others h3")), (1, vec!["Recent".to_owned()]));
     let names = rows(&s);
     assert_eq!(names.len(), 3, "{}", s.text());
     let ends: Vec<_> = s.all(".others .goes-when").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
@@ -314,8 +314,8 @@ fn what_is_typed_says_what_enter_does_and_down_means_another() {
         ("example.test", "Open example.test".to_owned()),
         ("$ make it so", "Run make it so".into()),
         ("git status", "Run git status".into()),
-        ("~", format!("Work in {here}")),
-        (&*home.to_string_lossy(), format!("Work in {here}")),
+        ("~", format!("Open {here}")),
+        (&*home.to_string_lossy(), format!("Open {here}")),
         ("/no/such/folder", "Ask ".into()),
         ("make it faster", "Ask ".into()),
         ("why is the shop slow?", "Ask ".into()),
@@ -381,7 +381,7 @@ fn a_folder_that_is_typed_is_the_project_and_the_box_is_for_the_words() {
     std::fs::create_dir(&folder).unwrap();
     s.types(&format!("{}/", folder.to_string_lossy()));
     assert_eq!(s.says(".ways .goes.at .goes-second"), folder.to_string_lossy(), "one folder has one name");
-    assert_eq!(s.says(".ways .goes.at .goes-first"), "Work in Corner shop");
+    assert_eq!(s.says(".ways .goes.at .goes-first"), "Open Corner shop");
     s.key(Key::Enter, PLAIN);
     let thing = s.window.nova.here().unwrap();
     s.until("the project", |s| s.window.nova.desk.paper(thing).project == Some("Corner shop"));
@@ -1008,7 +1008,7 @@ fn beside_a_talk_the_row_stands_in_the_middle_and_the_list_begins_with_the_words
         s.backspace();
         s.run(100.0);
     }
-    assert_eq!(s.says(".kinds-last"), "Changed last");
+    assert_eq!(s.says(".kinds-last"), "Recently changed");
 }
 
 /// In a narrow window the way back to the session stands before the tabs of a pane. Its name was cut at the edge of the first.
@@ -1135,7 +1135,7 @@ const IDEAS: [&str; 4] = [
     "Find out where to see the northern lights",
     "Make a page with a tea timer",
     "Plan three dinners and the shopping list",
-    "Say what lies in Downloads",
+    "List what's in my Downloads",
 ];
 
 /// Who is new here has an empty box and no idea what to write into it. The words that stand there are the words that go, also

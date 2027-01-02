@@ -352,7 +352,7 @@ impl Host {
         let request = Uuid::new_v5(&id.0, &serde_json::to_vec(&(workspace, source)).map_err(|_| could_not_save())?);
         if let Some(adding) = self.write(Keep::Soon, |w| w.kept::<Adding>(ADDING, id.0)).map_err(crate::failed)? {
             if adding.request != request {
-                return Err(no(NoCode::Clash, "This request already belongs to another skill."));
+                return Err(no(NoCode::Clash, "Something went wrong. Try again."));
             }
             let path = project.clone();
             if tokio::task::spawn_blocking(move || adding.landed(&path)).await.unwrap_or(false) {
@@ -370,13 +370,15 @@ impl Host {
                 }
                 let words = self
                     .write(Keep::Soon, |w| {
-                        let other = || no(NoCode::Forbidden, "Choose messages from this talk in this project.");
+                        let other = || no(NoCode::Forbidden, "Choose messages from this session.");
                         if w.thing(*thing)?.is_none_or(|t| t.workspace != workspace) {
                             return Err(other().into());
                         }
                         let mut words = String::new();
                         for id in items {
-                            let item = w.item(*id)?.ok_or_else(|| no(NoCode::Missing, "A chosen message is gone."))?;
+                            let item = w
+                                .item(*id)?
+                                .ok_or_else(|| no(NoCode::Missing, "One of the messages no longer exists."))?;
                             if item.thing != *thing {
                                 return Err(other().into());
                             }
@@ -386,11 +388,9 @@ impl Host {
                                 _ => return Err(no(NoCode::Invalid, "Choose your message or a finished reply.").into()),
                             };
                             if text.trim().is_empty() || text.len() + words.len() > 256 * 1024 {
-                                return Err(no(
-                                    NoCode::Invalid,
-                                    "Choose a shorter set of messages with words in them.",
-                                )
-                                .into());
+                                return Err(
+                                    no(NoCode::Invalid, "Choose fewer messages, and only ones with text.").into()
+                                );
                             }
                             if !words.is_empty() {
                                 words.push_str("\n\n");
@@ -417,7 +417,7 @@ impl Host {
 }
 
 fn could_not_save() -> No {
-    no(NoCode::Failed, "Nova could not save the skill in this project.")
+    no(NoCode::Failed, "Couldn't save the skill in this project.")
 }
 
 impl Package {
@@ -425,7 +425,7 @@ impl Package {
         if !self.name.split('/').all(|part| named(part) && component(part))
             || self.files.iter().any(|(name, ..)| name.len() > 512 || !name.split('/').all(component))
         {
-            return Err(no(NoCode::Invalid, "This skill has a file name Nova cannot use."));
+            return Err(no(NoCode::Invalid, "This skill has a file name Nova can't use."));
         }
         if project.starts_with(host.folder.join("work")) {
             fs::create_dir_all(project).map_err(|_| could_not_save())?;

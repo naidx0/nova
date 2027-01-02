@@ -37,7 +37,7 @@ fn now(nova: &Nova) -> Option<(Id, Begun)> {
 fn write(nova: &Nova, id: Id, it: Begun) {
     let words = format!("{id} {}{}\n", it.times, if it.lasted { " lasted" } else { "" });
     if let Err(why) = nova_first::whole(&file(nova), words.as_bytes()) {
-        crate::log::says(&format!("Nova cannot write down how long it lasts: {why}"));
+        crate::log::says(&format!("Couldn't save how long Nova has been running: {why}"));
     }
 }
 
@@ -45,7 +45,7 @@ fn write(nova: &Nova, id: Id, it: Begun) {
 /// for a short while: beside the engine there may be no time for it.
 pub fn looks_back(nova: &Nova) -> Said<()> {
     let Some((id, it)) = now(nova).filter(|it| it.1.times >= TIMES) else { return Ok(()) };
-    let words = |bad: Version, now: Version| format!("Nova {bad} did not last here, so this is {now} again.");
+    let words = |bad: Version, now: Version| format!("Nova {bad} kept crashing here, so Nova went back to {now}.");
     if !it.lasted && nova.home.gives_up(id, words).map_err(|e| e.to_string())? {
         // Whoever brings that version once more wants it tried once more.
         let _ = fs::remove_file(file(nova));

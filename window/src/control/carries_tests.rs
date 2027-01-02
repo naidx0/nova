@@ -137,9 +137,9 @@ fn studio(book: &MemoryLookup, bundles: &Path) -> Screen {
         std::fs::write(data.join(".agents/skills/till/run.sh"), format!("curl -H 'x: {KEY}'\n")).unwrap();
         cookbook::put(data, "tea", "Make tea as at home.");
         let dark = json!([{"key": uuid::Uuid::now_v7(), "name": "Dark Reader",
-            "may": "It reads and changes every page you open.", "not": "", "on": true},
-            {"key": uuid::Uuid::now_v7(), "name": "Vimium", "may": "It reads and changes every page you open.", "not": "", "on": false},
-            {"key": uuid::Uuid::now_v7(), "name": "Own Hat", "may": "It reads none of your pages.", "not": "", "on": true}]);
+            "may": "Can read and change all websites you visit.", "not": "", "on": true},
+            {"key": uuid::Uuid::now_v7(), "name": "Vimium", "may": "Can read and change all websites you visit.", "not": "", "on": false},
+            {"key": uuid::Uuid::now_v7(), "name": "Own Hat", "may": "Can't read your pages.", "not": "", "on": true}]);
         std::fs::create_dir_all(data.join("window")).unwrap();
         std::fs::write(data.join("window/extensions"), dark.to_string()).unwrap();
     });
@@ -177,14 +177,14 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     let mut b = laptop(&mut a, &book, own.path());
 
     visits(&mut b, "From Studio: 2 plugins, 2 skills, 2 extensions and 2 settings");
-    assert_eq!(line(&b).1, ["Choose", "Bring over"]);
+    assert_eq!(line(&b).1, ["Choose", "Import"]);
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 8");
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Import 8");
     // All of it has no room at once, so one sees what kinds there are and opens the one that matters.
     assert!(b.all(".yes-group-in").is_empty());
     let many = ["2", "2", "2", "2", "0 of 1", "3"];
-    let kinds = ["Plugins", "Skills", "Extensions", "Settings", "What agents may do", "Stay there"];
+    let kinds = ["Plugins", "Skills", "Extensions", "Settings", "Agent permissions", "Not imported"];
     assert_eq!(b.each(".yes-group-top .yes-pick-name"), kinds);
     assert_eq!(b.each(".yes-group-top .yes-many"), many);
     kinds.iter().for_each(|it| folds(&mut b, it));
@@ -194,22 +194,22 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     let skills = [pick("soup", "Cook for many.", true), pick("stock", "Count what is left.", true)];
     assert_eq!(picks(&b, "Skills"), skills);
     // What each of them starts, calls or reads is known before it comes.
-    let calls = format!("Calls {}.", nova_model::sources::host(&site.link()));
-    assert_eq!(does(&b, "Plugins"), [&calls, "Starts echo fetch-the-rules in each new session."]);
+    let calls = format!("Connects to {}.", nova_model::sources::host(&site.link()));
+    assert_eq!(does(&b, "Plugins"), [&calls, "Runs echo fetch-the-rules in each new session."]);
     assert_eq!(does(&b, "Skills"), ["", ""]);
-    assert_eq!(does(&b, "Extensions"), ["It reads and changes every page you open."; 2]);
+    assert_eq!(does(&b, "Extensions"), ["Can read and change all websites you visit."; 2]);
     let extensions: Vec<_> = picks(&b, "Extensions").into_iter().map(|it| (it.0, it.2)).collect();
     assert_eq!(extensions, [("Dark Reader".into(), Some(true)), ("Vimium".into(), Some(true))]);
     let settings: Vec<_> = picks(&b, "Settings").into_iter().map(|it| it.0).collect();
     assert_eq!(settings, ["Theme", "Lines per session"]);
     // Nobody brings this by a press for many, and there is none.
-    let may = picks(&b, "What agents may do");
-    assert_eq!((may[0].0.as_str(), may[0].2), ("Agents may look up your browsing history", Some(false)));
+    let may = picks(&b, "Agent permissions");
+    assert_eq!((may[0].0.as_str(), may[0].2), ("Let agents search your browsing history", Some(false)));
     assert!(!b.each(".yes-group-top [role=checkbox]").iter().any(|it| it.contains("may do")));
     // Why some cannot come, for whoever wants to know.
-    let stays: HashMap<_, _> = picks(&b, "Stay there").into_iter().map(|it| (it.0, (it.1, it.2))).collect();
+    let stays: HashMap<_, _> = picks(&b, "Not imported").into_iter().map(|it| (it.0, (it.1, it.2))).collect();
     for (name, why) in
-        [("till", "A key is in it: run.sh"), ("tea", "Different here"), ("Own Hat", "It came from a file")]
+        [("till", "It contains a key: run.sh"), ("tea", "Different here"), ("Own Hat", "It was added from a file")]
     {
         assert!(stays[name].0.contains(why) && stays[name].1.is_none(), "{name}: {stays:?}");
     }
@@ -223,10 +223,10 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     b.run(200.0);
     b.press_with(soup, PointerButton::Primary);
     b.press("#yes");
-    b.until("all of it", |s| line(s).0.contains("came over"));
+    b.until("all of it", |s| line(s).0.contains("Imported"));
     b.run(400.0);
-    let says = "From Studio: 6 came over. Vimium did not. Its maker took Vimium back.";
-    assert_eq!(line(&b), (says.into(), vec!["Look again".into()]));
+    let says = "From Studio: Imported 6 items. Vimium is no longer available from its developer.";
+    assert_eq!(line(&b), (says.into(), vec!["Search again".into()]));
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     assert!(has(&b, "stock") && !has(&b, "soup") && !has(&b, "till"));
     let tea = std::fs::read_to_string(b.window.nova.data.join(".agents/skills/tea/SKILL.md")).unwrap();
@@ -237,12 +237,12 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     // What came and what was left out is no news. What did not come is still to come.
     goes_away(&mut b);
     visits(&mut b, "From Studio: Vimium");
-    assert_eq!(line(&b).1, ["Choose", "Bring over"]);
+    assert_eq!(line(&b).1, ["Choose", "Import"]);
 
     // Away again with one press, from the page of that computer.
     b.press("[id^=computer-]");
     b.run(600.0);
-    assert_eq!(b.says("#its-back"), "Take back 6");
+    assert_eq!(b.says("#its-back"), "Undo 6");
     b.press("#its-back");
     let gone = |s: &Screen| s.window.nova.desk.plugins.is_empty() && !has(s, "stock") && s.all("#its-back").is_empty();
     b.until("nothing of it", gone);
@@ -272,7 +272,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     assert_eq!(looks(&b), before + 1);
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!(b.says("#yes-no"), "Leave them");
+    assert_eq!(b.says("#yes-no"), "Don't import");
     b.press("#yes-no");
     b.run(500.0);
     assert_eq!(line(&b).0, "");
@@ -283,11 +283,11 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     visits(&mut b, "From Studio: soup");
     assert_eq!(looks(&b), before + 2);
     b.press("#over-0");
-    b.until("the soup", |s| line(s).0 == "From Studio: soup came over");
+    b.until("the soup", |s| line(s).0 == "From Studio: Imported soup");
     assert!(has(&b, "soup") && !has(&b, "stock"));
     b.run(600.0);
     // The press after that takes it back. The second one of a quick double press does not.
-    assert_eq!(line(&b).1, ["Take back"]);
+    assert_eq!(line(&b).1, ["Undo"]);
     b.press("#over-0");
     b.until("it is gone", |s| !has(s, "soup") && line(s).0.is_empty());
     b.run(600.0);
@@ -296,7 +296,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
 
     b.press("[id^=computer-]");
     b.run(600.0);
-    assert_eq!(b.says("#its-choose"), "Bring over");
+    assert_eq!(b.says("#its-choose"), "Import");
     // Also where a look that somebody pressed for found nothing new.
     let road = b.window.nova.desk.own_computers().into_iter().filter_map(|it| it.1.road).find(|it| *it != HERE);
     let (road, fits) = (road.unwrap().to_owned(), extensions::fits(&b.window.nova));
@@ -313,9 +313,9 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     assert!(!b.all("#yes[disabled]").is_empty() && b.says("#yes-no") == "Cancel");
     b.press("#yes-pick-0-1");
     b.press("#yes");
-    b.until("the stock", |s| has(s, "stock") && s.says(".whole-line").contains("stock came over"));
+    b.until("the stock", |s| has(s, "stock") && s.says(".whole-line").contains("Imported stock"));
     b.run(400.0);
-    assert!(b.says(".whole-line").contains("stock came over") && !has(&b, "soup"));
+    assert!(b.says(".whole-line").contains("Imported stock") && !has(&b, "soup"));
     a.run(16.0);
 }
 
@@ -339,9 +339,12 @@ fn what_came_while_one_was_elsewhere_is_said_when_one_comes_back() {
     };
     b.until("all of it", |s| has(s, "stock") && came(s));
     b.run(3_000.0);
-    visits(&mut b, "From Studio: stock came over. Vimium did not. Its maker took Vimium back.");
+    visits(&mut b, "From Studio: Imported stock. Vimium is no longer available from its developer.");
     b.run(3_000.0);
-    assert!(line(&b).0.contains("Its maker took Vimium back"), "it stands there as long as one looks at it");
+    assert!(
+        line(&b).0.contains("Vimium is no longer available from its developer"),
+        "it stands there as long as one looks at it"
+    );
     goes_away(&mut b);
     visits(&mut b, "From Studio: Vimium");
     a.run(16.0);
@@ -359,12 +362,12 @@ fn where_one_sets_a_computer_up_one_can_choose_as_well() {
     let (mut b, _) = joined(&mut a, &book);
     no(&mut b);
     b.adds("#setup-here");
-    let offers = |s: &Screen| s.each(".set-two .act") == ["Choose", "Bring over"];
+    let offers = |s: &Screen| s.each(".set-two .act") == ["Choose", "Import"];
     b.until("what there is", |s| offers(s) && s.says(".set-two").contains("soup and stock"));
     b.run(400.0);
     b.press("#set-choose-0");
     b.run(500.0);
-    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 2");
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Import 2");
     // Whoever thinks better of it is where they were.
     b.key(Key::Escape, Default::default());
     b.until("it is back", |s| s.all("#yes-picks").is_empty() && offers(s));
@@ -373,7 +376,7 @@ fn where_one_sets_a_computer_up_one_can_choose_as_well() {
     b.run(500.0);
     b.press("#yes-pick-0-0");
     b.press("#yes");
-    b.until("the stock", |s| has(s, "stock") && s.says("#set-over-0").contains("stock came over"));
+    b.until("the stock", |s| has(s, "stock") && s.says("#set-over-0").contains("Imported stock"));
     b.run(400.0);
     assert!(!has(&b, "soup") && b.all("#set-choose-0").is_empty() && b.all("#yes-picks").is_empty());
     a.run(16.0);
@@ -393,7 +396,7 @@ fn what_one_added_oneself_since_stays() {
     let brings = |b: &mut Screen, what: &str| {
         visits(b, &format!("From Studio: {what}"));
         b.press("#over-0");
-        b.until("it came", |s| line(s).0.ends_with("came over"));
+        b.until("it came", |s| line(s).0.contains("Imported"));
         goes_away(b);
     };
     brings(&mut b, "Dark Reader");
@@ -457,7 +460,7 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     if !b.all("#over-0").is_empty() {
         b.press("#over-0");
     }
-    b.until("an answer", |s| !line(s).0.contains("come in") && !line(s).1.contains(&"Bring over".to_owned()));
+    b.until("an answer", |s| !line(s).0.contains("come in") && !line(s).1.contains(&"Import".to_owned()));
     assert!(!has(&b, "stock") && b.window.nova.desk.plugins.is_empty());
 }
 
@@ -508,7 +511,7 @@ fn pictures_of_what_comes_from_another_computer() {
     }
     comes(&mut b);
     b.press("#over-0");
-    b.until("all of it", |s| line(s).0.contains("came over"));
+    b.until("all of it", |s| line(s).0.contains("Imported"));
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     b.shots("alike-3-came", &SIZES, 400.0);
     wide(&mut b);

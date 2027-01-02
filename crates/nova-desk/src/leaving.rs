@@ -74,7 +74,7 @@ impl Desk {
             None => {
                 let here = self.host_of(id.0);
                 let one = |(h, it): (usize, crate::Computer<'_>)| {
-                    let says = if it.reach == Reach::Away { "Away" } else { "One moment" };
+                    let says = if it.reach == Reach::Away { "Offline" } else { "Connecting" };
                     let (host, name) = (self.host_on(it.road?)?, it.name.to_owned());
                     (Some(h) != here).then(|| Way {
                         host,
@@ -130,13 +130,13 @@ impl Desk {
         let name = known.as_ref().map(|it| it.name.to_owned()).or(to.nick.clone());
         let name = name.unwrap_or_else(|| to.host.name.clone());
         let there = self.thing(to.thing).map(|it| it.id);
-        let goes = format!("Goes to {name}");
+        let goes = format!("Moving to {name}");
         let (head, says, next) = match to.way {
-            Leaving::Waits => (format!("{goes} when it is done"), String::new(), Next::Stays),
+            Leaving::Waits => (format!("{goes} when it's done"), String::new(), Next::Stays),
             Leaving::Goes => (goes, String::new(), Next::Stays),
-            Leaving::Lost => (goes, format!("{name} is not paired any more. It may go on there too"), Next::Here),
-            Leaving::Closed => (goes, "It begins there as soon as that computer answers".into(), Next::Back),
-            Leaving::Went => (format!("Went on at {name}"), String::new(), Next::Leads(there)),
+            Leaving::Lost => (goes, format!("{name} is no longer connected. It may still run there"), Next::Here),
+            Leaving::Closed => (goes, "Starts as soon as that computer responds".into(), Next::Back),
+            Leaving::Went => (format!("Continued on {name}"), String::new(), Next::Leads(there)),
         };
         Some(Stands { head, says, made: known.map(|it| it.made), gone: None, next })
     }
@@ -146,13 +146,13 @@ fn way(it: &Place) -> Way {
     let says = match &it.why {
         Some(why) => words::capital(why),
         None if it.stays.is_empty() => String::new(),
-        None => format!("Without {}", afar::some_of(&it.stays, it.more, 1)),
+        None => format!("{} won't be moved", afar::some_of(&it.stays, it.more, 1)),
     };
     let stays = if it.stays.is_empty() { String::new() } else { afar::some_of(&it.stays, it.more, 20) };
     let along = if it.along.is_empty() {
         String::new()
     } else {
-        format!("With {} from its commits", afar::some_of(&it.along, 0, 1))
+        format!("Includes {} from its commits", afar::some_of(&it.along, 0, 1))
     };
     Way { host: it.host, name: it.name.clone(), says, stays, along, plan: it.plan, goes: it.why.is_none() }
 }

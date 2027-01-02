@@ -30,7 +30,7 @@ const HELPS: usize = 3;
 /// On so many of the last fourteen days somebody was at a site, and then it is a reason. A single visit is none.
 const OFTEN: u32 = 3;
 /// Asked once, of the first agent that has something newer.
-const KEEPS: &str = "Keep your agents up to date?";
+const KEEPS: &str = "Update agents automatically?";
 
 /// What the page shows while none of its lines is open.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -377,7 +377,7 @@ fn many(
 fn also(page: &Page, lacks: &[works::Lack]) -> Option<String> {
     let not_there = |it: &&works::Lack| !it.comes && !page.needs.contains(&At::Connected(it.row));
     let all: Vec<_> = lacks.iter().filter(not_there).map(|it| it.title.clone()).collect();
-    (!all.is_empty()).then(|| format!("{} too, on this computer", words::and(all)))
+    (!all.is_empty()).then(|| format!("Also {}, on this computer", words::and(all)))
 }
 
 /// What one has: services, agents, computers. A kind of which there is none has no head.
@@ -419,7 +419,7 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                     if *n == AGENTS && page.skills.any() { <div>{|doc: &mut Document, at| many(doc, at, Side::Skills, ("skills", "Skills"), page.skills.many(), 0)}</div> }
                     if *n == AGENTS && asks {
                         <div class="shop-asks" role="group" aria-label={KEEPS}>
-                            <p title="While they do nothing">{KEEPS}</p>
+                            <p title="Only while they're idle">{KEEPS}</p>
                             <button id="updates-yes" class="act" on:click={press(|n| links(n, |_, d| d.asked_updates(true)))}>"Yes"</button>
                             <button id="updates-no" class="act bare need-quiet" on:click={press(|n| links(n, |_, d| d.asked_updates(false)))}>"No"</button>
                         </div>
@@ -488,8 +488,11 @@ fn next(d: &Desk, page: &Page, many: usize) -> Vec<&'static Service> {
 fn help(doc: &mut Document, at: NodeId, d: &Desk, it: &'static Service) -> NodeId {
     let not = move |n: &mut Nova| links(n, |_, d| d.needs_not(it.key));
     // It goes as soon as the pointer has left.
-    let over =
-        if connect::has(d, it) { Some("Connected") } else { d.needs_it_not(it.key).then_some("Not offered again") };
+    let over = if connect::has(d, it) {
+        Some("Connected")
+    } else {
+        d.needs_it_not(it.key).then_some("Won't be suggested again")
+    };
     ui!(retain doc, at =>
         <div class="shop-need" role="group" aria-label={it.name}>
             <i class="shop-sign"><i:{connect::mark(it)}/></i>
@@ -521,7 +524,7 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
             </div>
             if lacks_agents(d, page) {
                 <section class="shop-agents" aria-label="Agents">
-                    <h3 class="shop-head">"No agent is on this computer yet"</h3>
+                    <h3 class="shop-head">"No agents installed yet"</h3>
                     {|doc: &mut Document, at| agents(doc, at, nova, page)}
                 </section>
             }
@@ -658,7 +661,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Line) -> N
     let d = &nova.desk;
     let what = if let At::Connected(row) = it.at { connected::known(d, row).map_or("", |it| it.what) } else { "" };
     // Of a service that works all of that stands below, one by one.
-    let said = |about: &str| about.contains(" for every agent") || about == "Your agents can use it";
+    let said = |about: &str| about.contains(" for all agents") || about == "Available to your agents";
     let good = matches!(it.at, At::Connected(Row::Server(_))) && !it.bad && said(&it.about);
     let what = if it.whose.is_empty() { what } else { &it.whose };
     let mut says: Vec<&str> = vec![what, if good { "" } else { &it.about }];
@@ -873,7 +876,7 @@ fn more(nova: &mut Nova) {
         all.push(item(Icon::Check, "Sign in to all here too", round::all));
     }
     if could {
-        all.push(item(Icon::RefreshCw, "Check everything", connected::checks));
+        all.push(item(Icon::RefreshCw, "Check all", connected::checks));
     }
     if found {
         all.push(item(Icon::Copy, "Copy results", connected::copies));

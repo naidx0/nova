@@ -15,7 +15,7 @@ const IDEAS: [(Icon, &str); 4] = [
     (Icon::Search, "Find out where to see the northern lights"),
     (Icon::Globe, "Make a page with a tea timer"),
     (Icon::List, "Plan three dinners and the shopping list"),
-    (Icon::Folder, "Say what lies in Downloads"),
+    (Icon::Folder, "List what's in my Downloads"),
 ];
 
 /// Somebody can do it, or is on the way.

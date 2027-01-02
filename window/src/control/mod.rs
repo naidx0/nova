@@ -14,9 +14,9 @@ pub mod beside;
 mod beside_tests;
 pub mod came;
 pub mod cards;
-pub mod carries;
 #[cfg(test)]
 mod cards_tests;
+pub mod carries;
 #[cfg(test)]
 mod carries_tests;
 pub mod connect;
@@ -142,7 +142,7 @@ const SETTINGS: &[(List, &str, &str)] = &[
     (List::Agents, "agents", "Agents"),
     (List::Browser, "browser", "Browser"),
     (List::Notifications, "notifications", "Notifications"),
-    (List::Keys, "keys", "Keys"),
+    (List::Keys, "keys", "Shortcuts"),
     (List::Computers, "computers", "Computers"),
 ];
 
@@ -1030,7 +1030,7 @@ fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T
     }
     if lost {
         came::empties(nova);
-        nova.tell("This letter was not found");
+        nova.tell("This email wasn't found");
     }
     out
 }
@@ -1079,7 +1079,7 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
         // Without words this drops it.
         Field::Rule(id) => nova.act(|d| d.reword_rule(id, text)),
         Field::Nick(_) if text.chars().count() > nova_model::NICK => {
-            return nova.tell(format!("{} letters at most.", nova_model::NICK));
+            return nova.tell(format!("{} characters at most.", nova_model::NICK));
         }
         Field::Nick(at) => nova.act(|d| d.call(at, text)),
         _ if text.is_empty() => {}
@@ -1090,7 +1090,7 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
         }
         Field::Search => {
             if !nova.act(|d| d.search_with(text)) {
-                return nova.tell("Write it with %s where the words go, like example.org/find?q=%s.");
+                return nova.tell("Use %s where the search words go, like example.org/find?q=%s.");
             }
         }
         // It has three fields, see `itself::saves`.
@@ -1100,7 +1100,7 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
             let Some((a_day, minutes)) =
                 numbers.first().copied().zip(numbers.get(1).copied()).filter(|(a, b)| *a > 0 && *b > 0)
             else {
-                return nova.tell("Like: 20 runs a day, 30 minutes each");
+                return nova.tell("For example: 20 runs a day, 30 minutes each");
             };
             nova.act(|d| d.do_routine(DoRoutine::Limit { id, a_day, minutes }));
         }
@@ -2374,10 +2374,10 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
             </div>
             </div>
             <div class="set-page">
-                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Head, far) } else { crate::ribbon::lies(doc, at, Words::Head) }}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 && far.1 > 0 { "All set" } else { name }}</h2>
+                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Head, far) } else { crate::ribbon::lies(doc, at, Words::Head) }}</div> }<h2>{if seeks { "Results" } else if now == List::SetUp && left == 0 && far.1 > 0 { "All set" } else { name }}</h2>
                     <button id="settings-close" class="icon" title="Close" aria-label="Close" on:click={press(Nova::shut)}><i:x/></button>
                 </div>
-                for (list, name) in [if seeks { (None, "Found") } else { (Some(now), name) }], key = name {
+                for (list, name) in [if seeks { (None, "Results") } else { (Some(now), name) }], key = name {
                     <div class="centre-scroll scrolls" role="tabpanel" aria-label={name}>
                         <div class="centre-in">{|doc: &mut Document, at| match list {
                             None => settings::found(doc, at, nova, page),
