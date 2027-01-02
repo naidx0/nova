@@ -44,6 +44,15 @@ kinds! {
     Server ServerId: server servers put_server delete_server,
 }
 
+impl Write<'_> {
+    /// One that was deleted only to make room, and of which all was kept, its keys too. Nothing else that is gone comes again.
+    pub fn server_again(&mut self, it: Server) -> Result<()> {
+        let gone = "DELETE FROM rows WHERE id = ? AND json LIKE '{\"gone\":{\"server\"%'";
+        self.db.prepare_cached(gone)?.execute([it.id.0])?;
+        self.put_server(it)
+    }
+}
+
 /// What is remembered about everything is on all computers of the person. So it says when it got its words, and what is
 /// forgotten stays without them.
 impl Write<'_> {

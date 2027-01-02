@@ -176,18 +176,19 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     connects(&mut a, &site.link());
     let mut b = laptop(&mut a, &book, own.path());
 
-    visits(&mut b, "From Studio: 2 plugins, 2 skills, 2 extensions and 2 settings");
-    assert_eq!(line(&b).1, ["Choose", "Import"]);
+    visits(&mut b, "8 only on Studio, 1 different");
+    assert_eq!(line(&b).1, ["Choose", "Sync"]);
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Import 8");
-    // All of it has no room at once, so one sees what kinds there are and opens the one that matters.
-    assert!(b.all(".yes-group-in").is_empty());
-    let many = ["2", "2", "2", "2", "0 of 1", "3"];
-    let kinds = ["Plugins", "Skills", "Extensions", "Settings", "Agent permissions", "Not imported"];
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Sync 8", "of tea both stay, so nothing comes");
+    // All of it has no room at once, so one sees what kinds there are and opens the one that matters. Of two that differ one
+    // sees both.
+    assert_eq!((b.all(".yes-group-in").len(), b.each(".differs .yes-pick-name")), (1, vec!["tea".to_owned()]));
+    let many = ["1", "2", "2", "2", "2", "0 of 1", "2"];
+    let kinds = ["Different", "Plugins", "Skills", "Extensions", "Settings", "Agent permissions", "Not imported"];
     assert_eq!(b.each(".yes-group-top .yes-pick-name"), kinds);
     assert_eq!(b.each(".yes-group-top .yes-many"), many);
-    kinds.iter().for_each(|it| folds(&mut b, it));
+    kinds[1..].iter().for_each(|it| folds(&mut b, it));
     let service = b.window.nova.desk.servers()[0].name.clone();
     let plugins = [pick(&service, "Sign in here afterwards", true), pick("lint", "Helps with lint.", true)];
     assert_eq!(picks(&b, "Plugins"), plugins);
@@ -208,9 +209,7 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert!(!b.each(".yes-group-top [role=checkbox]").iter().any(|it| it.contains("may do")));
     // Why some cannot come, for whoever wants to know.
     let stays: HashMap<_, _> = picks(&b, "Not imported").into_iter().map(|it| (it.0, (it.1, it.2))).collect();
-    for (name, why) in
-        [("till", "It contains a key: run.sh"), ("tea", "Different here"), ("Own Hat", "It was added from a file")]
-    {
+    for (name, why) in [("till", "It contains a key: run.sh"), ("Own Hat", "It was added from a file")] {
         assert!(stays[name].0.contains(why) && stays[name].1.is_none(), "{name}: {stays:?}");
     }
     assert!(!b.text().contains(KEY));
@@ -218,14 +217,14 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert!(b.window.nova.desk.plugins.is_empty() && !has(&b, "stock") && extensions::names(&b.window.nova).is_empty());
     assert_eq!((b.window.nova.desk.servers().len(), is(&b, "frame")), (1, "night".into()), "the one of the Studio");
 
-    let soup = b.one("#yes-pick-1-0");
+    let soup = b.one("#yes-pick-2-0");
     b.window.ui.scroll_into_view(soup, ScrollBlock::Nearest);
     b.run(200.0);
     b.press_with(soup, PointerButton::Primary);
     b.press("#yes");
-    b.until("all of it", |s| line(s).0.contains("Imported"));
+    b.until("all of it", |s| line(s).0.contains("Synced"));
     b.run(400.0);
-    let says = "From Studio: Imported 6 items. Vimium is no longer available from its developer.";
+    let says = "Synced 6 items from Studio. Vimium is no longer available from its developer.";
     assert_eq!(line(&b), (says.into(), vec!["Search again".into()]));
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     assert!(has(&b, "stock") && !has(&b, "soup") && !has(&b, "till"));
@@ -317,6 +316,208 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     b.run(400.0);
     assert!(b.says(".whole-line").contains("Imported stock") && !has(&b, "soup"));
     a.run(16.0);
+}
+
+/// A skill came over with a press and was changed over there since. Whoever comes by sees that the two are not the same any
+/// more, before any press, and this computer still has its own.
+#[test]
+fn what_both_have_and_have_differently_is_said_before_the_press() {
+    let book = MemoryLookup::new();
+    let mut a = screen_with("Studio", &book, |data| cookbook::put(data, "stock", "Count what is left."));
+    let (mut b, _) = joined(&mut a, &book);
+    no(&mut b);
+    goes_away(&mut b);
+    visits(&mut b, "From Studio: stock");
+    b.press("#over-0");
+    b.until("the stock", |s| has(s, "stock") && line(s).0.contains("Imported"));
+    goes_away(&mut b);
+
+    cookbook::put(&a.window.nova.data, "stock", "Count it twice.");
+    visits(&mut b, "1 different on Studio");
+    let here = std::fs::read_to_string(b.window.nova.data.join(".agents/skills/stock/SKILL.md")).unwrap();
+    assert!(here.contains("Count what is left."), "nothing of it changed by looking");
+    a.run(16.0);
+}
+
+/// The words of this skill are so many days old.
+fn is_old(data: &Path, skill: &str, days: u64) {
+    let file = data.join(".agents/skills").join(skill).join("SKILL.md");
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400 + 60);
+    std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
+}
+
+fn words(s: &Screen, skill: &str) -> String {
+    let file = s.window.nova.data.join(".agents/skills").join(skill).join("SKILL.md");
+    std::fs::read_to_string(file).unwrap_or_default()
+}
+
+/// What stands lit on the sheet, of each that both have.
+fn lit(s: &Screen) -> Vec<String> {
+    let ui = &s.window.ui;
+    let on = |it: NodeId| ui.query_all_in(it, "button.on").unwrap().first().map(|it| ui.text_content(*it));
+    s.all(".differs-two").into_iter().map(|it| on(it).unwrap_or_default()).collect()
+}
+
+/// A Studio and a Laptop, each with its own soup, tea and lines per session, and a skill that only the Studio has.
+fn both_have(book: &MemoryLookup) -> (Screen, Screen) {
+    let mut a = screen_with("Studio", book, |data| {
+        cookbook::put(data, "stock", "Count what is left.");
+        cookbook::put(data, "tea", "Make tea as at home.");
+        cookbook::put(data, "soup", "Cook for two.");
+        is_old(data, "soup", 3);
+    });
+    a.window.nova.act(|d| assert!(d.set("lines", "3")));
+    a.run(400.0);
+    let (mut b, _) = joined(&mut a, book);
+    no(&mut b);
+    for (skill, about) in [("tea", "Make tea as in the shop."), ("soup", "Cook for many.")] {
+        cookbook::put(&b.window.nova.data, skill, about);
+    }
+    is_old(&b.window.nova.data, "tea", 3);
+    b.window.nova.act(|d| assert!(d.set("lines", "1")));
+    goes_away(&mut b);
+    (a, b)
+}
+
+/// The line says how many differ, and one press settles all as it is proposed: the newer one of each stays, here or there. Each
+/// computer says what the other one changed, and brings its own back.
+#[test]
+fn what_differs_is_settled_with_one_press_and_comes_back_on_both_computers() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    visits(&mut b, "1 only on Studio, 3 different");
+    assert_eq!(line(&b).1, ["Choose", "Sync"]);
+    b.press("#over-0");
+    let came = "Synced tea and stock from Studio, and soup to Studio";
+    b.until("all of it", |s| line(s).0 == came);
+    b.run(600.0);
+    assert_eq!(line(&b).1, ["Undo"]);
+    assert!(words(&b, "tea").contains("at home") && words(&a, "soup").contains("for many"));
+    // Nobody knows which of the two values is newer, so each keeps its own.
+    assert_eq!([is(&a, "lines"), is(&b, "lines")], ["3", "1"]);
+
+    // The page stands still once it is there, so its window hears of it first.
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed(false).is_empty());
+    // It stands on the page of the pairing still.
+    a.press("#connections");
+    a.press("#overview");
+    a.until("what was changed", |s| line(s).0 == "Laptop changed soup");
+    assert_eq!(line(&a).1, ["Undo"]);
+    a.press("#over-0");
+    a.until("its own soup", |s| words(s, "soup").contains("for two") && line(s).0.is_empty());
+    b.press("#over-0");
+    b.until("its own tea", |s| words(s, "tea").contains("in the shop") && !has(s, "stock"));
+    b.run(1_500.0);
+    assert!(words(&b, "soup").contains("for many") && words(&a, "tea").contains("at home"));
+    goes_away(&mut b);
+    b.press("#connections");
+    b.run(1_500.0);
+    assert_eq!(line(&b).0, "", "they said that each keeps its own");
+    // Until one of them is another one.
+    goes_away(&mut b);
+    cookbook::put(&a.window.nova.data, "tea", "Make tea for ten.");
+    visits(&mut b, "1 different on Studio");
+    a.run(16.0);
+}
+
+/// Whoever chooses sees both sides of each, why one of them stays and what is different in the words of a skill. A press takes
+/// the other side, and one more on that side leaves both.
+#[test]
+fn whoever_chooses_sees_both_sides_and_takes_the_other_one() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    visits(&mut b, "1 only on Studio, 3 different");
+    b.press("#over-choose-0");
+    b.run(500.0);
+    assert_eq!((b.says(".yes-title"), b.says("#yes")), ("Sync with Studio".into(), "Sync 3".into()));
+    assert_eq!(b.each(".differs-heads > span"), ["Laptop", "Studio"]);
+    assert_eq!(b.each(".differs .yes-pick-name"), ["soup", "tea", "Lines per session"]);
+    let whys = ["Newer, changed today", "Newer, changed today", "Same age, both stay"];
+    assert_eq!(b.each(".differs .yes-pick-under"), whys);
+    assert_eq!(lit(&b), ["Changed today", "Changed today", ""]);
+
+    b.press("#side-0-1-see");
+    b.until("what is different", |s| !s.all(".differs .ch-code.came").is_empty());
+    b.run(400.0);
+    let [went, comes] = [".ch-code.went", ".ch-code.came"].map(|it| b.each(&format!("{it} .ch-text")).join(" "));
+    assert!(went.contains("as in the shop") && comes.contains("as at home"), "{went} {comes}");
+    // The other side stays then, so what goes and what stays change places.
+    b.press("#side-0-1-here");
+    b.until("the other way round", |s| s.each(".ch-code.came .ch-text").join(" ").contains("as in the shop"));
+    assert_eq!(b.each(".differs .yes-pick-under")[1], "Your choice");
+    b.press("#side-0-0-here");
+    b.run(300.0);
+    assert_eq!((lit(&b)[0].as_str(), b.each(".differs .yes-pick-under")[0].as_str()), ("", "Both stay"));
+    let reaches = |b: &mut Screen, what: &str| {
+        let it = b.one(what);
+        b.window.ui.scroll_into_view(it, ScrollBlock::Nearest);
+        b.run(200.0);
+        b.press_with(it, PointerButton::Primary);
+        b.run(300.0);
+    };
+    assert_eq!(b.says("#yes"), "Sync 2", "tea goes and stock comes");
+    // That all stays as it is can be said too, and then no number promises anything.
+    reaches(&mut b, "#side-0-1-here");
+    reaches(&mut b, "#yes-pick-1-0");
+    assert_eq!((b.says("#yes"), b.window.ui.attr(b.one("#yes"), "disabled").is_none()), ("Sync".into(), true));
+    reaches(&mut b, "#side-0-1-here");
+    reaches(&mut b, "#yes-pick-1-0");
+    reaches(&mut b, "#side-0-2-there");
+    assert_eq!(b.says("#yes"), "Sync 3");
+    b.press("#yes");
+    b.until("all of it", |s| line(s).0 == "Synced Lines per session and stock from Studio, and tea to Studio");
+    b.until("the setting", |s| is(s, "lines") == "3");
+    assert!(words(&a, "tea").contains("in the shop") && words(&b, "soup").contains("for many"));
+    assert!(words(&a, "soup").contains("for two"));
+    b.run(600.0);
+    b.press("#over-0");
+    b.until("its own again", |s| is(s, "lines") == "1" && !has(s, "stock"));
+    b.until("and over there", |_| words(&a, "tea").contains("at home"));
+    a.run(16.0);
+}
+
+/// The tea of both has more words than there is room for.
+fn too_long(both: [&Screen; 2]) {
+    for (s, word) in both.into_iter().zip(["there", "here"]) {
+        let tea = s.window.nova.data.join(".agents/skills/tea");
+        std::fs::write(tea.join("a.md"), (0..450).map(|n| format!("{word} {n}\n")).collect::<String>()).unwrap();
+        std::fs::write(tea.join("z.md"), word).unwrap();
+    }
+}
+
+/// What does not have room in the sheet is said to be too long, and not to be without words.
+#[test]
+fn a_file_that_is_too_long_for_the_sheet_says_so() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    too_long([&a, &b]);
+    visits(&mut b, "1 only on Studio, 3 different");
+    b.press("#over-choose-0");
+    b.run(500.0);
+    b.press("#side-0-1-see");
+    b.until("the files", |s| s.says(".differs-words").contains("z.md"));
+    let says = b.says(".differs-words");
+    assert!(says.ends_with("z.mdToo long to show here") && !says.contains("shown as text"), "{says}");
+    assert!(says.contains("The rest is too long to show here"), "{says}");
+    a.run(16.0);
+}
+
+/// The line on the first page is news for a day. On the page of this computer it goes back for as long as it can.
+#[test]
+fn what_another_computer_changed_goes_back_from_the_page_of_this_one() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    visits(&mut b, "1 only on Studio, 3 different");
+    b.press("#over-0");
+    b.until("all of it", |s| line(s).0.contains("soup went there"));
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed(false).is_empty());
+    a.press("#connections");
+    a.press("#this-computer");
+    a.run(600.0);
+    assert_eq!(a.says("#open-this-computer .whole-line"), "Laptop changed soup");
+    a.press("#kept-0");
+    a.until("its own soup", |s| words(s, "soup").contains("for two"));
+    a.until("nothing more to go back", |s| s.all("#kept-0").is_empty());
 }
 
 /// Whoever presses and goes on with something else reads what came of it when they come back, and after that no more.
@@ -447,7 +648,7 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     let (book, own) = (MemoryLookup::new(), tempfile::tempdir().unwrap());
     let mut a = studio(&book, own.path());
     let mut b = laptop(&mut a, &book, own.path());
-    visits(&mut b, "From Studio: 1 plugin, 2 skills, 2 extensions and 2 settings");
+    visits(&mut b, "7 only on Studio, 1 different");
     a.home();
     a.until("the row of the other one", |s| !s.all("[id^=phone-]").is_empty());
     for what in ["[id^=phone-]", "[data-does=remove]", "[data-does=remove]"] {
@@ -460,7 +661,7 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     if !b.all("#over-0").is_empty() {
         b.press("#over-0");
     }
-    b.until("an answer", |s| !line(s).0.contains("come in") && !line(s).1.contains(&"Import".to_owned()));
+    b.until("an answer", |s| !line(s).0.contains("Syncing") && !line(s).1.contains(&"Sync".to_owned()));
     assert!(!has(&b, "stock") && b.window.nova.desk.plugins.is_empty());
 }
 
@@ -480,7 +681,7 @@ fn pictures_of_what_comes_from_another_computer() {
     };
     let comes = |s: &mut Screen| {
         s.press("#connections");
-        s.until("what the Studio has", |s| line(s).0.contains("2 skills"));
+        s.until("what the Studio has", |s| line(s).0.contains("only on Studio"));
         s.run(600.0);
     };
     for look in ["night", "black"] {
@@ -511,11 +712,134 @@ fn pictures_of_what_comes_from_another_computer() {
     }
     comes(&mut b);
     b.press("#over-0");
-    b.until("all of it", |s| line(s).0.contains("Imported"));
+    b.until("all of it", |s| line(s).0.contains("Synced"));
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     b.shots("alike-3-came", &SIZES, 400.0);
     wide(&mut b);
     b.press("[id^=computer-]");
     b.run(600.0);
     b.shots("alike-4-its-page", &SIZES, 400.0);
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_what_both_have_differently() {
+    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
+    let book = MemoryLookup::new();
+    let sites = [Orchard::open(), Orchard::open()];
+    let mut a = screen_with("Studio", &book, |data| cookbook::put(data, "rice", "Cook rice."));
+    let (mut b, _) = joined(&mut a, &book);
+    no(&mut b);
+    cookbook::put(&b.window.nova.data, "rice", "Cook rice.");
+    connects(&mut b, &sites[0].link());
+    b.run(600.0);
+    let wide = |s: &mut Screen| {
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.run(400.0);
+    };
+    let shots = |s: &mut Screen, name: &str| {
+        s.shots(&format!("differs-{name}"), &SIZES, 400.0);
+        wide(s);
+    };
+    wide(&mut a);
+    wide(&mut b);
+    b.press("#control");
+    b.press("#connections");
+    b.run(2_000.0);
+    shots(&mut b, "night-0-nothing");
+
+    // Two are only there, and two are different.
+    goes_away(&mut b);
+    for (s, tea) in [(&mut a, "Make tea as at home."), (&mut b, "Make tea as in the shop.")] {
+        cookbook::put(&s.window.nova.data, "tea", tea);
+    }
+    is_old(&b.window.nova.data, "tea", 3);
+    cookbook::put(&a.window.nova.data, "stock", "Count what is left.");
+    cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
+    for (s, lines) in [(&mut a, "3"), (&mut b, "1")] {
+        s.window.nova.act(|d| assert!(d.set("lines", lines)));
+        s.run(400.0);
+    }
+    visits(&mut b, "2 only on Studio, 2 different");
+    shots(&mut b, "night-1-line");
+    goes_away(&mut b);
+    a.window.nova.act(|d| d.ask_server(AskServer::Add { text: sites[1].link(), mail: false }));
+    a.until("the service of the other one", |s| s.window.nova.desk.servers().iter().any(|it| it.login.is_some()));
+    visits(&mut b, "2 only on Studio, 3 different");
+    for look in ["night", "black", "dusk"] {
+        b.window.nova.act(|d| assert!(d.set("frame", look)));
+        b.run(600.0);
+        shots(&mut b, &format!("{look}-2-line"));
+        b.press("#over-choose-0");
+        b.run(600.0);
+        shots(&mut b, &format!("{look}-3-chooses"));
+        let tea = b.one("#side-0-1-see");
+        b.window.ui.scroll_into_view(tea, ScrollBlock::Center);
+        b.run(200.0);
+        b.press_with(tea, PointerButton::Primary);
+        b.until("the words", |s| !s.all(".differs .ch-code").is_empty());
+        b.run(600.0);
+        shots(&mut b, &format!("{look}-4-words"));
+        b.key(Key::Escape, Default::default());
+        b.run(400.0);
+    }
+    b.window.nova.act(|d| assert!(d.set("frame", "night")));
+    b.run(400.0);
+    b.press("#over-choose-0");
+    b.run(500.0);
+    b.press("#side-0-2-here");
+    b.press("#yes");
+    b.until("all of it", |s| line(s).0.contains("Synced"));
+    b.run(600.0);
+    shots(&mut b, "night-5-came");
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed(false).is_empty());
+    a.press("#connections");
+    a.press("#overview");
+    a.until("what was changed", |s| line(s).0 == "Laptop changed Lines per session");
+    shots(&mut a, "night-6-over-there");
+    b.press("#over-0");
+    b.until("its own tea", |s| words(s, "tea").contains("in the shop") && !has(s, "stock"));
+    b.run(1_500.0);
+    shots(&mut b, "night-7-undone");
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_what_is_too_long_and_of_the_way_back() {
+    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    too_long([&a, &b]);
+    let shots = |s: &mut Screen, name: &str| {
+        for look in ["night", "dusk"] {
+            s.window.nova.act(|d| assert!(d.set("frame", look)));
+            s.run(600.0);
+            s.shots(&format!("differs-{look}-{name}"), &SIZES, 400.0);
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.run(400.0);
+    };
+    visits(&mut b, "1 only on Studio, 3 different");
+    b.press("#over-choose-0");
+    b.run(500.0);
+    b.press("#side-0-1-see");
+    b.until("the files", |s| s.says(".differs-words").contains("z.md"));
+    let last = *b.all(".differs-words .differs-does").last().unwrap();
+    // The sheet grows still at the first, and then its end is further down.
+    for _ in 0..2 {
+        b.window.ui.scroll_into_view(last, ScrollBlock::End);
+        b.run(1_000.0);
+    }
+    shots(&mut b, "8-too-long");
+    b.key(Key::Escape, Default::default());
+    b.run(400.0);
+    b.press("#over-0");
+    b.until("all of it", |s| line(s).0.contains("soup went there"));
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed(false).is_empty());
+    a.press("#connections");
+    a.press("#this-computer");
+    a.run(600.0);
+    shots(&mut a, "9-this-computer");
 }
