@@ -305,6 +305,8 @@ pub struct Page {
     stands: Option<shop::Stood>,
     /// What the page shows.
     side: shop::Side,
+    /// Where the way back from the page for agents leads.
+    back: shop::Side,
     /// The next picture of it begins at its top, wherever one was.
     tops: Cell<bool>,
     /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
@@ -526,9 +528,9 @@ impl Page {
         let seen = connected::shows(d);
         if self.seen && !seen {
             // What one looked at is still there when one comes back. What was removed is gone.
-            let (side, open) = (self.side.clone(), self.open);
+            let (side, back, open) = (self.side.clone(), self.back.clone(), self.open);
             self.leave();
-            (self.side, self.open) = (side, open);
+            (self.side, self.back, self.open) = (side, back, open);
             self.gone.iter_mut().for_each(|it| it.until = d.now());
         }
         // How often a service was used is asked for each time one comes to look.
@@ -551,6 +553,8 @@ impl Page {
             // Only the keys that went there since the pointer left hold a row. A press leaves it chosen for ever.
             self.left_at = self.left_at.filter(|_| self.left_at == self.at);
             self.connected.still = self.under || self.at.is_some() && self.left_at.is_none();
+            // However one came there.
+            self.connected.every |= self.side == shop::Side::Agents;
             let turn = self.connected.turn(d, open, clock);
             self.asks.extend(turn.asks);
             due = turn.next;

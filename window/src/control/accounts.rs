@@ -317,28 +317,19 @@ pub(super) fn of_one(nova: &mut Nova, at: usize, agent: String, it: &Row, under:
     nova.menu(Under::Node(under), "More", all);
 }
 
-/// The ways out of an account: one signs out of it first, and only then it can be removed. That asks once, for nothing brings
-/// it back.
-fn leaves(at: usize, agent: String, it: &Row, under: String) -> Option<MenuItem> {
-    let account = it.is.clone();
-    if account.signed_in != Some(false) {
-        return (!account.sign_out.is_empty()).then(|| signs_out(account.sign_out));
-    }
-    let removes = !it.uses && !account.id.is_empty();
-    removes.then(|| {
-        item(Icon::Trash, "Remove account", move |n| {
+/// The ways out of an account. One that is not in use can be removed, and that asks once, for nothing brings it back: Nova
+/// forgets it, and its folder stays with the sign-in that is in it.
+fn leaves(at: usize, agent: String, it: &Row, under: String) -> Vec<MenuItem> {
+    let (account, is_in) = (it.is.clone(), it.is.signed_in);
+    let out = Some(account.sign_out).filter(|out| is_in != Some(false) && !out.is_empty());
+    let removes = (!it.uses && !account.id.is_empty()).then(|| {
+        let stays = if is_in == Some(true) { "You stay signed in" } else { "Its folder stays on this computer" };
+        asks(under, "Remove account", format!("Remove {}", account.name), stays, move |n| {
             let (agent, account) = (agent.clone(), account.id.clone());
-            let sure = item(Icon::Trash, format!("Remove {}", it_is(&n.desk, at, &agent, &account)), move |n| {
-                let (agent, account) = (agent.clone(), account.clone());
-                n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
-            });
-            n.menu(Under::Below(under.clone()), "Remove account", vec![sure, item(Icon::Undo, "Cancel", |_| ())]);
+            n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
         })
-    })
-}
-
-fn it_is(d: &Desk, at: usize, agent: &str, account: &str) -> String {
-    d.accounts(at, agent).and_then(|it| it.get(account)).map_or(String::new(), |it| it.name.clone())
+    });
+    out.map(signs_out).into_iter().chain(removes).collect()
 }
 
 fn signs_out(command: String) -> MenuItem {
@@ -364,9 +355,9 @@ pub(super) fn used_up(d: &Desk, at: usize, agent: &str, under: String) -> Option
     })
 }
 
-/// The one that was removed last, for its way back.
+/// The one that was removed last, and on which computers that was by this press, for its way back.
 #[derive(Default)]
-struct Gone(Option<String>);
+struct Gone(Option<(String, Vec<usize>)>);
 
 /// What one does with a plan, the same behind each of its dots and in the same order. What it cannot do is not there, and all
 /// else of an agent stands on its page. `key`: the agent with the account. `name`: of the agent.
@@ -397,7 +388,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         false => id.is_empty().then(|| {
             let name = name.to_owned();
             let says = "The app itself stays installed";
-            asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
+            asks(under, "Remove", format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
     nova.menu(Under::Node(button), "More", in_groups([vec![Some(again)], vec![switch, then], vec![last]]));
@@ -412,22 +403,30 @@ pub(super) fn folder(nova: &Nova, agent: &AgentInfo, id: &str) -> Option<PathBuf
 }
 
 /// It asks once, and says what stays.
-fn asks(under: String, sure: String, stays: &'static str, does: impl Fn(&mut Nova) + 'static) -> MenuItem {
+fn asks(
+    under: String,
+    says: &'static str,
+    sure: String,
+    stays: &'static str,
+    does: impl Fn(&mut Nova) + 'static,
+) -> MenuItem {
     let does = Rc::new(does);
-    item(Icon::Trash, "Remove", move |n| {
+    item(Icon::Trash, says, move |n| {
         let does = does.clone();
         let sure = item(Icon::Trash, sure.clone(), move |n| does(n)).detail(stays);
-        n.menu(Under::Below(under.clone()), "Remove", vec![sure, item(Icon::Undo, "Cancel", |_| ())]);
+        n.menu(Under::Below(under.clone()), says, vec![sure, item(Icon::Undo, "Cancel", |_| ())]);
     })
 }
 
 /// Nova does not use it any more, on any computer, and one press brings it back.
 pub(super) fn forgets(nova: &mut Nova, agent: &str, name: &str) {
-    nova.act(|d| d.take_out(agent));
-    nova.quiet::<Gone>().0 = Some(agent.to_owned());
-    nova.tell_undo(format!("{name} removed. The app itself stays installed"), |n| {
-        if let Some(agent) = n.quiet::<Gone>().0.take() {
-            n.act(|d| d.take_in(&agent));
+    let mut was = vec![];
+    nova.act(|d| was = d.take_out(agent));
+    nova.quiet::<Gone>().0 = Some((agent.to_owned(), was));
+    let all = if nova.desk.own_computers().len() > 1 { " on all computers" } else { "" };
+    nova.tell_undo(format!("{name} removed{all}. The app itself stays installed"), |n| {
+        if let Some((agent, was)) = n.quiet::<Gone>().0.take() {
+            n.act(|d| d.take_in_at(&was, &agent));
         }
     });
 }

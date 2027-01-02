@@ -5,7 +5,7 @@ use nova_desk::{connected::here, words};
 use nova_model::{Lasting, Rights, Tool};
 use stencil_ui::{Document, NodeId, ui};
 
-use super::settings;
+use super::{may_one, settings};
 use crate::nova::Nova;
 use crate::press::press;
 use crate::rove::{several, stop};
@@ -63,11 +63,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         d.own_computers().into_iter().filter_map(|(at, it)| Some((at, it.name.to_owned(), d.rights_at(at)?))).collect();
     let each = all.len() > 1 && (nova.see::<Each>().0 || d.rights_everywhere().is_none());
     let lasting: Vec<_> = d.lasting().into_iter().map(|(at, it)| (at, it.clone())).collect();
-    let late = d.as_begun();
+    let (late, own) = (d.as_begun(), may_one::each(d));
     ui!(retain doc, at =>
         <div class="may-do">
             {|doc: &mut Document, at| settings::head(doc, at, AGENTS_MAY)}
             {|doc: &mut Document, at| three(doc, at, nova)}
+            if !own.is_empty() { <p class="may-differs">{own.clone()}</p> }
             if !late.is_empty() {
                 <div class="settings-line may-late"><span>{words::as_begun(late.len())}</span>
                     <button id="may-stop" class="act" on:click={press(|n| n.act(|d| d.as_begun().into_iter().for_each(|it| d.stop(it))))}>{if late.len() == 1 { "Stop it" } else { "Stop them" }}</button></div>

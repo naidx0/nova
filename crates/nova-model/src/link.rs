@@ -1058,6 +1058,11 @@ pub struct AgentInfo {
     pub out: bool,
 }
 
+/// Why the newer version is not there yet while something works with the one before. The engine says it in `stuck`.
+pub fn waits_for_idle(version: &str) -> String {
+    format!("Version {version} installs when no session is using this one.")
+}
+
 /// Of whom the models are that an agent names, for the sign-in that is in use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

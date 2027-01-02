@@ -54,11 +54,18 @@ pub fn turns(page: &mut Page) {
     (page.at_side, page.stands, page.under, page.left_at) = (false, None, false, page.at);
 }
 
+/// The page for agents leads back to where one came from, and that is the list or what one could add.
+fn comes_from(page: &mut Page, to: &Side) {
+    if *to == Side::Agents && page.side != Side::Agents {
+        page.back = if page.side == Side::Add { Side::Add } else { Side::Shop };
+    }
+}
+
 /// The page shows this from now on.
 pub fn to(nova: &mut Nova, side: Side) {
     links(nova, |page, d| {
-        page.connected.every |= side == Side::Agents;
         page.plugs.stays = side == Side::Add && d.added == Some(Added::Asked);
+        comes_from(page, &side);
         (page.at, page.open, page.side) = (None, None, side);
         turns(page);
     });
@@ -71,15 +78,29 @@ pub struct Places {
     all: Vec<(Side, f32)>,
     /// Put there as soon as it is laid out.
     to: Option<f32>,
+    /// What the keys are at in the row of an agent or under it, and the button of that row.
+    keys: Option<(NodeId, String)>,
 }
 
 impl Places {
     /// Before the page is drawn anew.
-    pub fn leaves(&mut self, doc: &Document, at: NodeId, page: &Page) {
-        let deep = |(side, open): &(Side, Option<At>)| usize::from(*side != Side::Shop) + usize::from(open.is_some());
+    pub fn leaves(&mut self, doc: &mut Document, at: NodeId, page: &Page) {
+        let deep = |(side, open): &(Side, Option<At>)| {
+            // One comes to the agents also from what one could add.
+            let side = match side {
+                Side::Shop => 0,
+                Side::Agents => 2,
+                _ => 1,
+            };
+            side + usize::from(open.is_some())
+        };
         // What unrolls under its row stays on its page.
         let now = (page.side.clone(), page.open.filter(|at| !is_agent(*at)));
         let tops = page.tops.take();
+        // What is old of the plans is asked again, as the page for usage does it when it opens.
+        if now.0 == Side::Agents && self.shown.as_ref().is_none_or(|was| was.0 != Side::Agents) {
+            soon(doc, crate::usage::look);
+        }
         let Some(was) = self.shown.replace(now.clone()).filter(|was| *was != now || tops) else { return };
         let Some(side) = drawn_in(doc, at, ".shop-side") else { return };
         if was.1.is_none() {
@@ -93,10 +114,33 @@ impl Places {
 
     /// Once it is laid out.
     pub fn lands(&mut self, doc: &mut Document, at: NodeId) {
+        self.keeps_keys(doc);
         let Some(to) = self.to.take() else { return };
         if let Some(side) = drawn_in(doc, at, ".shop-side") {
             doc.set_scroll(side, 0.0, to);
         }
+    }
+}
+
+impl Places {
+    /// What one pressed by key under an agent can go with that press. Then its row has the keys.
+    fn keeps_keys(&mut self, doc: &mut Document) {
+        let Some(now) = doc.focused() else {
+            if let Some((_, id)) = self.keys.take_if(|it| !doc.is_attached(it.0))
+                && let Some(row) = doc.get_element_by_id(&id)
+            {
+                doc.focus(row);
+            }
+            return;
+        };
+        if self.keys.as_ref().is_some_and(|it| it.0 == now) {
+            return;
+        }
+        let of = |what: &str, before: &str| {
+            let it = doc.closest(now, what)?;
+            Some(doc.attr(it, "id")?.text()?.strip_prefix(before)?.to_owned())
+        };
+        self.keys = of(".roster-part", "open-").or_else(|| of(".roster-row", "need-")).map(|id| (now, id));
     }
 }
 
@@ -127,6 +171,7 @@ pub fn shows(nova: &mut Nova, at: At) {
         _ => Side::Shop,
     };
     links(nova, |page, _| {
+        comes_from(page, &side);
         (page.at, page.open, page.side, page.counts) = (Some(at), Some(at), side, true);
         turns(page);
     });
@@ -686,7 +731,8 @@ pub fn shuts(nova: &mut Nova) {
     }
     links(nova, |page, _| {
         if page.open.take().is_none() {
-            page.side = Side::Shop;
+            let back = std::mem::take(&mut page.back);
+            page.side = if page.side == Side::Agents { back } else { Side::Shop };
         }
         turns(page);
     });

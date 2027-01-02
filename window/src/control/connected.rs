@@ -64,6 +64,8 @@ pub const ALL_AGENTS: &str = "Add or manage agents";
 /// From the first question, show all agents even when some are here already.
 pub fn all_agents(nova: &mut Nova) {
     open(nova, List::Connected);
+    // From elsewhere the way back is the list, whatever one looked at there before.
+    links(nova, |page, _| page.side = shop::Side::Shop);
     shop::to(nova, shop::Side::Agents);
     nova.focus_on("program-0", None);
 }
@@ -829,7 +831,7 @@ pub(super) fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(
     let (mut first, mut ways) = (vec![], vec![]);
     if there && !stands.bad && !begins(d, at) {
         let name = it.name.clone();
-        first.push(way("usual", "Set as default", move |n| {
+        first.push(way("usual", "Use for new sessions", move |n| {
             links(n, |_, d| {
                 if let Some(h) = here(d) {
                     d.begin_with(h, &name)
