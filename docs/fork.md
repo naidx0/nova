@@ -23,7 +23,7 @@ The same telling follows when the program says that it can open no copy (`nova_a
 
 **What it may.** No more than the first one at that second: what was given with `@` and not refused since, each page only where it was given. Rights that were given to the first one alone come along only when they are narrower than those of a new session. The fork of a shared session is not shared. What Nova is made to forget its agent forgets as well, in both, whenever the fork was made. A run of a routine, a session that another app started, and the helpers of both cannot be forked: they are held to less than what a person begins, and the fork would not be.
 
-**What it does not take along.** What waits to be sent, open questions, a goal, its helpers and what runs in the background stay with the first one. What git is told to ignore, such as `.env`, is not in its copy. A file with a key in it that git is not told to ignore is there: left out it would count as deleted, and "Apply changes" would delete it in the project.
+**What it does not take along.** What waits to be sent, open questions, a goal, its helpers and what runs in the background stay with the first one. What git is told to ignore is not in its copy, and all else is: left out it would count as deleted, and "Apply changes" would delete it in the project.
 
 **What was used.** What the first one used before the fork counts for that one alone, also when either of the two is deleted. The program writes it into the log of the copy once more, and there it is passed over.
 
