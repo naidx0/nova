@@ -397,9 +397,9 @@ impl Live {
     }
 }
 
-struct Mark(PathBuf);
+struct SignMark(PathBuf);
 
-impl Drop for Mark {
+impl Drop for SignMark {
     fn drop(&mut self) {
         _ = std::fs::remove_file(&self.0);
     }
@@ -412,7 +412,7 @@ struct Runs {
     /// Exact line typed into the shell, which may include an exit-status marker for sign-in commands.
     sent: String,
     /// File created only if a wrapped sign-in command exited 0. `None` when the shell was not wrapped.
-    mark: Option<Mark>,
+    mark: Option<SignMark>,
     /// Who asked, and hears how it goes.
     to: Window,
     /// Since when it waits, or since when it is typed.
@@ -965,7 +965,7 @@ impl Terminal {
             _ = std::fs::remove_file(&mark);
             if let Some(wrapped) = wrap_sign_in(&shell_program, &it.command, &mark) {
                 it.sent = wrapped;
-                it.mark = Some(Mark(mark));
+                it.mark = Some(SignMark(mark));
             }
         }
         (it.typed, it.since, it.front, it.prompt) = (true, Instant::now(), front, row);
