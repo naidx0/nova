@@ -12,8 +12,6 @@ use windows::Win32::Graphics::{Direct3D11::ID3D11Texture2D, Dwm::DwmFlush};
 
 pub type With = Box<dyn FnOnce(&ID3D11Texture2D) + Send>;
 pub type Does = Box<dyn FnOnce() + Send>;
-/// Told whether it is the first behind this picture.
-pub type Behind = Box<dyn FnOnce(bool) + Send>;
 
 /// What is done around a picture of a window.
 #[derive(Default)]
@@ -21,9 +19,8 @@ pub struct Beside {
 	/// Right before it goes out, on the thread that presents it: all of it is drawn, and nobody has seen it yet.
 	pub before: Option<With>,
 	/// Right behind it, on that thread, and once the card is through with it. What the system is told then it takes up no
-	/// earlier than the picture. Several can wait for the same one: what was there for the picture before goes with the first
-	/// of them, and what the others find is for this one.
-	pub behind: Option<Behind>,
+	/// earlier than the picture.
+	pub behind: Option<Does>,
 	/// As soon as somebody can see it, on a thread of its own.
 	pub seen: Option<Does>,
 }
@@ -42,7 +39,7 @@ pub fn with_next_picture(window: isize, does: Beside) {
 }
 
 /// What waits for a picture of `window`, in the order it came.
-pub(super) fn take(window: isize) -> (Vec<With>, Vec<Behind>, Vec<Does>) {
+pub(super) fn take(window: isize) -> (Vec<With>, Vec<Does>, Vec<Does>) {
 	let mut next = NEXT.lock().unwrap_or_else(PoisonError::into_inner);
 	let (mut before, mut behind, mut seen) = (vec![], vec![], vec![]);
 	for (_, does) in next.extract_if(.., |it| it.0 == window) {
