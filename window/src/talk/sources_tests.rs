@@ -6,7 +6,7 @@ use nova_model::{
     sources::{Own, Page, Read, Unread},
 };
 use stencil_ui::css::Property;
-use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, TextPos};
 
 use super::tests::hears;
 use crate::tests::Screen;
@@ -225,7 +225,7 @@ fn one_press_shows_which_pages_and_one_more_what_could_not_be_read() {
     assert_eq!(now[..now.len() - 1], was[..was.len() - 1], "it opens under the line, and the words stay");
     assert!(now.last().unwrap()[1] > was.last().unwrap()[1] + 80.0);
     let highs: Vec<_> = s.all(".read-one").into_iter().map(|it| s.rect(it)[3]).collect();
-    assert!(highs.iter().all(|it| *it <= 28.0), "{highs:?}");
+    assert!(highs.iter().all(|it| *it <= 30.0), "{highs:?}");
     assert_eq!(s.each(".read-rest"), ["2 could not be read, 2 searches"]);
     assert!(s.all(".read-no").is_empty());
     s.press(".read-rest");
@@ -271,7 +271,7 @@ fn opened_each_page_has_its_number_its_time_and_the_sentence_that_rests_on_it() 
     // The first one is as far under the line of the answer as one is from the next: from letters to letters.
     let tops: Vec<_> = s.all(".read-one .read-name").into_iter().map(|it| s.rect(it)).collect();
     let middle = |it: [f32; 4]| it[1] + it[3] / 2.0;
-    assert!((middle(tops[0]) - middle(line) - 28.0).abs() <= 1.0, "{line:?} {:?}", tops[0]);
+    assert!((middle(tops[0]) - middle(line) - 30.0).abs() <= 1.0, "{line:?} {:?}", tops[0]);
     let first = s.all(".read-one")[0];
     s.press_with(first, PointerButton::Primary);
     s.until("the page", |s| pages(s).iter().any(|it| it == "https://town.example/prices#adults"));
@@ -290,8 +290,8 @@ fn the_first_line_is_as_far_under_its_row_as_the_others_from_each_other() {
     let middles: Vec<_> = all.into_iter().map(|it| s.rect(it)).map(|it| it[1] + it[3] / 2.0).collect();
     let far: Vec<_> = middles.windows(2).map(|it| it[1] - it[0]).collect();
     let (rest, far) = far.split_last().unwrap();
-    assert!(far.len() == 4 && far.iter().all(|it| (it - 28.0).abs() <= 0.6), "{far:?}");
-    assert!((36.0..=40.0).contains(rest), "what is no source is a group of its own: {rest}");
+    assert!(far.len() == 4 && far.iter().all(|it| (it - 30.0).abs() <= 0.6), "{far:?}");
+    assert!((40.0..=42.0).contains(rest), "what is no source is a group of its own: {rest}");
 }
 
 /// Where the words of each row of the list begin, from the left edge of the answer: its sign, its title, its site.
@@ -300,7 +300,16 @@ fn edges(s: &mut Screen, rows: &str, part: &str) -> Vec<f32> {
     s.all(&format!("{rows} {part}")).into_iter().map(|it| s.rect(it)[0] - left).collect()
 }
 
-/// "Spacing of those is a little off": whatever a source has, its sign, its title and its site stand under those of the one before,
+/// Where the last letter of this stands.
+fn words_end(s: &mut Screen, from: NodeId) -> f32 {
+    let text = s.window.ui.children(from).to_vec().into_iter().find(|it| s.window.ui.node(*it).is_text());
+    let text = text.expect("words");
+    let long = s.window.ui.text_content(text).len();
+    let [a, b] = [0, long].map(|at| TextPos::new(&s.window.ui, text, at));
+    s.window.ui.text_rects(a, b).into_iter().map(|it| it.x + it.w).fold(0.0, f32::max)
+}
+
+/// "Spacing of those is a little off": whatever a source has, its sign and its title stand under those of the one before,
 /// and from the last line of one to the first of the next it is always as far.
 #[test]
 fn sources_stand_on_one_grid_however_long_a_title_is() {
@@ -319,7 +328,14 @@ fn sources_stand_on_one_grid_however_long_a_title_is() {
             s.run(600.0);
         }
         leaves(&mut s);
-        for part in [".read-sign", ".read-name", ".read-site"] {
+        // What stands at the end of a line ends where the words may end (decided 64).
+        let right = s.rect(s.one(".row-newest .answer .md"));
+        let sites: Vec<_> = s.all(".read-line .read-site").into_iter().map(|it| words_end(&mut s, it)).collect();
+        assert!(
+            sites.len() > 4 && sites.iter().all(|it| (it - right[0] - right[2]).abs() < 1.0),
+            "{wide}: {sites:?} {right:?}"
+        );
+        for part in [".read-sign", ".read-name"] {
             let all = [edges(&mut s, ".read-one", part), edges(&mut s, ".read-no", part)].concat();
             assert!(all.len() > 4 && all.iter().all(|it| (it - all[0]).abs() < 0.6), "{wide} {part}: {all:?}");
         }
@@ -335,7 +351,7 @@ fn sources_stand_on_one_grid_however_long_a_title_is() {
             s.all(".read-one .read-name, .read-one .read-says").into_iter().map(|it| s.rect(it)).collect();
         let over = |y: f32| words.iter().map(|it| it[1] + it[3]).filter(|it| *it <= y + 0.1).fold(0.0, f32::max);
         let gaps: Vec<_> = firsts.iter().skip(1).map(|it| it[1] - over(it[1])).collect();
-        assert!(gaps.iter().all(|it| (it - 10.0).abs() < 0.6), "{wide}: {gaps:?}");
+        assert!(gaps.iter().all(|it| (it - 12.0).abs() < 0.6), "{wide}: {gaps:?}");
     }
 }
 

@@ -580,5 +580,5 @@ fn a_tool_in_a_message_leads_to_its_place_and_is_only_a_word_where_there_is_none
     back(&mut s);
     presses(&mut s, "parcels");
     let id = s.window.nova.desk.servers()[0].id;
-    s.until("the service in the settings", |s| s.all(&format!("#server-{id}")).len() == 1);
+    s.until("the service itself, open", |s| s.all(&format!("#open-server-{id}")).len() == 1);
 }
