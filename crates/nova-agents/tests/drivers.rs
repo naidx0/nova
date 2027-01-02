@@ -3369,6 +3369,16 @@ async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
     });
 }
 
+/// What it still knows comes with its next line, and there is none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_ends_right_after_it_compacted_its_memory_still_said_so() {
+    let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
+    talk.say("full and die").await;
+    let lines = told(talk.until(|line| line.starts_with("gone")).await);
+    assert_eq!(lines.iter().filter(|line| *line == "shortened").count(), 1, "{lines:?}");
+    assert!(lines.iter().position(|line| line == "shortened") < lines.iter().position(|line| line == "ended CutOff"));
+}
+
 /// While a turn runs, and without a turn of its own. An older one does not know the question.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_says_what_it_would_call_a_talk() {

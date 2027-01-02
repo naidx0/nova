@@ -180,6 +180,8 @@ pub trait Fake {
     fn shortens(&mut self) {}
     /// Its memory got shorter in the middle of a turn, because it was full.
     fn was_full(&mut self) {}
+    /// The same, and it says no more than that before it ends.
+    fn ends_full(&mut self) {}
     /// Everything it was started with, as far as the protocol has it.
     fn about(&self) -> String;
     /// How it was told what it may do.
@@ -493,6 +495,10 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
         "die" => {
             fake.starts("c1", &Did::Test);
             eprintln!("disk on fire");
+            exit(7)
+        }
+        "full and die" => {
+            fake.ends_full();
             exit(7)
         }
         "die later" => {

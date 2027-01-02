@@ -92,6 +92,34 @@ async fn one_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     assert_eq!(sizes, Some((Some(180_000), None)));
 }
 
+/// How small it got and how full it was, of the only time.
+fn sizes(w: &Window, thing: ThingId) -> (Option<u64>, Option<u64>) {
+    let all =
+        w.all(thing).filter_map(|it| if let Body::Compacted(it) = &it.body { Some((it.was, it.now)) } else { None });
+    let all: Vec<_> = all.collect();
+    assert_eq!(all.len(), 1, "{all:?}");
+    all[0]
+}
+
+/// Oh My Pi says it only when it is asked, and its next step can begin before that answer is there.
+#[tokio::test]
+async fn how_small_it_got_is_said_also_when_a_step_came_before_that() {
+    let (_folder, _host, mut w, thing) = desk().await;
+    w.say(thing, "full 90\nshorten late\nrun npm test\nmeasured\nran npm test").await;
+    w.ended(thing, 1).await;
+    assert_eq!(sizes(&w, thing), (Some(180_000), Some(18_000)));
+}
+
+/// An answer that holds less says nothing of how small the memory got before.
+#[tokio::test]
+async fn what_it_holds_later_is_not_how_small_it_got() {
+    let (_folder, _host, mut w, thing) = desk().await;
+    w.say(thing, "full 90\nshorten unseen\nfull 50").await;
+    w.ended(thing, 1).await;
+    assert_eq!(used(&w, thing), Some(100_000));
+    assert_eq!(sizes(&w, thing), (Some(180_000), None));
+}
+
 #[tokio::test]
 async fn what_it_cannot_do_it_says_and_nobody_has_to_help() {
     let (_folder, _host, mut w, thing) = desk().await;

@@ -223,10 +223,14 @@ impl Claude {
                 {"type": "tool_result", "tool_use_id": id, "content": content, "is_error": failed}]}}));
     }
 
-    fn boundary(&mut self, trigger: &str) {
+    fn bounds(&mut self, trigger: &str) {
         self.used = SHORT;
         send(json!({"type": "system", "subtype": "compact_boundary", "session_id": "s1",
             "compact_metadata": {"trigger": trigger, "pre_tokens": USED, "post_tokens": SHORT}}));
+    }
+
+    fn boundary(&mut self, trigger: &str) {
+        self.bounds(trigger);
         let says = "This session is being continued from a previous conversation that ran out of context. The summary below \
             covers the earlier portion of the conversation.\n\nSummary:\nThey said hello.";
         send(
@@ -759,6 +763,10 @@ impl Fake for Claude {
         status("compacting".into());
         self.boundary("auto");
         status(Value::Null);
+    }
+
+    fn ends_full(&mut self) {
+        self.bounds("auto");
     }
 
     fn quick(&mut self) {

@@ -1776,6 +1776,41 @@ fn an_answer_ends_its_question_and_stands_whole_and_what_waits_can_be_cancelled_
     assert_eq!(row(&w, d), None);
 }
 
+/// What happened to its memory while it rested is no work of the turn that comes, however often that was.
+#[test]
+fn a_memory_compacted_more_than_once_between_two_turns_is_no_work_of_the_next() {
+    let compacted = || Body::Compacted(Default::default());
+    let failed = Body::Note("Its memory was not compacted: There is too little in it.".into());
+    for between in [vec![compacted(), compacted()], vec![failed, compacted()]] {
+        let mut w = World::new(1);
+        let t = w.thread(0, "Orders");
+        let turn = |text: &str| {
+            let (by, text, sent) = (Who::Me, text.into(), Sent::Taken);
+            let (files, answers, chosen) = (vec![], vec![], vec![]);
+            [
+                Body::Said(Said { by, text, files, pick: None, sent, answers, left_out: false, chosen }),
+                call(Tool::Read, "a.ts", None),
+                Body::Words { text: "Good.".into(), done: true },
+                Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }),
+            ]
+        };
+        for body in turn("Look at it.").into_iter().chain(between).chain(turn("And the export.")) {
+            w.all[0].add(t, body);
+        }
+        w.rest();
+        w.app.desk.stand(t, u64::MAX);
+        w.act();
+        let rows = w.rows(t);
+        let said = rows.iter().rposition(|it| matches!(it, Is::Said(_))).unwrap();
+        let (before, after) = rows.split_at(said);
+        let folds = |rows: &[Is]| rows.iter().filter(|it| matches!(it, Is::Fold { .. })).count();
+        assert_eq!((folds(before), folds(after)), (1, 1), "{rows:?}");
+        let compacted = before.iter().filter(|it| matches!(it, Is::Work(it) if it.is_compacted())).count();
+        let notes = before.iter().filter(|it| matches!(it, Is::End(it) if it.contains("not compacted"))).count();
+        assert_eq!(compacted + notes, 2, "{rows:?}");
+    }
+}
+
 /// Two hundred messages in an hour, while it works: they are one row, no piece of work begins with one, and each is found.
 #[test]
 fn whatever_another_session_writes_the_work_goes_on_as_one() {
