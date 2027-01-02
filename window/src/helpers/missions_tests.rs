@@ -573,7 +573,8 @@ fn polish_hover_words_are_interface_size() {
     s.run(100.0);
     assert!(!s.all(".tooltip .tt-lbl").is_empty());
     for label in s.all(".tooltip .tt-lbl") {
-        assert!(s.window.ui.node(label).style().computed.font_size() >= 13.5, "readable helper tooltip");
+        let size = s.window.ui.node(label).style().computed.font_size();
+        assert!(size >= 13.5, "readable helper tooltip: {size}");
     }
 }
 
@@ -598,7 +599,8 @@ fn polish_same_nickname_keeps_each_hosts_helpers_separate() {
     presses(&mut s, ".helpers-only", 1);
     assert_eq!(names(&s), ["Receipts", "Till"]);
     assert_eq!(s.each(".helpers-stop"), ["Stop all on DESKTOP-0"]);
-    presses(&mut s, ".helpers-stop", 0);
+    // Observe the exact selected targets before the pretend engine acknowledges Stop.
+    s.tap(".helpers-stop");
     for id in &who[0][..2] {
         assert!(s.window.nova.desk.stopping(*id));
     }

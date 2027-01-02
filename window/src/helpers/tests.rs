@@ -387,7 +387,9 @@ fn names_are_whole_and_a_narrow_list_has_only_the_signs_of_computers() {
             // The name of its computer is there as a whole or not at all.
             let whole = called[0] + called[2] <= on[0] + on[2] + 0.6;
             assert!(whole || on[2] == 20.0, "{wide}: {called:?} in {on:?}");
-            assert!(whole || wide < 1440.0, "{wide}: there is room for it: {on:?}");
+            let pane = s.window.ui.closest(line, ".inside").unwrap();
+            let narrow = s.rect(pane)[2] <= 640.0;
+            assert!(whole || narrow, "{wide}: a full computer name outside the compact layout: {on:?}");
             assert!(now[2] > 60.0, "{wide}: Now keeps its room: {now:?}");
             assert!(on[0] + on[2] <= now[0] || on[1] + on[3] <= now[1], "{wide}: {on:?} clear of {now:?}");
             seen.push((on[0], on[2], now[0]));
