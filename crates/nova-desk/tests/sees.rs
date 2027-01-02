@@ -721,7 +721,13 @@ fn what_it_did_is_told_in_full_and_put_away_when_it_is_done() {
     add(&mut w, ended(Why::Done));
     let card = nova_desk::File { path: "src/send.ts".into(), added: 40, removed: 17, new: false };
     let away =
-        |open| Is::Fold { took: 9_000, about: "Ran tests, edited send.ts, read 2 files", failed: "1 failed", open };
+        // Once it is open the head of that part says it, and not both (#755, number 182).
+        |open| Is::Fold {
+            took: 9_000,
+            about: "Ran tests, edited send.ts, read 2 files",
+            failed: if open { "" } else { "1 failed" },
+            open,
+        };
     let last = Is::Words { text: "Six times smaller.", live: false };
     assert_eq!(w.rows(t), [away(false), last, Is::Files(&[card])], "what failed is said in its line (99, #743)");
     let id = w.app.desk.row(t, 0).unwrap().id;
@@ -19868,7 +19874,8 @@ fn a_part_of_a_turn_says_that_a_helper_or_a_service_failed_in_it() {
         assert!(!reds(&w.0, w.1).is_empty(), "shut: {:?}", w.sees());
         w.press(0);
         let reds = reds(&w.0, w.1);
-        assert_eq!(reds[1..], ["I send somebody to the till.: 1 failed"], "{tool:?}: {:#?}", w.sees());
+        // The line of the turn said it while that was shut (#755, number 182).
+        assert_eq!(reds, ["I send somebody to the till.: 1 failed"], "{tool:?}: {:#?}", w.sees());
     }
 }
 

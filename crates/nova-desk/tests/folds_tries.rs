@@ -188,7 +188,7 @@ fn how_long_it_took_is_said_also_while_a_step_is_open_by_hand() {
         assert_eq!(says(&w).len(), 1, "{why:?}, open: {:?} {:?}", says(&w), w.sees());
         w.press("Read pay.rs");
         w.0.app.desk.hand_at(w.1, Hand::Away);
-        w.0.act();
+        w.folds();
         assert_eq!(says(&w), ["Worked for 9 s"], "{why:?}, shut: {:?}", w.sees());
     }
 }

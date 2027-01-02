@@ -3123,6 +3123,8 @@ async fn the_phone_has_one_clock_for_a_turn_and_knows_a_finger_from_who_reads_fu
     tab::reads(&mut phone.desk, thing, false, false, rests);
     let fold = phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["fold"].is_string()).unwrap()["id"].clone();
     phone.press(json!({"action":"unfold","thread":thing,"row":fold}));
+    let head = phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["head"] == true).unwrap()["id"].clone();
+    phone.press(json!({"action":"unfold","thread":thing,"row":head}));
     let rows = phone.screen()["rows"].clone();
     let step = rows.as_array().unwrap().iter().find(|it| it["thing"].as_str().is_some_and(|it| it.contains("Receipts")));
     assert_eq!(step.unwrap_or_else(|| panic!("{rows}"))["thread"], json!(other), "{rows}");

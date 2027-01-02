@@ -83,6 +83,8 @@ pub enum Hand {
     At(RowId),
     /// They read further up, and nothing moves for that.
     Above,
+    /// A finger is on it, or words in it are chosen, wherever that is. Nothing folds then either.
+    Holds,
 }
 
 /// Stays the same for as long as the row means the same.
@@ -1809,13 +1811,13 @@ impl Chat {
         let at = match hand {
             Hand::Away => None,
             Hand::At(id) => self.item(id.item).map(|i| i.n),
-            Hand::Above => Some(0),
+            Hand::Above | Hand::Holds => Some(0),
         };
         if std::mem::replace(&mut self.hand, at) != at && self.holds_up.take() && self.end() > self.from() {
             self.refresh(self.chapter, self.end() - 1, &[], &[]);
         }
         // Who reads further up has all of it stand, and the pointer can still be at the one that was shut.
-        if hand != Hand::Above && !self.shut_at.is_empty() {
+        if !matches!(hand, Hand::Above | Hand::Holds) && !self.shut_at.is_empty() {
             let gone: Vec<_> = self.shut_at.iter().copied().filter(|n| at != Some(*n)).collect();
             self.shut_at.retain(|n| at == Some(*n));
             let lines = gone.into_iter().map(|n| {
@@ -2001,9 +2003,11 @@ impl Chat {
         }
     }
 
-    /// Whether what the turn did that ends here has a line of its own, or gets one: "Worked for 27 s".
+    /// Whether what the turn did that ends here has a line of its own, or gets one: "Worked for 27 s". Not as long as something in it is
+    /// open by hand.
     pub(crate) fn folds_away(&self, end: u64) -> bool {
-        !self.nova && self.turn_of(end).is_some_and(|(first, end)| self.steps(first, end).is_some())
+        let open = if end < self.stands { self.read_turns.contains(&end) } else { self.reads_turn(end) };
+        !self.nova && !open && self.turn_of(end).is_some_and(|(first, end)| self.steps(first, end).is_some())
     }
 
     fn steps(&self, first: u64, end: u64) -> Option<Away> {
@@ -2731,7 +2735,8 @@ impl Chat {
                         let more = if self.is_cut(it.first) { words::MORE_BEFORE } else { "" };
                         self.sums_up(it) + more
                     };
-                    let failed = if self.nova {
+                    // Open, what failed says it itself, or the line over that.
+                    let failed = if self.nova || open {
                         String::new()
                     } else {
                         self.failed(it.first..it.last + 1, |i| self.is_away(i.n, it))

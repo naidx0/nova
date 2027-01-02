@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{AtBox, Desk, Is, Line, Row, RowId, View, sources, words};
+use nova_desk::{AtBox, Desk, Is, Line, Row, RowId, View, WayTo, sources, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -181,9 +181,14 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         // Over, it opens as each other step does.
         Is::Live { it, .. } => {
             let open = it.open.as_ref();
+            // What was read in another session, or said to it, leads there.
+            let thread = match it.leads {
+                Some(WayTo::To(View::Thing(to), _)) if open.is_none() => Some(to).filter(|to| is_talk(desk, to)),
+                _ => None,
+            };
             let out = open.map(|it| &it.out[it.out.ceil_char_boundary(it.out.len().saturating_sub(OUT))..]);
             json!({"verb":it.who, "thing":it.words(), "lines":it.changes.map(|it| (it.added, it.removed)),
-                "result":if it.wrong.is_empty() { &it.came } else { &it.wrong }, "wrong":it.broken, "open":open.is_some(),
+                "result":if it.wrong.is_empty() { &it.came } else { &it.wrong }, "wrong":it.broken, "open":open.is_some(), "thread":thread,
                 "whole":open.map(|it| &it.whole).filter(|whole| !whole.is_empty()), "out":out, "changed":it.changes.is_some(),
                 // Why it failed, until one sees all of it.
                 "last":Some(it.last.join("\n")).filter(|last| !last.is_empty() && open.is_none())})
@@ -246,12 +251,16 @@ fn pages(read: &nova_model::sources::Read, open: bool) -> Value {
     json!({"pages":sources::says(read), "open":open, "all":all, "rest":sources::rest(read).filter(|_| open), "not":not})
 }
 
+/// A session that is here. A phone shows no other page that a step could lead to.
+fn is_talk(desk: &Desk, id: &ThingId) -> bool {
+    desk.thing(*id).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }))
+}
+
 fn work(desk: &Desk, it: &Line) -> Value {
     let out = if it.out.is_empty() { it.result } else { &it.out }.trim_end();
-    let there = |id: &ThingId| desk.thing(*id).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
     json!({"verb":it.verb, "thing":it.thing, "times":(it.times > 1).then(|| words::many(it.times, "time", "times")),
         "lines":it.changes.map(|it| (it.added, it.removed)), "result":it.came(), "wrong":it.wrong.is_some(),
-        "thread":it.to.and_then(View::thing).filter(there), "open":it.open, "live":it.live, "bare":it.is_bare() || it.leads.is_some(),
+        "thread":it.to.and_then(View::thing).filter(|to| is_talk(desk, to)), "open":it.open, "live":it.live, "bare":it.is_bare() || it.leads.is_some(),
         "whole":Some(it.whole.trim()).filter(|whole| it.open && !whole.is_empty() && *whole != it.thing),
         "out":it.open.then(|| &out[out.ceil_char_boundary(out.len().saturating_sub(OUT))..]),
         "changed":it.changes.is_some(), "last":Some(it.last.join("\n")).filter(|it| !it.is_empty())})
