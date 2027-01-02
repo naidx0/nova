@@ -200,6 +200,11 @@ impl Agent for Puppet {
         self.name != "goes on"
     }
 
+    fn forks(&self) -> bool {
+        // One with this name can only be told what was said.
+        self.name != "tells"
+    }
+
     fn keeps_start(&self) -> bool {
         self.name == "keeps"
     }

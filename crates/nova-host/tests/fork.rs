@@ -97,7 +97,7 @@ async fn while_it_works_each_fork_has_all_up_to_its_last_finished_turn() {
     p.words(&key, "Half of").await;
     w.say(thing, "third").await;
     w.until("half of it", |w| w.words(thing).len() == 2).await;
-    let line = "* Forked from Shop. It was at work, so this has everything up to its last finished answer.";
+    let line = "* Forked from Shop, up to its last finished answer. a gets a summary.";
     for _ in 0..3 {
         let new = fork(&mut w, thing).await;
         assert_eq!(read(&w, new), ["first", "One.", line]);
@@ -137,4 +137,170 @@ async fn there_is_none_of_what_has_no_answer_yet() {
     assert_eq!(w.no(Act::Fork { id, from: ThingId::new() }).await, NoCode::Missing);
     w.ok(Act::Fork { id, from: thing }).await;
     assert_eq!(w.no(Act::Fork { id, from: thing }).await, NoCode::Clash);
+}
+
+/// One turn of it: what it hears, what it says, and what its program calls the place where it ended.
+async fn takes(w: &mut Window, thing: ThingId, p: &mut Program, (said, answer): (&str, &str), place: Option<&str>) {
+    let ends = w.ends(thing).len();
+    w.say(thing, said).await;
+    let key = p.begin().await;
+    p.words(&key, answer).await;
+    if let Some(place) = place {
+        p.tell(Event::Place(place.into())).await;
+    }
+    p.end(key, Why::Done).await;
+    w.ended(thing, ends + 1).await;
+}
+
+/// A session of this agent with one turn in it, and its program.
+async fn shop(w: &mut Window, programs: &mut Programs, agent: &str, place: Option<&str>) -> (ThingId, Program) {
+    let thing = w.thread_with(pick_of(agent)).await;
+    w.ok(Act::Rename { id: thing, name: "Shop".into() }).await;
+    w.say(thing, "The number is 4711").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    p.words(&key, "I keep that.").await;
+    if let Some(place) = place {
+        p.tell(Event::Place(place.into())).await;
+    }
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    (thing, p)
+}
+
+fn line(w: &Window, thing: ThingId) -> String {
+    w.notes(thing).first().unwrap().to_string()
+}
+
+fn left(w: &Window, thing: ThingId) -> &str {
+    &w.thing(thing).forked.as_ref().unwrap().left
+}
+
+/// Its agent goes on with its own copy of all that it knew, up to the end of that turn and not of what was said since.
+#[tokio::test]
+async fn its_agent_begins_in_a_copy_that_ends_where_that_turn_ended() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = shop(&mut w, &mut programs, "a", Some("p1")).await;
+    w.say(thing, "second").await;
+    let key = p.begin().await;
+    let (early, other) = (fork(&mut w, thing).await, fork(&mut w, thing).await);
+    // It says where this turn will end, and has not ended it: that is not the place of what the fork has.
+    p.tell(Event::Place("p2".into())).await;
+    w.wait(100).await;
+    let between = fork(&mut w, thing).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    let late = fork(&mut w, thing).await;
+    takes(&mut w, thing, &mut p, ("third", "Three."), Some("p3")).await;
+    *a.copies.lock().unwrap() = Some("copy-1".into());
+    for (fork, resume) in [
+        (early, "fork:a-talk at p1"),
+        (other, "fork:a-talk at p1"),
+        (between, "fork:a-talk at p1"),
+        (late, "fork:a-talk at p2"),
+    ] {
+        w.say(fork, "go on").await;
+        let mut p = programs.next().await;
+        assert_eq!(p.resume.as_deref(), Some(resume));
+        assert!(!p.about.contains("4711"), "it knows that already: {}", p.about);
+        p.answer("On.").await;
+        w.ended(fork, if fork == late { 3 } else { 2 }).await;
+        assert_eq!(left(&w, fork), "");
+    }
+    assert_eq!(line(&w, between), "Forked from Shop, up to its last finished answer");
+    assert_eq!(line(&w, late), "Forked from Shop");
+    assert!(programs.none());
+    drop(host);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.look_at(early).await;
+    w.say(early, "and now").await;
+    assert_eq!(programs.next().await.resume.as_deref(), Some("copy-1"), "from then on it has a talk of its own");
+}
+
+/// Not every program says where a turn ended, and none did before this. Then it is a copy as long as nothing was said there
+/// since, and else it is told what was said until then.
+#[tokio::test]
+async fn without_a_place_it_never_knows_what_was_said_in_the_first_one_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = shop(&mut w, &mut programs, "a", None).await;
+    let (at_once, later, last) = (fork(&mut w, thing).await, fork(&mut w, thing).await, fork(&mut w, thing).await);
+    assert_eq!((line(&w, later), left(&w, later)), ("Forked from Shop".into(), ""));
+    w.say(at_once, "go on").await;
+    let it = programs.next().await;
+    assert_eq!(it.resume.as_deref(), Some("fork:a-talk"));
+    takes(&mut w, thing, &mut p, ("The colour is teal", "Teal."), None).await;
+    w.say(later, "go on").await;
+    let it = programs.next().await;
+    assert_eq!(it.resume, None);
+    assert!(
+        it.about.contains("4711") && it.about.contains("I keep that.") && !it.about.contains("teal"),
+        "{}",
+        it.about
+    );
+    w.until("the line", |w| line(w, later) == "Forked from Shop. a gets a summary.").await;
+    assert!(!left(&w, later).is_empty());
+    // Nobody can say any more what was said in it.
+    w.ok(Act::Delete { id: thing }).await;
+    w.say(last, "go on").await;
+    let it = programs.next().await;
+    assert!(it.resume.is_none() && it.about.contains("4711"));
+}
+
+/// One whose program cannot copy, and one that is chosen for it before the first message, are told what was said.
+#[tokio::test]
+async fn who_cannot_copy_it_is_told_what_was_said_early() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let (b, mut others) = Puppet::new("tells", NONE);
+    let _host = Here::start(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let (thing, _b) = shop(&mut w, &mut others, "tells", None).await;
+    let new = fork(&mut w, thing).await;
+    assert_eq!(line(&w, new), "Forked from Shop. tells gets a summary.");
+    w.say(new, "What was the number?").await;
+    let it = others.next().await;
+    assert!(it.resume.is_none() && it.about.contains("4711"), "{}", it.about);
+
+    let (thing, _a) = shop(&mut w, &mut programs, "a", Some("p1")).await;
+    let new = fork(&mut w, thing).await;
+    assert_eq!(line(&w, new), "Forked from Shop");
+    w.ok(Act::Pick { id: new, pick: pick_of("tells") }).await;
+    w.until("the line", |w| line(w, new) == "Forked from Shop. tells gets a summary.").await;
+    w.ok(Act::Pick { id: new, pick: Pick { model: Some("big".into()), ..pick_of("a") } }).await;
+    w.until("the line", |w| line(w, new) == "Forked from Shop" && left(w, new).is_empty()).await;
+    w.ok(Act::Pick { id: new, pick: pick_of("tells") }).await;
+    w.say(new, "What was the number?").await;
+    let it = others.next().await;
+    assert!(it.about.contains("4711"), "{}", it.about);
+    assert_eq!(line(&w, new), "Forked from Shop. tells gets a summary.");
+    // That was how it began. Who answers later says nothing about it.
+    w.ok(Act::Pick { id: new, pick: pick_of("a") }).await;
+    w.wait(100).await;
+    assert_eq!(line(&w, new), "Forked from Shop. tells gets a summary.");
+}
+
+/// The session of its program can be gone, and a new version can have forgotten how to copy. Nobody is asked: the words are here.
+#[tokio::test]
+async fn when_its_program_opens_no_copy_it_is_told_what_was_said() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, _p) = shop(&mut w, &mut programs, "a", Some("p1")).await;
+    let new = fork(&mut w, thing).await;
+    a.lost.store(true, std::sync::atomic::Ordering::SeqCst);
+    w.say(new, "What was the number?").await;
+    let mut it = programs.next().await;
+    assert!(it.resume.is_none() && it.about.contains("4711"), "{}", it.about);
+    it.answer("4711.").await;
+    w.ended(new, 2).await;
+    assert_eq!(w.notes(new), ["Forked from Shop. a gets a summary."]);
+    assert!(w.decisions.iter().all(|it| it.state != Decided::Open));
 }
