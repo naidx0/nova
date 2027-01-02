@@ -25,7 +25,7 @@
 /* Each column begins at one place in all lines. How wide a name and a computer are is counted in `how::wide`. */
 .helpers-line, .helpers-cols { display: grid; align-items: center; gap: var(--line-gap); width: 100%; padding: 0 10px; font: var(--interface); color: var(--words3); text-align: left;
   grid-template-columns: 20px var(--line-name) minmax(56px, .8fr) minmax(0, 1fr) 62px; }
-.helpers-table { --line-gap: 12px; --line-name: clamp(56px, var(--names) * .01em + 6px, 40%); --line-on: calc(max(var(--nicks) * .01em, 62px) + 26px); }
+.helpers-table { --line-gap: 12px; --line-name: clamp(56px, var(--names) * .01em + 6px, 32%); --line-on: clamp(88px, var(--nicks) * .01em + 26px, 120px); }
 .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) var(--line-on) minmax(56px, .8fr) minmax(0, 1fr) 62px; }
 .helpers-cols { height: 28px; }
 .helpers-cols > span { min-width: 0; overflow: hidden; font: var(--second); white-space: nowrap; }
@@ -45,7 +45,7 @@
 .helpers-line.calls-you .helpers-word { color: var(--ask-words); }
 .helpers-line.broke .helpers-word { color: var(--stopped); }
 /* In a narrow list the model stays beside the name and computer. Now has the second line, so names keep their room. */
-@container pane (max-width: 500px) {
+@container pane (max-width: 640px) {
   .helpers-table { --line-on: 20px; --line-gap: 8px; --line-name: clamp(56px, var(--names) * .01em + 6px, calc(100% - 190px)); }
   .helpers-on :is(.computer-name, .fades), .helpers-col-on { visibility: hidden; }
   .helpers-line, .helpers-cols, .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) minmax(56px, 1fr) 62px; }

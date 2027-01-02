@@ -126,7 +126,12 @@ fn heads<'a>(agents: &'a [String], models: &[(String, String, String)]) -> Vec<s
 }
 
 fn model_detail<'a>(models: impl Iterator<Item = &'a (String, String, String)>) -> String {
-    models.filter(|it| !it.2.is_empty()).take(8).map(|it| marks::listed(&[&it.1, &it.2])).collect::<Vec<_>>().join("\n")
+    let all: Vec<_> = models.filter(|it| !it.2.is_empty()).collect();
+    let mut detail: Vec<_> = all.iter().take(8).map(|it| marks::listed(&[&it.1, &it.2])).collect();
+    if all.len() > 8 {
+        detail.push(format!("and {} more", all.len() - 8));
+    }
+    detail.join("\n")
 }
 
 /// Those who help: a head and a line for each while they work, and the head alone when all are done. One alone is its line.

@@ -170,7 +170,8 @@ impl Desk {
                 .iter()
                 .any(|it| it.eq_ignore_ascii_case(what))
         };
-        let h = (0..self.hosts.len()).find(is);
+        let mut matches = (0..self.hosts.len()).filter(is);
+        let h = matches.next().filter(|_| matches.next().is_none());
         RanOn {
             host_id: h.and_then(|h| self.hosts[h].id),
             says: format!("Follows {what}"),

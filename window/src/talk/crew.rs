@@ -796,6 +796,10 @@ fn stands(it: &Helper) -> Stands {
 
 pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     if let Some(took) = it.took {
+        // Zero also represents an unknown end for tasks that nobody waited for.
+        if took == 0 {
+            return ui!(retain doc, at => <span class="digits clock"></span>);
+        }
         let done = it.fares(now()) == Fares::Done;
         let node =
             clock::tells(

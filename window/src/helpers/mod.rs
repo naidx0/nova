@@ -461,8 +461,7 @@ fn head(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission, 
 /// The computers that one can choose, when there is more than one, and a line for each who runs there. `only`: the one chosen.
 fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission, only: Option<&String>) -> NodeId {
     let (id, places) = (it.id, it.places());
-    // Nobody is there any more, so nobody can be chosen.
-    let only = only.filter(|only| places.len() > 1 && places.iter().any(|it| place_key(it.0) == **only));
+    // A chosen computer stays chosen even when its last helper moves or disappears.
     let all: Vec<_> = it
         .lines
         .iter()
@@ -486,7 +485,7 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
         .map_or("Stop all".into(), |it| format!("Stop all on {}", place_label(it.0, &places)));
     // Of one that is away one knows where it is, also when nobody wrote down where it ran.
     let says_where = !places.is_empty() || it.lines.iter().any(|it| it.gone().is_some());
-    let pills: Vec<_> = if places.len() > 1 {
+    let pills: Vec<_> = if places.len() > 1 || only.is_some() {
         [(None, it.lines.len())].into_iter().chain(places.iter().map(|it| (Some(it.0), it.1))).collect()
     } else {
         vec![]
@@ -519,6 +518,7 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
                 if says_where { <span class="helpers-col-on">"Computer"</span> }
                 <span>"Model"</span><span>"Now"</span><span>"Time"</span>
             </div>
+            if lines.is_empty() && only.is_some() { <p class="helpers-none">"No helpers on the selected computer"</p> }
             for one in lines.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={(Line::clone(one), says_where)}>{|doc: &mut Document, at| line(doc, at, of, one, says_where)}if one.it.starts.is_some() { <div class="helpers-starts">{|doc: &mut Document, at| crew::starts(doc, at, one.to, &one.it, "page")}</div> }</div> }
             if stops.len() > 1 { <button class="act bare helpers-stop" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>{stop_all}</button> }
         </div>
@@ -551,7 +551,7 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line, says_where: boo
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
             if says_where { {|doc: &mut Document, at| how::on(doc, at, one.on.as_ref(), gone)} }
-            <span class="helpers-model fades">{ran}</span>
+            <span class="helpers-model fades">{&it.model}</span>
             <span class="helpers-word" class:helpers-waits={one.lacks}><span class="fades">{&one.now}</span></span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>
