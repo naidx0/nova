@@ -175,7 +175,7 @@ pub fn changes(nova: &Nova, version: Version, now: bool) -> Said<ExitCode> {
             return Err(format!("Nova {version} didn't run here, so Nova went back to {back}. Your data is safe."));
         }
         if is.now.is_some_and(|it| it.version == version) && is.tried.is_none() && start::waits(nova, 1) {
-            println!("Nova {version} runs.");
+            println!("Nova {version} is running.");
             return Ok(ExitCode::SUCCESS);
         }
         sleep(Duration::from_millis(100));

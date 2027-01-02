@@ -97,7 +97,7 @@ async fn who_is_taken_out_in_the_middle_of_a_stream_gets_no_further_byte() {
     for id in [guest, PersonId::new()] {
         let mut again = house.enters_by(id, 1 << 20).await;
         let Down::Bye { words } = again.hear().await.unwrap() else { panic!("let in again") };
-        assert!(words.contains("don't have access") && again.hear().await.is_err());
+        assert!(words == nova_model::CLOSED && again.hear().await.is_err());
     }
 }
 

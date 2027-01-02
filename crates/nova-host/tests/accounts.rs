@@ -1451,7 +1451,7 @@ async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
         w.say(thing, "say Slow\nhold").await;
         w.until("at work", |w| spoke(w, thing, "Slow")).await;
         let said = types(at, &mut w).await;
-        assert_eq!(said, ["A session is using this account. Stop it, or wait until it's done."], "talks: {talks}");
+        assert_eq!(said, [nova_model::KEEPS_ACCOUNT], "talks: {talks}");
         fs::write(at.join("go"), "").unwrap();
         w.ended(thing, 1).await;
         assert_eq!(types(at, &mut w).await, ["Goodbye"]);
