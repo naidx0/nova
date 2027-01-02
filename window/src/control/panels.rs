@@ -30,7 +30,7 @@ const GAP: usize = 10;
 /// So many stand there at first.
 const FIRST: usize = 9;
 /// So many sentences, and letters, are on a panel of the first rows and of all after them. More of them is a wall of text.
-const ROOM: [(usize, usize); 3] = [(4, 480), (3, 300), (2, 200)];
+const ROOM: [(usize, usize); 3] = [(4, 480), (2, 300), (1, 200)];
 /// So many that wait are answered on their panel. The next one comes when one of them was.
 const DECIDED: usize = 4;
 /// Given so often in four weeks, a sentence on a panel is as bright as it gets.
