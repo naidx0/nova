@@ -351,6 +351,27 @@ fn a_new_session_begins_where_it_can_have_what_is_given() {
     assert!(desk.on_one_computer(terminal, new) && desk.project_of(new) == desk.project_of(terminal));
 }
 
+/// Read by a second reader of 194. Where nobody here can answer a new session goes to the other computer by itself, so a
+/// terminal of this one was not given to it, and an empty tab stood there.
+#[test]
+fn a_new_session_has_what_is_here_also_when_only_the_other_computer_can_answer() {
+    use crate::gives;
+    use nova_desk::Hold;
+    let (mut s, [cart, ..]) = crate::devices::tests::only_the_macbook_answers();
+    let terminal = crate::terminal::tests::shell(&mut s);
+    s.window.nova.act(|d| d.go(View::Thing(cart)));
+    s.run(300.0);
+    let hold = Hold::Tab(s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(terminal)).unwrap().id);
+    let says = gives::held_over(&s.window.nova, hold, &gives::Below::Empty([0.0; 4]), None).unwrap();
+    assert!(matches!(says.to, gives::To::New(None)), "{}", says.says);
+    assert!(gives::hold_lands(&mut s.window.nova, hold, &says.to, stencil_math::Vec2::ZERO));
+    s.run(300.0);
+    let View::New(new) = s.window.nova.desk.front() else { panic!("no new session") };
+    let desk = &s.window.nova.desk;
+    assert_eq!((desk.paper(new).files.len(), s.window.nova.note()), (1, Some("Given to the new session")));
+    assert!(desk.on_one_computer(terminal, new));
+}
+
 /// Its name is all that is given of a file on another computer, and a file with the same one can lie here. That went there
 /// instead, and the agent read the wrong one.
 #[test]

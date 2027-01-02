@@ -7,6 +7,10 @@ use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr};
 use nova_host::{Limits, Options, PretendKeys};
+use nova_model::{
+    AgentInfo, Down, Get, Got, Host, HostId, Kind, No, NoCode, PROTOCOL, Profile, Row, StartId, Thing, ThingId, Up,
+    Workspace, WorkspaceId,
+};
 use nova_road::{Device, Identity, KeyStore, RelayMode};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers};
 use tempfile::TempDir;
@@ -138,6 +142,55 @@ fn connected(s: &mut Screen) {
         s.press("#to-connections");
     }
     another(s);
+}
+
+/// A MacBook that this window sees without an engine: a session of it, which is in front then, a web page and a file, and who
+/// can answer there.
+pub fn macbook(s: &mut Screen, agents: Vec<AgentInfo>) -> [ThingId; 3] {
+    let (space, its) = (WorkspaceId::new(), [(); 3].map(|()| ThingId::new()));
+    let page = |url: &str| Kind::Page { url: url.into(), profile: Profile::Mine };
+    let kinds = [Kind::Thread { pick: None }, page("https://example.org"), page("file:///shop/week.txt")];
+    s.window.nova.act(|d| {
+        d.link("mac");
+        let (name, system) = ("MacBook".into(), "macos".into());
+        let host = Host { id: HostId::new(), name, system, laptop: true, made: None, version: "1".into() };
+        d.hear("mac", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        let now = d.now();
+        let all = its.into_iter().zip(kinds).zip(["Cart", "Example", "week.txt"]);
+        let all = all.map(|((id, kind), name)| Row::Thing(Thing::new(id, space, kind, name.into(), now)));
+        let shop = Row::Workspace(Workspace::new(space, "Shop".into(), Some("/shop".into()), now));
+        d.hear("mac", Down::Rows { rev: 1, rows: [shop].into_iter().chain(all).collect(), anew: true });
+        d.go(nova_desk::View::Thing(its[0]));
+    });
+    s.run(100.0);
+    for up in std::mem::take(&mut s.window.nova.asked) {
+        let (id, got) = match up {
+            // With the answer to the empty question behind it that list is whole, and the computer is there.
+            Up::Get { id, get: Get::Older { count: 0, .. } } => {
+                (id, Err(No { code: NoCode::Missing, words: String::new() }))
+            }
+            Up::Get { id, get: Get::Agents } if !agents.is_empty() => (id, Ok(Got::Agents(agents.clone()))),
+            _ => continue,
+        };
+        s.window.nova.hear("mac", vec![Down::Got { id, got }]);
+    }
+    s.run(100.0);
+    its
+}
+
+/// Nobody can answer on this computer, and somebody can on the MacBook: a new tab is there by itself.
+pub fn only_the_macbook_answers() -> (Screen, [ThingId; 3]) {
+    let mut s = screen_with("Desktop", &MemoryLookup::new(), |data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        crate::control::places_tests::agents(data, &[("codex", "Codex", Some(false))]);
+    });
+    let (name, label) = ("claude".to_owned(), "Claude Code".to_owned());
+    let version = Some("1".to_owned());
+    let its = macbook(&mut s, vec![AgentInfo { name, label, version, signed_in: Some(true), ..AgentInfo::default() }]);
+    let new = s.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    let there = s.window.nova.desk.host_of(its[0].0);
+    s.until("a new tab is there", |s| Some(s.window.nova.desk.host_for(new)) == there);
+    (s, its)
 }
 
 /// The window of a second computer, after it joined the first, and the road to that.

@@ -6055,6 +6055,13 @@ fn a_new_session_with_something_begins_where_that_lies() {
             assert!(w.app.desk.begins_beside(it, None), "{it} with {front} in front");
         }
     }
+    // What the Nova there opened for itself is in no project.
+    let (nova, page) = (w.all[1].make_nova(), ThingId(w.all[1].id()));
+    let (site, now) = (Kind::Page { url: "https://example.org".into(), profile: Profile::Mine }, w.all[1].now);
+    w.all[1].put(Thing::new(page, WorkspaceId(nova.0), site, "Example".into(), now));
+    w.rest();
+    assert_eq!(w.app.desk.project_of(page), None);
+    assert!(w.app.desk.begins_beside(page, None), "it is there all the same");
     let (near, there) = (w.all[0].spaces()[0], w.all[1].spaces()[0]);
     assert!(!w.app.desk.begins_beside(far, Some(near)) && !w.app.desk.begins_beside(here, Some(there)));
 }
@@ -15375,7 +15382,8 @@ fn two(room: bool) -> (World, ThingId) {
 
 #[test]
 fn a_room_of_somebody_else_is_no_place_to_start_something() {
-    let (mut w, _) = guest();
+    let (mut w, theirs) = guest();
+    assert!(!w.app.desk.begins_beside(theirs, None), "also not with what is in it");
     let desk = &mut w.app.desk;
     assert_eq!(desk.computers().iter().map(|c| c.room).collect::<Vec<_>>(), [false, true]);
     assert_eq!(desk.projects().iter().map(|p| p.computer).collect::<Vec<_>>(), [Some("PC 0")]);
