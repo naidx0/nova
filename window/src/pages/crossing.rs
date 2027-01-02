@@ -17,7 +17,8 @@ use nova_desk::{Computer, GAVE, HERE, MARKS, Reach, works};
 use nova_model::computer::Kind;
 use nova_model::passwords::{AskPasswords, Gives, GotPasswords, Marks, PasswordsAsk, Wish};
 use nova_model::{Get, Got, No, Up, site_of};
-use nova_pages::{Asking, hello, mark};
+use nova_pages::others::Login;
+use nova_pages::{Asking, hello, mark, mark_of_one};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -34,6 +35,10 @@ pub const MINE: u64 = 1 << 47;
 const NOT_GIVEN: &str = concat!(hello!(), " did not open, so nothing went");
 const OVER: &str = "That computer does not wait any more. Press there again";
 const BRINGS: &str = "Bring over";
+const NO_KEY: &str = "This computer gave no random numbers. Try again";
+const NO_MORE: &str = "It is not asked for any more";
+const NOT_THAT: &str = "Something else came, and nothing was kept";
+const STAYS: &str = "It stays there, also after you remove that computer";
 /// So many stand there without a press.
 const FEW: usize = 8;
 
@@ -93,6 +98,26 @@ struct Question {
     unread: usize,
     /// The question in the window.
     asks: u64,
+    /// That computer wants the password for one place, and `all` are those who sign in there.
+    one: bool,
+}
+
+/// The password for one place that the person wants from another computer of theirs, for the page in front of them.
+struct One {
+    road: String,
+    origin: String,
+    name: Option<String>,
+    far: Far,
+    then: Box<dyn FnOnce(&mut Nova, Result<Vec<String>, String>)>,
+}
+
+/// How far that is. The number is that of what was asked of the engine last.
+enum Far {
+    /// Whether that computer has it at all. Nobody is asked before that.
+    Looks(u64),
+    /// The system asks here, so that what comes can be locked.
+    Opens(u64),
+    Asks(Asking, u64),
 }
 
 /// They are on their way to this computer, and the question in the window hears how it ends.
@@ -118,6 +143,7 @@ pub struct Crossing {
     /// The system has its question on the screen, for all that are at `Is::Opens`.
     opens: bool,
     question: Option<Question>,
+    one: Option<One>,
     /// By the number under which the engine heard of it.
     went: HashMap<u64, Went>,
     /// The computers that got passwords from here, by their public id. No site and no name, and no number either: what went
@@ -254,7 +280,7 @@ fn begins(nova: &mut Nova, road: &str, mut only: Vec<u64>, opened: Result<(), St
             return Is::Rests;
         }
     }
-    let new = || Asking::new().ok_or_else(|| "This computer gave no random numbers. Try again".to_owned());
+    let new = || Asking::new().ok_or_else(|| NO_KEY.to_owned());
     match opened.and_then(|()| new()) {
         Err(why) => Is::Wrong(why),
         Ok(it) => {
@@ -266,12 +292,109 @@ fn begins(nova: &mut Nova, road: &str, mut only: Vec<u64>, opened: Result<(), St
     }
 }
 
+/// The password for one place, from another computer of the person, for who presses "Ask MacBook for it". `origin` is the very
+/// address where the form stands. `name`: who signs in there, or None when nobody here knows. One yes at that computer, and it
+/// is kept here, in the place of an older one. `then` gets the names that came, or words that can be shown as they are. One at
+/// a time: a new one ends the one before.
+pub fn ask_for_one(
+    nova: &mut Nova,
+    road: &str,
+    origin: &str,
+    name: Option<&str>,
+    then: impl FnOnce(&mut Nova, Result<Vec<String>, String>) + 'static,
+) {
+    no_more_of_one(nova);
+    let id = asks(nova, AskPasswords::Count { road: road.into() });
+    let (road, origin, name, then) = (road.into(), origin.into(), name.map(str::to_owned), Box::new(then));
+    nova.my::<Crossing>().one = Some(One { road, origin, name, far: Far::Looks(id), then });
+}
+
+/// The person does not want it any more, or the page where they wanted it is gone. The question over there goes.
+pub fn no_more_of_one(nova: &mut Nova) {
+    let Some(it) = nova.my::<Crossing>().one.take() else { return };
+    if let Far::Asks(asking, _) = &it.far {
+        asks(nova, AskPasswords::Leave(asking.wish().id));
+    }
+    (it.then)(nova, Err(NO_MORE.into()));
+}
+
+/// The engine said something for the one that the person wants.
+fn heard_of_one(nova: &mut Nova, mut it: One, got: Result<Got, No>) {
+    let from = name_of(nova, &it.road);
+    let none = || format!("{from} has no password for {}", place(&it.origin));
+    let words = match (it.far, got) {
+        (_, Err(no)) => no.words,
+        (Far::Looks(id), Ok(Got::Passwords(GotPasswords::Which(marks)))) => {
+            let is_there = it.name.as_ref().is_none_or(|name| marks.all.contains(&mark(&marks.of, &it.origin, name)));
+            if is_there {
+                let only = vec![mark_of_one(&marks.of, &it.origin, it.name.as_deref())];
+                it.far = Far::Opens(id);
+                nova.my::<Crossing>().one = Some(it);
+                return signed::seals(nova, true, move |n, opened| wishes_one(n, id, only, opened));
+            }
+            none()
+        }
+        (Far::Looks(_), Ok(Got::Passwords(GotPasswords::Count(many)))) if many > 0 => {
+            format!("{from} needs the new Nova for that")
+        }
+        (_, Ok(Got::Passwords(GotPasswords::Count(_)))) => none(),
+        (Far::Asks(asking, _), Ok(Got::Passwords(GotPasswords::Sealed(sealed)))) => {
+            let is_it = |its: &Login| its.origin == it.origin && it.name.as_ref().is_none_or(|name| *name == its.name);
+            let all = asking
+                .opens(&sealed)
+                .and_then(|all| if !all.is_empty() && all.iter().all(is_it) { Ok(all) } else { Err(NOT_THAT.into()) });
+            let keys = signed::logins(nova);
+            let kept = all.and_then(|all| {
+                let one = |it: Login| keys.keep(&it.origin, &it.name, it.secret).map(|()| it.name);
+                all.into_iter().map(one).collect::<Result<Vec<_>, _>>()
+            });
+            if let Ok(names) = &kept {
+                let new: Vec<_> = names.iter().map(|name| (it.origin.clone(), name.clone())).collect();
+                signed::doors(nova, &new);
+            }
+            return (it.then)(nova, kept);
+        }
+        _ => NOT_THAT.into(),
+    };
+    (it.then)(nova, Err(words));
+}
+
+/// It is there, and the system asked here. Now the person over there is asked.
+fn wishes_one(nova: &mut Nova, id: u64, only: Vec<u64>, opened: Result<(), String>) {
+    // Another one is wanted since, or none.
+    let Some(mut it) = nova.my::<Crossing>().one.take_if(|it| matches!(it.far, Far::Opens(its) if its == id)) else {
+        return;
+    };
+    match opened.and_then(|()| Asking::new().ok_or_else(|| NO_KEY.to_owned())) {
+        Err(why) => (it.then)(nova, Err(why)),
+        Ok(asking) => {
+            let wish = Wish { only, ..asking.wish().clone() };
+            let id = asks(nova, AskPasswords::Bring { road: it.road.clone(), wish });
+            it.far = Far::Asks(asking, id);
+            nova.my::<Crossing>().one = Some(it);
+        }
+    }
+}
+
+fn name_of(nova: &Nova, road: &str) -> String {
+    let at = nova.desk.own_computers().into_iter().find(|(_, it)| it.road == Some(road)).map(|(at, _)| at);
+    at.map_or_else(|| "That computer".into(), |at| nova.desk.nick(at))
+}
+
+/// An address as a person reads it.
+fn place(origin: &str) -> &str {
+    origin.strip_prefix("https://").unwrap_or(origin)
+}
+
 /// An answer of an engine.
 pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
     if road != HERE {
         return;
     }
     let its = nova.my::<Crossing>();
+    if let Some(it) = its.one.take_if(|it| matches!(it.far, Far::Looks(of) | Far::Asks(_, of) if of == id)) {
+        return heard_of_one(nova, it, got);
+    }
     if let Some(it) = its.went.remove(&id) {
         return went(nova, it, got.is_ok());
     }
@@ -454,7 +577,14 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     let (mut all, unread) = saved(nova);
     let PasswordsAsk { id, device, name, wish, which } = ask;
     let its = |(door, name): &(String, String)| mark(&device, door, name);
-    if let Some(wish) = wish.as_ref().filter(|it| !it.only.is_empty()) {
+    let is_one = |(door, name): &(String, String)| {
+        let only = wish.as_ref().map(|it| &it.only);
+        only.is_some_and(|it| [None, Some(&**name)].iter().any(|name| it.contains(&mark_of_one(&device, door, *name))))
+    };
+    let one = all.iter().any(is_one);
+    if one {
+        all.retain(is_one);
+    } else if let Some(wish) = wish.as_ref().filter(|it| !it.only.is_empty()) {
         all.retain(|it| wish.only.contains(&its(it)));
     }
     let settled = &nova.see::<Crossing>().settled;
@@ -479,6 +609,12 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
         None if name.trim().is_empty() => "another computer".into(),
         None => name,
     };
+    if one {
+        over(nova);
+        let asks = nova.yes_or_no(question_of_one(&name, &all, None));
+        nova.my::<Crossing>().question = Some(Question { id, wish, device, name, all, unread: 0, asks, one });
+        return;
+    }
     let first = all.iter().take_while(|(door, _)| comes_first(door)).count();
     // What they left out before has no tick, so that nobody gives it by mistake.
     let pick = |it: &(String, String)| Pick {
@@ -501,7 +637,7 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     // An engine asks for one computer at a time, so nobody waits for the answer to an older one.
     over(nova);
     let asks = nova.yes_or_no(question(&name, Picks(picks), unread, None));
-    nova.my::<Crossing>().question = Some(Question { id, wish, device, name, all, unread, asks });
+    nova.my::<Crossing>().question = Some(Question { id, wish, device, name, all, unread, asks, one: false });
 }
 
 /// `why`: what was wrong with the last yes. That some could not be read stands there each time.
@@ -524,6 +660,32 @@ fn question(name: &str, picks: Picks, unread: usize, why: Option<String>) -> Ask
     }
 }
 
+/// The same for one place. Of several who sign in there the person picks, and none of them has a tick before that.
+fn question_of_one(name: &str, all: &[(String, String)], why: Option<(String, Picks)>) -> Ask {
+    let site = all.first().map_or("", |it| place(&it.0));
+    let who = match all {
+        [(_, who)] if !who.is_empty() => format!("As {who}. {STAYS}."),
+        _ => STAYS.into(),
+    };
+    let pick =
+        |it: &(String, String)| Pick { name: it.1.clone(), under: String::new(), does: String::new(), on: false };
+    let each =
+        || Picks(vec![Group { name: "Sign-ins", ticks: Ticks::Each, open: true, all: all.iter().map(pick).collect() }]);
+    let bad = why.is_some();
+    let (line, picks) = why.map_or_else(|| (who, each()), |(why, picks)| (why, picks));
+    Ask {
+        sign: Icon::Key,
+        title: format!("Give {name} your password for {site}?"),
+        bad,
+        line,
+        picks: (all.len() > 1).then_some(picks),
+        yes: "Give",
+        by_itself: true,
+        does: Box::new(gives),
+        ..Ask::default()
+    }
+}
+
 /// The person pressed it here. Whoever sits here has to show that it is them.
 fn gives(nova: &mut Nova, yes: Yes) {
     // The one that they read. Whatever was asked since then is another question, and it is for another computer.
@@ -535,17 +697,25 @@ fn gives(nova: &mut Nova, yes: Yes) {
         let Some(it) = n.my::<Crossing>().question.take_if(|it| it.id == id) else {
             return yes.ends(n, Err(OVER.into()));
         };
-        let on = yes.picks.on();
+        let on = if it.one && it.all.len() == 1 { vec![0] } else { yes.picks.on() };
         let (picked, left): (Vec<_>, Vec<_>) = it.all.iter().enumerate().partition(|(at, _)| on.contains(at));
         let picked: Vec<_> = picked.into_iter().map(|(_, it)| it.clone()).collect();
         match opened.and_then(|()| all.gives(&it.wish, &picked)) {
             Err(why) => {
-                let again = question(&it.name, yes.picks.clone(), it.unread, Some(why));
+                let again = match it.one {
+                    true => question_of_one(&it.name, &it.all, Some((why, yes.picks.clone()))),
+                    false => question(&it.name, yes.picks.clone(), it.unread, Some(why)),
+                };
                 n.my::<Crossing>().question = Some(it);
                 yes.asks(n, again);
             }
             Ok((sealed, stay)) => {
-                let left = left.into_iter().map(|(_, (door, name))| mark(&it.device, door, name)).collect();
+                // Who gives one password said nothing of the others.
+                let left = left
+                    .into_iter()
+                    .filter(|_| !it.one)
+                    .map(|(_, (door, name))| mark(&it.device, door, name))
+                    .collect();
                 let sent = asks(n, AskPasswords::Says { id, gives: Some(Gives::Sealed(sealed)) });
                 n.my::<Crossing>().went.insert(sent, Went { device: it.device, left, stay, breaks: false, yes });
             }
@@ -615,17 +785,3 @@ pub fn keeps(nova: &Nova, device: &str) -> Option<String> {
     let gave = &nova.see::<Crossing>().gave;
     gave.contains(device).then(|| "It has passwords from here and keeps them".into())
 }
-
-/// The password for one place, from another computer of the person.
-pub fn ask_for_one(
-    nova: &mut Nova,
-    _road: &str,
-    _origin: &str,
-    _name: Option<&str>,
-    then: impl FnOnce(&mut Nova, Result<Vec<String>, String>) + 'static,
-) {
-    then(nova, Err("Not yet".into()));
-}
-
-/// The person does not want it any more.
-pub fn no_more_of_one(_: &mut Nova) {}

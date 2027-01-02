@@ -145,7 +145,7 @@ impl Host {
             all => all.iter().map(String::as_str).chain([nova_model::SIGN_IN_MAY[2]]).map(choice).collect(),
         };
         let kind = AskKind::Choice { options, many: false, free: false };
-        let title = nova_model::sign_in_for(&origin, nova_model::of_account(&agent).0);
+        let title = nova_model::sign_in_for(&origin, &self.label_of(&agent));
         let held = self.question(thing, id, kind, title, nova_model::sign_in_as(&names), None, Wants::SignsIn).await;
         let held = match held {
             Ok(held) => held,
