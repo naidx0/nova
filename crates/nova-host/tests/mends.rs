@@ -9,6 +9,7 @@ use std::{fs, path::Path};
 
 const GO_ON: &str = "Go on where you stopped.";
 const FRESH: &str = "Pretend started fresh with a summary.";
+const TOO_LONG_FOR_THAT: &str = "Conversation too long. Press esc twice to go up a few messages and try again.";
 
 async fn desk(begins: fn(&Path) -> Engine) -> (tempfile::TempDir, Engine, Window, ThingId) {
     let folder = tempfile::tempdir().unwrap();
@@ -19,6 +20,24 @@ async fn desk(begins: fn(&Path) -> Engine) -> (tempfile::TempDir, Engine, Window
     w.say(thing, "full 62\nsay One").await;
     w.ended(thing, 1).await;
     (folder, host, w, thing)
+}
+
+/// The same with a second agent there.
+async fn two() -> (tempfile::TempDir, Engine, Window, ThingId) {
+    desk(|folder| {
+        let all = r#"[{"name": "made", "label": "Made up", "version": "1", "signed_in": true}]"#;
+        fs::write(folder.join("agents.json"), all).unwrap();
+        Engine::start(folder)
+    })
+    .await
+}
+
+fn made() -> Pick {
+    Pick { agent: "made".into(), ..desk::pick("fine") }
+}
+
+fn labels(it: &Decision) -> Vec<&str> {
+    it.choices.iter().map(|it| it.label.as_str()).collect()
 }
 
 fn open(w: &Window) -> Vec<&Decision> {
@@ -49,11 +68,19 @@ async fn what_is_too_long_is_made_shorter_once_and_goes_again() {
     assert_eq!((times(folder.path(), "say shorten"), times(folder.path(), "start ")), (1, 1));
 }
 
-/// It goes on with a summary, and the step that it had done is there once.
+/// Then it is not the memory, so that stays. Only the person lets it begin without one, and the step that it had done is there
+/// once.
 #[tokio::test]
-async fn what_is_still_too_long_begins_fresh_once_and_does_no_step_twice() {
+async fn what_is_still_too_long_after_that_takes_no_memory_by_itself() {
     let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    fs::write(folder.path().join("plays.json"), serde_json::json!({ GO_ON: "say Two" }).to_string()).unwrap();
     w.say(thing, "ran make => ok\nrefuse anew prompt is too long\nsay Two").await;
+    let it = asks(&mut w, "This session is too long for Pretend").await;
+    w.wait(300).await;
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![SHORTENED], 1), "it has its memory");
+    assert_eq!(labels(&it), ["Retry", "Start fresh", "Leave it"]);
+    assert_eq!(it.why, "If it starts fresh, it only keeps a summary of this session.");
+    w.ok(w.press(it.id, 1)).await;
     w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
     assert_eq!(w.notes(thing), [SHORTENED, FRESH]);
     assert_eq!((did(&w, thing, "make"), times(folder.path(), "refused ")), (1, 2));
@@ -62,21 +89,164 @@ async fn what_is_still_too_long_begins_fresh_once_and_does_no_step_twice() {
     assert!(about.len() == 2 && about[1].contains("say One") && about[1].contains("make"), "{about:?}");
 }
 
-/// Then it asks, and a press begins nothing of that anew.
+/// Then it asks, and a press begins nothing of that again by itself.
 #[tokio::test]
 async fn what_nothing_helps_asks_and_a_press_goes_once() {
     let (folder, _host, mut w, thing) = desk(Engine::start).await;
-    let refuses = "refuse ever prompt is too long";
-    fs::write(folder.path().join("plays.json"), serde_json::json!({ GO_ON: refuses }).to_string()).unwrap();
-    w.say(thing, refuses).await;
+    let item = w.say(thing, "refuse ever prompt is too long").await;
     let it = asks(&mut w, "This session is too long for Pretend").await;
-    assert_eq!((times(folder.path(), "refused "), w.notes(thing)), (3, vec![SHORTENED, FRESH]));
-    assert_eq!(it.choices[0].label, "Retry");
+    assert_eq!((times(folder.path(), "refused "), w.notes(thing)), (2, vec![SHORTENED]));
+    assert_eq!(labels(&it), ["Send it again", "Start fresh", "Leave it"]);
+    assert_eq!(w.sent(item), Some(Sent::NotSent), "nothing came of it");
     w.ok(w.press(it.id, 0)).await;
-    w.until("it was asked once more", |_| times(folder.path(), "refused ") == 4).await;
-    w.until("it asks again", |w| !w.busy(thing) && !open(w).is_empty()).await;
+    w.until("it was asked once more", |_| times(folder.path(), "refused ") == 3).await;
+    let it = asks(&mut w, "This session is too long for Pretend").await;
     w.wait(300).await;
-    assert_eq!((times(folder.path(), "refused "), w.notes(thing).len()), (4, 2), "a press does no more than that");
+    assert_eq!((times(folder.path(), "refused "), w.notes(thing).len()), (3, 1), "a press does no more than that");
+    w.ok(w.press(it.id, 1)).await;
+    w.until("it was asked without its memory", |_| times(folder.path(), "refused ") == 4).await;
+    let it = asks(&mut w, "This session is too long for Pretend").await;
+    assert_eq!((w.notes(thing), labels(&it)), (vec![SHORTENED, FRESH], vec!["Send it again", "Leave it"]), "once");
+}
+
+/// A long text in the message is what is too long, and that is what one can change.
+#[tokio::test]
+async fn a_message_that_is_too_long_by_itself_says_so_and_takes_no_memory() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    w.say(thing, &format!("refuse ever prompt is too long\n\n{}", "a line of a log\n".repeat(3_000))).await;
+    let it = asks(&mut w, "Your message is too long for Pretend").await;
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![SHORTENED], 1));
+    assert_eq!(labels(&it), ["Send it again", "Start fresh", "Leave it"]);
+}
+
+/// What its agent opened for this message is refused after that, and would be again.
+#[tokio::test]
+async fn a_picture_that_its_agent_opened_itself_takes_no_memory() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    w.say(thing, "read shots/till.png\nrefuse ever 400 Could not process image").await;
+    let it = asks(&mut w, "Pretend couldn't read till.png").await;
+    w.wait(300).await;
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1));
+    assert_eq!(labels(&it), ["Retry", "Start fresh", "Leave it"]);
+}
+
+/// Each agent has a memory of its own. One was too long and could not be made shorter now, and the person goes on with another.
+#[tokio::test]
+async fn what_was_too_long_for_one_agent_asks_nothing_of_another() {
+    let (folder, _host, mut w, thing) = two().await;
+    w.ok(Act::Pick { id: thing, pick: made() }).await;
+    w.say(thing, "say Hello").await;
+    w.ended(thing, 2).await;
+    w.ok(Act::Pick { id: thing, pick: desk::pick("fine") }).await;
+    fs::write(folder.path().join("shortens-not"), "Unable to connect to API").unwrap();
+    let item = w.say(thing, "refuse again prompt is too long\nsay Two").await;
+    w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
+    w.ok(Act::SendAgainWith { item, pick: made() }).await;
+    w.until("the answer", |w| w.words(thing).contains(&"Two") && !w.busy(thing)).await;
+    assert_eq!(times(folder.path(), "say shorten"), 1, "only the first was asked for that");
+    assert!(!w.notes(thing).contains(&"Made up started fresh with a summary."), "{:?}", w.notes(thing));
+}
+
+/// It got shorter in another way since, so nothing is due.
+#[tokio::test]
+async fn what_was_made_shorter_since_is_not_made_shorter_for_the_message() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    fs::write(folder.path().join("shortens-not"), "Unable to connect to API").unwrap();
+    let item = w.say(thing, "refuse again prompt is too long\nsay Three").await;
+    w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
+    fs::remove_file(folder.path().join("shortens-not")).unwrap();
+    w.say(thing, "shorten\nsay Two").await;
+    w.until("it got shorter", |w| w.words(thing).contains(&"Two") && !w.busy(thing)).await;
+    w.ok(Act::SendAgain { item }).await;
+    w.until("the answer", |w| w.words(thing) == ["One", "Two", "Three"] && !w.busy(thing)).await;
+    assert_eq!(
+        (w.notes(thing), times(folder.path(), "say shorten")),
+        (vec![SHORTENED], 2),
+        "once asked, once by itself"
+    );
+}
+
+/// A server that it left running would end with it.
+#[tokio::test]
+async fn nothing_begins_fresh_by_itself_while_something_runs_behind() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    w.say(thing, "behind npm run watch => it watches\nsay It runs").await;
+    w.ended(thing, 2).await;
+    w.say(thing, "refuse anew 400 tool_result without its tool_use\nsay Two").await;
+    let it = asks(&mut w, "Pretend couldn't read this session's history").await;
+    w.wait(300).await;
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1));
+    assert_eq!(labels(&it), ["Send it again", "Start fresh", "Leave it"]);
+    let says =
+        "If it starts fresh, it only keeps a summary of this session. What still runs for it in the background ends.";
+    assert_eq!(it.why, says);
+    w.ok(w.press(it.id, 1)).await;
+    w.until("the answer", |w| w.words(thing).contains(&"Two") && !w.busy(thing)).await;
+    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![FRESH], 2));
+}
+
+/// It waits for its plan, and the person put one for another agent before it. That one goes.
+#[tokio::test]
+async fn what_waits_for_its_plan_holds_up_nobody_who_can_go() {
+    let (folder, _host, mut w, thing) = two().await;
+    fs::write(folder.path().join("shortens-not"), "limit 60").unwrap();
+    let first = w.say(thing, "refuse shorter prompt is too long\nsay Two").await;
+    w.until("it waits for its plan", |w| w.thing(thing).waits_for_plan()).await;
+    let (other, mut act) = desk::say(thing, "say Three");
+    if let Act::Say { pick, .. } = &mut act {
+        *pick = Some(made());
+    }
+    w.ok(act).await;
+    w.ok(Act::Waiting { thing, does: DoWaiting::Order { items: vec![other, first] } }).await;
+    w.until("the other answer", |w| w.words(thing) == ["One", "Three"]).await;
+    w.wait(500).await;
+    assert_eq!((w.sent(first), times(folder.path(), "say shorten")), (Some(Sent::Waiting), 1), "it still waits");
+}
+
+/// While one makes room, the person gives the message to another. That one begins with it at once.
+#[tokio::test]
+async fn a_switch_while_it_makes_room_waits_for_nothing() {
+    let (folder, _host, mut w, thing) = two().await;
+    fs::write(folder.path().join("shortens-long"), "").unwrap();
+    w.say(thing, "refuse again prompt is too long\nsay Two").await;
+    w.until("it makes room", |_| times(folder.path(), "say shorten") == 1).await;
+    w.ok(Act::Switch { thing, pick: made() }).await;
+    w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
+    assert!(w.notes(thing).iter().all(|it| !it.starts_with("Couldn't compact")), "{:?}", w.notes(thing));
+    assert!(open(&w).is_empty());
+}
+
+/// Two messages that could not go, one after the other. What was done for the first is still known when that one goes.
+#[tokio::test]
+async fn each_message_that_could_not_go_keeps_what_was_done_for_it() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    fs::write(folder.path().join("shortens-not"), "Unable to connect to API").unwrap();
+    let first = w.say(thing, "ran make => ok\nrefuse again prompt is too long\nsay Two").await;
+    w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
+    let other = w.say(thing, "refuse again maximum context length\nsay Three").await;
+    w.until("both could not go", |w| !w.busy(thing) && w.sent(other) == Some(Sent::NotSent)).await;
+    assert_eq!(w.sent(first), Some(Sent::NotSent));
+    fs::remove_file(folder.path().join("shortens-not")).unwrap();
+    w.ok(Act::SendAgain { item: first }).await;
+    w.until("the answer", |w| w.words(thing).contains(&"Two") && !w.busy(thing)).await;
+    let began =
+        told(folder.path()).iter().filter(|it| it.contains("Your last turn broke off after you had begun")).count();
+    assert_eq!((began, did(&w, thing, "make")), (1, 1), "it hears that it had begun");
+}
+
+/// The person makes one message of two that wait.
+#[tokio::test]
+async fn a_message_that_is_joined_to_another_brings_what_was_done_for_it() {
+    let (folder, _host, mut w, thing) = desk(Engine::start).await;
+    fs::write(folder.path().join("shortens-not"), "limit 0.1").unwrap();
+    let first = w.say(thing, "ran make => ok\nrefuse again prompt is too long\nsay Two").await;
+    w.until("it waits for its plan", |w| w.thing(thing).waits_for_plan()).await;
+    fs::remove_file(folder.path().join("shortens-not")).unwrap();
+    let other = w.say(thing, "say Three").await;
+    w.ok(Act::Waiting { thing, does: DoWaiting::Join { item: first, with: other } }).await;
+    w.until("the answer", |w| w.words(thing).contains(&"Two") && !w.busy(thing)).await;
+    let told = told(folder.path());
+    assert!(told.iter().any(|it| it.contains("Your last turn broke off after you had begun")), "{told:?}");
 }
 
 #[tokio::test]
@@ -87,7 +257,7 @@ async fn a_history_that_is_refused_begins_fresh_once() {
     assert_eq!((w.notes(thing), times(folder.path(), "say shorten")), (vec![FRESH], 0));
     w.say(thing, "refuse ever 400 tool_result without its tool_use").await;
     let it = asks(&mut w, "Pretend couldn't read this session's history").await;
-    assert_eq!((it.choices[0].label.as_str(), times(folder.path(), "refused ")), ("Retry", 3));
+    assert_eq!((labels(&it), times(folder.path(), "refused ")), (vec!["Send it again", "Leave it"], 3));
 }
 
 /// Not when a step has changed something: whoever asks again could do it twice.
@@ -217,14 +387,27 @@ async fn what_passes_keeps_it_from_making_room_and_takes_no_memory() {
     }
 }
 
-/// One that says that there is nothing to make shorter will never do it.
+/// It is too long for that as well, so only a memory of its own helps.
 #[tokio::test]
-async fn one_that_cannot_make_room_begins_fresh() {
+async fn one_that_is_too_long_to_make_room_begins_fresh() {
     let (folder, _host, mut w, thing) = desk(Engine::start).await;
-    fs::write(folder.path().join("shortens-not"), "Not enough messages to compact.").unwrap();
+    fs::write(folder.path().join("shortens-not"), TOO_LONG_FOR_THAT).unwrap();
     w.say(thing, "refuse anew prompt is too long\nsay Two").await;
     w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
     assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![FRESH], 2));
+}
+
+/// One that says that it is short already has a good memory, and keeps it.
+#[tokio::test]
+async fn one_that_is_short_already_keeps_its_memory() {
+    for says in ["Not enough messages to compact.", "Already compacted", "No messages to compact"] {
+        let (folder, _host, mut w, thing) = desk(Engine::start).await;
+        fs::write(folder.path().join("shortens-not"), says).unwrap();
+        w.say(thing, "refuse anew prompt is too long\nsay Two").await;
+        asks(&mut w, "This session is too long for Pretend").await;
+        w.wait(300).await;
+        assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1), "{says}");
+    }
 }
 
 /// By now another account is signed in, and that one is told nothing of this session. Without its memory it could only say so.
@@ -242,14 +425,14 @@ async fn nothing_begins_fresh_by_itself_when_another_account_would_be_told_of_it
         w.ended(thing, 1).await;
         w.wait(200).await;
         fs::write(folder.path().join("whose"), now).unwrap();
-        fs::write(folder.path().join("shortens-not"), "Not enough messages to compact.").unwrap();
+        fs::write(folder.path().join("shortens-not"), TOO_LONG_FOR_THAT).unwrap();
         w.say(thing, &format!("refuse ever {refuses}")).await;
         w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
         w.wait(300).await;
         assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1), "{refuses}");
         let Some(Why::Failed(words)) = w.ends(thing).pop() else { panic!("{:?}", w.ends(thing)) };
         assert!(!words.contains("account"), "{words}");
-        assert_eq!(open(&w)[0].choices[0].label, "Retry");
+        assert_eq!(labels(open(&w)[0]), ["Send it again", "Leave it"], "nor does it offer that");
     }
 }
 
@@ -463,24 +646,33 @@ async fn a_picture_that_is_refused_begins_fresh_only_when_it_lies_further_back()
         files.push(file.to_string_lossy().into());
     }
     w.ok(act).await;
-    let it = asks(&mut w, "Pretend couldn't read this file").await;
-    assert_eq!(it.choices[0].label, "Retry");
+    let it = asks(&mut w, "Pretend couldn't read receipt.png").await;
+    assert_eq!(labels(&it), ["Send it again", "Leave it"], "it would be refused anew, too");
     assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1));
     w.say(thing, "refuse anew 400 Could not process image\nsay Two").await;
     w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
     assert_eq!(w.notes(thing), [FRESH]);
 }
 
-/// Once can be anything. Whoever pressed for it and sees it fail the same way again has an agent that cannot do it.
+/// However often that comes, nobody knows whether it helps to take its memory. The second time in a row the person can.
 #[tokio::test]
-async fn what_keeps_it_from_making_room_twice_for_no_known_reason_lets_it_begin_fresh() {
+async fn what_keeps_it_from_making_room_for_no_known_reason_never_takes_its_memory() {
     let (folder, _host, mut w, thing) = desk(Engine::start).await;
     fs::write(folder.path().join("shortens-not"), "Error during compaction: it broke").unwrap();
     let item = w.say(thing, "refuse anew prompt is too long\nsay Two").await;
-    w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
-    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1), "it has its memory");
-    assert_eq!(w.ends(thing).last(), Some(&Why::Failed("Error during compaction: it broke".into())));
-    w.ok(Act::SendAgain { item }).await;
+    for nth in 1..=3 {
+        w.until("it tried", |_| times(folder.path(), "say shorten") == nth).await;
+        w.until("it asks", |w| !w.busy(thing) && !open(w).is_empty()).await;
+        w.wait(300).await;
+        assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![], 1), "{nth}: it has its memory");
+        assert_eq!(w.ends(thing).last(), Some(&Why::Failed("Error during compaction: it broke".into())));
+        let offers = labels(open(&w)[0]).contains(&"Start fresh");
+        assert_eq!((offers, w.sent(item)), (nth > 1, Some(Sent::NotSent)), "{nth}");
+        if nth < 3 {
+            w.ok(Act::SendAgain { item }).await;
+        }
+    }
+    w.ok(w.press(open(&w)[0].id, 1)).await;
     w.until("the answer", |w| w.words(thing) == ["One", "Two"] && !w.busy(thing)).await;
     assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![FRESH], 2));
 }
