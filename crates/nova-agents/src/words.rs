@@ -118,9 +118,22 @@ pub fn copy_of(original: &str) -> String {
     format!("{COPY}{original}")
 }
 
+/// Stands between that name and the place up to which the copy is to go. No program has a space in either.
+const AT: &str = " at ";
+
+/// The same, but of what was said up to this place alone: `Event::Place` told it. The original can have gone on since.
+pub fn copy_at(original: &str, place: &str) -> String {
+    format!("{COPY}{original}{AT}{place}")
+}
+
 /// Which session is to be copied before anything is said in it.
 pub fn original(resume: &str) -> Option<&str> {
-    resume.strip_prefix(COPY)
+    resume.strip_prefix(COPY).map(|it| it.split_once(AT).map_or(it, |it| it.0))
+}
+
+/// Up to which place. Nothing: all of it.
+pub fn place(resume: &str) -> Option<&str> {
+    resume.strip_prefix(COPY)?.split_once(AT).map(|it| it.1)
 }
 
 /// Whether what its program calls the talk now is a copy. The name of the original is none, and neither is no name: what is

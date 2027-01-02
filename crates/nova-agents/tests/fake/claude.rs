@@ -807,7 +807,9 @@ impl Fake for Claude {
             self.model,
             self.effort,
             if self.args.iter().any(|it| it == "--fork-session") {
-                format!("copy of {}", self.after("--resume"))
+                let place = Some(self.after("--resume-session-at")).filter(|it| !it.is_empty());
+                let place = place.map_or_else(String::new, |it| format!(" at {it}"));
+                format!("copy of {}{place}", self.after("--resume"))
             } else {
                 self.after("--resume").into()
             },

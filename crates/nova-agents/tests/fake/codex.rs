@@ -396,7 +396,8 @@ impl Fake for Codex {
             "thread/fork" => {
                 self.open = params.clone();
                 let from = params["threadId"].as_str().unwrap_or_default();
-                self.open["threadId"] = format!("copy of {from}").into();
+                let place = params["lastTurnId"].as_str().map_or_else(String::new, |it| format!(" at {it}"));
+                self.open["threadId"] = format!("copy of {from}{place}").into();
                 assert_eq!(params["excludeTurns"], true, "it would send back all that was ever said");
                 let id = match &*self.names {
                     "the same" => from.into(),

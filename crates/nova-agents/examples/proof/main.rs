@@ -787,6 +787,7 @@ impl Talk {
                 | Event::Offers(_)
                 | Event::Thinks
                 | Event::Pays
+                | Event::Place(_)
                 | Event::Straight(_)
                 | Event::Again { .. } => {}
                 Event::Spent(spent) => turn.spent = Some(spent),

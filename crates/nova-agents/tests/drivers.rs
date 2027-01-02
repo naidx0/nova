@@ -139,6 +139,8 @@ struct Talk {
     ended: usize,
     /// What it said last about its memory. It may come at any time, so it stands in no list.
     fill: Option<Fill>,
+    /// Where the last turn ended, as its program calls that.
+    place: Option<String>,
     forbidden: Option<bool>,
     /// The same of its plan.
     used: Option<Vec<Span>>,
@@ -165,6 +167,7 @@ impl Talk {
             ended: 0,
             fill: None,
             forbidden: None,
+            place: None,
             used: None,
             plan: String::new(),
             folder,
@@ -179,6 +182,7 @@ impl Talk {
                 Some(Event::Forbidden(is)) => self.forbidden = Some(is),
                 Some(Event::Who { .. }) => {}
                 Some(Event::Used(spans, plan)) => (self.used, self.plan) = (Some(spans), plan),
+                Some(Event::Place(place)) => self.place = Some(place),
                 event => break event,
             }
         };
@@ -318,6 +322,7 @@ fn short(event: Event) -> String {
         Event::Serves(serves) => format!("serves {serves}"),
         Event::Spent(spent) => format!("spent {spent:?}"),
         Event::Pays => "pays".into(),
+        Event::Place(place) => format!("place {place}"),
         Event::Fill(fill) => format!("{fill:?}"),
         Event::Forbidden(is) => format!("forbidden {is}"),
         Event::Efforts { model, efforts } => format!("efforts {model} {efforts:?}"),
@@ -3069,6 +3074,48 @@ async fn a_session_of_another_program_goes_on_in_a_copy() {
     }
 }
 
+/// The person forks a session of Nova: the copy goes up to the end of a turn, also when the original went on since. What its
+/// program is started with for that stands here as it gets it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_goes_up_to_the_place_at_which_a_turn_ended() {
+    let mut can = vec![];
+    for (name, program) in FAKES {
+        let mut talk = Talk::new(name, program).await;
+        talk.say("work").await;
+        talk.turn().await;
+        let (place, forks) = (talk.place.take(), agent(name, program).forks());
+        let told = match name {
+            "claude" => {
+                assert_eq!(place.as_deref(), Some("t2"), "the last message of the turn");
+                "copy of original at t2"
+            }
+            "codex" => {
+                assert_eq!(place.as_deref(), Some("u1"), "the turn itself");
+                "copy of original at u1"
+            }
+            // It copies all of it, so the engine sees to it that nothing was said there since.
+            "omp" => "copy of original",
+            _ => "",
+        };
+        assert_eq!(forks, !told.is_empty(), "{name}");
+        assert!(place.is_none() || forks, "{name}: nobody asks for that place");
+        if !forks {
+            continue;
+        }
+        can.push(name);
+        let resume = place.map_or_else(|| nova_agents::copy_of("original"), |it| nova_agents::copy_at("original", &it));
+        let folder = Folder::new();
+        let start = Start { resume: Some(resume.clone()), ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say("about").await;
+        let lines = talk.turn().await;
+        assert_eq!(lines[0], format!("ready {resume}"), "{name}: {lines:?}");
+        assert!(self::told(lines.clone())[1].ends_with(&format!("resume={told}")), "{name}: {lines:?}");
+        assert!(lines.iter().any(|it| ["ready s1", "ready t1"].contains(&&**it)), "{name}: {lines:?}");
+    }
+    assert_eq!(can, ["claude", "codex", "omp"]);
+}
+
 /// The next message after that would go into the original, and somebody may still work in it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_program_that_makes_no_copy_hears_nothing() {
@@ -3079,6 +3126,7 @@ async fn a_program_that_makes_no_copy_hears_nothing() {
         (FAKES[0].0, FAKES[0].1, "the same, unasked"),
         (FAKES[1].0, FAKES[1].1, "the same"),
         (FAKES[1].0, FAKES[1].1, "without a name"),
+        (FAKES[3].0, FAKES[3].1, "the same"),
     ] {
         let folder = Folder::new();
         fs::write(folder.0.join("start"), starts).unwrap();

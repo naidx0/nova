@@ -615,7 +615,12 @@ impl Fake for Omp {
             }
             "get_state" => {
                 let model = json!({"provider": self.whose, "id": self.model, "contextWindow": 1000});
-                let data = json!({"sessionId": if self.resume.is_empty() { "s1" } else { &self.resume }, "model": model,
+                let talk = match () {
+                    () if self.start == "the same" => "original",
+                    () if self.resume.is_empty() => "s1",
+                    () => &self.resume,
+                };
+                let data = json!({"sessionId": talk, "model": model,
                     "systemPrompt": "ż".repeat(500),
                     "contextUsage": {"tokens": self.used, "contextWindow": 1000, "percent": self.used as f64 / 10.0}});
                 in_pieces(
@@ -982,7 +987,10 @@ impl Fake for Omp {
             tools["args"][0].as_str().unwrap_or(""),
             self.model,
             self.effort,
-            self.resume,
+            match self.args.iter().position(|it| it == "--fork") {
+                Some(at) => format!("copy of {}", self.args[at + 1]),
+                None => self.resume.clone(),
+            },
         )
     }
 }
