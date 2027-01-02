@@ -2846,7 +2846,8 @@ impl Chat {
                         || self.nova && (self.is_step(item) || matches!(item.body, Body::Plan(_)))
                         || is_plan(item)
                 };
-                let hides = hides || self.is_at_the_box(item);
+                // What the agent shows now is the card in its place.
+                let hides = hides || self.is_at_the_box(item) || shows == Some(n);
                 // What is done again after a picture is said behind it.
                 stretch += u32::from(self.run.is_some_and(|it| it.0 == n));
                 if !hides && !is_blank(item) && !self.is_told(item) && !self.is_letter(item) && !self.is_put_right(n) {
@@ -2910,15 +2911,19 @@ impl Chat {
         let cut = |id: &RowId| matches!(made.get(id), Some(Made::Before(_))) && heads.iter().all(|it| it.0 != *id);
         new.iter_mut().filter(|it| cut(&it.id)).for_each(|it| it.version = version);
         now_made.extend(heads);
-        // It stands behind the line of its step, whatever that is in.
+        // It stands where its step would, whatever those around it are in.
         if let Some(n) = shows.filter(|n| (first..=last).contains(n))
             && let Some((id, is)) = self.at(n).and_then(shown_in)
         {
             let is = Made::Shows(Box::new(is));
             let stays = before.get(&id).filter(|_| made.get(&id) == Some(&is)).copied();
-            let at = new.partition_point(|it| it.n <= n);
-            let (version, order) = (stays.unwrap_or(version), u32::MAX);
-            new.insert(at, Slot { n, order, id, version, inside: 0, headed: false });
+            // The steps of a part that goes on have one place, and among them it stands behind those that were before it.
+            let end = new.partition_point(|it| it.n <= n);
+            let later = |it: &&Slot| it.inside > 0 && self.of(it).is_some_and(|i| i.n > n);
+            let at = end - new[..end].iter().rev().take_while(later).count();
+            let (place, order) = if at < end { new[at].key() } else { (n, u32::MAX) };
+            new[at..end].iter_mut().for_each(|it| it.order += 1);
+            new.insert(at, Slot { n: place, order, id, version: stays.unwrap_or(version), inside: 0, headed: false });
             now_made.push((id, is));
         }
         // A step that went into a line has no row, and what its row said goes with it. Else it would stay for as long as the talk.
@@ -3509,6 +3514,7 @@ impl Chat {
             sight.all = stand.iter().map(|it| it.1.start).collect();
             let its = |i: &&Item| {
                 !crate::story::is_thought(i)
+                    && self.shows != Some(i.n)
                     && (self.is_step(i) || has_picture(i))
                     && !matches!(&i.body, Body::Call(call) if call.is_in_nova() && !crate::story::failed(i))
             };
