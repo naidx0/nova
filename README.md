@@ -17,6 +17,7 @@ A film of your own: from the folder `window`, `NOVA_PICTURES=<folder> CARGO_MANI
 - `chapters-*`: the turn that is measured. `forty-*`: one with forty steps.
 - `*-opened.png`: the same turn opened after it is over. `*-opened-part.png`: and its second part as well.
 - Made with `NOVA_PICTURES=<folder>` and `--include-ignored`, counted with `reads.py`.
+- The numbers of these films hold what the two presses at the end bring into sight as well.
 Two more turns lie beside it, so that nobody has to build 0.0.10 again: `work-claude` (`film_of_work_claude`) and `forty-black` (`film_of_forty_steps`, black).
 
 | turn | new words 0.0.10 | new words 0.0.14 | lines gone within a second 0.0.10 | the same 0.0.14 |
