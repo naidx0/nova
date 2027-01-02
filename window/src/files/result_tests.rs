@@ -238,3 +238,38 @@ fn what_waits_for_a_yes_stands_under_what_nova_says_and_a_press_goes_there() {
     s.press(".asking .result:nth-child(2)");
     s.until("its talk", |s| s.window.nova.desk.front().thing() == Some(all[1].id));
 }
+
+/// A drawing is as large as its card lets it be, in a wide and in a narrow window, and nothing of it is cut. One that is nearly as
+/// high as that begins at the top, and one that is much lower stands in the middle.
+#[test]
+fn a_drawing_fills_its_card_and_nothing_of_it_is_cut() {
+    for (size, top) in [([68, 30], true), ([680, 300], true), ([300, 60], false), ([50, 50], false)] {
+        for wide in [1440.0, 480.0] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            let [w, h] = size;
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}"><rect width="{w}" height="{h}" fill="#e02020"/></svg>"##
+            );
+            let (mut s, _) = talk_in(s, "See [it](route.svg).", &[("route.svg", svg.as_bytes())]);
+            s.until("the card", |s| !s.all(".result .made-shot").is_empty());
+            s.run(900.0);
+            let [x, y, room_w, room_h] = looks(&mut s)[0];
+            let by = (room_w / w as f32).min(room_h / h as f32);
+            let (is, above) = ([w as f32 * by, h as f32 * by], if top { 0.0 } else { (room_h - h as f32 * by) / 2.0 });
+            let image = s.image();
+            let red = |x: f32, y: f32| {
+                let it = crate::tests::dots(&image, [x, y, 1.0, 1.0])[0].0;
+                it[0] > 200 && it[1] < 60
+            };
+            let (left, foot) = (x + (room_w - is[0]) / 2.0, y + above + is[1]);
+            assert!(red(left + 16.0, y + above + 3.0) && red(left + is[0] - 16.0, foot - 3.0), "{size:?} {wide}: cut");
+            if !top {
+                assert!(
+                    !red(x + room_w / 2.0, y + above - 4.0) && !red(x + room_w / 2.0, foot + 4.0),
+                    "{size:?} {wide}"
+                );
+            }
+        }
+    }
+}
