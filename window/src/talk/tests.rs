@@ -8135,7 +8135,7 @@ fn each_step_is_a_line_while_it_works_and_what_goes_on_stands_above_the_box() {
     s.until("it runs", |s| runs(s, 1, "npm run pay"));
     s.run(1200.0);
     // It has its own line, in words or as the command that it is (#730).
-    assert_eq!(s.each(".told-now:not(.bye) .told-what"), ["Read pay.ts", "Run the tests", "npm run pay"]);
+    assert_eq!(s.each(".told-now:not(.bye) .told-what"), ["Read pay.ts", "Run tests", "npm run pay"]);
     assert!(s.all(".told-quiet").is_empty(), "the line that counts comes with the fourth (#755, number 182)");
     assert_eq!(
         (s.says(".step-now"), strokes(&s)),

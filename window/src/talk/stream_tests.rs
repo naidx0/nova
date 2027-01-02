@@ -221,7 +221,7 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
     );
     t.s.run(2_000.0);
     assert_eq!(says(&t), ["ok 5", "ok 6", "ok 7", "ok 8"], "what failed keeps them");
-    assert!(t.s.copies_all().contains("Run the tests 1 failed\nok 5\nok 6\nok 7\nok 8"), "{}", t.s.copies_all());
+    assert!(t.s.copies_all().contains("Run tests 1 failed\nok 5\nok 6\nok 7\nok 8"), "{}", t.s.copies_all());
     t.does(Call { out: prints(3), ..ran("npm test", "8 passed") });
     t.s.run(1_000.0);
     assert_eq!(says(&t).len(), 4, "why it failed goes with its line");
@@ -506,7 +506,7 @@ fn the_row_over_the_box_says_what_runs_now_and_never_the_heading() {
         t.puts(Body::Words { text: format!("Part {n} of the shop is right."), done: true }, 9_000);
     }
     let (id, n) = t.puts(Body::Call(runs("npm test")), 5_000);
-    assert_eq!((row(&t), t.s.says(".told-now:not(.bye) .told-what")), ("Working".into(), "Run the tests".into()));
+    assert_eq!((row(&t), t.s.says(".told-now:not(.bye) .told-what")), ("Working".into(), "Run tests".into()));
     t.says(id, n, Body::Call(ran("npm test", "46 passed")), 5_000);
     assert_ne!(row(&t), "I look", "nor between two steps");
     for n in 0..12 {
