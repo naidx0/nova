@@ -366,3 +366,29 @@ async fn a_direct_way_that_takes_only_smaller_packets_is_kept() {
     host.end().await;
     relay.shutdown().await.expect("stop test relay");
 }
+
+/// A VPN often takes only 1,280 bytes, less than the line learned before. Its packets get smaller then, and it stays where it is.
+#[tokio::test]
+async fn a_line_that_learned_large_packets_goes_on_where_only_1280_bytes_pass() {
+    let Two { net, relay, host, client, _leg } = two(1).await;
+    let mut reader = Window::new(host.pair(&client).await, Saved::new(), 78);
+    reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    let thread = reader.desk.new_tab(Strip::Agent);
+    let long = |word: &str| format!("{word} ").repeat(1500).trim_end().to_owned();
+    for (word, narrow) in [("wide", false), ("narrow", true), ("still", true)] {
+        if narrow {
+            net.stop_over(&[0, 1], 1280 - 28);
+        }
+        reader.say(thread, &format!("say {}", long(word))).expect("ask");
+        let heard = timeout(Duration::from_secs(20), reader.until(|w| w.has(thread, &long(word)))).await;
+        heard.expect("the packets did not get smaller").expect("reply");
+        eprintln!("{word}: {} packets were too large", net.count().large);
+        assert_eq!(net.count().large > 0, narrow, "{word}");
+    }
+    assert_eq!(reader.byes, 0, "it was closed for that");
+    assert_eq!(client.path(host.device.id()).expect("path").map(|p| p.relay), Some(false));
+    drop(reader);
+    client.close().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
+}
