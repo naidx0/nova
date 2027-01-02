@@ -581,7 +581,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, Some(false))}>
             if !wants { {|doc: &mut Document, at| left::draw(doc, at, nova, thing)} }
             if there || inbox {
-                <div class="over-view glass" class:over-alone={!there} class:over-wide={inbox} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
+                <div class="over-view glass" class:over-alone={!there} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
                     <div class="over-in">
                         for it in watched.into_iter(), key = 0 { <div class="over-crew" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| it.glass(doc, at, nova, thing)}</div> }
                         // The right button is for its lines. Else the box asks too, at the same place, and that closes their menu.

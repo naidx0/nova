@@ -121,7 +121,7 @@ button.ask-line:hover { background: var(--under); }
    what stands around it, and the lines over it go out into that as they do over the box. */
 .over-cards { position: relative; }
 .over-card { position: relative; padding: 0 12px 8px; transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
-.over-card::before { content: ""; position: absolute; z-index: -1; top: -22px; left: -16px; right: -16px; bottom: -30px; background: linear-gradient(to bottom, transparent, var(--page) 28px, var(--page) calc(100% - 22px), transparent); pointer-events: none; }
+.over-card::before { content: ""; position: absolute; z-index: -1; top: -22px; left: -16px; right: -16px; bottom: -30px; background: linear-gradient(to bottom, transparent, var(--page) 28px, var(--page) calc(100% - 22px), transparent); mask-image: var(--soft-sides); pointer-events: none; }
 @starting-style { .over-card:not(.was-seen) { opacity: 0; transform: translateY(8px); } }
 .over-card.card-goes { position: absolute; left: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .over-card .ask-card { display: flex; flex-direction: column; max-height: calc(var(--third, 33vh) * 1.75); }

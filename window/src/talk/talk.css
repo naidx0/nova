@@ -858,33 +858,27 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* In a narrow pane the bar one scrolls with is within that. */
 @container pane (max-width: 740px) { .over-lines, .box-above { --to-bar: -4px; } }
 .fresh :is(.over-lines, .box-above)::before, .fresh :is(.over-lines, .box-above)::after { display: none; }
-/* One shape with the box: it stands on its straight edge, within its round corners, so that no two corners follow each other. */
-.over-box > .question-place:not(:empty), .box-above > .over-view { position: relative; margin: 0 22px; border-radius: 18px 18px 0 0; box-shadow: none; }
-/* It is narrower than the words behind it: they end before its sides, or single letters stood there. */
-.talk:not(.messenger) .question-place:not(:empty)::before, .box-above > .over-view::before {
-  content: ""; position: absolute; inset: 0 -22px -12px; pointer-events: none;
-  background: linear-gradient(to right, var(--page) 22px, transparent 22px, transparent calc(100% - 22px), var(--page) calc(100% - 22px));
-  mask-image: linear-gradient(to bottom, transparent, #000 6px);
-}
-.talk-on-glass :is(.over-view, .over-lines, .box-above, .dock)::before, .talk-on-glass :is(.dock, .box-above)::after { display: none; }
+/* One shape with the box, and as wide: its glass goes on behind the round corners of the box (24). Narrower than that, single letters
+   of the talk stood at its sides, and bars in the colour of the page that hid them were a hard upright edge over all that is bright. */
+.dock .over-box { display: grid; grid-template-columns: minmax(0, 1fr); }
+.over-box > .question-place:not(:empty), .box-above > .over-view { position: relative; border-radius: var(--r-box) var(--r-box) 0 0; box-shadow: none; }
+/* What it says begins where the lists over the box do. */
+.over-box > .question-place:not(:empty) { margin-bottom: -24px; padding: 0 6px 24px; }
+.messenger .over-box > .question-place:not(:empty) { margin: 0 22px; padding: 0; }
+.talk-on-glass :is(.over-lines, .box-above, .dock)::before, .talk-on-glass :is(.dock, .box-above)::after { display: none; }
 /* What is open over the line comes out of the box as a question does. Its glass goes on behind the line (28 and 7), which is
    its last one and stands still, and as wide as that behind the round corners of the box (24). It grows upwards, so what is in it hangs at its lower edge. */
 .box-above > .over-view { margin: 0 0 -59px; padding-bottom: 59px; opacity: 0; pointer-events: none; transition: opacity var(--unrolls) var(--lands); }
 .box-above > .over-view.open { opacity: 1; pointer-events: auto; transition: opacity var(--comes) var(--lands); }
-/* Nothing is said over the box: the glass ends at its edge, and there is no line behind which it goes on. */
-.box-above > .over-view.over-alone { margin: 0 22px; padding-bottom: 0; }
-/* The Inbox stands there only where the window has no room for it at the side, so it takes all that the talk has. */
-.box-above > .over-view.over-wide { margin-left: 0; margin-right: 0; }
-.box-above > .over-view:is(.over-wide, :not(.over-alone))::before { display: none; }
-/* It goes on behind the round corners of the box. */
-.box-above > .over-view.over-wide.over-alone { margin-bottom: -24px; padding-bottom: 24px; }
+/* Nothing is said over the box: there is no line behind which it goes on, only the box. */
+.box-above > .over-view.over-alone { margin-bottom: -24px; padding-bottom: 24px; }
 .over-in { position: relative; height: var(--high, 0px); overflow: hidden; transition: height var(--unrolls) var(--lands); }
 .over-in.at-once { transition: none; }
 /* A press on the head of what is open folds it. The light is that of a row, and goes out to the edges of the glass. */
 .over-head { position: relative; flex: none; display: flex; align-items: flex-start; }
 .over-says { position: relative; flex: 1; min-width: 0; pointer-events: none; }
 .over-says button { pointer-events: auto; }
-.over-fold { position: absolute; inset: var(--head-out, -12px -12px 0); border-radius: 18px 18px 8px 8px; transition: background-color var(--goes) var(--lands); }
+.over-fold { position: absolute; inset: var(--head-out, -12px -12px 0); border-radius: var(--r-box) var(--r-box) 8px 8px; transition: background-color var(--goes) var(--lands); }
 .crew-glass .over-fold { inset: -14px -8px 4px; }
 .going .over-fold { inset: -6px -4px 0; }
 .over-fold:hover { background: var(--soft); }
@@ -1431,6 +1425,10 @@ a.named:hover { background: var(--pressed); }
 .aside-says { flex: 1; min-width: 0; color: var(--words); }
 .aside-far { flex: none; }
 .aside-line:hover { background: var(--soft); }
+/* Over the box its light goes out to the edges of the glass, and on behind the box. */
+.talk:not(.messenger) .over-box .aside-line { position: relative; }
+.talk:not(.messenger) .over-box .aside-line:hover { background: none; }
+.talk:not(.messenger) .over-box .aside-line:hover::before { content: ""; position: absolute; z-index: -1; inset: 0 -6px -24px; border-radius: var(--r-box) var(--r-box) 0 0; background: var(--soft); pointer-events: none; }
 .aside-line:focus-visible { outline-offset: -2px; }
 .messenger .aside-line { border-radius: 18px; background: var(--edge); }
 .turns > .question-goes { display: none; }
