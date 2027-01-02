@@ -848,9 +848,9 @@ fn draw(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
 /// A line that one only reads.
 pub fn reads(doc: &mut Document, at: NodeId, line: &Line) -> NodeId {
     let (class, heard) = match line.is {
-        Is::Same => ("ch-code same", None),
-        Is::Added => ("ch-code came", Some("Added")),
-        Is::Removed => ("ch-code went", Some("Removed")),
+        Is::Same => ("ch-code ch-slim same", None),
+        Is::Added => ("ch-code ch-slim came", Some("Added")),
+        Is::Removed => ("ch-code ch-slim went", Some("Removed")),
     };
     let more = (line.cut > 0).then(|| format!("{} more characters", line.cut));
     ui!(retain doc, at =>
