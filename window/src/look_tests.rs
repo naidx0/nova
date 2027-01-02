@@ -3165,7 +3165,8 @@ fn who_splits_the_view_is_offered_the_open_tabs() {
     WALL.set(None);
 }
 
-/// 755, 193: a card of four questions, put aside with two of them answered, and opened again. Then leave for a step.
+/// 755, 193: a card of four questions, put aside with two of them answered, and opened again. Then leave for a step, one
+/// question, and a plan.
 #[test]
 #[ignore = "pictures to look at"]
 fn what_waits_is_put_aside() {
@@ -3195,12 +3196,12 @@ fn what_waits_is_put_aside() {
             it.s.until("four questions", |s| s.window.nova.desk.questions(s.window.nova.here().unwrap()).len() == 4);
             it.s.run(600.0);
             it.shot("1-open");
-            for _ in 0..2 {
+            for moment in ["2-one-answered", "2-two-answered"] {
                 let pick = it.s.all(".ask-body.is-open .ask-one")[0];
                 it.s.press_with(pick, stencil_ui::PointerButton::Primary);
                 it.s.run(500.0);
+                it.shot(moment);
             }
-            it.shot("2-two-answered");
             aside(&mut it.s);
             it.shot("3-aside");
             if let Some(line) = it.s.all(".aside-line").first().copied() {
@@ -3209,23 +3210,28 @@ fn what_waits_is_put_aside() {
             it.shot("4-again");
         },
     );
-    each(
-        "755-leave",
-        || starts(|_| ()),
-        |it| {
-            plays(
-                it.s.folder(),
-                &[(AND, "say The page is ready. Now I copy it to the server.\nask scp -r page shop:/srv/www")],
-            );
-            it.s.asks_first();
-            it.s.say(AND);
-            it.s.until("it asks", |s| !s.all(".question").is_empty());
-            it.s.run(600.0);
-            it.shot("1-open");
-            aside(&mut it.s);
-            it.shot("2-aside");
-        },
-    );
+    let steps = ["Write the prices", "Make the page", "Put it online"].map(|it| json!({"words": it}));
+    let plan = format!("tool plan {}", json!({"title": "The page for the market", "steps": steps}));
+    for (entry, does) in [
+        ("755-leave", "say The page is ready. Now I copy it to the server.\nask scp -r page shop:/srv/www"),
+        ("755-one", "say The page is ready.\nfree Which photo stands at the top? The honey, The candles, The stall"),
+        ("755-plan", &format!("say I would do it in three steps.\n{plan}")),
+    ] {
+        each(
+            entry,
+            || starts(|_| ()),
+            |it| {
+                plays(it.s.folder(), &[(AND, does)]);
+                it.s.asks_first();
+                it.s.say(AND);
+                it.s.until("it asks", |s| !s.all(".question, .plan-comes").is_empty());
+                it.s.run(600.0);
+                it.shot("1-open");
+                aside(&mut it.s);
+                it.shot("2-aside");
+            },
+        );
+    }
 }
 
 /// 755, 195: the list of the helpers is open over a small page that is alive, then a question comes, and then that waits below
