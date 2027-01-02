@@ -830,7 +830,7 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, it: &Group) -> NodeId {
             let name = of.clone();
             float::asks(doc, ev, move |n, at| change::group(n, &name, at));
         }}>
-        <button id={format!("group-{name}")} class="head group" class:empty={empty} aria-label={heard} title={if slim(nova) { it.name.clone() } else { folder.unwrap_or_default() }} aria-expanded={it.open.to_string()}
+        <button id={format!("group-{name}")} class="head group" class:empty={empty} aria-label={heard} title={if slim(nova) { it.name.clone() } else if it.helpers { words::HELP_UNSEEN.into() } else { folder.unwrap_or_default() }} aria-expanded={it.open.to_string()}
             // With nothing in it there is nothing to open: a press begins there.
             on:click={press(move |n| match project.filter(|_| empty) {
                 Some(project) => begin_in(n, project),

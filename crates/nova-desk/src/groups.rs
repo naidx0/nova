@@ -760,8 +760,13 @@ impl Desk {
             new.lines.extend(unseen.iter().filter(|(t, _)| open || waits.contains(&t.id)).map(|(t, _)| Left::In(t.id)));
             let at: HashSet<usize> = unseen.iter().flat_map(|(t, _)| self.may_be_at(t)).collect();
             let nick = at.iter().next().filter(|_| at.len() == 1).map(|h| self.nick(*h));
+            let mut name = words::unseen_helpers(nick.as_deref());
+            // The person can have a group of that name, and a press would fold both.
+            while new.all.iter().any(|it| it.name == name) {
+                name.insert_str(0, "Other ");
+            }
             new.all.push(Group {
-                name: words::unseen_helpers(nick.as_deref()),
+                name,
                 count: unseen.len(),
                 open,
                 project: None,

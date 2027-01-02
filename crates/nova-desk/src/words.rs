@@ -1287,10 +1287,14 @@ pub fn last_seen(ms: Ms) -> String {
     if ms < 60_000 { String::new() } else { format!(", last seen {} ago", span(ms)) }
 }
 
-/// The line for helpers whose session cannot be seen now, on the one computer that can have it.
+/// The line for helpers whose session cannot be seen now, on the one computer that can have it. Short, as it stands in the list
+/// beside how many need the person.
 pub fn unseen_helpers(computer: Option<&str>) -> String {
-    computer.map_or(HELPERS.into(), |it| format!("{HELPERS} for sessions on {it}"))
+    computer.map_or(HELPERS.into(), |it| format!("{HELPERS} for {it}"))
 }
+
+/// Under the pointer there.
+pub const HELP_UNSEEN: &str = "The sessions they help can't be seen right now";
 
 /// The same by itself, with the Nova that it had then.
 pub fn last_had(ms: Ms, version: &str) -> String {
