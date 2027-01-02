@@ -361,9 +361,9 @@ place of the 20 s in the table above.
   takes longer than that. As soon as it is done, all of this is taken back.
 * As long as a line to a computer stands, also one that it opened itself, the kit
   sends each call only where that line goes. So a call that brought nothing for three
-  seconds closes it, if it goes the direct way and this computer has its relay. The
-  other computer may also just be busy, so for each of them that happens at most once
-  in five minutes.
+  seconds closes it, if it goes the direct way and this computer has its relay, or as
+  soon as it has it back. The other computer may also just be busy, so for each of them
+  that happens at most once in five minutes.
 
 Measured on Linux on 2 January 2027, before on 3fda99319. The first five rows are the
 tests in `road/tests/simulated/gap.rs`, the last two used real sockets, and in the

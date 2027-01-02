@@ -410,9 +410,12 @@ impl Device {
                         biased;
                         result = &mut attempt => return result.inspect(|line| self.learns(line)),
                         () = &mut late, if !freed => {
-                            freed = true;
-                            if dial::seems(&self.endpoint) {
+                            freed = dial::seems(&self.endpoint);
+                            if freed {
                                 self.access.frees(host);
+                            } else {
+                                // The direct way is all there is now. The relay may come back while this call waits.
+                                late.as_mut().reset(Instant::now() + Duration::from_secs(1));
                             }
                         }
                         Ok(id) = anew.recv() => if id == host { break },
