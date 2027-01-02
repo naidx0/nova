@@ -531,7 +531,7 @@ impl Device {
             biased;
             peer = &mut greeting => peer,
             () = tokio::time::sleep(HEARD), if !way.is_relay() => {
-                self.failed.mark(&way);
+                self.failed.doubts(&way);
                 greeting.await
             }
         };
@@ -879,6 +879,11 @@ impl Failed {
             ways.pop_front();
         }
         ways.push_back((way.clone(), None));
+    }
+
+    /// A greeting there was not done in time.
+    fn doubts(&self, way: &TransportAddr) {
+        self.mark(way);
     }
 
     fn works(&self, way: &TransportAddr) {
