@@ -525,7 +525,7 @@ fn a_step_at_work_works_by_the_old_words_until_it_is_told_the_new_ones() {
     shop.types("say Five");
     shop.key(Key::Escape);
     shop.until("both words", |it| it.steps[0].old.is_some());
-    assert!(shop.has("Works with the earlier text: sleep 60000"), "{}", shop.page());
+    assert!(shop.has("Working with the earlier text: sleep 60000"), "{}", shop.page());
     nameless(&mut shop.s);
     shop.press(&tell);
     shop.until("told", |it| it.steps[0].old.is_none());
@@ -983,7 +983,7 @@ fn escape_says_that_one_more_stops_also_while_a_plan_stands_at_the_box() {
     s.run(100.0);
     let none = Modifiers { alt: false, alt_right: false, shift: false, primary: false, secondary: false };
     s.key(Key::Escape, none);
-    s.until("it asks", |s| s.says(".box-above").contains("Press Press Esc again to stop"));
+    s.until("it asks", |s| s.says(".box-above").contains("Press Esc again to stop"));
     s.run(400.0);
     let ([_, y, _, h], [_, top, _, _]) = (s.rect(s.one(".talk-does .fades")), s.rect(s.one(".question-place")));
     assert!(h > 0.0 && y + h <= top + 1.0, "{y} {h} over {top}");
@@ -1011,7 +1011,7 @@ fn upright_strokes_say_how_far_a_plan_is() {
     shop.s.run(400.0);
     assert_eq!((says(&shop), shop.s.says(".step-now")), ([1, 1, 1], "sleep 60000".into()));
     let line = shop.s.one(&format!("#doing-{home}"));
-    assert_eq!(name(&shop.s, line), "sleep 60000, step 2 of 3, at work", "who does not see it hears the numbers");
+    assert_eq!(name(&shop.s, line), "sleep 60000, step 2 of 3, running", "who does not see it hears the numbers");
     // Side by side with the ground between them, each as high as the others: what is done is blue, what runs is the brightest of
     // all, and what comes next is pale.
     shop.s.window.ui.set_viewport(1440.0, 900.0, 4.0);

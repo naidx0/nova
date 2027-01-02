@@ -4913,6 +4913,9 @@ fn broke(why: &Why) -> bool {
     [
         "stopped unexpectedly",
         "closed before it was ready",
+        // From before 0.0.15, in sessions that are kept.
+        "ended by itself",
+        "ended before it was ready",
         "in time.",
         "connection",
         "network",

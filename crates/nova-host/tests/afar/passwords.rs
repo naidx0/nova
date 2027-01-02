@@ -543,7 +543,7 @@ async fn an_older_nova_over_there_and_one_that_is_away_are_said() {
     it.wire.old.store(false, SeqCst);
     it.wire.cut();
     let no = gets(&mut near, bring()).await.unwrap_err();
-    assert_eq!(no.words, "The other computer is offline. Try again when it is back.");
+    assert_eq!(no.words, "The other computer is offline. Try again when it's back online.");
 }
 
 /// Nobody knows whether that computer is away, as when it wakes just now or its line only broke. Then nobody says so: it is

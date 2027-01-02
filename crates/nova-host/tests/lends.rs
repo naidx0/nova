@@ -388,7 +388,7 @@ async fn a_late_yes_comes_as_the_next_message() {
     let mut p = Place::new(Engine::quick).await;
     let one = p.thread("Clerk").await;
     let said = p.does(one, &tool("borrow", json!({"window": "Invoices"}))).await;
-    assert!(said[0].contains("no response yet"), "{said:?}");
+    assert!(said[0].contains("not answered yet"), "{said:?}");
     let it = lent(one, "Invoices");
     p.w.send(Up::Lent(vec![it.clone()]));
     let ask = p.w.asks(one)[0].id;
@@ -919,7 +919,7 @@ async fn a_page_comes_in_front_on_its_own_computer() {
     assert_eq!(p.w.got, [Got::Shown(None)]);
     shows(&mut p.w, 2, one, InFront::Page(ThingId::new())).await;
     p.w.until("why", |w| !w.no.is_empty()).await;
-    assert_eq!(p.w.no[0].words, "This no longer is.");
+    assert_eq!(p.w.no[0].words, "This is not there any more.");
 }
 
 /// Neither where it stands nor that it is there.

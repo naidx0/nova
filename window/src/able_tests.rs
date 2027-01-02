@@ -371,7 +371,7 @@ fn unavailable_invitation() -> Screen {
     s.press(".pane.on [aria-label=More]");
     s.run(400.0);
     assert!(s.says(".pop .mi").contains("Invite people"), "{}", s.text());
-    assert!(s.says(".pop .mi").contains("Includes your personal instructions"), "{}", s.text());
+    assert!(s.says(".pop .mi").contains("shares your personal instructions"), "{}", s.text());
     s
 }
 
@@ -382,6 +382,6 @@ fn room_names_invitation_pictures() {
     for ground in ["night", "black"] {
         s.window.nova.act(|d| d.set("frame", ground));
         s.shots(&format!("names-invite-{ground}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
-        assert!(s.says(".pop .mi").contains("Includes your personal instructions"));
+        assert!(s.says(".pop .mi").contains("shares your personal instructions"));
     }
 }

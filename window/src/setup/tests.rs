@@ -252,7 +252,7 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     assert!(s.all(".foot-news").is_empty(), "it was said");
     s.sheet("computers");
     s.until("the way to it", |s| s.says("#update-now") == "Update now");
-    assert!(s.text().contains("It finishes when 1 program is done"));
+    assert!(s.text().contains("The update finishes when 1 program is done"));
     // On a Mac each thing that Nova may do there says how it stands, too.
     let about = s.one(".update-stands[role=status]");
     let names = s.window.ui.attr(about, "title").and_then(|it| it.text());
@@ -283,7 +283,7 @@ fn a_shell_in_which_nothing_runs_does_not_hold_up_an_update_and_a_program_in_it_
         std::fs::write(&newer, "another program").unwrap();
         super::change_engine(&s.window.nova, newer);
         if runs {
-            s.until("that it waits", |s| s.says(".foot-news").contains(" waits for 1 program"));
+            s.until("that it waits", |s| s.says(".foot-news").contains(" is waiting for 1 program"));
             assert!(!nobody(s.folder()));
             s.press("#engine-changes");
         }
@@ -315,7 +315,7 @@ fn from_an_older_engine() {
     let began = std::time::Instant::now();
     super::change_engine(&s.window.nova, std::env::current_exe().unwrap());
     // This engine cannot recheck idle shells. Only a person can tell it to finish with one still open.
-    s.until("the choice", |s| s.says(".foot-news").contains(" waits for 1 program"));
+    s.until("the choice", |s| s.says(".foot-news").contains(" is waiting for 1 program"));
     assert!(!nobody(s.folder()));
     s.press("#engine-changes");
     s.until("the old engine to go", |s| nobody(s.folder()) && s.all(".foot-news").is_empty());
@@ -408,7 +408,7 @@ fn a_newer_program_waits_for_the_turn_of_the_old_engine_and_then_that_one_goes()
     let newer = s.folder().join("newer");
     std::fs::write(&newer, "another program").unwrap();
     super::change_engine(&s.window.nova, newer);
-    s.until("that it waits", |s| s.says(".foot-news").contains(" waits for 1 session"));
+    s.until("that it waits", |s| s.says(".foot-news").contains(" is waiting for 1 session"));
     assert!(!s.says(".answer").contains("The end"), "it is said while the turn runs");
     s.press(".talk .pill.main");
     s.until("the end of the turn", |s| s.says(".answer").contains("The end"));

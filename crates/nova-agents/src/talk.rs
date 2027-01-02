@@ -1007,8 +1007,8 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
     let speaks = async move {
         let label = speak.label().to_owned();
         let begin = |args: &[String]| match &program {
-            None => Err(format!("{label} is not installed on this computer.")),
-            Some(_) if !start.folder.is_dir() => Err(format!("The folder {} is not there.", start.folder.display())),
+            None => Err(format!("{label} isn't installed on this computer.")),
+            Some(_) if !start.folder.is_dir() => Err(format!("The folder {} doesn't exist.", start.folder.display())),
             Some(program) => Process::speaks(
                 program,
                 args,
@@ -1016,7 +1016,7 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
                 start.tools.as_ref().map_or(&[], |t| &t.env),
                 short.clone(),
             )
-            .map_err(|error| format!("{label} could not be started: {error}")),
+            .map_err(|error| format!("Couldn't start {label}: {error}")),
         };
         match begin(&args) {
             Ok(process) => {
@@ -1244,7 +1244,7 @@ async fn speak_with(
             },
             () = async move { sleep_until(deadline.unwrap_or_else(Instant::now)).await }, if deadline.is_some() => {
                 if desk.known.is_none() {
-                    desk.gone(Why::Failed(format!("{} did not answer when it was started.", speak.label())));
+                    desk.gone(Why::Failed(format!("{} didn't respond when it started.", speak.label())));
                 } else {
                     desk.gone(Why::Stopped);
                 }

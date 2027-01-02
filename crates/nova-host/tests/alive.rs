@@ -536,8 +536,8 @@ fn used(name: &str) -> Call {
     Call { tool: Tool::Other(name.into()), state: CallState::Done, ..Call::default() }
 }
 
-const LONG_REST: &str = "The agent closed after 4 hours without activity. This stopped with it";
-const ENDED: &str = "The agent closed, and everything it had left running stopped";
+const LONG_REST: &str = "The agent closed after 4 hours without activity. This stopped with it:";
+const ENDED: &str = "The agent closed. This stopped with it:";
 
 /// Claude Code and OMP say that nothing runs on, and mean commands and helpers. A timer and a browser they do not count, so
 /// "look again in 5 minutes" was lost when one looked at another session for two.

@@ -98,8 +98,8 @@ fn reads(set: sets::Set, known: &[Arc<Read>]) -> Arc<Read> {
 
 /// What such a file has in it.
 pub fn opens(bytes: &[u8]) -> Result<Snapshot, String> {
-    let it = *read(bytes)?.downcast::<Snapshot>().map_err(|_| "This is no drawing.")?;
-    if it.shapes.is_empty() { Err("There is nothing in this set.".into()) } else { Ok(it) }
+    let it = *read(bytes)?.downcast::<Snapshot>().map_err(|_| "This isn't a drawing.")?;
+    if it.shapes.is_empty() { Err("This shape set is empty.".into()) } else { Ok(it) }
 }
 
 fn came(nova: &mut Nova, all: Vec<Arc<Read>>) {
@@ -269,10 +269,10 @@ pub fn cut(m: &mut dyn Measure, all: &Snapshot, ids: &[Id]) -> Result<Vec<u8>, S
         set.shapes.iter().filter_map(|it| if let Kind::Image(it) = &it.kind { Some(it.asset) } else { None }).collect();
     set.assets.retain(|it| used.contains(&it.id));
     if set.shapes.is_empty() {
-        return Err("There is nothing to make a set of.".into());
+        return Err("Select something to make a shape set.".into());
     }
     let bytes = export::file(&Doc::new(set));
-    sets::fits(&bytes).map_err(|why| format!("This is no set: {why}."))?;
+    sets::fits(&bytes).map_err(|why| format!("This can't be a shape set: {why}."))?;
     Ok(bytes)
 }
 
@@ -300,7 +300,7 @@ pub fn keeps(to: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
         for part in std::path::Path::new(sets::THEIRS) {
             at.push(part);
             if at.symlink_metadata().is_ok_and(|it| !it.is_dir()) {
-                return Err("The folder of the sets of this project leads out of it.".into());
+                return Err("The folder for this project's shape sets is a link to another place.".into());
             }
         }
     }

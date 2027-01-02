@@ -195,7 +195,7 @@ async fn an_agent_that_says_done_while_the_command_is_red_is_sent_on() {
     shed.w.say(shed.it, "/goal the work is finished").await;
     let ask = shed.asked().await;
     assert!(ask.text.contains(finds), "{ask:?}");
-    for says in ["at most 20 turns", "limits.txt", "work.md"] {
+    for says in ["up to 20 turns", "limits.txt", "work.md"] {
         assert!(ask.why.contains(says), "{says}: {ask:?}");
     }
     assert!(!ask.why.contains("wrote"), "the check was there before: {ask:?}");
@@ -250,7 +250,7 @@ async fn a_number_before_the_last_line_cannot_finish_a_goal() {
     shed.begins("start under 300 ms").await;
     shed.until("it is reached", |it| it.is == Stage::Done).await;
     assert_eq!(shed.goal().numbers, [480.0, 290.0]);
-    assert!(shed.sent_on()[1].contains("no number"));
+    assert!(shed.sent_on()[1].contains("didn't return a number"));
 }
 
 #[tokio::test]
@@ -291,7 +291,7 @@ async fn after_a_kill_it_goes_on_once() {
     let mut shed = Shed::open(&goal(&slow, ", \"at_most\": 300", &turns)).await;
     let it = shed.it;
     shed.begins("start under 300 ms").await;
-    shed.w.until("the command runs", |w| w.thing(it).line.starts_with("Checks")).await;
+    shed.w.until("the command runs", |w| w.thing(it).line.starts_with("Checking")).await;
     shed.w.wait(300).await;
     shed.kill().await;
     shed.until("the first turn", |it| it.turn == 1).await;
@@ -341,11 +341,11 @@ async fn the_limit_stops_it_and_it_says_how_far_it_came() {
     shed.w.ended(shed.it, 1).await;
     shed.w.say(shed.it, "/goal start under 300 ms").await;
     let ask = shed.asked().await;
-    assert!(ask.why.contains("at most 20 turns and 10% of your week"), "{ask:?}");
+    assert!(ask.why.contains("up to 20 turns and 10% of your week"), "{ask:?}");
     shed.w.ok(Act::Goal { ask: ask.id, command: shed.goal().command.clone(), turns: 2, share: 50 }).await;
     shed.w.until("the limit", |w| w.asks(shed.it).len() == 2).await;
     let ask = shed.asked().await;
-    assert_eq!(ask.text, "Turn 2 of 2 is over and the goal isn't reached. It came from 480 to 400. Continue?");
+    assert_eq!(ask.text, "Turn 2 of 2 is done and the goal isn't reached. It went from 480 to 400. Continue?");
     assert_eq!((shed.goal().turn, shed.sent_on().len(), shed.w.thing(shed.it).mark), (2, 2, Mark::Asks));
     shed.presses("20 more turns").await;
     // Two percent more in each turn, and ten from here on are too much once it begins anew.
@@ -359,7 +359,7 @@ async fn the_limit_stops_it_and_it_says_how_far_it_came() {
     shed.w.ended(shed.it, 1).await;
     shed.begins_with(20, 5).await;
     let ask = shed.asked().await;
-    assert_eq!(ask.text, "6% of your week is used and the goal isn't reached. It came from 480 to 390. Continue?");
+    assert_eq!(ask.text, "6% of your week is used and the goal isn't reached. It went from 480 to 390. Continue?");
     shed.presses("Stop here").await;
     shed.until("it stopped", |it| it.is == Stage::Stopped).await;
     shed.w.until("it rests", |w| !w.busy(shed.it)).await;
@@ -394,12 +394,12 @@ async fn stop_ends_the_command_and_words_go_before_it() {
     let mut shed = Shed::open(&goal(&slow, "", &["say One"])).await;
     let it = shed.it;
     shed.begins("the file is there").await;
-    shed.w.until("the command runs", |w| w.thing(it).line.starts_with("Checks")).await;
+    shed.w.until("the command runs", |w| w.thing(it).line.starts_with("Checking")).await;
     shed.w.wait(400).await;
     shed.w.say(it, "say Hello").await;
     shed.w.until("its answer", |w| w.words(it).contains(&"Hello")).await;
     assert_eq!(shed.checks().len(), 0, "the command gave way");
-    shed.w.until("it runs again", |w| w.ends(it).len() == 2 && w.thing(it).line.starts_with("Checks")).await;
+    shed.w.until("it runs again", |w| w.ends(it).len() == 2 && w.thing(it).line.starts_with("Checking")).await;
     shed.w.wait(400).await;
     shed.w.ok(Act::Stop { thing: it }).await;
     shed.w.until("it rests", |w| !w.busy(it)).await;
@@ -429,7 +429,7 @@ async fn only_a_person_gives_one_and_it_is_refused_where_there_can_be_no_copy() 
     // Own words are for the agent, which looks again.
     shed.w.say(it, "/goal start under 300 ms").await;
     let first = shed.asked().await;
-    assert!(refused(&mut shed, "/goal another one").await.contains("at work"));
+    assert!(refused(&mut shed, "/goal another one").await.contains("working"));
     shed.w.ok(Act::Answer { ask: first.id, answer: Answer::Words("Only with a warm start".into()) }).await;
     shed.w.until("it asks again", |w| w.asks(it).len() == 2).await;
     shed.presses("Not now").await;
@@ -504,7 +504,7 @@ async fn zero_and_negative_count_but_a_unit_is_not_a_number() {
     shed.begins("below zero").await;
     shed.until("below zero", |g| g.is == Stage::Done).await;
     assert_eq!(shed.goal().numbers, [480., 0., -1.]);
-    assert!(shed.sent_on()[1].contains("no number"));
+    assert!(shed.sent_on()[1].contains("didn't return a number"));
 }
 
 #[tokio::test]
@@ -689,7 +689,7 @@ async fn matrix_both_ends_die_between_goal_rounds() {
     shed.w
         .until("checking the first edit", |w| {
             fs::read_to_string(&speed).is_ok_and(|it| it.trim() == "410")
-                && w.thing(it).line.starts_with("Checks")
+                && w.thing(it).line.starts_with("Checking")
                 && w.thing(it).goal.as_ref().is_some_and(|g| g.turn == 1)
         })
         .await;
@@ -722,7 +722,7 @@ async fn a_goal_between_two_turns_keeps_the_only_account() {
     let mut shed = Shed::open(&goal(&slow, ", \"at_most\": 300", &["say One"])).await;
     let it = shed.it;
     shed.begins("start under 300 ms").await;
-    shed.w.until("the command runs", |w| w.thing(it).line.starts_with("Checks")).await;
+    shed.w.until("the command runs", |w| w.thing(it).line.starts_with("Checking")).await;
     let out = Act::Account(DoAccount::SignsOut { agent: "pretend".into() });
     assert_eq!(shed.w.no(out).await, NoCode::Late);
 }

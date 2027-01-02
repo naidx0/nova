@@ -188,7 +188,7 @@ impl Page {
             let failed: isize = told(to, sel!(previousFailureCount));
             (host.as_ref().map(|host| host.to_string()).unwrap_or_default(), safe.as_bool(), failed)
         };
-        let again = if failed > 0 { " That was not right." } else { "" };
+        let again = if failed > 0 { " That wasn't right." } else { "" };
         alert.setMessageText(&NSString::from_str(&format!("{} asks for a name and a password.{again}", host)));
         if !safe {
             alert.setInformativeText(ns_string!("Others on the way there could read them."));

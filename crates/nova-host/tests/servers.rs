@@ -300,7 +300,7 @@ async fn one_that_hangs_or_dies_in_a_call_costs_only_that_call() {
     for (behaves, why) in [("hang-call", "No response for 2 seconds."), ("die-call", "(exit 3): no room left.")] {
         shop.behave(behaves);
         let words = answer(&mut w, thread, "use shop buy {\"what\": \"tea\"}").await;
-        assert!(words.starts_with("No: The server is lost. It ") && words.contains(why), "{words}");
+        assert!(words.starts_with("No: The server is lost. ") && words.contains(why), "{words}");
         shop.behave("");
         assert_eq!(answer(&mut w, thread, "use shop buy {\"what\": \"milk\"}").await, "buy: milk", "{behaves}");
     }
@@ -347,7 +347,7 @@ async fn off_is_off_also_in_a_thread_that_uses_it_and_only_there() {
     w.until("the call has come", |_| shop.times("call buy") == 1).await;
     w.ok(Act::Server(DoServer::Switch { id, on: false })).await;
     w.ended(two, before + 1).await;
-    assert!(w.words(two).last().unwrap().contains("It was turned off."), "{:?}", w.words(two));
+    assert!(w.words(two).last().unwrap().contains("It was switched off."), "{:?}", w.words(two));
     shop.none_runs(Duration::from_secs(5)).await;
     assert_eq!(answer(&mut w, two, "servers").await, "Servers: ", "a disabled shop has no entry");
 
@@ -567,7 +567,7 @@ async fn an_address_works_as_a_program_does() {
         json!({"mcpServers": {"shop": {"type": "http", "url": address.1, "headers": head}}}).to_string()
     };
     let id = add(at, &config("nothing")).await.unwrap()[0];
-    fails(&mut w, id, "It wants a key, or does not take this one.").await;
+    fails(&mut w, id, "The API key is missing or wasn't accepted.").await;
     assert_eq!(added(&mut w, at, &config(SECRET)).await, id);
     assert_eq!(w.servers[&id].reach, Reach::Address(address.1.clone()));
     let thread = w.thread().await;

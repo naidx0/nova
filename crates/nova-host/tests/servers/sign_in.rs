@@ -652,14 +652,14 @@ async fn cancel_switch_off_a_dead_port_and_a_locked_store_leave_no_sign_in() {
     drop(w);
     engine.kill_and_start();
     let mut w = Window::open(at);
-    fails(&mut w, id, "did not finish").await;
+    fails(&mut w, id, "wasn't completed").await;
     assert!(TcpStream::connect(("127.0.0.1", back.port().unwrap())).await.is_err());
     assert_eq!(site.codes.load(SeqCst), 0);
     fs::write(at.join("no-keys"), "").unwrap();
     let mut back = site.visit(at, id).await;
     back.query_pairs_mut().append_pair("code", &site.code);
     assert!(reply(&back).await);
-    fails(&mut w, id, "key store").await;
+    fails(&mut w, id, "credential store").await;
     assert_eq!(w.servers[&id].login, Some(Login::Needed));
     assert_eq!(site.codes.load(SeqCst), 1);
     site.private(at);

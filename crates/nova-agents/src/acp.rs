@@ -1186,7 +1186,7 @@ impl Speaks {
             }
             if self.name == "opencode" {
                 self.prompt = None;
-                return desk.refused(Why::Failed("OpenCode does not offer that effort for this model.".into()));
+                return desk.refused(Why::Failed("OpenCode doesn't offer this effort level for this model.".into()));
             }
         }
         // OpenCode sends no prompt id with a reply that wakes the session during selection.

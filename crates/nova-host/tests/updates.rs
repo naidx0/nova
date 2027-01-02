@@ -1473,7 +1473,7 @@ async fn an_update_that_did_not_come_leaves_the_program_and_whoever_pressed_hear
         (json!({"fails": "the network is away"}), "The update couldn't be downloaded. Nova tries again in an hour."),
         (json!({}), "The update couldn't be downloaded. Nova tries again in an hour."),
         (json!({"fails": "Permission denied"}), "Installing version 1.1.0 needs an administrator."),
-        (json!({"newest": "1.1.0", "1.1.0": "gone"}), "Version 1.1.0 didn't work here. 1.0.0 is there again."),
+        (json!({"newest": "1.1.0", "1.1.0": "gone"}), "Version 1.1.0 didn't work here. 1.0.0 is installed again."),
     ] {
         let (mut there, way) = There::by_its_maker(SEVEN[2], &how);
         let mut w = there.fresh("nova", Duration::ZERO, &way, &[]).await;

@@ -278,7 +278,7 @@ impl Program {
         let left = || limit.saturating_sub(began.elapsed());
         let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
         let name = self.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("{name} could not run: {e}") };
+        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("Couldn't run {name}: {e}") };
         let mut command = self.command(&args)?;
         let mut child = nova_first::alone(|| command.spawn()).map_err(failed)?;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -310,7 +310,7 @@ impl Program {
             }
         }
         end(&mut child);
-        no(NoCode::Failed, format!("{name} took too long, so Nova ended it."))
+        no(NoCode::Failed, format!("{name} took too long, so Nova stopped it."))
     }
 
     /// What it says when all went well, else its complaint.
@@ -343,13 +343,13 @@ impl Talk {
     /// `stays`: so long one waits for the next question.
     pub fn begins(program: &Program, args: &[&str], stays: Duration) -> Result<Self> {
         let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
-        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("git could not run: {e}") };
+        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("Couldn't run Git: {e}") };
         let mut command = program.command(&args)?;
         command.stderr(Stdio::null());
         let mut child = nova_first::alone(|| command.spawn()).map_err(failed)?;
         let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
             end(&mut child);
-            return no(NoCode::Failed, "git could not run.");
+            return no(NoCode::Failed, "Couldn't run Git.");
         };
         let child = Arc::new(Mutex::new(child));
         let ((asks, asked), ends) = (mpsc::channel::<(String, mpsc::Sender<String>)>(), child.clone());

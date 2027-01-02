@@ -2147,9 +2147,9 @@ fn work(
                 if let Some((page, ask, says)) = cleared { <button class="act bare" aria-label={format!("{says} {}", it.thing)} on:click={press(move |n| { crate::canvas::replaced::swaps(n, page, ask); n.focus_box(); })}>{says}</button> }
                 if let Some(batch) = undo { <button class="act bare" aria-label={format!("{} {} {}", words::UNDO, it.verb, it.thing)} on:click={press(move |n| n.act(|d| d.undo_sorted(thing, batch)))}>{words::UNDO}</button> }
             </div>
-            if it.result == NOT_LET {
+            if it.result == words::of_note(NOT_LET) {
                 <div class="not-let">
-                    <p>{NOT_LET}</p>
+                    <p>{words::of_note(NOT_LET)}</p>
                     if nova.desk.is_here(thing) {
                         <button class="act bare" on:click={press(|n| rights::opens(n, Right::Press))}>"Open Accessibility"</button>
                         <button class="act bare" on:click={press(|n| rights::opens(n, Right::See))}>"Open Screen Recording"</button>

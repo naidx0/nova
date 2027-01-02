@@ -27,7 +27,7 @@ pub const LARGE: u64 = 32 << 20;
 const KEEPS: usize = 64 << 20;
 /// And the largest that comes only for its place in an answer, from an engine that does not make it small.
 const SHOT: u64 = 8 << 20;
-const NO_PICTURE: &str = "Can't show this as a picture";
+const NO_PICTURE: &str = "Can't show this as an image";
 /// So many small ones are on their way from one computer at once.
 const TWO: usize = 2;
 

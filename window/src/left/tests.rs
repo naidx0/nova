@@ -1843,7 +1843,7 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
         [
             vec!["RenameF2", "Suggest a new name", "Pin", "Copy link"],
             // Its tab is one of two, so it can go into a window of its own.
-            vec!["Give to…", "Move to new window", "Open beside", "Add to group", "Lines per session"],
+            vec!["Send to…", "Move to new window", "Open beside", "Add to group", "Lines per session"],
             vec![nova_desk::words::SETTLE, "Delete"]
         ]
     );

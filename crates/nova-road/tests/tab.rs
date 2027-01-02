@@ -360,7 +360,7 @@ async fn a_computer_that_only_does_not_answer_is_not_called_away() {
     phone.desk.hear("web", Down::Bye { words: nova_link::COMING.into() });
     assert_eq!(stands(&mut phone), json!(["Connecting", false, ""]));
     phone.desk.time(now + 60_000);
-    assert_eq!(stands(&mut phone), json!(["Away", true, "Not answering"]));
+    assert_eq!(stands(&mut phone), json!(["Away", true, "Not responding"]));
     // Now it is known.
     phone.desk.hear("web", Down::Bye { words: nova_link::AWAY.into() });
     assert_eq!(stands(&mut phone), json!(["Away", false, nova_link::AWAY]));
@@ -444,7 +444,7 @@ async fn half_a_sentence_from_the_desk_is_finished_on_the_phone_and_nothing_is_l
         (&here["also"]["on"], &there["also"]["on"]),
         (&json!("Also edited on Workshop"), &json!("Also edited on Phone"))
     );
-    assert_eq!(here["also"]["ways"], json!([["take", "Use it"], ["both", "Both"], ["leave", "Leave it"]]));
+    assert_eq!(here["also"]["ways"], json!([["take", "Use it"], ["both", "Both"], ["leave", "Discard"]]));
     let take = json!({"action":"draft","thread":thread,"draft":there["also"]["draft"],"rev":there["also"]["rev"],"with":"take"});
     two.desk.press(json!({"action":"new"}));
     let other = two.desk.screen()["current"].clone();
@@ -567,7 +567,7 @@ async fn a_plan_from_the_desk_is_started_once_on_the_phone_and_seen_there_to_its
     assert_eq!(states(&screen), ["done", "stopped", ""]);
     let lines = |at: usize| screen["plan"]["steps"][at]["lines"][0]["text"].clone();
     assert_eq!((lines(0), lines(1)), (json!("Written"), json!("The bank is closed")));
-    let again = offered(&screen["plan"], "Again");
+    let again = offered(&screen["plan"], "Retry");
     let step = serde_json::from_value(screen["plan"]["steps"][1]["id"].clone()).unwrap();
     let was = "fail The bank is closed".into();
     desk.until("it, too", |v| states(v)[1] == "stopped").await;
@@ -597,11 +597,11 @@ async fn on_the_phone_a_step_at_work_is_told_the_new_words_and_the_plan_is_stopp
     win.flush();
     let start = offered(&tab::view(&win.desk)["plan"], "Start");
     win.press(start);
-    win.until("it works", |v| states(v)[0] == "at work").await;
+    win.until("it works", |v| states(v)[0] == "running").await;
     let set = Set::Words { words: "sleep 50000".into(), was: "sleep 60000".into() };
     win.desk.do_plan(DoPlan::Step { thing, step, set });
     let old =
-        |v: &Value| v["plan"]["steps"][0]["lines"].to_string().contains("Works with the earlier text: sleep 60000");
+        |v: &Value| v["plan"]["steps"][0]["lines"].to_string().contains("Working with the earlier text: sleep 60000");
     let screen = win.until("the old words", old).await;
     win.press(offered(&screen["plan"], "Send a message"));
     let screen = win.until("it has heard them", |v| !old(v)).await;
@@ -1446,7 +1446,7 @@ async fn a_press_names_the_card_as_it_was_seen() {
     assert!(why(row).starts_with("The branch moved"), "{row}");
     let mut press = button(row, "Remove from this list");
     let valid = press.clone();
-    button(row, "Go on");
+    button(row, "Resume");
     press["seen"] = json!("0");
     assert!(!win.takes(&press), "another card was read");
     win.press(valid.clone());
@@ -1550,7 +1550,7 @@ async fn a_phone_can_set_a_routine_and_pause_exactly_the_one_it_saw() {
     win.press(json!({"action":"edit","thread":thread,"text":"The pier"}));
     let add = |text: &str| json!({"action":"routine","text":text});
     assert!(!tab::act(&mut win.desk, &add("Check the tide").to_string()));
-    assert!(tab::declined(&add("Check the tide").to_string()).contains("when"));
+    assert!(tab::declined(&add("Check the tide").to_string()).contains("time"));
     win.press(add("Every hour check the tide"));
     let seen = win.until("a time from the engine", |v| v["routines"][0]["next"].is_number()).await;
     let row = &seen["routines"][0];
@@ -1843,7 +1843,7 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     };
     open(&mut phone, &|it| it["fold"].is_string());
     open(&mut phone, &|it| it["line"] == "Build it");
-    open(&mut phone, &|it| it["line"] == "Built");
+    open(&mut phone, &|it| it["line"] == "Built the project");
     // Each part is shut until one opens it (99, #743).
     open(&mut phone, &|it| it["line"] == "Look at the page");
     let rows = rows(&mut phone);
@@ -2026,8 +2026,8 @@ async fn an_answer_from_the_web_says_on_the_phone_which_pages_it_comes_from() {
         {"name":"sea.example/boats", "site":null, "url":"https://sea.example/boats"}
     ]);
     assert_eq!((&line["open"], &line["all"]), (&json!(true), &all), "{line}");
-    assert_eq!(line["rest"], "1 could not be read, 1 search");
-    assert_eq!(line["not"], json!(["town.example/old: Not there", "ferry prices"]));
+    assert_eq!(line["rest"], "Couldn't read 1, 1 search");
+    assert_eq!(line["not"], json!(["town.example/old: Not found", "ferry prices"]));
 }
 
 /// What agents say to each other is the same line on the phone: the arrow, who to whom, and the words.
@@ -2228,7 +2228,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
     phone.press(json!({"action":"unfold","thread":thread,"row":id}));
     let row = row(&mut phone);
     // Each with who says it, as on the desk.
-    let gone = "a session that is gone";
+    let gone = "a deleted session";
     assert_eq!(row["out"], format!("{gone}\nYes, up.\n\n{gone}\nNot found"), "{row}");
 }
 
@@ -2410,7 +2410,7 @@ async fn a_helper_has_its_page_on_the_phone_and_is_told_and_stopped_there() {
         Some(vec![till["name"].clone()])
     );
     // One that I stopped goes on with one press, and its session hears it.
-    assert_eq!(over["helping"]["all"][0]["next"], json!(["Let it go on"]));
+    assert_eq!(over["helping"]["all"][0]["next"], json!(["Resume"]));
     let goes_on = |it: &Value| json!({"action":"goes_on","thread":id,"helper":it["thread"],"without":false});
     phone.press(goes_on(&till));
     phone
@@ -2419,7 +2419,7 @@ async fn a_helper_has_its_page_on_the_phone_and_is_told_and_stopped_there() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|it| it["passed"][0]["between"] == "To Look at the till" && it["passed"][0]["says"] == "Go on")
+                .any(|it| it["passed"][0]["between"] == "To Look at the till" && it["passed"][0]["says"] == "Resume")
         })
         .await;
     phone.until("that is decided", |v| v["helping"].is_null() && v["running"] == false).await;
@@ -2458,7 +2458,7 @@ async fn a_helper_that_failed_can_try_again_or_be_left_out_on_the_phone() {
     phone.press(again.clone());
     phone
         .until("tried again", |v| {
-            names(v).is_empty() && v["rows"].as_array().unwrap().iter().any(|it| it["passed"][0]["says"] == "Try again")
+            names(v).is_empty() && v["rows"].as_array().unwrap().iter().any(|it| it["passed"][0]["says"] == "Retry")
         })
         .await;
     assert!(!tab::act(&mut phone.desk, &again.to_string()), "a late press is no second one");
@@ -2490,7 +2490,7 @@ async fn a_helper_that_was_set_aside_starts_again_on_the_phone() {
     phone.press(goes_on(&helper, false));
     phone
         .until("its session was told, and is in front", |v| {
-            v["current"] == id && v["rows"].as_array().unwrap().iter().any(|it| it["passed"][0]["says"] == "Try again")
+            v["current"] == id && v["rows"].as_array().unwrap().iter().any(|it| it["passed"][0]["says"] == "Retry")
         })
         .await;
     assert!(!tab::act(&mut phone.desk, &goes_on(&id, false).to_string()), "a late press is no second one");

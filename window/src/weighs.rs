@@ -258,7 +258,7 @@ mod tests {
         });
         let said = std::fs::read_to_string(file).unwrap();
         println!("{said}");
-        assert!(said.contains("MB  steps in talks (1)") && said.contains("pieces of the window ("), "{said}");
+        assert!(said.contains("MB  steps in sessions (1)") && said.contains("pieces of the window ("), "{said}");
         for word in ["secret", "Kim", "broken", "npm", s.folder().to_str().unwrap()] {
             assert!(!said.contains(word), "{word} is in {said}");
         }

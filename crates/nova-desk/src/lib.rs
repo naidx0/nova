@@ -521,7 +521,7 @@ impl Host {
     /// The session of one of the person's helpers can still be in what it has not said. Not in a room of somebody else, and
     /// nobody waits for one that lets this window in no more.
     fn may_say(&self) -> bool {
-        let closed = self.reach != Reach::Here && self.trouble == nova_model::CLOSED;
+        let closed = self.reach != Reach::Here && self.trouble == words::CLOSED;
         self.road.is_some() && !self.over && !self.room() && !self.refused() && !closed
     }
 
@@ -1431,6 +1431,7 @@ impl Desk {
         if words == nova_model::COMING {
             return self.comes_again(h);
         }
+        let words = words::of_note(&words).to_owned();
         let host = &mut self.hosts[h];
         match std::mem::replace(&mut host.reach, Reach::Away) {
             // Not let in, and it says why already.

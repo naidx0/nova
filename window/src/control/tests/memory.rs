@@ -194,7 +194,7 @@ fn what_waits_for_my_yes_stands_over_all_else_and_says_why() {
     s.press(&place);
     assert!(from(&s, id).contains("reading evil.test, for Shop."), "{}", from(&s, id));
     // Both answers stand there without a press.
-    assert_eq!(s.each(&format!("{} .knows-acts button", row(id))), ["Keep", "Forget"]);
+    assert_eq!(s.each(&format!("{} .knows-acts button", row(id))), ["Keep", "Delete"]);
 }
 
 /// "One quiet line under it that says where it comes from. Both names lead there." And where the engine does not know, it
@@ -233,8 +233,8 @@ fn each_sentence_says_where_it_comes_from_and_both_names_lead_there() {
     let by = "Used 3 hours ago by Receipt one cent off.";
     assert_eq!(from(&s, learned), format!("You said this {before} in The till. {by}"));
     assert_eq!(from(&s, written), format!("Added by you {}.", on(now - 5 * DAY)));
-    assert_eq!(from(&s, noted), format!("Noted {day} in The till, for Shop."));
-    assert_eq!(from(&s, found), format!("Noted {day} in The till from src/pay.ts, for Shop."));
+    assert_eq!(from(&s, noted), format!("Saved {day} in The till, for Shop."));
+    assert_eq!(from(&s, found), format!("Saved {day} in The till from src/pay.ts, for Shop."));
     assert_eq!(from(&s, lost), format!("You said this {day}. Used 3 hours ago."), "no name, and no word about it");
     let page = s.says(".centre");
     assert!(!page.to_lowercase().contains("unknown") && !page.contains("is gone"), "{page}");

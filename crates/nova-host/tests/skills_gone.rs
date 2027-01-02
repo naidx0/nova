@@ -402,7 +402,7 @@ async fn one_on_another_disk_goes_whole_or_not_at_all() {
     w.ok(act).await;
     let left = tree(work.path());
     assert!(left.keys().all(|it| !it.contains("till") && !it.contains(".nova-")), "{left:?}");
-    assert!(why(&mut w, away(space, local("odd")).1).await.contains("stays"));
+    assert!(why(&mut w, away(space, local("odd")).1).await.contains("Couldn't delete"));
     assert_eq!(tree(work.path()), left, "what cannot be copied stays as it was");
     drop(w);
     engine.kill_and_start();
@@ -639,8 +639,8 @@ async fn what_stays_says_why() {
     let goes: BTreeMap<_, _> = ways(&mut w, space).await.goes.into_iter().collect();
     let cup = home(&format!("plugins/{id}/cup"));
     assert_eq!(goes[&home("plugins/mine")], SkillGoes::Alone);
-    assert_eq!(goes[&cup], SkillGoes::Stays("From the plugin Figma".into()));
-    assert_eq!(why(&mut w, away(space, cup).1).await, "From the plugin Figma");
+    assert_eq!(goes[&cup], SkillGoes::Stays("Part of the plugin Figma".into()));
+    assert_eq!(why(&mut w, away(space, cup).1).await, "Part of the plugin Figma");
     // Nothing is forbidden to root, so these two are told by everybody else.
     #[cfg(unix)]
     let everybody = !rustix::process::geteuid().is_root();

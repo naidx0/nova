@@ -8,7 +8,7 @@ use crate::{Host, decisions::clean, tools::refuse};
 use nova_agents::{Agent, Key};
 use nova_model::health::{Span, Who};
 use nova_model::{
-    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEEPS_ACCOUNT, Kind, NoCode, Pick, Stage,
+    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEPT_ACCOUNT, Kind, NoCode, Pick, Stage,
     Thing, ThingId, account_folder, account_key, gone, of_account, unnamed,
 };
 use nova_store::{Keep, Result, Write};
@@ -178,7 +178,7 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
     | DoAccount::Remove { agent, account }) = it
     else {
         if at_work(w, it.agent())? {
-            return refuse(NoCode::Late, KEEPS_ACCOUNT);
+            return refuse(NoCode::Late, KEPT_ACCOUNT);
         }
         crate::said::is_out(w, it.agent())?;
         return Ok(None);

@@ -232,7 +232,7 @@ fn leave(nova: &mut Nova, thing: ThingId) {
 /// The owner ended it: its computer answers, and not with the room.
 pub fn shut(nova: &Nova, thing: ThingId) -> bool {
     let at = nova.desk.road_of(thing).and_then(|road| nova.desk.computer_at(road));
-    at.is_some_and(|c| c.reach == Reach::Away && c.words == nova_host::CLOSED)
+    at.is_some_and(|c| c.reach == Reach::Away && c.words == nova_desk::words::CLOSED)
 }
 
 /// The room or the computer at the end of this road is over for this window: nothing of it stays.

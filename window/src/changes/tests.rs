@@ -192,14 +192,14 @@ fn the_line_of_a_helper_carries_take_over_look_and_undo_and_stays_in_its_place()
         (all.len(), s.each(".crew-list .helper-name")),
         (3, vec!["Tests".into(), "Letter".into(), "Other".into()])
     );
-    assert!(s.each(rows).iter().all(|it| it.ends_with("1 file changedTake overLookThrow away")), "{:?}", s.each(rows));
+    assert!(s.each(rows).iter().all(|it| it.ends_with("1 file changedApplyReviewDiscard")), "{:?}", s.each(rows));
     s.press("[aria-label=\"Apply the changes by Letter\"]");
     s.until("it is in the project", |s| {
-        pay().contains("open(true)") && s.each(rows)[1].ends_with("1 file in the project nowUndo")
+        pay().contains("open(true)") && s.each(rows)[1].ends_with("1 file appliedUndo")
     });
     s.press("[aria-label=\"Undo the changes by Letter\"]");
     s.until("it is out again", |s| {
-        !pay().contains("open(true)") && s.each(rows)[1].ends_with("1 file changedTake overLookThrow away")
+        !pay().contains("open(true)") && s.each(rows)[1].ends_with("1 file changedApplyReviewDiscard")
     });
     assert_eq!(stand(&mut s), all, "nobody moved");
 }
@@ -234,7 +234,7 @@ fn what_a_helper_changed_in_its_own_copy_is_looked_at_taken_over_or_thrown_away(
     assert_eq!(s.all(".helper-acts").len(), 1, "in its own talk stands its own line");
     assert_eq!(
         s.says(".ch-says"),
-        "This is a copy. Take it over, then commit in the project.",
+        "This is a copy. Apply its changes, then commit in the project.",
         "a commit would go with it"
     );
     s.press("[aria-label=\"Apply the changes by Tests\"]");
@@ -253,7 +253,7 @@ fn what_a_helper_changed_in_its_own_copy_is_looked_at_taken_over_or_thrown_away(
     // What it changed is nowhere else, so that is asked once.
     let throws = "[aria-label=\"Discard the copy of Letter\"]";
     s.press(throws);
-    s.choose("Keep it");
+    s.choose("Keep");
     s.run(400.0);
     // Its block in the talk has a line for each too, and folds by itself. Those over the box are the ones that are asked about.
     assert_eq!(s.all(".crew-list .helper").len(), 2);
@@ -458,7 +458,7 @@ fn what_is_in_another_branch_says_so_and_only_the_rest_is_committed() {
     s.until("the change", |s| quiet(s, thing) && s.all(".ch-head").len() == 2 && s.all(".ch-row").len() > 1);
     assert_eq!((s.all(".ch-elsewhere").len(), &*s.says(".ch-elsewhere")), (1, "In feature"));
     assert!(
-        s.says(".changes").contains("This is in the branch feature and not in this folder."),
+        s.says(".changes").contains("This is on the branch feature, not in this folder."),
         "{}",
         s.says(".changes")
     );
@@ -1311,7 +1311,7 @@ fn after_a_commit_only_that_one_goes_out() {
     let knew = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
     let goes = |knew: &[String], out: &GoesOut| super::goes_on(thing, knew, Some(out));
     assert_eq!(goes(&knew(&["One"]), &out(&["Two", "One"])), Ok(DoChanges::Push { thing, head: "abc".into() }));
-    assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs", "One"])).unwrap_err().contains("Not sent"));
+    assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs", "One"])).unwrap_err().contains("Not pushed"));
     assert!(goes(&knew(&["One"]), &out(&["Two", "Theirs"])).is_err() && goes(&knew(&["One"]), &out(&["Two"])).is_err());
     assert!(goes(&[], &out(&["Theirs", "Two"])).is_err());
     assert!(goes(&[], &out(&[])).is_err() && goes(&[], &GoesOut::default()).is_err());
@@ -1541,7 +1541,7 @@ fn a_pull_request_is_read_where_its_lines_are_and_answered_with_what_the_agent_s
         let it = it.unwrap_or_else(|| panic!("no {what} in {}", s.window.ui.text_content(card)));
         s.press_with(it, PointerButton::Primary);
     };
-    does(&mut s, 2, "Answer");
+    does(&mut s, 2, "Reply");
     s.run(48.0);
     let field = s.one(&format!("#changes-answer-{thing}"));
     assert_eq!(
@@ -1551,17 +1551,17 @@ fn a_pull_request_is_read_where_its_lines_are_and_answered_with_what_the_agent_s
     s.key(Key::Escape, NONE);
     s.run(48.0);
     assert!(s.all(".ch-writes").is_empty() && went(&s).is_empty());
-    does(&mut s, 2, "Answer");
+    does(&mut s, 2, "Reply");
     s.types(" So it is one id.");
     s.key(Key::Enter, NONE);
     s.until("it is there", |s| quiet(s, thing) && s.says(".ch-page .ch-talk").contains("You"));
     assert_eq!(went(&s), "answer T1 The cart lives longer than the page. So it is one id.\n");
     assert!(s.all(".ch-writes").is_empty());
-    does(&mut s, 2, "Settle");
+    does(&mut s, 2, "Resolve");
     s.until("it is settled", |s| quiet(s, thing) && s.all(".ch-page .ch-talk").len() == 2);
     assert!(s.says(".ch-page .ch-pull").contains("Show 1 settled"));
     // To all.
-    does(&mut s, 0, "Answer");
+    does(&mut s, 0, "Reply");
     s.key(Key::Enter, NONE);
     s.until("a word to all", |s| quiet(s, thing) && s.all(".ch-page .ch-talk").len() == 3);
     assert!(went(&s).ends_with("comment There is one now.\n"), "{}", went(&s));
@@ -1596,9 +1596,9 @@ fn why_a_check_failed_stands_there_goes_to_the_agent_and_it_runs_again() {
         s.press_with(it, PointerButton::Primary);
         s.run(48.0);
     };
-    does(&mut s, "More");
+    does(&mut s, "Show more");
     assert!(s.says(".ch-check").contains("ok 2 price"));
-    does(&mut s, "Less");
+    does(&mut s, "Show less");
     assert!(!s.says(".ch-check").contains("ok 2 price"));
     does(&mut s, "See it");
     assert_eq!(s.window.nova.went, [JOB_PAGE]);
@@ -1834,7 +1834,7 @@ fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
 fn a_comparison_whose_computer_is_away_keeps_its_lines_and_says_which_come_later() {
     use crate::lately::STAYS;
     use crate::rest_tests::{apart, goes_away};
-    const LATER: &str = "More lines load when Nova's engine is back";
+    const LATER: &str = "More lines load when Nova is back online";
     let long: String = (0..4_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
     for rests in [false, true] {
         let (s, engine) = apart();
@@ -2032,7 +2032,7 @@ fn the_large_button_stays_in_its_place_when_a_part_was_undone() {
     s.key(Key::Down, NONE);
     s.key(Key::Delete, NONE);
     did(&mut s, thing, "1 of 4 changes reviewed");
-    assert_eq!(s.says(".ch-back"), "UndoneRestore");
+    assert_eq!(s.says(".ch-back"), "DiscardedUndo");
     assert_eq!(place(&mut s), before);
 }
 
@@ -2073,7 +2073,7 @@ fn pictures_of_the_copies() {
     s.still("copies");
     s.press("[aria-label=\"Discard the copy of Letter\"]");
     s.still("copies-more");
-    s.choose("Keep it");
+    s.choose("Keep");
     assert_eq!(s.all(".helper").len(), 3, "what lies only there is not gone without a question");
     s.press("[aria-label=\"Review the changes by Tests\"]");
     s.until("its line", |s| !s.all(".ch-code").is_empty());
@@ -2190,8 +2190,7 @@ fn pictures_of_the_pull_request() {
     take(&mut s, "others");
     s.key(Key::Escape, NONE);
     s.run(400.0);
-    let answer =
-        s.all(".ch-page .ch-does-it").into_iter().find(|it| s.window.ui.text_content(*it) == "Answer").unwrap();
+    let answer = s.all(".ch-page .ch-does-it").into_iter().find(|it| s.window.ui.text_content(*it) == "Reply").unwrap();
     s.press_with(answer, PointerButton::Primary);
     s.types("There is one now: two presses at once, one payment.");
     take(&mut s, "answer");
@@ -2784,8 +2783,8 @@ fn a_changed_file_is_given_by_its_menu() {
     s.window.ui.focus(head);
     s.key(Key::F(10), Modifiers { shift: true, ..Modifiers::default() });
     s.run(300.0);
-    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open as a tab", "Give to\u{2026}"]);
-    s.choose("Give to\u{2026}");
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open in tab", "Send to\u{2026}"]);
+    s.choose("Send to\u{2026}");
     s.run(300.0);
     s.choose("Till");
     s.run(300.0);

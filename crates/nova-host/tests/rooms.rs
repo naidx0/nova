@@ -466,7 +466,7 @@ async fn an_agent_that_cannot_keep_to_the_folder_does_not_work_beside_others() {
     std::fs::write(house.folder.path().join("loose"), "").unwrap();
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     ada.says(house.thread, "@agent\nsay everything").await;
-    let ended = |i: &Item| matches!(&i.body, Body::Ended(Ended { why: Why::Failed(why), .. }) if why.contains("room"));
+    let ended = |i: &Item| matches!(&i.body, Body::Ended(Ended { why: Why::Failed(why), .. }) if why.contains("shared sessions"));
     ada.until("the reason", |s| s.items().iter().any(ended)).await;
     assert!(!house.log().contains("everything"));
 }
@@ -1546,7 +1546,7 @@ async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session
     assert!(matches!(&no, Outcome::No(no) if no.words == "Nothing is running here."), "{no:?}");
     // A turn that runs is stopped by a guest, as ever.
     assert_eq!(owner.says(thing, "@agent\nsay At it\nhold\nsay Never this").await, Outcome::Ok);
-    after.until_said("Running").await;
+    after.until_said("At it").await;
     // It names what it saw, as every window of today. For something else it is no, and "End now" is the owner's.
     let task = rows(&after, thing).last().unwrap().task;
     let halt = |task, now| Act::Halt { thing, task, now, with: vec![] };

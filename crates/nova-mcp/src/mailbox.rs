@@ -181,7 +181,7 @@ fn connect_to<T, I: Iterator<Item = SocketAddr>>(
     mut connect: impl FnMut(&SocketAddr, Duration) -> io::Result<T>,
 ) -> Came<T> {
     use io::ErrorKind as Kind;
-    let missing = || Fault::No(format!("Could not find {to}. Check your network and try again."));
+    let missing = || Fault::No(format!("Couldn't find {to}. Check your network and try again."));
     let lookup = Instant::now();
     let found = resolve().or_else(|why| {
         let transient = matches!(why.kind(), Kind::Interrupted | Kind::TimedOut | Kind::WouldBlock);
@@ -266,12 +266,13 @@ fn dial(to: &str) -> Came<TcpStream> {
 }
 
 fn sealed(wire: TcpStream, host: &str) -> Came<Box<dyn Both>> {
-    let wrong = |_| Fault::No(format!("{host} cannot be reached in a safe way."));
+    let wrong = |_| Fault::No(format!("Couldn't connect to {host} securely."));
     #[allow(deprecated, reason = "the same one as for addresses")]
     let ring = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(ring).with_safe_default_protocol_versions().map_err(wrong)?;
     let config = config.with_platform_verifier().map_err(wrong)?.with_no_client_auth();
-    let name = ServerName::try_from(host.to_owned()).map_err(|_| Fault::No(format!("{host} is no computer.")))?;
+    let name =
+        ServerName::try_from(host.to_owned()).map_err(|_| Fault::No(format!("{host} isn't a valid server name.")))?;
     let mut wire = StreamOwned::new(ClientConnection::new(Arc::new(config), name).map_err(wrong)?, wire);
     // Now, and not with the first word: who is not the one we want is told nothing.
     while wire.conn.is_handshaking() {
@@ -793,7 +794,7 @@ impl Smtp {
             plain.say("STARTTLS")?;
             // What somebody slipped in before the seal is not listened to.
             if !plain.0.buffer().is_empty() {
-                return no(format!("{name} cannot be reached in a safe way."));
+                return no(format!("Couldn't connect to {name} securely."));
             }
             wire.flush()?;
             let mut me = Self(BufReader::new(sealed(wire, name)?), socket);

@@ -461,7 +461,7 @@ impl Page {
             return inner.elsewhere(self, address.into());
         }
         let Some(url) = NSURL::URLWithString(&NSString::from_str(address)) else {
-            return self.trouble("this is not an address");
+            return self.trouble("this isn't a web address");
         };
         self.awaited.set(true);
         self.sends.set(true);
@@ -994,7 +994,7 @@ impl Page {
             board.trouble = Some("loading was canceled".into());
         });
         self.tell(News::Loaded { ok: false });
-        self.tell(News::Failed("This page did not come.".into()));
+        self.tell(News::Failed("This page couldn't load.".into()));
     }
 
     /// The person would rather not leave.

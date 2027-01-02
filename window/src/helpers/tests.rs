@@ -587,7 +587,7 @@ fn under_the_pointer_each_run_is_one_short_line() {
     let (_, lines) = lines.split_once('\n').unwrap();
     assert_eq!(
         lines,
-        "Opus 5.6 on Office PC, in shop, 10 min\nSonnet 5.6 on Office PC, on fix/rounding, only reads, 6 min"
+        "Opus 5.6 on Office PC, in shop, 10 min\nSonnet 5.6 on Office PC, on fix/rounding, read only, 6 min"
     );
     let all = [
         "Claude Code, Opus 5.6, High",
@@ -595,7 +595,7 @@ fn under_the_pointer_each_run_is_one_short_line() {
         "Folder shop",
         "Asks before commands",
         "Separate copy",
-        "Began",
+        "Started",
     ];
     for it in all {
         assert!(heard.contains(it), "{it} is heard: {heard}");
@@ -604,7 +604,7 @@ fn under_the_pointer_each_run_is_one_short_line() {
     let lines: Vec<_> = over.lines().skip(1).collect();
     assert_eq!(lines.len(), 5, "{over}");
     assert!(lines[2].contains("on fix/rounding") && lines[3] == "and 3 earlier", "{over}");
-    assert_eq!(heard.matches("Began").count(), 6, "{heard}");
+    assert_eq!(heard.matches("Started").count(), 6, "{heard}");
 }
 
 /// Also names in capitals are whole, and those of their computers.
@@ -694,7 +694,7 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
         for it in &words {
             let part = match it.as_str() {
                 "Needs you" => "needs you",
-                "Waiting" => "wait",
+                "Waiting" => "waiting",
                 "" => "done",
                 "Failed" => "failed",
                 "Stopped" => "stopped",
@@ -706,7 +706,7 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
         let head = format!("{}, {}", s.says(".job-asks").trim(), s.says(".job-done").trim());
         let parts = head.split(", ").filter_map(|it| it.trim().split_once(' '));
         let block = parts.map(|(many, says)| {
-            let says = if says == "waits" { "wait" } else { says };
+            let says = if says == "waits" { "waiting" } else { says };
             (says.to_owned(), many.parse::<i32>().unwrap())
         });
         assert_eq!((s.says(".job-name").as_str(), block.collect()), ("5 helpers", lines), "{head}: {words:?}");
@@ -929,7 +929,7 @@ fn a_digit_chooses_an_answer_as_in_every_talk() {
         // The engine never asked the made-up one, so it may say at once that this answer came to nothing: it was given.
         s.until("it is answered", |s| {
             s.all(".helpers .question:not(.question-goes)").is_empty()
-                || inside && s.window.nova.note().is_some_and(|it| it.contains("did not arrive"))
+                || inside && s.window.nova.note().is_some_and(|it| it.contains("didn't go through"))
         });
         assert_eq!(s.typed(".helpers textarea.field"), "");
         assert!(s.window.nova.desk.waits_to_be_told(helper).is_empty(), "it is no message");
@@ -1371,8 +1371,8 @@ fn a_helper_is_given_by_the_keys_of_its_line() {
     s.window.ui.focus(line);
     s.key(Key::F(10), Modifiers { shift: true, ..Modifiers::default() });
     s.run(300.0);
-    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open", "Give to…"]);
-    s.choose("Give to\u{2026}");
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open", "Send to…"]);
+    s.choose("Send to\u{2026}");
     s.run(300.0);
     let first = s.each(".pop:not(.closing) .mi").remove(0);
     s.choose(&first);

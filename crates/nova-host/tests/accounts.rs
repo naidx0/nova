@@ -579,7 +579,7 @@ async fn an_account_without_a_plan_asks_for_another_one_and_then_goes_on() {
     let mut w = Window::open(at);
     let thing = w.thread_with(pick()).await;
     w.say(thing, "fail Your account does not have access to Made. Subscribe at https://example.test/upgrade.").await;
-    let title = "This account has no plan that includes it";
+    let title = "This account's plan doesn't include it";
     w.until("the card", |w| w.decisions.iter().any(|it| it.title == title && it.state == Decided::Open)).await;
     let card = w.decisions.iter().find(|it| it.title == title).unwrap().clone();
     assert_eq!((&*card.choices[0].label, &card.choices[0].does), ("Another plan", &Does::Model));

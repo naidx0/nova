@@ -133,7 +133,7 @@ fn one_question_is_open_and_the_others_say_what_is_filled_in() {
             "Order until: Sat 20 March",
             "How many at most?: 120",
             "How do they get them?: Both",
-            "A picture for the top: Nothing yet"
+            "A picture for the top: Not answered"
         ]
     );
     assert!(s.text().contains("Nine of ten orders were for these two"), "one sees why it asks");
@@ -1652,7 +1652,7 @@ fn it_can_be_heard() {
     let name = |node: NodeId, what: &str| s.window.ui.attr(node, what).and_then(|it| Some(it.text()?.into_owned()));
     let lines: Vec<_> = s.all(".ask-line").into_iter().filter_map(|it| name(it, "aria-label")).collect();
     assert_eq!(lines[0], "Order until: Sat 20 March");
-    assert_eq!(lines[3], "A picture for the top: Nothing yet");
+    assert_eq!(lines[3], "A picture for the top: Not answered");
     let group = s.one(".ask-body.is-open [role=group]");
     assert_eq!(name(group, "aria-label").as_deref(), Some("Which boxes?, Nine of ten orders were for these two"));
     let ticks: Vec<_> =

@@ -245,7 +245,7 @@ fn a_service_that_takes_a_key_asks_for_it_when_only_its_link_was_pasted() {
     connected(&mut s);
     connects(&mut s, &link);
     let does = "[id^=\"need-server-\"] [data-does=\"does\"]";
-    s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("so it needs a key")));
+    s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("Add an API key")));
     assert_eq!(s.says(does), "Add key");
     s.press(does);
     s.run(300.0);
@@ -254,11 +254,11 @@ fn a_service_that_takes_a_key_asks_for_it_when_only_its_link_was_pasted() {
         assert_eq!(s.all("#yes-field[type=\"password\"]").len(), 1, "nobody reads it from the screen");
         key(&mut s, Key::Enter);
         s.until(words, |s| {
-            rows(s).iter().any(|it| it.contains(if works { "1 tool for all agents" } else { "does not take this one" }))
+            rows(s).iter().any(|it| it.contains(if works { "1 tool for all agents" } else { "wasn't accepted" }))
         });
         if !works {
             // The popup says it, too, and has the keyboard in an empty field.
-            s.until("it asks again", |s| s.says(".yes-line").contains("does not take this one"));
+            s.until("it asks again", |s| s.says(".yes-line").contains("wasn't accepted"));
             s.run(64.0);
             assert_eq!((s.typed("#yes-field"), s.window.ui.focused()), ("", Some(s.one("#yes-field"))));
         }
@@ -273,7 +273,7 @@ fn a_key_is_written_in_the_one_popup() {
     let mut s = Screen::new();
     connected(&mut s);
     connects(&mut s, &link);
-    s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("so it needs a key")));
+    s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("Add an API key")));
     s.run(100.0);
     assert_eq!(s.window.nova.note(), None, "its row says it");
     let does = "[id^=\"need-server-\"] [data-does=\"does\"]";
@@ -310,7 +310,7 @@ fn allow_is_asked_for_only_once_there_is_a_page_for_it() {
     s.still("looks-for-sign-in");
     assert!(rows(&s)[0].contains("Getting the sign-in page"), "{:?}", rows(&s));
     drop(go);
-    s.until("what it needs", |s| rows(s)[0].contains("so it needs a key"));
+    s.until("what it needs", |s| rows(s)[0].contains("Add an API key"));
 }
 
 /// A Mac that has a lot to do: the engine asks for GitHub, and has no answer yet.

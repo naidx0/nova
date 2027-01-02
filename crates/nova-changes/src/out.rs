@@ -216,7 +216,7 @@ fn send(git: &Program, remote: &str, head: &str, to: &str, mine: bool) -> Result
     if !said.status.success() {
         let newer = said.err.contains("non-fast-forward") || said.err.contains("fetch first");
         let words = if newer {
-            format!("{remote} has commits on {to} that are not here. Take them in first. Nothing was sent.")
+            format!("{remote} has commits on {to} that you don't have. Pull them first. Nothing was pushed.")
         } else {
             format!("Git couldn't push this:\n{}", complaint(&said.err))
         };
@@ -479,8 +479,8 @@ impl Inner {
         let there = head.get(from).or_else(|| head.get(path));
         let clash = || {
             let words = format!(
-                "What you kept in {path} stands on lines that are not committed yet and are not part of this. \
-                 Look at everything that is not committed, and keep both there."
+                "What you included in {path} depends on other lines that aren't committed. \
+                 Open Uncommitted and include both."
             );
             no(NoCode::Invalid, words)
         };
@@ -496,8 +496,8 @@ impl Inner {
         }
         if from != path && !file.parts.is_empty() && !self.has_all(file, head.get(from))? {
             let words = format!(
-                "{from} has lines in the last commit that {path} does not have here. \
-                 Look at everything that is not committed, and commit it there."
+                "{from} has lines in the last commit that {path} doesn't have here. \
+                 Open Uncommitted and commit it there."
             );
             return no(NoCode::Invalid, words);
         }

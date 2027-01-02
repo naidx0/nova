@@ -997,7 +997,7 @@ fn it_goes_on_after(press: &str) {
     news(&mut s, News::YourTurn("Type your name, then I go on.".into()));
     s.until("the question", |s| s.says(".question").contains("Type your name"));
     s.run(250.0);
-    assert_eq!(s.says(".lent-pill"), "Your turnLet it continue");
+    assert_eq!(s.says(".lent-pill"), "Your turnHand back");
     assert_eq!(s.window.nova.desk.button(thing), nova_desk::Round::Rests, "nobody works, so there is nothing to stop");
     s.press(press);
     s.until("the agent hears it", |s| s.text().contains("I am done in the window. Go on."));

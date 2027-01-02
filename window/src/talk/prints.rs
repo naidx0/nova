@@ -49,7 +49,7 @@ pub fn stop(doc: &mut Document, at: NodeId, thing: ThingId, call: ItemId, is: &s
 /// It could not be ended by itself. What is left is to stop all of the turn.
 pub fn stays(doc: &mut Document, at: NodeId, thing: ThingId) -> NodeId {
     ui!(retain doc, at =>
-        <span class="talk-stays"><span class="talk-why">{NOT_ENDED}</span><button class="act bare" on:click={press(move |n| n.act_then_type(|d| d.stop(thing)))}>{words::STOP_TURN}</button></span>
+        <span class="talk-stays"><span class="talk-why">{words::of_note(NOT_ENDED)}</span><button class="act bare" on:click={press(move |n| n.act_then_type(|d| d.stop(thing)))}>{words::STOP_TURN}</button></span>
     )
 }
 
@@ -126,7 +126,7 @@ impl Said {
         let note = if stops {
             words::STOPPING
         } else if stays {
-            NOT_ENDED
+            words::of_note(NOT_ENDED)
         } else {
             ""
         };

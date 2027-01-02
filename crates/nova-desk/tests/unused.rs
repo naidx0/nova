@@ -263,7 +263,7 @@ fn the_first_line_explains_itself_and_has_the_choice_beside_it() {
     goes(&mut w, till);
     later(&mut w, MINUTE);
     let first = w.app.desk.went_away().unwrap();
-    let says = "Nova archived 1 session you hadn't used for 12 hours and closed 1 tab. Nothing was deleted.";
+    let says = "Nova settled 1 session you hadn't used for 12 hours and closed 1 tab. Nothing was deleted.";
     assert_eq!((first.says.as_str(), first.never), (says, true));
     // It is the same line until the person says something to it, also tomorrow.
     w.app.close_and_open(&mut w.all);

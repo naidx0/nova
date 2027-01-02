@@ -202,7 +202,7 @@ impl Agent for Omp {
             let program = find(&self.program);
             let files = match Files::new(start.tools.as_ref(), start.rights, start.guarded, &[]) {
                 Ok(files) => files,
-                Err(error) => return talk::refuse(format!("{LABEL} could not be started: {error}")),
+                Err(error) => return talk::refuse(format!("Couldn't start {LABEL}: {error}")),
             };
             let mode = match start.rights {
                 _ if start.guarded => "always-ask",

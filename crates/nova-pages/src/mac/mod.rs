@@ -131,7 +131,7 @@ impl Pages {
         let main = MainThreadMarker::new().ok_or("Pages live on the main thread.")?;
         std::thread::spawn(screens);
         // SAFETY: the caller hands over its own live window.
-        let window = unsafe { (window as *const NSWindow).as_ref() }.ok_or("There is no window for pages.")?.retain();
+        let window = unsafe { (window as *const NSWindow).as_ref() }.ok_or("No window is open for pages.")?.retain();
         let (wide, high) = OUT_OF_SIGHT;
         let room = CGRect { origin: CGPoint::ZERO, size: CGSize { width: wide.into(), height: high.into() } };
         // SAFETY: made on the main thread, and kept by us alone.
@@ -452,7 +452,7 @@ fn brings_along(name: &str) {
     let program = NSBundle::mainBundle().bundleIdentifier();
     let program = program.unwrap_or_else(|| NSProcessInfo::processInfo().processName()).to_string();
     if let Err(why) = brings(&PathBuf::from(library.to_string()).join("WebKit"), &program, name) {
-        eprintln!("The sign-ins could not be brought along: {why}");
+        eprintln!("Couldn't import the sign-ins: {why}");
     }
 }
 

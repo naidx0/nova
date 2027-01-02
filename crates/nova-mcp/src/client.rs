@@ -183,7 +183,7 @@ impl Client {
             Reach::Program { command, args } => {
                 let program = find(Path::new(command)).ok_or(NO_PROGRAM.join(command))?;
                 let process = Process::start(&program, args, Path::new(&ready.folder), &ready.with);
-                let process = process.map_err(|e| format!("{command} could not be started: {e}"))?;
+                let process = process.map_err(|e| format!("Couldn't start {command}: {e}"))?;
                 loaded = downloads(command, args);
                 if !loaded {
                     said = Some(process.said.clone());
@@ -388,7 +388,7 @@ impl Client {
                 let (back, answer) = oneshot::channel();
                 // When nobody takes it, `answer` ends at once.
                 _ = tell.send(Told::Ask { id, line, silent, back });
-                answer.await.unwrap_or_else(|_| Err(Fault::Lost("It has ended.".into())))
+                answer.await.unwrap_or_else(|_| Err(Fault::Lost("It's no longer running.".into())))
             }
             To::Address(address) if address.slack.is_some() => address.slack(&line, silent).await,
             To::Address(address) => address.ask(id, &line, silent).await,
@@ -832,7 +832,7 @@ async fn only_a_challenge_without_a_pasted_key_offers_browser_sign_in() {
         let Err(words) = opened else { panic!("accepted") };
         assert_eq!(
             words,
-            if signs_in { "Sign in to use this service." } else { "It needs an API key, or didn't accept this one." }
+            if signs_in { "Sign in to use this service." } else { "The API key is missing or wasn't accepted." }
         );
     }
 }

@@ -32,7 +32,8 @@ pub(crate) struct Origin {
     clash: Option<(String, Moment, Vec<String>)>,
 }
 
-const CLOSED: &str = "needs a program that this project names in its own git settings. Nova does not start that, so it cannot take this file over";
+const CLOSED: &str =
+    "needs a program from this project's Git settings. Nova doesn't run it, so it can't apply this file";
 
 impl Shelf {
     /// Where this folder lies in its repository, or why no copy can be made of it.
@@ -45,7 +46,9 @@ impl Shelf {
         });
         let below = (self.tools)().zip(top.and_then(|top| folder.strip_prefix(top).ok()));
         let (tools, below) = below.ok_or("Couldn't create a copy of this project. It needs Git and a first commit.")?;
-        is_new(&tools.git, &self.merges).then(|| below.into()).ok_or("There is no copy of this project: git on this computer is older than 2.38 and could not bring the changes back.")
+        is_new(&tools.git, &self.merges)
+            .then(|| below.into())
+            .ok_or("Couldn't create a copy of this project. It needs Git 2.38 or later.")
     }
 
     /// Makes one. What a kill left of an earlier one there goes first.
@@ -132,7 +135,7 @@ impl Shelf {
             }
         }
         if let Some(path) = larger(&origin.began, &theirs).next() {
-            let words = "is larger than 32 MB, so Nova cannot take it over. Move it to where it belongs by hand";
+            let words = "is larger than 32 MB, so Nova can't apply it. Move it there yourself";
             return no(NoCode::Invalid, format!("{path} {words}"));
         }
         let Some((tree, clash)) =
@@ -169,7 +172,7 @@ impl Shelf {
         {
             return no(
                 NoCode::Clash,
-                format!("{} changed since then, so this cannot be undone here.", clash.join(", ")),
+                format!("{} changed since then, so this can't be undone here.", clash.join(", ")),
             );
         }
         let origin = copy.origin()?;
@@ -259,7 +262,7 @@ impl Inner {
         let Some(path) = now.locked.first() else { return Ok(now) };
         no(
             NoCode::Failed,
-            format!("{path} is open in another program, so Nova cannot read it. Close it there, then take over again"),
+            format!("{path} is open in another app, so Nova can't read it. Close it there, then apply again"),
         )
     }
 
@@ -291,7 +294,7 @@ impl Inner {
             // A picture, or a file that one of them took away: putting one of them there would lose the other.
             let blob = |path: &str| self.repo.mine.run(&["cat-file", "blob", &format!("{tree}:{path}")], b"");
             if let Some(path) = clash.iter().find(|path| !blob(path).is_ok_and(|text| has_both(&text))) {
-                let words = "was changed here and in the project, and only one can stay. Put that one in both, then take over again";
+                let words = "was changed here and in the project. Make both the same, then apply again";
                 return no(NoCode::Clash, format!("{path} {words}"));
             } else if !clash.is_empty() {
                 return Ok(Some((tree, clash)));

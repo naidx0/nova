@@ -423,7 +423,7 @@ impl Host {
                 };
                 Seen::new(Is::Wrong, format!("{which} {FAR}"))
             }
-            Err(_) => Seen::new(Is::Wrong, "Nova couldn't open this computer's keychain or its network."),
+            Err(_) => Seen::new(Is::Wrong, "Nova couldn't open this computer's credential store or its network."),
         }
     }
 

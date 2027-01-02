@@ -423,7 +423,7 @@ fn one_press_brings_what_is_new_and_nothing_else() {
     assert_eq!((frame(&two), two.app.desk.setting("lines").unwrap().now), ("black".into(), "3".into()));
     assert_eq!(two.line(), ("Importing Vimium".into(), None), "one is still on its way");
     two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, None);
-    let says = "Imported 4. Couldn't import tea. It changed on Studio since you looked.";
+    let says = "Imported 4 items. Couldn't import tea. It changed on Studio since you looked.";
     assert_eq!(two.line(), (says.into(), Some(Next::Again)));
     let road = two.app.road(1);
     two.all[MAC].carries = Ok(all);
@@ -722,7 +722,7 @@ fn one_press_takes_away_again_what_came() {
     ];
     assert_eq!(two.app.notes, stays);
     two.rest();
-    assert_eq!(two.app.notes, [stays[0], stays[1], "5 were removed here. Still on Studio."]);
+    assert_eq!(two.app.notes, [stays[0], stays[1], "5 items were removed here. Still on Studio."]);
     assert_eq!(two.app.desk.carried(&road), None);
     assert_eq!(two.line(), (String::new(), None));
     assert_eq!(two.app.desk.carry_back(&road, &[vimium]), Vec::<Uuid>::new());

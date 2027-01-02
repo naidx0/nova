@@ -107,7 +107,7 @@ async fn one_that_is_stopped_goes_at_once_whatever_runs_and_says_so() {
             break words;
         }
     };
-    assert_eq!(words, "Nova was stopped on this computer. Restart to go on.");
+    assert_eq!(words, "Nova was quit on this computer. Reopen it to continue.");
     next(&mut host, &mut w).await;
     assert_eq!(w.words(thing), ["one"]);
     assert_eq!(times_told(folder.path(), "say one"), 1);

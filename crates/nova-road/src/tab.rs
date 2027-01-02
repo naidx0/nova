@@ -780,13 +780,13 @@ fn runs(desk: &Desk, thread: ThingId) -> Option<Value> {
     if inside(desk, thread) {
         return None;
     }
-    let front = desk.commands(thread).into_iter().map(|it| json!({"call":it.id, "is":words::short(&Tool::Run, it.is), "stops":!it.stops && !it.stays, "note":if it.stops { words::STOPPING } else if it.stays { NOT_ENDED } else { "" }}));
+    let front = desk.commands(thread).into_iter().map(|it| json!({"call":it.id, "is":words::short(&Tool::Run, it.is), "stops":!it.stops && !it.stays, "note":if it.stops { words::STOPPING } else if it.stays { words::of_note(NOT_ENDED) } else { "" }}));
     let behind = desk.helping(thread).into_iter().filter_map(|it| {
         let (call, stops) = it.runs?;
         let note = if stops {
             words::STOPPING
         } else if it.line == NOT_ENDED {
-            NOT_ENDED
+            words::of_note(NOT_ENDED)
         } else {
             ""
         };
@@ -858,7 +858,7 @@ fn does(it: &Helper) -> String {
         _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         None if it.asks => words::sign(Sign::NeedsYou).into(),
         None if it.line.is_empty() && it.fares(0) == Fares::Waits => "Waiting".into(),
-        _ if it.runs.is_some() => if it.line == NOT_ENDED { NOT_ENDED } else { "Still running" }.into(),
+        _ if it.runs.is_some() => if it.line == NOT_ENDED { words::of_note(NOT_ENDED) } else { "Still running" }.into(),
         _ if !it.line.is_empty() => it.line.clone(),
         None => words::AT_WORK.into(),
         _ if it.failed => "Failed".into(),
@@ -1262,7 +1262,7 @@ mod tests {
         // Only what stands there counts: a part of the view may itself be called so.
         fn says_away(it: &Value) -> bool {
             match it {
-                Value::String(it) => it.to_lowercase().contains("away"),
+                Value::String(it) => it.to_lowercase().contains("offline"),
                 Value::Array(all) => all.iter().any(says_away),
                 Value::Object(all) => all.values().any(says_away),
                 _ => false,

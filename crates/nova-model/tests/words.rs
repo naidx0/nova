@@ -557,6 +557,27 @@ fn all_of_an_answer_reads_as_plain_words_on_one_line() {
     assert_eq!(nova_model::plain(says), plain);
 }
 
+/// What a window knows by its words comes from engines of every age, and goes to windows of every age: an update of Nova never
+/// changes them. What a person reads for them is the matter of the window (`nova_desk::words::of_note`).
+#[test]
+fn what_is_known_by_its_words_keeps_them() {
+    for (is, was) in [
+        (
+            STRANGE,
+            "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If it does not, close Nova everywhere and open it again.",
+        ),
+        (CLOSED, "This room is not open to you. Ask its owner for a new invitation."),
+        (NOT_BACK, "Could not take it back."),
+        (NOT_ENDED, "Could not stop it"),
+        (KEEPS_ACCOUNT, "A session works with this account. Stop it, or wait until it is done."),
+        (HAD_ENDED_GOES_ON, "It had ended. What runs there now goes on."),
+        (plans::AT_LIMIT, "The limit of its agent is reached."),
+    ] {
+        assert_eq!(is, was);
+    }
+    assert!(NOT_LET.starts_with("macOS has not allowed it yet. In System Settings, Privacy & Security, turn on "));
+}
+
 /// A window and a host of different versions: what the other does not say reads as nothing, what is new is passed over.
 #[test]
 fn a_job_reads_in_both_directions() {

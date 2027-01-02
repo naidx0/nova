@@ -2816,7 +2816,7 @@ impl Worker {
                     },
                 }
             };
-            let Some(came) = came else { return no(format!("{name} took too long to start.")) };
+            let Some(came) = came else { return no(format!("{name} didn't start in time.")) };
             match came {
                 Ok((session, found, model, opened)) => {
                     if agent.opens_without_sign_in() {

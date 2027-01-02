@@ -695,6 +695,7 @@ fn there(label: &str) -> Option<(&'static str, &'static str)> {
 fn says_chosen(it: &Decision, label: &str) -> String {
     match (there(label), &it.there) {
         (Some((_, is)), Some((_, name))) if !is.is_empty() => format!("{name} {is}"),
+        _ if label == SETTLED => "Resolved".into(),
         _ if [words::LEAVE_IT, words::of_choice(words::LEAVE_IT), words::OFF_THE_LIST].contains(&label) => {
             words::TAKEN_OFF.into()
         }

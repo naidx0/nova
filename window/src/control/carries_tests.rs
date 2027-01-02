@@ -194,7 +194,7 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     let skills = [pick("soup", "Cook for many.", true), pick("stock", "Count what is left.", true)];
     assert_eq!(picks(&b, "Skills"), skills);
     // What each of them starts, calls or reads is known before it comes.
-    let calls = format!("Calls {}.", nova_model::sources::host(&site.link()));
+    let calls = format!("Connects to {}.", nova_model::sources::host(&site.link()));
     assert_eq!(does(&b, "Plugins"), [&calls, "Runs echo fetch-the-rules in each new session."]);
     assert_eq!(does(&b, "Skills"), ["", ""]);
     assert_eq!(does(&b, "Extensions"), ["Can read and change all websites you visit."; 2]);
@@ -225,8 +225,8 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     b.press("#yes");
     b.until("all of it", |s| line(s).0.contains("Imported"));
     b.run(400.0);
-    let says = "From Studio: 6 came over. Vimium did not. Its maker took Vimium back.";
-    assert_eq!(line(&b), (says.into(), vec!["Look again".into()]));
+    let says = "From Studio: Imported 6 items. Vimium is no longer available from its developer.";
+    assert_eq!(line(&b), (says.into(), vec!["Search again".into()]));
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     assert!(has(&b, "stock") && !has(&b, "soup") && !has(&b, "till"));
     let tea = std::fs::read_to_string(b.window.nova.data.join(".agents/skills/tea/SKILL.md")).unwrap();
@@ -283,7 +283,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     visits(&mut b, "From Studio: soup");
     assert_eq!(looks(&b), before + 2);
     b.press("#over-0");
-    b.until("the soup", |s| line(s).0 == "Imported soup");
+    b.until("the soup", |s| line(s).0 == "From Studio: Imported soup");
     assert!(has(&b, "soup") && !has(&b, "stock"));
     b.run(600.0);
     // The press after that takes it back. The second one of a quick double press does not.
@@ -339,9 +339,12 @@ fn what_came_while_one_was_elsewhere_is_said_when_one_comes_back() {
     };
     b.until("all of it", |s| has(s, "stock") && came(s));
     b.run(3_000.0);
-    visits(&mut b, "From Studio: stock came over. Vimium did not. Its maker took Vimium back.");
+    visits(&mut b, "From Studio: Imported stock. Vimium is no longer available from its developer.");
     b.run(3_000.0);
-    assert!(line(&b).0.contains("Its maker took Vimium back"), "it stands there as long as one looks at it");
+    assert!(
+        line(&b).0.contains("Vimium is no longer available from its developer"),
+        "it stands there as long as one looks at it"
+    );
     goes_away(&mut b);
     visits(&mut b, "From Studio: Vimium");
     a.run(16.0);
@@ -393,7 +396,7 @@ fn what_one_added_oneself_since_stays() {
     let brings = |b: &mut Screen, what: &str| {
         visits(b, &format!("From Studio: {what}"));
         b.press("#over-0");
-        b.until("it came", |s| line(s).0.starts_with("Imported"));
+        b.until("it came", |s| line(s).0.contains("Imported"));
         goes_away(b);
     };
     brings(&mut b, "Dark Reader");

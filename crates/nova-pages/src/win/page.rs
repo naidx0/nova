@@ -1469,13 +1469,13 @@ impl Page {
 
     /// One DevTools call. `reply` is called once.
     pub fn call(&self, session: &str, method: &str, params: &Value, reply: Reply) {
-        let Some(control) = self.control() else { return reply(Err("The page is not open.".into())) };
+        let Some(control) = self.control() else { return reply(Err("This page isn't open.".into())) };
         // Keys sent through DevTools bypass AcceleratorKeyPressed.
         if method == "Input.dispatchKeyEvent" {
             self.in_tab.set(None);
         }
         let cut = control.cut.clone();
-        let reply = move |said| reply(if cut.get() { Err("The page is not open.".into()) } else { said });
+        let reply = move |said| reply(if cut.get() { Err("This page isn't open.".into()) } else { said });
         ask_view(&control.view, session, method, params, Box::new(reply));
     }
 

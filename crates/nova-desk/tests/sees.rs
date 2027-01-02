@@ -3438,7 +3438,10 @@ fn what_only_the_person_can_allow_has_a_row_of_its_own() {
     w.add(call(Tool::Read, "a.ts", None));
     w.add(Body::Call(ran(nova_model::NOT_LET)));
     let own = |w: &Works| {
-        w.0.rows(w.1).iter().filter(|it| matches!(it, Is::Work(it) if it.result == nova_model::NOT_LET)).count()
+        w.0.rows(w.1)
+            .iter()
+            .filter(|it| matches!(it, Is::Work(it) if it.result == words::of_note(nova_model::NOT_LET)))
+            .count()
     };
     assert_eq!(own(&w), 1, "{:?}", w.sees());
     w.says("I ask for it.");
@@ -16845,7 +16848,7 @@ fn which_nova_a_computer_has_is_known_also_when_it_is_away_and_told_only_when_it
         assert_eq!((its.reach, its.version), (Reach::Away, Some(theirs)));
         // It answers, and no longer in words that this one knows.
         one.hear("studio", Down::Bye { words: nova_model::STRANGE.into() });
-        assert!(one.computers()[1].strange);
+        assert!(one.computers()[1].strange && one.computers()[1].words == words::STRANGE);
         assert_eq!(says(&one), "incompatible Nova versions. Update both");
         one.hear("studio", Down::Bye { words: nova_model::AWAY.into() });
         assert!(!one.computers()[1].strange);

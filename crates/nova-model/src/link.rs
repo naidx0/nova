@@ -24,9 +24,10 @@ pub const BROKE: &str = "Lost the connection. It may not have been sent.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer refused the connection. Ask for a new code.";
 /// It answers, and speaks another `PROTOCOL`. Every version says it with these words, so that a window knows what it is.
-pub const STRANGE: &str = "This window and Nova's background process have different versions. They update when nothing is running. If not, quit Nova everywhere and reopen it.";
+pub const STRANGE: &str = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
+                           it does not, close Nova everywhere and open it again.";
 /// For whoever comes to a room with a key that opens nothing any more, or never did.
-pub const CLOSED: &str = "You don't have access to this session. Ask its owner for a new invitation.";
+pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
 
 /// So many of what was made a window gets at once. It asks for the next ones as soon as they are here:
 /// the menus say how much there is of each.

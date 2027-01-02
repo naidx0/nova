@@ -1018,7 +1018,7 @@ fn a_terminal_that_nobody_looks_at_keeps_the_rows_that_one_comes_back_to() {
 fn a_terminal_whose_computer_is_away_keeps_its_rows_and_says_which_come_later() {
     use crate::lately::STAYS;
     use crate::rest_tests::{apart, goes_away};
-    const LATER: &str = "More lines load when Nova's engine is back";
+    const LATER: &str = "More lines load when Nova is back online";
     for rests in [false, true] {
         let (mut s, engine) = apart();
         let id = shell(&mut s);

@@ -445,7 +445,7 @@ fn what_was_cut_off_with_nova_and_goes_on_is_one_quiet_line() {
                 steps\">\nnpm test\n</data 1>\nLook what is done already before you do any of it again.";
     w.all[0].add(w.talk, said(Who::Agent(w.talk), text, of("claude", "opus", "high"), Sent::Taken));
     w.rest();
-    assert_eq!(quiet(&w), ["said Mend it", "Nova ended in the middle of this, and it goes on."]);
+    assert_eq!(quiet(&w), ["said Mend it", "Resumed after Nova restarted"]);
 
     let mut w = World::new();
     let ask = {

@@ -203,7 +203,7 @@ impl Agent for Claude {
             let amounts: Vec<_> = extra(&it["rate_limits"]).into_iter().collect();
             if spans.is_empty() && amounts.is_empty() {
                 // It has a plan, and its maker did not answer.
-                let no = format!("{LABEL} did not say how much is used.");
+                let no = format!("{LABEL} didn't report its usage.");
                 return (it["rate_limits_available"] == true).then(|| Used { no, ..Used::default() });
             }
             Some(Used { spans, plan, amounts, ..Used::default() })
@@ -324,7 +324,7 @@ impl Agent for Claude {
                         add("--plugin-dir", folder.path().join("nova").to_string_lossy().into());
                         Some(folder)
                     }
-                    _ => return talk::refuse("Nova could not prepare the skills for Claude Code.".into()),
+                    _ => return talk::refuse("Couldn't prepare the skills for Claude Code.".into()),
                 }
             } else {
                 None
@@ -1466,7 +1466,7 @@ impl Speaks {
             Why::Stopped
         } else if self.shortens == Some(false) && line["is_error"] != true {
             // Say because there is too little in it.
-            Why::Failed(if said.is_empty() { format!("{LABEL} did not do it.") } else { said })
+            Why::Failed(if said.is_empty() { format!("{LABEL} couldn't do this.") } else { said })
         } else if line["is_error"] != true {
             Why::Done
         } else if line["api_error_status"] == 429 && self.limit.is_some() {

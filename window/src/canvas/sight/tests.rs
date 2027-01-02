@@ -765,7 +765,7 @@ fn without_movement_one_is_there_at_once() {
 #[test]
 fn the_parts_of_a_change_that_is_proposed_are_gone_to_as_well() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -898,7 +898,7 @@ fn where_one_only_looks_the_letters_stay_and_nothing_is_pasted() {
     }
     let words = stencil_ui::ClipboardData { text: Some("Later".into()), ..Default::default() };
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     let (thing, it) = (here(&s), view(&s));
     let was = it.editor().doc().snapshot();
     // The list was open already when it came.
@@ -928,7 +928,7 @@ fn where_one_only_looks_the_letters_stay_and_nothing_is_pasted() {
 #[test]
 fn an_agent_says_what_a_thing_is_called_and_what_there_is_about_it() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -1086,7 +1086,7 @@ fn pictures_of_what_can_be_read() {
 /// The drawing as it was before lies in the file of the one in front, and that shows it.
 fn old_one(s: &mut Screen, work: &Path) -> Snapshot {
     let file = work.join("Drawing.canvas.stx");
-    draws(s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(s, &file, 1);
     let all = bakery::before(&mut Letters(&mut s.window.ui.fonts));
     std::fs::write(&file, export::file(&Doc::new(all.clone()))).unwrap();

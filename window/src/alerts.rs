@@ -569,7 +569,7 @@ mod tests {
     fn a_message_of_the_system_says_the_same_of_each_kind_as_every_other_place() {
         use nova_desk::notice::Tells;
         let kinds = [
-            ("ask rm -r old", Tells::Asks, "May I run this?", "Allow, Don't allow, Later"),
+            ("ask rm -r old", Tells::Asks, "Allow this command?", "Allow, Don't allow, Later"),
             ("choose No refund, As a voucher", Tells::Question, "", "No refund, As a voucher, Later"),
             ("fail The disk is full.", Tells::Failed, "", ""),
             ("say The prices are rounded.", Tells::Done, "Done", ""),

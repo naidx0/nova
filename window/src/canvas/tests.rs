@@ -287,7 +287,7 @@ fn what_belongs_to_a_shape_stands_beside_it() {
     assert_eq!(of(&thin.kind), Ground::Thin);
     assert_ne!(words(&thin), Color::Swatch(Swatch::BLUE), "nobody could read it");
     assert_eq!(s.all(&format!("{blue}.on")).len(), 1, "it is still blue");
-    s.press(".canvas-beside [aria-label=\"Solid\"]");
+    s.press(".canvas-beside [aria-label=\"Solid fill\"]");
     let solid = one(&s);
     assert_eq!(of(&solid.kind), Ground::Solid);
     assert_ne!(words(&solid), words(&thin), "dark on the bright one, light on the thin one");
@@ -481,7 +481,7 @@ fn a_file_that_is_no_drawing_is_left_alone() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
     std::fs::write(&file, "This is a letter.").unwrap();
-    s.until("why not", |s| s.text().contains("no drawing that Nova can read"));
+    s.until("why not", |s| s.text().contains("Nova can't read this drawing"));
     s.run(1_000.0);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "This is a letter.");
 }
@@ -1899,13 +1899,13 @@ fn a_file_that_is_no_picture_says_what_can_be_put_there() {
     let tabs = s.all(".tab").len();
     let (letter, wrong, logo) = (work.join("letter.txt"), work.join("wrong.png"), work.join("logo.png"));
     std::fs::write(&letter, "Dear all").unwrap();
-    std::fs::write(&wrong, "isn't an image").unwrap();
+    std::fs::write(&wrong, "This is no picture").unwrap();
     let (mut png, pixels) = (vec![], vec![stencil_ui::color::Rgba8([200, 30, 30, 255]); 40 * 30]);
     stencil_image::encode_png(40, 30, &pixels, &mut png).unwrap();
     std::fs::write(&logo, png).unwrap();
     lets_go(&mut s, vec![letter.clone()]);
     let said = s.window.nova.note().unwrap_or_default().to_owned();
-    assert!(said.contains("letter.txt") && said.contains("Pictures"), "{said}");
+    assert!(said.contains("letter.txt") && said.contains("images"), "{said}");
     assert_eq!((count(&s), s.all(".tab").len(), s.all(".cv.drop").len()), (0, tabs, 0));
     lets_go(&mut s, vec![wrong]);
     let said = s.window.nova.note().unwrap_or_default().to_owned();
@@ -2244,7 +2244,7 @@ fn an_agent_hears_what_became_of_its_change() {
     assert!(chips(&s).is_empty(), "nothing became of it yet");
     s.press(&format!("#leave-{thing}"));
     s.run(100.0);
-    assert_eq!(chips(&s), ["Change left"]);
+    assert_eq!(chips(&s), ["Change discarded"]);
     let (says, undoes) = s.window.nova.way().expect("it can be had again");
     assert_eq!(says, nova_desk::words::UNDO);
     undoes(&mut s.window.nova);
@@ -2264,7 +2264,7 @@ fn an_agent_hears_what_became_of_its_change() {
 
     proposes(&mut s, both);
     s.press(&format!("#take-{thing}"));
-    s.until("it was taken", |s| chips(s) == ["Change taken"]);
+    s.until("it was taken", |s| chips(s) == ["Change applied"]);
     s.press(".taken [id^=\"became-\"]");
     assert!(chips(&s).is_empty());
     s.say("say Well.");
@@ -2364,9 +2364,7 @@ fn a_drawing_is_saved_as_a_png() {
     assert_eq!(std::fs::read_dir(&work).unwrap().count(), before);
     let (_, then) = ask(&mut s);
     then(&mut s.window.nova, vec![work.join("nowhere").join("it.png")]);
-    s.until("it says why", |s| {
-        s.window.nova.note().is_some_and(|it| it.contains("was restored but still can't be saved:"))
-    });
+    s.until("it says why", |s| s.window.nova.note().is_some_and(|it| it.contains("Couldn't save there:")));
 }
 
 /// Whoever comes from Windows presses Ctrl+Y and whoever comes from a Mac or from Figma Ctrl+Shift+Z. On a Mac there is only
@@ -2437,7 +2435,7 @@ fn a_proposed_change_is_still_there_in_the_next_window() {
     s.until("it was taken", |s| chips(s).len() == 1);
     let mut s = s.again();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.until("the agent still has to hear it", |s| chips(s) == ["Change taken"]);
+    s.until("the agent still has to hear it", |s| chips(s) == ["Change applied"]);
     assert!(s.all(".canvas-decides").is_empty(), "and nothing is asked twice");
 }
 
@@ -2454,14 +2452,14 @@ fn a_change_that_is_taken_back_does_not_count_as_taken() {
     proposes(&mut s, both);
     s.press(&format!("#take-{thing}"));
     let chip = |s: &Screen| s.each(".taken [id^=\"became-\"]").join(", ");
-    s.until("it was taken", |s| chip(s) == "Change taken");
+    s.until("it was taken", |s| chip(s) == "Change applied");
     s.run(200.0);
     let step = |s: &mut Screen, name: &str| s.press(&format!(".canvas-steps [aria-label=\"{name}\"]"));
     step(&mut s, "Undo");
     s.until("it is undone", |s| chip(s) == "Change undone");
     assert_eq!(view_of(&s, thing).editor().doc().snapshot().shapes, was);
     step(&mut s, "Redo");
-    s.until("it is taken again", |s| chip(s) == "Change taken");
+    s.until("it is taken again", |s| chip(s) == "Change applied");
     // Something of their own on top, and only that taken back: the change still stands.
     let card = view_of(&s, thing).editor().doc().snapshot().shapes;
     let card = card.iter().find(|it| it.kind.text() == Some("Card")).unwrap().id;
@@ -2469,10 +2467,10 @@ fn a_change_that_is_taken_back_does_not_count_as_taken() {
     view_of(&s, thing).focus(&mut s.window.ui);
     s.key(Key::Delete, NONE);
     s.run(100.0);
-    assert_eq!(chip(&s), "Change taken");
+    assert_eq!(chip(&s), "Change applied");
     step(&mut s, "Undo");
     s.run(100.0);
-    assert_eq!(chip(&s), "Change taken");
+    assert_eq!(chip(&s), "Change applied");
     step(&mut s, "Undo");
     s.until("it is undone", |s| chip(s) == "Change undone");
     let to = super::asks::beside(&s.window.nova, thing).unwrap();
@@ -2496,7 +2494,7 @@ fn an_agent_hears_once_that_a_change_it_knows_as_taken_was_undone() {
     proposes(&mut s, both);
     s.press(&format!("#take-{thing}"));
     let chip = |s: &Screen| s.each(".taken [id^=\"became-\"]").join(", ");
-    s.until("it was taken", |s| chip(s) == "Change taken");
+    s.until("it was taken", |s| chip(s) == "Change applied");
     let says = |s: &mut Screen, words: &str| {
         s.window.nova.act_then_type(|d| d.go(View::Thing(talk)));
         s.run(100.0);
@@ -2907,7 +2905,7 @@ fn film_of_a_small_shop() {
     // The colours come when one rests.
     it.runs(&mut s, 700.0);
     it.press(&mut s, ".canvas-beside [aria-label=\"Green\"]");
-    it.press(&mut s, ".canvas-beside [aria-label=\"Solid\"]");
+    it.press(&mut s, ".canvas-beside [aria-label=\"Solid fill\"]");
     it.press(&mut s, ".canvas-bar [aria-label=\"Arrow\"]");
     it.pulls(&mut s, (466.0, 350.0), (674.0, 175.0));
     s.key(Key::Char('n'), NONE);
@@ -3035,7 +3033,7 @@ fn what_is_chosen_becomes_a_set() {
         let its = frames::all(&set);
         assert_eq!((its.len(), frames::on(&set, its[0].id).len()), (1, on), "{file}");
         assert_eq!(set.children(None).len(), 1 + on, "and nothing that lies beside it");
-        s.until("it is said", |s| s.text().contains("is a set now"));
+        s.until("it is said", |s| s.text().contains("Find it under More tools"));
         assert_eq!(sets_there(&mut s).len(), 5 + n);
     }
 }
@@ -3359,7 +3357,7 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         s.until("it was looked at", |s| !stands(s) || stays(s).is_some());
         assert!(stands(&s), "the sheet is gone: {}", s.text());
         let why = if folder { "a file has the same name as its folder" } else { "a folder has the same name" };
-        let why = format!("still can't be saved: {why}. Nova keeps trying.");
+        let why = format!(": {why}. Nova keeps trying.");
         s.until("it is said why", |s| s.window.nova.note().is_some_and(|it| it.ends_with(&why)));
         assert!(stays(&s) < said(&s, &why), "{:?}", s.window.nova.notes);
 

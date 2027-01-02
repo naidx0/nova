@@ -290,7 +290,7 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
         let all = lines(&s);
         assert_eq!(all.len(), if auto { 4 } else { 3 }, "{all:?}");
         assert_eq!(all.iter().any(|it| it.starts_with("Auto")), auto, "{all:?}");
-        let gets = if auto { "DefaultAuto".into() } else { format!("Default{label} asks instead") };
+        let gets = if auto { "DefaultAuto".into() } else { format!("Default{label} asks first instead") };
         assert_eq!(all[0], gets);
         if n == 0 || !auto {
             s.shot(&format!("may-one-{agent}"));

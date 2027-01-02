@@ -192,7 +192,7 @@ impl Folder {
         let ask = ["config", "--list", "--show-scope", "--show-origin", "-z"];
         let said = self.bare.say(&ask, b"", Duration::from_secs(60))?;
         if !said.status.success() {
-            return no(NoCode::Failed, format!("Git cannot read the settings of this folder: {}", said.err.trim()));
+            return no(NoCode::Failed, format!("Git can't read this folder's settings: {}", said.err.trim()));
         }
         let new = Arc::new(self.read(&String::from_utf8_lossy(&said.out)));
         *known = Some(new.clone());

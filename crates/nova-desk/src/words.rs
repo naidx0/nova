@@ -158,6 +158,14 @@ pub const ALLOW_ALWAYS: &str = "Always allow this";
 pub const ALLOW_LASTING: &str = "Always allow in every session";
 /// Nova cannot tell it apart from others, so what it holds for is up to the program that asked.
 pub const ALLOW_THEIRS: &str = "Always allow, by the app's own rules";
+/// What that button said before. Who types it still means it, and never the one of another reach.
+pub(crate) fn always_before(button: &str) -> Option<&'static str> {
+    match button {
+        ALLOW_LASTING => Some("always allow this, in every session"),
+        ALLOW_THEIRS => Some("always, by its program's own rules"),
+        _ => None,
+    }
+}
 pub const DISALLOW: &str = "Remove from always allowed";
 pub const DENY: &str = "Don't allow";
 /// Each of them says yes by itself to what an agent wants to do, but for "do", which needs one more.
@@ -236,6 +244,27 @@ pub fn of_choice(label: &str) -> &str {
         nova_model::SOLVED => "Mark as resolved",
         nova_model::SETTLED => "Resolve",
         _ => label,
+    }
+}
+pub const STRANGE: &str = "This window and Nova's background process have different versions. They update when nothing is running. \
+                           If not, quit Nova everywhere and reopen it.";
+pub const CLOSED: &str = "You don't have access to this session. Ask its owner for a new invitation.";
+/// What engines of every age send or keep for one thing, as the person reads it. Those of other ages know it by the words at
+/// the left, and so does the agent, where it hears them.
+pub fn of_note(text: &str) -> &str {
+    match text {
+        nova_model::STRANGE => STRANGE,
+        nova_model::CLOSED => CLOSED,
+        nova_model::NOT_BACK => "Couldn't undo this.",
+        nova_model::NOT_ENDED => "Couldn't stop it",
+        nova_model::NOT_LET => {
+            "macOS hasn't allowed it yet. In System Settings, Privacy & Security, turn on ChatGPT Computer Use under \
+             Accessibility and under Screen Recording."
+        }
+        nova_model::plans::AT_LIMIT => "The agent's plan limit is reached.",
+        "Nova ended in the middle of this, and it goes on." => "Resumed after Nova restarted",
+        nova_model::HAD_ENDED_GOES_ON => "It had already finished. What's running now continues.",
+        _ => text,
     }
 }
 pub const TYPED_BEFORE_IT_WENT: &str = "You typed this earlier";

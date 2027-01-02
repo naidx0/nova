@@ -1628,7 +1628,7 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
         // Nothing says that it is signed in, and only who does not see it hears the words.
         hears(&s, "Codex, signed in")
             && !s.told("#program-2").contains("Signed in")
-            && s.told("#program-2").contains("Version 0.179.0. Looked at "),
+            && s.told("#program-2").contains("Version 0.179.0. Checked "),
         "{}",
         s.told("#program-2")
     );
@@ -2215,7 +2215,7 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         s.run(300.0);
         let menu = s.each(".pop:not(.closing) .mi");
         assert_eq!((&menu[..2], menu.len()), (&begins.map(str::to_owned)[..], 8));
-        assert_eq!(menu[6..], ["Something else", "Use its own app"]);
+        assert_eq!(menu[6..], ["Other", "Use its own app"]);
         let plan = s.all(".pop:not(.closing) .mi")[plan];
         s.press_with(plan, PointerButton::Primary);
         let types = format!("echo login {}", models.last().unwrap().split('/').next().unwrap());
@@ -2460,8 +2460,7 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.until("it asks", |s| !s.all(".sheet:not(.bye) #yes").is_empty());
     let line = s.says(".sheet:not(.bye) .yes-line");
     assert!(
-        line.contains("New conversations once a day, including your messages")
-            && line.contains("Unread emails, new conversations including your messages, and what Nova knows about you"),
+        line.contains("Unread emails, new conversations including your messages, and what Nova knows about you"),
         "{line}"
     );
     s.shots("asks-learns", &[(480.0, 800.0), (1440.0, 900.0)], 300.0);
@@ -3149,7 +3148,7 @@ fn the_skill_of_a_plugin_says_which_one_it_came_with_and_names_no_folder() {
     with_plugin_skill(&mut s);
     let says = opened(&mut s, "cup");
     assert!(says.contains("From the plugin tea") && !says.contains(".agents"), "{says}");
-    assert_eq!(says.matches("Comes with").count(), 1, "{says}");
+    assert_eq!(says.matches("From the plugin").count(), 1, "{says}");
 }
 
 fn skill_names(s: &Screen) -> Vec<String> {
@@ -3558,7 +3557,7 @@ fn from_a_computer_that_is_away_nothing_is_removed_or_brought_back_and_the_row_s
         let line = b.all(ON_EACH)[1];
         assert!(b.window.ui.text_content(line).starts_with("Desk") && !says.contains("is offline"), "{says}");
         assert_eq!(b.window.ui.query_all_in(line, ".gone-mark").unwrap().len(), 1, "its sign says it");
-        let can = if went { "brought back" } else { "removed" };
+        let can = if went { "restored" } else { "removed" };
         assert_eq!(attribute(&b, line, "title"), format!("Can be {can} when Desk is back online"));
         assert!(attribute(&b, line, "aria-label").contains("Desk is offline"));
         letter(&mut b, 'z');
@@ -6315,7 +6314,7 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     refused(&mut s);
     let says = nova_desk::words::CHOOSE_AGAIN;
     let whole = |s: &Screen| s.says(".window");
-    assert!(!whole(&s).contains("did not arrive"), "nothing lies over the work: {}", whole(&s));
+    assert!(!whole(&s).contains("didn't go through"), "nothing lies over the work: {}", whole(&s));
     // The Inbox is a table now: its line says it, and what one opens from there says it in its place.
     s.press("#control");
     s.run(500.0);
@@ -6324,7 +6323,7 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     s.press(".mail-waits");
     s.run(500.0);
     assert_eq!(s.says(".need-came"), says);
-    assert_eq!(whole(&s).matches("did not arrive").count(), 1, "{}", whole(&s));
+    assert_eq!(whole(&s).matches("didn't go through").count(), 1, "{}", whole(&s));
     assert!(s.all(".need-undo").is_empty(), "nothing says that it is answered: {}", whole(&s));
     let asks = s.window.nova.desk.needs()[0];
     let asks = s.window.nova.desk.session_of(asks).unwrap().id;

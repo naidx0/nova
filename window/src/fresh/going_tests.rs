@@ -527,7 +527,7 @@ fn a_server_is_stopped_and_its_session_is_reached_from_its_row() {
     let model = job(1, tea, "vllm serve small", Some((8000, "Model server")));
     hears(&mut s, vec![model.clone()], vec![runs("garden", Some((4321, "Garden")), None)]);
     let says = |s: &Screen, name| does(s, name).into_iter().map(|it| it.1).collect::<Vec<_>>();
-    assert_eq!(says(&s, "Model server"), ["Go there, Tea page", "Stop Model server"]);
+    assert_eq!(says(&s, "Model server"), ["Open session, Tea page", "Stop Model server"]);
     assert_eq!(says(&s, "Garden"), [""; 0], "it was started outside of Nova");
     let row = s.all(".now-on .goes")[1];
     s.window.ui.focus(row);
@@ -547,7 +547,7 @@ fn a_server_is_stopped_and_its_session_is_reached_from_its_row() {
     s.run(100.0);
     s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(state(JobState::Stopped))));
     s.run(300.0);
-    assert_eq!(says(&s, "Model server"), ["Start again Model server"]);
+    assert_eq!(says(&s, "Model server"), ["Restart Model server"]);
     let again = does(&s, "Model server")[0].0;
     assert_eq!(s.window.ui.text_content(again), "Restart");
     s.over_nothing();

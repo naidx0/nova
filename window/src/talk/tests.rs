@@ -8617,7 +8617,7 @@ fn a_step_that_macos_did_not_allow_leads_to_its_settings() {
         d.hear(nova_desk::HERE, Down::Items { thing, rev: 50, items: vec![item], older: Some(false), anew: true })
     });
     s.run(400.0);
-    assert_eq!(s.says(".not-let p"), nova_model::NOT_LET);
+    assert_eq!(s.says(".not-let p"), nova_desk::words::of_note(nova_model::NOT_LET));
     assert!(s.all(".gave-last").is_empty(), "the words of its program say less");
     s.shot("not-let");
     s.window.ui.set_viewport(460.0, 700.0, 1.0);

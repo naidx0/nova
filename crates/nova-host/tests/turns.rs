@@ -440,11 +440,11 @@ async fn an_agent_that_stalls_is_ended_and_the_thread_says_so() {
     let unsure = w.say(thing, "hush").await;
     w.ended(thing, 1).await;
     assert_eq!(w.sent(unsure), Some(Sent::Unsure));
-    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("did not take")));
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("didn't accept")));
     // It says something and then nothing more.
     w.say(thing, "say hello\nwait").await;
     w.ended(thing, 2).await;
-    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("said nothing")));
+    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("was silent")));
     // A command that runs may be silent for long.
     w.say(thing, "run a long build\nsleep 900\nran a long build\nsay built").await;
     w.ended(thing, 3).await;
@@ -463,7 +463,7 @@ async fn an_agent_that_says_how_long_it_waits_is_not_ended_for_that() {
     // Who says nothing more after that is ended as ever.
     w.say(thing, "again 300 1 10 Overloaded\nwait").await;
     w.ended(thing, 2).await;
-    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("said nothing")));
+    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("was silent")));
     // After a press on Stop it gets no time for that.
     w.say(thing, "deaf\nsay Three\nsleep 100\nagain 60000 1 10 Overloaded\nwait").await;
     w.until("words", |w| w.words(thing).last() == Some(&"Three")).await;
@@ -479,7 +479,7 @@ async fn progress_ends_the_extra_time_for_a_retry() {
     let (_folder, _host, mut w, thing) = quick().await;
     w.say(thing, "again 60000 1 10 Overloaded\nthinks\nwait").await;
     w.ended(thing, 1).await;
-    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("said nothing")));
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("was silent")));
     assert_eq!(w.thing(thing).again, None);
 }
 
@@ -569,7 +569,7 @@ async fn an_agent_that_cannot_start_says_why_and_the_message_can_go_again() {
     w.ok(act).await;
     w.ended(thing, 2).await;
     assert_eq!(w.sent(slow), Some(Sent::NotSent));
-    assert!(w.thing(thing).line.contains("did not start"));
+    assert!(w.thing(thing).line.contains("didn't start"));
 
     // Nobody there at all.
     let mut nobody = pick("fine");
@@ -1408,7 +1408,7 @@ async fn what_goes_wrong_is_said_with_the_name_that_a_person_knows() {
         w.ok(Act::Rights(Rights::Asks)).await;
         w.say_to(thing, "say Hello again", &name).await;
         w.ended(thing, 2).await;
-        let instead = "Choose another agent, or allow everything under Agent permissions in Settings.";
+        let instead = "Choose another agent, or allow everything in Settings.";
         let expect = [
             Why::Failed(format!("{label} closed before it was ready.")),
             Why::Failed(format!("{label} can't be set to ask before commands. {instead}")),

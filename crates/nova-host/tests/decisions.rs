@@ -395,7 +395,7 @@ async fn words_that_were_not_sent_are_told_also_when_their_card_is_over() {
     let again = press(&lost, "Send again");
     w.ok(again.clone()).await;
     assert_eq!(w.no(again).await, NoCode::Late);
-    w.until("they are there", |w| titled(w, "Your words").is_some_and(|d| d.came == "Comment posted.")).await;
+    w.until("they are there", |w| titled(w, "Your reply").is_some_and(|d| d.came == "Comment posted.")).await;
     assert_eq!(log(folder.path()), [format!("comment {} Looks good", url(2))]);
 }
 
@@ -487,7 +487,7 @@ async fn a_sign_in_that_is_lost_is_told_once_and_only_to_who_had_one() {
     github(folder.path(), &[], &[pull(1, "Search fix")], "");
     card(&mut w, "Search fix").await;
     github(folder.path(), &[], &[], "out");
-    let out = card(&mut w, "not signed in").await;
+    let out = card(&mut w, "isn't signed in").await;
     assert!(matches!(&out.choices[0].does, Does::Open(Kind::Terminal { shell: Some(c) }) if c == "echo Welcome"));
     assert_eq!(open(&w).len(), 2, "what was there before still stands");
     github(folder.path(), &[], &[pull(1, "Search fix")], "");
@@ -537,7 +537,7 @@ async fn a_page_that_a_rule_names_is_watched_until_the_rule_goes() {
     assert!(w.decisions.is_empty(), "nothing has changed: {:?}", w.decisions);
     *says.lock().unwrap() = "<h1>Oat milk</h1><p>Back in <b>stock</b></p>".into();
     let found = card(&mut w, "The page now says it").await;
-    assert_eq!(found.why, "It says: \"Back in stock\"");
+    assert_eq!(found.why, "It now says: \"Back in stock\"");
     let changed = card(&mut w, "The page has changed").await;
     assert_eq!(changed.why, "New on it: \"Back in stock\"");
     w.ok(press(&changed, "All right")).await;
@@ -860,7 +860,7 @@ async fn whoever_is_signed_out_in_the_middle_signs_in_with_the_command_that_find
     let thing = w.thread_with(Pick { agent: "made".into(), model: Some("fine".into()), effort: None }).await;
     w.say(thing, "fail Not logged in. Please run /login").await;
     let it = card(&mut w, "Made up isn't signed in").await;
-    assert_eq!(w.ends(thing), [Why::Failed("You are signed out.".into())], "nobody types /login here");
+    assert_eq!(w.ends(thing), [Why::Failed("You're signed out.".into())], "nobody types /login here");
     let sign = Kind::Terminal { shell: Some(command.into()) };
     assert_eq!(it.choices[way(&it, "Sign in") as usize].does, Does::Open(sign.clone()));
     is(true);
@@ -985,7 +985,7 @@ async fn what_stands_at_the_limit_of_one_plan_waits_for_that_plan_and_not_for_an
         on.push(w.thread_with(of_made(model)).await);
     }
     w.say(on[0], "say I began\nlimit 90").await;
-    let it = card(&mut w, "limit is reached").await;
+    let it = card(&mut w, "plan limit reached").await;
     w.say(on[1], "say Another plan works").await;
     w.ended(on[1], 1).await;
     w.wait(500).await;
@@ -1011,7 +1011,7 @@ async fn a_session_without_a_model_of_its_own_waits_for_the_plan_that_answered_i
         on.push(w.thread_with(pick).await);
     }
     w.say(on[0], "answers openai-codex/fine\nsay I began\nlimit 90").await;
-    let it = card(&mut w, "limit is reached").await;
+    let it = card(&mut w, "plan limit reached").await;
     w.say(on[1], "say Another plan works").await;
     w.ended(on[1], 1).await;
     w.wait(500).await;

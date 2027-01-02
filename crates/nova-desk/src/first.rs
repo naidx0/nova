@@ -287,7 +287,7 @@ pub fn is_kept(said: &[String]) -> bool {
 
 pub fn did_not_sign_out(name: &str, said: &[String]) -> String {
     if is_kept(said) {
-        return format!("Couldn't sign out of {name}. {}", nova_model::KEEPS_ACCOUNT.trim_end_matches('.'));
+        return format!("Couldn't sign out of {name}. {}", nova_model::KEPT_ACCOUNT.trim_end_matches('.'));
     }
     let why = Fails::of(said).map_or(String::new(), |it| format!(". {}", of_an_account(it)));
     format!("Couldn't sign out of {name}{why}")

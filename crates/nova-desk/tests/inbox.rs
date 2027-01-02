@@ -312,6 +312,31 @@ fn what_an_agent_wants_to_run_is_shown_whole_and_a_yes_for_good_is_behind_the_do
     assert_eq!((card.answers.len(), card.quiets.len()), (2, 1), "{:?}", card.quiets);
 }
 
+/// The words on a button work when they are typed: those of today, and those that stood there before.
+#[test]
+fn the_words_of_a_button_work_when_they_are_typed() {
+    use nova_model::Wants;
+    let lasting = ["Always allow in every session", "Always allow this, in every session"];
+    let theirs = ["Always allow, by the app's own rules", "Always, by its program's own rules"];
+    let all = lasting.map(|it| (Wants::Outside, it, true)).into_iter().chain(theirs.map(|it| (Wants::Title, it, true)));
+    // One that reaches less than the button that stands there is no yes to that button.
+    for (wants, words, is) in all.chain([(Wants::Outside, "always allow this", false)]) {
+        let mut w = World::new();
+        let space = w.all[0].space("Shop");
+        let thread = w.all[0].thread(space, "Refunds");
+        let kind = AskKind::Permission { tool: Tool::Run, target: "send a letter".into(), always: true };
+        let ask = w.asks(thread, kind, |it| it.wants = wants.clone());
+        w.app.desk.answer_in_words(thread, ask, words);
+        w.rest();
+        let did = w
+            .app
+            .ups
+            .iter()
+            .any(|up| matches!(up, Up::Do(it) if it.act == Act::Answer { ask, answer: Answer::AllowAlways }));
+        assert_eq!(did, is, "{words:?}");
+    }
+}
+
 /// Who writes yes means yes. It was sent as a no, with "yes" behind it as a message. Whatever says more than that is what to do
 /// instead, and nothing but its own words lets it run for good.
 #[test]
@@ -331,7 +356,7 @@ fn a_yes_in_words_allows_and_a_no_does_not() {
         "do it",
         "please do",
     ];
-    let no = ["no", "No.", "nope", "don't", "don\u{2019}t", "Don't allow"];
+    let no = ["no", "No.", "nope", "don't", "don\u{2019}t", "Do not allow", "Don't allow"];
     let instead = [
         "1",
         "it",

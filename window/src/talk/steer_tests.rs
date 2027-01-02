@@ -47,7 +47,7 @@ fn enter_is_now_and_with_ctrl_it_is_for_when_the_agent_is_done() {
 #[test]
 fn escape_asks_and_a_second_one_soon_after_it_stops() {
     let mut s = at_work();
-    let line = |s: &Screen| s.says(".talk-now").contains("Press Press Esc again to stop");
+    let line = |s: &Screen| s.says(".talk-now").contains("Press Esc again to stop");
     s.say("say Unread");
     s.until("it is in the turn", |s| s.says(".waits-note") == "Sent");
     // What is open goes first, and that asks nothing.
@@ -194,7 +194,7 @@ fn pictures_of_the_keys() {
             s.window.nova.focus_box();
             s.run(100.0);
             key(&mut s, Key::Escape, NONE);
-            s.until("it asks", |s| s.says(".talk-now").contains("Press Press Esc again to stop"));
+            s.until("it asks", |s| s.says(".talk-now").contains("Press Esc again to stop"));
             s.still(&format!("keys-{look}-{wide}-2-asks"));
             s.types("x");
             s.backspace();
@@ -220,7 +220,7 @@ fn pictures_of_the_keys() {
             // A picture takes longer than the line stands.
             WALL.set(Some(now()));
             key(&mut s, Key::Escape, NONE);
-            s.until("it asks over the plan", |s| s.says(".talk-now").contains("Press Press Esc again to stop"));
+            s.until("it asks over the plan", |s| s.says(".talk-now").contains("Press Esc again to stop"));
             s.run(400.0);
             s.still(&format!("keys-{look}-{wide}-4-plan"));
             WALL.set(None);

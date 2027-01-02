@@ -645,9 +645,9 @@ async fn a_fourth_copy_none_without_room_and_none_without_git() {
     shop.only(4).await;
     fs::write(shop.room.path().join("nova/tight"), "").unwrap();
     shop.kill().await;
-    assert!(says(&mut shop).await.starts_with("No: There is too little room"));
+    assert!(says(&mut shop).await.starts_with("No: Not enough disk space"));
     fs::remove_dir_all(shop.at(".git")).unwrap();
-    assert!(says(&mut shop).await.starts_with("No: There is no copy of this project"));
+    assert!(says(&mut shop).await.starts_with("No: Couldn't create a copy of this project"));
     assert!(!shop.w.things.values().any(|it| it.name == "Four"));
 }
 

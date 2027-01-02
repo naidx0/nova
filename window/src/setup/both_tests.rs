@@ -343,7 +343,7 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
     presses(&mut s, "#update-all");
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
     assert_eq!(kept(&s).unwrap()["others"][0], mini.road.as_str());
-    s.until("that it is asked", |s| lines(s) == ["Mac miniAsking"]);
+    s.until("that it is asked", |s| lines(s) == ["Mac miniConnecting"]);
     assert!(s.all("#update-all").is_empty(), "it is pressed already");
     for (far, words) in [
         (HowNew::Looks, "Checking"),
@@ -388,7 +388,7 @@ fn one_of_several_can_go_alone() {
     let first = s.all(".update-only")[0];
     s.press_with(first, stencil_ui::PointerButton::Primary);
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
-    s.until("that it is asked", |s| lines(s) == ["Mac miniAsking"]);
+    s.until("that it is asked", |s| lines(s) == ["Mac miniConnecting"]);
     assert_eq!(kept(&s).unwrap()["others"].as_array().unwrap().len(), 1);
     assert!(air.dials.recv_timeout(Duration::from_millis(1500)).is_err(), "nobody asked for that one");
     assert_eq!(s.says(".update-one:has(#update-all)"), "MacBook Air0.0.1Update", "it is the only one left");
@@ -650,7 +650,7 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
 #[test]
 fn a_computer_on_which_a_press_changes_nothing_is_not_offered_again() {
     for (far, words) in [
-        (HowNew::Cannot, "Mac miniThat copy does not update itself. Download there"),
+        (HowNew::Cannot, "Mac miniThat copy can't update itself. Download the latest version there"),
         (HowNew::Newest, "Mac miniUp to date"),
     ] {
         let mut s = Screen::new();

@@ -13,7 +13,7 @@ use crate::files::far::tests::there;
 use crate::tests::Screen;
 
 const ROAD: &str = "other";
-const AWAY: &str = "On Studio, which is away";
+const AWAY: &str = "On Studio, which is offline";
 
 fn png(wide: u32, high: u32) -> Vec<u8> {
     tinted(wide, high, [236, 190, 84, 255])
@@ -388,7 +388,7 @@ fn from_a_nova_before_this_question_the_whole_file_comes_and_is_made_small_here(
     }
     a.s.until("two stand there", |s| stand(s) == 2);
     assert_eq!(super::pictures::copies(&a.s.window.nova), [[480, 300]; 2]);
-    let why = ["Can't show this as an image", "Large file. Tap to open"];
+    let why = ["Can't show this as an image", "Large file. Click to load"];
     assert_eq!((a.says_why(), a.gone()), (why.map(str::to_owned).to_vec(), 0));
     assert!(a.asks().is_empty());
     a.s.press_with(a.s.all(".part-open")[3], PointerButton::Primary);

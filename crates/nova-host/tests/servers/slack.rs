@@ -489,7 +489,7 @@ async fn slack_runs_on_with_a_new_key_says_when_it_was_asked_too_often_and_asks_
     slack.there().busy = Some(("conversations.history".into(), 1));
     let thread = w.thread().await;
     let ask = r#"use slack slack_read {"place": "D0000ADA"}"#;
-    assert_eq!(answer(&mut w, thread, ask).await, "No: Slack was asked too often. Try again in a minute.");
+    assert_eq!(answer(&mut w, thread, ask).await, "No: Too many requests to Slack. Try again in a minute.");
     assert!(answer(&mut w, thread, ask).await.contains("300 g"));
     assert_eq!(w.servers[&id].works, Works::Yes);
 

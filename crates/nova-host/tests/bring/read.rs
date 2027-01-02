@@ -654,7 +654,7 @@ async fn a_log_that_is_too_large_does_not_come_and_the_list_says_so() {
     // All of its parts count together.
     fs::write(&at, [zipped(900), zipped(900)].concat()).unwrap();
     let all = looks(&mut w).await;
-    assert!(all.issues.iter().any(|it| it.starts_with("2 of them are larger")), "{:?}", all.issues);
+    assert!(all.issues.iter().any(|it| it.starts_with("2 are larger")), "{:?}", all.issues);
     // One below that is there as ever.
     fs::write(&at, zipped(100)).unwrap();
     let all = looks(&mut w).await;

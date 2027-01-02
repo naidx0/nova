@@ -230,7 +230,7 @@ fn one_press_shows_which_pages_and_one_more_what_could_not_be_read() {
     assert!(s.all(".read-no").is_empty());
     s.press(".read-rest");
     s.run(600.0);
-    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot there", "club.example/ferryNeeds a sign-in"]);
+    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot found", "club.example/ferrySign-in required"]);
     assert_eq!(s.each(".read-own"), ["ferry island price", "last boat on sundays"]);
     let last = s.all(".read-one")[2];
     s.press_with(last, PointerButton::Primary);

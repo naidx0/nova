@@ -499,7 +499,7 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     let (home, now) = (world.home, world.all[0].now);
     plan.steps.iter_mut().for_each(|step| step.thing = Some(home));
     (plan.steps[0].state, plan.steps[0].came) = (State::Done, "Sunday 10 to 16".into());
-    plan.steps[1].state = State::Stopped("The agent's plan limit is reached.".into());
+    plan.steps[1].state = State::Stopped(nova_model::plans::AT_LIMIT.into());
     world.says(plan.clone());
     let limit = |until| Some(AtLimit { until: Some(until) });
     world.all[0].change(home, |it| (it.mark, it.limit) = (Mark::Stopped, limit(now + 3_600_000)));

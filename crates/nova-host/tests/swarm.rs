@@ -866,7 +866,7 @@ async fn one_that_waits_can_be_stopped_or_deleted_and_never_begins() {
     let (mut one, _two) = (programs.next().await, programs.next().await);
     w.until("three that wait", |w| waits(w) == 3).await;
     let said = boss.uses(&mut w, Want::Find { words: String::new() }).await;
-    assert_eq!(said.matches("waits for room").count(), 3, "{said}");
+    assert_eq!(said.matches("waiting for a free slot").count(), 3, "{said}");
     w.ok(Act::Stop { thing: all[2] }).await;
     w.until("it is stopped", |w| !w.busy(all[2])).await;
     let it = w.thing(all[2]);
@@ -3756,7 +3756,7 @@ async fn stop_lays_one_to_rest_that_left_a_command_and_waits_for_its_helper() {
     middle.p.tell(Event::Call { part: "job".into(), call: job("npm test") }).await;
     middle.p.tell(Event::Left(1, vec!["npm test".into()])).await;
     rests(&mut w, &middle).await;
-    w.until("it waits for its helper", |w| w.things[&mid].line == "Waits for Builder").await;
+    w.until("it waits for its helper", |w| w.things[&mid].line == "Waiting for Builder").await;
     w.ok(Act::Stop { thing: mid }).await;
     w.wait(1000).await;
     assert!(!w.busy(mid), "after Stop it still says: {}", w.things[&mid].line);

@@ -305,7 +305,7 @@ fn it_says_where_the_work_stays_and_how_much_it_is() {
     std::fs::write(work.path().join("nova.db"), vec![0; 2_000_000]).unwrap();
     std::fs::write(work.path().join("pages/one"), vec![0; 1_400_000]).unwrap();
     let says = asks_what(work.path());
-    assert!(says.contains(&format!("stays in {} (3 MB)", work.path().display())), "{says}");
+    assert!(says.contains(&format!("kept in {} (3 MB)", work.path().display())), "{says}");
     assert!(!says.contains("copies"), "{says}");
     for name in ["one", "two"] {
         std::fs::create_dir_all(work.path().join("copies").join(name)).unwrap();

@@ -187,7 +187,7 @@ async fn a_window_of_another_version_is_told_why() {
     tokio::spawn(send);
     line.send(Out::words(&Up::Hello { protocol: PROTOCOL + 1, window: "newer".into() }).unwrap());
     let Down::Bye { words } = ear.next().await.unwrap() else { panic!("no goodbye") };
-    assert!(words.contains("different versions"));
+    assert!(words.contains("not the same version"));
     assert!(ear.next::<Down>().await.is_err());
 }
 

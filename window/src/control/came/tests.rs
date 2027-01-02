@@ -2635,11 +2635,7 @@ fn the_same_letter_from_both_computers_is_one_line() {
     s.until("the letters here", |s| !s.all(".mail-one").is_empty());
     twice(&mut s);
     let lines = s.says(".mail-lines");
-    assert_eq!(
-        (lines.matches("Till on one page").count(), lines.matches("Only in this copy").count()),
-        (1, 1),
-        "{lines}"
-    );
+    assert_eq!((lines.matches("Till on one page").count(), lines.matches("Only there").count()), (1, 1), "{lines}");
     let all = s.origins();
     assert_eq!(all.iter().filter(|it| it.contains("ada")).count(), 1, "{all:?}");
     Beside::goes(&mut s);
@@ -2834,7 +2830,7 @@ fn over_the_question_of_an_agent_nothing_sends_it_to_another_one() {
     presses(&mut s, ".mail-open [data-does=\"more\"]");
     s.run(300.0);
     let all = s.each(".pop:not(.closing) .mi");
-    assert!(!all.is_empty() && !all.iter().any(|it| it.contains("Send ")), "{all:?}");
+    assert!(!all.is_empty() && !all.iter().any(|it| it.contains("Send ") && it != "Send to…"), "{all:?}");
     plain(&mut s, Key::Escape);
     s.run(400.0);
     for more in [false, true] {
@@ -3760,7 +3756,7 @@ fn what_is_held_goes_nowhere_when_the_window_or_the_session_goes() {
         // It is on its way back to its line first.
         s.run(300.0);
         assert!(s.all(".carried").is_empty() && s.window.nova.desk.paper(thing).files.is_empty());
-        assert_eq!(s.window.nova.note().is_some_and(|it| it.contains("not there any more")), session);
+        assert_eq!(s.window.nova.note().is_some_and(|it| it.contains("no longer exists")), session);
         assert_eq!(s.all(".mail-one").len(), 3, "all of it is still in the Inbox");
     }
 }
@@ -3980,7 +3976,7 @@ fn from_the_menu_of_a_line_it_goes_into_a_chat_too() {
     let row = row_of(&s, "Search finds nothing");
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Give to\u{2026}");
+    s.choose("Send to\u{2026}");
     s.run(300.0);
     s.choose("New session");
     s.until("the chip", |s| s.says(".chip-letter").contains("Search finds nothing"));
@@ -3993,7 +3989,7 @@ fn a_chat_for_it_is_found_by_its_name() {
     let row = row_of(&s, "The boat");
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Give to\u{2026}");
+    s.choose("Send to\u{2026}");
     s.run(300.0);
     s.choose("Search sessions");
     s.until("the session", |s| s.all(".hit").len() == 1);
@@ -4010,7 +4006,7 @@ fn a_chat_for_it_is_found_by_its_name() {
     assert!(!s.says(".find").contains("which session"));
     let field = s.one("#find-words");
     let hint = s.window.ui.attr(field, "placeholder").and_then(|it| it.text()).unwrap().into_owned();
-    assert!(hint.starts_with("Find a session"), "{hint}");
+    assert!(hint.starts_with("Search sessions"), "{hint}");
 }
 
 /// A letter held over a chat, and a box with one and with five: `NOVA_PICTURES=<folder>`.

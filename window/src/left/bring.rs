@@ -479,7 +479,7 @@ impl Area for Sheet {
                                 let it = n.my::<Bring>();
                                 it.only = !it.only;
                                 it.show();
-                            })}>{if it.only { "Show all".into() } else { format!("{count} chosen") }}</button>
+                            })}>{if it.only { "Show all".into() } else { format!("{count} selected") }}</button>
                         }
                     </div>
                     if it.shown.is_empty() {

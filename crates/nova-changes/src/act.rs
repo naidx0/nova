@@ -82,9 +82,9 @@ fn here(shown: &Shown, file: &File) -> Result<()> {
     let path = &file.path;
     match shown.away.as_ref().and_then(|away| away.of(file)) {
         None => Ok(()),
-        Some("") => no(NoCode::Late, format!("{path} is another one in this folder now, so nothing was changed.")),
+        Some("") => no(NoCode::Late, format!("{path} is now a different file in this folder, so nothing was changed.")),
         Some(branch) => {
-            let words = format!("{path} is in the branch {branch} and not in this folder, so nothing was changed.");
+            let words = format!("{path} is on the branch {branch}, not in this folder, so nothing was changed.");
             no(NoCode::Late, words)
         }
     }
@@ -216,7 +216,7 @@ impl Inner {
         let Err(mut why) = self.writes(&files, false, true, &blobs) else { return Ok(()) };
         // Some may be there already. Nothing stays half way.
         if let Err(left) = self.writes(&files, true, false, &blobs) {
-            why.words += &format!(" Part of it is written already and could not be put back: {}", left.words);
+            why.words += &format!(" Some files were already changed and couldn't be restored: {}", left.words);
             return Err(why);
         }
         if let Some(undo) = self.state.undo.pop() {
@@ -229,7 +229,7 @@ impl Inner {
     /// How a file lies there now. Nothing when it is not there, also when it only has the place of one that `goes`.
     fn lies(&self, path: &str, goes: &HashSet<String>) -> Result<Option<(&'static str, Vec<u8>)>> {
         let place = self.safe(path)?;
-        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("{path} cannot be read: {e}") };
+        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("Couldn't read {path}: {e}") };
         let about = match fs::symlink_metadata(&place) {
             Ok(about) => about,
             Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
@@ -257,7 +257,7 @@ impl Inner {
         let mut above = place.parent();
         while let Some(folder) = above.filter(|f| *f != self.repo.root) {
             if fs::symlink_metadata(folder).is_ok_and(|m| m.is_symlink()) {
-                return no(NoCode::Invalid, format!("The folder of {path} is now a link, so nothing was written."));
+                return no(NoCode::Invalid, format!("The folder of {path} is now a link, so nothing was changed."));
             }
             above = folder.parent();
         }
@@ -300,7 +300,7 @@ impl Inner {
                 match (&now, old.as_ref().zip(was.as_ref())) {
                     (None, None) => {}
                     (Some(_), None) => {
-                        return no(NoCode::Late, format!("{path} lies there already, so nothing was written."));
+                        return no(NoCode::Late, format!("{path} already exists, so nothing was changed."));
                     }
                     (Some(now), Some((side, was))) => {
                         if let Some(new) = new.as_ref().filter(|_| now.0 != LINK && now.1[..] != was[..]) {
@@ -367,7 +367,7 @@ impl Inner {
         if [file.from(), &*file.path].into_iter().all(|path| !strange(path) || has(path) == old(path)) {
             return Ok(());
         }
-        no(NoCode::Late, format!("{} is another one on this branch, so nothing was changed.", file.path))
+        no(NoCode::Late, format!("{} is different on this branch, so nothing was changed.", file.path))
     }
 
     /// The whole file as it was.
@@ -533,7 +533,7 @@ impl Inner {
         goes: &HashSet<String>,
         part: &Path,
     ) -> Result<Option<Print>> {
-        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("{path} could not be written: {e}.") };
+        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("Couldn't write {path}: {e}.") };
         let now = print(self.lies(path, goes)?.as_ref().map(|it| (it.0, &it.1[..])));
         let [from, to] = ends.map(|side| {
             side.as_ref()
@@ -564,7 +564,7 @@ impl Inner {
 
     /// The part takes its place in one step, if nobody has saved there meanwhile. Without a part the file goes.
     fn lands(&self, path: &str, from: &Print, part: Option<&Path>) -> Result<()> {
-        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("{path} could not be written: {e}.") };
+        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("Couldn't write {path}: {e}.") };
         if print(self.lies(path, &HashSet::new())?.as_ref().map(|it| (it.0, &it.1[..]))) != *from {
             return late();
         }
@@ -647,9 +647,9 @@ fn free(place: &Path) -> io::Result<()> {
     let ask = fs::OpenOptions::new().access_mode(0x1_0000).custom_flags(0x20_0000).share_mode(7).open(place);
     match ask.and_then(|it| it.metadata()) {
         Ok(it) if it.permissions().readonly() => {
-            Err(io::Error::new(io::ErrorKind::ReadOnlyFilesystem, "it may only be read"))
+            Err(io::Error::new(io::ErrorKind::ReadOnlyFilesystem, "it's read-only"))
         }
-        Err(e) if e.raw_os_error() == Some(32) => Err(io::Error::new(e.kind(), "it is open in another program")),
+        Err(e) if e.raw_os_error() == Some(32) => Err(io::Error::new(e.kind(), "it's open in another app")),
         it => it.map(drop),
     }
 }

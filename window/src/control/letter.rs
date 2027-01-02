@@ -607,7 +607,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
             if choice { <div class="letter-line"><span class="letter-name-of">"From"</span><button id="letter-from" class="act bare" aria-haspopup="menu" on:click={press(move |n| from(n, id))}><span class="fades">{mailbox}</span><i:chevron-down12/></button></div> }
             <div class="letter-to">
                 <div class="letter-grows">{|doc: &mut Document, at| line(doc, at, nova, page, it, (TO, if along { CC } else { ABOUT }, "To"))}</div>
-                if !along { <button class="act bare" data-does="copies" title="Add Cc and Bcc" on:click={press(|n| { change(n, |page, _| page.letter.more = true); n.focus_on(CC, None); })}>"Copies"</button> }
+                if !along { <button class="act bare" data-does="copies" title="Add Cc and Bcc" on:click={press(|n| { change(n, |page, _| page.letter.more = true); n.focus_on(CC, None); })}>"Cc Bcc"</button> }
             </div>
             if !it.it.elsewhere.is_empty() { <p class="letter-elsewhere" role="note">{format!("This email came from {}. Replies go to a different address, shown above.", it.it.elsewhere)}</p> }
             if !it.it.note.is_empty() { <p class="letter-elsewhere" role="note">{it.it.note.clone()}</p> }
@@ -617,12 +617,12 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
             }
             <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (ABOUT, TEXT, "Subject"))}</div>
         </div>
-        <textarea ref={&mut text} id={TEXT} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| stands_in(n, id, TEXT))} class="letter-text" rows="6" placeholder="Your words" aria-label={name}
+        <textarea ref={&mut text} id={TEXT} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| stands_in(n, id, TEXT))} class="letter-text" rows="6" placeholder="Write your message" aria-label={name}
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| n.act(|d| d.type_letter(id, |it| it.text = text)))}
             on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (TEXT, TEXT), &[], None)}></textarea>
         if files { <div class="letter-files">
             for one in it.it.files.iter(), key = one.name.clone() {
-                <span class="letter-file plate"><i:file-text/><span class="fades" title={one.name.clone()}>{&one.name}</span><span class="letter-size digits">{words::file_size(one.size)}</span><button class="icon small" title="Take it out" aria-label={format!("Take {} out", one.name)} on:click={{ let name = one.name.clone(); press(move |n| n.act(|d| d.take_file_out(id, &name))) }}><i:{Icon::X12}/></button></span>
+                <span class="letter-file plate"><i:file-text/><span class="fades" title={one.name.clone()}>{&one.name}</span><span class="letter-size digits">{words::file_size(one.size)}</span><button class="icon small" title="Remove" aria-label={format!("Remove {}", one.name)} on:click={{ let name = one.name.clone(); press(move |n| n.act(|d| d.take_file_out(id, &name))) }}><i:{Icon::X12}/></button></span>
             }
             for (name, size) in gifts.iter(), key = format!("goes-{name}") {
                 <span class="letter-file plate letter-comes"><i:file-text/><span class="fades">{name}</span><span class="letter-size digits">{format!("{}, uploading", words::file_size(*size))}</span></span>

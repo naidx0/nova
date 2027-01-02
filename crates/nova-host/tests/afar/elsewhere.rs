@@ -1075,7 +1075,7 @@ mod writes {
             helper(&mut near, it.boss, "Counts").await;
             until_told(&it, 0, "hold").await;
             near.until_said("On it").await;
-            until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waits for Counts").await;
+            until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waiting for Counts").await;
             let (new, host) = (ThingId::new(), desk(&mut near, it.boss).await.host);
             near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
             quiet(&mut near).await;
@@ -1361,7 +1361,7 @@ mod again {
         let first = helper(&mut near, it.boss, "Counts").await.id;
         let deep = helper(&mut near, first, "Deep").await.id;
         until_told(&it, 0, "hold").await;
-        until_row(&mut near, first, "it gave it on", |it| it.line == "Waits for Deep").await;
+        until_row(&mut near, first, "it gave it on", |it| it.line == "Waiting for Deep").await;
         near.does(Act::Stop { thing: first }).await;
         until_row(&mut near, first, "it is stopped", |it| !it.busy()).await;
         quiet(&mut near).await;
@@ -1387,7 +1387,7 @@ mod again {
         near.does(say(it.boss, &format!("{}\nsay On it", tool("start", words)), How::Next)).await;
         let helper = helper(&mut near, it.boss, "Counts").await.id;
         until_row(&mut near, helper, "it asks", |it| it.mark == Mark::Asks).await;
-        until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waits for Counts").await;
+        until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waiting for Counts").await;
         let new = goes(&mut near, it.boss).await;
         near.does(Act::Stop { thing: it.boss }).await;
         quiet(&mut near).await;

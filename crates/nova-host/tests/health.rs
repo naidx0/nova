@@ -325,8 +325,8 @@ async fn the_way_for_phones_says_which_part_of_it_is_broken() {
     let cases = [
         (Some(Ok(None)), Is::Unused, "yet"),
         (Some(way(4, true)), Is::Good, "A relay responds"),
-        (Some(way(4, false)), Is::Wrong, "None of 4 relays responded. This computer has no network"),
-        (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "key store"),
+        (Some(way(4, false)), Is::Wrong, "None of 4 relays responded. This computer is offline"),
+        (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "credential store"),
         (None, Is::Silent, "within 1 seconds"),
     ];
     for (says, is, words) in cases {
@@ -445,11 +445,7 @@ async fn nova_itself_can_look_and_no_other_agent() {
     w.say_to(nova, "tool check {}", "pretend").await;
     w.ended(nova, 1).await;
     let said = came();
-    for line in [
-        "- MacBook Pro: good. Nova can write",
-        "- Agent pretend: not on this computer.",
-        "- GitHub: not on this computer.",
-    ] {
+    for line in ["- MacBook Pro: good. Nova can write", "- Agent pretend: not installed.", "- GitHub: not installed."] {
         assert!(said.contains(line), "{line}: {said}");
     }
 }
@@ -1459,8 +1455,8 @@ async fn an_address_that_a_program_prints_reaches_no_window_and_no_file() {
     let cut = whole[..whole.find("\"planType\"").unwrap()].replace(',', ", ");
     for (says, fails, expect) in [
         (whole.clone(), "", "ChatGPT"),
-        (cut.clone(), "", "Its answer could not be read."),
-        (cut, " >&2; exit 1", "Its answer could not be read."),
+        (cut.clone(), "", "Couldn't read its response."),
+        (cut, " >&2; exit 1", "Couldn't read its response."),
     ] {
         let there = tempfile::tempdir().unwrap();
         process::lives_in(there.path().join("home"));

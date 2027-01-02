@@ -162,7 +162,7 @@ fn who_signed_in_is_in_while_an_answer_from_before_is_still_to_come() {
             && s.window.nova.desk.asks_agents(0)
     });
     goes(&s, "in");
-    s.until("they are in", |s| s.says(".yes-done") == "Done" || !s.says(".yes-title").starts_with("Change"));
+    s.until("they are in", |s| s.says(".yes-done") == "Done" || !s.says(".yes-title").starts_with("Switch"));
     assert_eq!(s.says(".yes-done"), "Done", "{}", s.says(".yes-title"));
 }
 
@@ -355,7 +355,7 @@ fn who_has_no_plan_changes_the_account_there_and_the_session_goes_on() {
     let pick = nova_model::Pick { agent: "antigravity".into(), model: Some("old".into()), effort: None };
     s.window.nova.act(|d| d.pick(thing, pick));
     s.say("fail Your account does not have access to Pretend. Subscribe at https://example.test/upgrade.");
-    s.until("the ways on", |s| s.each(".goes-on button") == ["Change account", "Another plan"]);
+    s.until("the ways on", |s| s.each(".goes-on button") == ["Change account", "Choose another plan"]);
     let starts = |s: &Screen| {
         let all = std::fs::read_to_string(s.folder().join("pretend.log")).unwrap();
         all.lines().filter(|it| it.starts_with("start ")).count()
@@ -432,7 +432,9 @@ fn who_closes_the_terminal_while_it_signs_in_hears_that_it_did_not() {
     s.until("its terminal", |s| s.all(".term").len() == 1);
     let front = s.window.nova.desk.front().thing().unwrap();
     s.window.nova.act(|d| d.settle(front, true));
-    soon(&mut s, "why", |s| s.window.nova.note() == Some("Couldn't sign in to Antigravity. The sign-in didn't finish"));
+    soon(&mut s, "why", |s| {
+        s.window.nova.note() == Some("Couldn't sign in to Antigravity. The sign-in wasn't completed")
+    });
     assert_eq!((terminals(&s), did(&s).len()), (0, 2));
 }
 

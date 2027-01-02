@@ -202,7 +202,7 @@ pub enum Reach {
 }
 
 /// Why a server does not work, where another press than to try again helps. The rows of Connections go by these words.
-pub const WANTS_KEY: &str = "It needs an API key, or didn't accept this one.";
+pub const WANTS_KEY: &str = "The API key is missing or wasn't accepted.";
 pub const NO_SIGN_IN: &str = "It doesn't support sign-in from Nova. Add an API key.";
 pub const NO_REGISTER: &str = "It doesn't allow sign-in from Nova. Add an API key.";
 pub const NO_KEY: &str = "is no longer saved on this computer. Add it again.";

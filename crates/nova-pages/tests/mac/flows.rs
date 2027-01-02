@@ -198,7 +198,7 @@ fn a_load_that_is_cancelled_on_the_way_says_that_it_did_not_come() {
     };
     begins(&w, 1);
     w.js(&room, "stop()");
-    w.hears(page, &News::Failed("This page did not come.".into()));
+    w.hears(page, &News::Failed("This page couldn't load.".into()));
     w.hears(page, &News::Address(w.site.at("/never?token=1")));
     // The one of the page before can come late.
     let took = w.news.borrow().iter().find_map(|(_, n)| match n {
@@ -254,7 +254,7 @@ fn a_site_that_thinks_again_keeps_its_page_and_an_empty_tab_says_so() {
         news.iter().find_map(|(_, n)| if let News::Opened { page, .. } = n { Some(*page) } else { None })
     };
     w.until("a new tab", || new().is_some());
-    w.hears(new().expect("a new tab"), &News::Failed("This page did not come.".into()));
+    w.hears(new().expect("a new tab"), &News::Failed("This page couldn't load.".into()));
     assert!(!w.heard(page, |n| matches!(n, News::Failed(_))));
 }
 

@@ -219,7 +219,9 @@ impl Desk {
                 None => line().unwrap_or_default(),
             },
             State::Done => step.came.clone(),
-            State::Stopped(why) if step.state.at_limit() => later().or_else(opens).unwrap_or_else(|| why.clone()),
+            State::Stopped(why) if step.state.at_limit() => {
+                later().or_else(opens).unwrap_or_else(|| words::of_note(why).into())
+            }
             State::Stopped(why) => why.clone(),
             State::Todo => {
                 let named = |all: &[StepId]| {

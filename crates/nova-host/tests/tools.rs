@@ -1338,7 +1338,7 @@ async fn nova_sees_what_everybody_does_in_every_project() {
     let list = p.nova(&tool("find", json!({}))).await.remove(0);
     let at = |words: &str| list.find(words).unwrap_or_else(|| panic!("no {words} in {list}"));
     let id = short(search.0);
-    assert!(at("Working") < at(&format!("{id} Speed up the search | works: Running cargo bench")));
+    assert!(at("At work") < at(&format!("{id} Speed up the search | works: Running cargo bench")));
     assert!(at("Waits for the person") < at("Shipping | asks the person: Which one?"));
     assert!(at("Letters") < at("Lately") && at("Lately") < at("Old things"), "{list}");
     assert!(list.contains("| in shop") && list.contains("| in blog") && !list.contains("this is you"), "{list}");
@@ -2533,7 +2533,7 @@ async fn a_question_for_a_sign_in_waits_and_the_answer_counts_later() {
         p.w.send(Up::Paged { id: p.w.pages[n].id, answer: stops.clone() });
         p.w.until("the end of the turn", |w| w.ends(one).len() == n + 2).await;
         let said = p.w.words(one).last().unwrap().to_string();
-        assert!(said.contains("signed in to x.example") && said.contains("no response yet"), "{said}");
+        assert!(said.contains("signed in to x.example") && said.contains("not answered yet"), "{said}");
     }
     assert_eq!((p.w.asks(one).len(), p.w.may.len()), (1, 0));
     let ask = p.w.asks(one)[0].id;
@@ -2907,7 +2907,7 @@ async fn draw_needs_no_page_and_takes_its_steps_in_each_way() {
 /// answer in the files of the person.
 #[tokio::test]
 async fn the_window_of_a_tryout_answers_every_tool() {
-    const SILENT: [&str; 3] = ["did not answer in time", "no response yet", "No window of Nova"];
+    const SILENT: [&str; 3] = ["did not answer in time", "not answered yet", "No window of Nova"];
     let mut p = Place::new();
     let space = p.project("shop").await;
     let shop = p.folder.path().join("shop");
@@ -3326,7 +3326,7 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
         ("settings", "Settings, General, Agents"),
-        ("permissions", "Agent permissions"),
+        ("permissions", "What agents may do"),
         ("window", "`borrow` asks"),
     ] {
         for (name, given) in [("find", json!({"words": words})), ("read", json!({"what": words}))] {

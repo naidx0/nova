@@ -607,7 +607,7 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
         }
         if talk.name == "devin" {
             // It has no command for it, so whoever asks reads where it stands instead of nothing at all.
-            let no = "Devin does not tell its limits. Type /usage in Devin.".into();
+            let no = "Devin doesn't share its limits. Type /usage in Devin.".into();
             says = Some(Used { no, ..Used::default() });
         }
         let mut said = agent(talk.name, program).plan().await;
@@ -677,7 +677,7 @@ async fn a_claude_code_that_asks_nobody_by_itself_still_says_what_is_used_now() 
     }
     // Its maker does not answer. What was said before stays then, with why there is nothing newer.
     fs::write(home.join("no-answer"), "").unwrap();
-    let no = "Claude Code did not say how much is used.".to_owned();
+    let no = "Claude Code didn't report its usage.".to_owned();
     assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
 }
 
@@ -693,7 +693,7 @@ async fn a_claude_code_that_a_company_keeps_quiet_has_no_old_numbers() {
     fs::create_dir_all(&more).unwrap();
     fs::write(folder.0.join("managed/managed-settings.json"), settings("1")).unwrap();
     fs::write(home.0.join("managed.json"), settings("1")).unwrap();
-    let no = "Claude Code did not say how much is used.".to_owned();
+    let no = "Claude Code didn't report its usage.".to_owned();
     assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
     // Of several files the later one counts, by its name. What is no such file says nothing.
     fs::write(more.join("10-all.json"), settings("1")).unwrap();
@@ -2002,7 +2002,7 @@ async fn a_stopped_helper_takes_its_command_along_and_its_session_is_told() {
     talk.tell(Tell::StopCall("job".into())).await;
     // The command does not end at the first try, so the helper is not over.
     let lines = talk.until(|line| line.starts_with("job Agent Pear ")).await;
-    assert!(lines.last().unwrap().contains(" Running Couldn't stop it"), "{lines:?}");
+    assert!(lines.last().unwrap().contains(" Running Could not stop it"), "{lines:?}");
     talk.tell(Tell::StopCall("job".into())).await;
     let lines = talk.turn().await;
     assert!(lines.iter().any(|line| line.starts_with("job Agent Pear CutOff")), "{lines:?}");
@@ -3180,10 +3180,13 @@ async fn a_start_that_fails_says_why() {
         assert!(words.ends_with("Start a new one."), "{name}: {words}");
         assert!(nova_agents::talk_is_gone(&words), "{name}: {words}");
         let words = gone(name, "nova-no-such-program", "").await;
-        assert!(words.ends_with("is not installed on this computer."), "{name}: {words}");
+        assert!(words.ends_with("isn't installed on this computer."), "{name}: {words}");
         let start = plain(name, Path::new("nova-no-such-folder"));
         let first = agent(name, program).start(start).await.events.recv().await;
-        assert!(matches!(&first, Some(Event::Gone(Why::Failed(words))) if words.contains("is not there")), "{first:?}");
+        assert!(
+            matches!(&first, Some(Event::Gone(Why::Failed(words))) if words.contains("doesn't exist")),
+            "{first:?}"
+        );
     }
     let words = gone("fake", FAKES[2].1, "signed out").await;
     assert!(words.contains("isn't signed in"), "{words}");
@@ -3233,7 +3236,7 @@ async fn a_program_that_never_answers_is_given_up() {
     }
     for (name, words) in all {
         let words = words.await.unwrap();
-        assert!(words.ends_with("did not answer when it was started."), "{name}: {words}");
+        assert!(words.ends_with("didn't respond when it started."), "{name}: {words}");
     }
 }
 

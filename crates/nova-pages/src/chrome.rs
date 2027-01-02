@@ -151,7 +151,7 @@ impl Tab {
     /// The person does not lend it any more.
     pub fn end(&self) {
         (self.0.out)(json!({ "end": true }));
-        self.0.gone("You do not lend it any more.");
+        self.0.gone("You stopped sharing it.");
     }
 }
 

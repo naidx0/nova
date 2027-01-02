@@ -1051,7 +1051,7 @@ fn add_has_the_agents_that_one_cannot_use_yet_each_with_one_press() {
         let all = s.each(".models-other");
         assert!(all.len() == 2, "{wide}: {all:?}");
         assert!(all[0] == "Grok BuildSign in", "{wide}: {all:?}");
-        assert!(all[1] == "Devingoes with a Devin planInstall", "{wide}: {all:?}");
+        assert!(all[1] == "Devinuses your Devin planInstall", "{wide}: {all:?}");
         for name in ["Grok Build", "Devin"] {
             let it = s.all(".models-other").into_iter().find(|it| s.window.ui.text_content(*it).starts_with(name));
             let it = it.unwrap();

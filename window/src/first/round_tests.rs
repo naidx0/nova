@@ -348,7 +348,7 @@ fn one_that_did_not_come_about_is_said_at_the_end_and_does_not_hold_up_the_other
     waits(&mut b, "the second one", |_| makers.has("grok.began"));
     makers.yes("grok");
     waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && s.window.nova.notes.iter().any(|it| it.contains("Codex")));
-    assert_eq!(b.window.nova.notes.last().unwrap(), "Couldn't sign in to Codex. It was stopped");
+    assert_eq!(b.window.nova.notes.last().unwrap(), "Couldn't sign in to Codex. It was canceled");
     assert_eq!(under(&b, SIGN_IN), ["Codex"]);
     waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     a.run(16.0);
@@ -402,7 +402,7 @@ fn what_it_asks_by_itself_waits_while_somebody_writes_and_is_no_yes_by_accident(
     b.press("#connect");
     b.types(&wants_a_key());
     b.key(Key::Enter, Modifiers::default());
-    b.until("what it needs", |s| s.says(".shop").contains("so it needs a key"));
+    b.until("what it needs", |s| s.says(".shop").contains("Add an API key"));
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("codex.began"));
     goes_elsewhere(&mut b);

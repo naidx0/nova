@@ -149,12 +149,11 @@ pub enum State {
 }
 
 /// Why a step stands whose agent met the limit of its plan. That is no fault, and it goes on from there.
-pub const AT_LIMIT: &str = "The agent's plan limit is reached.";
+pub const AT_LIMIT: &str = "The limit of its agent is reached.";
 
 impl State {
     pub fn at_limit(&self) -> bool {
-        // The second is from before 0.0.15, in plans that are kept.
-        matches!(self, Self::Stopped(why) if why == AT_LIMIT || why == "The limit of its agent is reached.")
+        matches!(self, Self::Stopped(why) if why == AT_LIMIT)
     }
 }
 

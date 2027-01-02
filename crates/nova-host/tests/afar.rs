@@ -772,7 +772,7 @@ async fn it_asks_here_and_is_put_away_with_its_parent() {
     until(&mut near, "the question", |s| question(s, there).is_some()).await;
     let ask = question(&near, there).unwrap();
     near.does(Act::Answer { ask, answer: Answer::Allow }).await;
-    near.until_said("Continued").await;
+    near.until_said("Went on").await;
     until_row(&mut near, there, "it rests", |it| !it.busy()).await;
     near.does(Act::Settle { id: it.boss, settled: true, at: None }).await;
     until_row(&mut far, there, "put away there", |it| it.settled).await;
@@ -983,7 +983,7 @@ async fn its_row_says_that_its_own_helpers_work() {
     asks(&mut near, it.boss, &starts("Has one", &words)).await;
     let there = helper(&mut far, it.boss, "Has one").await.id;
     let under = helper(&mut far, there, "Under it").await.id;
-    let row = until_row(&mut near, there, "its helper works", |it| it.line == "Waits for Under it").await;
+    let row = until_row(&mut near, there, "its helper works", |it| it.line == "Waiting for Under it").await;
     assert_eq!(row.mark, Mark::Working { work: Work::Help });
     far.does(Act::Stop { thing: under }).await;
     until_row(&mut near, there, "all rest", |it| !it.busy()).await;

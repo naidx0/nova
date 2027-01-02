@@ -411,10 +411,10 @@ mod tests {
             |sites: &[&str]| with(&format!(r#""host_permissions": {:?}, "permissions": ["cookies"]"#, sites)).may;
         assert_eq!(
             some(&["https://*.b.example/*", "http://b.example/x"]),
-            "Can read and change b.example, and sees your sign-ins."
+            "Can read and change b.example, and see your sign-ins."
         );
         let many = ["https://a.example/*", "https://b.example/*", "https://c.example/*", "https://d.example/*"];
-        assert_eq!(some(&many), "Can read and change a.example, b.example and 2 more sites, and sees your sign-ins.");
+        assert_eq!(some(&many), "Can read and change a.example, b.example and 2 more sites, and see your sign-ins.");
     }
 
     #[test]

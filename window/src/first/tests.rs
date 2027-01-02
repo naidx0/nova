@@ -94,7 +94,7 @@ fn one_press_brings_the_agent_and_its_sign_in_and_then_the_box_is_there() {
     assert!(s.all(".box").iter().all(|it| s.window.ui.rect(*it).raw().h == 0.0), "nobody would answer what one types");
     s.press("#could-codex");
     s.until("it runs beside", |s| typed(s).contains("\nwizard of codex\n"));
-    assert_eq!(minute(&s), ["Installing Codex", "Another plan"]);
+    assert_eq!(minute(&s), ["Installing Codex", "Choose another plan"]);
     assert_eq!(s.all(".pane.install-output .term").len(), 1);
     assert_eq!(s.rect(s.one(".fresh-asks"))[1], line);
     assert_eq!(s.says(".minute-details"), "Show details");
@@ -115,7 +115,7 @@ fn one_press_brings_the_agent_and_its_sign_in_and_then_the_box_is_there() {
     assert!(!typed(&s).contains("echo Welcome"), "what brings it is still at work");
     std::fs::write(&go, "").unwrap();
     s.until("its sign-in", |s| typed(s).contains("echo Welcome"));
-    assert_eq!(minute(&s), ["Sign in to Codex in your browser", "Another plan"]);
+    assert_eq!(minute(&s), ["Sign in to Codex in your browser", "Choose another plan"]);
 
     agents(&folder, &codex(true));
     s.window.window_focus(true);
@@ -233,7 +233,7 @@ fn all_of_the_next_question_is_there_in_a_small_window() {
 #[test]
 fn novas_own_talk_says_that_nobody_can_answer_yet() {
     for (all, says, press) in [
-        (json!([]), "No agents installed yet", "Choose agent"),
+        (json!([]), "No agents on this computer yet", "Choose agent"),
         (codex(false), "Codex isn't signed in", "Sign in"),
         (omp(Some("19.9.0"), &[]), "OMP needs a plan or model", "Choose"),
     ] {
@@ -255,7 +255,7 @@ fn novas_own_talk_says_that_nobody_can_answer_yet() {
             s.press(".cannot-press");
             s.run(300.0);
             let menu = s.each(".pop:not(.closing) .mi");
-            assert_eq!(menu, [&USES[1..7], &["Something else", "Use its own app"]].concat());
+            assert_eq!(menu, [&USES[1..7], &["Other", "Use its own app"]].concat());
             let grok = s.all(".pop:not(.closing) .mi")[2];
             s.press_with(grok, stencil_ui::PointerButton::Primary);
             s.until("its sign-in", |s| typed(s).contains("echo Welcome xai-oauth"));
@@ -510,7 +510,7 @@ fn opencode_comes_with_one_press_and_answers_with_a_free_model_before_any_sign_i
     s.run(400.0);
     s.press("#could-opencode");
     s.until("it runs beside", |s| typed(s).contains("\nwizard of opencode\n"));
-    assert_eq!(minute(&s), ["Installing OpenCode", "Another plan"]);
+    assert_eq!(minute(&s), ["Installing OpenCode", "Choose another plan"]);
     assert_eq!(s.each(".minute-why"), ["Some free models may train on what you send"]);
     s.shot("opencode-comes");
     let models = json!([{"name": "opencode/first", "label": "OpenCode Zen / First Free"},
@@ -555,7 +555,7 @@ fn omp_comes_while_one_chooses_what_it_is_to_use() {
     assert_eq!((s.rect(s.one(".fresh-asks"))[1], s.all(".pane.install-output .term").len()), (line, 1));
     assert!(s.says(".minute-does").starts_with("Installing OMP"), "{}", s.says(".minute"));
     s.press("#uses-xai-oauth");
-    assert_eq!(minute(&s), ["Installing OMP", "Another plan"]);
+    assert_eq!(minute(&s), ["Installing OMP", "Choose another plan"]);
     assert_eq!(s.says(".minute-why"), "About 400 MB", "why that takes its time");
     // It is taken back, and OMP comes all the same.
     s.press(".minute-other");
@@ -568,7 +568,7 @@ fn omp_comes_while_one_chooses_what_it_is_to_use() {
     s.until("it is seen", |s| is_here(s, "omp"));
     std::fs::write(&go, "").unwrap();
     s.until("the sign-in", |s| typed(s).contains("\nWelcome anthropic\n"));
-    assert_eq!(minute(&s), ["Sign in to Claude in your browser", "Another plan"]);
+    assert_eq!(minute(&s), ["Sign in to Claude in your browser", "Choose another plan"]);
     assert!(s.says(".minute-why").contains("Anthropic"), "what its maker says about that: {}", s.says(".minute"));
 
     agents(&folder, &omp(Some("19.9.0"), &["anthropic/claude-opus-5-6"]));
@@ -665,7 +665,7 @@ fn what_omp_is_to_use_is_asked_until_somebody_says_it() {
     assert_eq!(minute(&s), USES);
     s.press("#uses-else");
     s.until("its own list", |s| typed(s).contains("\nWelcome\n"));
-    assert_eq!(minute(&s), ["Sign in to OMP next to this", "Another plan"]);
+    assert_eq!(minute(&s), ["Sign in to OMP next to this", "Choose another plan"]);
     s.press(".minute-other");
     assert_eq!(minute(&s), USES, "another one of those that it takes");
 }
@@ -721,7 +721,7 @@ fn a_sign_in_that_asks_in_its_terminal_is_seen_there() {
     assert_eq!(minute(&s), USES);
     s.press("#uses-github-copilot");
     s.until("its sign-in", |s| typed(s).contains("echo Welcome github-copilot"));
-    assert_eq!(minute(&s), ["Sign in to GitHub Copilot next to this", "Another plan"]);
+    assert_eq!(minute(&s), ["Sign in to GitHub Copilot next to this", "Choose another plan"]);
     assert!(s.all(".pane.install-output").is_empty() && s.says(".minute-details") == "Hide details");
     let active = s.window.nova.here().unwrap();
     assert!(crate::terminal::of(&s.window.nova, nova_desk::View::Thing(active)).is_some(), "one types there at once");
@@ -1653,7 +1653,7 @@ fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_termina
         );
     });
     s.until("the first question", |s| !minute(s).is_empty());
-    assert_eq!(minute(&s), ["OpenCode has no model yet", "Sign in", "Try again", "Choose another plan"]);
+    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Try again", "Choose another plan"]);
     s.shot("opencode-first-no-model");
     let no_terminal =
         |s: &Screen| !s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
@@ -1696,7 +1696,7 @@ fn opencode_without_a_model_can_be_signed_in_to_from_the_first_page() {
     s.jump(super::AGAIN);
     s.jump(2.0 * super::AGAIN);
     s.until("both presses", |s| minute(s).iter().any(|it| it == "Try again"));
-    assert_eq!(minute(&s), ["OpenCode has no model yet", "Sign in", "Try again", "Choose another plan"]);
+    assert_eq!(minute(&s), ["OpenCode has no models yet", "Sign in", "Try again", "Choose another plan"]);
     assert_eq!(s.says(".minute-why"), "The sign-in wasn't completed");
 }
 
@@ -1923,7 +1923,7 @@ fn who_left_is_asked_again_when_something_is_to_go() {
     s.run(400.0);
     assert_eq!(
         (s.says(".cannot-says"), s.says(".cannot-press")),
-        ("No agents installed yet".into(), "Choose agent".into())
+        ("No agents on this computer yet".into(), "Choose agent".into())
     );
     s.press(".cannot-press");
     s.run(400.0);
@@ -2007,7 +2007,7 @@ fn opencode_that_came_without_a_model_says_so_under_the_question() {
         assert_eq!(s.says(".minute .fresh-asks"), "Import your bookmarks and browsing history?");
         let line = (s.says(".minute-line .minute-line-says"), s.says("#minute-signs"));
         if signed_in.is_null() {
-            assert_eq!(line, ("OpenCode has no model yet".into(), "Sign in".into()));
+            assert_eq!(line, ("OpenCode has no models yet".into(), "Sign in".into()));
             s.press("#minute-signs");
             s.until("its sign-in", |s| typed(s).contains("echo Welcome"));
         } else {

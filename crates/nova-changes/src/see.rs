@@ -408,7 +408,7 @@ impl Book {
     pub fn words(&self, thing: ThingId, span: Span, most: usize) -> Result<(String, String)> {
         let shown = self.shown(thing, span)?;
         let name = match &shown.files[..] {
-            [] => return no(NoCode::Invalid, "Nothing changed here."),
+            [] => return no(NoCode::Invalid, "No changes here."),
             [file] => file.path.clone(),
             files => format!("{} files", files.len()),
         };
@@ -432,12 +432,11 @@ impl Book {
     }
 }
 
-pub const OLD: &str = "This changed since it was shown.";
-const MISSED: &str = "Nova could not note how this folder was before the last turn. So this is all that is in no commit yet, whoever did it.";
-const LATE: &str =
-    "The agent was at work before Nova had noted how this folder was. What it changed first may be missing here.";
-const GOES: &str = "The agent still works. This is how it is so far.";
-const CUT_OFF: &str = "The agent was cut off here. This is how it was left.";
+pub const OLD: &str = "This changed since you opened it.";
+const MISSED: &str = "Nova couldn't record this folder before the last turn, so this shows all uncommitted changes, no matter who made them.";
+const LATE: &str = "The agent started before Nova had recorded this folder. Its first changes may be missing.";
+const GOES: &str = "The agent is still working. These are the changes so far.";
+const CUT_OFF: &str = "The agent was interrupted. These are the changes it had made.";
 
 const NOT_KEPT: &str = "Select something to commit first.";
 
@@ -490,7 +489,7 @@ impl Inner {
         // Before anything is asked of commits: it says whether what is known of them still holds.
         self.repo.here(false);
         let job = match span {
-            Span::At(_) => return no(NoCode::Invalid, "This is no job."),
+            Span::At(_) => return no(NoCode::Invalid, "This isn't a helper's task."),
             // In a copy for one helper all of it is one thing.
             Span::Last if self.state.origin.is_none() && !self.missed(thing) => self.last(thing, &now).cloned(),
             Span::Job(run) | Span::Since(run) | Span::Plan(run, _) => {
@@ -499,7 +498,7 @@ impl Inner {
                     Some(job) => {
                         Some(self.with_later(job, if let Span::Plan(_, last) = span { Some(last) } else { None }))
                     }
-                    None => return no(NoCode::Missing, "Nova does not remember what this changed."),
+                    None => return no(NoCode::Missing, "Nova no longer knows what this changed."),
                 }
             }
             Span::Last | Span::Folder | Span::Branch => None,
@@ -581,9 +580,9 @@ impl Inner {
             let mut it = self.file(&patch, file, &head, &sizes);
             if let Some(branch) = away.as_ref().and_then(|away| away.of(file)) {
                 it.note = Some(if branch.is_empty() {
-                    "The folder has something else here now.".into()
+                    "This folder now has something different here.".into()
                 } else {
-                    format!("This is in the branch {branch} and not in this folder.")
+                    format!("This is on the branch {branch}, not in this folder.")
                 });
                 it.away = Some(branch.to_owned());
                 it.kept = false;
@@ -594,7 +593,7 @@ impl Inner {
                 let since = after.as_ref().map(|all| all.get(&file.path).cloned());
                 self.who(&patch, file, &mut it, (&mine, &theirs), told, since.as_ref(), &texts);
                 if !theirs.is_empty() {
-                    it.note = Some("Another session says that it changed this file too.".into());
+                    it.note = Some("Another session also changed this file.".into());
                 }
             } else {
                 self.who(&patch, file, &mut it, (&mine, &[]), By::Any, None, &texts);
@@ -613,8 +612,8 @@ impl Inner {
         }
         files.sort_by(|a, b| (a.0, a.1, &a.2.path).cmp(&(b.0, b.1, &b.2.path)));
         if left_out > 0 {
-            let what = if left_out == 1 { "1 file that".to_owned() } else { format!("{left_out} files that") };
-            look.notes.push(format!("{what} another session changed at the same time are not in here."));
+            let what = if left_out == 1 { "1 file".to_owned() } else { format!("{left_out} files") };
+            look.notes.push(format!("Not shown: {what} that another session changed at the same time."));
         }
         let (mut files, from): (Vec<_>, Vec<_>) = files.into_iter().map(|(_, _, f, from)| (f, from)).unzip();
         look.steps = steps::steps(&patch, &mut files, &from);
@@ -654,16 +653,16 @@ impl Inner {
     /// Why nothing at all can be committed here.
     pub(crate) fn no_commit(&self) -> Option<String> {
         if self.repo.git_dir.is_none() {
-            return Some("This folder has no history yet, so nothing can be committed.".into());
+            return Some("This folder isn't a Git repository yet, so you can't commit.".into());
         }
         if let Some(what) = self.repo.unfinished() {
-            return Some(format!("A {what} is not finished here. Finish it first, then commit."));
+            return Some(format!("A {what} is in progress. Finish it, then commit."));
         }
         // A commit there would go with the copy.
         if self.state.origin.is_some() {
-            return Some("This is a copy. Take it over, then commit in the project.".into());
+            return Some("This is a copy. Apply its changes, then commit in the project.".into());
         }
-        (self.needs() == Needs::Name).then(|| "Git puts a name on each commit, and does not know yours.".into())
+        (self.needs() == Needs::Name).then(|| "Git needs your name and email for commits.".into())
     }
 
     /// The settings name somebody plainly. In all other cases git puts a name together from what it finds, or does not.
@@ -693,7 +692,7 @@ impl Inner {
         let since = matches!(look.span, Span::Since(_) | Span::Plan(..));
         let mut say = |words: String| look.notes.push(words);
         if let Some(what) = self.repo.unfinished() {
-            say(format!("A {what} is not finished in this folder."));
+            say(format!("A {what} is in progress in this folder."));
         }
         if let Some(job) = job {
             if job.late {
@@ -706,19 +705,19 @@ impl Inner {
             } else if job.after.as_ref().is_some_and(|a| a.at == now.at) {
                 let later = self.state.jobs.iter().any(|j| j.run != job.run && j.before.at >= now.at);
                 if later {
-                    say("This is how it was when the job ended. Others have worked here since.".into());
+                    say("These are the changes when this task ended. The folder has changed since.".into());
                 }
             }
         }
         if !now.locked.is_empty() {
             let names = now.locked.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-            say(format!("Not everything could be read: {names}. Another program may hold it."));
+            say(format!("Couldn't read some files: {names}. Another app may be using them."));
         }
         if !now.closed.is_empty() {
             let names = now.closed.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
             say(format!(
-                "Not shown: {names}. This folder's own git settings name a program for it, and Nova does not start that. \
-                 If you trust it, name it in your own settings, with git config --global."
+                "Not shown: {names}. This folder's Git settings require a program that Nova doesn't run. \
+                 If you trust it, add it to your own settings with git config --global."
             ));
         }
     }
@@ -813,15 +812,15 @@ impl Inner {
         let mode = |side: &Option<Side>| side.as_ref().map(|s| s.mode.clone());
         let (old, new) = (mode(&file.old), mode(&file.new));
         let note = if file.became == Became::Gone && self.repo.place(&file.path).is_file() {
-            Some("It is still in the folder, but git does not follow it any more.".into())
+            Some("The file is still in the folder, but Git no longer tracks it.".into())
         } else if file.holds == Holds::Repository {
-            Some("Another repository stands at another commit.".into())
+            Some("A submodule points to a different commit.".into())
         } else if file.became == Became::OtherKind {
-            Some("It became a link, or stopped being one.".into())
+            Some("Changed to or from a symbolic link.".into())
         } else {
             match (old.as_deref(), new.as_deref()) {
-                (Some("100644"), Some("100755")) => Some("It can be run as a program now.".into()),
-                (Some("100755"), Some("100644")) => Some("It can no longer be run as a program.".into()),
+                (Some("100644"), Some("100755")) => Some("Now executable.".into()),
+                (Some("100755"), Some("100644")) => Some("No longer executable.".into()),
                 _ => None,
             }
         };
@@ -969,11 +968,11 @@ fn who_of(patch: &Patch, rows: Range<usize>, found: &Origins<Who>) -> Vec<Who> {
 /// Why a file is known by its size alone: it is too large itself, or too much else changed in the same moment.
 fn uncopied(size: u64) -> String {
     let why = if size > LARGE { format!("Larger than {} MB", LARGE >> 20) } else { "Too much changed at once".into() };
-    format!("{why}: Nova keeps no copy, so it cannot be shown, kept or dropped here.")
+    format!("{why}. Nova has no copy, so it can't be shown, committed or undone here.")
 }
 
 #[test]
 fn a_small_file_is_not_called_large_when_the_rest_was_too_much() {
-    assert!(uncopied(LARGE + 1).starts_with("Larger than 32 MB: "));
-    assert!(uncopied(LARGE).starts_with("Too much changed at once: "));
+    assert!(uncopied(LARGE + 1).starts_with("Larger than 32 MB. "));
+    assert!(uncopied(LARGE).starts_with("Too much changed at once. "));
 }

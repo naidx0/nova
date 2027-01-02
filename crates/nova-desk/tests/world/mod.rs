@@ -902,7 +902,7 @@ impl Engine {
                         if let wrote::DoLetter::Send { says, .. } = &it
                             && let Some(who) = says.to.iter().find(|it| !it.contains('@'))
                         {
-                            let no = No { code: NoCode::Invalid, words: format!("{who} is no address.") };
+                            let no = No { code: NoCode::Invalid, words: format!("{who} isn't an email address.") };
                             line.down.push_back(Down::Got { id, got: Err(no) });
                             return true;
                         }

@@ -577,7 +577,7 @@ fn menu_of(s: &mut Screen, thing: ThingId) -> Vec<String> {
     let row = row_of(s, thing);
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Give to\u{2026}");
+    s.choose("Send to\u{2026}");
     s.run(300.0);
     s.each(".pop:not(.closing) .mi")
 }

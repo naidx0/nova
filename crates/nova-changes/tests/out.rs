@@ -331,7 +331,7 @@ fn commits_of_others_there_are_never_pushed_over() {
     keep_all_and_commit(&w, "One");
     let out = w.look(Span::Folder).out.unwrap();
     for no in [w.book.push(&out.head).unwrap_err(), send(&w, &out).unwrap_err()] {
-        assert!(no.words.contains("has commits on pay that are not here"), "{}", no.words);
+        assert!(no.words.contains("has commits on pay that you don't have"), "{}", no.words);
     }
     assert_eq!(run(&far, &["rev-parse", "pay"]), theirs);
 }

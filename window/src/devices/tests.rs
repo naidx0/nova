@@ -1003,7 +1003,7 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert_eq!((a.window.nova.here(), b.window.nova.note()), (Some(clerk), Some("Open on Desk now. Approve it there")));
+    assert_eq!((a.window.nova.here(), b.window.nova.note()), (Some(clerk), Some("Opened on Desk. Approve it there")));
     a.until("it is asked there", |s| s.each(".question .pill") == ["Share window", "Not now"]);
     a.in_all_looks("yes-here");
     // It is on its way into its place, and until then a press there meets the talk behind it.

@@ -85,8 +85,13 @@ enum Then {
 const NOT_HERE: &str = "isn't installed on this computer";
 const OFFLINE: &str = "No connection to the model. Is this computer online?";
 const NO_MODEL: &str = "Your plan doesn't include this model, or it's no longer available.";
-const OUT: &str = "You are signed out.";
-const OUT_OF: &str = "You are signed out of ";
+const OUT: &str = "You're signed out.";
+const OUT_OF: &str = "You're signed out of ";
+/// Whether one of these two was said. Before 0.0.15 they began otherwise, and sessions are kept.
+fn is_out(words: &str) -> bool {
+    let words = words.replacen("You are", "You're", 1);
+    words == OUT || words.starts_with(OUT_OF)
+}
 
 /// An agent speaks to somebody at its own prompt: of sockets, `/login` and `/model`. What a person here can do something
 /// about is said in plain words, everything else as it came.
@@ -397,7 +402,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             with_agent(w, &it, &whose, title, then, until, ways)
         };
         // It may have others, and works on with them.
-        let over = matches!(&it.why, Why::Failed(words) if words == OUT || words.starts_with(OUT_OF));
+        let over = matches!(&it.why, Why::Failed(words) if is_out(words));
         // One that began after that does not know its models.
         let unknown = matches!(&it.why, Why::Failed(words) if words.starts_with("Model not found: "));
         let has = |plan: &str| info.iter().any(|i| nova_model::services(&i.models).iter().any(|it| it.0 == plan));

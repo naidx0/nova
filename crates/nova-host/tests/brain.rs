@@ -141,7 +141,7 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
     let batch = said.rsplit(' ').next().unwrap().trim_end_matches('.').to_owned();
     let said =
         s.tool(agent, "use_tool", json!({"tool": "change", "arguments": json!({"do": "undo", "to": batch})})).await;
-    assert!(said.contains("Canceled"), "{said}");
+    assert!(said.contains("Taken back"), "{said}");
     assert!(s.stream(Which::Open).await.talks.iter().any(|it| it.id == letter.id));
 
     // The person does the same, and takes it back.
@@ -462,7 +462,7 @@ async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_
     std::fs::remove_dir_all(at.join("attached")).unwrap();
     assert_eq!(s.asked(ask).await, GotBrain::Attached(path));
     let gone = brain::Attached { part: "../../9".into(), ..files[0].clone() };
-    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This no longer file is.");
+    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This file no longer exists.");
     assert_eq!(s.no(AskBrain::Files(i64::MAX)).await, "This email no longer exists.");
     assert!(post.changes().is_empty() && post.sent().is_empty());
 }
@@ -1086,14 +1086,14 @@ async fn a_mailbox_that_is_only_cut_off_stays_with_its_letters_and_says_so() {
     let seen = s.stream(Which::Open).await;
     assert!(seen.open == 1 && sources(&seen).len() == 1, "{seen:?}");
     let wrong = |it: &Stream| it.feeds.iter().find(|it| it.kind == brain::Kind::Mail).unwrap().wrong.clone();
-    assert!(wrong(&seen).contains("switched off"), "{seen:?}");
+    assert!(wrong(&seen).contains("turned off"), "{seen:?}");
     // The password was changed there.
     post.password("other");
     s.w.ok(Act::Server(DoServer::Switch { id, on: true })).await;
     s.w.until("it does not work", |w| matches!(w.servers[&id].works, Works::No(_))).await;
     s.asked(AskBrain::Now).await;
     let seen = s.stream(Which::Open).await;
-    assert!(seen.open == 1 && !wrong(&seen).is_empty() && !wrong(&seen).contains("switched off"), "{seen:?}");
+    assert!(seen.open == 1 && !wrong(&seen).is_empty() && !wrong(&seen).contains("turned off"), "{seen:?}");
     // From the moment it works again nothing is wrong there, and nobody waits for the next round to hear that.
     post.password("abcd");
     s.w.ok(Act::Server(DoServer::Switch { id, on: false })).await;

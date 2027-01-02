@@ -497,11 +497,14 @@ fn words_that_were_typed_just_before_a_refused_send_stay() {
     w.rest();
     let it = w.app.desk.letter(id).unwrap();
     assert_eq!((&*it.it.says.text, &*it.it.says.to), ("Page four is right, and five is not.", &["Ada".to_owned()][..]));
-    assert!(it.wrong.contains("Ada is no address"), "{}", it.wrong);
+    assert!(it.wrong.contains("Ada isn't an email address"), "{}", it.wrong);
     w.after(10_000);
     let there = &w.all[LAPTOP].wrote.as_ref().unwrap()[0];
     assert_eq!((&*there.says.text, there.stage), ("Page four is right, and five is not.", Stage::Draft));
-    assert!(w.app.desk.letter(id).unwrap().wrong.contains("Ada is no address"), "it still says why it did not go");
+    assert!(
+        w.app.desk.letter(id).unwrap().wrong.contains("Ada isn't an email address"),
+        "it still says why it did not go"
+    );
 }
 
 /// "Try again" brings the address for its answers, and the box shows that one. What the person changed meanwhile stands.

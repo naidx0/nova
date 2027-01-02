@@ -41,12 +41,12 @@ impl Unread {
 
     pub fn words(self) -> &'static str {
         match self {
-            Self::NotThere => "Not there",
-            Self::SignIn => "Needs a sign-in",
-            Self::Payment => "Needs payment",
-            Self::NoAnswer => "Did not answer",
+            Self::NotThere => "Not found",
+            Self::SignIn => "Sign-in required",
+            Self::Payment => "Payment required",
+            Self::NoAnswer => "Not responding",
             Self::NotAllowed => "Not allowed",
-            Self::Other => "Could not be read",
+            Self::Other => "Couldn't be read",
         }
     }
 }

@@ -81,7 +81,7 @@ fn what_waits_for_my_yes_is_decided_on_its_panel() {
     // It was the last one there, and the way back stands where it stood.
     assert!(s.says(waits).contains("Deploy with force"), "{}", s.says(".knows-panels"));
     s.press(&format!("{waits} .need-undo"));
-    s.until("it waits again", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Forget"]);
+    s.until("it waits again", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Delete"]);
     // The head of it still opens all of it.
     s.press(&format!("{waits} .panel-opens"));
     s.until("open", |s| !s.all("#panel-back").is_empty());

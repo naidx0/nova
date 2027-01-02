@@ -275,7 +275,7 @@ fn the_window_in_front_is_named_and_pictured_only_when_the_message_is_sent() {
     // The system does not let Nova see it: said there, and the words go without it.
     s.window.nova.my::<sees::Front>().shut = true;
     s.run(32.0);
-    assert_eq!(s.says("#over-sees"), "Let Nova see Shop");
+    assert_eq!(s.says("#over-sees"), "Share Shop");
     // A press leads to the page that says what is missing, in the large window.
     let before = waits(&s);
     s.press("#over-sees");
@@ -295,9 +295,9 @@ fn nova_works_in_that_window_until_it_has_answered_and_what_goes_out_can_be_stop
     s.key(Key::Enter, Modifiers::default());
     s.until("it reads", |s| s.says(".typing").contains("Reading"));
     assert!(!is_ended(&s), "the window went back before its agent had a chance to read it");
-    assert_eq!(s.says(".tab-line"), "May use Order formStop lending");
+    assert_eq!(s.says(".tab-line"), "Can use Order formStop sharing");
     news(&mut s, News::Held(Holder::Agent(nova_windows::Uuid::nil())));
-    assert_eq!(s.says(".tab-line"), "Works on Order formTake over");
+    assert_eq!(s.says(".tab-line"), "Using Order formTake over");
     assert_eq!(waits(&s), 0, "put away it stays away");
     news(&mut s, News::Soon(Some("press \"Send\"".into())));
     assert_eq!(waits(&s), 1, "and comes back when there is something to stop");

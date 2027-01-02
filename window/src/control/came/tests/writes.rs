@@ -154,7 +154,7 @@ fn under_a_letter_stands_only_what_does_something() {
     // The key for all is one for the only one there is.
     plain(&mut s, Key::Char('a'));
     s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("dan@example.com"));
-    assert!(!s.all(".letter[aria-label=\"Your answer\"]").is_empty(), "it is no answer to all");
+    assert!(!s.all(".letter[aria-label=\"Reply\"]").is_empty(), "it is no answer to all");
     plain(&mut s, Key::Escape);
     s.run(300.0);
     // Nobody reads an answer to a bank. What one can still do with it stands behind the dots.
@@ -292,7 +292,7 @@ fn without_a_name_nothing_goes_and_a_refused_one_comes_back_with_the_reason() {
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     s.until("it did not go", |s| s.says(".letter-goes, .letter-row").contains("Not sent"));
     let said = s.window.nova.note().map(str::to_owned).unwrap_or_default();
-    assert!(said.contains("came back") && said.contains("nobody@example.com"), "{said}");
+    assert!(said.contains("wasn't sent") && said.contains("nobody@example.com"), "{said}");
     assert_eq!(post.sent().len(), 0);
     s.press(".letter-row");
     s.until("why", |s| s.says(".letter-wrong").contains("nobody@example.com"));
@@ -690,9 +690,11 @@ fn a_send_again_that_is_refused_says_why() {
     s.window.nova.act(|d| d.type_letter(id, |it| it.to = vec!["Dan".into()]));
     s.run(900.0);
     s.press("[data-does=send-letter]");
-    s.until("one hears it also elsewhere", |s| s.window.nova.note().is_some_and(|it| it.contains("Dan is no address")));
+    s.until("one hears it also elsewhere", |s| {
+        s.window.nova.note().is_some_and(|it| it.contains("Dan isn't an email address"))
+    });
     s.press(".letter-row");
-    s.until("why", |s| s.says(".letter-wrong").contains("Dan is no address"));
+    s.until("why", |s| s.says(".letter-wrong").contains("Dan isn't an email address"));
 }
 
 #[test]

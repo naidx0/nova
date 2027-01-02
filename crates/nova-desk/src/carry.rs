@@ -291,7 +291,7 @@ impl Next {
 }
 
 fn named(all: Vec<String>) -> String {
-    if all.len() <= NAMED { words::and(all) } else { all.len().to_string() }
+    if all.len() <= NAMED { words::and(all) } else { format!("{} items", all.len()) }
 }
 
 fn names(all: &[&Line]) -> String {

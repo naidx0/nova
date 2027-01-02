@@ -71,7 +71,7 @@ impl Going {
                 let says = if stops {
                     words::STOPPING
                 } else if it.line == NOT_ENDED {
-                    NOT_ENDED
+                    words::of_note(NOT_ENDED)
                 } else {
                     RUNS
                 };

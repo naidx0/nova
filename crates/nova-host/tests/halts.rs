@@ -20,7 +20,7 @@ use std::{
 use tokio::sync::watch;
 
 const NONE: Duration = Duration::ZERO;
-const ENDED: &str = "It had stopped. What runs there now continues.";
+const ENDED: &str = "It had ended. What runs there now goes on.";
 
 /// The way from a window to its engine. It can be cut, and mended.
 struct Wire {
@@ -143,7 +143,7 @@ async fn a_stop_for_a_turn_that_is_over_leaves_the_message_behind_it() {
     assert_eq!((w.sent(behind), w.ends(thing)), (Some(Sent::Taken), vec![Why::Done, Why::Done]));
     // Nothing follows, so there is nothing to say of what goes on.
     w.until("it rests", |w| !w.busy(thing)).await;
-    assert_eq!(says(&w.act(again).await), "It had ended.");
+    assert_eq!(says(&w.act(again).await), "It had already finished.");
 }
 
 /// The press takes back what waits and stops the turn. The turn ended in that moment and the message began: it cannot be taken

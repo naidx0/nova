@@ -457,7 +457,7 @@ async fn what_cannot_work_here_says_why_in_one_line() {
     skill(it.folders[0].path(), "tea-brew", "Mine");
 
     let all = looks(&mut near).await;
-    assert_eq!(stays(the(&all, "no-such-program-of-mine")), "no-such-program-of-mine is not on this computer");
+    assert_eq!(stays(the(&all, "no-such-program-of-mine")), "no-such-program-of-mine isn't installed on this computer");
     assert_eq!(stays(the(&all, "papers")), "It uses a folder that isn't on this computer");
     assert_eq!(stays(the(&all, "post")), "Email passwords stay on Desk. Add the account here");
     assert!(!serde_json::to_string(&all).unwrap().contains("shop@example.com"));
@@ -537,7 +537,7 @@ async fn an_older_nova_over_there_is_said_and_so_is_one_that_is_away() {
     it.wire.old.store(false, SeqCst);
     it.wire.cut();
     let no = asks_for(&mut near, AskCarry::From { road: ROAD.into() }).await.unwrap_err();
-    assert_eq!(no.words, "The other computer is offline. Try again when it is back.");
+    assert_eq!(no.words, "The other computer is offline. Try again when it's back online.");
 }
 
 /// What was set is told with when it was set, and what a window says of a key goes no further than this computer.

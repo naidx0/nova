@@ -595,7 +595,7 @@ pub mod tests {
         assert_eq!(s.says("#takes-off"), "Uninstall Nova", "off, until somebody wants it");
         let (page, last) = (s.rect(s.one(".set-page")), s.rect(s.one("#takes-off")));
         assert!(last[1] + last[3] <= page[1] + page[3], "whoever presses sees what goes: {last:?} in {page:?}");
-        let warns = "No undo";
+        let warns = "This can't be undone";
         assert!(!s.says(".set-page").contains(warns));
         for (says, work) in [("Uninstall and delete my data", "goes"), ("Uninstall Nova", "stays")] {
             s.press("#take-work");

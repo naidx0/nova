@@ -341,7 +341,7 @@ fn two_sessions_whose_messages_wait_both_say_until_when() {
 #[test]
 fn an_account_without_a_plan_offers_another_sign_in_and_another_plan() {
     const NONE: &str = "fail Your account does not have access to Pretend. Subscribe at https://example.test/upgrade.";
-    let ways = ["Sign in with another account", "Another plan"];
+    let ways = ["Sign in with another account", "Choose another plan"];
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let mut s = several();
     s.run(200.0);

@@ -98,7 +98,7 @@ impl Way {
                 return false;
             };
             left.aside = left.aside || lays(&left.known, &left.it);
-            let says = format!("Couldn't save {}: {}.", called(&path), why.says());
+            let says = format!("Couldn't save {}: {}.", called("the", &path), why.says());
             all.push(Unkept { says, comes_back: left.aside });
             true
         });
@@ -298,9 +298,9 @@ impl Keeps {
 }
 
 /// As one says it in a line. It may lie where nobody looks.
-fn called(path: &Path) -> String {
+fn called(the: &str, path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    format!("The drawing \u{201c}{}\u{201d}", plugs::called(&name))
+    format!("{the} drawing \u{201c}{}\u{201d}", plugs::called(&name))
 }
 
 /// For a drawing that no pane has: when this comes back it lies there, and whoever reads it next finds it.
@@ -436,7 +436,7 @@ fn writes(gets: &Receiver<Said>, known: &Arc<Known>, way: &Way, post: &Post) {
                             format!("was restored but still can't be saved: {}. Nova keeps trying.", why.says())
                         }
                     };
-                    let says = format!("{} {is}", called(&at));
+                    let says = format!("{} {is}", called("The", &at));
                     post.send(move |n| n.tell(says));
                     told = true;
                 }
@@ -485,7 +485,7 @@ fn writes(gets: &Receiver<Said>, known: &Arc<Known>, way: &Way, post: &Post) {
                 if let Not::Disk(why) = why
                     && !std::mem::replace(&mut told, true)
                 {
-                    let name = called(&at);
+                    let name = called("the", &at);
                     post.send(move |n| {
                         n.tell(format!("Couldn't save {name}: {why}. Nova keeps trying."));
                     });

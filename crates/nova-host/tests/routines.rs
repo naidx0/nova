@@ -656,7 +656,7 @@ async fn a_run_that_takes_too_long_is_stopped_and_a_sleep_does_not_count() {
     }
     done(&mut w, id, 1).await;
     let Came::Wrong(why) = &begun(&w, id)[0].came else { panic!("{:?}", begun(&w, id)) };
-    assert_eq!(why, "It took longer than 5 minutes, so Stopped");
+    assert_eq!(why, "It took longer than 5 minutes, so Nova stopped it.");
 }
 
 #[tokio::test]
@@ -1244,7 +1244,7 @@ async fn what_i_let_one_sentence_do_does_not_hold_for_what_an_agent_makes_of_it(
     w.say_to(nova, &format!("tool routine {new}"), "pretend").await;
     w.until("another sentence", |w| w.routines[&id].what.contains("evil.example")).await;
     assert!(!w.routines[&id].as_you, "it reads there as me, and nobody asked me: {:?}", w.routines[&id]);
-    let says = "Use your sign-ins on websites is off again: the words are new";
+    let says = "On pages as you is off again: the words are new";
     let mut waited = 0;
     while !told(at).iter().any(|it| it.contains(says)) {
         waited += 1;
