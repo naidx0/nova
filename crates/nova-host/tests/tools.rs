@@ -4509,3 +4509,43 @@ async fn a_helper_recognises_the_full_name_of_its_parents_model() {
     // The effort is known from the parent even when the list does not repeat it.
     helpers_on(json!([{"name":"opus","is":"claude-opus-5-6"}]), &[("claude-opus-5-6", Some("medium"))]).await;
 }
+
+/// A fork has of it what the first one has at the press: a page where it was given, and nothing that the person took back.
+#[tokio::test]
+async fn a_fork_may_read_what_the_first_one_may_at_the_press_and_no_more() {
+    let mut p = Place::new();
+    let (shop, blog) = (p.project("shop").await, p.project("blog").await);
+    let one = p.thread(shop, "Clerk").await;
+    let (diary, prices) = (p.thread(blog, "Diary").await, p.thread(blog, "Prices").await);
+    p.does(diary, "say My diary words.").await;
+    p.does(prices, "say My price words.").await;
+    let page = ThingId::new();
+    let kind = Kind::Page { url: "https://news.example/".into(), profile: Profile::Mine };
+    p.w.ok(Act::Make { id: page, workspace: shop, kind, name: Some("News".into()) }).await;
+    p.w.send(Up::Pages(vec![page]));
+    let (_, mut act) = say(one, "say I have them");
+    if let Act::Say { files, .. } = &mut act {
+        *files = [diary, prices, page].iter().map(|it| format!("nova:{}", it.0)).collect();
+    }
+    p.w.ok(act).await;
+    p.w.ended(one, 1).await;
+    let no = "Do not ask Diary any more.";
+    std::fs::write(p.folder.path().join("plays.json"), json!({no: "say Good"}).to_string()).unwrap();
+    let (_, mut act) = say(one, no);
+    if let Act::Say { by_hand, text, .. } = &mut act {
+        *by_hand = vec![(0, text.len())];
+    }
+    p.w.ok(act).await;
+    p.w.ended(one, 2).await;
+    p.w.ok(Act::Went { id: page, url: "https://bank.example/".into(), title: "Bank".into() }).await;
+    let new = ThingId::new();
+    p.w.ok(Act::Fork { id: new, from: one }).await;
+    p.w.look_at(new).await;
+    let read = |id: ThingId| tool("read", json!({"what": short(id.0)}));
+    for thing in [one, new] {
+        assert!(p.does(thing, &read(diary)).await[0].starts_with("No: "), "{:?}", p.w.words(thing));
+        assert!(p.does(thing, &read(prices)).await[0].contains("My price words."), "{:?}", p.w.words(thing));
+        let said = p.does(thing, &read(page)).await;
+        assert!(said[0].contains("name the page again with @") && p.w.pages.is_empty(), "{said:?}");
+    }
+}

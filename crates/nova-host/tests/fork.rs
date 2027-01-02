@@ -1,7 +1,10 @@
 //! Another session begins with all that was said in one, and nothing ties the two together.
 #![allow(clippy::unwrap_used)]
 
-use crate::desk::{puppet::*, *};
+use crate::{
+    desk::{puppet::*, *},
+    house,
+};
 use nova_agents::{Event, Tell};
 use nova_host::Limits;
 use nova_model::*;
@@ -100,7 +103,7 @@ async fn while_it_works_each_fork_has_all_up_to_its_last_finished_turn() {
     p.words(&key, "Half of").await;
     w.say(thing, "third").await;
     w.until("half of it", |w| w.words(thing).len() == 2).await;
-    let line = "* Forked from Shop, up to its last finished answer. a gets a summary.";
+    let line = "* Forked from Shop while it was working. a gets a summary.";
     for _ in 0..3 {
         let new = fork(&mut w, thing).await;
         assert_eq!(read(&w, new), ["first", "One.", line]);
@@ -378,7 +381,11 @@ async fn of_a_settled_one_and_of_a_fork_and_never_with_more_rights() {
     assert_eq!(read(&w, second).last().unwrap(), "* Forked from Garden");
     w.say(second, "What was the number?").await;
     let mut it = programs.next().await;
-    assert_eq!(it.resume.as_deref(), Some("fork:a-talk at p1"), "a copy of the first one, for the one between never began");
+    assert_eq!(
+        it.resume.as_deref(),
+        Some("fork:a-talk at p1"),
+        "a copy of the first one, for the one between never began"
+    );
     it.answer("4711.").await;
     w.ended(second, 2).await;
     assert!(w.words(new).len() == w.words(thing).len(), "nothing of it is said anywhere else");
@@ -495,4 +502,192 @@ async fn a_command_first_does_not_keep_it_from_hearing_where_it_is() {
     it.end(key, Why::Done).await;
     w.ended(new, 2).await;
     assert!(hears(&mut w, new, &mut it, "and now").await.contains("never write there"));
+}
+
+/// Its agent knows what the first one was told of memory, in its copy of that talk. What the person has forgotten goes there too.
+#[tokio::test]
+async fn what_i_have_forgotten_is_gone_in_a_fork_as_in_the_first_one() {
+    let folder = tempfile::tempdir().unwrap();
+    // The first of them hears its start anew each time, and has in its talk only what came with a message.
+    let (a, mut ones) = Puppet::new("a", NONE);
+    let (b, mut others) = Puppet::new("goes on", NONE);
+    let _host = Here::tools(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    for (agent, programs) in [("a", &mut ones), ("goes on", &mut others)] {
+        let knows = |id, text: &str| Act::Remember { id, text: text.into(), folder: None, at: None };
+        let (start, later) = (MemoryId::new(), MemoryId::new());
+        w.ok(knows(start, "Invoices are written in teal.")).await;
+        let (thing, mut p) = shop(&mut w, programs, agent, Some("p1")).await;
+        assert!(p.about.contains("teal"), "{}", p.about);
+        w.ok(knows(later, "Receipts never have a logo.")).await;
+        let text = hears(&mut w, thing, &mut p, "Do receipts have a logo?").await;
+        assert!(text.contains("never have a logo"), "{text}");
+        let (before, keeps) = (fork(&mut w, thing).await, fork(&mut w, thing).await);
+        // As long as all of it holds its agent goes on with all that it knew.
+        w.say(keeps, "go on").await;
+        let mut it = programs.next().await;
+        assert!(it.resume.as_deref().is_some_and(|it| it.starts_with("fork:")), "{:?}", it.resume);
+        it.answer("On.").await;
+        w.ended(keeps, 3).await;
+        w.ok(Act::Forget { id: later, at: None }).await;
+        let after = fork(&mut w, thing).await;
+        for fork in [before, after, keeps] {
+            w.say(fork, "go on").await;
+            let it = programs.next().await;
+            assert_eq!(it.resume, None, "{agent}");
+            assert!(it.about.contains("4711") && !it.about.contains("never have a logo"), "{}", it.about);
+        }
+        w.ok(Act::Forget { id: start, at: None }).await;
+    }
+}
+
+/// Some keep what they were told at the start of a talk, also in a copy. They hear with the first message what holds now.
+#[tokio::test]
+async fn who_keeps_the_start_of_the_first_one_hears_in_a_fork_what_holds_now() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("keeps", NONE);
+    let _host = Here::tools(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let id = MemoryId::new();
+    w.ok(Act::Remember { id, text: "Invoices are written in teal.".into(), folder: None, at: None }).await;
+    let (thing, _p) = shop(&mut w, &mut programs, "keeps", Some("p1")).await;
+    let (same, other) = (fork(&mut w, thing).await, fork(&mut w, thing).await);
+    for (new, changed) in [(same, false), (other, true)] {
+        if changed {
+            w.ok(Act::Forget { id, at: None }).await;
+        }
+        w.say(new, "go on").await;
+        let mut it = programs.next().await;
+        assert!(it.resume.as_deref().is_some_and(|it| it.starts_with("fork:")), "{:?}", it.resume);
+        assert_eq!(it.about.contains("teal"), !changed);
+        let Tell::Say { text: said, .. } = it.hear().await else { panic!("not a message") };
+        assert_eq!(said.contains("nothing else that you were told of it before:\nNothing."), changed, "{said}");
+    }
+}
+
+/// Who shared it with only what comes from then on got another agent for it, which knows nothing of before. The fork shows all
+/// of it, so its agent hears all of it.
+#[tokio::test]
+async fn the_agent_of_a_fork_knows_also_what_was_said_before_the_first_one_was_shared() {
+    let (folder, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let (door, host) = house::start_of(folder.path(), vec![a.clone()], None);
+    let mut w = Window::open(folder.path());
+    let (thing, _p) = shop(&mut w, &mut programs, "a", Some("p1")).await;
+    let mut owner = house::here(folder.path()).await;
+    let house = house::House { folder, work, door, host, thread: thing, space: w.thing(thing).workspace };
+    let _guest = house.guest(&mut owner, rooms::May::Ask, rooms::See::FromNow, "Ada").await;
+    w.say(thing, "@agent second").await;
+    let mut p = programs.next().await;
+    assert!(p.resume.is_none() && !p.about.contains("4711"), "{}", p.about);
+    let key = p.begin().await;
+    p.words(&key, "Two.").await;
+    p.tell(Event::Place("p2".into())).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    let new = fork(&mut w, thing).await;
+    assert!(read(&w, new).iter().any(|it| it.contains("4711")));
+    w.say(new, "What was the number?").await;
+    let it = programs.next().await;
+    assert!(
+        it.resume.is_none() && it.about.contains("4711") && it.about.contains("Two."),
+        "{:?} {}",
+        it.resume,
+        it.about
+    );
+}
+
+/// More than new sessions may was for that session alone.
+#[tokio::test]
+async fn rights_that_were_given_to_one_session_alone_do_not_come_along() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let (thing, _p) = shop(&mut w, &mut programs, "a", Some("p1")).await;
+    for (here, comes) in [(Rights::All, None), (Rights::Reads, Some(Rights::Reads))] {
+        w.ok(Act::RightsHere { thing, rights: Some(here) }).await;
+        let new = fork(&mut w, thing).await;
+        assert_eq!(w.thing(new).rights.as_ref().map(|it| it.rights), comes);
+    }
+}
+
+/// A fork that nobody has used has no talk of its own yet: both would be copies of the first one's, which goes on meanwhile.
+#[tokio::test]
+async fn the_fork_of_an_unused_fork_never_knows_what_was_said_in_the_first_one_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = shop(&mut w, &mut programs, "a", None).await;
+    let second = fork(&mut w, thing).await;
+    let early = fork(&mut w, second).await;
+    takes(&mut w, thing, &mut p, ("The colour is teal", "I keep that too."), None).await;
+    let late = fork(&mut w, second).await;
+    for new in [early, late] {
+        w.say(new, "What was the number?").await;
+        let it = programs.next().await;
+        assert_eq!(it.resume, None);
+        assert!(it.about.contains("4711") && !it.about.contains("teal"), "{}", it.about);
+    }
+}
+
+/// It was not signed in, offline, or at its limit. That passes, and what its agent knew is still there then. The message never
+/// ran, so the fork is as new as it was.
+#[tokio::test]
+async fn a_start_that_fails_for_another_reason_takes_nothing_from_a_fork() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], roomy());
+    let mut w = Window::open(folder.path());
+    let space = git_shop(&mut w, folder.path()).await;
+    let thing = ThingId::new();
+    let kind = Kind::Thread { pick: Some(pick_of("a")) };
+    w.ok(Act::Make { id: thing, workspace: space, kind, name: Some("Shop".into()) }).await;
+    w.look_at(thing).await;
+    w.say(thing, "The number is 4711").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    p.tell(Event::Place("p1".into())).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let new = fork(&mut w, thing).await;
+    a.broken.store(true, SeqCst);
+    w.say(new, "What was the number?").await;
+    let not_sent = |it: &Item| matches!(&it.body, Body::Said(it) if it.sent == Sent::NotSent);
+    w.until("it was not sent", |w| w.all(new).any(not_sent)).await;
+    assert_eq!(w.notes(new), ["Forked from Shop"]);
+    w.until("it is new again", |w| w.thing(new).forked.as_ref().is_some_and(|it| it.fresh)).await;
+    w.ok(Act::InCopy { thing: new, on: false }).await;
+    a.broken.store(false, SeqCst);
+    w.say(new, "What was the number?").await;
+    let mut it = programs.next().await;
+    assert_eq!(it.resume.as_deref(), Some("fork:a-talk at p1"));
+    it.answer("4711.").await;
+    w.ended(new, 3).await;
+    assert!(w.thing(new).forked.as_ref().is_some_and(|it| !it.fresh));
+    assert_eq!(w.no(Act::InCopy { thing: new, on: true }).await, NoCode::Late);
+}
+
+/// Nobody can say why it takes so long. When it does not start with a summary either, it was not the copy.
+#[tokio::test]
+async fn a_program_that_starts_neither_way_in_time_keeps_its_copy() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let limits = Limits { start: Duration::from_millis(500), ..roomy() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let (thing, _p) = shop(&mut w, &mut programs, "a", Some("p1")).await;
+    let new = fork(&mut w, thing).await;
+    a.slow.store(60_000, SeqCst);
+    w.say(new, "What was the number?").await;
+    let not_sent = |it: &Item| matches!(&it.body, Body::Said(it) if it.sent == Sent::NotSent);
+    w.until("it was not sent", |w| w.all(new).any(not_sent)).await;
+    assert_eq!(w.notes(new)[0], "Forked from Shop");
+    a.slow.store(0, SeqCst);
+    w.say(new, "What was the number?").await;
+    assert_eq!(programs.next().await.resume.as_deref(), Some("fork:a-talk at p1"));
 }
