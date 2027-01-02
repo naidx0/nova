@@ -257,7 +257,7 @@ async fn quotas_waits_busy_providers_and_sign_in_are_different() {
         ("no time", "Limit { until: None"),
         ("bad wait", "Limit { until: None"),
         ("busy", "busy"),
-        ("login", "sign in"),
+        ("login", "Your OpenCode sign-in expired."),
     ] {
         talk.say(ask).await;
         let lines = talk.turn().await;

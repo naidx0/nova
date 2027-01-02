@@ -1473,7 +1473,7 @@ impl Speaks {
             desk.pays(self.credits || !crate::limits::is_everyday(&said));
             Why::Limit { until: self.limit.take() }
         } else {
-            Why::Failed(said)
+            desk.refuses(line["api_error_status"].as_u64(), "", &said)
         };
         let usage = &line["usage"];
         let all = line["total_cost_usd"].as_f64();

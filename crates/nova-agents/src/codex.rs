@@ -528,6 +528,15 @@ fn retires(model: &Value) -> Option<Retires> {
     })
 }
 
+/// Its name for an error, and what the server answered: `"badRequest"`, `{"httpConnectionFailed": {"httpStatusCode": 503}}`.
+fn kind_of(error: &Value) -> (&str, Option<u64>) {
+    let kind = &error["codexErrorInfo"];
+    match kind.as_object().and_then(|it| it.iter().next()) {
+        Some((name, more)) => (name, more["httpStatusCode"].as_u64()),
+        None => (text(kind), None),
+    }
+}
+
 /// What we asked for and wait to hear about.
 enum Sent {
     Hello,
@@ -1342,9 +1351,9 @@ impl Speaks {
             "item/started" if params["item"]["type"] == "reasoning" => desk.thinks(),
             "error" if params["willRetry"] == true => {
                 // "Reconnecting... 2/5". The kind of the error is the same one for nearly all of them.
-                let (error, kind) = (&params["error"], &params["error"]["codexErrorInfo"]);
-                let status = kind.as_object().and_then(|it| it.values().find_map(|it| it["httpStatusCode"].as_u64()));
-                let said = format!("{} {}", text(kind), text(&error["additionalDetails"]));
+                let error = &params["error"];
+                let (kind, status) = kind_of(error);
+                let said = format!("{kind} {}", text(&error["additionalDetails"]));
                 let nth = text(&error["message"]).rsplit(' ').next().and_then(|it| it.split_once('/'));
                 let nth = nth.and_then(|(nth, of)| Some((nth.parse().ok()?, of.parse().ok()?)));
                 desk.again(words::no_answer(status, &said), None, nth);
@@ -1673,7 +1682,10 @@ impl Speaks {
                 desk.pays(self.credits || !crate::limits::is_everyday(text(&error["message"])));
                 Why::Limit { until: self.limit }
             }
-            _ => Why::Failed(text(&error["message"]).into()),
+            _ => {
+                let (kind, status) = kind_of(error);
+                desk.refuses(status, kind, text(&error["message"]))
+            }
         };
         // It counts over the whole talk, and may say the same count twice.
         let spent = self.before.take().map(|before| {

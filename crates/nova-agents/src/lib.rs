@@ -32,7 +32,7 @@ pub use limits::{Key, who};
 pub use logs::{Are, GROK, Logs, Memo, Reads, Rows, Said, Talk, grok, grok_counts, priced_as};
 use nova_model::health::{Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, Can, Fill, ModelInfo, Ms, Pick, Plan, Rights, Slash, Spent, Wants, Why,
+    AgentInfo, Answer, AskKind, Call, Can, Fill, ModelInfo, Ms, Pick, Plan, Reason, Rights, Slash, Spent, Wants, Why,
 };
 pub use omp::Omp;
 pub use reads::Read;
@@ -454,6 +454,9 @@ pub enum Event {
     /// The limit that ends this turn is one of credits or money, or its program does not say which. An hour can stand beside it all
     /// the same. Only before the end of the turn.
     Pays,
+    /// Why the request failed that ends this turn, where the program or its provider says so. Only right before that end, which
+    /// has the words for it.
+    Refused(Reason),
     /// `text` is the question, `why` its reason. It waits until answered or the turn ends.
     Ask {
         key: String,

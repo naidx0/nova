@@ -19,7 +19,7 @@ use crate::{
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, AtLimit, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER,
-    Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent,
+    Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Reason, Rev, Rights, Row, RunId, SHORTENED, Said, Sent,
     Soon, Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account,
     proof::{self, Measured},
     says_nothing,
@@ -526,6 +526,8 @@ struct Running {
     spent: Option<Spent>,
     /// The limit that it is about to end with is no everyday one.
     pays: bool,
+    /// Why its request failed, when its driver knows.
+    reason: Option<Reason>,
     /// How long only the model was at work, up to that moment.
     writes: (Duration, Instant),
     /// How it sends, where somebody wants to know.
@@ -3219,6 +3221,7 @@ impl Worker {
             plan: None,
             spent: None,
             pays: false,
+            reason: None,
             writes: (Duration::ZERO, Instant::now()),
             pieces,
         };
@@ -3796,6 +3799,7 @@ impl Worker {
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
             Event::Pays => t.pays = true,
+            Event::Refused(reason) => t.reason = Some(reason),
             Event::Used(spans, plan) => {
                 if let Some(live) = &self.live {
                     live.says_used(&host, thing, spans, plan);
@@ -4958,7 +4962,7 @@ impl Running {
     /// Another turn runs now, or is waited for. Nothing of the one before belongs to it.
     fn turns(&mut self, runs: Runs, run: RunId) {
         (self.runs, self.run, self.at, self.beat, self.heard) = (runs, run, now(), now(), Instant::now());
-        (self.plan, self.spent, self.pays) = (None, None, false);
+        (self.plan, self.spent, self.pays, self.reason) = (None, None, false, None);
         self.silent = (runs == Runs::Own).then(|| (Instant::now(), true));
         self.writes = (Duration::ZERO, Instant::now());
         self.parts.clear();

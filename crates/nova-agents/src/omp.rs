@@ -1191,7 +1191,7 @@ impl Speaks {
             "completed" => Why::Done,
             "aborted" => Why::Stopped,
             _ if error["httpStatus"] == 429 => Why::Limit { until: None },
-            _ => Why::Failed(text(&error["message"]).into()),
+            _ => desk.refuses(error["httpStatus"].as_u64(), "", text(&error["message"])),
         };
         let spent = self.spent();
         self.forget();

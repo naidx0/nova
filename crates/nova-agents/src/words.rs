@@ -2,7 +2,7 @@
 
 use base64::Engine;
 use memchr::{memchr2, memmem};
-use nova_model::{Changes, INKED, Ink, Proven, Rights, Step, StepState, Tool, files};
+use nova_model::{Changes, INKED, Ink, Proven, Reason, Rights, Step, StepState, Tool, files};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -13,31 +13,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Why a request got no answer, in two or three words of ours. What a program says of it can be long, and an address or a
-/// name can stand in it. Nothing where that does not say it. `status`: what the server answered, where the program tells.
+/// Why a request got no answer, in two or three words of ours, while its program asks once more.
 pub(crate) fn no_answer(status: Option<u64>, said: &str) -> &'static str {
-    let said = said.to_lowercase();
-    let has = |all: &[&str]| all.iter().any(|it| said.contains(it));
-    let status = status.or_else(|| answered(&said));
-    match status {
-        _ if has(&["usage limit", "usage_limit", "quota"]) => "Limit reached",
-        _ if status == Some(529) || has(&["overload", "at capacity", "high demand"]) => "Overloaded",
-        _ if status == Some(429) || has(&["rate limit", "rate_limit", "too many requests"]) => "Too many requests",
-        Some(500..) => "Server error",
-        _ if has(&["server_error", "server error"]) => "Server error",
-        None if has(&["connect", "network", "socket", "fetch failed", "sending request"]) => "Connection lost",
-        _ => "",
-    }
-}
-
-/// The number of a server where it only stands in words: "503 service unavailable", "API error (status 429 ..".
-fn answered(said: &str) -> Option<u64> {
-    let before = ["", "status", "error", "code", "http"];
-    let mut last = "";
-    said.split(|it: char| !it.is_alphanumeric()).filter(|it| !it.is_empty()).find_map(|word| {
-        let is = before.contains(&std::mem::replace(&mut last, word));
-        word.parse().ok().filter(|it| is && (400..600).contains(it))
-    })
+    Reason::of_again(status, said).short()
 }
 
 /// A browser that is not Nova's, and what an agent wants there.
