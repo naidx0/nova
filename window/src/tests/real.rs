@@ -374,6 +374,38 @@ fn after_other_dots_and_another_card_each_sign_is_on_the_screen_once() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The picture is new right under a title that the system plays, as when the pointer comes over its row, and Windows hears of that
+/// part alone. The title is on the screen all the same.
+#[test]
+fn a_title_stays_on_the_screen_when_the_picture_under_it_is_new() {
+    let Some(mut it) = Real::new(1.0) else { return };
+    // The light went over it, and for a long time nothing of it moves.
+    it.lives(1500);
+    let (mut told, mut wrong) = (String::new(), vec![]);
+    for n in 0..6 {
+        // The picture behind a look is whole, and what comes now is not.
+        it.lives(200);
+        let doc = &mut it.s.window.ui;
+        let titles: Vec<_> = it.signs.out().keys().copied().filter(|it| crate::clock::title(doc, *it)).collect();
+        for title in &titles {
+            let row = doc.closest(*title, ".session").expect("its row");
+            doc.set_style(row, format!("background: rgb({0}, {0}, {0})", 40 + 4 * n));
+        }
+        let drawn = it.drawn;
+        it.lives(60);
+        assert!(!titles.is_empty() && it.drawn > drawn, "{titles:?}, {} pictures", it.drawn - drawn);
+        let (all, ms) = it.compares(&format!("under-it-{n}"));
+        told += &format!("{n}, {ms} ms: {all:.1?}\n");
+        if !all.iter().any(|it| it.0.contains("title-played")) {
+            wrong.push(format!("{n}: the system has only {all:?}"));
+        }
+        wrong.extend(all.iter().filter(|it| it.1 > 40.0 || it.2 > 4.0).map(|it| format!("{n}: {it:.1?}")));
+    }
+    println!("{told}");
+    notes("under-it", &told);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// They go to the system and come back again and again, and somebody watches the screen all the time. No picture lacks one, and
 /// none has one twice: then the sign would be brighter. Its dots are half clear, and twice over each other they have 1.48 to 1.56
 /// of the usual light. 1.5 was allowed here before, so what this looks for was found only now and then.
