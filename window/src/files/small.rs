@@ -26,6 +26,13 @@ pub fn of_page(id: &str, data: &Path) -> PathBuf {
     named(&id, data)
 }
 
+/// Whether nobody began with this one yet, here or in a window before. It is so only once, and where that cannot be written down it is
+/// not so at all. What is left of it on the disk is a name.
+pub fn is_first(id: &str, data: &Path) -> bool {
+    let folder = data.join("small-once");
+    std::fs::create_dir_all(&folder).is_ok() && std::fs::File::create_new(folder.join(hashed(&id))).is_ok()
+}
+
 /// The last one that was made of this page, whatever became of it since.
 pub fn last_of(url: &str, data: &Path) -> Option<Got> {
     let name = std::fs::read_to_string(says_last(url, data)).ok()?;

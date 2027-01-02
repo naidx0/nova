@@ -2219,6 +2219,17 @@ impl Chat {
         turn.find(|i| i.run.is_some() && shown_in(i).is_some()).filter(|_| !self.nova).map(|i| i.n)
     }
 
+    /// The step with which the agent showed what this end of a turn has as its result. That step itself is its own.
+    pub(crate) fn shown_by(&self, id: ItemId) -> Option<ItemId> {
+        let item = self.item(id)?;
+        if shown_in(item).is_some() {
+            return Some(id);
+        }
+        let Body::Ended(Ended { shown: Some(url), .. }) = &item.body else { return None };
+        let same = |it: &Ended| it.shown.as_deref().is_some_and(|it| nova_model::files::one_thing(it, url));
+        self.before(item.n).find(|i| shown_in(i).is_some_and(|it| same(&it.1))).map(|i| i.id)
+    }
+
     /// It goes into the line of the steps around it. What agents say to each other is read, and not counted.
     fn folds(&self, i: &Item) -> bool {
         let own = match &i.body {

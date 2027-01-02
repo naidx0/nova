@@ -60,6 +60,11 @@ fn result<'a>(ended: &'a Ended, answer: &str) -> Option<&'a str> {
 }
 
 impl Desk {
+    /// Where the agent opened the result of this turn for the person, if it did that itself and it is here.
+    pub fn shown_by(&self, thing: ThingId, item: ItemId) -> Option<ItemId> {
+        self.chat(thing)?.shown_by(item)
+    }
+
     pub fn made<'a>(&'a self, thing: ThingId, item: ItemId, ended: &'a Ended) -> Vec<Out<'a>> {
         let whole = !self.chat(thing).is_some_and(Chat::older);
         let words = self.chat(thing).and_then(|it| it.whole_answer(item, str::to_owned)).unwrap_or_default();
