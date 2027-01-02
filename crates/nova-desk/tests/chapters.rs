@@ -249,6 +249,44 @@ fn the_line_that_counts_comes_with_the_fourth_step() {
     assert_eq!(w.sees(), ["Ran 2 commands", "Search the project", "Use Git", "Install packages"]);
 }
 
+/// Three that were over before one could read them keep their places for a second. What comes meanwhile is not seen until one is free, and
+/// then it comes at the bottom: it never stands over older ones, and the line that counts holds none that runs (LEAD, 2 January, #755).
+#[test]
+fn a_new_step_never_stands_over_older_ones() {
+    let quick = |w: &mut Works, call: Call| {
+        let Works(w, t, run) = w;
+        w.all[0].now += 100;
+        w.app.now += 100;
+        let now = w.app.now;
+        w.app.desk.time(now);
+        let item = w.all[0].item(*t, *run, Body::Call(call));
+        w.all[0].write(vec![], vec![item]);
+        w.rest();
+    };
+    let passes = |w: &mut Works, ms: i64| {
+        w.0.app.now += ms;
+        w.0.all[0].now += ms;
+        let now = w.0.app.now;
+        w.0.app.desk.time(now);
+        w.0.rest();
+    };
+    for runs in [true, false] {
+        let mut w = Works::new();
+        for n in 0..3 {
+            quick(&mut w, read(&format!("{n}.ts")));
+        }
+        let state = if runs { CallState::Running } else { CallState::Failed };
+        quick(&mut w, Call { state, result: if runs { "" } else { "1 failed" }.into(), ..ran("npm test") });
+        assert_eq!(w.sees(), ["Read 0.ts", "Read 1.ts", "Read 2.ts"], "it waits for a place");
+        quick(&mut w, read("4.ts"));
+        assert_eq!(w.sees(), ["Read 0.ts", "Read 1.ts", "Read 2.ts"], "and so does the next");
+        passes(&mut w, 2_000);
+        let sees = w.sees();
+        assert_eq!((sees.len(), &*sees[0], &*sees[1], &*sees[3]), (4, "Read 2 files", "Read 2.ts", "Read 4.ts"), "{sees:?}");
+        assert!(sees[2].contains("Run tests"), "{sees:?}");
+    }
+}
+
 /// A clock that somebody sets back holds no step in its place: the new one stands there at once, and not in an hour.
 #[test]
 fn a_step_takes_its_place_also_when_the_clock_was_set_back() {
