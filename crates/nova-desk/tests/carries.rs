@@ -361,7 +361,7 @@ fn how_clear_the_glass_is_comes_along() {
     }
     let mut two = Two::new();
     two.looks(vec![missing(setting("glass", "900"))]);
-    assert_eq!(two.says("glass"), "This Nova has no such setting to bring over");
+    assert_eq!(two.says("glass"), "This version of Nova doesn't have this setting");
 }
 
 /// Only what this Nova knows, by its own words. What each computer has for itself never comes.
