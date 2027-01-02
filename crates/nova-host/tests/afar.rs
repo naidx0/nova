@@ -852,7 +852,7 @@ async fn a_computer_that_is_not_paired_any_more_gets_nothing() {
     until_row(&mut near, there, "at work", |it| it.busy() && !it.line.starts_with("On its way")).await;
     it.wire.paired.store(false, SeqCst);
     let row = until_row(&mut near, there, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
-    assert_eq!((row.mark, &*row.line), (Mark::Stopped, "Desk is not paired any more"));
+    assert_eq!((row.mark, &*row.line), (Mark::Stopped, "Desk was removed from Nova"));
     until(&mut near, "its parent hears that", |s| {
         came(s, it.boss).iter().any(|it| it.contains("may still work there"))
     })

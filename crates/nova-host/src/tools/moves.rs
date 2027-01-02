@@ -100,7 +100,7 @@ pub fn is_over(w: &Write, thing: ThingId) -> Result<Option<String>> {
     let Some(it) = elsewhere.filter(|it| it.is_shut()) else { return Ok(None) };
     let name = plain(it.nick.as_deref().unwrap_or(&it.host.name));
     Ok(Some(match it.way {
-        Leaving::Lost => format!("This was moved to {name}, which is no longer connected."),
+        Leaving::Lost => format!("This was moved to {name}, which was removed from Nova."),
         Leaving::Closed => format!("This continues on {name} as soon as it responds."),
         Leaving::Went => format!("Continued on {name}."),
         Leaving::Waits | Leaving::Goes => format!("Moving to {name}."),
@@ -156,7 +156,7 @@ pub fn wants(
         return refuse(NoCode::Clash, "This already exists.");
     }
     let Some(to) = afar::known(w, &host.me, on)?.filter(|_| on != host.me.id) else {
-        return refuse(NoCode::Missing, "This computer is no longer connected.");
+        return refuse(NoCode::Missing, "That computer was removed from Nova.");
     };
     stands(w, thing, &Goes { to, new, now: false, is: Leaving::Waits })?;
     host.moves.news.notify_one();

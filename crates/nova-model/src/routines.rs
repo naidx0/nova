@@ -245,7 +245,7 @@ impl When {
                 }
             }
             Self::Red => "when a check fails".into(),
-            Self::Review => "when someone requests a review".into(),
+            Self::Review => "when someone asks for a review".into(),
             Self::Unknown(_) => "at a time this version of Nova doesn't support".into(),
         }
     }
@@ -599,6 +599,9 @@ mod tests {
         ] {
             assert_eq!(When::read(&when.words()), Some(when.clone()), "{}", when.words());
         }
+        // The window sends the sentence back, maybe to an engine of 0.0.13, and that one knows these alone.
+        let older = ["when somebody asks for a review", "when someone asks for a review"];
+        assert!(older.contains(&&*When::Review.words()), "{}", When::Review.words());
         assert_eq!(at(&[0, 4], 570).words(), "Mondays and Fridays at 9:30");
         assert_eq!(twice(&[], &[1020, 540]).words(), "every day at 9:00 and 17:00");
         let half = |it: u16| format!("{} {}", it / 60 % 12, if it < 720 { "AM" } else { "PM" });

@@ -8,7 +8,8 @@ use crate::{
 use nova_agents::{Event, Tell};
 use nova_host::Limits;
 use nova_model::*;
-use std::time::Duration;
+use serde_json::json;
+use std::{sync::Arc, time::Duration};
 
 const NONE: Duration = Duration::ZERO;
 const ENDS: &str = "It ends with the last finished answer.";
@@ -504,31 +505,47 @@ async fn a_command_first_does_not_keep_it_from_hearing_where_it_is() {
     assert!(hears(&mut w, new, &mut it, "and now").await.contains("never write there"));
 }
 
+/// A session with one turn in it, whose agent an older Nova told these two: the first at its start, the other with a message.
+async fn told_before(folder: &std::path::Path, a: &Arc<Puppet>, programs: &mut Programs, agent: &str) -> Told {
+    let host = Here::tools(folder, &[a]);
+    let mut w = Window::open(folder);
+    let [start, later] = [(); 2].map(|()| MemoryId::new());
+    let all = [(start, "Invoices are written in teal."), (later, "Receipts never have a logo.")];
+    for (id, text) in all {
+        w.ok(Act::Remember { id, text: text.into(), folder: None, at: None }).await;
+    }
+    let (thing, p) = shop(&mut w, programs, agent, Some("p1")).await;
+    drop((p, host));
+    let mut store = nova_store::Store::open(&folder.join("nova.db")).unwrap();
+    for ((id, text), when) in all.into_iter().zip(["told", "told_since"]) {
+        let it = uuid::Uuid::new_v5(&id.0, text.as_bytes());
+        store.write(nova_store::Keep::Disk, |w| w.keep(when, thing.0, Some(&json!({agent: [it]})))).unwrap();
+    }
+    drop(store);
+    let host = Here::tools(folder, &[a]);
+    let mut w = Window::open(folder);
+    w.look_at(thing).await;
+    (host, w, thing, start, later)
+}
+
+type Told = (Here, Window, ThingId, MemoryId, MemoryId);
+
 /// Its agent knows what the first one was told of memory, in its copy of that talk. What the person has forgotten goes there too.
 #[tokio::test]
 async fn what_i_have_forgotten_is_gone_in_a_fork_as_in_the_first_one() {
-    let folder = tempfile::tempdir().unwrap();
     // The first of them hears its start anew each time, and has in its talk only what came with a message.
-    let (a, mut ones) = Puppet::new("a", NONE);
-    let (b, mut others) = Puppet::new("goes on", NONE);
-    let _host = Here::tools(folder.path(), &[&a, &b]);
-    let mut w = Window::open(folder.path());
-    for (agent, programs) in [("a", &mut ones), ("goes on", &mut others)] {
-        let knows = |id, text: &str| Act::Remember { id, text: text.into(), folder: None, at: None };
-        let (start, later) = (MemoryId::new(), MemoryId::new());
-        w.ok(knows(start, "Invoices are written in teal.")).await;
-        let (thing, mut p) = shop(&mut w, programs, agent, Some("p1")).await;
-        assert!(p.about.contains("teal"), "{}", p.about);
-        w.ok(knows(later, "Receipts never have a logo.")).await;
-        let text = hears(&mut w, thing, &mut p, "Do receipts have a logo?").await;
-        assert!(text.contains("never have a logo"), "{text}");
+    for agent in ["a", "goes on"] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new(agent, NONE);
+        let (_host, mut w, thing, _, later) = told_before(folder.path(), &a, &mut programs, agent).await;
         let (before, keeps) = (fork(&mut w, thing).await, fork(&mut w, thing).await);
         // As long as all of it holds its agent goes on with all that it knew.
         w.say(keeps, "go on").await;
         let mut it = programs.next().await;
         assert!(it.resume.as_deref().is_some_and(|it| it.starts_with("fork:")), "{:?}", it.resume);
+        assert_eq!(it.about.contains("teal"), agent == "a", "{}", it.about);
         it.answer("On.").await;
-        w.ended(keeps, 3).await;
+        w.ended(keeps, 2).await;
         w.ok(Act::Forget { id: later, at: None }).await;
         let after = fork(&mut w, thing).await;
         for fork in [before, after, keeps] {
@@ -537,7 +554,15 @@ async fn what_i_have_forgotten_is_gone_in_a_fork_as_in_the_first_one() {
             assert_eq!(it.resume, None, "{agent}");
             assert!(it.about.contains("4711") && !it.about.contains("never have a logo"), "{}", it.about);
         }
+        // What was told at the start as well.
+        let other = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new(agent, NONE);
+        let (_host, mut w, thing, start, _) = told_before(other.path(), &a, &mut programs, agent).await;
+        let new = fork(&mut w, thing).await;
         w.ok(Act::Forget { id: start, at: None }).await;
+        w.say(new, "go on").await;
+        let it = programs.next().await;
+        assert_eq!((it.resume.is_some(), it.about.contains("teal")), (agent == "a", false), "{agent}: {}", it.about);
     }
 }
 
@@ -546,15 +571,11 @@ async fn what_i_have_forgotten_is_gone_in_a_fork_as_in_the_first_one() {
 async fn who_keeps_the_start_of_the_first_one_hears_in_a_fork_what_holds_now() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("keeps", NONE);
-    let _host = Here::tools(folder.path(), &[&a]);
-    let mut w = Window::open(folder.path());
-    let id = MemoryId::new();
-    w.ok(Act::Remember { id, text: "Invoices are written in teal.".into(), folder: None, at: None }).await;
-    let (thing, _p) = shop(&mut w, &mut programs, "keeps", Some("p1")).await;
+    let (_host, mut w, thing, start, _) = told_before(folder.path(), &a, &mut programs, "keeps").await;
     let (same, other) = (fork(&mut w, thing).await, fork(&mut w, thing).await);
     for (new, changed) in [(same, false), (other, true)] {
         if changed {
-            w.ok(Act::Forget { id, at: None }).await;
+            w.ok(Act::Forget { id: start, at: None }).await;
         }
         w.say(new, "go on").await;
         let mut it = programs.next().await;

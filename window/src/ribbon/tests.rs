@@ -719,7 +719,7 @@ const SIGNS: [(&str, Option<Icon>); 12] = [
     ("services", Some(Icon::Plug)),
     ("letters", Some(Icon::Inbox)),
     ("passwords", Some(Icon::Key)),
-    ("memory", Some(Icon::Brain)),
+    ("memory", Some(Icon::Memories)),
 ];
 
 /// Where a sign floats: how large the card is, how large the sign, and how far down its middle.

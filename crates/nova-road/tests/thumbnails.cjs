@@ -244,7 +244,7 @@ test("a picture not seen yet says which computer has it while that is away, and 
     const page = await phone(t)
     const says = () => page.evaluate(() => [...document.querySelectorAll(".shot>i")].slice(0, 3).map(it => it.textContent))
     await answers(page, "Away")
-    assert.deepEqual([await says(), await page.evaluate(() => requests.length)], [Array(3).fill("On Studio, which is away"), 0])
+    assert.deepEqual([await says(), await page.evaluate(() => requests.length)], [Array(3).fill("On Studio, which is offline"), 0])
     if (process.env.NOVA_PICTURES) {
         mkdirSync(process.env.NOVA_PICTURES, {recursive:true})
         await page.screenshot({path:join(process.env.NOVA_PICTURES, "phone-pictures-away.png")})

@@ -1080,7 +1080,7 @@ fn goes_on(thing: ThingId, before: &[String], out: Option<&GoesOut>) -> Result<D
     let Some((head, [_, rest @ ..])) = all else { return Err("This branch has no remote to push to.".into()) };
     // Of very many only the newest are named.
     if rest.len() > before.len() || !before.starts_with(rest) || rest.len() < before.len().min(LOGGED - 1) {
-        return Err("Not pushed. Someone else committed too. Commit again to push.".into());
+        return Err("Not pushed. Someone else committed too. Check the commits, then click Push.".into());
     }
     Ok(DoChanges::Push { thing, head: head.clone() })
 }

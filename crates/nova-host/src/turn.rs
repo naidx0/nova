@@ -2613,7 +2613,7 @@ impl Worker {
         }
         if !agent.holds(rights) {
             let what = if rights == Rights::Reads { "only read" } else { "ask before commands" };
-            let instead = "Choose another agent, or allow everything in Settings.";
+            let instead = "Choose another agent, or set Agent permissions to Bypass in Settings.";
             return no(format!("{name} can't be set to {what}. {instead}"));
         }
         if alone && !agent.keeps_to_the_folder() {

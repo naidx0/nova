@@ -1,9 +1,9 @@
-//! What Nova remembers: plain sentences that later threads get to see.
+//! What Nova remembers: plain sentences that Nova itself is told, and that any other session finds when it looks.
 
 use crate::{
     Host,
     decisions::{self, shared, topics},
-    foreign, routines,
+    errands, foreign, routines,
     tools::{Me, data, did, folder_of, given, inside, key, plain, refuse, with_mark},
 };
 use nova_agents::Agent;
@@ -252,7 +252,13 @@ impl Text {
 /// What the agent of a thread is told at its start. One that goes on with its talk still knows what came with a message.
 /// `keeps`: and it hears nothing else at such a start, see `Agent::keeps_start`.
 pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, keeps: bool, to: &mut Text) -> Result<()> {
-    let mut all = told(w, me)?;
+    // In a copy of another talk stands what was told in that one.
+    let goes_on = goes_on || w.talk(me.thing.id, agent)?.0.as_deref().and_then(nova_agents::original).is_some();
+    if !goes_on {
+        // It begins anew and knows nothing of what it was told.
+        hears(w, me, START, agent, HashSet::new())?;
+    }
+    let mut all = told(w, me, agent)?;
     // The same as at its start, letter for letter: one other letter there, and its provider reads all of the talk anew.
     // What came since goes with a message. When one of them is gone it is another beginning anyway, and so the best one.
     let start = heard(w, me.thing.id, START, agent)?;
@@ -265,22 +271,16 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, keeps: bool, t
     let mut had = HashSet::new();
     if goes_on {
         had = heard(w, me.thing.id, SINCE, agent)?;
-        had.extend(start.iter().copied());
+        had.extend(start);
     }
     let (lines, new, gives) = tells(w, me, all, MEMORY, usize::MAX, &had, to)?;
     w.keep(GIVES, me.thing.id.0, Some(&gives).filter(|it| !it.is_empty()))?;
-    // In a copy of another talk stands what was told at the start of that one.
-    let copies = w.talk(me.thing.id, agent)?.0.as_deref().and_then(nova_agents::original).is_some();
-    let other = if goes_on { !holds } else { copies && !start.is_empty() && start != new };
     hears(w, me, START, agent, new)?;
     if !goes_on {
-        hears(w, me, SINCE, agent, HashSet::new())?;
-    }
-    if !goes_on && !copies {
-        hears(w, me, THERE, agent, HashSet::new())?;
+        [SINCE, THERE].iter().try_for_each(|when| hears(w, me, when, agent, HashSet::new()))?;
     }
     if !goes_on || !holds {
-        hears(w, me, ANEW, agent, HashSet::from_iter((other && keeps).then_some(me.thing.id.0)))?;
+        hears(w, me, ANEW, agent, HashSet::from_iter((goes_on && keeps).then_some(me.thing.id.0)))?;
     }
     if !lines.is_empty() {
         // Whoever wrote a sentence cannot know which session hears it, and so not this mark either.
@@ -293,7 +293,7 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, keeps: bool, t
 
 /// What goes with a message: what is remembered about its words, as far as this agent did not hear it here yet.
 pub fn fits(w: &mut Write, me: &Me, agent: &str, message: &str, to: &mut Text) -> Result<()> {
-    let all = told(w, me)?;
+    let all = told(w, me, agent)?;
     let start = heard(w, me.thing.id, START, agent)?;
     if !heard(w, me.thing.id, ANEW, agent)?.is_empty() {
         [ANEW, SINCE].iter().try_for_each(|when| hears(w, me, when, agent, HashSet::new()))?;
@@ -400,9 +400,14 @@ pub fn wish(text: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric()).filter(short).any(|word| is(&word.to_lowercase()))
 }
 
-/// What an agent here may be told by itself. The main one gets what is about a project from its search.
-fn told(w: &Write, me: &Me) -> Result<Vec<Memory>> {
+/// What an agent here may be told by itself. That is for Nova alone, which gets what is about a project from its search.
+/// Any other session keeps what an older Nova told it at its start, and is told nothing more.
+fn told(w: &Write, me: &Me, agent: &str) -> Result<Vec<Memory>> {
     let mut all = known(w, me)?;
+    if !errands::is_nova(&me.thing) {
+        let start = heard(w, me.thing.id, START, agent)?;
+        all.retain(|m| start.contains(&wording(m)));
+    }
     let sleeps = |m: &Memory| w.now - m.used > SLEEPS && m.from.is_some() && !m.learned && !wish(&m.text);
     all.retain(|m| !(me.nova && m.folder.is_some() || sleeps(m)));
     Ok(all)
@@ -510,10 +515,10 @@ pub fn heard_too(w: &mut Write, from: ThingId, to: ThingId, name: &str, agent: &
     let start = heard(w, from, START, name)?;
     let mut all = heard(w, from, SINCE, name)?;
     all.extend(heard(w, from, THERE, name)?);
-    if !agent.hears_anew() {
-        all.extend(start);
-    } else if agent.keeps_start() {
+    if agent.hears_anew() {
         hears_in(w, to, START, name, start)?;
+    } else {
+        all.extend(start);
     }
     hears_in(w, to, THERE, name, all)
 }

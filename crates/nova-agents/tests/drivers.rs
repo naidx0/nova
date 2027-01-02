@@ -2736,7 +2736,7 @@ async fn a_codex_that_refuses_the_old_word_asks_before_commands_all_the_same() {
         let mut talk = of(FAKES[1], Rights::Asks, start).await;
         talk.say("rights").await;
         let lines = talk.until(|line| line.starts_with("gone")).await;
-        let expect = "gone Failed(\"Codex can't be set to ask before commands. Choose another agent, or allow everything in Settings.\")";
+        let expect = "gone Failed(\"Codex can't be set to ask before commands. Choose another agent, or set Agent permissions to Bypass in Settings.\")";
         assert_eq!(lines.last().unwrap(), expect, "{start}");
     }
 }
@@ -4600,7 +4600,7 @@ async fn devin_is_never_let_loose() {
                 let mut talk = of(FAKES[at], rights, start).await;
                 talk.say("hello").await;
                 let lines = told(talk.turn().await);
-                let instead = "Choose another agent, or allow everything in Settings.";
+                let instead = "Choose another agent, or set Agent permissions to Bypass in Settings.";
                 assert_eq!(lines, [format!("ended Failed(\"{name} {says}. {instead}\")")], "{start}");
             }
         }

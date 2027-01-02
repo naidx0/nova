@@ -1806,7 +1806,7 @@ fn a_session_is_named_anew_from_its_menu_and_agents_name_none_when_it_is_off() {
     s.key(Key::Enter, Modifiers::default());
     s.until("the person's name", |s| row(s, "Mine").is_some() && row(s, &name).is_none());
     s.press_with(row(&s, "Mine").unwrap(), PointerButton::Secondary);
-    s.choose("Suggest a new name");
+    s.choose("Rename automatically");
     // Its agent has none, so it is the one of its first words.
     s.until("another name", |s| row(s, &name).is_some() && row(s, "Mine").is_none());
 
@@ -1841,7 +1841,7 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
     assert_eq!(
         groups,
         [
-            vec!["RenameF2", "Suggest a new name", "Pin", "Copy link", "Fork"],
+            vec!["RenameF2", "Rename automatically", "Pin", "Copy link", "Fork"],
             // Its tab is one of two, so it can go into a window of its own.
             vec!["Send to…", "Move to new window", "Open beside", "Add to group", "Lines per session"],
             vec![nova_desk::words::SETTLE, "Delete"]

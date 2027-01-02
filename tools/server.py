@@ -449,7 +449,7 @@ def all_of_it(folder):
 
     step("a stop holds, and a start brings it all back")
     nova("server", "stop")
-    until("the word of it", lambda: any("was quit" in it for it in window.byes))
+    until("the word of it", lambda: any("was closed on this computer" in it for it in window.byes))
     is_so(not all_that_run("server"), "nothing runs")
     nova("server", "start")
 

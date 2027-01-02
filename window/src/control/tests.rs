@@ -1433,7 +1433,8 @@ fn a_sentence_that_an_agent_used_says_where_it_came_from_too() {
     let mut s = Screen::new();
     s.window.nova.act(|d| _ = d.remember(0, "Short answers", None));
     s.until("it is known", |s| s.window.nova.desk.memories().len() == 1);
-    s.say("say Bread");
+    // A session has it when it looks for it.
+    s.say("tool find {\"words\":\"short answers\"}\nsay Bread");
     s.until("an agent got it", |s| s.window.nova.desk.memories()[0].by.is_some());
     memory(&mut s);
     memory::reads(&mut s);
@@ -2022,7 +2023,7 @@ fn what_is_to_do_is_a_tile_and_all_of_the_connections_ends_on_one_edge() {
     connected(&mut s);
     s.until("who is signed out", |s| hears(s, "Grok Build, not signed in, needs you"));
     s.adds("#add-agent");
-    s.until("the one that is not here", |s| hears(s, "Codex, not installed, uses your ChatGPT plan"));
+    s.until("the one that is not here", |s| hears(s, "Codex, not installed, works with a ChatGPT plan"));
     s.home();
     for (wide, high) in [(1440.0, 1100.0), (860.0, 1100.0), (480.0, 1100.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
@@ -2098,7 +2099,7 @@ fn pictures_of_the_six_in_the_connections() {
     connected(&mut s);
     s.until("GitHub", |s| hears(s, "GitHub, not signed in, needs you"));
     s.adds("#add-agent");
-    s.until("who is not here", |s| hears(s, "Grok Build, not installed, uses your SuperGrok plan"));
+    s.until("who is not here", |s| hears(s, "Grok Build, not installed, works with a SuperGrok plan"));
     for dark in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", dark));
         s.shots(&format!("six-connections-{dark}"), &[(480.0, 800.0), (860.0, 1100.0), (1440.0, 1100.0)], 400.0);
@@ -2142,7 +2143,7 @@ fn without_an_agent_the_rows_say_how_one_gets_one() {
     // None of them is there, so they stand first on the page and not among what one has.
     assert_eq!(s.each(".shop-head"), ["No agents installed yet", "Services", "Computers"]);
     assert!(s.all("#check").is_empty(), "there is nothing to check");
-    s.until("it was looked for", |s| hears(s, "Claude Code, not installed, uses your Claude plan"));
+    s.until("it was looked for", |s| hears(s, "Claude Code, not installed, works with a Claude plan"));
     assert!(s.all("#add-agent").is_empty(), "all of them stand there already");
     s.press("#does-program-2");
     assert!(crate::terminal::tests::first(&s)[0].contains("https://chatgpt.com/codex/"));
@@ -2208,7 +2209,7 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         connected(s);
         s.until(says, |s| hears(s, says));
     };
-    s.until("what it needs", |s| hears(s, "OMP, no account or model yet, needs you"));
+    s.until("what it needs", |s| hears(s, "OMP, needs an account or model, needs you"));
     for (press, plan, begins, models, says) in [
         ("Choose", 0, ["ChatGPTYour plan", CLAUDE], &[gpt][..], "OMP, uses ChatGPT"),
         ("Add a plan", 1, ["ChatGPTSigned in", CLAUDE], &[gpt, opus], "OMP, uses ChatGPT and Claude"),
@@ -2285,7 +2286,7 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     };
     assert_eq!(agents(&s), ["Pretend, signed in, Default", "Claude Code, signed in"]);
     s.adds("#add-agent");
-    s.until("the one that is not here", |s| hears(s, "Codex, not installed, uses your ChatGPT plan"));
+    s.until("the one that is not here", |s| hears(s, "Codex, not installed, works with a ChatGPT plan"));
     assert_eq!(s.act_says("#program-2"), "Install");
     s.home();
     s.run(400.0);
@@ -2353,7 +2354,7 @@ fn what_one_has_stands_before_what_one_could_have_and_the_field_is_on_top() {
     s.window.ui.scroll_into_view(add, stencil_ui::ScrollBlock::Center);
     s.run(300.0);
     s.adds("#add-agent");
-    s.until("those that are not here", |s| hears(s, "Codex, not installed, uses your ChatGPT plan"));
+    s.until("those that are not here", |s| hears(s, "Codex, not installed, works with a ChatGPT plan"));
     assert!(!s.says(".shop").contains("Default"), "one alone is always the usual one");
     s.home();
     assert_eq!(s.each(".shop-head"), ["Services", "Agents", "Computers"]);
@@ -6103,7 +6104,7 @@ fn the_settings_say_that_there_is_no_telemetry_and_whom_nova_asks() {
     }
 }
 
-/// "In every program" stood right over "Nova over every program".
+/// "In every program" stood right over "Nova over other apps".
 #[test]
 fn no_heading_of_the_keys_says_what_its_line_says() {
     let mut s = Screen::new();

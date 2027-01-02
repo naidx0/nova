@@ -56,7 +56,7 @@ pub fn plan_waits() -> Screen {
     let mut s = easter("ran ls shop => 4 files\nlimit 209", "limit reached");
     s.window.nova.focus_box();
     s.say("Look at the prices too");
-    s.until("it waits for its plan", |s| s.says(".talk-now").contains("Plan resets"));
+    s.until("it waits for its plan", |s| s.says(".talk-now").contains("Limit resets"));
     s.run(900.0);
     s
 }
