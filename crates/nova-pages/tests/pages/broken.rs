@@ -3,14 +3,20 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use nova_pages::*;
 
 use crate::world;
 
+/// A port at which nobody answers, and that is still free when somebody takes it seconds later. One that the system gives out goes
+/// to the next who asks for any, and every page that loads does.
 fn free() -> u16 {
-    TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port()
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let mut some = (0..1_000).map(|_| (std::process::id() % 12_000) * 7 + NEXT.fetch_add(1, Ordering::Relaxed));
+    let of = |n: u32| 20_000 + (n % 12_000) as u16;
+    some.find(|n| TcpListener::bind(("127.0.0.1", of(*n))).is_ok()).map(of).expect("a port")
 }
 
 /// "On Windows it looks like it's loading Edge." Nova says why, once, and the page is there as soon as somebody answers.
