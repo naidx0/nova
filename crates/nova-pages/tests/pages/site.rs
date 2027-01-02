@@ -122,6 +122,8 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
         let Some((name, value)) = line.trim().split_once(':') else { break };
         heads.insert(name.to_lowercase(), value.trim().to_owned());
     }
+    // The Nova that these tests run in looks at each port that they open. Every engine says its name.
+    heads.get("user-agent")?;
     let long = heads.get("content-length").and_then(|n| n.parse().ok()).unwrap_or(0);
     let mut body = vec![0; long];
     reader.read_exact(&mut body).ok()?;
