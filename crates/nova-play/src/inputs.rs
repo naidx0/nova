@@ -194,7 +194,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         // With one head there is nothing to put before another.
         Heads => {
             let id = desk.own_novas().find(|it| it.0 == home).expect("its computer").1.id;
-            let heads = Sorted { by: SortedBy::Hand, hand: vec![name], at: i64::from(index as u32) };
+            let heads = Sorted { by: SortedBy::Hand, hand: vec![name], at: i64::from(index as u32), rev: 0 };
             return send(act(Act::Heads { id, heads }), None);
         }
         Names => desk.name_or_not(),

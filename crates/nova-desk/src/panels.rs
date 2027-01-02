@@ -177,7 +177,7 @@ impl Desk {
 
     fn sorts(&mut self, by: SortedBy, hand: Vec<String>) {
         let at = self.now.max(self.sorted().map_or(0, |it| it.at + 1));
-        let panels = Sorted { by, hand, at };
+        let panels = Sorted { by, hand, at, rev: 0 };
         for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
             self.act(id.0, Act::Panels { id, panels: panels.clone() });
         }

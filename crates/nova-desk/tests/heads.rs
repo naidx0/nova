@@ -379,7 +379,7 @@ fn of_two_orders_of_the_same_moment_all_take_the_same_one() {
 fn an_order_from_the_end_of_all_time_is_none() {
     for from_a_window in [false, true] {
         let mut w = world(1);
-        let heads_then = Sorted { by: SortedBy::Hand, hand: vec!["Taxes".into()], at: Ms::MAX };
+        let heads_then = Sorted { by: SortedBy::Hand, hand: vec!["Taxes".into()], at: Ms::MAX, rev: 0 };
         if from_a_window {
             let bytes = serde_json::to_vec(&serde_json::json!({ "heads": heads_then })).unwrap();
             w.app.desk.hear_shared("taste", &bytes);
@@ -401,7 +401,7 @@ fn names_that_are_gone_make_room_for_those_that_show() {
     let mut w = world(1);
     let (nova, at) = (w.app.desk.nova().unwrap(), w.app.now);
     let hand = (0..2_000).map(|n| format!("Gone {n}")).collect();
-    w.all[0].change(nova, |it| it.heads = Some(Sorted { by: SortedBy::Hand, hand, at }));
+    w.all[0].change(nova, |it| it.heads = Some(Sorted { by: SortedBy::Hand, hand, at, rev: 0 }));
     w.rest();
     puts(&mut w, "", None);
     w.rest();
@@ -447,26 +447,44 @@ fn what_can_be_in_a_group_does_not_depend_on_what_one_sees() {
     assert_eq!([settled, helper, inside, nova, ThingId::new()].map(can), [false; 5]);
 }
 
-/// The last valid millisecond must remain a manual order after another move or rename.
+/// The last valid millisecond must remain a manual order after any move, lower-sorting rename, or removal.
 #[test]
 fn heads_at_the_last_valid_millisecond_stay_valid() {
-    for rename in [false, true] {
+    for case in ["move-higher", "move-default", "rename-higher", "rename-lower", "drop"] {
         let mut w = world(1);
         let nova = w.app.desk.nova().unwrap();
-        let last = 253_402_300_799_999;
-        let order = Sorted { by: SortedBy::Hand, hand: vec!["Print".into()], at: last };
+        let last = Sorted::LAST;
+        let order = Sorted { by: SortedBy::Hand, hand: vec!["Print".into()], at: last, rev: 0 };
         w.all[0].change(nova, |it| it.heads = Some(order));
         w.rest();
-        if rename {
-            w.app.desk.rename_group("Print", "Zebra");
-            w.act();
-        } else {
-            puts(&mut w, "Website", Some("Print"));
+        match case {
+            "move-higher" => puts(&mut w, "Website", Some("Print")),
+            "move-default" => puts(&mut w, "", Some("Print")),
+            "rename-higher" => {
+                w.app.desk.rename_group("Print", "Zebra");
+                w.act();
+            }
+            "rename-lower" => {
+                w.app.desk.rename_group("Print", "Apple");
+                w.act();
+            }
+            "drop" => {
+                w.app.desk.drop_group("Print");
+                w.act();
+            }
+            _ => unreachable!(),
         }
         w.rest();
         let order = kept(&w, 0).expect("the engine kept the manual order");
-        assert_eq!(order.at, last, "rename {rename}: clamp below the invalid sentinel");
-        assert!(order.rank().is_some(), "rename {rename}: a manual order still counts");
-        assert!(order.hand.iter().any(|it| it == if rename { "Zebra" } else { "Website" }));
+        assert_eq!((order.at, order.rev), (last, 1), "{case}: advance rev at LAST");
+        assert!(order.rank().is_some(), "{case}: a manual order still counts");
+        match case {
+            "move-higher" => assert_eq!(order.hand, ["Website", "Print"]),
+            "move-default" => assert_eq!(order.hand, ["", "Print"]),
+            "rename-higher" => assert_eq!(order.hand, ["Zebra"]),
+            "rename-lower" => assert_eq!(order.hand, ["Apple"]),
+            "drop" => assert!(order.hand.is_empty(), "{order:?}"),
+            _ => unreachable!(),
+        }
     }
 }

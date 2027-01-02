@@ -499,6 +499,13 @@ pub struct Sorted {
     /// When the person chose it: of two the later one counts, on each of their computers.
     #[serde(default)]
     pub at: Ms,
+    /// Advances when an edit is made at `LAST` so a later edit always outranks its predecessor regardless of group names.
+    #[serde(default, skip_serializing_if = "zero_rev")]
+    pub rev: u64,
+}
+
+fn zero_rev(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Sorted {
@@ -509,8 +516,8 @@ impl Sorted {
 
     /// Of two the higher one counts, wherever they meet: the later one, and of the same moment always the same one.
     /// Nothing: it counts nowhere.
-    pub fn rank(&self) -> Option<(Ms, &[String])> {
-        (self.at < Self::NEVER).then_some((self.at, &*self.hand))
+    pub fn rank(&self) -> Option<(Ms, u64, &[String])> {
+        (self.at < Self::NEVER).then_some((self.at, self.rev, &*self.hand))
     }
 }
 

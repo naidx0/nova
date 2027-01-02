@@ -366,6 +366,12 @@ pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Opt
     {
         return Some(Over::new(nova, To::Place(id.clone()), "Into a new group", *r, was));
     }
+    if let Below::Fold(r) = at
+        && matches!(hold, Hold::Bundle(_))
+        && left::can_begin(nova, Some(hold))
+    {
+        return Some(is_over(nova, To::List, HOLD_STILL.into(), *r, "lands gives-light over-row", was));
+    }
     // A group of tabs stays in its row.
     let it = moving::view(nova, hold).filter(|_| !matches!(hold, Hold::Bundle(_)))?.thing()?;
     // An empty new tab is nothing yet that somebody could have.
