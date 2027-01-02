@@ -55,6 +55,11 @@ fn each_of(looks: &[&'static str], entry: &'static str, makes: impl Fn() -> Scre
             let mut s = makes();
             s.window.nova.act(|d| _ = d.set("frame", look));
             s.window.ui.set_viewport(wide, high, 2.0);
+            if matches!(*look, "flat" | "light") {
+                s.run(200.0);
+                let root = s.window.ui.root();
+                s.window.ui.add_class(root, look);
+            }
             s.over_nothing();
             s.run(600.0);
             let clock = s.folder().join("clock");
@@ -3315,5 +3320,47 @@ fn who_worked_for_nova() {
             s.says(".row-answer").contains("You owe") && !s.window.nova.desk.paper(of).works
         });
         it.shot("2-both-are-done");
+    });
+}
+
+/// 196: two more looks beside today's.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_two_more_looks() {
+    const PRICES: &str = "Which prices change for the summer?";
+    const LETTER: &str = "Write to the oven maker about the new door.";
+    let answer = "Three prices change on June 1. All others stay.\\n\\n| Bread | Now | Summer |\\n|---|---|---|\\n| Rye | 4.20 | 4.40 |\\n| Spelt | 5.10 | 5.40 |\\n| Focaccia | 3.80 | 3.60 |\\n\\nThe page and the till both read `prices.toml`, so one change is enough. Should I change it now, or on May 31 in the evening?";
+    each_of(&["night", "flat", "light"], "196", shop, |it| {
+        it.s.key(Key::Char('t'), CTRL);
+        it.s.run(300.0);
+        let work = "read letters/oven-maker.md\nread letters/offer.md\nread prices.toml\nbetween\nsay I have the last two letters to them and begin with the offer.\nhold";
+        let prices = format!("read prices.toml\nread till/rates.ts\nsearch summer\nsay {answer}");
+        plays(it.s.folder(), &[(LETTER, work), (PRICES, &prices)]);
+        it.s.say(LETTER);
+        it.s.until("it works", |s| s.says(".answer").contains("the offer"));
+        let of = it.s.window.nova.here().unwrap();
+        it.s.window.nova.act(|d| d.rename(of, "Letter to the oven maker"));
+        it.s.key(Key::Char('t'), CTRL);
+        it.s.run(300.0);
+        it.s.say(PRICES);
+        it.s.until("an answer", |s| s.says(".pane.on .answer").contains("May 31"));
+        let prices = it.s.window.nova.here().unwrap();
+        it.s.window.nova.act(|d| d.rename(prices, "Summer prices"));
+        it.s.run(1500.0);
+        it.shot("1-answer");
+        it.s.window.nova.act(|d| d.go(View::Thing(of)));
+        it.s.run(1500.0);
+        it.shot("2-works");
+        it.s.window.nova.act(|d| d.typed(of, "And ask for the price with the old door taken away"));
+        if it.press(&[&format!("#plus-{of}")]) {
+            it.shot("3-plus");
+            it.escape();
+        }
+        it.s.window.nova.act(|d| d.typed(of, ""));
+        it.s.key(Key::Char('t'), CTRL);
+        it.s.run(600.0);
+        it.shot("4-new-tab");
+        it.opens(List::Appearance);
+        it.shot("5-settings");
     });
 }

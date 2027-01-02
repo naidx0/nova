@@ -49,11 +49,11 @@ textarea:focus-visible, input:focus-visible { outline: 0; }
 .act { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--r-pill); background: var(--soft); font: var(--name); color: var(--words); white-space: nowrap; }
 .act:hover { background: var(--soft-on); }
 .act.main { background: var(--words); color: var(--on-white); }
-.act.main:hover { background: #fff; }
+.act.main:hover { background: var(--send); }
 .act.large { height: 36px; padding: 0 16px; }
 /* The likely answer to a question, at the box and in the Inbox: only lighter than the others, and its number is white. */
-:is(.over-box .pill, .need-answer).main { background: rgb(255 255 255 / 22%); color: var(--words); }
-:is(.over-box .pill, .need-answer).main:hover { background: rgb(255 255 255 / 30%); }
+:is(.over-box .pill, .need-answer).main { background: color-mix(in srgb, var(--ink) 22%, transparent); color: var(--words); }
+:is(.over-box .pill, .need-answer).main:hover { background: color-mix(in srgb, var(--ink) 30%, transparent); }
 .pill:focus-visible { outline-offset: -2px; }
 .act.bare { padding: 0 10px; border-radius: var(--r-row); background: none; font: var(--interface); color: var(--words2); }
 .act.bare:hover, .act.bare[aria-expanded="true"] { background: var(--under); }
@@ -258,4 +258,4 @@ button.head:hover, button.head.here { background: var(--raised); }
 .on-air .ico { width: 14px; height: 14px; }
 .on-air:hover { background: var(--bad-fill-hover); }
 /* A folder or files are over the window and can be let go. */
-.window-takes::after { content: ""; position: absolute; inset: 0; background: rgb(255 255 255 / 5%); pointer-events: none; }
+.window-takes::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--ink) 5%, transparent); pointer-events: none; }

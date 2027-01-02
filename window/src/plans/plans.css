@@ -99,7 +99,7 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 /* The room for it ends where the words may end. */
 .plan-names .fades { margin-right: 0; }
 .over-box .plan-starts .act.main { min-width: 96px; background: var(--words); color: var(--on-white); }
-.over-box .plan-starts .act.main:hover { background: #fff; }
+.over-box .plan-starts .act.main:hover { background: var(--send); }
 
 .plan-glass { width: min(376px, calc(100vw - 16px)); max-height: min(560px, calc(100vh - 16px)); display: flex; flex-direction: column; padding: 6px; }
 .plan-glass.of-rules { width: min(400px, calc(100vw - 16px)); }
@@ -110,7 +110,7 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 .plan-list-all { --head-out: -10px -8px 0; }
 .plan-list-all { min-height: 0; display: flex; flex-direction: column; }
 .plan-tick { flex: none; display: grid; place-items: center; width: 15px; height: 20px; }
-.plan-folder { margin: 0 6px 4px; padding: 5px 8px; border-radius: 7px; background: rgb(255 255 255 / 6%); font: var(--placed); }
+.plan-folder { margin: 0 6px 4px; padding: 5px 8px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 6%, transparent); font: var(--placed); }
 .plan-folder .pl-field { min-height: 0; }
 .plan-gap { height: 6px; }
 .plan-counts { margin: 0 10px 4px; }

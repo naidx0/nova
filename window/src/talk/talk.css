@@ -1269,7 +1269,7 @@ a.named:hover { background: var(--pressed); }
 /* While Nova looks who is here, it says so where the model will be. */
 .agents-come { flex: 0 1 auto; min-width: 0; padding: 0 12px 0 10px; color: var(--words3); }
 .with-plus .ico { width: 20px; height: 20px; }
-.voice.on { color: var(--words); background: rgb(255 255 255 / 12%); }
+.voice.on { color: var(--words); background: color-mix(in srgb, var(--ink) 12%, transparent); }
 .model-sign { width: 14px; height: 14px; margin-right: 2px; }
 .model-opens { color: var(--words3); }
 /* What fades keeps room behind its last letter. The arrow stands 6 beside that. */
@@ -1334,9 +1334,9 @@ a.named:hover { background: var(--pressed); }
 .edge-place { position: absolute; z-index: 1; left: 22px; right: 22px; top: 0; height: 0; }
 .edge { position: absolute; left: 0; right: 0; top: -1px; height: 12px; }
 .edge i { position: absolute; pointer-events: none; }
-.edge-used { left: 0; top: 0.25px; width: calc(var(--part) * 100%); height: 1.5px; background: rgb(255 255 255 / 50%); transition: width var(--comes) var(--lands); }
+.edge-used { left: 0; top: 0.25px; width: calc(var(--part) * 100%); height: 1.5px; background: color-mix(in srgb, var(--ink) 50%, transparent); transition: width var(--comes) var(--lands); }
 .edge-full .edge-used { background: var(--stopped); }
-.edge-free { top: -2.5px; right: 0; left: calc(var(--part) * 100% + 5px); height: 7px; background: radial-gradient(circle, rgb(255 255 255 / 10%) 0.7px, transparent 1.2px) 0 50% / 6px 7px repeat-x; transition: left var(--comes) var(--lands); }
+.edge-free { top: -2.5px; right: 0; left: calc(var(--part) * 100% + 5px); height: 7px; background: radial-gradient(circle, color-mix(in srgb, var(--ink) 10%, transparent) 0.7px, transparent 1.2px) 0 50% / 6px 7px repeat-x; transition: left var(--comes) var(--lands); }
 .edge-little .edge-used { width: 0; }
 /* Somebody else works here now and has not said its number yet. */
 .edge-quiet i:not(.edge-light) { opacity: 0.5; }
@@ -1448,7 +1448,7 @@ a.named:hover { background: var(--pressed); }
 /* An answer in words of its own, that can take two lines. */
 .act.pill { flex-wrap: wrap; align-items: baseline; justify-content: flex-start; column-gap: 8px; height: auto; min-height: 32px; padding: 6px 14px; border-radius: 16px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .two .act.pill, .act.pill.main { text-align: center; }
-.act.pill.on { background: rgb(255 255 255 / 20%); }
+.act.pill.on { background: color-mix(in srgb, var(--ink) 20%, transparent); }
 /* A row each, on a ground of its own: its number as a key before it, what it means under it. */
 .answers:not(.line) { gap: 4px; margin-bottom: 8px; }
 .answers.line { margin-bottom: 10px; }
@@ -1461,9 +1461,9 @@ a.named:hover { background: var(--pressed); }
 .answers .pill[role="checkbox"]::before { content: ""; position: absolute; left: 10px; top: 9px; width: 18px; height: 18px; border-radius: 6px; background: var(--soft-on); }
 .answers .pill[aria-checked="true"]::before { background: var(--send); }
 /* The likely one is a little lighter. That light is a piece of its own, so that it can go softly. */
-.answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); }
+.answers { --rests: var(--soft); --over: var(--soft-on); --lit: color-mix(in srgb, var(--ink) 22%, transparent); }
 .messenger .answers { --rests: var(--raised); --over: var(--chosen); --lit: var(--pressed); }
-.talk-on-glass .answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); }
+.talk-on-glass .answers { --rests: var(--soft); --over: var(--soft-on); --lit: color-mix(in srgb, var(--ink) 22%, transparent); }
 .answers .pill { position: relative; background: var(--rests); transition: opacity var(--changes) var(--lands); }
 .answers > .act.pill.main { color: var(--words); }
 .answers:not(.plan-starts) > .act.pill.main:not(:hover, :focus-visible, :active, .lit-one) { background: var(--rests); }
@@ -1670,7 +1670,7 @@ a.named:hover { background: var(--pressed); }
 .slider-back { position: absolute; inset: 0; transform: translateX(calc((1 - var(--at)) * 100%)); transition: transform var(--comes) var(--lands); }
 /* As long as the way of the knob's middle, so that parts of it are parts of the way. */
 .slider-rail { position: absolute; left: 12px; right: 12px; top: 0; bottom: 0; }
-:is(.slider-pill i, .slider-back b) { position: absolute; left: calc(var(--stop) * 100%); top: 8px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: rgb(255 255 255 / 55%); }
+:is(.slider-pill i, .slider-back b) { position: absolute; left: calc(var(--stop) * 100%); top: 8px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 55%, transparent); }
 .slider-back b { background: rgb(0 0 0 / 55%); }
 .slider-way { position: absolute; inset: 0; transform: translateX(calc(var(--at) * 100%)); transition: transform var(--comes) var(--lands); }
 .slider-knob { position: absolute; left: -12px; top: 6px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 40%); }
@@ -1714,8 +1714,8 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .thing { color: var(--words); }
 .talk-on-glass .talk-end { padding-bottom: calc(var(--air, 106px) + var(--room, 0px) + 24px); }
 .talk-on-glass { --most: 88%; }
-.talk-on-glass .messenger .row-answer .bubble { background: rgb(255 255 255 / 6%); }
-.talk-on-glass .messenger :is(.row-mine .bubble, .waits-line:not(.waits-queued) .waits-says) { background: rgb(255 255 255 / 14%); }
+.talk-on-glass .messenger .row-answer .bubble { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.talk-on-glass .messenger :is(.row-mine .bubble, .waits-line:not(.waits-queued) .waits-says) { background: color-mix(in srgb, var(--ink) 14%, transparent); }
 .talk-on-glass .talk { --fades: 0px; }
 .talk-on-glass .line-alone .talk-end { padding-bottom: calc(var(--air, 106px) + var(--room, 0px) + 1px); }
 .talk-on-glass .line-alone.after-told .talk-end { padding-bottom: calc(var(--air, 106px) + var(--room, 0px) + 11px); }
@@ -1727,7 +1727,7 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .box { border-radius: 14px; }
 /* Its talk goes on for ever. */
 .talk-on-glass .edge-place { display: none; }
-.talk-on-glass .over-view { background: rgb(255 255 255 / 6%); backdrop-filter: none; }
+.talk-on-glass .over-view { background: color-mix(in srgb, var(--ink) 6%, transparent); backdrop-filter: none; }
 
 /* What Nova asks is said like the rest of it, and the answers stand under it. */
 .messenger .question-answers { padding: 0 4px 12px; }
@@ -1748,7 +1748,7 @@ a.named:hover { background: var(--pressed); }
 .over .talk-on-glass .question-in > * { margin: 0; }
 .over .talk-on-glass :is(.question-words, .question-answers) { padding-left: 0; padding-right: 0; }
 .folded .talk-scroll, .folded .question-place, .folded .to-end { display: none; }
-.talk-on-glass .asked { background: rgb(255 255 255 / 6%); }
+.talk-on-glass .asked { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .messenger .asked .needs { display: none; }
 .messenger .answers.line { gap: 6px; }
 .messenger .line .act.pill { flex-grow: 0; min-width: 0; padding: 0 10px; }

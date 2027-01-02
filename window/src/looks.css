@@ -50,3 +50,50 @@
 .several.look-row { flex-wrap: nowrap; border-radius: 14px; }
 .several.look-row > button { flex-direction: column; height: auto; padding: 6px 6px 5px; border-radius: 12px; }
 .several.look-row > .plate { border-radius: 12px; }
+
+/* TWO MORE, only for pictures. */
+:root { --ink: #ffffff; }
+:root.flat {
+  --window: #181818; --page: #141414; --raised: #1e1e1e; --kind: #1a1a1a; --chosen: #2b2b2b; --surface: #1e1e1e; --pressed: #343434;
+  --navigation: #181818; --nav-raised: #181818; --nav-chosen: #2b2b2b; --nav-pressed: #333333; --nav-quiet: #9a9a9a; --nav-meta: #929292; --nav-name: #c9c9c9; --nav-working: #f0f0f0;
+  --pane-rim: #262626; --box-ground: #1b1b1b; --words: #f0f0f0; --words2: #c9c9c9; --words3: #9a9a9a; --step: #9a9a9a; --helps: #8c8c8c;
+  --twig: #303030; --to-come: #3e3e3e; --box: #2b2b2b; --box-rim: #3a3a3a; --kind-on: #1e1e1e; --row-rests: #9a9a9a; --edge: #1a1a1a; --hair: #282828; --down: #222222;
+  --under-output: #121212; --picked: #303030; --hover: #1a1a1a; --line: #1c1c1c; --known-high: #181818; --known-low: #181818; --known: #181818;
+  --under: rgb(255 255 255 / 5%); --soft: rgb(255 255 255 / 7%); --soft-on: rgb(255 255 255 / 12%); --one-line: #262626;
+  --solid: rgb(30 30 30); --question: rgb(34 34 34); --clears: 2.5%; --writes: rgb(34 34 34); --writes-edge: inset 0 0 0 var(--thin) #2e2e2e;
+  --row-name: 400 14px/18px 'Geist'; --row-state: 400 13px/17px 'Geist'; --asked: 400 14.5px/22px 'Geist'; --found: 430;
+  --modal-fill: rgb(24 24 24 / 98%);
+}
+:root.light {
+  color-scheme: light; --ink: #000000;
+  --window: #f0f3f6; --page: #fcfcfd; --raised: #f1f3f6; --kind: #f4f5f7; --chosen: #e8ebef; --surface: #f4f5f7; --pressed: #e0e4e8;
+  --navigation: #f0f3f6; --nav-raised: #f0f3f6; --nav-chosen: #ffffff; --nav-pressed: #e1e6eb; --nav-quiet: #636a72; --nav-meta: #636a72; --nav-name: #2d3136; --nav-working: #101214;
+  --pane-rim: rgb(0 0 0 / 7%); --box-ground: #ffffff; --words: #16181b; --words2: #3a3f45; --words3: #656c74; --step: #656c74; --helps: #6c737b;
+  --twig: #d6dade; --to-come: #cdd2d7; --gauge: #8a9199; --gauge-all: #7a8189; --gauge-line: #7a8189;
+  --good: #14803a; --ask: #1e6fe8; --ask-words: #1a5ecb; --link: #1a5ecb; --stopped: #c8392a; --idle: #6c737b; --at-rest: #a5abb2; --idle-on-glass: #565c63; --hand: #2563d9; --on-white: #ffffff;
+  --plan-done: #7db4fb;
+  --box: #e7eaee; --box-rim: #d4d8dd; --kind-on: #eceef1; --row-rests: #5b6169; --row-read: #33383d; --row-works: #16181b; --row-light: #000000; --row-shade: #9aa1a9;
+  --edge: #f4f6f8; --hair: #e3e6ea; --down: #eef0f3; --output: #4b5157; --under-output: #f6f7f8; --on-surface: #5b6169;
+  --known-high: #ffffff; --known-low: #f7f9fa; --known: #fcfdfd; --faint: rgb(0 0 0 / 3%);
+  --picked: #dde8fb; --hover: #eef1f4; --now: #33383d; --on-glass: #2b2f34; --menu: #24282c; --line: #eceef1; --answer: #1c1f22; --send: #000000;
+  --grip: #b3b9bf; --one-line: rgb(0 0 0 / 8%); --under: rgb(0 0 0 / 4%); --soft: rgb(0 0 0 / 5%); --soft-on: rgb(0 0 0 / 9%);
+  --selection: rgb(30 111 232 / 20%); --codex: #4f5866; --grok: #33383d; --xai: #6a5bd0; --google: #2c8a43; --amazon: #b36b06;
+  --learned: #f1effb; --learned-over: #e8e4f8; --learned-sign: #6a5bd0;
+  --solid: rgb(255 255 255); --question: rgb(252 252 253);
+  --clear-fill: rgb(255 255 255 / 66%); --clear-filter: blur(20px) saturate(1.6); --clear-over: rgb(0 0 0 / 5%); --clear-held: rgb(0 0 0 / 8%);
+  --deep-fill: rgb(250 251 252 / 90%); --deep-filter: blur(50px) saturate(1.6); --deep-over: rgb(0 0 0 / 5%); --deep-held: rgb(0 0 0 / 8%);
+  --writes: rgb(255 255 255); --writes-quiet: #6c737b; --writes-filter: blur(14px) saturate(1.6) brightness(1.04); --writes-edge: inset 0 0 0 var(--thin) rgb(0 0 0 / 9%);
+  --shot-edge: inset 0 0 0 var(--thin) rgb(0 0 0 / 14%); --question-filter: blur(24px) saturate(1.6);
+  --l1: rgb(0 0 0 / 6%); --l2: rgb(0 0 0 / 9%); --l3: rgb(0 0 0 / 14%); --l4: rgb(0 0 0 / 22%);
+  --fill-1: rgb(0 0 0 / 2.5%); --fill-3: rgb(0 0 0 / 6%); --fill-4: rgb(0 0 0 / 9%);
+  --rim: inset 0 0 0 1px rgb(0 0 0 / 6%); --opens-shadow: 0 8px 28px rgb(20 30 40 / 12%), var(--rim); --stays-shadow: 0 8px 28px rgb(20 30 40 / 12%), inset 0 0 0 1px rgb(0 0 0 / 7%);
+  --glass-l1: rgb(0 0 0 / 7%); --glass-l2: rgb(0 0 0 / 11%); --accent-border: rgb(0 0 0 / 16%); --accent-ring: rgb(0 0 0 / 35%);
+  --modal-fill: rgb(250 251 252 / 98%); --modal-dim: rgb(20 26 32 / 25%);
+}
+
+:root.light .dock { --round-box: blur(12px); }
+:root.light :is(.glass, .tooltip, .pop) { --on-glass: #2b2f34; --idle-on-glass: #565c63; --row-read: #33383d; }
+:root.light :is(.typing-says .talk-says, .talk-runs .talk-says) { --light: #000; }
+:root.light .row-mine .bubble { background: #eceff3; }
+:root.light .window > .top { --raised: #ffffff; }
+:root.light :is(.set-head.on-ribbon, .on-ribbon > .icon, .start-card, .start-later, .over-ribbon, .invites, .invites p, .minute-ribbon + .minute .fresh-asks) { color: var(--words); }

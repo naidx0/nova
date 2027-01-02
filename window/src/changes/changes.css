@@ -93,7 +93,7 @@
 .ch-code { display: flex; min-height: 22px; height: 100%; font: var(--code); color: var(--words3); }
 .ch-code.came { background: rgb(31 184 92 / 10%); color: #dedede; }
 .ch-code.went { background: rgb(255 107 87 / 10%); color: #b4b4b4; }
-.ch-code.moved { background: rgb(255 255 255 / 4%); color: #9a9a9a; }
+.ch-code.moved { background: color-mix(in srgb, var(--ink) 4%, transparent); color: #9a9a9a; }
 .ch-from { flex: none; max-width: 45%; padding-right: 20px; font: var(--second); line-height: 22px; color: var(--words3); user-select: none; }
 .ch-number { flex: none; width: 52px; padding-right: 16px; text-align: right; color: #5c5c5c; user-select: none; }
 .came .ch-number { color: rgb(31 184 92 / 85%); }

@@ -11,8 +11,8 @@
 .hits { min-height: 0; max-height: 460px; }
 .hits .none { padding: 14px 12px; }
 .hit { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 49px; padding: 4px 12px; border-radius: var(--r-row); color: var(--on-glass); --ground: var(--raised); }
-.hit:hover { background: rgb(255 255 255 / 6%); }
-.hit.on { background: rgb(255 255 255 / 10%); }
+.hit:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.hit.on { background: color-mix(in srgb, var(--ink) 10%, transparent); }
 /* As a lit row of every sheet: over white there is room for white words only. */
 .hit:hover, .hit.on { color: var(--row-light); --words: var(--row-light); }
 .hit .mark { width: 18px; flex: none; }
