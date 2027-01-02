@@ -329,14 +329,7 @@ async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<bool> {
     let Some((seen, memory)) = crate::loops::joined(looked) else { return Ok(false) };
     let out = matches!(seen, Err(Cannot::SignedOut)) && source.sign_in().is_some();
     if source.sign_in().is_some() && (out || seen.is_ok()) {
-        let mut is = !out;
-        // It is about the account in use. That ran out, and its program knows whether another one is still in.
-        if out && host.write(Keep::Soon, |w| signed::was_in(w, name))? {
-            let its = source.clone();
-            let stands = spawn_blocking(move || its.stands()).await.ok().flatten();
-            is = stands.is_some_and(|it| it.is != nova_model::health::Is::SignedOut);
-        }
-        host.write(Keep::Soon, |w| signed::is_in(w, name, is))?;
+        host.write(Keep::Soon, |w| signed::is_in(w, name, !out))?;
     }
     match seen {
         Ok(seen) => {
