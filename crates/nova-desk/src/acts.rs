@@ -169,6 +169,7 @@ impl Sending {
                     | Act::Face { .. }
                     | Act::Tidy { .. }
                     | Act::Panels { .. }
+                    | Act::Heads { .. }
                     | Act::Board { .. }
                     | Act::Names { .. }
                     | Act::Resumes { .. }
@@ -322,6 +323,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
         (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
+        (Act::Heads { heads, .. }, Row::Thing(thing)) => thing.heads = Some(heads.clone()),
         (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Resumes { on, .. }, Row::Thing(thing)) => thing.stays = !on,
@@ -1599,6 +1601,7 @@ impl Desk {
     }
 
     pub fn rename_project(&mut self, id: WorkspaceId, name: &str) {
+        self.folder_called(id, name);
         self.act(id.0, Act::RenameWorkspace { id, name: name.into() });
     }
 
@@ -2197,7 +2200,7 @@ impl Desk {
                 slip.acts[at].no = Some(why);
             }
             // Nothing that the person did: it has a later word, or is too old to know this.
-            (Some(_), Act::Know(_) | Act::Board { .. }) => {
+            (Some(_), Act::Know(_) | Act::Board { .. } | Act::Heads { .. }) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
             }

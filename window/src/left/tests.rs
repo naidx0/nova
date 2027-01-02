@@ -2631,7 +2631,7 @@ fn rename_from_the_slim_list_when_a_settled_session_asks() {
 }
 
 /// So many sessions on another computer, the newest first, all of them read.
-fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
+pub fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
     use nova_model::{Down, Host, HostId, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);

@@ -1209,6 +1209,15 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Heads { .. } if self.old => no(NoCode::Invalid),
+            Act::Heads { id, heads } => {
+                self.change(id, |t| {
+                    if t.heads.as_ref().and_then(nova_model::Sorted::rank) <= heads.rank() {
+                        t.heads = Some(heads)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::Board { .. } if self.old => no(NoCode::Invalid),
             Act::Board { id, board } => {
                 self.change(id, |t| {
