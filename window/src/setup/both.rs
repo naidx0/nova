@@ -599,7 +599,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     <span class="update-name">{it.name}if it.mine && many { <span class="update-this">"This computer"</span> }
                         if it.mine && last { <span class="settings-about update-last">"Updates last"</span> }
                         if let Some(run) = &it.run { <span class="settings-about update-state" title={run.tip.clone()}>{&run.words}</span> }
-                        else if it.strange { <span class="settings-about update-then">"Too old to connect"</span> }
+                        else if it.strange { <span class="settings-about update-then">"Versions don't match"</span> }
                         else if it.away { <span class="settings-about update-then">"Offline"</span> }
                     </span>
                     <span class="update-has digits" title={it.away.then_some("When it was last seen")}>{&it.version}</span>
