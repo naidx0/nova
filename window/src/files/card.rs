@@ -218,7 +218,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, item: ItemId
             [Some(it.is.to_owned()), large, changed.or_else(|| it.changes())].into_iter().flatten().collect()
         }
     };
-    let (id, mut room) = (format!("made-{item}-{url}"), NodeId::default());
+    // Nobody sees from here that a site is another one now. A file is watched.
+    let again = it.port.and_then(|_| nova.desk.shown_again(thing, item)).map(|it| format!("{it}-"));
+    let (id, mut room) = (format!("made-{item}-{}{url}", again.unwrap_or_default()), NodeId::default());
     let (keeps, keep) =
         (kept::of(nova, thing).is_some_and(|it| it.url == url), kept::It { url: url.into(), name: name.clone() });
     let at = ui!(retain doc, at =>

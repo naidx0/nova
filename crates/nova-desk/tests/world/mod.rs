@@ -1683,6 +1683,7 @@ pub fn chance(c: &mut Engine, rng: &mut Rng) {
                 | Body::Note(_)
                 | Body::Shared(_)
                 | Body::Speaks(_)
+                | Body::Showed(_)
                 | Body::Unknown(_) => {}
             }
             c.write(vec![], vec![item]);

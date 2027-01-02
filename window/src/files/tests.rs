@@ -814,6 +814,40 @@ fn names_without_room_are_a_number_in_the_same_line_until_a_press_shows_them() {
     assert!(last[1] > row[1] && last[0] + last[2] <= row[0] + row[2] + 0.5, "all in sight below each other");
 }
 
+/// A lead works for hours. What it shows meanwhile had a line that folds away, and a link that one had to find.
+#[test]
+fn what_is_shown_while_the_agent_works_stands_there_as_a_card_and_then_under_its_end() {
+    let (mut s, _) = talk("I begin with [pay.ts](pay.ts).", &[("pay.ts", b"let tea = 1;")]);
+    let go = |s: &Screen, name: &str| std::fs::write(s.folder().join(name), "").unwrap();
+    s.say(
+        "quiet target/proof/report.md # The shop in winter\nsay I show [the report](target/proof/report.md).\nran ls => ok\nran pwd => ok\n\
+         hold one\nran date => ok\nsay I look at the rest.\nran ls => ok\nhold two\nsay All is done.",
+    );
+    s.until("its card", |s| !s.all(".made-one").is_empty());
+    assert_eq!(s.window.nova.desk.running().len(), 1, "it still works");
+    assert_eq!((s.each(".made-name"), s.all(".row-made").len()), (vec!["report.md".to_owned()], 1));
+    // It stands where the agent speaks of it.
+    // As long as it works these are the first line of its steps.
+    let words = s.all(".row-answer, .row-heads");
+    let words = words.into_iter().find(|it| s.window.ui.text_content(*it).contains("I show")).unwrap();
+    let (words, card) = (s.rect(words), s.rect(s.one(".row-made")));
+    assert!(card[1] >= words[1] + words[3] - 0.5 && card[1] < words[1] + words[3] + 40.0, "{card:?} under {words:?}");
+    go(&s, "one");
+    s.until("what it does then", |s| s.text().contains("I look at the rest"));
+    s.run(400.0);
+    assert_eq!(s.all(".made-one").len(), 1, "it does not fold away with the steps");
+    s.press(".made-go");
+    s.until("the file beside", |s| s.says(".file-column h1") == "The shop in winter");
+    go(&s, "two");
+    s.until("the end", |s| s.window.nova.desk.running().is_empty());
+    s.run(400.0);
+    assert_eq!((s.each(".made-name"), s.all(".row-made").len()), (vec!["report.md".to_owned()], 1));
+    let words =
+        s.all(".row-answer").into_iter().find(|it| s.window.ui.text_content(*it).contains("All is done")).unwrap();
+    let (words, card) = (s.rect(words), s.rect(s.one(".row-made")));
+    assert!(card[1] > words[1], "under the last words: {card:?}, {words:?}");
+}
+
 /// Never two that look alive of one file.
 #[test]
 fn what_is_made_again_is_a_quiet_name_where_it_stood_and_leads_to_the_same() {
@@ -1183,6 +1217,71 @@ fn what_200_turns_with_things_cost() {
     println!("the wheel {:.2}, laid out {:.2}, painted {:.2} ms", parts[0], parts[1], parts[2]);
     assert!(seen.len() > 150, "it went through the talk");
     assert!(took[380] < 8.0);
+}
+
+/// `NOVA_PICTURES=<folder>`: a page in "target" that is linked at work, then under the end, the same with three things, and one
+/// that was opened beside.
+#[test]
+#[ignore = "for looking at"]
+fn pictures_of_what_is_shown_at_work() {
+    const PAGE: &str =
+        "<title>The tea shop</title><body style='font:20px sans-serif;margin:48px'><h1>The tea shop</h1>";
+    let takes = |s: &mut Screen, name: &str| {
+        for (look, wide, high) in [
+            ("black", 1440.0, 900.0),
+            ("black", 480.0, 800.0),
+            ("night", 1440.0, 900.0),
+            ("night", 480.0, 800.0),
+            ("dusk", 1440.0, 900.0),
+        ] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            for _ in 0..12 {
+                s.run(100.0);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // Nobody writes to an agent as we do to the pretended one.
+            for (said, words) in
+                s.all(".bubble p").into_iter().zip(["What does a cup cost?", "Make a page for the shop."])
+            {
+                s.window.ui.set_text(said, words);
+            }
+            s.still(&format!("{name}-{look}-{wide}"));
+        }
+    };
+    let page = "target/proof/index.html";
+    let makes = format!("quiet {page} {PAGE}\nran npm run build => ok");
+    for (name, shows, most) in [
+        ("one", format!("{makes}\nsay The first draft stands: [the page]({page})."), 1),
+        (
+            "three",
+            format!(
+                "{makes}\n\
+                 say The first draft stands: [the page]({page}). The [report](report.md) and the [chart](chart.svg) are in it."
+            ),
+            3,
+        ),
+        ("opened", format!("{makes}\nsay I show it to you.\ntool open {{\"what\":\"{page}\"}}"), 1),
+    ] {
+        let (mut s, _) = talk(
+            "It stands in [pay.ts](pay.ts): two coins.",
+            &[("pay.ts", b"let tea = 2;"), ("report.md", REPORT.as_bytes()), ("chart.svg", CHART.as_bytes())],
+        );
+        s.say(&format!(
+            "{shows}\nran npm test => ok\nran ls => ok\nsay I check the rest.\nran date => ok\nhold\nsay All is done."
+        ));
+        s.until("what it does then", |s| s.text().contains("I check the rest"));
+        // Nova before this had none: its pictures are taken with the same talk.
+        for _ in 0..60 {
+            s.run(50.0);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        println!("{name}: {} of {most} at work", s.all(".made-one").len());
+        takes(&mut s, &format!("{name}-1-at-work"));
+        std::fs::write(s.folder().join("go"), "").unwrap();
+        s.until("the end", |s| s.window.nova.desk.running().is_empty());
+        takes(&mut s, &format!("{name}-2-ended"));
+    }
 }
 
 /// `NOVA_PICTURES=<folder>`: one thing, five, one that runs, one that is gone, made again, one kept over the box.

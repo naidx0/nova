@@ -22,7 +22,38 @@ pub struct Item {
     /// Nothing also when an older version wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands: Option<u64>,
+    #[serde(with = "showed")]
     pub body: Body,
+}
+
+/// An older Nova knows no `Showed`. It reads words that never came, which have no row there, and passes over what lies in them.
+mod showed {
+    use super::{Body, Showed};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Deserialize)]
+    struct Words {
+        made: Showed,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        Showed { words: Words },
+        Other(Body),
+    }
+
+    pub fn serialize<S: Serializer>(body: &Body, to: S) -> Result<S::Ok, S::Error> {
+        let Body::Showed(made) = body else { return body.serialize(to) };
+        serde_json::json!({"words": {"text": "", "done": true, "made": made}}).serialize(to)
+    }
+
+    pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Body, D::Error> {
+        Ok(match Written::deserialize(from)? {
+            Written::Showed { words } => Body::Showed(words.made),
+            Written::Other(body) => body,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,9 +81,20 @@ pub enum Body {
     /// From here on somebody else speaks than before. It stands before the first that this one said or did.
     Speaks(Pick),
     Shared(Shared),
+    /// What the agent showed right before this, while its turn goes on. Then all of it goes to `Ended`.
+    Showed(Showed),
     /// Made by a later version. It is shown as one line that says so, and kept as it is.
     #[serde(untagged)]
     Unknown(Value),
+}
+
+/// Empty: its place, and nobody looked yet, or there was nothing to look at.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Showed {
+    /// As in `Ended::made`.
+    pub urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<Site>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -858,6 +900,20 @@ mod caller_tests {
             serde_json::to_value(mine).unwrap()
         );
     }
+}
+
+#[test]
+fn an_older_nova_reads_words_that_never_came_where_something_is_shown() {
+    let sites = vec![Site { port: 3000, name: "Shop".into() }];
+    let shows = Showed { urls: vec!["http://localhost:3000/".into()], sites };
+    let id = uuid::Uuid::nil();
+    let body = Body::Showed(shows);
+    let item = Item { id: ItemId(id), thing: ThingId(id), n: 1, rev: 1, at: 1, run: None, stands: None, body };
+    let written = serde_json::to_value(&item).unwrap();
+    assert_eq!(serde_json::from_value::<Item>(written.clone()).unwrap(), item);
+    // That one reads no more than it knows, so this is what it has of it.
+    let older: Body = serde_json::from_value(written["body"].clone()).unwrap();
+    assert_eq!(older, Body::Words { text: String::new(), done: true });
 }
 
 #[test]

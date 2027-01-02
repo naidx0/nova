@@ -135,7 +135,7 @@ pub enum Is<'a> {
         rest: bool,
     },
     /// What came out of a turn to be looked at, each by its address.
-    Made(&'a Ended),
+    Made(Cow<'a, Ended>),
     /// The pictures that its agent looked at last, oldest first, while its steps are put away.
     Saw(Vec<Shot<'a>>),
     /// Thin cards under a turn that is over.
@@ -565,6 +565,9 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
         Body::Note(text) => Is::End(words::of_note(text).into()),
         Body::Shared(it) => Is::Shared(it),
         Body::Speaks(who) => Is::Speaks(who),
+        Body::Showed(it) => {
+            Is::Made(Cow::Owned(Ended { made: it.urls.clone(), sites: it.sites.clone(), ..Ended::default() }))
+        }
         Body::Unknown(_) => Is::End(words::NEWER_ITEM.into()),
     }
 }
@@ -802,7 +805,7 @@ impl Chat {
                 }
             }
             None => match &item.body {
-                Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
+                Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(Cow::Borrowed(ended)),
                 Body::Ended(ended) if slot.id.part == Part::Read => {
                     let rest = self.is_open(RowId { part: Part::Unread, ..slot.id });
                     Is::Read { read: crate::chat::read_for(ended)?, open: self.is_open(slot.id), rest }

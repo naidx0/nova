@@ -260,7 +260,7 @@ fn guess(nova: &Nova, around: &rows::Around, i: usize) -> f32 {
                 line
             }
         }
-        Is::Made(ended) => crate::files::row_height(ended),
+        Is::Made(ended) => crate::files::row_height(&ended),
         Is::Saw(_) => 64.0,
         Is::Shared(_) => 56.0,
         Is::Ask(_) => 30.0,

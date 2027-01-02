@@ -74,6 +74,9 @@ impl Host {
                 .await?;
         }
         self.row(call, Did { shown: true, ..step(What::Opened, Some(it.id), it.name.clone()) })?;
+        if !read {
+            self.write(Keep::Soon, |w| crate::made::opened(w, thing, &it.kind))?;
+        }
         Ok(told(&format!("{} \"{}\"", short(it.id.0), plain(&it.name)), asked))
     }
 
