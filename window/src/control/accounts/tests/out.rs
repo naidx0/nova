@@ -114,26 +114,56 @@ fn a_plan_of_omp_is_signed_out_on_all_computers() {
 fn one_of_several_accounts_is_signed_out_on_all_computers() {
     for usage in [false, true] {
         let before = |data: &Path| std::fs::create_dir(data.join("accounts")).unwrap();
-        let (mut laptop, desk, _engine) = two(before, second);
-        if usage {
-            super::super::choices(&mut laptop.window.nova, 0, "pretend@2", "Pretend", "settings".into());
-            laptop.run(300.0);
-        } else {
-            connected(&mut laptop);
-            laptop.opens("[id^=\"program-\"]");
-            laptop.press(SWITCH);
-            laptop.until("both", |s| names(s).len() == 2);
-            laptop.press("#more-account-2");
-        }
-        laptop.choose("Sign out");
+        let (mut laptop, desk, _engine) = two(before, |s| {
+            second(s);
+            s.window.nova.act(|d| {
+                d.do_account(
+                    0,
+                    nova_model::DoAccount::Name { agent: "pretend".into(), account: "2".into(), name: "Work".into() },
+                )
+            });
+            s.until("its explicit name", |s| {
+                s.window.nova.desk.accounts(0, "pretend").and_then(|it| it.get("2")).is_some_and(|it| it.name == "Work")
+            });
+        });
+        chooses_second_out(&mut laptop, usage);
         laptop.run(300.0);
-        assert_eq!(laptop.says(".yes-title"), "Sign out of Account 2 on all computers?", "usage: {usage}");
+        assert_eq!(laptop.says(".yes-title"), "Sign out of Work on all computers?", "usage: {usage}");
         laptop.press("#yes");
         for s in [&laptop, &desk].map(|s| home(s, "2").join("in")) {
             laptop.until("signed out on both", |_| !s.exists());
         }
         rests(&mut laptop);
         assert_eq!(desk.log().matches("signs out").count(), 1, "{}", desk.log());
+    }
+}
+
+fn chooses_second_out(s: &mut Screen, usage: bool) {
+    if usage {
+        super::super::choices(&mut s.window.nova, 0, "pretend@2", "Pretend", "settings".into());
+        s.run(300.0);
+    } else {
+        connected(s);
+        s.opens("[id^=\"program-\"]");
+        s.press(SWITCH);
+        s.until("both", |s| names(s).len() == 2);
+        s.press("#more-account-2");
+    }
+    s.choose("Sign out");
+}
+
+#[test]
+fn default_named_accounts_are_only_signed_out_on_the_computer_chosen() {
+    for usage in [false, true] {
+        let before = |data: &Path| std::fs::create_dir(data.join("accounts")).unwrap();
+        let (mut laptop, desk, _engine) = two(before, second);
+        let local = home(&laptop, "2").join("in");
+        chooses_second_out(&mut laptop, usage);
+        laptop.until("the local account is out", |_| !local.exists());
+        rests(&mut laptop);
+        assert!(laptop.all("#yes").is_empty(), "a default name identifies no account on Desk, usage: {usage}");
+        assert!(home(&desk, "2").join("in").exists(), "Desk's default-named account stays in, usage: {usage}");
+        assert_eq!(desk.log().matches("signs out").count(), 0, "usage: {usage}: {}", desk.log());
     }
 }
 
