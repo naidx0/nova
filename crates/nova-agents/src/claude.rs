@@ -1653,7 +1653,7 @@ fn fill(usage: &Value) -> Option<Fill> {
         let read = |call: &&Value| matches!(text(&call["name"]), "Read" | "NotebookRead");
         let files = calls.map(|calls| calls.iter().filter(read).filter_map(|call| call["resultTokens"].as_u64()).sum());
         let files = files.map(|files: u64| files.min(used - tools));
-        Parts { talk: used - tools - files.unwrap_or(0), files, tools }
+        Parts { talk: used - tools - files.unwrap_or(0), files, tools, rules: None }
     });
     let itself = usage["isAutoCompactEnabled"] == true;
     let shortens_at = usage["autoCompactThreshold"].as_u64().filter(|_| itself);

@@ -1593,7 +1593,7 @@ impl Talk {
             self.tell(Event::Ready { resume: Some(format!("talk-1 {}", self.used)), model: None }).await?;
         }
         let (tools, files) = (self.used.min(16_000) / 2, self.used / 4);
-        let parts = Some(Parts { talk: self.used - tools - files, files: Some(files), tools });
+        let parts = Some(Parts { talk: self.used - tools - files, files: Some(files), tools, rules: Some(tools / 4) });
         self.tell(Event::Fill(Fill {
             used: self.used,
             all: self.all,

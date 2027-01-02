@@ -811,6 +811,9 @@ pub struct Parts {
     pub files: Option<u64>,
     /// Its tools and rules: all that it is told before anybody says something.
     pub tools: u64,
+    /// So much of that is rules, when its program says them apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<u64>,
 }
 
 /// What a turn used. What is not known is `None`, never zero.

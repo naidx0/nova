@@ -2865,4 +2865,18 @@ mod tests {
             ["Today at 9:00", "Tomorrow at 0:00", "Sunday at 8:00", "24 January at 8:00"]
         );
     }
+
+    #[test]
+    fn the_number_of_the_context_says_what_fills_it_as_far_as_its_program_does() {
+        use nova_model::{Fill, Parts};
+        let parts = Parts { talk: 45_000, files: Some(20_000), tools: 15_000, rules: Some(5_000) };
+        let mut it = Fill { used: 80_000, all: 200_000, parts: Some(parts), shortens_at: Some(160_000), shortened: 0 };
+        let first = "80k of 200k, compacts by itself at 80%";
+        assert_eq!(context(&it), format!("{first}. Instructions 5k, tools 10k, files 20k, messages 45k"));
+        // What an older Nova wrote, and one that does not say what is files.
+        it.parts = Some(Parts { files: None, rules: None, ..parts });
+        assert_eq!(context(&it), format!("{first}. Instructions and tools 15k, messages 45k"));
+        it.parts = None;
+        assert_eq!(context(&it), first);
+    }
 }

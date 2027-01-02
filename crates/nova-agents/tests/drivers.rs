@@ -3377,7 +3377,7 @@ async fn how_full_its_memory_is_and_with_what_as_far_as_it_says() {
         let mut expect = Fill { used: 105, all: 1000, ..Fill::default() };
         if talk.name == "claude" {
             // Tools that it would first have to load are not in there, nor is what it keeps free.
-            expect.parts = Some(Parts { talk: 45, files: Some(30), tools: 30 });
+            expect.parts = Some(Parts { talk: 45, files: Some(30), tools: 30, rules: Some(15) });
             expect.shortens_at = Some(900);
         }
         assert_eq!(talk.holds(105).await, expect, "{}", talk.name);
@@ -3427,7 +3427,7 @@ async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
         talk.shorten().await;
         talk.turn().await;
         let now = talk.holds(40).await;
-        let parts = (talk.name == "claude").then_some(Parts { talk: 10, files: Some(0), tools: 30 });
+        let parts = (talk.name == "claude").then_some(Parts { talk: 10, files: Some(0), tools: 30, rules: Some(15) });
         assert_eq!((now.all, now.parts), (1000, parts), "{}", talk.name);
     });
 }
