@@ -654,7 +654,7 @@ impl Device {
 			if !behind.is_empty() {
 				self.wait_idle();
 			}
-			behind.into_iter().for_each(|does| does());
+			behind.into_iter().enumerate().for_each(|(n, does)| does(n == 0));
 			super::beside::once_shown(seen, drawable.shown());
 			presented?;
 		}

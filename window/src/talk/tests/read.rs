@@ -7,7 +7,7 @@ const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: fals
 /// At its last step. What is said into the turn is read before the next one, so never.
 fn helpers() -> Screen {
     let mut s = talk(&format!("between\n{}run npm test\nwait", many(3).1));
-    s.until("its last step", |s| runs(s, 1, "Running tests") && !s.all(".crew-switch").is_empty());
+    s.until("its last step", |s| runs(s, 1, "Run tests") && !s.all(".crew-switch").is_empty());
     s.run(400.0);
     s
 }

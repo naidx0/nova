@@ -315,6 +315,48 @@ struct Place {
     row: RowId,
     down: f32,
     size: [f32; 2],
+    edge: Option<Edge>,
+}
+
+/// What stands at the edge of the page in a long answer: which of its paragraphs, how much of that is gone over the edge, and so
+/// many points more.
+#[derive(Clone, Copy)]
+struct Edge {
+    which: usize,
+    gone: f32,
+    more: f32,
+}
+
+/// What the words of an answer stand in.
+const PARAGRAPHS: &str = "p, li, h1, h2, h3, h4, pre, tr";
+/// One that begins no further than this under the edge is what one reads first.
+const READS: f32 = 200.0;
+
+impl Edge {
+    /// `down`: so far down in the row the edge is. A paragraph that begins near it stays as far from it as it was. Of one that fills
+    /// the page it is a part.
+    fn of(doc: &mut Document, row: NodeId, down: f32, part: f32) -> Option<Self> {
+        let edge = doc.rect(row).raw().y + down * part;
+        let all = doc.query_all_in(row, PARAGRAPHS).ok()?;
+        let which = all.partition_point(|it| doc.rect(*it).raw().y < edge);
+        if let Some(it) = all.get(which) {
+            let under = (doc.rect(*it).raw().y - edge) / part;
+            if under < READS {
+                return Some(Self { which, gone: 0.0, more: -under });
+            }
+        }
+        let which = which.checked_sub(1)?;
+        let it = doc.rect(all[which]).raw();
+        let gone = (edge - it.y).min(it.h);
+        Some(Self { which, gone: gone / it.h.max(1.0), more: (edge - it.y - gone) / part })
+    }
+
+    /// How far down in the row that is now.
+    fn now(self, doc: &mut Document, row: NodeId, part: f32) -> Option<f32> {
+        let it = *doc.query_all_in(row, PARAGRAPHS).ok()?.get(self.which)?;
+        let [row, it] = [row, it].map(|it| doc.rect(it).raw());
+        Some(it.y - row.y + self.gone * it.h + self.more * part)
+    }
 }
 
 /// Which row was on top in the talks that went out of sight, and how far down in it one was. That row the desk keeps too.
@@ -1579,11 +1621,13 @@ impl Area for Talk {
             doc.wake_at(doc.now);
             if let Some(row) = row {
                 // In a pane of another width its lines are longer or shorter, and the same line lies further up or down in it.
-                let top = doc.item_top(self.list, row);
-                let ([wide, high], [w, h]) = (place.size, self.row_size(doc, row, nova.larger()));
+                let (top, part) = (doc.item_top(self.list, row), nova.larger());
+                let ([wide, high], [w, h]) = (place.size, self.row_size(doc, row, part));
                 // One that got higher in as much room has something more under that line.
                 let other = (w - wide).abs() > 0.5 && place.down > 0.0 && high > 0.0 && h > 0.0;
-                let y = top + place.down * if other { h / high } else { 1.0 } * nova.larger();
+                let edge = place.edge.filter(|_| other).zip(doc.item_element(self.list, row));
+                let down = edge.and_then(|(edge, row)| edge.now(doc, row, part));
+                let y = top + down.unwrap_or(place.down * if other { h / high } else { 1.0 } * part);
                 self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
                 doc.set_scroll(self.scroll, 0.0, self.eye.y.get());
                 doc.rect(self.scroll);
@@ -1939,7 +1983,7 @@ impl Area for Talk {
             self.began = self.began.filter(|row| (first..=first + 1).contains(row));
             let row = self.began.unwrap_or(first);
             let (down, size) = ((y - doc.item_top(self.list, row)) / part, self.row_size(doc, row, part));
-            self.stands = nova.desk.on_top(thing, row).map(|row| Place { row, down, size });
+            self.stands = nova.desk.on_top(thing, row).map(|row| Place { row, down, size, edge: None });
         }
         if let Some(from) = nova.desk.stands_from(thing, first) {
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
@@ -2008,8 +2052,14 @@ impl Area for Talk {
     fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
         let thing = self.thing;
         soon(doc, move |n| crate::plans::near::gone(n, thing));
+        // What stands at the edge is looked for only now, and not with each picture while one scrolls.
+        let stands = self.stands.map(|it| {
+            let row = nova.desk.row_ids(thing).position(|row| row.0 == it.row);
+            let row = row.and_then(|row| doc.item_element(self.list, row)).filter(|_| it.down > 0.0);
+            Place { edge: row.and_then(|row| Edge::of(doc, row, it.down, nova.larger())), ..it }
+        });
         let mut all = nova.see::<Places>().0.borrow_mut();
-        match self.back_to.or(self.stands) {
+        match self.back_to.or(stands) {
             Some(it) => _ = all.insert(self.thing, it),
             None => _ = all.remove(&self.thing),
         }

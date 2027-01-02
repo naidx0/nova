@@ -203,8 +203,8 @@ fn one_comes_back_to_the_line_of_a_long_answer_when_its_lines_got_longer_or_shor
         let all: Vec<NodeId> = s.window.ui.query_all_in(scroll, ".talk-rows li").unwrap();
         let one = all.into_iter().find(|it| s.window.ui.text_content(*it).starts_with(&format!("{read}.")));
         let is = one.map_or(9_999.0, |it| s.rect(it)[1] - s.rect(scroll)[1]);
-        // Four lines of eighty points: nobody has to look for it.
-        if (is - at).abs() > 100.0 {
+        // The same line, or one beside it: with larger letters what lies between it and the edge is larger, too.
+        if (is - at).abs() > 30.0 {
             bad.push(format!("{from} to {to}, {size} %: {read} was first at {at:.0}, now at {is:.0}"));
         }
     }
