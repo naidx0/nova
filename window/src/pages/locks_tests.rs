@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use super::set_up_tests::PLAIN;
 use super::signed::{self, Memory};
-use super::tests::{DOOR, did, forms, hello, me, page, row, settles, websites};
+use super::tests::{DOOR, did, forms, hello, me, page, row, says_yes, settles, websites};
 use super::{seen, web};
 use crate::tests::Screen;
 
@@ -453,8 +453,7 @@ fn an_import_leaves_what_my_recovery_code_still_opens() {
         super::brings(&mut s.window.nova, file.clone());
         s.until("it asks", |s| !s.all("#yes").is_empty());
         s.run(300.0);
-        s.press("#yes");
-        s.until("it was read", |s| s.window.nova.note().is_some() || !file.exists());
+        says_yes(s);
         settles(s);
         file
     };
@@ -475,7 +474,7 @@ fn an_import_leaves_what_my_recovery_code_still_opens() {
     s.press("#no-code");
     s.window.nova.untell();
     let file = imports(&mut s);
-    assert!(!file.exists());
+    s.until("it is in the bin", |_| !file.exists());
     assert!(has(&mut s));
 }
 

@@ -2980,7 +2980,7 @@ fn brings(s: &mut Screen, words: &str) -> std::path::PathBuf {
 
 const ASKS: &str = ".sheet:not(.bye) .yes-in";
 
-fn says_yes(s: &mut Screen) {
+pub(super) fn says_yes(s: &mut Screen) {
     s.press("#yes");
     s.until("the tick", |s| s.says(".yes-done") == "Done");
     s.run(1_500.0);
