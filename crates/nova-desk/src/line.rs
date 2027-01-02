@@ -7,7 +7,7 @@ use crate::{
     usage::{Limit, Plan},
     words,
 };
-use nova_model::{AgentInfo, Kind, Ms, ThingId, health::Load};
+use nova_model::{AgentInfo, Ms, ThingId, health::Load};
 
 /// One of the numbers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -171,10 +171,9 @@ impl Desk {
     }
 
     /// The thing in front whose computer the line at the bottom is about. A web page is drawn by this window, so that is
-    /// about this computer, whichever one keeps the page.
+    /// about this computer, whichever one keeps the page. A file lies where it lies.
     pub fn works_in_front(&self) -> Option<ThingId> {
-        let page = |it: &ThingId| self.thing(*it).is_some_and(|it| matches!(it.kind, Kind::Page { .. }));
-        self.front().thing().filter(|it| !page(it))
+        self.front().thing().filter(|it| !self.thing(*it).is_some_and(|it| it.kind.is_site()))
     }
 
     /// Of two plans of one maker the one that the session in front uses, and with none in front that of this computer. Unless it

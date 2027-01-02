@@ -511,10 +511,24 @@ impl Desk {
         if a.is_some() || b.is_some() { a == b } else { h == there }
     }
 
-    /// The project of a new session that is to have `it`: this one, or else that of `it` when it is on another computer, as it
-    /// can only be read there.
+    /// The project of a new session that is to have `it`: this one, or else one on the computer of `it`, as it can only be read
+    /// there. That of the one in front comes first, then its own.
     pub fn place_to_give(&self, it: ThingId, project: Option<WorkspaceId>) -> Option<WorkspaceId> {
-        project.or_else(|| self.project_of(it).filter(|_| self.host_of(it.0) != Some(self.home())))
+        let usual = || {
+            let h = self.host_of(it.0).filter(|h| !self.hosts[*h].room())?;
+            let mut all = [self.front().thing(), Some(it)].into_iter().flatten().filter_map(|it| self.project_of(it));
+            all.find(|it| self.host_of(it.0) == Some(h)).or_else(|| self.usual_space(h))
+        };
+        project.or_else(usual)
+    }
+
+    /// So that this new session has `it` with it: `place` is what `place_to_give` said before it was there. Without one it
+    /// stays here, also when somebody could answer only on another computer.
+    pub fn begins_at(&mut self, new: ThingId, place: Option<WorkspaceId>) {
+        match place {
+            Some(project) => self.choose_project(new, project),
+            None => self.stays_here(new),
+        }
     }
 
     /// Whether that session begins where `it` is.

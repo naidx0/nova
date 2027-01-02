@@ -25,9 +25,11 @@ pub fn gives(nova: &mut Nova, thing: ThingId, given: Given) {
     nova.act_then_type(|d| {
         let to = to.unwrap_or_else(|| {
             // Its agent reads the page where that is kept. Words and pictures of it go anywhere.
-            let there = d.place_to_give(thing, None).filter(|_| given == Given::Page);
+            let place = d.place_to_give(thing, None);
             let new = d.new_tab(Strip::Agent);
-            there.into_iter().for_each(|it| d.choose_project(new, it));
+            if given == Given::Page {
+                d.begins_at(new, place);
+            }
             new
         });
         let paper = d.paper(to);
