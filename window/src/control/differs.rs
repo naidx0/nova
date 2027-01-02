@@ -89,7 +89,8 @@ fn takes(nova: &mut Nova, (g, n): (usize, usize), to: Stays) {
     }
 }
 
-fn reads(nova: &mut Nova, (g, n): (usize, usize)) {
+/// What is not the same is seen in its place, or no more.
+fn sees(nova: &mut Nova, (g, n): (usize, usize)) {
     let mut asks = None;
     alters(nova, g, n, |pick| {
         let Some(it) = &mut pick.sides else { return };
@@ -138,7 +139,7 @@ fn one(doc: &mut Document, at: NodeId, name: &str, it: &Sides, place: (usize, us
             {|doc: &mut Document, at| several(doc, at, name, "several differs-two", both, it.stays(), move |n, to| takes(n, place, to))}
             if !does.is_empty() { <p class="differs-does">{does}</p> }
             if it.one.kind == Carries::Skill {
-                <button id={format!("side-{g}-{n}-see")} class="act bare differs-see" aria-expanded={open.to_string()} on:click={press(move |n| reads(n, place))}>{if open { "Hide changes" } else { "See changes" }}</button>
+                <button id={format!("side-{g}-{n}-see")} class="act bare differs-see" aria-expanded={open.to_string()} on:click={press(move |n| sees(n, place))}>{if open { "Hide changes" } else { "See changes" }}</button>
             }
             {|doc: &mut Document, at| rolls(doc, at, open, |doc, at| words(doc, at, &it.seen))}
         </div>
