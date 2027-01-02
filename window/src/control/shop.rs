@@ -219,7 +219,7 @@ pub fn has_more(d: &Desk, page: &Page) -> bool {
     let new = |held: &Stood| {
         let mut all = (0..GROUPS.len()).flat_map(|group| of(d, page, group));
         // It may want them, or not work, only a moment after it came.
-        let wants = |at: At| page.plugs.is_coming(at) && !held.needs.contains(&at) && is_bad(d, page, at);
+        let wants = |at: At| page.plugs.is_coming(d, at) && !held.needs.contains(&at) && is_bad(d, page, at);
         all.any(|at| !held.all.contains(&at) || wants(at))
     };
     page.stands.as_ref().is_some_and(new)

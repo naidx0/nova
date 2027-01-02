@@ -14221,6 +14221,8 @@ fn an_answer_on_its_way_shows_no_bare_marks() {
         // Its first row says on which side the columns stand.
         ("So:\n\n| a | b |\n|--|--|\n| x | 4", "So:"),
         ("| a | b |\n|--|--|\n| x | 4 |\n| y", "| a | b |\n|--|--|\n| x | 4 |\n| y"),
+        // A star before a guess is over where its cell is, and closes nothing further on.
+        ("| a | b |\n|--|--|\n| x | 4 |\n| *y | 5", "| a | b |\n|--|--|\n| x | 4 |\n| *y | 5"),
         ("So:\n\n``", "So:"),
         ("```\nlet a;\n``", "```\nlet a;"),
         ("```\nlet a;\n```", "```\nlet a;\n```"),
