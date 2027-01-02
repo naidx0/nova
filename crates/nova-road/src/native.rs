@@ -845,17 +845,17 @@ impl Progress {
                     let lost = now.lost_packets.saturating_sub(last.lost_packets);
                     let missing = now.lost_bytes.saturating_sub(last.lost_bytes);
                     let sent = now.sent_bytes.saturating_sub(last.sent_bytes);
-                    if now.frame_rx.stream == last.frame_rx.stream
-                        && frames >= 3
-                        && lost >= 3
-                        && missing >= sent / 2
-                        && let Some(path) = peer.paths().iter().find(|path| path.is_selected() && !path.is_relay())
-                    {
-                        failed.mark(path.remote_addr());
-                        peer.close(0u32.into(), b"");
-                        return;
+                    let bad = now.frame_rx.stream == last.frame_rx.stream && lost > 0 && missing >= sent / 2;
+                    match peer.paths().iter().find(|path| path.is_selected() && !path.is_relay()) {
+                        Some(path) if bad && frames >= 3 && lost >= 3 => {
+                            failed.mark(path.remote_addr());
+                            peer.close(0u32.into(), b"");
+                            return;
+                        }
+                        // Far away too few packets go in two seconds to tell. They count together with the next ones.
+                        Some(_) if bad => {}
+                        _ => last = now,
                     }
-                    last = now;
                 }
             }
         });
