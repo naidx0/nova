@@ -56,7 +56,7 @@ struct Calm {
     /// They stand among the others until nobody has their hands on anything.
     goes: BTreeSet<ThingId>,
     /// Whether the session of a helper is gone when it is in no list.
-    unsaid: Vec<(usize, Ms)>,
+    said: bool,
 }
 
 /// Something that waits for the person.
@@ -553,9 +553,15 @@ impl Desk {
         let own = match self.thing(parent) {
             Some(parent) => !parent.is_thread(),
             // Its session was deleted, or is at a computer that has not said yet what it has.
-            None => !self.may_come(it),
+            None => self.each_said(),
         };
         own || self.is_nova(parent)
+    }
+
+    /// Each computer on which that session could be has said once what it has, or does not answer: what one has settled does not
+    /// wait for that.
+    fn each_said(&self) -> bool {
+        self.hosts.iter().all(|it| it.said_all() || !it.may_say() || it.reach == Reach::Away)
     }
 
     /// Its session is not known here, and a computer that has not said what it has since this one began can have it.
@@ -566,7 +572,8 @@ impl Desk {
     /// Those computers.
     pub(crate) fn may_be_at(&self, it: &Thing) -> impl Iterator<Item = usize> {
         let made = it.made - self.host_of(it.id.0).map_or(0, |h| self.hosts[h].fast);
-        self.hosts.iter().enumerate().filter(move |(_, host)| host.may_have(made)).map(|(h, _)| h)
+        let lost = it.from.is_some_and(|of| self.places.lost.contains(&of));
+        self.hosts.iter().enumerate().filter(move |(_, host)| !lost && host.may_have(made)).map(|(h, _)| h)
     }
 
     /// The person has more than one computer. This helps a session that none of them has here, and nobody knows yet that it
@@ -574,12 +581,6 @@ impl Desk {
     pub(crate) fn helps_unseen(&self, it: &Thing) -> bool {
         let of = it.from.filter(|_| it.is_thread() && !it.pinned && it.group.is_none());
         of.is_some_and(|of| self.thing(of).is_none() && !self.is_nova(of)) && self.may_come(it)
-    }
-
-    /// Of each computer that can have more than is known: up to when its list was whole.
-    fn unsaid(&self) -> Vec<(usize, Ms)> {
-        let open = self.hosts.iter().enumerate().filter(|(_, it)| it.may_have(Ms::MAX));
-        open.map(|(h, it)| (h, it.whole)).collect()
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
@@ -1101,7 +1102,7 @@ impl Desk {
             open: open.iter().filter_map(|it| if let View::Thing(id) = it { Some(*id) } else { None }).collect(),
             novas: self.hosts.iter().map(|it| it.nova).chain([self.nova()]).collect(),
             goes: goes.iter().map(|it| it.id).collect(),
-            unsaid: self.unsaid(),
+            said: self.each_said(),
         };
         list.settled = if list.calm == self.list.calm {
             self.list.settled.clone()

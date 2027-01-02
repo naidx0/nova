@@ -261,7 +261,10 @@ pub fn under(doc: &mut Document, (x, y): (f32, f32)) -> Option<Below> {
     }
     // Also over "1 needs you", which stands in that head beside the name.
     if let Some((_, r)) = find(doc, ".group-head") {
-        let head = doc.closest(hit, ".group-head").and_then(|it| drawn_in(doc, it, ".group"))?;
+        let head = doc.closest(hit, ".group-head")?;
+        // That for helpers of sessions that cannot be seen is no group and has no place: nothing goes into it.
+        doc.attr(head, "data-place")?;
+        let head = drawn_in(doc, head, ".group")?;
         let id = doc.attr(head, "id")?.text()?;
         return Some(Below::Group(id.strip_prefix("group-")?.into(), r));
     }

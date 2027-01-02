@@ -532,6 +532,11 @@ impl Host {
         self.road.is_some() && !self.over && !self.room() && !self.refused() && !closed
     }
 
+    /// It said once what it has, also while the news since then come in.
+    fn said_all(&self) -> bool {
+        self.since.is_some() && self.named.is_none()
+    }
+
     /// A session that is not known here can be there, when one that it began was made at `then`. Not once all of its list is
     /// here, or was after that.
     fn may_have(&self, then: Ms) -> bool {
@@ -548,6 +553,9 @@ impl Host {
 
 /// So long a line can have been dead before one knows it, and so far two clocks may be apart.
 const APART: Ms = 5 * 60_000;
+
+/// So many deleted sessions are remembered, whether somebody helps them or not.
+const LOST: usize = 100;
 
 /// Any question does to learn that everything asked for before it is here: its answer cannot overtake the others.
 const NOTHING: Get = Get::Older { thing: ThingId(Uuid::nil()), before: 0, count: 0, light: false };
@@ -1031,6 +1039,8 @@ impl Desk {
         self.rows.reserve(text.lines().count());
         // With a row this version cannot read, the list has to come whole again.
         let mut since = last.since;
+        // An older Nova did not write down when its list was whole, but when it was there last.
+        let whole = if last.whole > 0 { last.whole } else { last.seen };
         for line in lines {
             // Nearly all are things. Asking serde which of all rows it is costs 3 ms more for 5,000.
             let thing = line.strip_prefix(r#"{"thing":"#).and_then(|l| l.strip_suffix('}'));
@@ -1045,23 +1055,8 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last {
-            id,
-            road,
-            name,
-            laptop,
-            made,
-            version,
-            system,
-            nova,
-            seen,
-            whole,
-            agents,
-            github,
-            plugins,
-            jobs,
-            ..
-        } = last;
+        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, jobs, .. } =
+            last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -1923,11 +1918,30 @@ impl Desk {
                     self.places.begun(t.id, None);
                     self.show(Show::Thing(thing));
                 }
-                if new.is_none() && matches!(old, Some(Said::Thing(_))) {
+                if new.is_none()
+                    && let Some(Said::Thing(old)) = &old
+                {
+                    if old.is_thread() && !old.inside {
+                        self.is_lost(thing);
+                    }
                     self.forget(thing, h);
                     self.show(Show::Over(thing));
                 }
             }
+        }
+    }
+
+    /// This session is deleted. Of many only those are kept that somebody still helps, and the last ones, as who helps one can be
+    /// heard of later.
+    fn is_lost(&mut self, id: ThingId) {
+        self.places.lost.retain(|it| *it != id);
+        self.places.lost.push(id);
+        if self.places.lost.len() > 2 * LOST {
+            let helped: HashSet<ThingId> = self.things().filter_map(|it| it.from).collect();
+            let lost = &mut self.places.lost;
+            let last = lost.split_off(lost.len() - LOST);
+            lost.retain(|it| helped.contains(it));
+            lost.extend(last);
         }
     }
 
