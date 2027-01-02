@@ -9,8 +9,8 @@ use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
 
 use super::{
-    Caret, Field, Plans, enter, field_id, fields, focus_is, folds, glass, hand_on_all, home, is_long, join, moves,
-    pull, start, step_to, take_list, to, typed, unfold,
+    Caret, Field, Plans, enter, field_id, fields, focus_is, folds, glass, hand_on_all, home, is_long, join, keeps_keys,
+    moves, pull, start, step_to, take_list, to, typed, unfold,
 };
 use crate::areas::Area;
 use crate::news::News;
@@ -84,6 +84,35 @@ impl Area for Page {
         if !news.any(mine) && !news.own::<Plans>() {
             return;
         }
+        keeps_keys(doc, self.at, thing, |doc| self.lays(doc, nova));
+    }
+
+    fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        if self.list {
+            let step = nova.desk.doing(self.thing).filter(|it| !it.page).map(|it| it.at);
+            return self.goes.fit(doc, self.page, step);
+        }
+        pull::carry(doc, self.page, Some(nova.larger()));
+        if doc.contains(self.why[0]) {
+            let [shown, all] = self.why.map(|it| doc.rect(it).raw().h);
+            doc.toggle_class(self.why[0], "pl-short", all > shown + 1.0);
+        }
+        let thing = self.thing;
+        let focused = doc.focused();
+        let of = |field: Field, key: u32| {
+            !matches!(field, Field::Folder(_)) && focused.is_some() && doc.get_element_by_id(&field_id(key)) == focused
+        };
+        let lines = nova.see::<Plans>().pages.get(&thing).into_iter().flat_map(|page| &page.lines);
+        let writes = lines.filter(|(field, line)| of(**field, line.key)).map(|(_, line)| line.key).next();
+        if std::mem::replace(&mut self.writes, writes) != writes {
+            soon(doc, move |n| focus_is(n, thing, writes));
+        }
+    }
+}
+
+impl Page {
+    fn lays(&mut self, doc: &mut Document, nova: &Nova) {
+        let thing = self.thing;
         // Without a plan of Nova's it is the list that the agent keeps for itself, to be read.
         let list = super::is_list(nova, thing);
         if std::mem::replace(&mut self.list, list) != list {
@@ -150,28 +179,6 @@ impl Area for Page {
                 {|doc: &mut Document, at| foot(doc, at, nova, it)}
             </div>
         );
-    }
-
-    fn fit(&mut self, doc: &mut Document, nova: &Nova) {
-        if self.list {
-            let step = nova.desk.doing(self.thing).filter(|it| !it.page).map(|it| it.at);
-            return self.goes.fit(doc, self.page, step);
-        }
-        pull::carry(doc, self.page, Some(nova.larger()));
-        if doc.contains(self.why[0]) {
-            let [shown, all] = self.why.map(|it| doc.rect(it).raw().h);
-            doc.toggle_class(self.why[0], "pl-short", all > shown + 1.0);
-        }
-        let thing = self.thing;
-        let focused = doc.focused();
-        let of = |field: Field, key: u32| {
-            !matches!(field, Field::Folder(_)) && focused.is_some() && doc.get_element_by_id(&field_id(key)) == focused
-        };
-        let lines = nova.see::<Plans>().pages.get(&thing).into_iter().flat_map(|page| &page.lines);
-        let writes = lines.filter(|(field, line)| of(**field, line.key)).map(|(_, line)| line.key).next();
-        if std::mem::replace(&mut self.writes, writes) != writes {
-            soon(doc, move |n| focus_is(n, thing, writes));
-        }
     }
 }
 
@@ -459,7 +466,7 @@ fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step, at
 fn who(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step) -> NodeId {
     let (thing, id) = (it.thing, step.id);
     let [short, name] = nova.desk.step_by(it, step);
-    let open = nova.is_open(glass::STEP) && nova.see::<Plans>().glass == Some((thing, id));
+    let open = nova.is_open(glass::STEP) && nova.see::<Plans>().glass.is_some_and(|it| (it.0, it.1) == (thing, id));
     ui!(retain doc, at =>
         <button id={who_id(id)} class="act bare pl-who" class:usual={step.by == By::Here && step.folder.is_empty() && !open} aria-haspopup="dialog"
             aria-expanded={open.to_string()} aria-label={format!("Who does it: {name}")} title={name.clone()} on:click={press(move |n| glass::step(n, thing, id))}>

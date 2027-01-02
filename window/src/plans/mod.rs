@@ -25,7 +25,7 @@ use nova_model::{
     StepId, ThingId, called,
     plans::{By, DoPlan, Plan, Set, State, Step},
 };
-use stencil_ui::ScrollBlock;
+use stencil_ui::{Document, NodeId, ScrollBlock};
 
 use crate::nova::Nova;
 use crate::panes;
@@ -83,8 +83,8 @@ pub struct Plans {
     still: Option<(ThingId, u32, f64)>,
     /// The step whose glass shows the others that it could come after.
     others: bool,
-    /// The step whose glass is open.
-    glass: Option<(ThingId, StepId)>,
+    /// The step whose glass is open, and whether it stood with what is done then.
+    glass: Option<(ThingId, StepId, bool)>,
     /// What the keyboard goes back to when a glass closes.
     back: Option<String>,
     held: Option<pull::Held>,
@@ -142,8 +142,33 @@ impl Plans {
     }
 
     /// The node that has the keyboard when nobody writes on the page.
-    pub fn rests(&self, thing: ThingId) -> String {
-        self.back.clone().unwrap_or_else(|| page_id(thing))
+    pub fn rests(&self, doc: &Document, thing: ThingId) -> String {
+        let Some(back) = self.back.clone() else { return page_id(thing) };
+        let all = [back, done_id(thing)];
+        // The step can stand with what is done by now, or be gone.
+        all.into_iter().find(|it| doc.get_element_by_id(it).is_some()).unwrap_or_else(|| page_id(thing))
+    }
+}
+
+/// The line that says how many steps are done.
+fn done_id(thing: ThingId) -> String {
+    format!("done-{thing}")
+}
+
+/// Draws what has steps in it. A step that ends gets another row, or none while what is done is folded. Then the keyboard is at
+/// the new one, or at the line that the step is behind now.
+fn keeps_keys(doc: &mut Document, at: NodeId, thing: ThingId, draws: impl FnOnce(&mut Document)) {
+    let within = |doc: &Document, it: NodeId| doc.inclusive_ancestors(it).any(|it| it == at);
+    let was = doc.focused().filter(|it| within(doc, *it));
+    let name = was.and_then(|it| Some(doc.attr(it, "id")?.text()?.into_owned()));
+    draws(doc);
+    if was.is_none() || doc.focused().is_some() {
+        return;
+    }
+    let all = name.into_iter().chain([done_id(thing), page_id(thing)]);
+    let to = all.filter_map(|it| doc.get_element_by_id(&it)).find(|it| within(doc, *it));
+    if let Some(to) = to {
+        doc.focus(to);
     }
 }
 
@@ -255,11 +280,15 @@ fn unfold(nova: &mut Nova, step: StepId) {
 }
 
 /// It stands with what is done, in one line that one can open. Not where there is still something to decide. The one that
-/// somebody writes in or has in the hand stays where it was: its row would take the keyboard along.
+/// somebody writes in or has in the hand, and the one whose glass is open, stays where it was: its row would take the keyboard
+/// along, and the glass.
 fn is_past(nova: &Nova, it: &Plan, step: &Step) -> bool {
     let plans = nova.see::<Plans>();
     if let Some(held) = plans.held.filter(|held| held.step == step.id) {
         return held.past;
+    }
+    if let Some((.., past)) = plans.glass.filter(|(_, at, _)| *at == step.id) {
+        return past;
     }
     if matches!(plans.at(it.thing), Some(Field::Step(at) | Field::Done(at)) if at == step.id) {
         return plans.pages.get(&it.thing).is_some_and(|page| page.past);
@@ -340,7 +369,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         plans.pages.remove(&thing);
         plans.writes.remove(&thing);
     }
-    if let Some((thing, step)) = nova.see::<Plans>().glass.filter(|_| !nova.is_open(glass::STEP)) {
+    if let Some((thing, step, _)) = nova.see::<Plans>().glass.filter(|_| !nova.is_open(glass::STEP)) {
         // What was typed in it counts.
         hand_on(nova, thing, Field::Folder(step), true);
         let plans = nova.my::<Plans>();

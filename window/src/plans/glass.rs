@@ -9,7 +9,7 @@ use nova_model::{
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::view::{field, who_id};
-use super::{Caret, Field, Plans, hand_on_all, moved, take_list, to};
+use super::{Caret, Field, Plans, done_id, hand_on_all, keeps_keys, moved, stands_past, take_list, to};
 use crate::areas::Area;
 use crate::float::Under;
 use crate::news::News;
@@ -31,8 +31,9 @@ pub fn rules_id(thing: ThingId) -> String {
 /// What stands behind a step: who does it, when it begins, where, and what else one can do with it.
 pub fn step(nova: &mut Nova, thing: ThingId, id: StepId) {
     hand_on_all(nova);
+    let past = stands_past(nova, thing, id);
     let plans = nova.my::<Plans>();
-    (plans.glass, plans.others, plans.back) = (Some((thing, id)), false, Some(who_id(id)));
+    (plans.glass, plans.others, plans.back) = (Some((thing, id, past)), false, Some(who_id(id)));
     nova.sheet(Under::Below(who_id(id)), STEP, move |_, at, _| {
         Box::new(Glass { at, what: What::Step(thing, id), first: true })
     });
@@ -80,22 +81,24 @@ impl Area for Glass {
         }
         let it = nova.desk.plan(thing);
         let head = |doc: &mut Document, at: NodeId| ui!(retain doc, at => <div class="plan-head"><span>{words::OWN_LIST}</span>{|doc: &mut Document, at| makes(doc, at, nova, thing)}</div>);
-        ui!(retain doc, self.at =>
-            <div class="plan-glass" class:of-rules={matches!(self.what, What::Rules(_))} on:keydown={|doc: &mut Document, ev: &mut Event| arrows(doc, ev)}>
-                match self.what {
-                    What::Step(_, id) => <div class="plan-items scrolls">if let Some(it) = it && let Some(step) = it.step(id) {
-                        <div>{|doc: &mut Document, at| of_step(doc, at, nova, it, step)}</div>
-                    }</div>,
-                    What::Rules(_) => <div class="plan-items">if let Some(it) = it { <div>{|doc: &mut Document, at| of_rules(doc, at, it)}</div> }</div>,
-                    What::List(_) => <div class="plan-list-all">
-                        // How far it is stands right below, in the line that it was opened from.
-                        if nova.desk.doing(thing).is_some_and(|it| !it.page) {
-                            {|doc: &mut Document, at| crate::talk::head::draw(doc, at, thing, words::OWN_LIST, None, &head)}
-                        }
-                        <div class="plan-items scrolls"><div>{|doc: &mut Document, at| of_list(doc, at, nova, thing)}</div></div></div>,
-                }
-            </div>
-        );
+        keeps_keys(doc, self.at, thing, |doc| {
+            _ = ui!(retain doc, self.at =>
+                <div class="plan-glass" class:of-rules={matches!(self.what, What::Rules(_))} on:keydown={|doc: &mut Document, ev: &mut Event| arrows(doc, ev)}>
+                    match self.what {
+                        What::Step(_, id) => <div class="plan-items scrolls">if let Some(it) = it && let Some(step) = it.step(id) {
+                            <div>{|doc: &mut Document, at| of_step(doc, at, nova, it, step)}</div>
+                        }</div>,
+                        What::Rules(_) => <div class="plan-items">if let Some(it) = it { <div>{|doc: &mut Document, at| of_rules(doc, at, it)}</div> }</div>,
+                        What::List(_) => <div class="plan-list-all">
+                            // How far it is stands right below, in the line that it was opened from.
+                            if nova.desk.doing(thing).is_some_and(|it| !it.page) {
+                                {|doc: &mut Document, at| crate::talk::head::draw(doc, at, thing, words::OWN_LIST, None, &head)}
+                            }
+                            <div class="plan-items scrolls"><div>{|doc: &mut Document, at| of_list(doc, at, nova, thing)}</div></div></div>,
+                    }
+                </div>
+            )
+        });
     }
 
     fn fit(&mut self, doc: &mut Document, _: &Nova) {
@@ -361,7 +364,7 @@ pub fn done(doc: &mut Document, at: NodeId, many: usize) -> NodeId {
 /// The same where a press shows them.
 pub fn done_opens(doc: &mut Document, at: NodeId, thing: ThingId, many: usize, open: bool) -> NodeId {
     ui!(retain doc, at =>
-        <button id={format!("done-{thing}")} class="plan-of-list past plan-done" aria-expanded={open.to_string()} on:click={press(move |n| {
+        <button id={done_id(thing)} class="plan-of-list past plan-done" aria-expanded={open.to_string()} on:click={press(move |n| {
             let all = &mut n.my::<Plans>().done;
             if !all.remove(&thing) { all.insert(thing); }
         })}><span class="plan-tick"><i:check/></span><span>{words::done(many)}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span></button>
@@ -406,7 +409,7 @@ pub fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> N
                 for (n, i) in steps.iter().copied().enumerate(), key = i {
                     <li>
                         if let Some((name, count)) = part(it, steps, n) { <p class="plan-part"><span class="fades">{name}</span><span class="digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &count)}</span></p> }
-                        <button class="plan-of-list" class:past={it.steps[i].0 == Far::Done} class:now={is_now(nova, thing, it, i)} class:whole={whole == Some(i)} on:click={press(move |n| shows_words(n, thing, i))}>
+                        <button id={format!("item-{thing}-{i}")} class="plan-of-list" class:past={it.steps[i].0 == Far::Done} class:now={is_now(nova, thing, it, i)} class:whole={whole == Some(i)} on:click={press(move |n| shows_words(n, thing, i))}>
                             <span class="plan-tick">{|doc: &mut Document, at| mark(doc, at, nova, thing, it, i)}</span>
                             if whole == Some(i) { <span>{words_of(nova, thing, it, i)}</span> } else { <span class="fades">{name(nova, thing, it, i)}</span> }
                         </button>

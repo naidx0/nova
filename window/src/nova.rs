@@ -773,7 +773,7 @@ impl Nova {
                 View::Inbox(_) if control::beside::has_keys(doc) => return,
                 View::Inbox(_) => return control::inbox(doc),
                 View::Trace(thing) => crate::talk::trace::page_id(thing),
-                View::Plan(thing) => nova.see::<plans::Plans>().rests(thing),
+                View::Plan(thing) => nova.see::<plans::Plans>().rests(doc, thing),
                 view if files::of(nova, view).is_some_and(|it| files::draws(nova, it)) => {
                     view.thing().map(files::body_id).unwrap_or_default()
                 }
