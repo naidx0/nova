@@ -562,6 +562,13 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             let more = if right { format!("Set-Cookie: sid={user}; Path=/; HttpOnly\r\nCache-Control: no-store\r\nLocation: /home\r\n") } else { "Location: /door?wrong\r\n".into() };
             (more, String::new())
         }
+        // Behind it a second step: one that says what it is, and one of which only the name says it.
+        "/coded" => page(&format!("<form method=post action={}><label>Name <input name=user></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>", if query == "plain" { "/kode-plain" } else { "/kode" })),
+        "/kode-plain" => page("<h1>Fast da</h1><form><label>Ziffern <input name=otp></label><button>Weiter</button></form>"),
+        // The name here, and the password at another address.
+        "/door-of-two" => page("<form method=post action=/over><label>Name <input name=user autocomplete=username></label><button>Next</button></form>"),
+        "/over" => (format!("Location: http://localhost:{port}/door\r\n"), String::new()),
+        "/makes-one" => page("<form method=post action=/took><label>Name <input name=user></label><label>Password <input name=a type=password></label><label>Again <input name=b type=password></label><button>Join</button></form>"),
         // Not into the cache of the engine: it names who is there. The button goes on before it is let go, and the page is
         // busy then.
         "/home" => ("Cache-Control: no-store\r\n".into(), page(&format!("<h1 id=who>{}</h1><a href='http://localhost:{port}/home'>Over there</a>
@@ -599,6 +606,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/frames" => page(&format!("<h1>Around</h1><iframe title=Inside width=600 height=300 src='http://127.0.0.1:{query}/home'></iframe>")),
         // Its form stays whatever is written, with a way out beside it.
         "/stays" => page("<form onsubmit='event.preventDefault()'><label>Name <input autofocus onfocus=\"document.title='name'\"></label><label>Password <input type=password></label></form><a href=/one>Forgot it?</a>"),
+        // The same, and its title says how many letters stand in the field for the password.
+        "/stays-told" => page("<form onsubmit='event.preventDefault()'><label>Name <input></label><label>Password <input id=p type=password></label></form><script>setInterval(()=>document.title='letters '+p.value.length,100)</script>"),
         // The name first, then the password, and no other page after it. The form is away while the site looks.
         "/steps" => page(
             r#"<form id=f><label>Name <input id=n autocomplete=username autofocus onfocus="document.title='name'"></label><button>Next</button></form><p id=out></p><script>

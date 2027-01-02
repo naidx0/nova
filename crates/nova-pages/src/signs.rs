@@ -1070,6 +1070,55 @@ pub struct Sent {
     pub at: Instant,
 }
 
+/// What came of a sign-in that Nova made for the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedIn {
+    In,
+    /// The site said no to the name or the password.
+    Refused,
+    /// It asks for a code, which is the person's to enter.
+    Code,
+}
+
+/// Why it did not come so far. Nothing of what is kept is in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// No form to sign in with stands there.
+    NoForm,
+    /// It asks for more than a name and a password. Nothing was written.
+    More,
+    /// It asks at another address, or would send it there, and nothing is kept for that one.
+    Elsewhere(String),
+    /// It wants to know whether a person is there.
+    Robot,
+    /// The site said nothing for a long time.
+    Silent,
+    /// Nothing is kept for that name any more.
+    Missing,
+    /// What is kept did not open, and why.
+    Locked(String),
+    /// The page went, or somebody else has it.
+    Closed,
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoForm => f.write_str("There is no sign-in form on this page anymore."),
+            Self::More => f.write_str("This form asks for more than a name and a password. Fill in the rest yourself."),
+            Self::Elsewhere(at) if at.is_empty() => {
+                f.write_str("This form goes to another address, so nothing was filled in.")
+            }
+            Self::Elsewhere(at) => write!(f, "The site asks at another address, {at}. Nothing was filled in there."),
+            Self::Robot => f.write_str("The site wants to check that you're not a robot. Finish it yourself."),
+            Self::Silent => f.write_str("The site didn't answer. Try again."),
+            Self::Missing => f.write_str("This password isn't saved anymore."),
+            Self::Locked(why) => f.write_str(why),
+            Self::Closed => f.write_str("The page was closed or is in use."),
+        }
+    }
+}
+
 /// What a page knows of signing in there.
 #[derive(Default)]
 pub struct Signing {

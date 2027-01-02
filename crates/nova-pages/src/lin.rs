@@ -99,6 +99,7 @@ never! {
     as_person(id: PageId, by: Uuid, yes: bool);
     keep(id: PageId, yes: bool) -> Result<(), String>;
     fill(id: PageId, name: &str, done: impl FnOnce(Result<(), String>) + 'static);
+    sign_in(id: PageId, name: &str, done: impl FnOnce(Result<crate::SignedIn, crate::Stop>) + 'static);
     takes_made(id: PageId, done: impl FnOnce(Option<Secret>) + 'static);
     still_signed(address: &str, marks: Vec<String>, done: impl FnOnce(Option<bool>) + 'static);
     sign_out(address: &str);

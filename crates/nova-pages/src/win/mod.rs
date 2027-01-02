@@ -19,6 +19,8 @@ mod mouse;
 mod page;
 pub mod programs;
 mod screen;
+#[path = "../enters.rs"]
+mod enters;
 #[path = "../signing.rs"]
 mod signs;
 mod wishes;

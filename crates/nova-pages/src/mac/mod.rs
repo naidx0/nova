@@ -20,6 +20,8 @@ mod page;
 mod pane;
 pub mod programs;
 mod rest;
+#[path = "../enters.rs"]
+mod enters;
 #[path = "../signing.rs"]
 mod signs;
 mod still;

@@ -5,9 +5,7 @@ use std::ptr::{NonNull, null};
 use std::sync::Once;
 
 use block2::RcBlock;
-use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
-};
+use objc2_app_kit::{NSWorkspace, NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification};
 use objc2_core_foundation::{
     CFDictionary, CFNotificationCenter, CFNotificationName, CFNotificationSuspensionBehavior, CFString,
 };

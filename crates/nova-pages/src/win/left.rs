@@ -60,7 +60,8 @@ mod tests {
 
     use windows::Win32::System::Shutdown::LockWorkStation;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, SendMessageW, WTS_REMOTE_CONNECT, WTS_SESSION_UNLOCK,
+        FindWindowW, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, SendMessageW, WTS_REMOTE_CONNECT,
+        WTS_SESSION_UNLOCK,
     };
 
     use super::*;
