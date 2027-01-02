@@ -40,7 +40,7 @@ fn at_work(s: &mut Screen, words: &str) {
     choose(s, "Opus 5.6");
     s.say(words);
     s.until("it works", |s| s.text().contains("The till charges twice") && s.window.nova.desk.paper(thing(s)).works);
-    s.until("its command", |s| s.says(".told-now").contains("Running the tests"));
+    s.until("its command", |s| s.says(".told-now").contains("Run the tests"));
 }
 
 fn chosen(s: &Screen) -> Pick {
@@ -115,7 +115,7 @@ fn while_one_works_the_box_shows_who_comes_next_and_a_press_takes_it_back() {
         (s.all(".swap-sign").len(), s.all(".swap-to").len(), s.says(".switch-now")),
         (2, 1, "Switch now".into())
     );
-    assert!(s.says(".told-now").contains("Running the tests"), "the line is that of the one at work");
+    assert!(s.says(".told-now").contains("Run the tests"), "the line is that of the one at work");
     s.press(".swap-now");
     s.until("as before", |s| s.all(".swap > *").is_empty());
     assert_eq!(s.says(".model-name"), "Opus 5.6");
@@ -137,7 +137,7 @@ fn a_message_says_who_will_answer_and_switch_now_goes_on_without_a_word() {
     s.run(300.0);
     let row = s.window.nova.desk.thing(thing(&s)).unwrap();
     assert!(s.each(".speaks").is_empty() && row.line.contains("npm test"), "the command is not cut off: {}", row.line);
-    assert_eq!(s.each(".told-now .told-what").last().unwrap(), "Running the tests", "and the talk says so");
+    assert_eq!(s.each(".told-now .told-what").last().unwrap(), "Run the tests", "and the talk says so");
     through(&s);
     s.until("it said who it is", |s| s.each(".speaks") == ["GPT-6.2 Sol"]);
     s.until("the message after that", |s| s.text().contains("And the receipts") && answers(s));

@@ -246,7 +246,7 @@ fn one_that_is_gone_is_said_and_one_that_cannot_be_small_is_a_line_that_opens_it
     a.s.press(".told-quiet");
     a.s.run(400.0);
     // Two that are no pictures were read before these.
-    let line = a.s.all(".told-line")[4];
+    let line = a.s.all(".told-now .told-does")[4];
     a.s.press_with(line, PointerButton::Primary);
     a.s.until("the third one", |s| s.says(".file-size").starts_with("3 of 3"));
 }
@@ -474,8 +474,8 @@ fn each_picture_it_reads_is_asked_for_once_and_stands_under_its_step() {
     let mut a = of(1, false, false);
     a.reads(2);
     a.s.run(300.0);
-    // One stands there and the others are in the line that counts, which opens into them (99, #743).
-    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 1, "{}", a.s.text());
+    // The last three stand there and the others are in the line that counts, which opens into them (#755, number 182).
+    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 3, "{}", a.s.text());
     a.s.press(".told-quiet");
     a.s.run(300.0);
     assert_eq!(a.gives_all().0, 2);

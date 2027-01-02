@@ -1165,6 +1165,9 @@ fn opens_line(s: &mut Screen, what: &str) -> (RowId, f32, f32) {
 }
 
 fn line_in(s: &mut Screen, row: RowId) -> f32 {
+    // A line with one step alone gives its place to that step.
+    let gave = s.window.nova.desk.gave_place(thing(s)).filter(|it| it.0 == row);
+    let row = gave.map_or(row, |it| it.1);
     let all = s.all(".talk-row");
     let row = all.into_iter().find(|it| super::rows::line_of(&s.window.ui, *it).is_some_and(|it| it.0 == row)).unwrap();
     let line = s.window.ui.query_all_in(row, "[aria-expanded]").unwrap()[0];
@@ -1423,7 +1426,7 @@ fn nothing_over_the_step_that_runs_moves_when_the_step_changes() {
             was = s.text();
         }
         WALL.set(None);
-        assert!(reel.all.is_empty() && steps > 2, "{steps} steps went into the line that counts");
+        assert!(reel.all.is_empty() && steps > 0, "{steps} steps went into the line that counts");
         // What proves the work stands where "Done in" did (61).
         assert!(s.says(".proof-tests").contains("passed") && s.all(".told-end").is_empty(), "{}", s.text());
         s.run(1000.0);

@@ -129,13 +129,13 @@ fn no_line_has_the_name_of_a_tool_in_it() {
             s.run(300.0);
         }
     }
-    let says = s.each(".work-line, .told-service, .told-line, .told-quiet").join("\n") + &live;
+    let says = s.each(".work-line, .told-does, .told-quiet").join("\n") + &live;
     for no in ["_", "claude ai", "codex", "mcp"] {
         assert!(!says.to_lowercase().contains(no), "{no}: {says}");
     }
     for line in
         // The name of the service stands before what was done there.
-        ["GmailSearched", "GmailRead 2 conversations", "LinearRead an issue", "DocusignMade an envelope"]
+        ["GmailSearch", "GmailRead a conversation", "LinearRead an issue", "DocusignMake an envelope"]
     {
         assert!(says.contains(line), "{line}: {says}");
     }
@@ -165,12 +165,9 @@ fn a_step_says_what_it_is_for() {
     let mut s = shows(whole, false);
     super::tests::later(&mut s);
     super::tests::opens_work(&mut s);
-    // One that stands alone says it in its line, and what lies in a block is the command as it was.
-    assert_eq!(s.says(".told-quiet.wrong .fades"), "Run all tests once more");
-    let says = s.says(".told-step");
-    for of in ["npm test -- till", "rg -n 'round' src", "receipt.ts"] {
-        assert!(says.contains(of), "{of}: {says:?}");
-    }
+    // In the same words as while it worked, and the command stands in what a press opens.
+    let says = ["Run the tests of the till", "Find everybody who rounds", "Read receipt.ts", "Run all tests once more"];
+    assert_eq!(s.each(".told-what"), says);
     let sizes = [(1440.0, 900.0), (480.0, 900.0)];
     s.shots("why-opened", &sizes, 400.0);
     shows(with_why(), false).shots("why-at-work", &sizes, 400.0);

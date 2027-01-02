@@ -69,18 +69,18 @@ fn what_it_says_between_two_steps_reads_like_an_answer() {
     assert_ne!(bright, dim);
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it is over", ends);
-    // Its work goes into one line when one comes back later. In there it is the name of what came under it.
+    // Its work goes into one line when one comes back later. In there it is the head of what came under it, in its own words (#755, number 182).
     later(&mut s);
     assert_eq!(s.each(".answer"), ["All of it is done."]);
     assert_ne!(colour(&s, ".row-answer p"), dim, "nothing that is said to a person is grey");
     opens_work(&mut s);
     assert_eq!(
-        (s.each(".told-head").len(), s.says(".told-head").starts_with("Work on the till")),
+        (s.each(".told-chapter").len(), s.says(".told-name").starts_with("We work on the till")),
         (1, true),
         "{}",
         s.text()
     );
-    assert_eq!(colour(&s, ".told-head"), bright);
+    assert_eq!(colour(&s, ".told-name p"), bright);
 }
 
 /// What a person sees who asks something in the middle of the work: as it goes, when it is over, and that opened.
@@ -210,8 +210,8 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
         s.until("it is open", |s| s.all(".told-thought").len() == 1);
         s.run(400.0);
         let looks = |s: &mut Screen| -> Vec<(String, [f32; 4], String)> {
-            // It is done, so it is the line that counts, in its own words (99, #743).
-            let line = s.one(".told-quiet");
+            // It is done, and stands there in the same words as one of the last three (#755, number 182).
+            let line = s.all(".told-does")[0];
             std::iter::once(line)
                 .map(|it| {
                     let colour = s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
@@ -222,7 +222,7 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
         };
         let was = looks(&mut s);
         assert!(
-            was[0].0.starts_with("Searched") && !was[0].0.contains("exit 0"),
+            was[0].0 == "Search the project" && !was[0].0.contains("exit 0"),
             "that it went well is not said: {was:?}"
         );
         for _ in 0..40 {
@@ -230,7 +230,7 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
             s.run(8.0);
         }
         std::fs::write(s.folder().join("go"), "").unwrap();
-        s.until("something newer", |s| s.all(".told-now:not(.bye)").len() == 1);
+        s.until("something newer", |s| s.all(".told-now:not(.bye)").len() == 2);
         // Only the newest is bright.
         let stands = |all: Vec<(String, [f32; 4], String)>| all.into_iter().map(|it| (it.0, it.1)).collect::<Vec<_>>();
         for _ in 0..40 {
@@ -241,7 +241,7 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
         s.until("it is over", ends);
         later(&mut s);
         opens_work(&mut s);
-        assert!(s.says(".told-line").contains("rg -n roundCents src"), "{}", s.text());
+        assert!(s.each(".told-what").contains(&"Search the project".to_owned()), "{}", s.text());
         assert!(s.says(".told-thought").contains("It asks once more"), "{}", s.text());
     }
 }
@@ -263,9 +263,9 @@ fn a_short_thought_has_its_place_as_well() {
 fn a_thought_that_was_opened_stays_open() {
     let mut s = Screen::new();
     let long = "It asks once more, and then again. ".repeat(40);
-    s.say(&format!("read 0.ts\nthink {long}The end.\nread a.ts\nhold\nedit b.ts one\nsleep 1500\nsay Good."));
-    // Both are done, so they are in the line that counts, and that is opened first (99, #743).
-    s.until("it is over", |s| s.says(".told-now:not(.bye)").contains("a.ts") && !s.all(".told-quiet").is_empty());
+    s.say(&format!("read 0.ts\nthink {long}The end.\nread a.ts\nedit 1.ts one\nread 2.ts\nhold\nedit b.ts one\nsleep 1500\nsay Good."));
+    // It is in the line that counts with the step before it, and that is opened first (#755, number 182).
+    s.until("it is over", |s| s.text().contains("2.ts") && !s.all(".told-quiet").is_empty());
     s.run(500.0);
     s.press(".told-quiet");
     s.run(500.0);
