@@ -1252,6 +1252,8 @@ impl Desk {
         let all: Vec<_> = talks.iter().copied().filter(worth).collect();
         if !all.is_empty() {
             let back = Back::Worth(self.say_worths(&all, false, false));
+            // What was done before it can still wait for its answer, and is not what Undo takes back now.
+            self.came.doing = None;
             self.came.just = Some(Just { back, at: self.now, words: says.into(), until: self.now + JUST });
         }
     }

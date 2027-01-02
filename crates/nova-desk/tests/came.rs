@@ -614,6 +614,25 @@ fn the_same_thing_that_was_not_important_on_both_computers_is_taken_back_on_both
     assert!(w.shows().contains(&"Ship it?"), "{:?}", w.shows());
 }
 
+/// Undo takes back the last press: also while the answer to the one before it is on its way, and when it came meanwhile.
+#[test]
+fn what_was_not_important_is_taken_back_and_not_what_was_done_before_it() {
+    for answered in [false, true] {
+        let mut w = World::new(1);
+        w.all[0].came.push(talk(2, "The second", 20));
+        w.looks();
+        w.app.desk.do_talks(vec![w.id(0, 1)], DoTalk::Done, "Done");
+        w.app.desk.not_worth(&[w.id(0, 2)], "1 thing not important");
+        if answered {
+            w.rest();
+        }
+        w.app.desk.undo_came();
+        w.rest();
+        w.looks();
+        assert_eq!((w.done(0), w.shows()), (1, vec!["The second"]), "answered: {answered}");
+    }
+}
+
 /// One of the two is away: the thing is still there once, and that one hears of it when it is back, once.
 #[test]
 fn what_is_done_with_the_same_thing_reaches_the_one_that_was_away_too() {
