@@ -1287,6 +1287,11 @@ pub fn last_seen(ms: Ms) -> String {
     if ms < 60_000 { String::new() } else { format!(", last seen {} ago", span(ms)) }
 }
 
+/// The line for helpers whose session cannot be seen now, on the one computer that can have it.
+pub fn unseen_helpers(computer: Option<&str>) -> String {
+    computer.map_or(HELPERS.into(), |it| format!("{HELPERS} for sessions on {it}"))
+}
+
 pub fn or_computer(name: &str) -> &str {
     if name.is_empty() { "the computer" } else { name }
 }
