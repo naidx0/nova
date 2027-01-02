@@ -595,9 +595,6 @@ impl Page {
                 page.tell(News::Signed { address: at, door: Some(sent.origin.clone()), marks });
                 page.offers(sent);
                 page.enters_done(any);
-                if any {
-                    page.wipes();
-                }
             }
         });
     }
