@@ -6994,3 +6994,34 @@ fn pages_of_an_agent_before_and_after_its_work() {
         crate::nova::WALL.set(None);
     }
 }
+
+/// A page in front of a covered window falls asleep. Windows tells nobody that the others went away, and until the window saw it
+/// the page stood still in front of the person. Nobody does anything here: the window finds out by itself.
+#[test]
+fn a_window_with_a_page_in_front_sees_by_itself_that_it_is_uncovered() {
+    use crate::tests::asked;
+    use stencil_window::Doc;
+
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Start");
+    s.window.ui.blur();
+    asked(&mut s, 60_000.0);
+    for drawn in [true, false] {
+        s.window.rate.covered = Some(|_| true);
+        if drawn {
+            s.frame();
+        } else {
+            // No picture tells it, only what its engine says.
+            std::thread::sleep(Duration::from_millis(1_100));
+            s.window.refresh();
+        }
+        assert!(s.window.nova.unseen, "drawn {drawn}: somebody sees it");
+        let looks = asked(&mut s, 60_000.0);
+        assert!(s.window.nova.unseen && looks <= 300, "drawn {drawn}: {looks} looks in a minute");
+        s.window.rate.covered = Some(|_| false);
+        asked(&mut s, 1_000.0);
+        assert!(!s.window.nova.unseen, "drawn {drawn}: the page sleeps on");
+        asked(&mut s, 60_000.0);
+    }
+}
