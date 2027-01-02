@@ -308,6 +308,37 @@ fn written(home: &Path, id: Uuid) -> Option<serde_json::Value> {
     store.write(nova_store::Keep::Soon, |w| w.kept("carries-swapped", id)).unwrap().0
 }
 
+/// A kill in the middle, and then the computer was off for longer than one can take a thing back. Nobody had the other one in the
+/// meantime, so the one from before is here again.
+#[tokio::test]
+async fn a_kill_in_the_middle_and_a_month_off_lose_nothing() {
+    let Both { mut it, mut near, far: _far, _keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    for on_the_way_back in [false, true] {
+        let id = takes(&mut near, "notes").await;
+        it.ends(0);
+        let mut store = nova_store::Store::open(&home.join("nova.db")).unwrap();
+        let ages = |w: &mut nova_store::Write| {
+            for kind in ["carries-swapped", "skills gone"] {
+                let mut one: serde_json::Value = w.kept(kind, id)?.unwrap();
+                one["at"] = (nova_store::now() - 40 * 86_400_000).into();
+                if kind == "carries-swapped" {
+                    (one["moving"], one["undone"]) = (true.into(), on_the_way_back.into());
+                }
+                w.keep(kind, id, Some(&one))?;
+            }
+            Ok(())
+        };
+        store.write(nova_store::Keep::Disk, ages).unwrap();
+        drop(store);
+        fs::remove_dir_all(home.join(".agents/skills/notes")).unwrap();
+        it.starts(0);
+        near = it.seat(0).await;
+        assert!(notes(&home).contains("As I like it"), "{on_the_way_back}: {:?}", notes(&home));
+        assert!(swapped(&mut near).await.is_empty());
+    }
+}
+
 /// A kill while one takes it back. Before the first step all is as it was and one can press again. After that the one from
 /// before is here, and nothing of it is left to do.
 #[tokio::test]
@@ -728,7 +759,8 @@ async fn what_stands_in_the_way_after_a_kill_hides_no_way_back() {
     until(&mut near, "the one from before with its own key", works).await;
 }
 
-/// Only how the lines end is another one, or whether there is one more end. That is no file that one cannot read.
+/// Only how the lines end is another one, or whether there is one more end. That is no file that one cannot read, and an empty
+/// one is none either.
 #[tokio::test]
 async fn a_file_of_which_only_the_line_ends_differ_says_so() {
     let Both { it, mut near, far: _far, _keeps } = both().await;
@@ -750,14 +782,15 @@ async fn a_file_of_which_only_the_line_ends_differ_says_so() {
     let Ok(GotCarry::Words(all)) = asks_for(&mut near, AskCarry::Words { road: ROAD.into(), one }).await else {
         panic!("no words")
     };
-    let said: Vec<_> = all.iter().map(|it| (&*it.path, it.lines.is_empty(), json!(it)["ends"] == true)).collect();
+    let is = |it: &Words, what: &str| json!(it)[what] == true;
+    let said: Vec<_> = all.iter().map(|it| (&*it.path, it.lines.is_empty(), is(it, "ends"), is(it, "empty"))).collect();
     let want = [
-        ("SKILL.md", false, false),
-        ("empty.md", true, false),
-        ("ends.md", true, true),
-        ("image.png", true, false),
-        ("last.md", true, true),
-        ("words.md", false, false),
+        ("SKILL.md", false, false, false),
+        ("empty.md", true, false, true),
+        ("ends.md", true, true, false),
+        ("image.png", true, false, false),
+        ("last.md", true, true, false),
+        ("words.md", false, false, false),
     ];
     assert_eq!(said, want);
 }

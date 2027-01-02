@@ -1107,6 +1107,28 @@ fn what_another_computer_changed_here_is_said_and_goes_back_from_here() {
     );
 }
 
+/// One thing came twice, and one press takes both back. It has one name, before and after.
+#[test]
+fn what_changed_twice_is_named_once() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    let tea = || {
+        let (key, name, by) = ("tea".into(), "tea".into(), Some("Studio".into()));
+        Swapped { id: Uuid::now_v7(), kind: Carries::Skill, key, name, at: now, by, sets: None }
+    };
+    two.all[MAC].carry_swaps = vec![tea(), tea()];
+    two.app.desk.carry_extensions(vec![]);
+    two.app.close_and_open(&mut two.all);
+    two.app.desk.carry_extensions(vec![]);
+    two.rest();
+    let said = two.app.desk.carry_changed(false);
+    assert_eq!((said.len(), said[0].1.matches("tea").count()), (1, 1), "{said:?}");
+    two.app.notes.clear();
+    two.app.desk.carry_changed_back("Studio", false);
+    two.rest();
+    assert_eq!((two.app.notes.len(), two.app.notes[0].matches("tea").count()), (1, 1), "{:?}", two.app.notes);
+}
+
 /// A file is open in another program, or the person changed it since. Nothing went, so the way back stays.
 #[test]
 fn what_could_not_go_back_can_be_tried_again() {

@@ -512,6 +512,7 @@ fn line_ends_and_very_long_lines_say_what_they_are() {
         std::fs::write(tea.join("ends.md"), ["Warm the pot.", "Wait.", ""].join(end)).unwrap();
         std::fs::write(tea.join("packed.js"), format!("{word} {}", "x".repeat(300_000))).unwrap();
     }
+    std::fs::write(a.window.nova.data.join(".agents/skills/tea/bare.md"), "").unwrap();
     visits(&mut b, "1 only on Studio, 3 different");
     b.press("#over-choose-0");
     b.run(500.0);
@@ -519,6 +520,7 @@ fn line_ends_and_very_long_lines_say_what_they_are() {
     b.until("the files", |s| s.says(".differs-words").contains("packed.js"));
     let says = b.says(".differs-words");
     assert!(says.contains("ends.mdOnly the line ends are different"), "{says}");
+    assert!(says.contains("bare.mdThis file is empty"), "{says}");
     let mut more = b.each(".differs-words .ch-after");
     more.sort_unstable();
     assert_eq!(more, ["298005 more characters", "298006 more characters"]);
