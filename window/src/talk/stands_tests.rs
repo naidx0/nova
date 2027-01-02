@@ -53,10 +53,16 @@ fn reads(t: &mut Told) -> Option<(NodeId, f32)> {
     whole.min_by(|a, b| a.1[1].total_cmp(&b.1[1])).map(|(node, it)| (node, it[1]))
 }
 
-/// How far the end of the last row is under the upper edge of the box.
+/// How far the end of the last row is under the upper edge of the box. The last step of a part that goes on has the room of the next ones
+/// under it (182, #755), and nobody misses what is empty: of that row its end is that of what stands in it, with the air under that.
 fn hides(t: &mut Told) -> f32 {
-    let rows = t.s.all(".talk-row");
-    let end = rows.into_iter().map(|it| t.s.rect(it)).map(|it| it[1] + it[3]).fold(f32::NEG_INFINITY, f32::max);
+    let ends = |s: &mut crate::tests::Screen, it| s.rect(it)[1] + s.rect(it)[3];
+    let end = |s: &mut crate::tests::Screen, row| {
+        let (all, whole) = (s.window.ui.children(row).to_vec(), ends(s, row));
+        let drawn = all.into_iter().map(|it| ends(s, it)).fold(f32::NEG_INFINITY, f32::max) + 6.0;
+        if s.window.ui.has_class(row, "row-live") { whole.min(drawn) } else { whole }
+    };
+    let end = t.s.all(".talk-row").into_iter().map(|it| end(&mut t.s, it)).fold(f32::NEG_INFINITY, f32::max);
     end - t.s.rect(t.s.one(".dock"))[1]
 }
 
@@ -226,6 +232,34 @@ fn a_step_that_one_opened_can_be_shut_when_the_turn_is_over() {
     t.s.press_with(line, PointerButton::Primary);
     t.s.run(1_000.0);
     assert!(t.s.all(".told-came").is_empty(), "{:?}", t.s.each(".talk-row"));
+}
+
+/// Who shut a step at the end keeps it under the pointer, with a little of the room that its part has under the box. They read the end as
+/// before, and each step that comes is in sight (182, #755, storm 68).
+#[test]
+fn who_shut_a_step_at_the_end_sees_each_one_that_comes() {
+    for before in 0..4 {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+        hears(&mut t, words("Now the shop."));
+        (0..=before).for_each(|n| hears(&mut t, Body::Call(read(&format!("src/first-{n}.ts")))));
+        t.s.run(1_000.0);
+        for _ in 0..2 {
+            let line = *t.s.all(".told-does").last().unwrap();
+            t.s.press_with(line, PointerButton::Primary);
+            t.s.run(1_000.0);
+        }
+        t.s.over_nothing();
+        let mut hidden = vec![];
+        for n in 0..8 {
+            hears(&mut t, Body::Call(ran(&format!("npm run part-{n}"), "9 passed")));
+            t.s.run(1_000.0);
+            assert!(t.s.each(".told-does").last().unwrap().contains(&format!("part-{n}")));
+            hidden.push(hides(&mut t));
+        }
+        assert!(hidden.iter().all(|it| *it <= 1.0), "{before} before it: {hidden:?}");
+    }
 }
 
 /// Who opened a step under a line and shuts that line keeps the line under the pointer (130, #743). The step stays open over it, as a

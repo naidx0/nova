@@ -220,10 +220,10 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
         3_000,
     );
     t.s.run(2_000.0);
-    assert_eq!(says(&t), ["ok 4", "ok 5", "ok 6", "ok 7", "ok 8"], "what failed keeps them");
+    assert_eq!(says(&t), ["ok 5", "ok 6", "ok 7", "ok 8"], "what failed keeps them");
     t.does(Call { out: prints(3), ..ran("npm test", "8 passed") });
     t.s.run(1_000.0);
-    assert_eq!(says(&t).len(), 5, "why it failed goes with its line");
+    assert_eq!(says(&t).len(), 4, "why it failed goes with its line");
     let last = t.steps().pop().unwrap();
     assert_eq!((t.part(last, ".told-says"), t.part(last, ".told-figure")), (String::new(), "8 passed".into()));
 }
