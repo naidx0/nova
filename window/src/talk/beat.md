@@ -4,8 +4,8 @@
 |---|---|---|---|---|
 | Words of the agent: I look. | 0 |  | 23.5 |  |
 | Your message: Is the order form |  | 23.5 | 23.5 |  |
-| Words of the agent: It is. All nine | 0 | 23.5 | 5.5 |  |
-| What came out: before.png Picture by just | 0 | 5.5 | 24 |  |
+| Words of the agent: It is. All nine | 0 | 23.5 | 6.5 |  |
+| What came out: before.png Picture by just | 0 | 6.5 | 24 |  |
 | Your message: Print it. |  | 24 | 23.5 |  |
 | Words of the agent: I print the first | 0 | 23.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -31,8 +31,8 @@
 |---|---|---|---|---|
 | Words of the agent: I look. | 0 |  | 23.5 |  |
 | Your message: Is the order form |  | 23.5 | 23.5 |  |
-| Words of the agent: It is. All nine | 0 | 23.5 | 5.5 |  |
-| What came out: before.png Picture by just | 0 | 5.5 | 24 |  |
+| Words of the agent: It is. All nine | 0 | 23.5 | 6.5 |  |
+| What came out: before.png Picture by just | 0 | 6.5 | 24 |  |
 | Your message: Print it. |  | 24 | 23.5 |  |
 | Words of the agent: I print the first | 0 | 23.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -61,8 +61,8 @@
 |---|---|---|---|---|
 | Words of the agent: I look. | 0 |  | 23.5 |  |
 | Your message: Is the order form |  | 23.5 | 23.5 |  |
-| Words of the agent: It is. All nine | 0 | 23.5 | 5.5 |  |
-| What came out: before.png Picture by just | 0 | 5.5 | 24 |  |
+| Words of the agent: It is. All nine | 0 | 23.5 | 6.5 |  |
+| What came out: before.png Picture by just | 0 | 6.5 | 24 |  |
 | Your message: Print it. |  | 24 | 23.5 |  |
 | Words of the agent: I print the first | 0 | 23.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -85,8 +85,8 @@
 |---|---|---|---|---|
 | Words of the agent: I look. | 0 |  | 23.5 |  |
 | Your message: Is the order form |  | 23.5 | 23.5 |  |
-| Words of the agent: It is. All nine | 0 | 23.5 | 5.5 |  |
-| What came out: before.png Picture by just | 0 | 5.5 | 24 |  |
+| Words of the agent: It is. All nine | 0 | 23.5 | 6.5 |  |
+| What came out: before.png Picture by just | 0 | 6.5 | 24 |  |
 | Your message: Print it. |  | 24 | 23.5 |  |
 | Words of the agent: I print the first | 0 | 23.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -109,8 +109,8 @@
 |---|---|---|---|---|
 | Words of the agent: I look. | 0 |  | 23.5 |  |
 | Your message: Is the order form |  | 23.5 | 23.5 |  |
-| Words of the agent: It is. All nine | 0 | 23.5 | 5.5 |  |
-| What came out: before.png Picture by just | 0 | 5.5 | 24 |  |
+| Words of the agent: It is. All nine | 0 | 23.5 | 6.5 |  |
+| What came out: before.png Picture by just | 0 | 6.5 | 24 |  |
 | Your message: Print it. |  | 24 | 23.5 |  |
 | Words of the agent: I print the first | 0 | 23.5 | 12.5 |  |
 | Line of Nova's own: Stopped after min s | 0 | 12.5 | 12 |  |
@@ -220,14 +220,14 @@
 | Words of the agent: I look. | 0 |  | 23.5 |  |
 | Your message: What does the ferry |  | 23.5 | 23.5 |  |
 | Words of the agent: Both say another price. | 0 | 23.5 | 11.5 |  |
-| Line under an answer | 0 | 11.5 | 12 |  |
-| Pages it read: The ferry to the | 0 | 12 | 6.5 |  |
-| Under it, 1 | 0 | 6.5 | 24 |  |
-| Your message: When does it go? |  | 24 | 23.5 |  |
+| Line under an answer | 0 | 11.5 | 13 |  |
+| Pages it read: The ferry to the | 0 | 13 | 6.5 |  |
+| Under it, 1 | 0 | 6.5 | 23 |  |
+| Your message: When does it go? |  | 23 | 23.5 |  |
 | Words of the agent: Every minutes from the | 0 | 23.5 | 6.5 |  |
-| Line under an answer | 0 | 6.5 | 12 |  |
-| Pages it read: The ferry to the | 0 | 12 | 6.5 |  |
-| Under it, 1 | 0 | 6.5 | 24 |  |
-| Your message: And on Sundays? |  | 24 | 23.5 |  |
+| Line under an answer | 0 | 6.5 | 13 |  |
+| Pages it read: The ferry to the | 0 | 13 | 6.5 |  |
+| Under it, 1 | 0 | 6.5 | 23 |  |
+| Your message: And on Sundays? |  | 23 | 23.5 |  |
 | Words of the agent: The last one goes | 0 | 23.5 | 6.5 |  |
 | Line under an answer | 0 | 6.5 |  |  |

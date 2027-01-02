@@ -188,7 +188,7 @@ fn how_long_it_goes_on_stands_over_the_box_and_in_no_step() {
 }
 
 /// "A command that runs on shows one line of its output under it, the newest, in place, not five" (#755, number 182), from two seconds on,
-/// and each of them for as long. When it prints nothing more the last one stays, and nothing blinks. What failed shows why for as
+/// and each of them for a second. When it prints nothing more the last one stays, and nothing blinks. What failed shows why for as
 /// long as its line stands there.
 #[test]
 fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {

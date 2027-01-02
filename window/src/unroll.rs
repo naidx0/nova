@@ -119,7 +119,7 @@ mod tests {
         ("talk/models.rs", 3, "rolls, and a sheet"),
         ("talk/passed.rs", 2, "rolls"),
         ("talk/proof.rs", 3, "rolls"),
-        ("talk/opened.rs", 8, "rolls, and rows that come: Talk::unfolds"),
+        ("talk/opened.rs", 5, "rolls, and rows that come: Talk::unfolds"),
         ("talk/rows.rs", 8, "rolls, and rows that come: Talk::unfolds"),
         ("talk/sees.rs", 2, "rolls"),
         ("talk/sources.rs", 2, "rolls"),

@@ -21,7 +21,7 @@ type At = (ThingId, RowId);
 /// How high one line of what goes on is.
 pub const LINE: f32 = 30.0;
 /// So long the newest line of a command stands there, or nobody could read it.
-const READS: nova_model::Ms = 2_000;
+const READS: nova_model::Ms = 1_000;
 /// What began so long ago came just now.
 const LATELY: f64 = 2_000.0;
 /// So long the open place takes to open or to close: `--place`.
