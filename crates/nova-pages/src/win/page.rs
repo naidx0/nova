@@ -145,6 +145,8 @@ struct Control {
     /// The page has let go of it, and hears nothing of it any more, also where it stays for a moment.
     cut: Rc<Cell<bool>>,
     seat: RefCell<Option<Seat>>,
+    /// It is as large as its place in the window is or was.
+    fits: Cell<bool>,
     find: RefCell<Option<ICoreWebView2Find>>,
 }
 
@@ -282,6 +284,7 @@ impl Page {
                 engine,
                 cut: Rc::default(),
                 seat: RefCell::new(None),
+                fits: Cell::new(false),
                 find: RefCell::new(None),
             });
             *self.control.borrow_mut() = Some(control.clone());
@@ -651,7 +654,7 @@ impl Page {
             let drawn = ask(|it| unsafe { control.controller.IsVisible(it) }).as_bool();
             let sat = was.is_some_and(|was| !was.small);
             if let Some(inner) = self.up.upgrade().filter(|_| drawn && sat && self.has_last_look()) {
-                control.leaves(inner.own);
+                let _ = control.leaves(inner.own);
                 inner.timer(self.id, Timer::Left, DRAWS);
                 self.looks_once_more();
             } else {
@@ -682,6 +685,8 @@ impl Page {
         let (Some(control), Some(inner)) = (self.control(), self.up.upgrade()) else { return };
         let sat = match self.place.get() {
             Some(place) => control.sit(&place, inner.window, inner.own),
+            // One that somebody left keeps its size. In another one it may be shorter, and that cuts how far it was scrolled.
+            None if control.fits.get() && self.is_persons() && !self.lent() => control.leaves(inner.own),
             None => control.stay_out_of_sight(inner.own, self.out_of_sight()),
         };
         if let Err(why) = sat {
@@ -1075,6 +1080,12 @@ impl Page {
         self.believes();
         if on {
             self.no_wishes();
+        }
+        // As large as an agent counts on, and not as somebody left it. A picture of what they saw that is still on its way would
+        // be of that.
+        if on && !self.placed() {
+            self.looks.set(self.looks.get() + 1);
+            self.sit();
         }
         self.fire("", "Page.setInterceptFileChooserDialog", &json!({ "enabled": on }));
         // The system's window for a security key comes only for a person.
@@ -2117,6 +2128,7 @@ impl Control {
             let [left, top, width, height] = place.room;
             let grown = if place.small { shrink(place) } else { 1.0 };
             let size = if place.small { OUT_OF_SIGHT } else { (width.max(1), height.max(1)) };
+            self.fits.set(!place.small);
             self.controller.SetBounds(RECT { left, top, right: left + size.0, bottom: top + size.1 })?;
             // A hand that pulls an edge changes only where it lies, up to 144 times a second.
             if let Some(seat) = &mut *self.seat.borrow_mut() {
@@ -2138,18 +2150,18 @@ impl Control {
     }
 
     /// Out of its window, and still as large as it was there.
-    fn leaves(&self, own: HWND) {
+    fn leaves(&self, own: HWND) -> Result<()> {
         self.stand_up();
         // SAFETY: a live controller on its own thread.
-        let _ = unsafe { self.controller.SetParentWindow(own) };
+        unsafe { self.controller.SetParentWindow(own) }
     }
 
     /// Out of every window, always as large.
     fn stay_out_of_sight(&self, own: HWND, (right, bottom): (i32, i32)) -> Result<()> {
-        // SAFETY: live objects on their own thread.
+        self.leaves(own)?;
+        self.fits.set(false);
+        // SAFETY: a live controller on its own thread.
         unsafe {
-            self.stand_up();
-            self.controller.SetParentWindow(own)?;
             self.controller.SetRasterizationScale(1.0)?;
             self.controller.SetBounds(RECT { left: 0, top: 0, right, bottom })
         }
