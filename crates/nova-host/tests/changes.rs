@@ -476,7 +476,8 @@ fn made(w: &Window, thing: ThingId, n: usize) -> Vec<String> {
 fn cards(w: &Window, thing: ThingId) -> Vec<Vec<String>> {
     let urls = |i: &Item| {
         let it = serde_json::to_value(i).unwrap();
-        let all: Vec<_> = it["made"]["urls"].as_array()?.iter().map(|it| it.as_str().unwrap().to_owned()).collect();
+        let all: Vec<_> =
+            it["body"]["words"]["made"]["urls"].as_array()?.iter().map(|it| it.as_str().unwrap().to_owned()).collect();
         (!all.is_empty()).then_some(all)
     };
     let place = |it: String| it.rsplit_once("/shop/").map_or(it.clone(), |it| it.1.to_owned());
