@@ -174,10 +174,10 @@ impl Desk {
                 let [down, up] = load.net.map(speed);
                 let sum = |it: f32| small(it / 1e9, 1000.0);
                 let minute = minute.map(|[down, up]| {
-                    [line("Came in, last minute", sum(down)), line("Went out, last minute", sum(up))]
+                    [line("Received in the last minute", sum(down)), line("Sent in the last minute", sum(up))]
                 });
                 let whole = line("Network", speed(load.net[0] + load.net[1]));
-                [whole, line("Comes in", down), line("Goes out", up)]
+                [whole, line("Receiving", down), line("Sending", up)]
                     .into_iter()
                     .chain(minute.into_iter().flatten())
                     .collect()
@@ -301,7 +301,7 @@ impl Desk {
     pub fn plan_card(&self, agent: &str) -> Option<(Plan, Vec<Meter>)> {
         let mut plans = self.plan_limits();
         plans.retain(|it| it.agent == agent);
-        let front = self.front().thing().and_then(|it| self.rows.get(&it.0)).map(|row| row.h);
+        let front = self.plans_of();
         plans.sort_by_key(|it| (!self.plan_in_use(it), !front.is_some_and(|h| it.hosts.contains(&h))));
         let many = plans.len() > 2;
         let mut plans = plans.into_iter().enumerate().map(|(n, mut plan)| {

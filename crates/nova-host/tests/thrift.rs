@@ -524,7 +524,9 @@ async fn what_an_agent_pays() {
     // 30 more, here and at a start, for numbers that the person may change: without a word of it no agent writes one.
     holds("a list of tools", &lists, &[6_230, 6_230, 8_630]);
     // Since a session is told where it is (the person asked for that) a start has 360 letters more, 110 that of Nova, and each step reads them.
-    holds("a start", &starts, &[7_450, 7_450, 10_400]);
+    // 70 more since 2 January 2027: how an agent shows in its answer what something looked like before and looks like now, and
+    // how a table says what it advises. A link to a page of pictures was what nobody opened.
+    holds("a start", &starts, &[7_520, 7_520, 10_400]);
     holds("what a tool gives", &gives, &[2_100, 120, 15_100, 8_300, 110, 760, 180, 1_300, 1_130, 80, 220]);
     holds("behind a message", &behind, &[910, 110, 110, 110, 110, 110, 110, 110, 110, 110]);
 }
@@ -574,9 +576,9 @@ async fn what_twelve_errands_cost() {
     };
     let before = now(&own);
     own.new.clear();
-    p.says(&mut own, "What is everybody doing?").await;
+    p.says(&mut own, "What is everyone working on?").await;
     p.one(&mut own, "find", json!({})).await;
-    p.ends(&mut own, "Nobody works now. [Speed up the search](nova:9f3ab2) is done: 840 ms before, 31 ms now.").await;
+    p.ends(&mut own, "Nothing in progress [Speed up the search](nova:9f3ab2) is done: 840 ms before, 31 ms now.").await;
     since(&mut own, before);
     own.tells("3. What is everybody doing");
     sums.push(own.read);
@@ -727,10 +729,12 @@ async fn what_twelve_errands_cost() {
     holds("the steps of an errand", &steps_of, &[3, 2, 2, 2, 2, 2, 3, 4, 2, 3, 2, 3]);
     // The tenth reads the list of tools at each of its three steps, and with it the 30 letters for numbers one may change.
     // That is 29,751 with the name of the computer counted by `anywhere`; 29,739 was with a name of four letters less.
+    // The seventh, the eighth and the tenth read the start at each of their three or four steps, and with it the 70 letters
+    // for a look before and after.
     holds(
         "an errand",
         &sums,
-        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 25_880, 33_340, 15_520, 29_760, 15_420, 34_680],
+        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 26_000, 33_610, 15_520, 29_970, 15_420, 34_680],
     );
 }
 
@@ -738,10 +742,11 @@ async fn what_twelve_errands_cost() {
 #[tokio::test]
 async fn a_program_that_starts_again_hears_the_same_beginning_and_what_is_new_behind_the_message() {
     let mut p = Place::new().await;
-    let (one, other) = (p.make(p.shop, "Clerk").await, p.make(p.shop, "Till").await);
-    let mut t = p.talk(other, "Hello").await;
+    // Nova: no other session is told what is remembered.
+    let one = p.w.nova.unwrap();
+    let writes = |text: &str| Act::Remember { id: MemoryId::new(), text: text.into(), folder: None, at: None };
     for words in ["We never charge twice", "The mill delivers on Tuesdays"] {
-        p.one(&mut t, "remember", json!({"words": words})).await;
+        p.w.ok(writes(words)).await;
     }
     let first = p.talk(one, "Hello").await;
     let (about, list) = (first.p.about.clone(), first.list);
@@ -751,7 +756,7 @@ async fn a_program_that_starts_again_hears_the_same_beginning_and_what_is_new_be
     assert_eq!((again.p.about.as_str(), again.list), (about.as_str(), list));
     p.ends(&mut { again }, "Fine.").await;
 
-    p.one(&mut t, "remember", json!({"words": "Always round up to whole euros"})).await;
+    p.w.ok(writes("Always round up to whole euros")).await;
     p.w.say_to(one, "Go on", "a").await;
     let mut program = p.programs.next().await;
     assert_eq!(program.about, about);
@@ -793,7 +798,7 @@ async fn what_an_agent_knows_already_is_said_in_a_line() {
     let new = p.one(&mut me, "read", till.clone()).await;
     assert!(new.contains("The drawer sticks.") && new.contains("And the drawer?") && !new.contains("index"), "{new}");
 
-    me.p.tell(Event::Shortened).await;
+    me.p.tell(Event::Shortened(Default::default())).await;
     p.w.until("it is shorter", |w| w.notes(one).iter().any(|it| it.contains("shortened its memory"))).await;
     assert!(p.one(&mut me, "read", hours).await.contains("closes = 19"));
     assert!(p.one(&mut me, "read", till).await.contains("index"));
@@ -901,7 +906,7 @@ async fn a_list_that_stays_as_it_is_is_told_once() {
     assert!(heard[1..].iter().all(|it| it.contains("What you are at:") && !it.contains("mill")), "{heard:?}");
     let next = p.says(&mut t, "Go on").await;
     assert!(next.contains("Ring the bank") && next.contains("Ask the mill"), "{next}");
-    t.p.tell(Event::Shortened).await;
+    t.p.tell(Event::Shortened(Default::default())).await;
     p.ends(&mut t, "Fine.").await;
     assert!(p.says(&mut t, "What is open?").await.contains("Ask the mill"), "it forgot them");
     p.ends(&mut t, "Three.").await;
@@ -1056,9 +1061,8 @@ async fn what_few_need_is_said_when_it_is_needed() {
     let one = p.make(p.shop, "Clerk").await;
     let mut t = p.talk(one, "Plan it").await;
     let list = json!(t.tools.list().await).to_string();
-    let written = p
-        .one(&mut t, "plan", json!({"title": "Sundays", "steps": [{"words": "Find it"}, {"words": "Change it"}]}))
-        .await;
+    let written =
+        p.one(&mut t, "plan", json!({"title": "Sundays", "steps": [{"words": "Find it"}, {"words": "Edit"}]})).await;
     let stands = p.one(&mut t, "plan", json!({})).await;
     for word in ["change: true", "drop: true", "after", "folder", "copy: true"] {
         assert!(written.contains(word) && stands.contains(word), "{word}: {written}\n{stands}");

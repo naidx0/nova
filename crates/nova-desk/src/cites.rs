@@ -9,6 +9,8 @@ use crate::sources::{Source, bare, list, number};
 pub struct Cited<'a> {
     /// The number that the answer uses for it, else the next one that is free.
     pub n: u32,
+    /// The answer uses this number.
+    pub numbered: bool,
     pub page: Source<'a>,
     /// Its address as the answer has it, which can lead to one place in the page.
     pub to: &'a str,
@@ -56,7 +58,7 @@ pub fn cited<'a>(read: &'a Read, cites: &'a Cites) -> Vec<Cited<'a>> {
                 says.push(it);
             }
         }
-        all.push((n, Cited { n: 0, to, page, says, only_named: false }));
+        all.push((n, Cited { n: 0, numbered: n.is_some(), to, page, says, only_named: false }));
     }
     for it in cites.iter().filter(|it| it.n.is_some()) {
         let is = sources::is(&it.to);
@@ -69,7 +71,8 @@ pub fn cited<'a>(read: &'a Read, cites: &'a Cites) -> Vec<Cited<'a>> {
             used.extend(n);
             let page =
                 Source { address: &it.to, name: bare(&it.to), site: sources::host(&it.to), page: None, copies: vec![] };
-            all.push((n, Cited { n: 0, to: &it.to, page, says: it.says.iter().cloned().collect(), only_named: true }));
+            let says = it.says.iter().cloned().collect();
+            all.push((n, Cited { n: 0, numbered: n.is_some(), to: &it.to, page, says, only_named: true }));
         }
     }
     let mut free = (1..).filter(|n| !used.contains(n));
@@ -320,8 +323,8 @@ mod tests {
         Page { n, address: address.into(), title: format!("Title {n}"), ..Page::default() }
     }
 
-    fn all(answer: &str) -> Vec<(u32, String, String, Vec<String>)> {
-        let read = Read {
+    fn read() -> Read {
+        Read {
             pages: vec![
                 page(1, "https://harbour.example/ferry"),
                 Page { same: Some(1), ..page(2, "https://copies.example/ferry") },
@@ -329,8 +332,11 @@ mod tests {
             ],
             own: Own { many: 1, what: vec!["https://sea.example/boats".into()] },
             ..Read::default()
-        };
-        let cites = Cites::of(answer.into());
+        }
+    }
+
+    fn all(answer: &str) -> Vec<(u32, String, String, Vec<String>)> {
+        let (read, cites) = (read(), Cites::of(answer.into()));
         let all = cited(&read, &cites).into_iter();
         all.map(|it| (it.n, it.page.site.to_owned(), it.to.to_owned(), it.says)).collect()
     }
@@ -354,6 +360,12 @@ mod tests {
             ]
         );
         assert_eq!(all("No link.").iter().map(|it| it.0).collect::<Vec<_>>(), [1, 2, 3]);
+        let used = |answer: &str| {
+            let (read, cites) = (read(), Cites::of(answer.into()));
+            cited(&read, &cites).iter().map(|it| it.numbered).collect::<Vec<_>>()
+        };
+        assert_eq!(used("No link."), [false; 3]);
+        assert_eq!(used("It costs 6 euros [1](https://town.example/prices)."), [true, false, false]);
         // Two pages under one number: the first has it.
         let two = all("A b c [1](https://town.example/prices). D e f [1](https://sea.example/boats).");
         assert_eq!(

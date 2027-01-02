@@ -35,9 +35,9 @@ pub struct Service {
     site: &'static str,
 }
 
-const DEAL: &str = "{} has not approved Nova yet";
-const CHECK: &str = "Google has not approved Nova yet";
-const SILENT: &str = "{} has no sign-in for Nova yet";
+const DEAL: &str = "{} hasn't approved Nova yet";
+const CHECK: &str = "Google hasn't approved Nova yet";
+const SILENT: &str = "{} doesn't support sign-in from Nova yet";
 
 const fn it(key: &'static str, name: &'static str, what: &'static str, way: Way, site: &'static str) -> Service {
     Service { key, name, what, way, site }
@@ -47,10 +47,10 @@ const fn it(key: &'static str, name: &'static str, what: &'static str, way: Way,
 const ALL: &[Service] = &[
     it("linear", "Linear", "Tickets and projects", At("https://mcp.linear.app/mcp"), "linear.app"),
     it("notion", "Notion", "Pages and notes", At("https://mcp.notion.com/mcp"), "notion.so"),
-    it("gmail", "Gmail", "Mail", Mailbox, "mail.google.com"),
+    it("gmail", "Gmail", "Email", Mailbox, "mail.google.com"),
     it("github", "GitHub", "Code and reviews", GitHub, "github.com"),
-    it("granola", "Granola", "Notes of your meetings", At("https://mcp.granola.ai/mcp"), "granola.ai"),
-    it("wispr", "Wispr Flow", "Notes of your meetings", At("https://api.wisprflow.ai/connect/mcp"), "wisprflow.ai"),
+    it("granola", "Granola", "Meeting notes", At("https://mcp.granola.ai/mcp"), "granola.ai"),
+    it("wispr", "Wispr Flow", "Meeting notes", At("https://api.wisprflow.ai/connect/mcp"), "wisprflow.ai"),
     it(
         "slack",
         "Slack",
@@ -60,37 +60,40 @@ const ALL: &[Service] = &[
     ),
     it("figma", "Figma", "Designs", At("https://mcp.figma.com/mcp"), "figma.com"),
     it("stripe", "Stripe", "Payments", At("https://mcp.stripe.com"), "stripe.com"),
-    it("sentry", "Sentry", "Errors in your programs", At("https://mcp.sentry.dev/mcp"), "sentry.io"),
-    it("vercel", "Vercel", "Sites and builds", At("https://mcp.vercel.com"), "vercel.com"),
+    it("sentry", "Sentry", "Error tracking", At("https://mcp.sentry.dev/mcp"), "sentry.io"),
+    it("vercel", "Vercel", "Websites and builds", At("https://mcp.vercel.com"), "vercel.com"),
     it("supabase", "Supabase", "Databases", At("https://mcp.supabase.com/mcp"), "supabase.com"),
-    it("canva", "Canva", "Pictures and slides", At("https://mcp.canva.com/mcp"), "canva.com"),
+    it("canva", "Canva", "Images and slides", At("https://mcp.canva.com/mcp"), "canva.com"),
     it("huggingface", "Hugging Face", "Models and data", At("https://huggingface.co/mcp"), "huggingface.co"),
     it("airtable", "Airtable", "Tables", At("https://mcp.airtable.com/mcp"), "airtable.com"),
     it(
         "cloudflare",
         "Cloudflare",
-        "Sites and domains",
+        "Websites and domains",
         At("https://bindings.mcp.cloudflare.com/mcp"),
         "cloudflare.com",
     ),
     it("paypal", "PayPal", "Payments", At("https://mcp.paypal.com/mcp"), "paypal.com"),
     it("intercom", "Intercom", "Customer chats", At("https://mcp.intercom.com/mcp"), "intercom.com"),
-    it("netlify", "Netlify", "Sites and builds", At("https://netlify-mcp.netlify.app/mcp"), "netlify.com"),
-    it("posthog", "PostHog", "How a product is used", At("https://mcp.posthog.com/mcp"), "posthog.com"),
+    it("netlify", "Netlify", "Websites and builds", At("https://netlify-mcp.netlify.app/mcp"), "netlify.com"),
+    it("posthog", "PostHog", "Product analytics", At("https://mcp.posthog.com/mcp"), "posthog.com"),
     it("clickup", "ClickUp", "Tasks and projects", At("https://mcp.clickup.com/mcp"), "clickup.com"),
     it("monday", "monday", "Tasks and projects", At("https://mcp.monday.com/mcp"), "monday.com"),
     it("neon", "Neon", "Databases", At("https://mcp.neon.tech/mcp"), "neon.tech"),
-    it("webflow", "Webflow", "Sites", At("https://mcp.webflow.com/mcp"), "webflow.com"),
-    it("square", "Square", "Payments and shops", At("https://mcp.squareup.com/mcp"), "squareup.com"),
-    it("zapier", "Zapier", "Many services through one", At("https://mcp.zapier.com/api/v1/connect"), "zapier.com"),
-    it("context7", "Context7", "Docs of libraries", At("https://mcp.context7.com/mcp"), "context7.com"),
-    it("deepwiki", "DeepWiki", "What a repository does", At("https://mcp.deepwiki.com/mcp"), "deepwiki.com"),
+    it("webflow", "Webflow", "Websites", At("https://mcp.webflow.com/mcp"), "webflow.com"),
+    it("square", "Square", "Payments and stores", At("https://mcp.squareup.com/mcp"), "squareup.com"),
+    it("zapier", "Zapier", "Connects many services", At("https://mcp.zapier.com/api/v1/connect"), "zapier.com"),
+    it("context7", "Context7", "Library docs", At("https://mcp.context7.com/mcp"), "context7.com"),
+    it("deepwiki", "DeepWiki", "Explains repositories", At("https://mcp.deepwiki.com/mcp"), "deepwiki.com"),
     it("atlassian", "Jira", "Tickets and pages", No(SILENT), "atlassian.net"),
     it("asana", "Asana", "Tasks and projects", No(DEAL), "asana.com"),
     it("hubspot", "HubSpot", "Customers", No(DEAL), "hubspot.com"),
     it("box", "Box", "Files", No(DEAL), "box.com"),
     it("google-calendar", "Google Calendar", "Calendar", No(CHECK), "calendar.google.com"),
 ];
+
+/// What one looks for a service by, in this order.
+pub const KINDS: [&str; 5] = ["Work", "Email and meetings", "Design", "Code", "Business"];
 
 /// Those that no list of ours names: they came with a link, one for each place, or are made up for a test or a walk.
 static MORE: RwLock<Vec<&'static Service>> = RwLock::new(vec![]);
@@ -116,9 +119,19 @@ pub fn pretend(name: &str, url: &str) -> &'static Service {
     keep(it(key, name, what, At(kept(url.into())), site))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many services were gone through.
+    static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn all() -> impl Iterator<Item = &'static Service> {
     let more = MORE.read().unwrap_or_else(PoisonError::into_inner).clone();
-    let place = |it: &'static Service| more.iter().find(|one| one.key == it.key).copied().unwrap_or(it);
+    let place = |it: &'static Service| {
+        #[cfg(test)]
+        LOOKS.set(LOOKS.get() + 1);
+        more.iter().find(|one| one.key == it.key).copied().unwrap_or(it)
+    };
     let ours: Vec<_> = ALL.iter().map(place).collect();
     let others: Vec<_> = more.iter().copied().filter(|it| ALL.iter().all(|one| one.key != it.key)).collect();
     ours.into_iter().chain(others)
@@ -156,6 +169,21 @@ fn of(host: &str, site: &str) -> bool {
 }
 
 impl Service {
+    /// Under which of `KINDS` it stands. None is one that no list of ours names.
+    pub fn kind(&self) -> Option<&'static str> {
+        let at = match self.key {
+            "linear" | "notion" | "airtable" | "clickup" | "monday" | "zapier" | "atlassian" | "asana" | "box"
+            | "google-calendar" => 0,
+            "gmail" | "slack" | "granola" | "wispr" => 1,
+            "figma" | "canva" | "webflow" => 2,
+            "github" | "sentry" | "vercel" | "supabase" | "huggingface" | "cloudflare" | "netlify" | "neon"
+            | "context7" | "deepwiki" => 3,
+            "stripe" | "paypal" | "intercom" | "posthog" | "square" | "hubspot" => 4,
+            _ => return None,
+        };
+        Some(KINDS[at])
+    }
+
     /// This page is one of its own.
     pub fn has_page(&self, address: &str) -> bool {
         host(address).is_some_and(|it| of(it, self.site))
@@ -169,26 +197,26 @@ impl Service {
     /// What one gets by it, for whoever is there often and has it not connected. Without an answer it is not offered.
     pub fn gets(&self) -> Option<String> {
         let what = match self.key {
-            "linear" => "your tickets",
+            "linear" => "your issues",
             "notion" => "your pages",
             "github" => "your code and its reviews",
-            "granola" | "wispr" => "the notes of your meetings",
+            "granola" | "wispr" => "your meeting notes",
             "slack" => "your messages",
             "figma" | "canva" => "your designs",
             "stripe" | "paypal" | "square" => "your payments",
-            "sentry" => "the errors of your programs",
+            "sentry" => "your app's errors",
             "vercel" | "netlify" => "your builds",
             "supabase" | "neon" => "your databases",
             "huggingface" => "models and data",
             "airtable" => "your tables",
             "cloudflare" => "your domains",
             "intercom" => "your customer chats",
-            "posthog" => "how your product is used",
+            "posthog" => "your product analytics",
             "clickup" | "monday" => "your tasks",
-            "webflow" => "your sites",
+            "webflow" => "your websites",
             _ => return None,
         };
-        self.no().is_none().then(|| format!("Agents could read {what} there"))
+        self.no().is_none().then(|| format!("Let agents read {what}"))
     }
 
     /// Nobody of ours looked at it: it came with a link.
@@ -228,12 +256,14 @@ const FILLS: [&str; 7] = ["gmail", "github", "slack", "linear", "notion", "sentr
 impl Desk {
     /// What fills the Inbox: each service, and whether it is connected.
     pub fn fills(&self) -> impl Iterator<Item = (&'static Service, bool)> {
-        FILLS.iter().filter_map(|key| {
-            let it = by_key(key).filter(|it| !matches!(it.way, No(_)))?;
+        // Once for all of them: the window asks in each of its turns.
+        let (all, servers) = (all().collect::<Vec<_>>(), self.servers());
+        FILLS.iter().filter_map(move |key| {
+            let it = all.iter().copied().find(|one| one.key == *key).filter(|it| !matches!(it.way, No(_)))?;
             let there = match it.way {
-                Mailbox => self.servers().iter().any(|it| it.mail == Some(true)),
+                Mailbox => servers.iter().any(|it| it.mail == Some(true)),
                 GitHub => self.taste.github,
-                _ => self.servers().iter().any(|server| it.is(server)),
+                _ => servers.iter().any(|server| it.is(server)),
             };
             // What came in tells it, too: it can be connected on another computer that is away now.
             let came = |feed: &Feed| match it.way {
@@ -337,14 +367,14 @@ impl Desk {
             return None;
         }
         let why = |it: &Service| {
-            if it.is_met() { "The link leads to tools for agents" } else { "To open the link you wrote" }
+            if it.is_met() { "This link connects tools for agents" } else { "Opens the link you entered" }
         };
         let asks = |text: &str| {
             let it = asked(text)?;
             Some((it, if linked(text).is_some() { why(it) } else { it.what }.to_owned()))
         };
         let typed = asks(self.paper(thing).text);
-        let (is_typed, looked) = (typed.is_some(), |name| Some((named(name)?, format!("It looked for \"{name}\""))));
+        let (is_typed, looked) = (typed.is_some(), |name| Some((named(name)?, format!("It searched for \"{name}\""))));
         let (service, why) = typed.or_else(|| {
             self.chat(thing)?.newest().find_map(|item| match &item.body {
                 Body::Did(it) if it.what == What::Lacked => looked(&it.name).map(Some),
@@ -408,6 +438,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_of_our_list_has_a_kind() {
+        for it in ALL {
+            assert!(it.kind().is_some(), "{}", it.name);
+        }
+    }
+
+    #[test]
     fn a_service_is_found_by_its_name_by_what_it_is_for_and_by_a_link() {
         let names = |words| find(words).iter().map(|it| it.name).collect::<Vec<_>>();
         assert_eq!(names("lin"), ["Linear"]);
@@ -451,7 +488,7 @@ mod tests {
         }
         let does = |text| meant(text).map(|it| it.name);
         assert_eq!((does("Check my gmail for what is new"), does("Sum up Linear")), (Some("Gmail"), Some("Linear")));
-        for text in ["Say what came in since Monday", "Draw a linear growth", "Look into the box", "What is new"] {
+        for text in ["Say what came in since Monday", "Draw a linear growth", "Look into the box", "What's new"] {
             assert_eq!(does(text), None, "{text}");
         }
         let name = |text| named(text).map(|it| it.name);
@@ -460,13 +497,24 @@ mod tests {
         assert_eq!((name("nonlinear fit"), name("a ticket")), (None, None));
     }
 
+    /// The window asks for it in each of its turns, so twice for a letter that one types.
+    #[test]
+    fn what_fills_the_inbox_looks_at_few_services_and_sorts_all_connections_once() {
+        let desk = Desk::open([], 1_000, [7; 16]);
+        let from = (LOOKS.get(), crate::servers::SORTS.get());
+        assert_eq!(desk.fills().count(), FILLS.len());
+        let (looked, sorted) = (LOOKS.get() - from.0, crate::servers::SORTS.get() - from.1);
+        assert!(looked < 2 * ALL.len(), "{looked} were looked at for {} of {}", FILLS.len(), ALL.len());
+        assert_eq!(sorted, 1);
+    }
+
     /// Without words only what can really be connected is offered, and who cannot says why.
     #[test]
     fn who_does_not_let_a_program_in_is_only_found_by_name() {
         assert!(find("").iter().all(|it| it.no().is_none()));
-        assert_eq!(find("asana")[0].no().unwrap(), "Asana has not approved Nova yet");
-        assert_eq!(find("google cal")[0].no().unwrap(), "Google has not approved Nova yet");
-        assert_eq!(find("jira")[0].no().unwrap(), "Jira has no sign-in for Nova yet");
+        assert_eq!(find("asana")[0].no().unwrap(), "Asana hasn't approved Nova yet");
+        assert_eq!(find("google cal")[0].no().unwrap(), "Google hasn't approved Nova yet");
+        assert_eq!(find("jira")[0].no().unwrap(), "Jira doesn't support sign-in from Nova yet");
         // Our client speaks only the way in one address, not the old one in two.
         assert!(!ALL.iter().any(|it| matches!(it.way, At(url) if url.ends_with("/sse"))));
         // Each that is offered was asked, and let a program in: see the file.

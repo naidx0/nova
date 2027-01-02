@@ -224,11 +224,22 @@ impl Screen {
         self.moment_of(|_| ())
     }
 
-    /// The first one after something was done, which counts from there.
-    pub fn moment_of(&mut self, does: impl FnOnce(&mut Self)) -> Moment {
+    /// The same, worked out and not drawn, for who asks only where things stand. How much was laid out for it.
+    pub fn laid(&mut self) -> u64 {
+        self.hand_is_there();
+        self.goes_to_picture(self.now + 1000.0 / 120.0);
+        self.window.ui.take_flush_times().laid_out
+    }
+
+    fn hand_is_there(&mut self) {
         let policy = self.window.ui.frame_policy();
         self.window.ui.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: true, ..policy });
         self.window.ui.take_flush_times();
+    }
+
+    /// The first one after something was done, which counts from there.
+    pub fn moment_of(&mut self, does: impl FnOnce(&mut Self)) -> Moment {
+        self.hand_is_there();
         let from = Instant::now();
         does(self);
         self.goes_to_picture(self.now + 1000.0 / 120.0);
@@ -259,6 +270,13 @@ impl Screen {
         gpu.wait_idle();
         renderer.poll_gpu_timing();
         renderer.take_gpu_times().last().copied().unwrap_or_default()
+    }
+
+    /// How wide and high the picture is that the kit keeps of this part of the window, in points.
+    pub fn drawn_at(&self, node: NodeId) -> [f32; 2] {
+        let id = self.window.ui.fragment_roots().into_iter().find(|it| it.0 == node).expect("a part drawn by itself").1;
+        let all = self.draws.as_ref().expect("a picture").1.memory(usize::MAX).largest;
+        all.iter().find(|it| it.id == id).expect("its picture").px.map(|it| it as f32 / self.window.ui.scale)
     }
 
     /// What the pretend agent was told.
@@ -429,8 +447,18 @@ impl Screen {
         self.run(48.0);
     }
 
+    /// What a test did by itself since the last picture is not to be seen yet, and who asks the page then is told of the one
+    /// before. So it is drawn first, while next to no time goes by in here.
+    fn draws_what_was_done(&mut self) {
+        if self.window.nova.is_stirred() {
+            self.pictures.invalidate();
+            self.frame_at(self.now + 0.001);
+        }
+    }
+
     /// Goes on until it is so. The engine works in real time.
     pub fn until(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.draws_what_was_done();
         let end = Instant::now() + Duration::from_secs(20);
         while !so(self) {
             assert!(Instant::now() < end, "never: {what}\n{}\n{:?}", self.text(), self.window.nova.note());
@@ -449,6 +477,7 @@ impl Screen {
     /// What the engine says comes in while next to no time goes by in here. So what moves for it begins with all of it, however
     /// busy the machine is.
     pub fn comes(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.draws_what_was_done();
         let end = Instant::now() + Duration::from_secs(20);
         while !so(self) {
             assert!(Instant::now() < end, "never: {what}\n{}", self.text());
@@ -659,10 +688,23 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
-    /// All that the first page of Connections has, and not only what fits under the rest.
+    /// The list of Connections, from whatever is open in its place.
+    pub fn home(&mut self) {
+        for _ in 0..4 {
+            if self.all("#shop-shut").is_empty() {
+                return;
+            }
+            self.press("#shop-shut");
+            self.over_nothing();
+            self.run(300.0);
+        }
+    }
+
+    /// All that one could add in Connections: a page of its own.
     pub fn every(&mut self) {
-        if !self.all("#shop-every").is_empty() {
-            self.press("#shop-every");
+        if self.all("#open-add").is_empty() {
+            self.home();
+            self.press("#shop-add");
             self.run(300.0);
         }
     }
@@ -678,9 +720,8 @@ impl Screen {
 
     /// A line of the page Connections, wherever it stands: with what one has, or with the agents that are not here.
     pub fn finds(&mut self, row: &str) -> NodeId {
-        if self.all(row).is_empty() && !self.all("#overview").is_empty() {
-            self.press("#overview");
-            self.run(300.0);
+        if self.all(row).is_empty() {
+            self.home();
         }
         if self.all(row).is_empty() {
             self.every();
@@ -690,46 +731,42 @@ impl Screen {
             }
         }
         self.run(64.0);
-        // In half a window what one has and the rest stand there by turns.
         let line = self.one(row);
-        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-        if !self.all(&format!("#open-{id}")).is_empty() {
-            return line;
-        }
-        if self.rect(line)[2] == 0.0 {
-            self.press("#half-yours");
-            self.run(300.0);
-        }
         self.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Nearest);
         self.run(64.0);
         // What came meanwhile may have drawn it anew.
         self.one(row)
     }
 
-    /// One line of the page Connections opened at the right. This is what it stands in there.
+    /// What stands in the place of the list while the line of that name is open.
+    fn open_of(&self, row: &str) -> Option<String> {
+        let open = format!("#open-{}", row.strip_prefix('#')?);
+        (!self.window.ui.query_all(&open).ok()?.is_empty()).then_some(open)
+    }
+
+    /// One line of the page Connections opened in the place of the list. This is what it stands in there.
     pub fn opens(&mut self, row: &str) -> String {
+        if let Some(open) = self.open_of(row) {
+            return open;
+        }
         let line = self.finds(row);
         let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
         let open = format!("#open-{id}");
-        if self.all(&open).is_empty() {
-            self.press_with(line, PointerButton::Primary);
-            self.run(300.0);
-        }
+        self.press_with(line, PointerButton::Primary);
+        self.run(300.0);
         self.one(&open);
         open
     }
 
     /// The one press of a line there: in the line itself while it needs the person, else where it is open.
     pub fn act_of(&mut self, row: &str) -> String {
-        let line = self.finds(row);
-        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
-        let here = format!("#need-{id} [data-does=\"does\"]");
-        if !self.all(&here).is_empty() {
-            if self.rect(self.one(&here))[2] == 0.0 {
-                self.press("#half-overview");
-                self.run(300.0);
+        if self.open_of(row).is_none() {
+            let line = self.finds(row);
+            let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
+            let here = format!("#need-{id} [data-does=\"does\"]");
+            if !self.all(&here).is_empty() {
+                return here;
             }
-            return here;
         }
         format!("{} [data-does=\"does\"]", self.opens(row))
     }
@@ -744,15 +781,22 @@ impl Screen {
         self.says(&it)
     }
 
-    /// What its line there says, and what stands at the right while it is open.
+    /// What its line there says, also what only the pointer is told, or all that stands there while it is open.
     pub fn told(&self, row: &str) -> String {
-        let id = self.all(row).first().and_then(|it| Some(self.window.ui.attr(*it, "id")?.text()?.into_owned()));
-        let open = id.map(|it| format!("#open-{it}")).filter(|it| !self.all(it).is_empty());
-        self.says(row) + &open.map_or(String::new(), |it| format!(" {}", self.says(&it)))
+        if let Some(open) = self.open_of(row) {
+            return self.says(&open);
+        }
+        let tip = |it: &NodeId| Some(self.window.ui.attr(*it, "title")?.text()?.into_owned());
+        self.says(row) + &self.all(row).iter().filter_map(tip).map(|it| format!(" {it}")).collect::<String>()
     }
 
-    /// Whether the line of it there says nothing but its name: it works, for every project and on this computer.
+    /// Whether the line of it there says nothing but its name: it works, for every project and on this computer. Open it asks
+    /// for nothing.
     pub fn works(&self, row: &str) -> bool {
+        if let Some(open) = self.open_of(row) {
+            return self.all(&format!("{open} .shop-is [data-does=\"does\"]")).is_empty()
+                && !self.says(&format!("{open} .shop-is")).contains("Connecting");
+        }
         self.all(&format!("{row}.shop-line:not(.off)")).len() == 1
             && self.all(&format!("{row} .shop-end:not(.good)")).is_empty()
     }
@@ -1499,6 +1543,22 @@ fn what_is_said_is_answered_in_the_talk() {
     assert_eq!(s.all(".session").len(), 1, "it stands at the left");
 }
 
+/// A test that goes somewhere by itself and waits for words right behind it is told of the page to which it went.
+#[test]
+fn who_waits_for_words_reads_the_page_that_comes_of_what_was_done() {
+    let mut s = Screen::new();
+    let both = ["One", "Two"].map(|says| {
+        s.press("#new-tab");
+        s.run(100.0);
+        s.say(&format!("say {says}"));
+        s.until("the answer", |s| s.says(".pane.on .answer").contains(says));
+        s.window.nova.here().unwrap()
+    });
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(both[0])));
+    s.until("an answer", |s| !s.says(".pane.on .answer").is_empty());
+    assert!(s.says(".pane.on .answer").contains("One"), "{}", s.text());
+}
+
 #[test]
 fn the_kit_finds_all_its_colours_in_ours() {
     let missing: Vec<_> = missing_tokens(&THEME).iter().map(|it| it.name.clone()).collect();
@@ -1561,7 +1621,7 @@ fn tokens_are_those_of_the_brand_page() {
         seen += 1;
     }
     assert!(seen > 40, "the page was read: {seen}");
-    // Of two things with one name the later one wins, and `letters.rs` says each colour once more.
+    // Of two things with one name the later one wins.
     for (name, _) in ours.split("--").filter_map(|it| it.split_once(": #")) {
         assert_eq!(ours.matches(&format!("--{name}: ")).count(), 1, "--{name}");
     }
@@ -1805,9 +1865,9 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 #[test]
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
-    const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
-        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+    const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one aside-line ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
+        given-picture goes helper helpers-line helpers-of hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
+        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plan-of-list plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -1847,9 +1907,10 @@ fn a_stop_is_drawn_from_one_picture_everywhere() {
         .flat_map(|(name, source)| stops_drawn(source).into_iter().map(move |it| (name.as_str(), it)))
         .collect();
     assert!(found.len() >= 7, "they were found: {found:?}");
-    // A page that loads has the cross of every browser: it takes nothing from anybody's work.
+    // A page that loads has the cross of every browser: it takes nothing from anybody's work. Nor does a window that is shared no more.
+    let of_others = ["title=\"Stop\" aria-label=\"Stop\"", "\"Stop sharing {name}\""];
     let others: Vec<_> =
-        found.into_iter().filter(|it| other(it.1) && !it.1.contains("title=\"Stop\" aria-label=\"Stop\"")).collect();
+        found.into_iter().filter(|it| other(it.1) && !of_others.iter().any(|one| it.1.contains(one))).collect();
     assert!(others.is_empty(), "{others:?}");
     let menus: Vec<_> = all.iter().flat_map(|(_, source)| lines_of_menus(source)).filter(|it| it.1 == "STOP").collect();
     assert!(!menus.is_empty() && menus.iter().all(|it| it.0 == "Stop"), "{menus:?}");
@@ -1994,12 +2055,12 @@ fn twenty_signs(s: &mut Screen) {
     let (body, all) = (doc.body(), doc.create(stencil_ui::Tag::Div));
     doc.set_style(all, "position: fixed; left: 0; top: 0; width: 900px; height: 40px; z-index: 999; display: flex");
     doc.append(body, all);
-    (0..10).for_each(|place| _ = signs::works(doc, all, place));
-    (0..4).for_each(|_| _ = signs::ring(doc, all, false));
+    (0..10).for_each(|_| _ = signs::helps(doc, all, "claude", signs::Stands::Works));
+    (0..4).for_each(|_| _ = signs::one_of_many(doc, all, false));
     for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
     }
-    signs::line(doc, all);
+    signs::over_box(doc, all);
     signs::writes(doc, all);
     (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
 }
@@ -2452,9 +2513,14 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
     let all = [(1.0, 100), (2.0, 100), (1.25, 100), (1.5, 100), (1.0, 125), (1.0, 200)];
     let first = all.map(|(scale, larger)| shows(&mut s, scale, larger));
     assert!(first.iter().flatten().all(|it| it.iter().any(|dot| *dot != it[0])), "there are letters");
+    // A card can round one step of 255 otherwise where a corner begins to bend. GitHub's Macs do so at eight dots of the tab,
+    // only in the very first picture.
+    let far = |(is, was): &(&stencil_ui::color::Rgba8, &stencil_ui::color::Rgba8)| {
+        is.0.iter().zip(was.0).any(|(is, was)| is.abs_diff(was) > 1)
+    };
     let same = |is: [Vec<_>; 3], n: usize, about: &str| {
         for ((is, was), what) in is.iter().zip(&first[n]).zip(parts) {
-            let other = is.iter().zip(was).filter(|it| it.0 != it.1).count();
+            let other = is.iter().zip(was).filter(far).count();
             assert_eq!((is.len(), other), (was.len(), 0), "{what} {about}");
         }
     };
@@ -3215,7 +3281,7 @@ fn find_brings_a_thread_by_a_word_of_it_and_does_what_a_key_does() {
     assert!(s.all(".find").is_empty() && s.says(".answer").contains("The first talk"));
     s.press("#find");
     s.types("split");
-    assert_eq!(s.says(".hit.on .name"), "New session beside");
+    assert_eq!(s.says(".hit.on .name"), "New session to the side");
     s.key(Key::Down, Modifiers::default());
     assert_eq!(s.says(".hit.on .name"), "New session below");
     s.key(Key::Enter, Modifiers::default());
@@ -3223,7 +3289,7 @@ fn find_brings_a_thread_by_a_word_of_it_and_does_what_a_key_does() {
     // Nothing is left of it, and the words go into the box again.
     s.key(Key::Char('k'), ctrl);
     s.run(200.0);
-    assert_eq!(s.each(".find h3"), ["Last used", "Do"]);
+    assert_eq!(s.each(".find h3"), ["Last used", "Commands"]);
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.types("on");
@@ -3236,7 +3302,7 @@ fn find_brings_a_thread_by_a_word_of_it_and_does_what_a_key_does() {
 fn the_line_says_that_it_writes_while_more_words_wait() {
     let mut s = Screen::new();
     s.say("stream 4");
-    s.until("it writes", |s| s.says(".talk-says") == "Writing the answer");
+    s.until("it writes", |s| s.says(".talk-says") == "Writing");
     s.say("say Two");
     s.until("they stand there", |s| s.text().contains("say Two"));
     let here = s.window.nova.here().unwrap();
@@ -3254,7 +3320,7 @@ fn the_line_says_that_it_writes_while_more_words_wait() {
             seen.push(says);
         }
     }
-    assert_eq!((seen, looks > 9), (vec!["Writing the answer".to_owned()], true), "{looks} looks");
+    assert_eq!((seen, looks > 9), (vec!["Writing".to_owned()], true), "{looks} looks");
 }
 
 /// The program sends them in jerks, with up to 190 ms of nothing between two pieces, and three do it at the same time.
@@ -3365,7 +3431,7 @@ fn a_group_of_ones_own_is_made_filled_named_and_taken_away() {
     s.types("Launch");
     s.key(Key::Enter, Modifiers::default());
     s.until("its name", |s| s.says(".group .fades") == "Launch");
-    right(&mut s, "[id^=\"side-\"]", "Put in a group");
+    right(&mut s, "[id^=\"side-\"]", "Add to group");
     s.choose("Launch");
     s.until("it is in it", |s| s.all("[id^=\"in-\"]").len() == 1 && s.all("[id^=\"side-\"]").is_empty());
     s.press(".group");
@@ -3375,7 +3441,7 @@ fn a_group_of_ones_own_is_made_filled_named_and_taken_away() {
     s.types("Release");
     s.key(Key::Enter, Modifiers::default());
     s.until("its other name", |s| s.says(".group").contains("Release"));
-    right(&mut s, ".group", "Remove the group, keep its sessions");
+    right(&mut s, ".group", "Remove group, keep sessions");
     s.until("it is in Default again", |s| s.all(".group").is_empty() && s.all("[id^=\"side-\"]").len() == 1);
 }
 
@@ -3416,7 +3482,7 @@ fn a_session_on_a_replaced_computer_can_drop_its_pending_changes() {
     s.run(300.0);
     // Not at 900: the list folds away there, and its menu with it.
     s.shots("read", &[(1440.0, 900.0)], 500.0);
-    s.choose("Forget what was not sent");
+    s.choose("Discard unsent changes");
     s.until("the original name", |s| names(s).iter().any(|name| name.contains("Review")));
 }
 
@@ -3427,7 +3493,7 @@ fn what_is_pinned_stands_on_top_and_stays_there() {
     rested(&mut s, "The second");
     s.until("both", |s| names(s).len() == 2);
     assert!(names(&s)[0].contains("second"), "what was used last: {:?}", names(&s));
-    right(&mut s, ".line:last-child .what", "Pin on top");
+    right(&mut s, ".line:last-child .what", "Pin");
     s.until("it is on top", |s| names(s)[0].contains("first"));
     assert_eq!(s.says(".pins"), "Pinned", "and says so");
     let pin = s.all(".session .pin")[0];
@@ -3467,7 +3533,7 @@ fn a_session_gets_another_name_with_two_presses_or_f2_and_its_tab_has_the_same_m
     s.types("Second");
     s.key(Key::Enter, Modifiers::default());
     s.until("its other name", |s| names(s) == ["Second"]);
-    right(&mut s, ".tab.on", "Pin on top");
+    right(&mut s, ".tab.on", "Pin");
     s.until("it is pinned", |s| s.says(".pins") == "Pinned");
 }
 
@@ -3508,8 +3574,8 @@ fn a_session_says_as_much_as_one_wants() {
         (high, count(".works-in"))
     };
     let both = |s: &mut Screen| (looks(s, "Say In a project"), looks(s, "Say Done with it"));
-    // Two lines are chosen, and one that rests has nothing to say in the second (decided 88).
-    assert_eq!(both(&mut s), ((36.0, 0), (36.0, 0)));
+    // Two lines are chosen, and one that rests has both.
+    assert_eq!(both(&mut s), ((58.0, 1), (58.0, 1)));
     assert!(!s.says(".left").contains("No project"), "{}", s.says(".left"));
     // How much a line says is chosen in Settings, and no more in the menu of the list as well.
     for (choose, placed, nowhere) in [("1", (36.0, 0), (36.0, 0)), ("3", (76.0, 2), (76.0, 2))] {
@@ -3532,9 +3598,9 @@ fn what_else_a_pane_can_do_is_under_its_three_dots() {
     choose(&mut s, "New session below");
     let [a, b] = [0, 1].map(|i| s.window.ui.rect(s.all(".pane")[i]).raw());
     assert!(b.y > a.y && a.x == b.x, "one over the other: {a:?} {b:?}");
-    choose(&mut s, "Fill the room");
+    choose(&mut s, "Maximize pane");
     assert_eq!(s.all(".pane").len(), 1);
-    choose(&mut s, "Back to its place");
+    choose(&mut s, "Restore pane");
     assert_eq!(s.all(".pane").len(), 2);
     choose(&mut s, "Settle");
     s.until("it is settled", |s| s.all(".list .session").is_empty());
@@ -3559,7 +3625,7 @@ fn show_waiting_side(s: &mut Screen, name: &str) {
     assert_eq!(s.window.nova.desk.aside(tab.at), Some(nova_desk::Aside::Shown));
     assert!(s.all(".tool").is_empty());
     s.still(&format!("{name}-before"));
-    s.press(".pane.on .side-turns[title=\"Show the side\"]");
+    s.press(".pane.on .side-turns[title=\"Show side pane\"]");
     s.run(400.0);
     s.still(&format!("{name}-after"));
     let tab = s.window.nova.desk.tab().unwrap();
@@ -3583,7 +3649,7 @@ fn show_from_fill(wide: f32) {
     s.press(".side-turns");
     s.run(400.0);
     assert_eq!(s.all(".tool.on").len(), 1);
-    pane_menu(&mut s, "Fill the room");
+    pane_menu(&mut s, "Maximize pane");
     s.window.ui.set_viewport(wide, 900.0, 1.0);
     s.run(400.0);
     assert!(s.window.nova.large());
@@ -3623,7 +3689,7 @@ fn showing_changes_keeps_typing_in_the_talk_when_every_pane_fits() {
         assert!(s.all(".ch-page").is_empty());
         assert_eq!(s.window.ui.focused(), Some(s.one(&field)));
 
-        s.press(&format!("{button}[title=\"Show the side\"]"));
+        s.press(&format!("{button}[title=\"Show side pane\"]"));
         s.run(400.0);
         assert_eq!(s.all(".pane").len(), panes);
         assert_eq!(s.all(".ch-page").len(), 1);
@@ -3668,11 +3734,11 @@ fn leaving_fill_from_the_menu_returns_the_keyboard_to_the_talk() {
         assert_eq!(s.window.nova.large(), full);
         assert!(focused(&s));
     }
-    pane_menu(&mut s, "Fill the room");
+    pane_menu(&mut s, "Maximize pane");
     assert!(s.window.nova.large());
     let filled = focused(&s);
     s.still("fill-focus-before");
-    pane_menu(&mut s, "Back to its place");
+    pane_menu(&mut s, "Restore pane");
     let restored = focused(&s);
     s.types("Next order");
     s.still("fill-focus-after");
@@ -4220,7 +4286,7 @@ fn everything_larger_is_the_same_window_only_larger() {
     s.until("a question", |s| !s.all(".question").is_empty());
     same(&mut s, "a question", None, &mut wrong);
     same(&mut s, "the models", Some("button[aria-label^=\"Model\"]"), &mut wrong);
-    same(&mut s, "Find", Some("button[aria-label=\"Find anything\"]"), &mut wrong);
+    same(&mut s, "Find", Some("button[aria-label=\"Search\"]"), &mut wrong);
     same(&mut s, "a menu", Some("#list-more"), &mut wrong);
     s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
     same(&mut s, "two beside each other", None, &mut wrong);
@@ -4262,6 +4328,51 @@ fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     s.draw();
     let holds = s.draws.as_ref().unwrap().1.memory(0).glyphs;
     assert!(holds > 4 + 1 && holds < 6 << 20, "{holds} bytes for a few lines");
+}
+
+/// The outlines of its signs lie there too. Each window had room for 4 MB of them from its first picture on, on every system. All
+/// pages together need 0.2, and half of that are the signs of other makers on the page Connections.
+#[test]
+fn the_outlines_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
+    let mut s = Screen::new();
+    let draws = |s: &mut Screen| (0..8).for_each(|_| _ = s.draw());
+    draws(&mut s);
+    s.general();
+    draws(&mut s);
+    s.press("#to-connections");
+    s.run(600.0);
+    s.every();
+    draws(&mut s);
+    let holds = s.draws.as_ref().unwrap().1.memory(0).outlines;
+    assert!(holds > 0 && holds <= 1 << 19, "{holds} bytes for the signs of three pages");
+}
+
+/// Nothing in its picture lets through what lies behind the window, until a page of the web is open. So Windows needs no last draw
+/// over all of each picture that makes it so, and glass takes nothing out of the page before it lies over it.
+#[test]
+fn a_window_lets_nothing_through_by_itself() {
+    let mut s = Screen::new();
+    let mut lets = vec![];
+    let mut looks = |s: &mut Screen, what| {
+        s.run(600.0);
+        _ = s.draw();
+        if !s.card().frame_timings().opaque {
+            lets.push(what);
+        }
+    };
+    looks(&mut s, "a start");
+    s.say("say The till takes the order once now.");
+    s.until("an answer", |s| s.says(".answer").contains("once now") && s.window.nova.desk.running().is_empty());
+    looks(&mut s, "a talk");
+    s.types("/");
+    looks(&mut s, "the names over the box");
+    s.key(Key::Escape, Modifiers::default());
+    s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+    looks(&mut s, "the search");
+    s.key(Key::Escape, Modifiers::default());
+    s.general();
+    looks(&mut s, "the settings");
+    assert!(lets.is_empty(), "{lets:?} let something through");
 }
 
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.
@@ -4333,7 +4444,7 @@ fn what_thirty_at_work_cost() {
                     doc.toggle_class(name, "talk-says", true);
                     crate::clock::shine(doc, Some(name), crate::clock::Light::Words);
                 }
-                "thirty rings" => _ = crate::signs::ring(doc, name, false),
+                "thirty rings" => _ = crate::signs::one_of_many(doc, name, false),
                 "thirty rings and passes" => {
                     ["session", "busy"].into_iter().for_each(|it| doc.toggle_class(name, it, true));
                     let title = doc.create(stencil_ui::Tag::Span);
@@ -4341,7 +4452,7 @@ fn what_thirty_at_work_cost() {
                     doc.append_text(title, "Why the nightly build is slow");
                     doc.append(name, title);
                     crate::clock::passes(doc, Some(title), true);
-                    _ = crate::signs::ring(doc, name, false);
+                    _ = crate::signs::one_of_many(doc, name, false);
                 }
                 _ => {}
             }

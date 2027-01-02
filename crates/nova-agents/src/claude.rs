@@ -12,8 +12,8 @@ use crate::{
 };
 use nova_model::health::{Amount, Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Fill, ModelInfo, Parts, Pick, Proven, Rights, Slash,
-    Spent, Step, StepState, Tool, Wants, Why, model_name,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Compacted, Fill, ModelInfo, Parts, Pick, Proven, Rights,
+    Slash, Spent, Step, StepState, Tool, Wants, Why, model_name,
 };
 use serde_json::{Value, json};
 use std::{
@@ -203,7 +203,7 @@ impl Agent for Claude {
             let amounts: Vec<_> = extra(&it["rate_limits"]).into_iter().collect();
             if spans.is_empty() && amounts.is_empty() {
                 // It has a plan, and its maker did not answer.
-                let no = format!("{LABEL} did not say how much is used.");
+                let no = format!("{LABEL} didn't report its usage.");
                 return (it["rate_limits_available"] == true).then(|| Used { no, ..Used::default() });
             }
             Some(Used { spans, plan, amounts, ..Used::default() })
@@ -324,7 +324,7 @@ impl Agent for Claude {
                         add("--plugin-dir", folder.path().join("nova").to_string_lossy().into());
                         Some(folder)
                     }
-                    _ => return talk::refuse("Nova could not prepare the skills for Claude Code.".into()),
+                    _ => return talk::refuse("Couldn't prepare the skills for Claude Code.".into()),
                 }
             } else {
                 None
@@ -652,6 +652,8 @@ struct Speaks {
     plan_asked: Arc<Mutex<PlanAsked>>,
     /// Its memory is made shorter now because we asked, and whether it was.
     shortens: Option<bool>,
+    /// It did not say how small its memory got: that is in the answer after so many.
+    measures: Option<u8>,
     /// What goes out once it has the model for it.
     held: Option<(String, Vec<PathBuf>)>,
     /// How often it was asked for a model.
@@ -882,6 +884,15 @@ impl Speak for Speaks {
         if self.is_named(&line) && !init && line["type"] != "result" {
             desk.began();
         }
+        if !helper
+            && ["user", "assistant", "stream_event", "result"].contains(&text(&line["type"]))
+            && let Some(mut it) = desk.compacted.take()
+        {
+            if line["isSynthetic"] == true {
+                it.says = summary(text(&line["message"]["content"])).into();
+            }
+            desk.shortened(it);
+        }
         match text(&line["type"]) {
             "control_response" => self.answered(&line["response"], desk),
             "control_request" => self.asked(line, desk),
@@ -958,7 +969,11 @@ impl Speak for Speaks {
             }
             "system" if line["subtype"] == "compact_boundary" && !helper => {
                 self.shortens = self.shortens.map(|_| true);
-                desk.shortened();
+                let sizes = &line["compact_metadata"];
+                let [was, now] = ["pre_tokens", "post_tokens"].map(|it| sizes[it].as_u64());
+                desk.compacted = Some(Compacted { was, now, says: String::new() });
+                // One that it was asked for before may be of before.
+                self.measures = now.is_none().then_some(self.asked.into());
                 self.ask_fill(desk);
             }
             "rate_limit_event" if line["rate_limit_info"]["status"] == "rejected" => {
@@ -986,6 +1001,13 @@ impl Speak for Speaks {
             _ => {}
         }
     }
+}
+
+/// What it says to itself of the talk so far, without what stands around it for the program.
+fn summary(says: &str) -> &str {
+    let says = says.split_once("\nSummary:\n").map_or("", |it| it.1);
+    let ends = ["\n\nIf you need specific details from before", "\n\nThe messages after this summary"];
+    ends.iter().fold(says, |says, end| says.split_once(end).map_or(says, |it| it.0)).trim()
 }
 
 /// Which of both it wants, and how the person is asked.
@@ -1073,14 +1095,26 @@ impl Speaks {
                 // The one before is still there, and the next message says anew which one it wants.
                 self.model = Some(String::new());
                 desk.refused(Why::Failed(format!(
-                    "{LABEL} cannot use this model: {}",
+                    "{LABEL} can't use this model: {}",
                     words::one_line(text(&response["error"]), 300)
                 )));
             }
         } else if id == FILL {
             self.asked = false;
             self.mute = response["subtype"] != "success";
+            let measures = self.measures.take();
+            self.measures = measures.and_then(|more| more.checked_sub(1));
             if let Some(fill) = fill(&response["response"]) {
+                if measures == Some(0) {
+                    match &mut desk.compacted {
+                        Some(it) => {
+                            if it.was.is_none_or(|was| fill.used < was) {
+                                it.now = Some(fill.used);
+                            }
+                        }
+                        None => desk.measured(fill.used),
+                    }
+                }
                 desk.fill(fill);
             }
             if std::mem::take(&mut self.again) || self.mute {
@@ -1449,7 +1483,7 @@ impl Speaks {
     fn ended(&mut self, line: &Value, desk: &mut Desk) {
         let errors: Vec<&str> = list(&line["errors"]).iter().map(text).collect();
         if line["startup_failure_reason"] == "resume_target_not_found" {
-            let words = format!("{LABEL} does not have this talk any more. Go on in a new session.");
+            let words = format!("{LABEL} no longer has this session. Start a new one.");
             return desk.gone(Why::Failed(words));
         }
         // What was sent too late would start a turn of its own.
@@ -1466,7 +1500,7 @@ impl Speaks {
             Why::Stopped
         } else if self.shortens == Some(false) && line["is_error"] != true {
             // Say because there is too little in it.
-            Why::Failed(if said.is_empty() { format!("{LABEL} did not do it.") } else { said })
+            Why::Failed(if said.is_empty() { format!("{LABEL} couldn't do this.") } else { said })
         } else if line["is_error"] != true {
             Why::Done
         } else if line["api_error_status"] == 429 && self.limit.is_some() {

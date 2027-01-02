@@ -1,5 +1,5 @@
 //! A local plugin is read into a bounded snapshot. No vendor program runs to inspect it.
-mod carries;
+pub(crate) mod carries;
 use super::{Came, failed, paste};
 use crate::{Host, skills};
 use nova_model::servers::{Plugin, Reach};
@@ -206,15 +206,17 @@ impl Host {
             Ok(view)
         })
         .await
-        .map_err(|_| failed("Could not read the folder."))?
+        .map_err(|_| failed("Couldn't read the folder."))?
     }
 
     pub(crate) fn clean_plugins(self: &Arc<Self>) {
         let Ok(dirs) = fs::read_dir(self.folder.join(PLUGINS)) else { return };
         let Ok(saved) = self.installed() else { return };
+        let Some(aside) = self.plugins_aside() else { return };
         for dir in dirs.flatten() {
             let name = dir.file_name();
-            if name.to_string_lossy().starts_with("bundle-") && !saved.iter().any(|p| name == p.folder.as_str()) {
+            let known = saved.iter().map(|p| &p.folder).chain(&aside).any(|it| name == it.as_str());
+            if name.to_string_lossy().starts_with("bundle-") && !known {
                 let _ = fs::remove_dir_all(dir.path());
             }
         }
@@ -245,15 +247,23 @@ impl Host {
             if view.id != id || selected.is_empty() || selected.iter().any(|i| *i >= parts.len()) {
                 return Err(failed("The plugin changed. Preview the folder again."));
             }
-            host.installs(files, view, parts, &selected)?;
+            host.installs(files, view, parts, &selected, Uuid::new_v4())?;
             host.plugins()
         })
         .await
-        .map_err(|_| failed("Could not add the plugin."))?
+        .map_err(|_| failed("Couldn't add the plugin."))?
     }
 
     /// Those parts of it that the person chose. The id of the one that is here then: this one, or the same from before.
-    fn installs(self: &Arc<Self>, files: Files, mut view: Plugin, parts: Vec<Part>, selected: &[usize]) -> Came<Uuid> {
+    /// By this id it is here then. One that is here already keeps its own.
+    fn installs(
+        self: &Arc<Self>,
+        files: Files,
+        mut view: Plugin,
+        parts: Vec<Part>,
+        selected: &[usize],
+        new: Uuid,
+    ) -> Came<Uuid> {
         let (host, id) = (self, view.id);
         let mut servers = vec![];
         let mut skills = vec![];
@@ -269,7 +279,7 @@ impl Host {
             }
         }
         let root = host.folder.join(PLUGINS);
-        let disk = |_| failed("Could not save the plugin files.");
+        let disk = |_| failed("Couldn't save the plugin files.");
         fs::create_dir_all(&root).map_err(disk)?;
         let stage = tempfile::Builder::new().prefix("bundle-").tempdir_in(&root).map_err(disk)?;
         let names: Vec<String> = files.keys().cloned().collect();
@@ -352,7 +362,7 @@ impl Host {
                         trying: one.on.then(|| (now, now + host.servers.patience.start as nova_model::Ms)),
                     })?;
                 }
-                installed.view.id = Uuid::new_v4();
+                installed.view.id = new;
                 w.keep(PLUGINS, installed.view.id, Some(&installed))?;
                 for space in w.workspaces()? {
                     skills::changed(w, space.id)?;

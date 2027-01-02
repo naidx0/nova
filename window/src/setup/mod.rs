@@ -44,14 +44,14 @@ use one::One;
 #[cfg(all(windows, feature = "harness"))]
 pub use one::report_release;
 pub use place::Here;
-use place::{Begun, Line, Look};
 #[cfg(test)]
 pub use place::tests::here_for_a_test;
+use place::{Begun, Line, Look};
 pub use place::{command, data, here, settles, sites};
 use stands::{Does, Say, Small, State};
 
 pub const LINK: &str = "nova:";
-const NEWER: &str = "New versions come by themselves.";
+const NEWER: &str = "Update Nova automatically";
 /// The button for what is new. It stands there in every copy of Nova, so whoever looks for updates is led to it.
 pub const NEWS: &str = "nova-news";
 const RELEASES: &str = "https://github.com/naidx0/nova/releases";
@@ -198,24 +198,27 @@ fn does(what: Does) -> impl Fn(&mut Nova) + Copy {
                 *seen = true;
             }
         }
-        Does::Get => crate::broke::opens(nova, format!("{RELEASES}/latest"), "The newest Nova"),
+        Does::Get => crate::broke::opens(nova, format!("{RELEASES}/latest"), "The latest Nova"),
     }
 }
 
-/// In the settings: how this Nova stands, and whether new versions come by themselves. The second only where they can come
-/// from.
+/// In the settings, over the lines of the computers: which Nova is the newest, or what comes, and what is new in it. What a
+/// computer does about it stands in its own line.
 pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let state = stands(nova);
-    let (looks, (_, mut say)) = (place::looks(), state.says());
-    // The list of new versions is not all that is known.
-    let older = matches!(state, State::Newest(_) | State::New(_)) && both::newest(nova) > place::mine();
-    let goes = older && both::is_for_this(nova);
-    if older {
-        say.words = "One of your computers has a newer one".into();
-        say.does = say.does.filter(|_| !goes);
+    let (_, mut say) = state.says();
+    let newest = both::newest(nova);
+    // The list of new versions is not all that is known: another computer can have a newer one.
+    let set = state.set();
+    let older = matches!(set, State::Newest(_) | State::New(_)) && newest > place::mine();
+    if older || matches!(set, State::Newest(Some(_)) | State::New(_)) {
+        say.words = format!("Latest version: {newest}");
     }
-    let ready = if let State::Ready(version) = state { Some(version) } else { None };
-    let id = say.does.map_or("", |it| match it {
+    let goes = older && both::is_for_this(nova);
+    let does_it = say.does.filter(|it| *it != Does::Update && !goes);
+    let all = both::over_all(nova);
+    let ready = ready(nova);
+    let id = does_it.map_or("", |it| match it {
         Does::Update => "newer-opens",
         Does::Finish => "update-now",
         Does::Check => "newer-look",
@@ -226,24 +229,40 @@ pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     });
     let turns = say.small == Some(Small::Turns);
     // Nothing beside it jumps for the moment in which there is nothing to press.
-    let rests = matches!(state.set(), State::Looks | State::Comes(..));
-    ui!(retain doc, at =>
-        <div>
-            <div class="settings-line settings-told">
-                <span>{concat!("Nova ", env!("CARGO_PKG_VERSION"))}<span class="settings-about update-stands" role="status" title={say.tip.clone()}>
-                    if turns { <span class="update-turns">{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
-                    <span class="update-words">{&say.words}</span>
-                    if let Some(Small::Ago(then)) = say.small { <span class="update-ago">"Checked "{|doc: &mut Document, at| clock::tells(doc, at, then, nova_desk::words::passed)}</span> }
-                    if let Some(Small::Under(words)) = say.small { <span class="update-under">{words}</span> }
-                </span></span>
-                <button id={NEWS} class="act bare" on:click={press(move |n| news(n, ready))}>"What is new"</button>
-                for it in say.does, key = it.word() { <button id={id} class="act update-does" class:main={it == Does::Update} on:click={press(does(it))}>{it.word()}</button> }
-                if goes { {|doc: &mut Document, at| both::button(doc, at, "Update it")} }
-                if rests { <span class="act update-rests" aria-hidden="true">{Does::Check.word()}</span> }
-            </div>
-            if let Some(looks) = looks { <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", (NEWER, None), ("newer", NEWER), looks, switch_updates)}</div> }
+    let rests = matches!(set, State::Looks | State::Comes(..));
+    let node = ui!(retain doc, at =>
+        <div class="settings-line update-over">
+            <span class="update-stands" role="status">
+                if turns { <span class="update-turns">{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
+                <span class="update-words">{&say.words}</span>
+                if let Some(Small::Under(words)) = say.small { <span class="settings-about">{words}</span> }
+            </span>
+            <button id={NEWS} class="act bare" on:click={press(move |n| news(n, ready))}>"What's new"</button>
+            for it in does_it, key = it.word() { <button id={id} class="act update-does" class:bare={it == Does::Check} on:click={press(does(it))}>{it.word()}</button> }
+            if rests { <span class="act bare update-rests" aria-hidden="true">{Does::Check.word()}</span> }
+            if let Some(will) = all { {|doc: &mut Document, at| both::button(doc, at, "Update all", &will)} }
         </div>
+    );
+    let words = doc.children(node)[0];
+    match say.small {
+        Some(Small::Ago(then)) => {
+            clock::names(doc, words, "title", then, |ms| format!("Checked {}", nova_desk::words::passed(ms)));
+        }
+        _ => clock::forgets(doc, words, "title", say.tip.as_deref().unwrap_or_default()),
+    }
+    node
+}
+
+/// Whether new versions come without a press. Only where they can come from.
+pub fn comes(doc: &mut Document, at: NodeId) -> NodeId {
+    ui!(retain doc, at =>
+        <div>if let Some(looks) = place::looks() { <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line", (NEWER, None), ("newer", NEWER), looks, switch_updates)}</div> }</div>
     )
+}
+
+/// In the line of this computer: the one that is ready here opens.
+fn opens(doc: &mut Document, at: NodeId) -> NodeId {
+    ui!(retain doc, at => <button id="newer-opens" class="act update-does main" on:click={press(does(Does::Update))}>{Does::Update.word()}</button>)
 }
 
 /// The name of the line in the Mac's own menu Nova, where everybody looks for it.
@@ -289,7 +308,7 @@ pub fn to_line(nova: &mut Nova) {
 fn news(nova: &mut Nova, ready: Option<Version>) {
     nova.my::<Said>().new = None;
     let version = ready.map_or_else(|| env!("CARGO_PKG_VERSION").to_owned(), Version::whole);
-    crate::broke::opens(nova, format!("{RELEASES}/tag/v{version}"), "What is new in Nova");
+    crate::broke::opens(nova, format!("{RELEASES}/tag/v{version}"), "What's new in Nova");
 }
 
 fn checks(nova: &mut Nova) {
@@ -317,7 +336,7 @@ struct Goes {
 }
 
 /// In the settings, for every system. The first press says what goes, the second does it.
-pub const OFF: &str = "Take Nova off this computer";
+pub const OFF: &str = "Uninstall Nova";
 
 pub fn can_go() -> bool {
     here().is_some()
@@ -328,14 +347,14 @@ pub fn away(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <div>
             if can { <div class="settings-line"><span>{OFF}</span>
-                <button id="take-off" class="act" aria-expanded={goes.is_some()} on:click={press(offers)}>{if goes.is_some() { "Cancel" } else { "Take off" }}</button></div> }
+                <button id="take-off" class="act" aria-expanded={goes.is_some()} on:click={press(offers)}>{if goes.is_some() { "Cancel" } else { "Uninstall" }}</button></div> }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, goes.is_some(), |doc, at| {
                 let Some(it) = goes else { return at };
-                ui!(retain doc, at => <div><div class="settings-line settings-told"><span class="settings-about settings-goes">{format!("Your work {} ({})", if it.work { "goes" } else { "stays" }, it.size)}</span></div>
-                <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", ("Delete my work too", it.work.then_some(it.lost.as_str())), ("take-work", "Delete my work too"), it.work, |nova| {
+                ui!(retain doc, at => <div><div class="settings-line settings-told"><span class="settings-about settings-goes">{format!("Your data {} ({})", if it.work { "is deleted" } else { "is kept" }, it.size)}</span></div>
+                <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", ("Also delete my data", it.work.then_some(it.lost.as_str())), ("take-work", "Also delete my data"), it.work, |nova| {
                     if let Some(it) = &mut nova.my::<Said>().goes { it.work = !it.work; }
                 })}</div>
-                <div class="settings-line"><span></span><button id="takes-off" class="act" class:device-sure={it.work} on:click={press(goes_now)}>{if it.work { "Take Nova off and delete my work" } else { "Take Nova off" }}</button></div></div>)
+                <div class="settings-line"><span></span><button id="takes-off" class="act" class:device-sure={it.work} on:click={press(goes_now)}>{if it.work { "Uninstall and delete my data" } else { "Uninstall Nova" }}</button></div></div>)
             })}
         </div>
     )
@@ -364,7 +383,7 @@ fn offers(nova: &mut Nova) {
 fn goes_now(nova: &mut Nova) {
     let Some(goes) = nova.my::<Said>().goes.take() else { return };
     if let Some(Err(why)) = here().map(|it| it.goes(goes.work)) {
-        nova.tell(format!("Nova could not be taken off: {why}."));
+        nova.tell(format!("Couldn't uninstall Nova: {why}."));
     }
 }
 
@@ -567,7 +586,7 @@ fn change(nova: &mut Nova) {
 
 fn changes(nova: &mut Nova) -> Result<(), String> {
     let Some(here) = here() else { return Ok(()) };
-    here.take().map_err(|why| format!("Nova could not change over: {why}."))?;
+    here.take().map_err(|why| format!("Nova couldn't update: {why}."))?;
     nova.my::<Said>().line = Line::Nothing;
     over::larges::all_close(nova);
     Ok(())

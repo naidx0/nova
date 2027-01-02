@@ -72,7 +72,7 @@ pub fn allowed(what: Right) -> bool {
 /// Why the system would not even ask, in one sentence.
 pub fn cannot_ask(what: Right) -> Option<&'static str> {
     (what == Right::Listen && !says_why())
-        .then_some("This copy of Nova was made without the words that your Mac needs to ask you.")
+        .then_some("This copy of Nova can't ask for this permission. Download Nova again.")
 }
 
 /// Whether a Nova that starts now may do it. A program that runs hears of a yes for the screen only when it starts again.
@@ -101,11 +101,13 @@ fn forgets(id: Option<&str>, what: Right) -> Option<Vec<[String; 3]>> {
 pub fn asks_again(what: Right) -> Result<(), String> {
     let id = NSBundle::mainBundle().bundleIdentifier().map(|it| it.to_string());
     let all = forgets(id.as_deref(), what)
-        .ok_or("Your Mac does not know this copy of Nova by a name, so it cannot be asked again.")?;
+        .ok_or("Your Mac doesn't recognize this copy of Nova, so the permission can't be requested again.")?;
     for words in all {
         let done = nova_first::output(Command::new("/usr/bin/tccutil").args(words)).map_err(|why| why.to_string())?;
         if !done.status.success() {
-            return Err("Your Mac did not forget the old answer. Take Nova out of the list in System Settings and add it again.".into());
+            return Err(
+                "Couldn't reset the permission. Remove Nova from the list in System Settings and add it again.".into(),
+            );
         }
     }
     ASKED.fetch_and(!(1 << what as u8), Ordering::Relaxed);

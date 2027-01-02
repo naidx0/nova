@@ -195,11 +195,46 @@
   };
   const cover = (on) => {
     secrets();
+    // Who covers them can be stopped in the middle, and the person goes on in this page.
+    clearTimeout(cover.ends);
+    if (on) cover.ends = setTimeout(() => cover(false), 3000);
     for (const el of secret.keys()) {
       if (on) el.style.setProperty("-webkit-text-security", "disc", "important");
       else el.style.removeProperty("-webkit-text-security");
     }
   };
+  const isCovered = (el) => el.style.getPropertyValue("-webkit-text-security") === "disc";
+
+  // Whoever watches an agent at work gets a new picture when something changed here, and the page itself says so: nobody has
+  // to ask while it rests. What only Nova does for a picture is no change.
+  const STIRS = ["scroll", "input", "change", "load", "resize", "focusin", "focusout", "pointerover", "pointerdown", "play", "seeked",
+    "transitionrun", "transitionend", "animationstart", "animationend"];
+  const WATCHES = 5000;
+  let stirred = 0, hears = null, eyes = null, asked = 0;
+  const stirs = () => {
+    stirred++;
+    if (hears) return asked = performance.now(), hears();
+    // Nobody came back for a while, so nobody looks any more.
+    if (eyes && performance.now() - asked > WATCHES) {
+      eyes.disconnect();
+      eyes = null;
+      for (const kind of STIRS) removeEventListener(kind, stirs, true);
+    }
+  };
+  const watches = () => {
+    asked = performance.now();
+    if (!eyes) {
+      stirred++;
+      eyes = new MutationObserver((all) => { if (all.some((m) => m.attributeName !== "style" || !secret.has(m.target))) stirs(); });
+      for (const kind of STIRS) addEventListener(kind, stirs, { capture: true, passive: true });
+    }
+    for (const root of [document, ...everywhere("*").filter((el) => el.shadowRoot).map((el) => el.shadowRoot)]) {
+      eyes.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+    }
+  };
+  // A film, a drawing and what the sheet of styles moves go on without a word.
+  const goesOn = () => document.getAnimations().some((it) => it.playState === "running") ||
+    everywhere("video, canvas, img[src*='.gif']").some((el) => (el.localName !== "video" || !el.paused && !el.ended) && isSeen(el));
 
   // Signing in. Nova hears whether a form for it stands here, and what the person sent it with.
   const isSeen = (el) => [...el.getClientRects()].some((r) => r.width > 1 && r.height > 1) && getComputedStyle(el).visibility === "visible";
@@ -215,6 +250,55 @@
     return all.find((el) => /username/.test(el.autocomplete || "")) ||
       (pass && (all.find((el) => el.type === "email") || all.filter((el) => el.compareDocumentPosition(pass) & 4).at(-1)));
   };
+  // What sends the form: a button in it, or the next one where no form is around it, that says "sign in" or "next". One that
+  // says anything else may do anything else, and so may "next" and its like where one is signed in already. `sure`: so it is.
+  const SIGNS = /^((sign|log)[ -]?(in|on)|anmelden|einloggen|connexion|se connecter|iniciar sesi[oó]n|acceder|entrar|accedi|inloggen|zaloguj( si[eę])?|logga in)(?![\p{L}\p{N}])/iu;
+  const GOES = /^(next|continue|submit|enter|weiter|suivant|continuer|siguiente|continuar|avanti|volgende|dalej)[^\p{L}\p{N}]*$/iu;
+  const OTHERS = /(?<!\p{L})(with(out)?|using|via|as|another|different|other|later|passkey|code|link|sso|qr|mit|ohne|als|avec|sans|con|sin|com|sem|met|z|med)(?!\p{L})/iu;
+  const BUTTONS = "button, input[type=submit], input[type=button], input[type=image], [role=button]";
+  const isSent = (el) => !!el.form && /^(submit|image)$/.test(el.type);
+  const buttons = (at) => [...new Set(at.form ? [...at.form.querySelectorAll(BUTTONS), ...[...at.form.elements].filter((el) => el.matches(BUTTONS))]
+    : [...document.querySelectorAll(BUTTONS)].filter((el) => !el.form))].filter(isSeen);
+  const sender = (at, sure) => {
+    const all = buttons(at).filter((el) => {
+      const says = (el.innerText || (el.localName === "input" && el.value) || el.getAttribute("aria-label") || el.alt || el.title || "").trim();
+      return (SIGNS.test(says) || !sure && GOES.test(says)) && !OTHERS.test(says);
+    });
+    const after = (el) => at.compareDocumentPosition(el) & 4;
+    const first = (them) => them.find(after) ?? them[0];
+    return first(all.filter(isSent)) ?? first(all) ?? null;
+  };
+  // Where all of it can go: as the form says it, and as its button does.
+  const goals = (at, sure) => {
+    if (!at.form) return [];
+    const own = sender(at, sure), says = [at.form.getAttribute("action")];
+    if (own && isSent(own) && own.hasAttribute("formaction")) says.push(own.getAttribute("formaction"));
+    return says.filter((to) => !/^\s*javascript:/i.test(to ?? "")).map((to) => {
+      try { return to?.trim() ? new URL(to, document.baseURI).href : location.href; } catch { return "about:blank"; }
+    });
+  };
+  const same = (one, two) => one.length === two.length && one.every((it, n) => it === two[n]);
+  // A press of Nova's that is on its way. Who sends it is the site's own script, or the engine where that does not: then the
+  // password goes only where nobody writes it into an address, and only to where it was to go. This one hears of it last.
+  let press = null;
+  const sends = (e) => {
+    if (!press || e.target !== press.at.form || e.defaultPrevented) return;
+    const how = e.submitter?.getAttribute("formmethod") ?? e.target.getAttribute("method") ?? "";
+    if (how.trim().toLowerCase() === "post" && same(goals(press.at, press.sure), press.to)) return;
+    e.preventDefault();
+    press.stops("press");
+  };
+  // From their own hand on it is the person's.
+  for (const kind of ["pointerdown", "keydown", "click"]) addEventListener(kind, (e) => { if (e.isTrusted) press = null; }, true);
+  // What stands around the form, and what of it says that something is wrong.
+  const about = (el) => ((el.form ?? el).parentElement ?? el).innerText ?? "";
+  const alarms = () => [...document.querySelectorAll("[role=alert], [aria-live=assertive]")].filter(isSeen).map((el) => el.innerText.trim()).filter(Boolean).join("\n");
+  const isWrong = (el) => el.getAttribute("aria-invalid") === "true";
+  // What Nova sent last, and how all of it stood before.
+  let tried = null;
+  // One of those that ask whether a person is there, as large as one sees them.
+  const isRobot = () => [...document.querySelectorAll("iframe")].some((el) =>
+    /recaptcha\/(api2|enterprise)\/bframe|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs|funcaptcha|captcha-delivery/.test(el.src) && isSeen(el) && el.getBoundingClientRect().height > 50);
   // The engine of Windows gives us the way to say it a moment after the document began. Until then it all waits here, in its
   // order.
   const unsaid = [];
@@ -993,11 +1077,24 @@
     // A secret stands in the words of the page or in a field for something else, where a picture would show it.
     stands() {
       const all = known().filter((s) => s.length >= 4), has = (text) => all.some((s) => text.includes(s));
-      return all.length > 0 && (has(document.body?.innerText ?? "") ||
+      // One that came or got its number since they were covered stands there as it is.
+      return [...secret.keys()].some((el) => el.value && el.isConnected && !isCovered(el)) || all.length > 0 &&
+        (has(document.body?.innerText ?? "") ||
         [...document.querySelectorAll(FIELDS)].some((el) => !secret.has(el) && has(String(el.value))));
+    },
+    // Comes back when something changed since `seen`, a number that it gave before. `all`: also for what goes on by itself.
+    stirs: (seen, all) => {
+      watches();
+      hears?.();
+      if (stirred !== seen) return stirred;
+      if (all && goesOn()) return ++stirred;
+      return new Promise((done) => { hears = () => { hears = null; done(stirred); }; });
     },
     // What a person wrote into the fields for secrets goes before an agent comes. False: the page put it back.
     wipe() {
+      // And what Nova was about to write there is for nobody any more.
+      nova.turn = 0;
+      press = null;
       for (const el of persons) {
         for (const s of secrets()) before.add(s);
         if (el.value) nova.set(el, "");
@@ -1019,6 +1116,86 @@
       }
       (pass || first).focus();
       return "done";
+    },
+    // Where the form goes that one signs in with here. Nothing is written yet. `to` is empty where the site sends it by a
+    // script of its own, and that one is no stranger to what stands in its fields.
+    door(origin, sure) {
+      if (window !== top || location.origin !== origin) return { why: "elsewhere" };
+      const all = fields().filter(asksWords), at = all[0] ?? whose();
+      if (!at) return { why: "none" };
+      // Who chooses a new password or writes one twice does more than sign in.
+      if (all.length > 1 || /new-password/.test(at.autocomplete || "")) return { why: "more" };
+      return { words: !!all.length, to: goals(at, sure) };
+    },
+    // Writes them there and sends it, once the page is there and its scripts had a moment to listen. What was looked at before
+    // is looked at again, here and when it goes. Nova hears each step: see `Page::enters_says`.
+    enters(origin, to, sure, turn, name, words) {
+      let changed = performance.now();
+      const eye = new MutationObserver(() => { changed = performance.now(); }), begun = changed;
+      eye.observe(document, { subtree: true, childList: true, attributes: true });
+      const says = (enters) => signs({ enters, turn });
+      const stops = (why) => { eye.disconnect(); if (nova.turn === turn) says(why); };
+      nova.turn = turn;
+      const rests = (loaded = null) => {
+        if (nova.turn !== turn) return eye.disconnect();
+        const now = performance.now();
+        loaded ??= document.readyState === "complete" ? now : null;
+        // A page with a clock in it never rests.
+        const does = loaded !== null && (now - loaded > 100 && now - changed > 300 || now - loaded > 3000);
+        if (!does && now - begun < 10000) return setTimeout(rests, 50, loaded);
+        eye.disconnect();
+        writes(does);
+      };
+      const writes = (listens) => {
+        const door = nova.door(origin, sure);
+        if (door.why || !same(door.to, to)) return stops(door.why ?? "elsewhere");
+        const pass = fields().find(asksWords), first = whose(pass), at = pass || first;
+        if (first && !first.readOnly && first.value !== name) nova.set(first, name);
+        if (pass) {
+          nova.set(pass, words);
+          secret.set(pass, words);
+          persons.add(pass);
+          hide();
+        }
+        const end = performance.now() + 2000;
+        // Many a site lets its button go only after it saw what was written.
+        const goes = () => {
+          if (nova.turn !== turn) return;
+          if (!at.isConnected || location.origin !== origin || pass && pass.value !== words) return stops("press");
+          if (!same(goals(at, sure), to)) {
+            if (pass) nova.set(pass, "");
+            return stops("elsewhere");
+          }
+          const button = sender(at, sure);
+          if (button?.disabled && performance.now() < end) return setTimeout(goes, 50);
+          // Where there is no button at all the key for it is the way.
+          if (!listens || (button ? button.disabled : buttons(at).length)) return stops("press");
+          tried = { at, is: at.value, wrong: isWrong(at), about: about(at), alarms: alarms() };
+          says(pass ? "words" : "name");
+          press = { at, to, sure, stops };
+          removeEventListener("submit", sends);
+          addEventListener("submit", sends);
+          if (button) button.click();
+          else if (at.form) at.form.requestSubmit();
+          else for (const type of ["keydown", "keypress", "keyup"]) {
+            at.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true }));
+          }
+          // It wants something more first, which is the person's to say.
+          if (at.form?.matches(":invalid") && !at.form.noValidate && (!button || isSent(button))) stops("press");
+        };
+        setTimeout(goes, 50);
+      };
+      rests();
+      return true;
+    },
+    // Whether anything beside the form is other than before it was sent. Else nobody answered yet.
+    answered: () => !!tried && (!tried.at.isConnected || about(tried.at) !== tried.about),
+    // What stands in the way after that. `no`: the site says that something about it is wrong.
+    asks() {
+      if (nova.asksCode()) return "code";
+      if (isRobot()) return "robot";
+      if (tried?.at.isConnected && isSeen(tried.at) && (isWrong(tried.at) && !tried.wrong || tried.at.value !== tried.is || alarms() && alarms() !== tried.alarms)) return "no";
+      return fields().some(asksWords) ? "words" : "";
     },
     text: () => [document.body?.innerText ?? "", ...[...unfolded].filter((it) => it.isConnected).map(plain)].join("\n").trimEnd(),
     unfolded: (el) => [...unfolded].filter((it) => el.contains(it)).map((it) => "\n" + plain(it)).join(""),

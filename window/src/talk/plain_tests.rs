@@ -2,7 +2,7 @@
 
 use nova_desk::View;
 use nova_model::tools::{Did, What};
-use nova_model::{Body, Call, CallState, Ended, Said, Sent, ThingId, Tool, Who, Why, tools};
+use nova_model::{Body, Call, CallState, Down, Ended, Mark, Row, Said, Sent, Thing, ThingId, Tool, Who, Why, tools};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use super::tests::{hears, messenger, thing};
@@ -125,29 +125,95 @@ fn an_answer_of_nova_has_the_edge_of_its_bubble_and_that_of_its_words_and_no_oth
     }
 }
 
+/// Who works for it stands in its message from when it went out. A link under the words would be the same once more.
 #[test]
-fn a_session_that_nova_started_is_named_once_by_its_words_or_by_a_link() {
+fn a_session_that_nova_started_has_its_line_and_no_link_beside_it() {
     let (mut s, to) = with_a_session();
     let started = || did(What::Helper, to, "Taxes");
+    let lines = |s: &mut Screen| (s.each(".row-job .helper-name > .fades"), s.all(".row-job .helper-sign").len());
+    let one = (vec!["Taxes".to_owned()], 1);
     // No words yet.
     hears(&mut s, [mine("Look at the taxes"), started()]);
-    assert_eq!((s.each(".session-link"), s.all(".session-link .who").len()), (vec!["Taxes".to_owned()], 1));
+    assert_eq!((lines(&mut s), s.all(".session-link").len()), (one.clone(), 0));
     assert!(!s.text().contains("Started a helper"), "{}", s.text());
     // They name it.
     let named = format!("I am [looking at your taxes](nova:{}).", tools::short(to.0));
     hears(&mut s, [mine("Look at the taxes"), started(), words(named), end()]);
-    assert_eq!(
-        (s.all(".session-link").len(), s.each(".answer .helper-named")),
-        (0, vec!["looking at your taxes".to_owned()])
-    );
-    // They do not: it stands under them, once.
+    assert_eq!((lines(&mut s), s.all(".session-link").len()), (one.clone(), 0));
+    assert_eq!(s.each(".answer .helper-named"), ["looking at your taxes"]);
+    // They do not.
     hears(&mut s, [mine("Look at the taxes"), started(), words("I am at it."), end()]);
-    assert_eq!(s.each(".session-link"), ["Taxes"]);
-    let (link, bubble) = (s.one(".bubbles .session-link"), s.one(".row-answer .bubble"));
-    let (link_at, bubble_at) = (s.rect(link), s.rect(bubble));
-    assert!(link_at[1] >= bubble_at[1] + bubble_at[3], "{link_at:?} under {bubble_at:?}");
-    s.press_with(link, PointerButton::Primary);
+    assert_eq!((lines(&mut s), s.all(".session-link").len()), (one, 0));
+    let (line, bubble) = (s.one(".row-job .helper"), s.one(".row-answer .bubble"));
+    let (line_at, bubble_at) = (s.rect(line), s.rect(bubble));
+    assert!(line_at[1] + line_at[3] <= bubble_at[1] + 0.6, "where it went out: {line_at:?} over {bubble_at:?}");
+    s.press_with(line, PointerButton::Primary);
     s.until("its page", |s| s.window.nova.here() == Some(to));
+}
+
+/// It helps nobody: the sign of the first helper stood before it, which was that of somebody else.
+#[test]
+fn a_session_that_nova_only_told_something_has_the_icon_of_its_provider_as_a_helper_has() {
+    let (mut s, helps) = with_a_session();
+    let it = s.window.nova.desk.thing(helps).unwrap().clone();
+    let own = Thing::new(ThingId::new(), it.workspace, it.kind, "Garden".into(), crate::nova::now());
+    let (to, rev) = (own.id, it.rev + 1000);
+    let row = Row::Thing(Thing { rev, mark: Mark::Seen, ..own });
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows: vec![row], anew: false }));
+    let gave = [did(What::Helper, helps, "Taxes"), did(What::Told, to, "Garden")];
+    hears(&mut s, [mine("Tell the garden, too")].into_iter().chain(gave).chain([words("Done."), end()]));
+    assert_eq!(s.each(".row-job .helper-name > .fades"), ["Taxes", "Garden"]);
+    assert_eq!(s.all(".row-job .helper-sign .who[data-agent]").len(), 2, "both run in an agent");
+    assert!(s.all(".row-job .helper-acts").is_empty(), "what to do with it is decided there");
+    let line = s.all(".row-job .helper")[1];
+    s.press_with(line, PointerButton::Primary);
+    s.until("its page", |s| s.window.nova.here() == Some(to));
+}
+
+/// One reads under it and over it while they work. What they do, and that they are through, comes into the same lines.
+#[test]
+fn who_works_for_nova_gets_through_in_the_same_place() {
+    let mut s = messenger();
+    for name in ["Taxes", "Rent"] {
+        s.say(&format!(
+            "> Look after this: {name}\ncall start {{\"words\": \"> go on\\nhold\\nsay All is paid\", \"name\": \"{name}\"}}\nsay On it"
+        ));
+        s.until("it is at work, and Nova rests", |s| {
+            s.window.nova.desk.errands().iter().any(|it| it.what == name && it.thing.is_some())
+                && !s.window.nova.desk.paper(thing(s)).works
+        });
+    }
+    s.run(600.0);
+    let places = |s: &mut Screen| {
+        let all = s.all(".row-job .helper, .row-answer .bubble, .row-mine .bubble");
+        let all: Vec<_> = all.into_iter().map(|it| s.rect(it)).collect();
+        // The talk goes along with its end, and all in it as one.
+        all.iter().map(|it| [it[0], it[1] - all[0][1], it[2], it[3]]).collect::<Vec<_>>()
+    };
+    let before = places(&mut s);
+    assert_eq!(s.each(".row-job .helper-name > .fades"), ["Taxes", "Rent"]);
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("both are through", |s| s.all(".row-job .crew-over").len() == 2);
+    s.run(600.0);
+    let after = places(&mut s);
+    assert_eq!(after[..before.len()], before[..], "nothing that stood there moved");
+    assert_eq!(s.each(".row-job .helper-now"), ["All is paid", "All is paid"]);
+}
+
+/// "Hotel in Os": the end of a name stood in the soft edge, with room for it.
+#[test]
+fn a_name_under_the_words_of_nova_stands_there_whole() {
+    let (mut s, to) = with_a_session();
+    hears(&mut s, [did(What::Answers, to, "Hello"), words("Two are due."), end()]);
+    for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.run(500.0);
+        let (link, name) = (s.one(".session-link"), s.one(".session-link .fades"));
+        let ([x, _, w, _], [at, _, long, _]) = (s.rect(link), s.rect(name));
+        assert!(at + long <= x + w + 0.6, "{wide}: the name ends at {}, its room at {}", at + long, x + w);
+        let (has, needs) = (s.window.ui.box_size(name).w, s.window.ui.scroll_size(name).w);
+        assert!(needs <= has + 0.6, "{wide}: the name needs {needs} and has {has}");
+    }
 }
 
 /// It led to the session, which nobody expects of their own words.
@@ -941,7 +1007,7 @@ fn at_the_limit_of_its_plan_nova_does_not_type() {
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
     s.say("limit 95");
     // Its limit is an hour and a half from now, which late in the day is tomorrow.
-    let until = |says: &str| says.starts_with("Plan opens ") && says.contains(" at ");
+    let until = |says: &str| says.starts_with("Limit resets ") && says.contains(" at ");
     s.until("it waits for its plan", |s| until(&s.says(".typing .talk-says")));
     s.run(1_500.0);
     assert_eq!(s.all(".typing .held .ico").len(), 1, "the sign that it has in every other place");
@@ -962,4 +1028,160 @@ fn at_the_limit_of_its_plan_nova_does_not_type() {
     // Stopped, nothing of it is left.
     s.press(".send.stops");
     s.until("it is taken back", |s| s.all(".typing").is_empty());
+}
+
+/// What is on, in the words of an agent that leads with what counts.
+const LISTED: &str = "You are in for **two** of five, and the first one starts on Friday.
+
+**Confirmed**
+- [Harbour Robotics Weekend](https://harbour.example/robots): Jan 8 to 10, in person. Your team of three is complete.
+- [Town Data Jam](https://town.example/jam): Jan 23 to 24, online. The first call is on Jan 20.
+
+**Applied, waiting to hear**
+- [Boats and Bits](https://boats.example/apply): Jan 9 to 11. They answer by Jan 5.
+
+**Worth applying to**
+- [Open Sea Build](https://sea.example/build): Feb 6 to 8, closes on Jan 12. It fits the work you did on maps.
+- [Night Shift](https://night.example/): Feb 20, closes on Feb 1.
+
+**Boats and Bits is on the same weekend as Harbour Robotics.** If they take you, one of the two has to go.";
+
+/// The same as an agent crammed it into `show`, with its advice starred.
+const CRAMMED: &str = "**What is on**
+
+| Event | When | Where it stands | What is left to do | * Begin |
+|---|---|---|---|---|
+| Harbour Robotics Weekend | Jan 8 to 10, in person | Confirmed, the team of three is complete | Pack the sensors and print the badges | * Team now, code at the venue |
+| Boats and Bits | Jan 9 to 11, in person | Applied, they answer by Jan 5 | Nothing before they answer | * Jan 4, finish the sketch |
+| Town Data Jam | Jan 23 to 24, online | Confirmed, the first call is on Jan 20 | Choose one of the three sets of data | * Today |
+| Night Shift | Feb 20, online | Open until Feb 1 | Write two sentences about yourself | * Skip |";
+
+/// Nova's own talk and a session, each with this as the last answer.
+fn both_talks(text: &str) -> [(&'static str, Screen); 2] {
+    let mut session = super::tests::talk("say Good");
+    session.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let mut both = [("Nova", messenger()), ("a session", session)];
+    both.iter_mut().for_each(|(_, s)| hears(s, [mine("What is on?"), words(text), end()]));
+    both
+}
+
+/// The fifth column faded out at the right edge: "* Team now, c", and nobody saw that it goes on.
+#[test]
+fn every_column_of_a_table_is_whole_in_a_narrow_talk() {
+    let mut faults = vec![];
+    for (talk, mut s) in both_talks(CRAMMED) {
+        for wide in [1440.0, 900.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(500.0);
+            let table = s.one(".answer .tbl");
+            let ([left, _, room, _], more) = (s.rect(table), s.window.ui.max_scroll(table).x);
+            if more > 0.5 {
+                faults.push(format!("{talk} at {wide}: {more} of it lie beside its {room}"));
+            }
+            let cells = s.all(".answer td");
+            assert_eq!(cells.len(), 20);
+            // Row by row each cell has the name of its column beside it, and the heads alone would say nothing.
+            let [first, second] = [cells[0], cells[1]].map(|it| s.rect(it)[1]);
+            let head = s.one(".answer thead");
+            let high = s.rect(head)[3];
+            let stacked = s.window.ui.has_class(table, "stacks");
+            if (second > first + 1.0) != stacked || high <= 0.0 {
+                faults.push(format!(
+                    "{talk} at {wide}: its heads are {high} high, its first cells at {first} and {second}"
+                ));
+            }
+            for cell in cells {
+                let [x, _, w, _] = s.rect(cell);
+                if x < left - 0.5 || x + w > left + room + 0.5 {
+                    let says = s.window.ui.text_content(cell);
+                    faults.push(format!(
+                        "{talk} at {wide}: {says:?} from {x} to {} in {left} to {}",
+                        x + w,
+                        left + room
+                    ));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// A star says that it is advice or a guess, as in a choice and in a form. Nobody reads the star itself.
+#[test]
+fn a_star_in_a_table_is_a_look_and_no_letter() {
+    for (talk, mut s) in both_talks(CRAMMED) {
+        let says = s.says(".answer .tbl");
+        assert!(!says.contains('*'), "{talk}: {says}");
+        let advice = s.each(".answer .tbl :is(th, td) > em:only-child");
+        assert_eq!(
+            advice,
+            ["Begin", "Team now, code at the venue", "Jan 4, finish the sketch", "Today", "Skip"],
+            "{talk}"
+        );
+        // The arrow that sorts stands behind a word. Under it, it pushed the one starred head a line above all others.
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(500.0);
+        let heads: Vec<_> = s.all(".answer th").into_iter().map(|it| s.rect(it)[3]).collect();
+        assert!(heads.iter().all(|it| (it - heads[0]).abs() < 0.6), "{talk}: {heads:?}");
+        // A bold word is none, an example stays as it is written, and what has a word and a link in it is one piece.
+        let other = "| What | * Take |\n|---|---|\n| **Total** | 5* |\n| `*.rs` | * [This one](https://sea.example/build) **now** |\n\n```\n| *a | b |\n```";
+        hears(&mut s, [mine("And?"), words(other), end()]);
+        assert_eq!(s.each(".answer .tbl em"), ["Take", "This one now"].map(String::from), "{talk}");
+        assert_eq!(s.each(".answer td:is(:first-child)"), ["Total", "*.rs"], "{talk}");
+        assert!(s.says(".answer .tbl").contains("5*") && s.says(".answer pre").contains("| *a | b |"), "{talk}");
+    }
+}
+
+/// The sign of its site, when one was there, else a globe in the same place. What leads to a session or a file has none of it,
+/// and nothing moves when the sign becomes known.
+#[test]
+fn a_link_that_leads_out_has_a_small_sign_and_moves_nothing() {
+    const TEXT: &str = "### Confirmed\n- [Harbour](https://harbour.example/robots): Friday\n- [Town](https://town.example/jam): Monday\n- [Notes](notes.md) and [Taxes](nova:9f3ab2)";
+    let out = ".answer li a[href^='https://'], .answer li [data-href^='https://']";
+    for (talk, mut s) in both_talks(TEXT) {
+        let links = s.all(out);
+        assert_eq!(links.len(), 2, "{talk}");
+        let signs: Vec<_> = links.iter().map(|it| s.part(*it, ".link-pic")).collect();
+        for sign in &signs {
+            let [_, _, w, h] = s.rect(*sign);
+            assert_eq!((w, h, s.window.ui.children(*sign).len()), (14.0, 14.0, 1), "{talk}: a globe");
+        }
+        let stood: Vec<_> = links.iter().map(|it| s.rect(*it)).collect();
+        super::sources_tests::signs(&mut s, &[("https://harbour.example/", [58, 134, 255])]);
+        hears(&mut s, [mine("What is on?"), words(TEXT), end()]);
+        let links = s.all(out);
+        let bare: Vec<_> =
+            links.iter().map(|it| s.part(*it, ".link-pic")).map(|it| s.window.ui.children(it).is_empty()).collect();
+        assert_eq!(bare, [true, false], "{talk}: its own in place of the globe");
+        let now: Vec<_> = links.iter().map(|it| s.rect(*it)).collect();
+        assert_eq!(now, stood, "{talk}");
+        let to_a_session = s.all(".answer li [data-href^='nova:'] .link-pic, .answer li a[href^='nova:'] .link-pic");
+        assert!(to_a_session.is_empty(), "{talk}");
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: what is on as a list, and as a table with five columns and advice.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_what_is_on() {
+    for (name, text) in [("list", LISTED), ("table", CRAMMED)] {
+        for (talk, mut s) in both_talks("Good.") {
+            let known = [
+                ("https://harbour.example/", [58, 134, 255]),
+                ("https://town.example/", [255, 159, 67]),
+                ("https://boats.example/", [46, 196, 138]),
+            ];
+            super::sources_tests::signs(&mut s, &known);
+            hears(&mut s, [mine("Break down what is on, please"), words(text), end()]);
+            s.over_nothing();
+            for look in ["dusk", "night", "black"] {
+                s.window.nova.act(|d| d.set("frame", look));
+                s.shots(
+                    &format!("on-{name}-{}-{look}", talk.replace(' ', "-")),
+                    &[(1440.0, 900.0), (480.0, 800.0)],
+                    500.0,
+                );
+            }
+        }
+    }
 }

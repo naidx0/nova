@@ -52,7 +52,7 @@ pub fn says(read: &Read) -> String {
 
 /// "2 could not be read, 3 searches": what is no page of the list, in one line. Nothing when there is none of it.
 pub fn rest(read: &Read) -> Option<String> {
-    let no = Some(read.unread().count()).filter(|it| *it > 0).map(|it| format!("{it} could not be read"));
+    let no = Some(read.unread().count()).filter(|it| *it > 0).map(|it| format!("Couldn't read {it}"));
     let looked = Some(searches(read).count()).filter(|it| *it > 0).map(searched);
     Some([no, looked].into_iter().flatten().collect::<Vec<_>>().join(", ")).filter(|it| !it.is_empty())
 }

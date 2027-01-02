@@ -8,6 +8,8 @@
 //! In Nova's own talk no step has a row while a turn runs: one line says what it does now. After it all of them are under
 //! one slot behind its words, and come behind that when it opens.
 
+mod entries;
+
 use crate::proof::Proof;
 use crate::{
     hops::{self, Talk, Talks},
@@ -16,6 +18,7 @@ use crate::{
     weighs,
     words::{self, Ends},
 };
+use entries::Entries;
 pub use nova_model::Wrote as File;
 use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
@@ -153,20 +156,28 @@ pub struct Helper {
     pub busy: bool,
     /// Its model and effort, and how full its memory is, as far as its program says so.
     pub by: String,
+    /// The same for who points at it, and as long as nobody has said a model yet the name of its program.
+    pub model: String,
     pub full: Option<f32>,
     pub failed: bool,
+    /// The limit of its plan is reached, which is no fault.
+    pub limit: bool,
     /// How its own row stands, and from when on it is quiet.
     pub stands: Option<(Fares, Option<Ms>)>,
     /// It failed or asks, and the reason may be the `.env` that its copy does not have.
     pub no_env: bool,
     /// The part of the work that it does, when whoever started it named one.
     pub part: String,
-    /// Which of the signs is its own: its place among all that ever helped this session.
-    pub who: usize,
+    /// The agent that it runs in, whose icon is its sign. Empty while nobody knows it.
+    pub agent: String,
+    /// It is done, and the person has not seen that yet.
+    pub fresh: bool,
     /// It works on another computer than whoever sent it: what that is, for its sign, and its name.
     pub on: Option<(nova_model::computer::Kind, String)>,
     /// Its computer is away.
     pub away: Option<crate::Absent>,
+    /// A session of its own that Nova told something: it helps nobody, and what to do with it is decided there.
+    pub alone: bool,
     /// Another one can go on with its work on another computer: what the press says, and which one when there is only one.
     pub elsewhere: Option<(String, Option<nova_model::HostId>)>,
     /// It waits for room, and a person can have it begin at once: what that means for the computer, where that is something.
@@ -188,21 +199,16 @@ pub struct Command<'a> {
     pub stays: bool,
 }
 
-/// So many colours the signs of helpers have.
 /// So many steps are looked at for the one that ended last.
 const SIDE_BY_SIDE: usize = 12;
-const INKS: usize = 10;
 /// A page with fewer letters than this is light.
 const FEW: usize = 40_000;
 /// So many steps lie together.
 const TOGETHER: u64 = 8;
+/// So many items before a turn of Nova are looked through for a helper that came to its end since.
+const LONG_AGO: usize = 400;
 /// So many items of the newest turn are asked for by themselves. A line says that there are more.
 const AHEAD: usize = 1_500;
-
-/// The colour of the helper with this place. The one that has a drawing for the second time has it in another colour.
-pub fn ink(place: usize) -> usize {
-    if place < INKS { place } else { (place * 3 + place / INKS) % INKS }
-}
 
 impl Helper {
     /// What it is known by in a list, whatever that is made from.
@@ -248,6 +254,7 @@ impl Helper {
     /// in its own copy is asked first.
     pub fn next(&self, thing: ThingId) -> &'static [&'static str] {
         match self.fares(0) {
+            _ if self.alone => &[],
             Fares::Stopped { failed } if self.rests() && !self.undoes() && self.thing != Some(thing) => {
                 if failed {
                     &[AGAIN, WITHOUT]
@@ -265,16 +272,16 @@ impl Helper {
     }
 }
 
-pub const AGAIN: &str = "Start it again";
-const WITHOUT: &str = "Carry on without it";
-const LET_GO_ON: &str = "Let it go on";
+pub const AGAIN: &str = "Restart";
+const WITHOUT: &str = "Skip";
+const LET_GO_ON: &str = "Resume";
 
 /// What happens when one of `Helper::next` is pressed, for who points at it.
 pub fn then(press: &str) -> &'static str {
     match press {
-        AGAIN => "It gets the same task once more.",
-        WITHOUT => "The others go on. What it was to do is left out.",
-        _ => "It goes on where it was stopped.",
+        AGAIN => "Starts the same task from the beginning.",
+        WITHOUT => "The others continue. This task is skipped.",
+        _ => "Continues where it stopped.",
     }
 }
 
@@ -428,7 +435,7 @@ pub(crate) struct Chat {
     pub(crate) keeps: Keeps,
     /// It has let go of what steps said that nobody has open.
     pub(crate) is_cut: bool,
-    items: VecDeque<Item>,
+    items: Entries,
     /// Items below a place that is not loaded, kept up to date until the person gets there.
     below: BTreeMap<u64, Item>,
     /// The person reads further up, and not at the end.
@@ -568,19 +575,36 @@ fn starts(item: &Item) -> bool {
     matches!(&item.body, Body::Did(did) if did.what == What::Helper && did.said.is_some() && did.thing.is_some() && did.no.is_none())
 }
 
-fn what_of(item: &Item) -> Option<What> {
-    if let Body::Did(did) = &item.body { Some(did.what) } else { None }
+/// The session whose work Nova answers with.
+fn answers_with(item: &Item) -> Option<ThingId> {
+    let Body::Did(did) = &item.body else { return None };
+    did.thing.filter(|_| did.what == What::Answers && did.no.is_none())
 }
 
-/// The session that Nova put on something, or whose work it answers with.
-fn put_on(item: &Item) -> Option<ThingId> {
-    let Body::Did(did) = &item.body else { return None };
-    did.thing.filter(|_| matches!(did.what, What::Helper | What::Answers) && did.no.is_none())
+/// Nova gave something away with it: to a session that it started or told, or to a helper within its agent's program.
+fn gives_away(item: &Item) -> bool {
+    match &item.body {
+        Body::Did(did) => {
+            let gives = matches!(did.what, What::Helper | What::Started | What::Told | What::Asked);
+            gives && did.thing.is_some() && did.no.is_none()
+        }
+        Body::Call(call) => call.tool == Tool::Agent && !call.is_refused(),
+        _ => false,
+    }
+}
+
+/// Who works on what this item gave away. None: a helper of which its program says no more than the call.
+pub(crate) fn given_to(item: &Item) -> Option<ThingId> {
+    match &item.body {
+        Body::Did(did) => did.thing,
+        Body::Call(call) => call.helper,
+        _ => None,
+    }
 }
 
 /// Whether these words have a link to it.
 fn names(text: &str, thing: ThingId) -> bool {
-    let is = |id: &str| nova_model::tools::is(thing.0, id).then(|| (String::new(), 0));
+    let is = |id: &str| nova_model::tools::is(thing.0, id).then(|| (String::new(), ""));
     matches!(words::helpers_by_name(text, is), std::borrow::Cow::Owned(_))
 }
 
@@ -589,6 +613,33 @@ fn of_routine(item: &Item) -> Option<(ThingId, &nova_model::tools::Set)> {
     let Body::Did(did) = &item.body else { return None };
     let set = did.set.as_ref().filter(|it| did.what == What::Routine && it.key.is_empty())?;
     Some((did.thing?, set))
+}
+
+/// Who was sent with this call, as far as the call says it.
+pub(crate) fn by_call(i: &Item, call: &Call) -> Helper {
+    let runs = call.state == CallState::Running;
+    let took = (!runs).then(|| call.took.unwrap_or(0));
+    let line = if call.result == NOT_ENDED {
+        NOT_ENDED.into()
+    } else if runs {
+        words::AT_WORK.into()
+    } else {
+        plain_line(&call.out)
+    };
+    Helper {
+        thing: call.helper,
+        asked: Some(i.id.0),
+        does: words::short(&call.tool, &call.target),
+        whole: if call.tool == Tool::Agent { call.target.clone() } else { String::new() },
+        since: i.at,
+        took,
+        runs: (runs && call.tool == Tool::Run).then(|| (i.id, call.result == words::STOPPING)),
+        line,
+        role: call.kind.clone(),
+        heard: call.said,
+        failed: went_wrong(i),
+        ..Helper::default()
+    }
 }
 
 /// A helper that the person stopped or goes on without: nothing went wrong, and it is not done.
@@ -800,9 +851,8 @@ impl Chat {
         };
         let wrote: Vec<_> = self.items.iter().take(goes).filter_map(files).collect();
         self.wrote.extend(wrote);
-        self.items.drain(..goes);
+        self.items.lets_go(..goes);
         self.begins = self.from();
-        self.items.shrink_to_fit();
         self.below.retain(|_, i| waits(i));
         self.made.retain(|id, _| !gone.contains(&id.item));
         self.kept.lets_go(&gone);
@@ -887,7 +937,7 @@ impl Chat {
 
     /// Far enough for any turn, and never a walk through a very long thread.
     pub fn newest(&self) -> impl Iterator<Item = &Item> {
-        self.items.iter().rev().take(2_000)
+        self.items.last(2_000)
     }
 
     /// The newest card with questions, when its agent went on with work behind it and the person has begun nothing else since:
@@ -979,12 +1029,16 @@ impl Chat {
     }
 
     fn place(&self, id: ItemId) -> Option<usize> {
-        // What changes is nearly always near the end.
-        self.items.iter().rposition(|i| i.id == id)
+        self.items.place(id)
     }
 
     pub fn item(&self, id: ItemId) -> Option<&Item> {
         self.place(id).map(|at| &self.items[at])
+    }
+
+    /// The one of a row. A message can stand at another place than its own, and only then it is looked for by its name.
+    fn of(&self, slot: &Slot) -> Option<&Item> {
+        self.at(slot.n).filter(|i| i.id == slot.id.item).or_else(|| self.item(slot.id.item))
     }
 
     /// News or an answer, oldest first. What the host says last is so.
@@ -1026,7 +1080,7 @@ impl Chat {
                     continue;
                 }
                 // A hole. The newest counts; the rest is there when someone scrolls up to it.
-                self.below.extend(self.items.drain(..).map(|i| (i.n, i)));
+                self.below.extend(self.items.take_all().into_iter().map(|i| (i.n, i)));
                 self.forgets();
             }
             if let Body::Ended(Ended { why: Why::Limit { until: Some(until) }, .. }) = &item.body
@@ -1042,7 +1096,7 @@ impl Chat {
                     continue;
                 }
                 whole |= is_work(&self.items[at]) != is_work(&item);
-                self.items[at] = item;
+                self.items.set(at, item);
             }
             dirty.push(n);
             self.joins(&mut dirty);
@@ -1197,7 +1251,7 @@ impl Chat {
                 && item.rev >= self.items[place].rev
             {
                 new.push(item.n);
-                self.items[place] = item;
+                self.items.set(place, item);
             }
         }
         if new.is_empty() {
@@ -1214,7 +1268,7 @@ impl Chat {
             let mut apart = self.below.values_mut().chain(self.above.values_mut());
             return apart.find(|i| i.id == id).is_some_and(|i| add(i, at, more));
         };
-        let item = &mut self.items[place];
+        let item = self.items.change(place);
         let before = length(item);
         if !add(item, at, more) {
             return false;
@@ -1400,7 +1454,7 @@ impl Chat {
 
     /// The thread from the beginning: what was here before is void. Rows that are the same stay as they are.
     pub fn begin(&mut self, items: Vec<Item>) {
-        let old: HashMap<u64, Item> = self.items.drain(..).map(|i| (i.n, i)).collect();
+        let old: HashMap<u64, Item> = self.items.take_all().into_iter().map(|i| (i.n, i)).collect();
         self.below.clear();
         self.above.clear();
         self.forgets();
@@ -1413,7 +1467,7 @@ impl Chat {
         self.kept = Default::default();
         self.items.iter().for_each(|i| _ = self.kept.read(i, &self.wrong));
         self.is_cut = self.items.iter().any(|i| is_cut_by(i) > 0);
-        let turns = self.items.make_contiguous().split(is_end);
+        let turns = self.items.as_slice().split(is_end);
         let wrong = turns.flat_map(|turn| self.kept.still_wrong(turn.iter())).collect();
         let was = std::mem::replace(&mut self.wrong, wrong);
         let other = |i: &Item| old.get(&i.n) != Some(i) || was.contains(&i.id) != self.wrong.contains(&i.id);
@@ -1463,8 +1517,7 @@ impl Chat {
             return Some((slot, &typed.item, Some(typed)));
         }
         // Steps of Nova stand at the end of their turn, and what came late behind it.
-        let item = self.at(slot.n).filter(|i| i.id == slot.id.item);
-        Some((slot, item.or_else(|| self.item(slot.id.item))?, None))
+        Some((slot, self.of(slot)?, None))
     }
 
     /// Whether this row is a step or a question that was answered among them, and then whether no other stands before it and none behind it.
@@ -1586,7 +1639,7 @@ impl Chat {
     }
 
     pub fn items(&self) -> impl Iterator<Item = &nova_model::Item> {
-        self.below.values().chain(&self.items).chain(self.above.values())
+        self.below.values().chain(self.items.iter()).chain(self.above.values())
     }
 
     /// No row is another one since they were asked for.
@@ -1783,6 +1836,7 @@ impl Chat {
             // The person sees it where it was said, and can take it back.
             Body::Did(did) if did.set.is_some() || did.sorted.is_some() || did.what == What::Removed => false,
             Body::Did(did) if did.drew.as_ref().is_some_and(|it| it.went.is_some()) => false,
+            _ if self.nova && gives_away(item) => false,
             // Several that help are one block, which stays when the steps are put away.
             Body::Did(_) if starts(item) && self.job(item.n).len() > 1 => false,
             Body::Did(did) => {
@@ -1796,6 +1850,10 @@ impl Chat {
             Body::Said(said) => {
                 said.by == Who::Agent(self.thing) && (self.nova || self.before(item.n).next().is_some())
             }
+            // Between two turns it stands alone, also where there is more than one, or one that failed.
+            Body::Compacted(_) => self
+                .before(item.n)
+                .any(|i| !matches!(i.body, Body::Note(_) | Body::Compacted(_) | Body::Shared(_) | Body::Speaks(_))),
             _ => is_work(item),
         }
     }
@@ -2047,7 +2105,7 @@ impl Chat {
     /// It has no row where it stands.
     fn hides(&self, i: &Item) -> bool {
         // One of several that were put to work is in the row of the first.
-        let joins = || starts(i) && self.job(i.n).first().is_some_and(|it| it.n != i.n);
+        let joins = || self.puts_to_work(i) && self.job(i.n).first().is_some_and(|it| it.n != i.n);
         is_blank(i) || self.is_told(i) || self.is_letter(i) || self.is_late(i.n) || self.is_at_the_box(i) || joins()
     }
 
@@ -2159,13 +2217,41 @@ impl Chat {
         back.count() + on.count()
     }
 
-    /// All that the turn around `n` put on some work, when that is no talk of Nova.
+    /// It has its place in the block of those who work for this turn.
+    fn puts_to_work(&self, item: &Item) -> bool {
+        if self.nova { gives_away(item) } else { starts(item) }
+    }
+
+    /// All that the turn around `n` put on some work. In Nova's talk a session that it told twice stands there once.
     pub(crate) fn job(&self, n: u64) -> Vec<&Item> {
+        let mut all: Vec<&Item> = self.turn_around(n).filter(|i| self.puts_to_work(i)).collect();
         if self.nova {
-            return vec![];
+            let mut seen = HashSet::new();
+            all.retain(|i| given_to(i).is_none_or(|it| seen.insert(it)));
         }
-        let first = self.before(n).last().map_or(n, |i| i.n);
-        (first..self.end()).map_while(|n| self.at(n)).take_while(|i| !is_end(i)).filter(|i| starts(i)).collect()
+        all
+    }
+
+    /// What came of the task that `item` gave away, and the item that says so: the first answer of that session after it. One that was told
+    /// more before its end gives one answer for all of it.
+    pub(crate) fn came_of(&self, item: &Item) -> Option<(&Item, &nova_model::Answered)> {
+        let Body::Did(nova_model::Did { thing: Some(to), said: Some(said), .. }) = &item.body else { return None };
+        if !said.waits {
+            return None;
+        }
+        let all = (item.n + 1..self.end()).filter_map(|n| self.at(n));
+        let of = |i: &'_ Item| match &i.body {
+            Body::Said(it) if it.by == Who::Agent(self.thing) => it.answers.iter().position(|it| it.from == *to),
+            _ => None,
+        };
+        let (i, at) = all.filter_map(|i| Some((i, of(i)?))).next()?;
+        let Body::Said(said) = &i.body else { return None };
+        Some((i, &said.answers[at]))
+    }
+
+    /// Nova gave this session something once more, behind this place.
+    pub(crate) fn gives_again(&self, to: ThingId, n: u64) -> bool {
+        (n..self.end()).filter_map(|n| self.at(n)).any(|i| gives_away(i) && given_to(i) == Some(to))
     }
 
     fn turn_around(&self, n: u64) -> impl Iterator<Item = &Item> {
@@ -2173,33 +2259,44 @@ impl Chat {
         (first..self.end()).map_while(|n| self.at(n)).take_while(|i| !is_end(i))
     }
 
-    /// Nova names the sessions it put on something in its words, by a link. Only what no words of the turn name stands
-    /// there by itself, and under them once there are some.
-    fn is_said(&self, item: &Item) -> bool {
-        let Some(to) = put_on(item).filter(|_| self.nova && !matches!(what_of(item), Some(What::Answers))) else {
-            return false;
-        };
-        self.turn_around(item.n)
-            .any(|i| matches!(&i.body, Body::Words { text, .. } if !is_blank(i) && (i.n > item.n || names(text, to))))
-    }
-
-    /// The sessions that belong to this turn of Nova, under its last words once it is over, when none of them names it.
+    /// Whose work these last words of a turn of Nova tell of, when the turn is over and none of its words names them. Who was
+    /// put to work in the same turn has a line there.
     pub(crate) fn unnamed(&self, words: u64) -> Vec<ThingId> {
         if !self.nova || self.turn_of(words).is_none() {
             return vec![];
         }
-        let said: Vec<_> =
-            self.turn_around(words).filter(|i| matches!(i.body, Body::Words { .. }) && !is_blank(i)).collect();
+        let is_words = |i: &&Item| matches!(i.body, Body::Words { .. }) && !is_blank(i);
+        let said: Vec<_> = self.turn_around(words).filter(is_words).collect();
         if said.last().is_none_or(|i| i.n != words) {
             return vec![];
         }
+        let here: Vec<_> = self.job(words).into_iter().filter_map(given_to).collect();
         let mut all: Vec<ThingId> = vec![];
-        for to in self.turn_around(words).filter(|i| i.n < words).filter_map(put_on) {
+        for to in self.turn_around(words).filter(|i| i.n < words).filter_map(answers_with).chain(self.ended_by(words)) {
             let is_named = said.iter().any(|i| matches!(&i.body, Body::Words { text, .. } if names(text, to)));
-            if !is_named && !all.contains(&to) {
+            if !is_named && !here.contains(&to) && !all.contains(&to) {
                 all.push(to);
             }
         }
+        all
+    }
+
+    /// Helpers within its agent's program that an earlier turn sent, and that came to their end after the words before these
+    /// last ones of a turn: the program tells its agent by itself, and here is no item that says so.
+    fn ended_by(&self, words: u64) -> Vec<ThingId> {
+        let Some(until) = self.at(words).map(|i| i.at) else { return vec![] };
+        let first = self.before(words).last().map_or(words, |i| i.n);
+        let before = || (self.from()..first).rev().take(LONG_AGO).filter_map(|n| self.at(n));
+        let since = before().find(|i| matches!(i.body, Body::Words { .. }) && !is_blank(i)).map_or(0, |i| i.at);
+        let ended = |i: &Item| match &i.body {
+            Body::Call(Call { tool: Tool::Agent, state, took: Some(took), helper, .. }) => {
+                let at = i.at + took;
+                helper.filter(|_| *state != CallState::Running && at > since && at <= until)
+            }
+            _ => None,
+        };
+        let mut all: Vec<_> = before().filter_map(ended).collect();
+        all.reverse();
         all
     }
 
@@ -2236,10 +2333,6 @@ impl Chat {
         }
         // Nobody could do anything with it. The engine says it no more, and older talks still hold it.
         if matches!(&item.body, Body::Note(it) if it.contains(words::RESTED)) {
-            return true;
-        }
-        // It is said where one looks for how full its memory is.
-        if matches!(&item.body, Body::Note(it) if it == nova_model::SHORTENED) {
             return true;
         }
         // The row of the first one says it, or that of the helper, unless one went to this one to read it.
@@ -2449,14 +2542,8 @@ impl Chat {
             }
         }
         // One more that helps changes the block of all of them.
-        if dirty.iter().any(|n| self.at(*n).is_some_and(starts)) {
+        if dirty.iter().any(|n| self.at(*n).is_some_and(|i| self.puts_to_work(i))) {
             first = self.job(first).first().map_or(first, |i| i.n.min(first));
-        }
-        // Words can name a session that Nova put on something further up.
-        if self.nova
-            && let Some(it) = self.before(first).filter(|i| put_on(i).is_some()).last()
-        {
-            first = it.n;
         }
         // Of a turn that is over any part can change what is put away, and of the steps around it what is said again.
         let (from, to) = (self.turn_of(first), self.turn_of(last));
@@ -2630,7 +2717,7 @@ impl Chat {
                 if read_for(ended).is_some() && !is_work {
                     new.push(slot(n, END + 4, item.id, Part::Read, same(n)));
                 }
-            } else if starts(item)
+            } else if self.puts_to_work(item)
                 && let all = self.job(n)
                 && let [one, ..] = all[..]
             {
@@ -2638,10 +2725,7 @@ impl Chat {
                 thinks = None;
                 if one.n == n {
                     let id = RowId { item: item.id, part: Part::Job };
-                    let who = all
-                        .iter()
-                        .filter_map(|i| if let Body::Did(did) = &i.body { did.thing } else { None })
-                        .collect();
+                    let who = all.iter().filter_map(|i| given_to(i)).collect();
                     let job = Made::Job { who, away: closed, open: self.is_open(id) };
                     new.push(slot(n, ITEM, item.id, Part::Job, same(n) && made.get(&id) == Some(&job)));
                     now_made.push((id, job));
@@ -2657,7 +2741,7 @@ impl Chat {
                         || self.nova && (self.is_step(item) || matches!(item.body, Body::Plan(_)))
                         || is_plan(item)
                 };
-                let hides = hides || self.is_at_the_box(item) || self.is_said(item);
+                let hides = hides || self.is_at_the_box(item);
                 // What is done again after a picture is said behind it.
                 stretch += u32::from(self.run.is_some_and(|it| it.0 == n));
                 if !hides && !is_blank(item) && !self.is_told(item) && !self.is_letter(item) && !self.is_put_right(n) {
@@ -2731,14 +2815,14 @@ impl Chat {
         }
         self.made.extend(now_made);
         // The line of the only file came, went or says something else.
-        let ends = old.iter().chain(&new).filter(|s| s.id.part == Part::Files).map(|s| s.id);
+        let ends = old.iter().chain(&new).filter(|s| s.id.part == Part::Files);
         let one = |it: Option<&Made>| matches!(it, Some(Made::Files(all, _)) if all.len() == 1);
         let counts: HashSet<_> = ends
-            .filter(|id| {
-                let (was, is) = (made.get(id), self.made.get(id));
+            .filter(|s| {
+                let (was, is) = (made.get(&s.id), self.made.get(&s.id));
                 was != is && (one(was) || one(is))
             })
-            .map(|id| id.item)
+            .filter_map(|s| Some(self.of(s)?.n))
             .collect();
 
         let start = old.iter().zip(&new).take_while(|(a, b)| a.same(b)).count();
@@ -2766,8 +2850,8 @@ impl Chat {
             let other: Vec<_> = was.into_iter().chain(looks).filter(old).collect();
             other.into_iter().for_each(|id| self.touch(id));
         }
-        for id in self.wrote_in(&counts) {
-            if self.item(id).is_some_and(|i| dirty.binary_search(&i.n).is_err()) {
+        for (n, id) in self.wrote_in(&counts) {
+            if dirty.binary_search(&n).is_err() {
                 self.touch(id);
             }
         }
@@ -2906,11 +2990,7 @@ impl Chat {
     ) -> Vec<(RowId, Made)> {
         let away = self.aways();
         let mut rests = vec![];
-        // A message can stand at another place than its own, so then it is looked for by its name.
-        let its = |slot: &Slot| {
-            let here = self.at(slot.n).filter(|i| i.id == slot.id.item);
-            here.or_else(|| self.item(slot.id.item)).filter(|_| slot.id.part == Part::Item)
-        };
+        let its = |slot: &Slot| self.of(slot).filter(|_| slot.id.part == Part::Item);
         let folds = |slot: &Slot| its(slot).is_some_and(|i| self.folds(i) || has_picture(i) && self.is_step(i));
         // A message that was read behind a helper stands at the same place, and is none.
         let helped = |slot: &Slot| its(slot).is_some_and(|i| tool_of(i) == Some(&Tool::Agent));
@@ -3075,6 +3155,8 @@ impl Chat {
             let on = |it: &Slot| it.id.part == Part::Job || helps(it) && self.at(it.n).is_some_and(is_live);
             let helps_on = |it: &Slot| !self.shut.contains(&id) && on(it);
             let (wrong, figure, changes) = crate::story::came_of(&steps, &self.wrong);
+            // What failed is said once: by what is shut over it, or where it stands.
+            let figure = if open && wrong { String::new() } else { figure };
             let says = text[cut..].trim_end().to_owned();
             let head = Made::Head { says, works, wrong, figure, changes, open };
             let slot = Slot { order: slots[at].order + 1, id, version: version(id, &head), ..slots[at] };
@@ -3088,7 +3170,7 @@ impl Chat {
             new.push(slot);
             let under = slots[at + 1..to].iter().filter(|it| open || !in_it(it) || helps_on(it));
             // What others wrote meanwhile stands between the steps, at their edge.
-            let passed = |it: &Slot| self.item(it.id.item).is_some_and(|i| self.talks.has(i.n));
+            let passed = |it: &Slot| self.of(it).is_some_and(|i| self.talks.has(i.n));
             new.extend(under.map(|it| Slot { headed: in_it(it) || open && passed(it), ..*it }));
             let len = new.len();
             slots.splice(at..to, new);
@@ -3100,7 +3182,11 @@ impl Chat {
     /// What failed among these places and nothing put right: "1 failed", or nothing.
     fn failed(&self, places: std::ops::Range<u64>, is: impl Fn(&Item) -> bool) -> String {
         let steps: Vec<_> = places.filter_map(|n| self.at(n)).filter(|i| is(i)).collect();
-        Some(crate::story::came_of(&steps, &self.wrong)).filter(|it| it.0).map_or_else(String::new, |it| it.1)
+        self.failed_of(&steps)
+    }
+
+    fn failed_of(&self, steps: &[&Item]) -> String {
+        Some(crate::story::came_of(steps, &self.wrong)).filter(|it| it.0).map_or_else(String::new, |it| it.1)
     }
 
     /// Of what is done in a chapter of a turn that stands the last few lines stay, and all before them is one line over them. Of one
@@ -3116,13 +3202,13 @@ impl Chat {
         let (mut from, mut parts) = (0, None);
         // Those that were sent together stand under their own line when that is open, also the one of them that is done.
         let mut under = false;
-        let helps = |slot: &Slot| self.item(slot.id.item).and_then(tool_of) == Some(&Tool::Agent);
+        let helps = |slot: &Slot| self.of(slot).and_then(tool_of) == Some(&Tool::Agent);
         for (at, slot) in slots.iter().enumerate() {
             under = helps(slot) && (under || slot.id.part == Part::Rest);
             if under || slot.inside != 2 {
                 continue;
             }
-            let Some(n) = self.item(slot.id.item).map(|i| i.n) else { continue };
+            let Some(n) = self.of(slot).map(|i| i.n) else { continue };
             if chapters.is_empty() || (from..n).any(|n| self.at(n).is_some_and(|i| self.parts_heads(i))) {
                 parts = Some(self.chapter_of(n)).filter(|_| away(n).is_none());
                 parts.into_iter().for_each(|first| chapters.push((first, vec![])));
@@ -3191,20 +3277,28 @@ impl Chat {
                     }
             };
             let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
-            let its = |i: &Item| {
-                gone.iter().any(|it| it.1.contains(&i.n))
-                    && !crate::story::is_thought(i)
+            let its = |i: &&Item| {
+                !crate::story::is_thought(i)
                     && (self.is_step(i) || has_picture(i))
                     && !matches!(&i.body, Body::Call(call) if call.is_in_nova() && !crate::story::failed(i))
             };
-            let steps = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).count();
+            // Each place of them once, also where the line of a message that was read later stands between two others.
+            let mut places: Vec<_> = gone.iter().map(|it| it.1.clone()).collect();
+            places.sort_unstable_by_key(|it| it.start);
+            let mut from = first;
+            let places = places.into_iter().flat_map(|it| {
+                let it = it.start.max(from)..it.end.min(until);
+                from = from.max(it.end);
+                it
+            });
+            let done: Vec<_> = places.filter_map(|n| self.at(n)).filter(its).collect();
             // One line says no less than that of it would.
             if !gone.is_empty() {
                 // Also of one that was shut, and goes long after those around it.
                 let went = to.wrapping_shl(16).wrapping_add(gone.len() as u64);
                 self.lines_went.set(self.lines_went.get().wrapping_add(went));
             }
-            if steps == 0 {
+            if done.is_empty() {
                 // Thoughts alone say nothing of what was done, and they are in the line of the first step.
                 for (at, _) in gone.iter().rev() {
                     slots.remove(*at);
@@ -3212,8 +3306,7 @@ impl Chat {
                 continue;
             }
             let (id, open) = (past, shows);
-            let failed = self.failed(first..until, its);
-            let done: Vec<_> = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).collect();
+            let failed = self.failed_of(&done);
             let alone = gone.len() == 1 && done.len() == 1;
             // One alone says what its own line said.
             let one = if let [one] = done[..] {
@@ -3222,7 +3315,8 @@ impl Chat {
                 None
             };
             let says = one.map_or_else(|| words::activity(done.into_iter(), false), |it| it.words().to_owned());
-            let line = Made::Quiet { says, wrong: !failed.is_empty(), figure: failed, reads: vec![], open };
+            let (wrong, figure) = (!failed.is_empty(), if open { String::new() } else { failed });
+            let line = Made::Quiet { says, wrong, figure, reads: vec![], open };
             let at = gone[0].0;
             if alone {
                 self.lines_of_one.borrow_mut().insert(id, slots[at].id);
@@ -3467,8 +3561,9 @@ impl Chat {
     pub fn now(&self) -> Option<(Ms, String)> {
         let last = self.items.back().filter(|i| !is_end(i) || self.said_last(true))?;
         // What is said meanwhile, or noted by Nova, stands last and is nothing that the agent does.
-        let came =
-            self.turn().find(|i| !matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Shared(_) | Body::Speaks(_)));
+        let came = self.turn().find(|i| {
+            !matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Shared(_) | Body::Speaks(_))
+        });
         let idle = if came.is_some() { words::AT_WORK } else { words::WAITS };
         if self.nova {
             let words = |i: &&Item| matches!(i.body, Body::Words { .. });
@@ -3568,7 +3663,9 @@ impl Chat {
 
     /// Between two steps of its own. After one that sent somebody it waits, whether its program says so or not.
     pub fn goes_on(&self) -> bool {
-        let last = self.turn().find(|i| !matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Shared(_)));
+        let last = self
+            .turn()
+            .find(|i| !matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Shared(_)));
         last.is_some_and(|i| match &i.body {
             Body::Call(call) => call.tool != Tool::Agent && !call.behind,
             Body::Did(did) => did.what != What::Helper,
@@ -3579,7 +3676,7 @@ impl Chat {
 
     /// All of it was asked for, and until the answer comes its last turn has no end here. One who works has none either.
     pub fn lacks_end(&self) -> bool {
-        let waits = |i: &Item| matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Shared(_));
+        let waits = |i: &Item| matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Shared(_));
         self.asked != 0 && (self.items.is_empty() || self.turn().any(|i| !waits(i)))
     }
 
@@ -3668,32 +3765,7 @@ impl Chat {
             let Body::Call(call) = &i.body else { return None };
             let runs = call.state == CallState::Running;
             let counts = call.behind && runs || call.tool == Tool::Agent && (i.at >= turn || works && runs);
-            let took = (!runs).then(|| call.took.unwrap_or(0));
-            let does = counts.then(|| words::short(&call.tool, &call.target))?;
-            let runs = (runs && call.tool == Tool::Run).then(|| (i.id, call.result == words::STOPPING));
-            let line = if call.result == NOT_ENDED {
-                NOT_ENDED.into()
-            } else if took.is_none() {
-                words::AT_WORK.into()
-            } else {
-                plain_line(&call.out)
-            };
-            let role = call.kind.clone();
-            let whole = if call.tool == Tool::Agent { call.target.clone() } else { String::new() };
-            Some(Helper {
-                thing: call.helper,
-                asked: Some(i.id.0),
-                does,
-                whole,
-                since: i.at,
-                took,
-                runs,
-                line,
-                role,
-                heard: call.said,
-                failed: went_wrong(i),
-                ..Helper::default()
-            })
+            counts.then(|| by_call(i, call))
         };
         self.items.iter().filter_map(call).collect()
     }
@@ -3725,7 +3797,11 @@ impl Chat {
 
     /// All words after the last step of the turn that this item is in.
     pub fn whole_answer(&self, ends: ItemId, copy: impl Fn(&str) -> String) -> Option<String> {
-        let (_, end) = self.turn_of(self.item(ends)?.n)?;
+        self.answer_at(self.item(ends)?.n, copy)
+    }
+
+    fn answer_at(&self, n: u64, copy: impl Fn(&str) -> String) -> Option<String> {
+        let (_, end) = self.turn_of(n)?;
         let words = |i: &'_ Item| if let Body::Words { text, .. } = &i.body { Some(copy(text.trim())) } else { None };
         let mut all: Vec<_> =
             self.before(end).take_while(|i| !self.is_step(i)).filter_map(words).filter(|it| !it.is_empty()).collect();
@@ -3741,10 +3817,10 @@ impl Chat {
     }
 
     /// The steps of the turns that end here whose figures a line under the answer can say.
-    fn wrote_in(&self, ends: &HashSet<ItemId>) -> Vec<ItemId> {
-        let steps = ends.iter().filter_map(|id| self.item(*id)).flat_map(|end| self.before(end.n));
+    fn wrote_in(&self, ends: &HashSet<u64>) -> Vec<(u64, ItemId)> {
+        let steps = ends.iter().flat_map(|end| self.before(*end));
         let wrote = |i: &&Item| matches!(&i.body, Body::Call(call) if words::lines_of(call).is_some());
-        steps.filter(wrote).map(|i| i.id).collect()
+        steps.filter(wrote).map(|i| (i.n, i.id)).collect()
     }
 
     /// The places of the pictures that its agent looked at after the last change of the turn that ends here, oldest first:
@@ -3752,7 +3828,7 @@ impl Chat {
     fn saw(&self, end: &Item) -> Vec<u64> {
         let wrote =
             |i: &&Item| matches!(&i.body, Body::Call(call) if call.tool == Tool::Write && call.changes.is_some());
-        let mut shown = self.whole_answer(end.id, str::to_owned).map_or_else(Vec::new, |it| words::pictures_in(&it));
+        let mut shown = self.answer_at(end.n, str::to_owned).map_or_else(Vec::new, |it| words::pictures_in(&it));
         if let Body::Ended(it) = &end.body {
             shown.extend(it.made.iter().cloned());
         }
@@ -3830,7 +3906,10 @@ mod tests {
     use super::*;
     use nova_model::{Did, Said, Spent, StartId};
 
-    thread_local! { pub(super) static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+    thread_local! {
+        pub(super) static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        pub(super) static PASSED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
 
     fn id(n: u64) -> uuid::Uuid {
         uuid::Uuid::from_u128(u128::from(n) + 1)
@@ -3985,7 +4064,7 @@ mod tests {
                 let body = match to(8) {
                     0 | 1 => said([Sent::Taken, Sent::Waiting, Sent::Starting][to(3) as usize].clone()),
                     2 => Body::Ended(Ended::default()),
-                    _ => Body::Words { text: "Good".into(), done: true },
+                    _ => Body::Words { text: "OK".into(), done: true },
                 };
                 let stands = matches!(body, Body::Said(_)).then(|| to(6)).filter(|it| *it < 4).map(|more| n + more);
                 Item { stands, ..item(n, rev, run, body) }
@@ -4637,7 +4716,7 @@ mod tests {
                     let helper = Some(ThingId(id(to(3) + 900)));
                     add(match to(40) {
                         0..8 => Body::Thought { text: "It could be the till".into(), took: Some(900) },
-                        8..18 => Body::Words { text: "Good".into(), done: true },
+                        8..18 => Body::Words { text: "OK".into(), done: true },
                         18..24 => Body::Call(call(Tool::Read, CallState::Done)),
                         24..32 => Body::Call(written),
                         32..35 => Body::Plan(Plan::default()),
@@ -4695,7 +4774,7 @@ mod tests {
             let body = match n % 10 {
                 0 => said(Sent::Taken),
                 9 => Body::Ended(Ended::default()),
-                _ => Body::Words { text: "Good".into(), done: true },
+                _ => Body::Words { text: "OK".into(), done: true },
             };
             item(n, 1, Some(n / 10), body)
         };
@@ -4709,6 +4788,42 @@ mod tests {
             chat.take(vec![any(n)]);
         }
         assert!(most <= 40, "{most} entries gone through for one more");
+    }
+
+    /// Each row of a page that comes knows its place. Looked for by its name it would pass by all that is here already, and
+    /// 0.0.12 did so several times for each turn: with a hundred thousand entries a page took 20 ms, and 9 in 0.0.11.
+    #[test]
+    fn a_page_of_older_ones_passes_by_nothing_that_is_here() {
+        // A turn of thirty in which the agent says what comes, thinks, reads, writes one file and lets somebody help.
+        let any = |n: u64| {
+            let words = |text: String| Body::Words { text, done: true };
+            let body = match n % 30 {
+                0 => said(Sent::Taken),
+                1 | 11 | 21 => words(format!("**Part {n}**\n\nNow the next one.")),
+                2 | 12 => Body::Thought { text: "So it is.".into(), took: Some(900) },
+                7 | 17 => Body::Call(Call {
+                    tool: Tool::Write,
+                    target: format!("{}.rs", n / 30),
+                    state: CallState::Done,
+                    changes: Some(Changes { files: 1, added: 9, removed: 3 }),
+                    ..Call::default()
+                }),
+                9 => call(Tool::Agent, CallState::Done),
+                28 => words("OK".into()),
+                29 => Body::Ended(Ended::default()),
+                _ => call(Tool::Read, CallState::Done),
+            };
+            item(n, 1, Some(n / 30), body)
+        };
+        for here in [300, 3_000] {
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            chat.begin((300..300 + here).map(any).collect());
+            PASSED.set(0);
+            chat.take_older((0..300).rev().map(any).collect());
+            assert_eq!(chat.from(), 0);
+            // The end of the last turn is looked at three times, and its newest step is found from there.
+            assert_eq!(PASSED.get(), 6, "entries passed by for a page, {here} were here");
+        }
     }
 
     fn ran(target: &str, state: CallState) -> Body {
@@ -4745,6 +4860,32 @@ mod tests {
         chat.take(vec![item(STEPS + 2, 9_000, Some(1), Body::Ended(Ended::default()))]);
         assert_eq!(READ.get(), 2 * STEPS, "it is over, and nothing is read again");
         assert!(most <= 4, "asked {most} times for each of them");
+    }
+
+    /// A turn that goes on all night has thousands of steps, and its chapter says how many of them are done. For each further
+    /// one every line of it was looked for by its name, past all that came after it, and every step in each of the lines, three
+    /// times: 25 ms with three thousand steps, and 8 in 0.0.11.
+    #[test]
+    fn one_more_step_in_a_long_turn_passes_by_each_of_them_a_few_times() {
+        let any = |n: u64, state: CallState| {
+            let (tool, target) = match n % 4 {
+                0 => (Tool::Read, format!("part-{n}.rs")),
+                1 => (Tool::Run, format!("cargo test part_{n}")),
+                2 => (Tool::Write, format!("part-{n}.rs")),
+                _ => (Tool::Search, format!("fn part_{n}")),
+            };
+            item(n, 1, Some(1), Body::Call(Call { tool, target, state, ..Call::default() }))
+        };
+        for steps in [100, 400] {
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            chat.begin(vec![item(1, 1, Some(1), said(Sent::Taken))]);
+            chat.take((2..steps).map(|n| any(n, CallState::Done)).collect());
+            assert!(chat.slots.iter().any(|it| it.id.part == Part::Past), "no line over those that are done");
+            PASSED.set(0);
+            chat.take(vec![any(steps, CallState::Running)]);
+            let passed = PASSED.get();
+            assert!(passed <= 10 * steps, "entries and lines passed by for one more of {steps} steps: {passed}");
+        }
     }
 
     /// Steps that come one by one and become others leave the same red as all of them read at once.

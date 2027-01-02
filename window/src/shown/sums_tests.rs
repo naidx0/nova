@@ -205,7 +205,7 @@ fn one_gets_back_what_was_there() {
     let foot = s.one(".sum-foot");
     let stood = s.rect(foot);
     assert!(s.all(SEND).is_empty() && s.all(BACK).is_empty());
-    assert_eq!(s.says(".sum-foot"), "Drag a number, the rest follows");
+    assert_eq!(s.says(".sum-foot"), "Drag a number to see the rest change");
     field(&mut s, 0);
     s.key(Key::Up, PLAIN);
     s.key(Key::Enter, PLAIN);
@@ -246,7 +246,7 @@ fn what_was_changed_is_sent_with_one_press_and_stays() {
     s.until("it was heard", |s| s.window.nova.desk.running().is_empty());
     s.run(600.0);
     let bubble = s.each(".row-mine .bubble").pop().unwrap();
-    assert_eq!(bubble, "Guests30Together€2,460The rest as it was");
+    assert_eq!(bubble, "Guests30Together€2,460The rest unchanged");
     let mut b = s.beside();
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
     for s in [&mut s, &mut b] {
@@ -878,13 +878,15 @@ fn a_storm_of_broken_fences_is_drawn() {
         }
         let at = s.window.ui.create(stencil_ui::Tag::Div);
         s.window.ui.append(row, at);
-        let begun = std::time::Instant::now();
+        // What others do on this machine in the meantime is no work of ours.
+        let begun = worked();
         let end = (0..=text.len() / 2).rfind(|it| text.is_char_boundary(*it)).unwrap_or(0);
         say(&mut s.window.ui, at, &text[..end], Some(""));
         say(&mut s.window.ui, at, &text, None);
         s.frame();
-        if begun.elapsed().as_millis() > 400 {
-            slow.push((n, begun.elapsed(), text.clone()));
+        let took = worked() - begun;
+        if took > 0.4 {
+            slow.push((n, took, text.clone()));
         }
         let seen = s.window.ui.text_content(at);
         let letters = |it: &str| it.chars().any(|it| it.is_ascii_digit() || it.is_alphabetic());

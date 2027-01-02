@@ -387,7 +387,7 @@ impl Canvas {
 					pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
 					let mut bound = Bound::default();
 					if partial_clear {
-						pass.pipeline(&raster.filter);
+						pass.pipeline(raster.one_color(self.compact));
 						pass.bind(0, &frame.filter, &[self.bufs.clear_params]);
 						pass.bind(1, &dummy.bind, &[]);
 						pass.bind(2, &dummy.bind, &[]);
@@ -544,8 +544,10 @@ impl Canvas {
 					backdrop_passes += 1;
 					pass.pipeline(if plain {
 						&env.sh.pipes.extract_1x
+					} else if *target == Tex::Sense {
+						base.how_bright(self.compact)
 					} else {
-						&base.filter
+						base.filter()
 					});
 					pass.bind(1, self.bind_of(env, *src), &[]);
 					pass.bind(2, &dummy.bind, &[]);
@@ -693,7 +695,7 @@ impl Canvas {
 			debug_assert!(false, "a plan that draws was uploaded");
 			return;
 		};
-		pass.pipeline(&raster.filter);
+		pass.pipeline(raster.filter());
 		pass.bind(0, &frame.filter, &[self.targets.copy_params]);
 		pass.bind(1, self.bind_of(env, target), &[]);
 		pass.bind(2, &env.sh.dummy.bind, &[]);

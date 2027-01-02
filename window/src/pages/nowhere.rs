@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{E_NOTIMPL, HANDLE, HWND, S_OK};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ, D3D11_MAP_FLAG_DO_NOT_WAIT,
+    D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_MODE_DESC, DXGI_MODE_ROTATION, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::*;
@@ -85,7 +85,9 @@ struct Nowhere {
 }
 
 impl Nowhere {
-    fn new(device: ID3D11Device, what: DXGI_SWAP_CHAIN_DESC1) -> Result<Self> {
+    fn new(device: ID3D11Device, mut what: DXGI_SWAP_CHAIN_DESC1) -> Result<Self> {
+        // Nothing shows its texture, so it is the one that is drawn into next as well.
+        what.BufferCount = 1;
         // SAFETY: a plain question to a living device.
         let context = unsafe { device.GetImmediateContext() }?;
         let (reads, copies) = mpsc::channel();
@@ -103,7 +105,7 @@ impl Nowhere {
             ArraySize: 1,
             Format: what.Format,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+            BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
             ..Default::default()
         };
         if staging {

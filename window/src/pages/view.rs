@@ -115,7 +115,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, view: View) -> NodeId {
             {|doc: &mut Document, at| kept::star(doc, at, nova, thing)}
             {|doc: &mut Document, at| signed::whose(doc, at, nova, thing)}
             if let Some(zoom) = zoom {
-                <button class="act bare" title="Back to its own size" on:click={press(move |n| seen(n).with(thing, |pages, id| pages.zoom(id, 1.0)))}>{format!("{zoom}%")}</button>
+                <button class="act bare" title="Reset zoom" on:click={press(move |n| seen(n).with(thing, |pages, id| pages.zoom(id, 1.0)))}>{format!("{zoom}%")}</button>
             }
             {|doc: &mut Document, at| extensions::signs(doc, at, nova, thing)}
         </div>
@@ -126,15 +126,15 @@ type MenuAction = fn(&mut Nova, ThingId);
 
 /// What its menu can do with it, before what it can do with every pane.
 pub const MENU: [(Icon, &str, &str, MenuAction); 5] = [
-    (Icon::Spark, "Give it to an agent", "Ctrl+Shift+J", |nova, thing| seen(nova).with(thing, Pages::gives)),
-    (Icon::Search, "Find in the page", "Ctrl+F", find),
-    (Icon::Network, "What this page does", "", does::opens),
-    (Icon::Copy, "Copy the address", "", |nova, thing| {
+    (Icon::Spark, "Send to agent", "Ctrl+Shift+J", |nova, thing| seen(nova).with(thing, Pages::gives)),
+    (Icon::Search, "Find in page", "Ctrl+F", find),
+    (Icon::Network, "Page info", "", does::opens),
+    (Icon::Copy, "Copy address", "", |nova, thing| {
         if let Some(address) = page(nova, thing).map(|p| p.address.clone()) {
             nova.copy(address)
         }
     }),
-    (Icon::ExternalLink, "Open in your browser", "", elsewhere),
+    (Icon::ExternalLink, "Open in default browser", "", elsewhere),
 ];
 
 fn elsewhere(nova: &mut Nova, thing: ThingId) {
@@ -304,15 +304,15 @@ impl Area for Page {
                         </div>
                     </div>
                 }
-                if before && trouble.is_none() { <p class="page-was">"This is how you left it. The page is still loading."</p> }
+                if before && trouble.is_none() { <p class="page-was">"Showing the last version while the page loads"</p> }
                 if let Some(why) = &trouble {
                     <div class="page-trouble" class:page-keeps={keeps}>
                         <p>{why}</p>
-                        if page.is_some_and(|p| p.unproven) { <p>"Somebody on the way could show you another site and read what you type there."</p> }
+                        if page.is_some_and(|p| p.unproven) { <p>"Someone could impersonate this site and read what you type."</p> }
                         <div class="page-ways">
                             if web.trouble.is_none() { <button class="act page-way" on:click={press(move |n| again(n, thing))}>"Try again"</button> }
-                            if page.is_some_and(|p| p.unproven) { <button class="act page-way" data-does="anyway" on:click={press(move |n| anyway(n, thing))}>"Open it anyway"</button> }
-                            if page.is_some_and(|p| p.address.starts_with("http")) { <button class="act page-way" on:click={press(move |n| elsewhere(n, thing))}>"Open in your browser"</button> }
+                            if page.is_some_and(|p| p.unproven) { <button class="act page-way" data-does="anyway" on:click={press(move |n| anyway(n, thing))}>"Open anyway"</button> }
+                            if page.is_some_and(|p| p.address.starts_with("http")) { <button class="act page-way" on:click={press(move |n| elsewhere(n, thing))}>"Open in default browser"</button> }
                         </div>
                     </div>
                 }
@@ -339,14 +339,14 @@ impl Area for Page {
 /// The page asks something and waits for the answer. Nothing else can be done in it until then.
 fn asks(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let Some((page, asks)) = page(nova, thing).and_then(|p| Some((p, p.asks.as_ref()?))) else { return at };
-    let site = nova_desk::words::address(&page.address).map_or_else(|| "The page".into(), |(_, name)| name);
+    let site = nova_desk::words::address(&page.address).map_or_else(|| "This page".into(), |(_, name)| name);
     let says = move |doc: &mut Document, yes: bool| {
         let words = doc.get_element_by_id(&reply_id(thing)).map(|field| doc.input_value(field).to_owned());
         gives(doc, move |n| answer(n, thing, yes, words));
     };
     ui!(retain doc, at =>
-        <div class="glass page-asks" role="dialog" aria-label="The page asks">
-            <span class="page-who">{format!("{site} asks")}</span>
+        <div class="glass page-asks" role="dialog" aria-label="Message from this page">
+            <span class="page-who">{format!("{site} says")}</span>
             <p>{&asks.words}</p>
             if asks.text.is_some() {
                 <input id={reply_id(thing)} class="types page-reply" aria-label="Answer"
@@ -359,7 +359,7 @@ fn asks(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
             }
             <div class="page-ends">
                 if asks.choice { <button id="page-no" class="act page-way" on:click={move |doc: &mut Document, _: &mut Event| says(doc, false)}>"No"</button> }
-                <button id="page-yes" class="act page-way main page-does" on:click={move |doc: &mut Document, _: &mut Event| says(doc, true)}>{if asks.choice { "Yes" } else { "Good" }}</button>
+                <button id="page-yes" class="act page-way main page-does" on:click={move |doc: &mut Document, _: &mut Event| says(doc, true)}>{if asks.choice { "Yes" } else { "OK" }}</button>
             </div>
         </div>
     )
@@ -368,13 +368,13 @@ fn asks(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
 /// The page is at something and hears nobody. One can wait, or end that.
 fn hangs(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let site = page(nova, thing).and_then(|p| nova_desk::words::address(&p.address));
-    let site = site.map_or_else(|| "The page".into(), |(_, name)| name);
+    let site = site.map_or_else(|| "This page".into(), |(_, name)| name);
     ui!(retain doc, at =>
         <div class="glass page-asks page-hangs" role="alert">
-            <p>{format!("{site} does not answer.")}</p>
+            <p>{format!("{site} isn't responding.")}</p>
             <div class="page-ends">
                 <button class="act page-way" on:click={press(move |n| page_mut(n, thing).into_iter().for_each(|p| p.hangs = false))}>"Wait"</button>
-                <button class="act page-way main page-does" on:click={press(move |n| again(n, thing))}>"Load again"</button>
+                <button class="act page-way main page-does" on:click={press(move |n| again(n, thing))}>"Reload"</button>
             </div>
         </div>
     )
@@ -412,12 +412,12 @@ fn finds(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId 
     let Some(find) = page(nova, thing).and_then(|p| p.find.as_ref()) else { return at };
     let count = match (find.words.is_empty(), find.of) {
         (true, _) => String::new(),
-        (_, 0) => "None".into(),
+        (_, 0) => "No results".into(),
         (_, of) => format!("{} of {of}", find.at),
     };
     ui!(retain doc, at =>
         <div class="glass page-finds" role="search">
-            <input id={find_id(thing)} aria-label="Find in the page" placeholder="Find in the page" value={find.words.clone()}
+            <input id={find_id(thing)} aria-label="Find in page" placeholder="Find in page" value={find.words.clone()}
                 on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, words| look_for(n, thing, words))}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| {
                     if ev.key == Some(Key::Enter) {
@@ -427,8 +427,8 @@ fn finds(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId 
                     }
                 }}/>
             <span class="digits page-count" role="status">{count}</span>
-            <button class="icon" title="The one before" aria-label="The one before" on:click={press(move |n| next(n, thing, true))}><i:arrow-left/></button>
-            <button class="icon" title="The next one" aria-label="The next one" on:click={press(move |n| next(n, thing, false))}><i:arrow-right/></button>
+            <button class="icon" title="Previous" aria-label="Previous" on:click={press(move |n| next(n, thing, true))}><i:arrow-left/></button>
+            <button class="icon" title="Next" aria-label="Next" on:click={press(move |n| next(n, thing, false))}><i:arrow-right/></button>
             <button class="icon" title="Close" aria-label="Close" on:click={press(move |n| super::keys::escape(n, thing))}><i:x/></button>
         </div>
     )

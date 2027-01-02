@@ -16,8 +16,8 @@ use crate::{
 };
 use nova_model::health::Used;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Choice, ModelInfo, Pick, Proven, Rights, Slash, Spent, Tool,
-    Wants, Why,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Choice, Compacted, ModelInfo, Pick, Proven, Rights, Slash, Spent,
+    Tool, Wants, Why,
 };
 use serde_json::{Value, json};
 use std::{
@@ -288,7 +288,7 @@ impl Agent for Acp {
                 (Rights::All, None, _) => (&self.args, None),
                 (Rights::Asks, None, Some([asks, _])) => (asks, None),
                 (Rights::Reads, None, Some([_, reads])) => (reads, None),
-                _ => return talk::refuse(format!("{} cannot be told what it may do.", self.label)),
+                _ => return talk::refuse(format!("{} has no permission settings.", self.label)),
             };
             let speak = Speaks {
                 name: self.name.clone(),
@@ -779,8 +779,8 @@ struct Speaks {
     helpers: HashMap<String, Helper>,
     background: HashMap<String, String>,
     memory: Option<(u64, u64)>,
-    /// It made its memory shorter and says the number from before once more.
-    unmeasured: bool,
+    /// What it said of its memory when that was compacted last.
+    compacted: Compacted,
     /// The cost of the whole talk, now and at the last end. Unknown after a resume until it was told once.
     dollars: Option<f64>,
     paid: Option<f64>,
@@ -846,7 +846,7 @@ impl Speak for Speaks {
 
     fn shorten(&mut self, desk: &mut Desk) {
         if self.hears != Hears::Interject {
-            return desk.refused(Why::Failed(format!("{} cannot do that when it is asked.", self.label)));
+            return desk.refused(Why::Failed(format!("{} can't do that on request.", self.label)));
         }
         self.request("_x.ai/compact_conversation", json!({"sessionId": self.session}), Sent::Shorten, desk);
     }
@@ -1186,7 +1186,7 @@ impl Speaks {
             }
             if self.name == "opencode" {
                 self.prompt = None;
-                return desk.refused(Why::Failed("OpenCode does not offer that effort for this model.".into()));
+                return desk.refused(Why::Failed("OpenCode doesn't offer this effort level for this model.".into()));
             }
         }
         // OpenCode sends no prompt id with a reply that wakes the session during selection.
@@ -1227,7 +1227,7 @@ impl Speaks {
         if error.is_object() {
             let words = match error["code"].as_i64() {
                 Some(SIGN_IN) => {
-                    format!("{} is not signed in. Sign in with its own program, then try again.", self.label)
+                    format!("{} isn't signed in. Sign in with its own app, then try again.", self.label)
                 }
                 _ => {
                     let more = [&error["data"]["message"], &error["data"]["details"], &error["data"]];
@@ -1244,9 +1244,9 @@ impl Speaks {
                     desk.gone(Why::Failed(if nova_model::other_account(&words) {
                         words
                     } else if words::no_such_talk(&words, talk) {
-                        format!("{} does not have this talk any more. Go on in a new session.", self.label)
+                        format!("{} no longer has this session. Start a new one.", self.label)
                     } else {
-                        format!("{} can't go on with this talk ({words}). Go on in a new session.", self.label)
+                        format!("{} can't resume this session ({words}). Start a new one.", self.label)
                     }))
                 }
                 Sent::Hello | Sent::Open => desk.gone(Why::Failed(words)),
@@ -1309,7 +1309,7 @@ impl Speaks {
                     Some(_) if able["sessionCapabilities"]["resume"].is_object() => "session/resume",
                     Some(_) if able["loadSession"] == true => "session/load",
                     Some(_) => {
-                        let words = format!("{} can't go on with an old talk. Go on in a new session.", self.label);
+                        let words = format!("{} can't resume old sessions. Start a new one.", self.label);
                         return desk.gone(Why::Failed(words));
                     }
                 };
@@ -1563,7 +1563,7 @@ impl Speaks {
     }
 
     fn shorter(&mut self, desk: &mut Desk) {
-        if std::mem::take(&mut self.unmeasured) { desk.summed(&self.label) } else { desk.shortened() }
+        desk.shortened(std::mem::take(&mut self.compacted));
     }
 
     fn goes_on(&mut self, desk: &mut Desk) {
@@ -1708,7 +1708,8 @@ impl Speaks {
             "auto_compact_failed" | "auto_compact_cancelled" => desk.shortens(false),
             "auto_compact_completed" => {
                 // Seen of Grok Build 2.0.15: 58 837 before and after, and 59 900 with its next answer.
-                self.unmeasured = update["tokens_after"] == update["tokens_before"];
+                let [was, now] = ["tokens_before", "tokens_after"].map(|it| update[it].as_u64());
+                self.compacted = Compacted { was, now: now.filter(|_| now < was), says: String::new() };
                 self.memory = update["tokens_after"].as_u64().zip(self.memory.map(|(_, size)| size));
                 desk.memory(self.memory);
                 // One that was asked for ends with its answer.
@@ -1873,9 +1874,9 @@ impl Speaks {
     fn why(&self, reason: &str) -> Why {
         match reason {
             "cancelled" => Why::Stopped,
-            "refusal" => Why::Failed(format!("{} did not want to go on with this.", self.label)),
+            "refusal" => Why::Failed(format!("{} declined to continue.", self.label)),
             "max_tokens" | "max_turn_requests" => {
-                Why::Failed(format!("{} reached its own limit for one turn. Say \"go on\".", self.label))
+                Why::Failed(format!("{} reached its limit for one turn. Send \"continue\".", self.label))
             }
             _ => Why::Done,
         }

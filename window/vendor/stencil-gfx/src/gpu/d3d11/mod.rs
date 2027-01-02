@@ -92,6 +92,8 @@ use std::sync::{
 };
 
 pub(crate) use self::adapter::display_owner_models;
+#[cfg(test)]
+pub(crate) use self::surface::texels;
 pub use self::{
 	adapter::Adapter,
 	commands::Commands,

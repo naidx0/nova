@@ -9,7 +9,7 @@ use crate::nova::Nova;
 use crate::press::{hand, press, taken};
 
 const MAC: bool = cfg!(target_os = "macos");
-const NAME: &str = "Nova over every program";
+const NAME: &str = "Nova over other apps";
 
 /// The keys that are set are the ones the system gives us, or it says that somebody else has them.
 pub fn takes(host: &mut Host) {
@@ -36,8 +36,8 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let (asks, keys) = (nova.see::<Asks>().0, keys.unwrap_or_default());
     let about = match (on, asks, refused) {
         (false, ..) => "",
-        (_, true, _) => "Press the new keys now. Esc leaves them as they are.",
-        (.., true) => "Another program has these keys. Press here to choose others.",
+        (_, true, _) => "Press the new shortcut. Esc to cancel.",
+        (.., true) => "Another app uses this shortcut. Click to change it.",
         _ => "",
     };
     let caps = keys.split('+').map(|key| match key {
@@ -50,7 +50,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <div class="settings-line settings-told"><span>{NAME}if !about.is_empty() { <span class="settings-about">{about}</span> }</span>
             if on {
-                <button id="over-keys" class="act bare settings-caps" class:asks={asks} title="Choose other keys" on:click={press(|n| n.my::<Asks>().0 = true)}
+                <button id="over-keys" class="act bare settings-caps" class:asks={asks} title="Change shortcut" on:click={press(|n| n.my::<Asks>().0 = true)}
                     on:keydown={move |doc: &mut Document, ev: &mut Event| {
                         if !asks { return; }
                         taken(ev);

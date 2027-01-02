@@ -151,7 +151,7 @@ impl Tab {
     /// The person does not lend it any more.
     pub fn end(&self) {
         (self.0.out)(json!({ "end": true }));
-        self.0.gone("You do not lend it any more.");
+        self.0.gone("You stopped sharing it.");
     }
 }
 
@@ -219,7 +219,7 @@ impl Inner {
         if let Some(change) = change {
             self.announce(change, [News::Held(Holder::Agent(by))]);
         }
-        if !program::start(self.shared.clone(), run, ask, change.is_some()) {
+        if !program::start(self.shared.clone(), run, ask) {
             self.finish(Some(run), End::Failed);
         }
         Some(run)
@@ -440,17 +440,17 @@ impl Inner {
 fn plain(why: &str) -> &'static str {
     let is = |all: &[&str]| all.iter().any(|part| why.contains(part));
     if is(&["NAME_NOT_RESOLVED"]) {
-        "there is no site by that name"
+        "the site doesn't exist"
     } else if is(&["CONNECTION_REFUSED", "ADDRESS_UNREACHABLE", "EMPTY_RESPONSE"]) {
-        "the site does not answer"
+        "the site isn't responding"
     } else if is(&["TIMED_OUT"]) {
         "it took too long"
     } else if is(&["DISCONNECTED"]) {
         "this computer is offline"
     } else if is(&["CERT_"]) {
-        "the site cannot prove who it is"
+        "the site's identity couldn't be verified"
     } else {
-        "something went wrong on the way"
+        "the connection failed"
     }
 }
 

@@ -126,6 +126,11 @@ pub struct Own {
     comes: Cell<bool>,
     /// The page itself said that it is. The engine can say it a moment later.
     said_itself: Cell<bool>,
+    /// Where it went last, and whether that did not come. The engine then tries again by itself, and nobody is told of it
+    /// until something comes.
+    missed: RefCell<(String, bool)>,
+    /// It loads once more for the engine's own page about a site that proves nothing: only there can one go on.
+    warns: Cell<bool>,
 }
 
 /// And under which name it comes down, which is no other's.
@@ -262,6 +267,8 @@ impl Page {
             settings.SetAreHostObjectsAllowed(false)?;
             settings.SetIsWebMessageEnabled(false)?;
             settings.SetIsStatusBarEnabled(false)?;
+            // Nova says itself why a page did not come, and that of the engine is the one of Edge.
+            settings.SetIsBuiltInErrorPageEnabled(false)?;
             // Else the engine would write down names and what else is typed. Nova keeps them itself, in the key store.
             if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
                 settings.SetIsPasswordAutosaveEnabled(false)?;
@@ -1093,6 +1100,7 @@ impl Page {
     }
 
     fn navigate(&self, control: &Control, address: &str) {
+        self.missed.borrow_mut().1 = false;
         *self.folder.borrow_mut() = folder(address);
         self.far.goes_to(address);
         // SAFETY: a live view on its own thread.
@@ -1180,7 +1188,14 @@ impl Page {
         })
     }
 
+    /// Whether the engine draws its own pages, which are those of Edge, where one does not come. It counts from the next load.
+    fn own_errors(&self, on: bool) {
+        // SAFETY: as above.
+        self.with(|c| drop(unsafe { c.view.Settings().and_then(|it| it.SetIsBuiltInErrorPageEnabled(on)) }));
+    }
+
     pub fn reload(self: &Rc<Self>) {
+        self.missed.borrow_mut().1 = false;
         self.with(|c| {
             // An address that was only a file left nothing here that could be loaded again.
             // SAFETY: as above.
@@ -1194,6 +1209,7 @@ impl Page {
     }
 
     pub fn afresh(self: &Rc<Self>) {
+        self.missed.borrow_mut().1 = false;
         self.with(|c| {
             // SAFETY: as above.
             match read(|p| unsafe { c.view.Source(p) }) == "about:blank" {
@@ -1405,36 +1421,6 @@ impl Page {
         );
     }
 
-    pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
-        let page = Rc::downgrade(self);
-        self.call(
-            "",
-            "Page.getLayoutMetrics",
-            &json!({}),
-            Box::new(move |is| {
-                let is = is.unwrap_or_default();
-                let n = |name: &str| is["cssVisualViewport"][name].as_f64().unwrap_or_default();
-                let Some(page) = page.upgrade().filter(|_| n("clientWidth") > 0.0) else { return done(None) };
-                let clip = json!({
-                    "x": n("pageX"), "y": n("pageY"), "width": n("clientWidth"), "height": n("clientHeight"),
-                    "scale": f64::from(wide) / n("clientWidth"),
-                });
-                page.call(
-                    "",
-                    "Page.captureScreenshot",
-                    &json!({ "format": "jpeg", "quality": 70, "clip": clip }),
-                    Box::new(move |it| {
-                        use base64::Engine;
-                        let it = it
-                            .ok()
-                            .and_then(|it| base64::engine::general_purpose::STANDARD.decode(it["data"].as_str()?).ok());
-                        done(it);
-                    }),
-                );
-            }),
-        );
-    }
-
     /// Asks Nova's corner of the page itself.
     pub fn corner(self: &Rc<Self>, ask: &str, done: impl FnOnce(Value) + 'static) {
         let (page, ask) = (Rc::downgrade(self), crate::signs::asks(ask));
@@ -1483,13 +1469,13 @@ impl Page {
 
     /// One DevTools call. `reply` is called once.
     pub fn call(&self, session: &str, method: &str, params: &Value, reply: Reply) {
-        let Some(control) = self.control() else { return reply(Err("The page is not open.".into())) };
+        let Some(control) = self.control() else { return reply(Err("This page isn't open.".into())) };
         // Keys sent through DevTools bypass AcceleratorKeyPressed.
         if method == "Input.dispatchKeyEvent" {
             self.in_tab.set(None);
         }
         let cut = control.cut.clone();
-        let reply = move |said| reply(if cut.get() { Err("The page is not open.".into()) } else { said });
+        let reply = move |said| reply(if cut.get() { Err("This page isn't open.".into()) } else { said });
         ask_view(&control.view, session, method, params, Box::new(reply));
     }
 
@@ -1571,6 +1557,11 @@ impl Page {
                     if !ask(|is| args.IsRedirected(is)).as_bool() {
                         page.beyond.borrow_mut().take_if(|it| it.to != address);
                     }
+                    let tries_again = *page.missed.borrow() == (address.clone(), true);
+                    if tries_again {
+                        return Ok(());
+                    }
+                    *page.missed.borrow_mut() = (address, false);
                 }
                 page.said_itself.set(false);
                 page.starts_to_load();
@@ -1603,6 +1594,9 @@ impl Page {
             on!(view, add_ContentLoading, ContentLoadingEventHandler, |page, _, args| {
                 page.broken.set(args.is_some_and(|a| ask(|b| a.IsErrorPage(b)).as_bool()));
                 if !page.broken.get() {
+                    if std::mem::take(&mut page.missed.borrow_mut().1) {
+                        page.starts_to_load();
+                    }
                     page.gave_back();
                 }
                 page.went_beyond();
@@ -1663,10 +1657,32 @@ impl Page {
                 let harmless = why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
                     || code != 0
                     || why == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED;
-                if !ok && !harmless {
-                    page.shared.note(|board| board.trouble = Some(trouble(why).into()));
+                let warns = page.warns.take();
+                if warns {
+                    page.own_errors(false);
+                    page.missed.borrow_mut().1 = false;
+                }
+                if !ok && page.missed.borrow().1 {
+                    return Ok(());
+                }
+                let trouble = (!ok && !harmless).then(|| trouble(why));
+                if trouble == Some(UNPROVEN) && !warns {
+                    page.missed.borrow_mut().1 = true;
+                    page.warns.set(true);
+                    page.own_errors(true);
+                    // SAFETY: as above.
+                    page.with(|c| drop(unsafe { c.view.Reload() }));
+                    return Ok(());
+                }
+                if let Some(why) = trouble {
+                    page.shared.note(|board| board.trouble = Some(why.into()));
                 }
                 page.is_there(ok);
+                // Where a site proves nothing the page of the engine has the only way on, so Nova lays nothing over it.
+                if let Some(why) = trouble.filter(|it| *it != UNPROVEN) {
+                    page.missed.borrow_mut().1 = true;
+                    page.tell(News::Failed(format!("Couldn't load the page: {why}.")));
+                }
                 Ok(())
             });
             on!(view, add_NewWindowRequested, NewWindowRequestedEventHandler, |page, _, args| {
@@ -2247,7 +2263,7 @@ pub fn profile_name(profile: Profile) -> String {
 /// computer, and the look for its name, which can carry words. This place has that switched off, and should anything be asked
 /// after all, it goes to a port of this computer where nobody is.
 const SHUT: &str = "shut";
-const NOT_SHUT: &str = "This page cannot be shut in here.";
+const NOT_SHUT: &str = "This page can't be isolated on this computer.";
 
 fn off() -> Value {
     json!({
@@ -2279,21 +2295,23 @@ fn reason(text: &str) -> Option<String> {
     Some(it["error"]["message"].as_str().or(it["message"].as_str())?.into())
 }
 
+const UNPROVEN: &str = "the site's identity couldn't be verified";
+
 fn trouble(why: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
     match why {
-        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "there is no site by that name",
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "the site doesn't exist",
         // The engine says "unknown" when nothing listens at the other end.
         COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
-        | COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN => "the site does not answer",
+        | COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN => "the site isn't responding",
         COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "it took too long",
         COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "this computer is offline",
-        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => "the connection broke",
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => "the connection was lost",
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => "the site cannot prove who it is",
-        _ => "something went wrong on the way",
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => UNPROVEN,
+        _ => "the connection failed",
     }
 }
 

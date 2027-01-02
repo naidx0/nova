@@ -11,8 +11,8 @@ use crate::{
 };
 use nova_model::health::Span;
 use nova_model::{
-    Answer, AskKind, Call, CallState, Choice, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Spent, Step, Tool,
-    Wants, Why,
+    Answer, AskKind, Call, CallState, Choice, Compacted, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Spent,
+    Step, Tool, Wants, Why,
 };
 use serde_json::Value;
 use std::{
@@ -77,7 +77,7 @@ pub(crate) trait Speak: Send + 'static {
     }
     /// Its memory is to become shorter. As with `say`, what comes of it ends in `Desk::ended` or `Desk::refused`.
     fn shorten(&mut self, desk: &mut Desk) {
-        desk.refused(Why::Failed(format!("{} cannot do that when it is asked.", self.label())));
+        desk.refused(Why::Failed(format!("{} can't do that on request.", self.label())));
     }
     /// What to call a talk that begins with these words. It ends in `Desk::named`.
     fn name(&mut self, _text: &str, desk: &mut Desk) {
@@ -167,6 +167,8 @@ pub(crate) struct Desk {
     shortens: bool,
     /// The prompt that was handed over last asked for nothing else.
     told_to: bool,
+    /// Its memory was compacted, and the next line of the talk has what it still knows.
+    pub compacted: Option<Compacted>,
     /// The call that started the helper whose request is read now.
     pub asker: Option<String>,
     /// The next question is about another browser, and this is the address there. Empty: it does not say one.
@@ -558,14 +560,13 @@ impl Desk {
         }
     }
 
-    pub fn shortened(&mut self) {
+    pub fn shortened(&mut self, it: Compacted) {
         self.shortens(false);
-        self.events.push(Event::Shortened);
+        self.events.push(Event::Shortened(it));
     }
 
-    pub fn summed(&mut self, name: &str) {
-        self.shortens(false);
-        self.events.push(Event::Summed(name.into()));
+    pub fn measured(&mut self, used: u64) {
+        self.events.push(Event::Measured(used));
     }
 
     pub fn left(&mut self, count: usize, names: Vec<String>) {
@@ -899,6 +900,9 @@ impl Desk {
             return;
         }
         self.gone = true;
+        if let Some(it) = self.compacted.take() {
+            self.shortened(it);
+        }
         self.own_ended(None, Why::CutOff);
         self.ended(None, Why::CutOff);
         // Without a receipt the turn ends with these marked unsure.
@@ -1007,8 +1011,8 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
     let speaks = async move {
         let label = speak.label().to_owned();
         let begin = |args: &[String]| match &program {
-            None => Err(format!("{label} is not installed on this computer.")),
-            Some(_) if !start.folder.is_dir() => Err(format!("The folder {} is not there.", start.folder.display())),
+            None => Err(format!("{label} isn't installed on this computer.")),
+            Some(_) if !start.folder.is_dir() => Err(format!("The folder {} doesn't exist.", start.folder.display())),
             Some(program) => Process::speaks(
                 program,
                 args,
@@ -1016,7 +1020,7 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
                 start.tools.as_ref().map_or(&[], |t| &t.env),
                 short.clone(),
             )
-            .map_err(|error| format!("{label} could not be started: {error}")),
+            .map_err(|error| format!("Couldn't start {label}: {error}")),
         };
         match begin(&args) {
             Ok(process) => {
@@ -1244,7 +1248,7 @@ async fn speak_with(
             },
             () = async move { sleep_until(deadline.unwrap_or_else(Instant::now)).await }, if deadline.is_some() => {
                 if desk.known.is_none() {
-                    desk.gone(Why::Failed(format!("{} did not answer when it was started.", speak.label())));
+                    desk.gone(Why::Failed(format!("{} didn't respond when it started.", speak.label())));
                 } else {
                     desk.gone(Why::Stopped);
                 }
@@ -1286,7 +1290,7 @@ async fn speak_with(
                     }
                     let known = speak.why_it_ended(&process.complaints());
                     desk.gone(Why::Failed(
-                        known.unwrap_or_else(|| format!("{} ended by itself{words}", speak.label())),
+                        known.unwrap_or_else(|| format!("{} stopped unexpectedly{words}", speak.label())),
                     ));
                 }
             },

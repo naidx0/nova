@@ -279,6 +279,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/club" => page("<h1>Members</h1><form>Name <input autocomplete=username> Password <input type=password></form>"),
         "/drips" => page(&format!("<h1>The beginning</h1>{DROP}<h2>The end</h2>")),
         // All of it is there but one picture, and that takes long.
+        // It goes on by itself for three seconds, and then it rests.
+        "/ticks" => page("<h1 id=n>0</h1><button onclick=\"let i=0;const t=setInterval(()=>{n.textContent=++i;if(i===30)clearInterval(t)},100)\">Count</button>"),
         "/late-picture" => page("<h1>Here</h1><img src=/late.png>"),
         "/late.png" => {
             std::thread::sleep(Duration::from_secs(9));
@@ -560,6 +562,13 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             let more = if right { format!("Set-Cookie: sid={user}; Path=/; HttpOnly\r\nCache-Control: no-store\r\nLocation: /home\r\n") } else { "Location: /door?wrong\r\n".into() };
             (more, String::new())
         }
+        // Behind it a second step: one that says what it is, and one of which only the name says it.
+        "/coded" => page(&format!("<form method=post action={}><label>Name <input name=user></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>", if query == "plain" { "/kode-plain" } else { "/kode" })),
+        "/kode-plain" => page("<h1>Fast da</h1><form><label>Ziffern <input name=otp></label><button>Weiter</button></form>"),
+        // The name here, and the password at another address.
+        "/door-of-two" => page("<form method=post action=/over><label>Name <input name=user autocomplete=username></label><button>Next</button></form>"),
+        "/over" => (format!("Location: http://localhost:{port}/door\r\n"), String::new()),
+        "/makes-one" => page("<form method=post action=/took><label>Name <input name=user></label><label>Password <input name=a type=password></label><label>Again <input name=b type=password></label><button>Join</button></form>"),
         // Not into the cache of the engine: it names who is there. The button goes on before it is let go, and the page is
         // busy then.
         "/home" => ("Cache-Control: no-store\r\n".into(), page(&format!("<h1 id=who>{}</h1><a href='http://localhost:{port}/home'>Over there</a>
@@ -597,6 +606,31 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/frames" => page(&format!("<h1>Around</h1><iframe title=Inside width=600 height=300 src='http://127.0.0.1:{query}/home'></iframe>")),
         // Its form stays whatever is written, with a way out beside it.
         "/stays" => page("<form onsubmit='event.preventDefault()'><label>Name <input autofocus onfocus=\"document.title='name'\"></label><label>Password <input type=password></label></form><a href=/one>Forgot it?</a>"),
+        // Forms that are not like the one at the door, and a title that says how many letters stand in the field for the password.
+        "/forms" => {
+            let took = r#"onsubmit="event.preventDefault();fetch('/took',{method:'POST',body:p.value}).then(()=>{document.body.innerHTML='<h1>Welcome</h1>'})""#;
+            let (form, last) = match query {
+                // It would stand in the address of the next page.
+                "get" => ("action=/took", "<button>Sign in</button>"),
+                "script" => (took, "<button>Sign in</button>"),
+                "post" => ("method=post action=/took", "<button>Continue</button>"),
+                "part" => ("method=post action=/took", "<div role=button tabindex=0 onclick=\"this.closest('form').requestSubmit()\">Log in</div>"),
+                "goes" => ("method=post action=/took", "<button>Delete my account</button>"),
+                "with" => ("method=post action=/took", "<button>Sign in with another site</button>"),
+                "off" => ("method=post action=/took", "<button disabled>Sign in</button>"),
+                "wants" => ("method=post action=/took", "<label><input type=checkbox required>I agree</label><button>Sign in</button>"),
+                "robot" => ("onsubmit=\"event.preventDefault();who.hidden=false\"", "<button>Sign in</button><iframe id=who hidden width=300 height=300 src='/hcaptcha.com'></iframe>"),
+                "wrong" => ("onsubmit=\"event.preventDefault();p.setAttribute('aria-invalid','true')\"", "<button>Sign in</button>"),
+                "words" => ("onsubmit=\"event.preventDefault();out.textContent='We do not know you.'\"", "<button>Sign in</button><p id=out></p>"),
+                _ => ("onsubmit='event.preventDefault()'", "<button>Sign in</button>"),
+            };
+            page(&format!("<form {form}><label>Name <input name=user></label><label>Password <input id=p name=pass type=password></label>{last}</form><script>setInterval(()=>{{if(window.p)document.title='letters '+p.value.length}},100)</script>"))
+        }
+        // Its button sends it to another site than the form itself says, and is off until something is written.
+        "/forms-elsewhere" => page(&format!("<form method=post action=/took><label>Name <input name=user></label><label>Password <input name=pass type=password oninput='b.disabled=false'></label><button id=b disabled formaction='http://localhost:{port}/took'>Sign in</button></form>")),
+        // The name alone, and for who is not known the same once more.
+        "/names" => page("<form method=post action=/who-is><label>Name <input name=user autocomplete=username></label><button>Next</button></form>"),
+        "/who-is" => (format!("Location: {}\r\n", if field(body, "user") == "ada" { "/door" } else { "/names" }), String::new()),
         // The name first, then the password, and no other page after it. The form is away while the site looks.
         "/steps" => page(
             r#"<form id=f><label>Name <input id=n autocomplete=username autofocus onfocus="document.title='name'"></label><button>Next</button></form><p id=out></p><script>
@@ -697,6 +731,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         ),
         // It says five times a second that it runs.
         "/beats" => page("<h1>Here</h1><script>setInterval(()=>fetch('/beat'),200)</script>"),
+        // It says each press, each tenth time that it draws, and whether it is seen.
+        "/lives" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><div style='height:3000px'>Here</div><script>const says=()=>fetch('/is-'+document.visibilityState);says();document.addEventListener('visibilitychange',says);onscroll=()=>fetch('/rolled');let n=0;const draws=()=>{if(!(++n%10))fetch('/drew');requestAnimationFrame(draws)};draws()</script>"),
         "/picture-late" => page("<h1>Words</h1><img src=/late.svg width=200 height=100 onload=\"document.title='it came'\">"),
         "/late.svg" => {
             std::thread::sleep(Duration::from_millis(500));

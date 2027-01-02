@@ -22,6 +22,7 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{drawn_in, hand, item, press, soon, taken};
 use crate::start::Icon;
+use crate::talk::crew;
 use crate::{float, left, marks, moving, pages, reach, rove, signs};
 
 mod all;
@@ -863,7 +864,7 @@ struct Heard(String);
 pub fn moved(nova: &mut Nova, id: TabId) {
     let tabs = nova.desk.tabs();
     let Some(at) = tabs.iter().position(|it| it.id == id) else { return };
-    let says = format!("{} is tab {} of {} now", tabs[at].look.name, at + 1, tabs.len());
+    let says = format!("{} moved to tab {} of {}", tabs[at].look.name, at + 1, tabs.len());
     nova.my::<Heard>().0 = says;
 }
 
@@ -917,28 +918,27 @@ fn sweep(nova: &mut Nova) {
 }
 
 const TABS: &str = "Tabs";
-const SWEEP: &str = "Close what nobody needs";
+const SWEEP: &str = "Close unused tabs";
 
 /// Its picture: of a page the one of its site.
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, view: View, calls: bool) -> NodeId {
     match marks::view(nova, view) {
-        _ if let Some((place, works)) = helps(nova, view).filter(|_| !calls) => {
-            if works {
-                signs::works(doc, at, place)
-            } else {
-                signs::who(doc, at, place, false)
-            }
+        _ if let Some((agent, sign)) = helps(nova, view) => {
+            let name = view.thing().map(|it| crew::named_of(nova, it)).unwrap_or_default();
+            signs::named(doc, at, agent, if calls { Sign::NeedsYou } else { sign }, &name)
         }
         Icon::Globe => pages::mark(doc, at, nova, view.thing(), calls),
         kind => marks::what(doc, at, kind, calls),
     }
 }
 
-/// Which sign it has as one that helps a session, and whether it is at work.
-fn helps(nova: &Nova, view: View) -> Option<(usize, bool)> {
+/// The agent of one that helps a session, and how it stands.
+fn helps(nova: &Nova, view: View) -> Option<(&str, Sign)> {
     let it = nova.desk.thing(view.thing()?).filter(|it| it.from.is_some() && it.from != nova.desk.nova())?;
-    let works = matches!(it.fares(crate::nova::now()), nova_model::Fares::Works);
-    nova.desk.places_of_helpers().get(&it.id).map(|place| (*place, works))
+    let sign = nova.desk.entry(it.id).map_or(Sign::None, |it| it.sign);
+    // One that stands in line for room has nothing in hand, as in every list of those who help.
+    let sign = if it.fares(crate::nova::now()) == nova_model::Fares::Waits { Sign::Waits } else { sign };
+    Some((nova.desk.provider(it.id), marks::stands(nova, it.id, sign)))
 }
 
 /// Whether something in it needs the person, also what only its page knows.
@@ -966,9 +966,10 @@ pub fn picture(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open) -> NodeI
     match stands(nova, tab) {
         // Else only its box would say so, and not while another tab is in front. Of one that helps too.
         Sign::None | Sign::Seen if settled(nova, tab.main) => marks::what(doc, at, Icon::Settle, false),
-        // That it works says the line over its box.
-        Sign::Works(_) | Sign::Seen | Sign::Waits if helps(nova, tab.main).is_some() => {
-            sign(doc, at, nova, tab.main, false)
+        // One that helps keeps its icon in every state.
+        state if let Some((agent, sign)) = helps(nova, tab.main) => {
+            let name = tab.main.thing().map(|it| crew::named_of(nova, it)).unwrap_or_default();
+            signs::named(doc, at, agent, if matches!(state, Sign::Works(_)) { sign } else { state }, &name)
         }
         state if marks::looks(state).1.is_some() => marks::small(doc, at, state, marks::view(nova, tab.main)),
         _ => sign(doc, at, nova, tab.main, false),
@@ -1042,7 +1043,7 @@ fn draw(
                 }
             }}>
             <span class="sign">
-                if ring { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::ring(doc, at, false)}</span> }
+                if ring { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::one_of_many(doc, at, false)}</span> }
                 else { {|doc: &mut Document, at| picture(doc, at, nova, tab)} }
             </span>
             if let Some(it) = naming { {|doc: &mut Document, at| change::field(doc, at, Named::Session(it), tab.look.name)} }
@@ -1050,7 +1051,7 @@ fn draw(
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
             if out { <i class="tab-out" role="img" title="Signed out" aria-label="Signed out"><i:{Icon::Key}/></i> }
             if let Some(it) = its_sound { {|doc: &mut Document, at| sound(doc, at, &[it])} }
-            <button class="cross" tabindex="-1" aria-label={format!("Close the tab {}", tab.look.name)}
+            <button class="cross" tabindex="-1" aria-label={format!("Close tab {}", tab.look.name)}
                 on:click={press(move |n| closes(n, id))}><i:x/></button>
         </div>
     );
@@ -1073,7 +1074,7 @@ fn sound(doc: &mut Document, at: NodeId, all: &[Plays]) -> NodeId {
     let things: Vec<_> = all.iter().map(|it| it.0).collect();
     ui!(retain doc, at =>
         <button class="tab-sound" tabindex="-1" class:silent={silent} title={pages::sounds(silent)}
-            aria-label={if silent { format!("Let {names} be heard") } else { format!("Silence {names}") }}
+            aria-label={if silent { format!("Unmute {names}") } else { format!("Mute {names}") }}
             on:click={press(move |n| things.iter().for_each(|it| pages::silence(n, *it, !silent)))}>
             if silent { <i:silent/> } else { <i:sound/> }
         </button>

@@ -962,7 +962,7 @@ async fn one_that_does_not_take_the_rules_works_only_in_bypass() {
         for rights in [Rights::Auto, Rights::Asks] {
             let mut session = it.start(Start { rights, ..plain("opencode", &folder.0) }).await;
             let event = timeout(Duration::from_secs(20), session.events.recv()).await.unwrap();
-            let words = "OpenCode cannot be told what it may do. Bring it up to date.";
+            let words = "This version of OpenCode doesn't support permission settings. Update it.";
             assert!(
                 matches!(&event, Some(Event::Gone(Why::Failed(it))) if it == words),
                 "{what} {rights:?}: {event:?}"

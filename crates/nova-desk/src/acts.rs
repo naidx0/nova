@@ -169,6 +169,7 @@ impl Sending {
                     | Act::Face { .. }
                     | Act::Tidy { .. }
                     | Act::Panels { .. }
+                    | Act::Heads { .. }
                     | Act::Board { .. }
                     | Act::Names { .. }
                     | Act::Resumes { .. }
@@ -322,6 +323,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
         (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
+        (Act::Heads { heads, .. }, Row::Thing(thing)) => thing.heads = Some(heads.clone()),
         (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Resumes { on, .. }, Row::Thing(thing)) => thing.stays = !on,
@@ -547,7 +549,7 @@ impl Desk {
     /// Somebody writes in a tab without a thread, or in a session: the agent that would answer there starts now, so that it
     /// is ready for the message. The computer hears it again as long as they write, and ends the program when it hears
     /// nothing more. Whether the one of a session has gone at all only the computer knows.
-    fn soon(&mut self, thing: ThingId) {
+    pub(crate) fn soon(&mut self, thing: ThingId) {
         if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty() && s.files.is_empty()) {
             return;
         }
@@ -608,6 +610,7 @@ impl Desk {
             return;
         }
         self.keep_tab(View::Thing(thing));
+        self.past_open_cards(thing);
         let pick = self.message_pick(thing);
         let mut behind = None;
         if self.places.holds(View::New(thing)) && !self.rows.contains_key(&thing.0) {
@@ -873,13 +876,19 @@ impl Desk {
         self.thing(front.thing()?)?.group.clone()
     }
 
+    /// The project that a new thread is made in: what was chosen or where the person came from, or the first one of its
+    /// computer. Nothing: that has none yet. The box says it, so nobody else decides it.
+    pub(crate) fn begins_in(&self, thing: ThingId) -> Option<WorkspaceId> {
+        let all = self.all_listed();
+        let there = |s: &WorkspaceId| self.rows.contains_key(&s.0) || !all;
+        self.project_of(thing).filter(there).or_else(|| self.usual_space(self.host_for(thing)))
+    }
+
     /// Where a new thread goes, and on which computer. Before a computer has said what is there, that can be nowhere yet.
     pub(crate) fn space_for(&mut self, thing: ThingId) -> Option<(usize, WorkspaceId)> {
         let first = self.host_for(thing);
         let listed = self.hosts.get(first)?.listed();
-        let all = self.all_listed();
-        let there = |s: &WorkspaceId| self.rows.contains_key(&s.0) || !all;
-        match self.project_of(thing).filter(there).or_else(|| self.usual_space(first)) {
+        match self.begins_in(thing) {
             Some(space) => Some((self.host_of(space.0).unwrap_or(first), space)),
             None if listed => Some((first, self.make_project(first, words::FIRST_SPACE, None))),
             None => Some((first, NOWHERE)),
@@ -1346,7 +1355,7 @@ impl Desk {
         self.agents(thing).is_some_and(can)
     }
 
-    /// Whether a press on "Shorten now" would do something: its agent can, it rests, and something is in its memory.
+    /// Whether a press on "Compact memory" would do something: its agent can, it rests, and something is in its memory.
     pub fn can_shorten(&self, thing: ThingId) -> bool {
         self.shortens(thing) && self.thing(thing).is_some_and(|it| !it.busy())
     }
@@ -1592,12 +1601,19 @@ impl Desk {
     }
 
     pub fn rename_project(&mut self, id: WorkspaceId, name: &str) {
+        self.folder_called(id, name);
         self.act(id.0, Act::RenameWorkspace { id, name: name.into() });
     }
 
-    /// It is not offered any more. Its threads stay.
+    /// It is not offered any more. Its threads stay. A new one for which it was chosen has no choice any more.
     pub fn close_project(&mut self, id: WorkspaceId, closed: bool) {
         self.act(id.0, Act::CloseWorkspace { id, closed });
+        let chose = |it: &(&Uuid, &Slip)| closed && it.1.project == Some(id) && !self.rows.contains_key(it.0);
+        for about in self.slips.iter().filter(chose).map(|it| ThingId(*it.0)).collect::<Vec<_>>() {
+            self.slip(about).project = None;
+            self.soon(about);
+            self.show(Show::Box(about));
+        }
     }
 
     /// Writes a sentence down that later threads get to see: those in this folder, or all. `computer` is its place in
@@ -1935,7 +1951,11 @@ impl Desk {
 
     /// The place of this computer among them. Kept from the last time, they stand in any order.
     pub(crate) fn home(&self) -> usize {
-        self.hosts.iter().position(|it| it.road.as_deref() == Some(crate::HERE)).unwrap_or(0)
+        self.hosts
+            .iter()
+            .position(|it| it.road.as_deref() == Some(crate::HERE))
+            .or_else(|| self.hosts.iter().position(|it| it.road.as_deref() == Some("web")))
+            .unwrap_or(0)
     }
 
     /// The place of its computer among those of the desk.
@@ -2151,11 +2171,11 @@ impl Desk {
         // One that came too late says nothing: what was chosen after it counts.
         let strict = lets && matches!(&outcome, Outcome::No(no) if no.code != NoCode::Late);
         let late = matches!(&outcome, Outcome::No(no) if no.code == NoCode::Late);
-        let no = match outcome {
+        let no: Option<String> = match outcome {
             Outcome::Ok => None,
             // The host has it already, by an act that was forgotten there or here. Nobody else makes these ids.
             Outcome::No(no) if no.code == NoCode::Clash && (held.is_some() || makes) => None,
-            Outcome::No(no) => Some(no.words),
+            Outcome::No(no) => Some(words::of_note(&no.words).into()),
         };
         let left = no.is_none() && matches!(slip.acts[at].act, Act::Room(nova_model::rooms::DoRoom::Leave { .. }));
         let adding = matches!(slip.acts[at].act, Act::AddSkill { .. });
@@ -2180,7 +2200,7 @@ impl Desk {
                 slip.acts[at].no = Some(why);
             }
             // Nothing that the person did: it has a later word, or is too old to know this.
-            (Some(_), Act::Know(_) | Act::Board { .. }) => {
+            (Some(_), Act::Know(_) | Act::Board { .. } | Act::Heads { .. }) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
             }

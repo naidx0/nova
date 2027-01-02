@@ -13,8 +13,8 @@ use crate::{
 use base64::Engine;
 use nova_model::health::Used as Limits;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, ModelInfo, Phase, Pick, Plan, Rights, Slash,
-    Spent, Tool, Wants, Why, files,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Compacted, ModelInfo, Phase, Pick, Plan, Rights,
+    Slash, Spent, Tool, Wants, Why, files,
 };
 use serde_json::{Value, json};
 use std::{
@@ -202,7 +202,7 @@ impl Agent for Omp {
             let program = find(&self.program);
             let files = match Files::new(start.tools.as_ref(), start.rights, start.guarded, &[]) {
                 Ok(files) => files,
-                Err(error) => return talk::refuse(format!("{LABEL} could not be started: {error}")),
+                Err(error) => return talk::refuse(format!("Couldn't start {LABEL}: {error}")),
             };
             let mode = match start.rights {
                 _ if start.guarded => "always-ask",
@@ -361,7 +361,7 @@ fn works_with(state: &Value) -> Option<String> {
 const OF_NOVA: [&str; 4] = ["model", "switch", "modelpreset", "session"];
 
 /// Its helpers run without a question, whatever its own talk may do (its `docs/approval-mode.md`).
-const ALONE: &str = "Start another agent? It asks nobody before it runs a command.";
+const ALONE: &str = "Allow another agent? It runs commands without asking.";
 
 /// The end of the choice that keeps a yes until the program ends.
 const FOR_THE_TALK: &str = "for this session";
@@ -492,7 +492,7 @@ const TAKE_BACK: &str = "back:";
 const TO_HELPER: &str = "to-helper:";
 const STOP: &str = "stop";
 const SHORTEN: &str = "shorten";
-const FILL: &str = "fill";
+const FILL: &str = "fill:";
 
 /// A line larger than this is not put together again.
 const LARGE: usize = 64 << 20;
@@ -508,6 +508,8 @@ struct Speaks {
     held: Option<Value>,
     /// How often it was asked for a model.
     models: u64,
+    /// How often it was asked how full its memory got after compacting.
+    fills: u64,
     /// Each steer that was not taken yet: its key and its words.
     steers: Vec<(String, String)>,
     /// Pieces of one long line: its name, and what is there of it.
@@ -673,7 +675,7 @@ impl Speak for Speaks {
         let none = ["No default model", "No model available", "No models available"];
         none.iter()
             .any(|it| complaints.contains(it))
-            .then(|| format!("{LABEL} has no model yet. Sign in to a provider, then send it again."))
+            .then(|| format!("{LABEL} has no model yet. Sign in to a provider, then send again."))
     }
 
     fn stop_call(&mut self, part: &str, desk: &mut Desk) -> bool {
@@ -746,7 +748,9 @@ impl Speak for Speaks {
                 let nth = line["attempt"].as_u64().zip(line["maxAttempts"].as_u64());
                 desk.again(words::no_answer(None, text(&line["errorMessage"])), line["delayMs"].as_f64(), nth);
             }
-            "auto_compaction_end" if line["result"].is_object() && line["aborted"] != true => self.shortened(desk),
+            "auto_compaction_end" if line["result"].is_object() && line["aborted"] != true => {
+                self.shortened(&line["result"], desk)
+            }
             "auto_compaction_end" => desk.shortens(false),
             "todo_updated" => plan(&line["phases"], desk),
             "subagent_lifecycle" => self.helper(&line["payload"], desk),
@@ -818,11 +822,16 @@ impl Speaks {
         let error = || Why::Failed(text(&line["error"]).into());
         match id {
             SHORTEN if good => {
-                self.shortened(desk);
+                self.shortened(data, desk);
                 desk.ended(None, Why::Done);
             }
             SHORTEN => desk.ended(None, error()),
-            FILL => desk.memory(in_mind(data)),
+            _ if id.strip_prefix(FILL).is_some_and(|n| n == self.fills.to_string()) => {
+                let known = in_mind(data);
+                known.into_iter().for_each(|(used, _)| desk.measured(used));
+                desk.memory(known);
+            }
+            _ if id.starts_with(FILL) => {}
             OPEN if good => {
                 desk.memory(in_mind(data));
                 self.window = data["model"]["contextWindow"].as_u64();
@@ -835,17 +844,17 @@ impl Speaks {
             }
             OPEN => desk.gone(Why::Failed(words::no_start(LABEL, text(&line["error"])))),
             // So it says no to another folder than the one the talk is about.
-            SWITCH if data["cancelled"] == true => desk.gone(Why::Failed(format!(
-                "{LABEL} does not go on with this talk in this folder. Go on in a new session."
-            ))),
+            SWITCH if data["cancelled"] == true => {
+                desk.gone(Why::Failed(format!("{LABEL} can't resume this session in this folder. Start a new one.")))
+            }
             SWITCH if !good => {
                 let said = text(&line["error"]);
                 desk.gone(Why::Failed(if nova_model::other_account(said) {
                     said.into()
                 } else if words::no_such_talk(said, self.resume.as_deref().unwrap_or_default()) {
-                    format!("{LABEL} does not have this talk any more. Go on in a new session.")
+                    format!("{LABEL} no longer has this session. Start a new one.")
                 } else {
-                    format!("{LABEL} could not open this talk again: {said}")
+                    format!("{LABEL} couldn't reopen this session: {said}")
                 }));
             }
             _ if id.strip_prefix(MODEL).is_some_and(|n| n != self.models.to_string()) => {}
@@ -912,9 +921,14 @@ impl Speaks {
     }
 
     /// How full its memory is after that, it says only when asked.
-    fn shortened(&mut self, desk: &mut Desk) {
-        desk.shortened();
-        desk.send(json!({"id": FILL, "type": "get_state"}));
+    fn shortened(&mut self, came: &Value, desk: &mut Desk) {
+        desk.shortened(Compacted {
+            was: came["tokensBefore"].as_u64(),
+            now: None,
+            says: text(&came["summary"]).into(),
+        });
+        self.fills += 1;
+        desk.send(json!({"id": format!("{FILL}{}", self.fills), "type": "get_state"}));
     }
 
     /// A message of the person got into the talk: the prompt, or a steer.
@@ -1113,10 +1127,7 @@ impl Speaks {
                 let (asks, begins) = title.split_once('\n').unwrap_or((&title, ""));
                 let whole = fs::read_to_string(text(&line["planFilePath"])).unwrap_or_default();
                 let target = if whole.trim().is_empty() {
-                    format!(
-                        "{}\n\nThis is only how it begins. Nova cannot read the file with all of it.",
-                        begins.trim()
-                    )
+                    format!("{}\n\nThis is only the beginning. Nova can't read the full file.", begins.trim())
                 } else {
                     words::plain(&whole)
                 };
@@ -1638,5 +1649,22 @@ mod tests {
         speaks.answer(request, Answer::Deny, &mut desk);
         assert_eq!(desk.sent()[0], cancel(&"q".into()));
         assert_eq!(desk.sent()[1]["value"], "Deny");
+    }
+
+    #[test]
+    fn an_older_compaction_lookup_does_not_overwrite_a_newer_compaction() {
+        let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::default()));
+        speaks.shortened(&json!({"tokensBefore": 180_000, "summary": "first"}), &mut desk);
+        let first = desk.sent().last().unwrap()["id"].as_str().unwrap().to_owned();
+        speaks.shortened(&json!({"tokensBefore": 100_000, "summary": "second"}), &mut desk);
+        let second = desk.sent().last().unwrap()["id"].as_str().unwrap().to_owned();
+        assert_ne!(first, second);
+        let reply = |id: &str, used: u64| {
+            json!({"type": "response", "id": id, "success": true, "data": {"contextUsage": {"tokens": used, "contextWindow": 200_000}}})
+        };
+        speaks.answered(&reply(&first, 18_000), &mut desk);
+        speaks.answered(&reply(&second, 10_000), &mut desk);
+        let measured: Vec<_> = desk.told().iter().filter_map(|e| if let Event::Measured(u) = e { Some(*u) } else { None }).collect();
+        assert_eq!(measured, [10_000]);
     }
 }

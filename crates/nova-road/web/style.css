@@ -57,11 +57,24 @@ i svg {display:block;width:100%;height:100%}
 .stopped {width:15px;height:15px;mask-image:url(icons/x.svg);color:var(--alert)}
 /* The signs of the window. Solid: it is the person's turn. Open: it is not. */
 :is(.cell,.computer-is):empty {width:14px;height:14px;background:currentColor;mask:center/contain no-repeat}
-.who {position:relative;width:14px;height:14px}
-.who svg {position:absolute;inset:0;stroke:none}
-.who svg+svg {color:#151515}
-.who.rests svg:first-child {opacity:.3}
-.who.rests svg+svg {color:inherit}
+.who {position:relative;width:14px;height:14px;color:var(--quiet)}
+.who[data-agent] {color:var(--ink)}
+.who[data-agent=claude] {color:#d97757}
+.who[data-agent=codex] {color:#c4cede}
+.who:is([data-agent=antigravity],[data-agent=gemini]) {color:#5c8cff}
+.who[data-agent=grok] {color:#d6d6d6}
+.who[data-agent] svg {stroke:none}
+.who:has(.foot,canvas) svg {clip-path:polygon(0 0,100% 0,100% 57%,87.5% 54.5%,71% 59%,59% 71%,54.5% 87.5%,57% 100%,0 100%)}
+.who>:is(.foot,canvas) {position:absolute;right:-3px;bottom:-3px;width:8px;height:8px}
+.foot {background:currentColor;mask:center/contain no-repeat;color:var(--quiet)}
+.foot.asks {mask-image:url(icons/small-asks.svg);color:var(--call)}
+.foot.done {mask-image:url(icons/small-done.svg);color:var(--good)}
+.foot.seen {color:var(--quiet)}
+.foot.wrong {mask-image:url(icons/small-wrong.svg);color:var(--alert)}
+.foot.stopped {mask-image:url(icons/small-stopped.svg)}
+.foot.limit {mask-image:url(icons/small-limit.svg)}
+.foot.waits {mask-image:url(icons/small-waits.svg)}
+.foot.asleep {mask-image:url(icons/away.svg)}
 .cell.asks {mask-image:url(icons/cell-asks.svg);color:var(--call)}
 .cell.done {mask-image:url(icons/cell-done.svg);color:var(--good)}
 .cell.error {mask-image:url(icons/cell-error.svg);color:var(--alert)}
@@ -505,7 +518,7 @@ time {flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 #names [data-sign=terminal] {mask-image:url(icons/terminal.svg)}
 #names [data-sign=library] {mask-image:url(icons/library.svg)}
 #names [data-sign=inbox] {mask-image:url(icons/email.svg)}
-#names [data-sign=memory] {mask-image:url(icons/brain.svg)}
+#names [data-sign=memory] {mask-image:url(icons/memories.svg)}
 #names [data-sign=plan] {mask-image:url(icons/checklist-sharp.svg)}
 #names [data-sign=helper] {mask-image:url(icons/group-outline-sharp.svg)}
 #names [data-sign=window] {mask-image:url(icons/monitor.svg)}
@@ -539,6 +552,14 @@ textarea::placeholder,input::placeholder {color:var(--hint);opacity:1}
 .question h3 {display:flex;align-items:baseline;gap:8px;font:var(--name)}
 .question h3 .cell {flex:none;translate:0 2px}
 .question h3 small {flex:none;margin-left:auto}
+.question .minimize {flex:none;align-self:center;position:relative;width:44px;height:44px;margin:-12px -10px -12px -4px}
+.question h3 small:empty {display:none}
+.question h3 small:empty+.minimize {margin-left:auto}
+.minimize::before {content:"";position:absolute;inset:21px 14px;height:2px;background:var(--quiet)}
+.aside {display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 12px;text-align:left}
+.aside .cell {flex:none}
+.aside .clip {flex:1;min-width:0}
+.aside small {flex:none;color:var(--quiet)}
 .question [aria-checked=true] {box-shadow:inset 0 0 0 1.5px var(--ink)}
 .answers.dotted {grid-template-columns:1fr 1fr 44px}
 .question .answers .dots {min-height:46px;padding:21px 13px;color:var(--quiet);background:radial-gradient(circle,currentColor 1.5px,transparent 2px) center/6px 6px repeat-x content-box}
@@ -582,10 +603,10 @@ p.changed small {flex-basis:100%}
 .sign {font:var(--goes)}
 .sign i {width:15px;height:15px}
 .sign i.cell {width:14px;height:14px}
-:is([data-state="at work"],[data-state="waits for its plan"]) .tells {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;font:var(--goes);color:var(--hint)}
+.under-way .tells {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;font:var(--goes);color:var(--hint)}
 .tells>:first-child:not(.acts) {padding-block:3px;min-width:0;text-align:left}
 .tells>button:first-child:not(.acts) {padding:13px 6px;margin:-10px -6px;color:inherit}
-#plan [data-state^=waits] .tells:first-of-type>:first-child {color:var(--call)}
+#plan .out-of-plan .tells:first-of-type>:first-child {color:var(--call)}
 .acts {display:flex;margin:-6px 0 -6px -8px}
 .acts button {min-height:44px;min-width:44px;padding-inline:8px;color:var(--ink)}
 .acts button:disabled {color:inherit}

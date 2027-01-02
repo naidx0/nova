@@ -1,9 +1,13 @@
 //! A plugin on its way to another computer of the person: what it is made of, and only the files that it came with.
 use super::*;
-use nova_model::carry::{Beside, Carried, CarriedFile, Carries};
+use nova_model::{
+    NoCode, Server, ServerId,
+    carry::{Beside, Carried, CarriedFile, Carries},
+};
+use nova_store::Write;
 use std::path::PathBuf;
 
-const CHANGED: &str = "Its files were changed after it was added";
+const CHANGED: &str = "Its files changed after it was added";
 
 /// What lies there, without what programs leave behind and without links. Only for one that an older Nova added.
 fn paths(root: &Path) -> Vec<String> {
@@ -75,6 +79,60 @@ fn called(part: &str) -> Option<&str> {
     part.strip_prefix("Skill /").or(part.strip_prefix("Command /"))
 }
 
+/// One that made room for another one of its name, with its services as they stood. Its files stay where they are.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Aside {
+    plugin: Installed,
+    servers: Vec<Server>,
+}
+
+impl Aside {
+    pub fn folder(&self) -> &str {
+        &self.plugin.folder
+    }
+}
+
+fn told_all(w: &mut Write) -> nova_store::Result<()> {
+    w.workspaces()?.into_iter().try_for_each(|space| skills::changed(w, space.id))
+}
+
+/// The one of this name. Each that is added has an id of its own, also when it is the same one again.
+pub(crate) fn named(w: &Write, name: &str) -> nova_store::Result<Option<Uuid>> {
+    Ok(w.all_kept::<Installed>(PLUGINS)?.into_iter().find(|(_, it)| it.view.name == name).map(|it| it.0))
+}
+
+/// Its services that are off. None: it is not here.
+pub(crate) fn off(w: &Write, id: Uuid) -> nova_store::Result<Option<Vec<ServerId>>> {
+    let Some(plugin) = w.kept::<Installed>(PLUGINS, id)? else { return Ok(None) };
+    let of = w.servers()?.into_iter().filter(|it| !it.on && plugin.servers.contains(&it.id));
+    Ok(Some(of.map(|it| it.id).collect()))
+}
+
+pub(crate) fn goes(w: &mut Write, id: Uuid) -> nova_store::Result<Option<Aside>> {
+    let Some(plugin) = w.kept::<Installed>(PLUGINS, id)? else { return Ok(None) };
+    let mut servers = vec![];
+    for id in &plugin.servers {
+        servers.extend(crate::servers::carries::goes(w, *id)?);
+    }
+    w.keep::<Installed>(PLUGINS, id, None)?;
+    told_all(w)?;
+    Ok(Some(Aside { plugin, servers }))
+}
+
+pub(crate) fn comes(w: &mut Write, it: Aside) -> nova_store::Result<()> {
+    if named(w, &it.plugin.view.name)?.is_some() {
+        return crate::tools::refuse(NoCode::Clash, "Something new has its name here, so nothing was changed.");
+    }
+    it.servers.into_iter().try_for_each(|it| crate::servers::carries::comes(w, it))?;
+    w.keep(PLUGINS, it.plugin.view.id, Some(&it.plugin))?;
+    told_all(w)
+}
+
+/// For good, all but its files.
+pub(crate) fn ends(w: &mut Write, it: Aside) -> nova_store::Result<()> {
+    it.servers.into_iter().try_for_each(|it| crate::servers::carries::ends(w, it))
+}
+
 impl Host {
     fn bundle(&self, it: &Installed) -> PathBuf {
         self.folder.join(PLUGINS).join(&it.folder)
@@ -117,6 +175,13 @@ impl Host {
         Ok(all)
     }
 
+    /// The one of this name: its id and its stamp.
+    pub(crate) fn plugin_at(self: &Arc<Self>, name: &str) -> Came<Option<(Uuid, Uuid)>> {
+        let Some(it) = self.installed()?.into_iter().find(|it| it.view.name == name) else { return Ok(None) };
+        let files = came_with(&self.bundle(&it), &it).unwrap_or_default();
+        Ok(Some((it.view.id, stamp(&files, &it.view.parts))))
+    }
+
     /// For the other computer, which was told of it with this stamp.
     pub(crate) fn plugin_files(self: &Arc<Self>, name: &str, is: Uuid) -> Came<Option<Vec<CarriedFile>>> {
         let Some(it) = self.installed()?.into_iter().find(|it| it.view.name == name) else { return Ok(None) };
@@ -133,31 +198,36 @@ impl Host {
             home.iter().any(|s| s.skill.name == name) || own.iter().any(|p| p.skills.iter().any(|(_, n, _)| n == name))
         };
         if let Some(name) = it.does.iter().filter_map(|part| called(part)).find(|name| taken(name)) {
-            return Ok(Beside::Stays(format!("{name} is here already")));
+            return Ok(Beside::Stays(format!("{name} is already here")));
         }
         let servers = self.write(super::super::Keep::Soon, |w| w.servers()).map_err(crate::failed)?;
         let name = |part: &String| Some(part.strip_prefix("Server ")?.split_once(':')?.0.to_owned());
         let mut names = it.does.iter().filter_map(name);
         let found = names.find(|name| name == nova_mcp::NOVA || servers.iter().any(|s| s.name == *name));
         let found = found.or(servers.iter().find(|s| it.starts.contains(&s.reach)).map(|s| s.name.clone()));
-        Ok(found.map_or(Beside::Missing, |name| Beside::Stays(format!("{name} is here already"))))
+        Ok(found.map_or(Beside::Missing, |name| Beside::Stays(format!("{name} is already here"))))
     }
 
     /// Looked at once more, as if the person had chosen its folder here, and then all of it at once.
-    pub(crate) fn lands_plugin(self: &Arc<Self>, it: &Carried, all: Vec<(String, Vec<u8>, bool)>) -> Came<Uuid> {
+    pub(crate) fn lands_plugin(
+        self: &Arc<Self>,
+        it: &Carried,
+        all: Vec<(String, Vec<u8>, bool)>,
+        new: Uuid,
+    ) -> Came<Uuid> {
         let mut files = Files::new();
         for (path, body, runs) in all {
-            let text = String::from_utf8(body).map_err(|_| failed("It has a file that Nova cannot read"))?;
+            let text = String::from_utf8(body).map_err(|_| failed("It has a file Nova can't read"))?;
             let inside = path.split('/').enumerate().all(|(n, part)| {
                 skills::component(part)
                     || n == 0 && matches!(part, ".claude-plugin" | ".codex-plugin") && path.contains('/')
                     || path == ".mcp.json"
             });
             if !inside || path.len() > 512 {
-                return Err(failed("It has a file name that Nova cannot use"));
+                return Err(failed("It has a file name Nova can't use"));
             }
             if crate::memory::secret(&text) || text.contains('\0') {
-                return Err(failed("A key is in it"));
+                return Err(failed("It contains a key"));
             }
             // Windows does not know which one can be started.
             let runs = cfg!(unix) && (runs || text.starts_with("#!"));
@@ -169,6 +239,39 @@ impl Host {
         if view.name != it.key || used.len() != it.does.len() || stamp(&files, &used) != it.stamp {
             return Err(failed(crate::carry::ANOTHER));
         }
-        self.installs(files, view, parts, &chosen)
+        self.installs(files, view, parts, &chosen, new)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use nova_store::{Keep, Store};
+
+    fn adds(w: &mut Write, name: &str) -> nova_store::Result<Uuid> {
+        let id = Uuid::now_v7();
+        let view = Plugin { id, name: name.into(), parts: vec![], defaults: 0, issue: None, servers: vec![] };
+        let (folder, source) = (id.to_string(), Uuid::nil());
+        let it = Installed { view, source, folder, servers: vec![], skills: vec![], hooks: vec![], files: vec![] };
+        w.keep(PLUGINS, id, Some(&it)).map(|()| id)
+    }
+
+    /// Another one of its name was added after one looked. That one was never to go, so it stays and nothing comes beside it.
+    #[test]
+    fn what_was_added_by_its_name_since_one_looked_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = Store::open(&dir.path().join("nova.db")).unwrap();
+        book.write(Keep::Disk, |w| {
+            let looked_at = adds(w, "shop")?;
+            let aside = goes(w, looked_at)?.unwrap();
+            let newer = adds(w, "shop")?;
+            assert!(goes(w, looked_at)?.is_none());
+            assert!(matches!(comes(w, aside), Err(nova_store::Error::No(no)) if no.code == NoCode::Clash));
+            let all: Vec<_> = w.all_kept::<Installed>(PLUGINS)?.into_iter().map(|it| it.0).collect();
+            assert_eq!(all, [newer]);
+            Ok(())
+        })
+        .unwrap();
     }
 }

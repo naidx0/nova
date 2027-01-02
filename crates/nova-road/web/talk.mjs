@@ -81,10 +81,10 @@ function lines(both) {
 }
 
 const kinds = {
-    file:["files", "A file, as it was when shared"],
-    change:["changes", "A change, as it was when shared"],
-    page:["page", "The address of a page"],
-    thread:["centre", "A session, up to when it was shared"],
+    file:["files", "File, as it was when shared"],
+    change:["changes", "Changes, as they were when shared"],
+    page:["page", "Page link"],
+    thread:["centre", "Session, up to when it was shared"],
     terminal:["terminal", "Open this terminal in the app"]
 }
 let shown, requested = 0
@@ -96,7 +96,7 @@ export function closeCopy() {
 function look(action, name, about, press) {
     const args = {...about, request:++requested}
     if (!press(action, args)) return
-    shown = {...args, name, words:node("pre", "copy", "Opening")}
+    shown = {...args, name, words:node("pre", "copy", "Loading")}
     sheet(name, shown.words)
 }
 /** What came for the sheet that is open. */
@@ -105,7 +105,7 @@ export function copy(view, reply) {
     if (!shown.words.isConnected || view.reach !== "Here" || shown.thread !== view.current ||
         shown.item && !view.rows.some(row => row.shared === shown.item && row.open)) closeCopy()
     else if (reply?.request !== shown.request) return
-    else if (shown.item) shown.words.textContent = reply.text === null ? "This copy is unavailable." : reply.text || "Empty copy"
+    else if (shown.item) shown.words.textContent = reply.text === null ? "This copy isn't available." : reply.text || "Empty"
     else {
         inside(shown.name, reply)
         shown = undefined
@@ -139,7 +139,7 @@ function inside(name, {text, html, picture, drawing, page, line, says}) {
     if (picture || drawing) {
         const image = seen(name, picture, drawing)
         const gone = () => URL.revokeObjectURL(image.src)
-        return image.decode().then(() => { sheet(name, image); lowered(gone) }, () => { gone(); inside(name, {says:"This picture cannot be shown."}) })
+        return image.decode().then(() => { sheet(name, image); lowered(gone) }, () => { gone(); inside(name, {says:"Can't show this image."}) })
     }
     const under = node("small", "memory", says)
     if (html) return sheet(name, answer({html}), under)
@@ -153,7 +153,7 @@ function shared(row, view, press) {
     const [is, what] = kinds[row.kind]
     const card = button("", () => look("read", row.name, {thread:view.current, item:row.shared}, press), "thing")
     card.disabled = !row.open || row.kind === "terminal" || view.reach !== "Here"
-    card.append(icon(is), node("span", "clip", row.name), node("small", "", row.open ? what : "Not shared any more"))
+    card.append(icon(is), node("span", "clip", row.name), node("small", "", row.open ? what : "No longer shared"))
     return card
 }
 
@@ -233,7 +233,7 @@ function came_out(row) {
     // Until all of it is here it says so in the first of the lines whose room it keeps.
     if (row.comes) {
         out.style.minHeight = `min(46vh, ${(row.comes + row.out.split("\n").length) * 20 + 24}px)`
-        out.append(node("span", "comes", row.kept ? "The rest is on your computer" : "The rest is on its way"))
+        out.append(node("span", "comes", row.kept ? "See the rest on your computer" : "Loading more"))
     }
     if (row.changed) out.append(...row.out.split("\n").map(line => node("span", {"+":"added", "-":"less", "@":"where"}[line[0]], line + "\n")))
     else out.append(row.out)
@@ -254,7 +254,7 @@ function step(row, press, open, thread) {
         const out = came_out(row)
         item.append(out)
         requestAnimationFrame(() => { if (!row.changed) out.scrollTop = out.scrollHeight })
-    } else if (!row.whole && !row.live) item.append(node("small", "", "Nothing came out of it"))
+    } else if (!row.whole && !row.live) item.append(node("small", "", "No output"))
     return item
 }
 
@@ -289,7 +289,7 @@ function line(row, press, thread) {
     // A thought has as much room as it needs. One reads on in it with the page.
     if (row.whole) item.append(node("pre", "whole thought", row.whole))
     if (row.out) item.append(came_out(row))
-    if (row.more) item.append(node("small", "", "The rest is on your computer"))
+    if (row.more) item.append(node("small", "", "See the rest on your computer"))
     return item
 }
 
@@ -412,7 +412,7 @@ export async function came(all = []) {
             if (!good || asked !== pending || !asked.has(at)) URL.revokeObjectURL(image.src)
             if (asked !== pending) return
             if (good) look = {src:image.src, drawing:!!drawing}
-            else if (room) look = {says:"This cannot be shown as a picture"}
+            else if (room) look = {says:"Can't show this as an image"}
         }
         if (!asked.delete(at)) continue
         firsts.set(at, look)
@@ -461,7 +461,7 @@ function made(row, press, view) {
         end.append(...words.map(it => one(it, "old")))
         if (tiles.length) all.append(end)
     }
-    if (names.length > few.length) end.append(button(names.length - few.length + " more", () => sheet("What was made", ...[...things, ...row.made.filter(it => it.old)].map(it => one(it, "row"))), "more"))
+    if (names.length > few.length) end.append(button(names.length - few.length + " more", () => sheet("Files", ...[...things, ...row.made.filter(it => it.old)].map(it => one(it, "row"))), "more"))
     return all
 }
 /** The rows of which all is shown. */
@@ -469,7 +469,7 @@ const opened = new Set()
 
 function files(row, press, view) {
     const all = changed(row.files), sum = at => all.reduce((sum, it) => sum + it.lines[at], 0)
-    const item = button("", () => sheet("What changed", ...all.map(it => thing(it, "row", press, view))), "changed")
+    const item = button("", () => sheet("Changes", ...all.map(it => thing(it, "row", press, view))), "changed")
     item.append(node("span", "clip", all.length > 1 ? all.length + " files" : all[0].name), ...lines([sum(0), sum(1)]))
     return item
 }
@@ -503,7 +503,7 @@ function draw(row, old, view, press, open) {
     if (row.asked) {
         const item = node("p", "asked"), words = node("span", "", row.asked + " ")
         if (row.wants) words.append(node("code", "", row.wants), " ")
-        words.append(node("b", "", row.answer ?? "Not answered"), node("small", "", row.note))
+        words.append(node("b", "", row.answer ?? "No answer"), node("small", "", row.note))
         if (row.answer) item.append(icon("check"))
         item.append(words)
         return item
@@ -511,14 +511,26 @@ function draw(row, old, view, press, open) {
     return "text" in row ? said(row, press, thread) : node("p", "note", row.note)
 }
 
-/** What an agent asks, over the box, and how many more it asks after that. */
-export function question(row, more, press) {
-    const item = node("div", "question"), all = node("div", "answers"), head = node("h3"), ticks = new Set()
+/** What was put aside, as one line over the box: what it is about and how far one got. A press brings all of it back. */
+export function aside(asks, press) {
+    const [one] = asks, ticks = asks.length === 1 && one.ticks?.length, says = asks.length > 1 ? asks.length + " questions" : one.text
+    const item = button("", () => press("aside", {asks:asks.map(row => row.ask), aside:false}), "aside")
+    item.ariaExpanded = "false"
+    item.append(sign("asks"), node("span", "clip", says + (asks.length === 1 && one.wants ? " " + one.wants : "")), node("small", "", ticks ? ticks + " picked" : ""))
+    return item
+}
+
+/** What an agent asks, over the box, and how many more it asks after that. All of them are put aside together. */
+export function question(row, asks, press) {
+    const more = asks.length - 1
+    const item = node("div", "question"), all = node("div", "answers"), head = node("h3"), ticks = new Set(row.ticks)
+    const less = button("", () => press("aside", {asks:[row, ...asks.filter(it => it !== row)].map(it => it.ask), aside:true, ...row.many ? {ticks:[...ticks]} : {}}), "minimize")
+    less.ariaLabel = less.title = "Minimize"
     if (row.choices.length !== 2 || row.many || row.notes.some(Boolean)) all.classList.add("tall")
-    head.append(sign("asks"), node("span", "", row.text), node("small", "", more ? more + " more" : ""))
+    head.append(sign("asks"), node("span", "", row.text), node("small", "", more ? more + " more" : ""), less)
     item.append(head, node("p", "why", row.why), node("pre", "", row.wants || ""))
     const give = button("Answer", () => press("picks", {ask:row.ask, picks:[...ticks].sort((a, b) => a - b)}), "main")
-    give.hidden = true
+    give.hidden = !ticks.size
     all.append(...row.choices.map((label, index) => {
         const answer = button(label, () => {
             if (!row.many) return press("choose", {ask:row.ask, index})
@@ -528,7 +540,7 @@ export function question(row, more, press) {
         }, index || all.classList.contains("tall") ? "plain" : "main")
         if (row.many) {
             answer.setAttribute("role", "checkbox")
-            answer.ariaChecked = "false"
+            answer.ariaChecked = String(ticks.has(index))
         }
         answer.append(node("small", "", row.notes[index]))
         return answer
@@ -554,7 +566,7 @@ function helper(it, thread, press, open) {
     if (gone) says.append(asleep(gone))
     if (it.role) first.append(node("small", "", it.role))
     end.append(it.stopping ? "Stopping" : it.took || (gone ? ago(gone.seen) : time(it.since, true)))
-    what.append(["working", "waits", "halted"].includes(it.state) ? who(it.who, it.state !== "working") : sign(it.state), first, end, says)
+    what.append(who(it.agent, gone && ["working", "waits"].includes(it.state) ? "asleep" : it.state), first, end, says)
     if (it.ran && !gone) what.append(node("small", "ran clip", it.ran))
     item.append(what)
     if ((it.call || it.turn) && !it.stopping) {
@@ -586,7 +598,7 @@ function lives(view) {
     watched = undefined
 }
 /** All who help, or those of one block in the talk, as they stand now. */
-const crew = (from, press, open) => live(() => "Who helps", "helpers", view => {
+const crew = (from, press, open) => live(() => "Helpers", "helpers", view => {
     const all = from ? view.rows.find(row => row.id === from)?.crew : view.helping?.all, ran = !from && view.helping?.ran
     return all && [...ran ? [["ran", ran, () => node("small", "ran", ran)]] : [],
         ...all.map(one => [one.call || one.thread || one.name, one, () => helper(one, view.current, press, open)])]
@@ -595,7 +607,7 @@ const crew = (from, press, open) => live(() => "Who helps", "helpers", view => {
 /** The commands that run, each with what it prints and its own Stop. One that ends stays, because somebody reads it. */
 function running(behind, press) {
     let all = []
-    live(() => "What it says so far", "running", view => {
+    live(() => "Output", "running", view => {
         const now = view.runs?.[behind ? "behind" : "front"] ?? []
         all = [...all.map(it => now.find(one => one.call === it.call) ?? {...it, since:null, stops:false, note:""}), ...now.filter(one => !all.some(it => it.call === one.call))]
         watched.calls = now.map(it => it.call)
@@ -634,7 +646,7 @@ const heard = view => {
 }
 function whose(view) {
     const line = node("div", "whose")
-    line.append(...[[undefined, "Everybody"], ...view.letters.who].map(([id, name]) => {
+    line.append(...[[undefined, "Everyone"], ...view.letters.who].map(([id, name]) => {
         const one = button(name, () => {
             only = {of:view.current, who:id === only.who ? undefined : id}
             lives(shownNow)
@@ -702,7 +714,7 @@ function quiet(view, press) {
 /** What was said to a helper and waits in its session. */
 function told(it, press) {
     const line = node("div", "told")
-    line.append(node("span", "clip", it.says), node("span", "", it.note), button("Take back", () => press("take_back", {thread:it.from, item:it.item})))
+    line.append(node("span", "clip", it.says), node("span", "", it.note), button("Cancel", () => press("take_back", {thread:it.from, item:it.item})))
     return line
 }
 let shownNow
@@ -728,7 +740,7 @@ export function talk(view, thread, press, open, changed) {
     // What was pressed is held before all else as long as it is in sight. It can be made anew, so it is found by its name.
     const seen = stay ? [] : [...history.children].filter(item => item.key && item.offsetTop + item.offsetHeight > history.scrollTop && item.offsetTop < history.scrollTop + history.clientHeight)
     const line = seen.find(item => item.key === pressed?.key) ?? seen[0], held = line?.key, top = line?.getBoundingClientRect().top
-    const asks = view.rows.filter(row => row.choices?.length), ask = asks[0]
+    const asks = view.rows.filter(row => row.choices?.length), ask = asks.find(row => !row.aside)
     const rows = [], all = view.rows.filter(row => !row.choices?.length)
     const last = all.findLast(row => row.follows)
     for (let [n, row] of all.entries()) {
@@ -750,7 +762,7 @@ export function talk(view, thread, press, open, changed) {
         return start
     }])
     if (!rows.length && !thread?.new && view.reach !== "Here") rows.push(["empty", "away", () =>
-        node("p", "empty", "This session is not on this phone yet. It comes when your computer answers.")])
+        node("p", "empty", "This session isn't on this phone yet. It loads when your computer is back online.")])
     if (changed) replace(history)
     keep(history, rows)
     helping(view, press, open)
@@ -776,10 +788,10 @@ export function talk(view, thread, press, open, changed) {
         return item
     }]] : [])
     keep(el("tray"), ask ? [["ask", [ask, asks.length, view.reach], () => {
-        const item = question(ask, asks.length - 1, press)
-        if (view.reach !== "Here") item.querySelectorAll("button").forEach(button => button.disabled = true)
+        const item = question(ask, asks, press)
+        if (view.reach !== "Here") item.querySelectorAll("button:not(.minimize)").forEach(button => button.disabled = true)
         return item
-    }]] : [])
+    }]] : asks.length ? [["aside", asks, () => aside(asks, press)]] : [])
     const found = seek && [...history.children].find(item => item.key?.startsWith(seek))
     if (found) {
         seek = undefined

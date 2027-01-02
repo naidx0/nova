@@ -23,6 +23,7 @@ fn table(skills: &[(&str, &str)]) -> Screen {
 fn shows(s: &mut Screen) {
     s.press("#settings");
     s.press("#to-connections");
+    s.home();
     s.until("the skills", |s| !s.all("#skills").is_empty());
     s.press("#skills");
     s.until("what is known of them", |s| s.says(".skill").contains("Today"));
@@ -62,14 +63,14 @@ fn the_table_of_skills_says_what_each_is_for_where_it_works_since_when_and_how_o
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(400.0);
     let heads = |s: &Screen| s.each(".skill-heads button span");
-    assert_eq!(heads(&s), ["Name", "Added", "Used", "Words each session"], "all work everywhere: no column says it");
+    assert_eq!(heads(&s), ["Name", "Added", "Used", "Words per session"], "all work everywhere: no column says it");
     assert_eq!(names(&s), ["deploy", "letters", "tables"], "nobody used one yet, so by their names");
     assert_eq!(cell(&s, "letters", ".skill-what"), THREE[0].1);
     assert_eq!(cell(&s, "letters", ".of-added"), "Today");
     assert_eq!(cell(&s, "letters", ".of-adds"), "9", "the unit stands in the head");
     // It was here before anybody counted, and nobody knows what was then. The pointer says so, and not ten rows.
     assert_eq!(cell(&s, "letters", ".of-used"), "");
-    assert_eq!(title(&s, "letters", ".of-used"), "Not counted before 0.0.12");
+    assert_eq!(title(&s, "letters", ".of-used"), "Not tracked before version 0.0.12");
     // Numbers stand under each other, and under the end of what they are.
     for what in [".of-added", ".of-used", ".of-adds"] {
         let head = s.part(s.one(".skill-heads"), &format!("{what} button span"));
@@ -78,14 +79,14 @@ fn the_table_of_skills_says_what_each_is_for_where_it_works_since_when_and_how_o
         assert!((ends[0] - ends[1]).abs() < 0.6, "{what}: {ends:?}");
     }
     // Two buttons do two things and say which.
-    assert_eq!([s.says("#skills-add"), s.says("#overview")], ["Add a skill", "Overview"]);
+    assert_eq!((s.says("#skills-add"), s.all("#shop-shut").len()), ("Add a skill".into(), 1));
     // At 1200 there are as many, below that what is most asked for, and in half a window its name and when it was used.
     s.window.ui.set_viewport(1200.0, 900.0, 1.0);
     s.run(400.0);
     assert_eq!(heads(&s).len(), 4);
     s.window.ui.set_viewport(860.0, 900.0, 1.0);
     s.run(400.0);
-    assert_eq!(heads(&s), ["Name", "Words each session", "Last used"]);
+    assert_eq!(heads(&s), ["Name", "Words per session", "Last used"]);
     s.window.ui.set_viewport(480.0, 900.0, 1.0);
     s.run(400.0);
     assert_eq!(heads(&s), ["Name", "Last used"]);
@@ -137,11 +138,7 @@ fn a_head_sorts_the_skills_and_typing_finds_them() {
     s.types("sums table");
     assert_eq!(names(&s), ["tables"], "every word counts, wherever it stands");
     s.instead("nothing like it");
-    assert!(
-        names(&s).is_empty() && s.says(".shop-side").contains("Nothing is called that"),
-        "{}",
-        s.says(".shop-side")
-    );
+    assert!(names(&s).is_empty() && s.says(".shop-side").contains("No results"), "{}", s.says(".shop-side"));
     s.key(Key::Escape, Modifiers::default());
     assert_eq!((names(&s).len(), s.typed("#find-skills")), (3, ""));
 }
@@ -160,7 +157,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     takes(&mut s, "letters");
     takes(&mut s, "tables");
     let bar = s.says(".shop-bar");
-    assert!(bar.contains("2 chosen") && bar.contains("17 words in each session"), "{bar}");
+    assert!(bar.contains("2 selected") && bar.contains("17 words in every session"), "{bar}");
     s.press("[data-does=\"skills-in\"]");
     s.choose("In Shop");
     s.until("they are off there", |s| {
@@ -171,9 +168,9 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     s.until("they are away", |s| names(s) == ["deploy"]);
     s.run(600.0);
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");
-    assert_eq!(s.says("#skills .shop-end"), "1");
+    assert_eq!(s.window.nova.see::<super::Links>().0.borrow().skills.many(), 1);
     // They go from the list at once, and can come back as soon as the disk has it: until then it says "Removing".
-    s.until("both can come back", |s| s.each(".skill-went").iter().filter(|it| it.contains("Bring back")).count() == 2);
+    s.until("both can come back", |s| s.each(".skill-went").iter().filter(|it| it.contains("Restore")).count() == 2);
     for _ in 0..2 {
         s.key(Key::Char('z'), Modifiers::default());
         s.run(300.0);
@@ -186,7 +183,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     assert!(s.all(".shop-bar .centre-picked").is_empty() && names(&s).len() == 3);
     s.key(Key::Escape, Modifiers::default());
     s.run(200.0);
-    assert!(!s.all("#shop-every").is_empty(), "{}", s.says(".shop-side"));
+    assert!(!s.all("#shop-add").is_empty(), "{}", s.says(".shop-side"));
 }
 
 #[test]
@@ -242,7 +239,7 @@ fn of_three_hundred_skills_only_those_in_sight_are_drawn_and_the_keys_reach_the_
     let all: Vec<_> = (0..300).map(|n| (format!("skill-{n:03}"), format!("Something to know, number {n}"))).collect();
     let all: Vec<_> = all.iter().map(|(name, what)| (&**name, &**what)).collect();
     let mut s = table(&all);
-    assert_eq!(s.says("#skills .shop-end"), "300");
+    assert_eq!(s.window.nova.see::<super::Links>().0.borrow().skills.many(), 300);
     let drawn = names(&s).len();
     assert!((10..60).contains(&drawn), "{drawn}");
     s.key(Key::Down, Modifiers::default());
@@ -283,9 +280,9 @@ fn an_open_skill_says_what_is_in_it_what_it_costs_and_since_when() {
         "example.md",
         "scripts",
         "3 files",
-        "Each session reads",
+        "Added to every session",
         "9 words",
-        "When it is used",
+        "Added when used",
         "Added",
         "Today",
     ] {
@@ -454,19 +451,60 @@ fn apart() -> Screen {
 #[test]
 fn skills_that_only_one_agent_has_come_over_with_one_press() {
     let mut s = apart();
-    s.until("what only some agents have", |s| {
-        s.says("#next-skills").contains("Skills of Claude Code and CodexAll agents would have letters, pays and tables")
-    });
+    s.until("what only some agents have", |s| s.says("#next-skills").contains("Skills from Claude Code and Codex"));
+    let what = s.one("#next-skills .shop-what");
+    let gets = s.window.ui.attr(what, "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(gets.as_deref(), Some("Use them with every agent"));
+    assert_eq!(s.says("#skills-over"), "Import");
     shows_skills(&mut s);
     assert_eq!(names(&s), ["deploy"], "nothing came by itself");
     s.press("#skills-over");
     s.until("they are here", |s| names(s) == ["letters", "tables", "deploy"]);
-    s.until("one stays, and why", |s| s.says(".skills-ends").contains("pays did not come. A key is in it"));
+    s.until("one stays, and why", |s| s.says(".skills-ends").contains("Couldn't add pays. It contains a key"));
     assert!(s.all("#skills-over").is_empty(), "nothing more to bring");
+}
+
+/// "Not now" stood beside all that the page offers, and not beside the skills: they stood there for ever for whoever does
+/// not want them. The table of the skills still has them.
+#[test]
+fn skills_that_one_does_not_want_over_are_not_offered_again() {
+    let mut s = apart();
+    s.until("what only some agents have", |s| !s.all("#next-skills").is_empty());
+    s.press("#next-not-skills");
+    s.run(300.0);
+    // Nothing moves up under the pointer.
+    assert!(s.says(".shop-next").contains("Won't be suggested again"), "{}", s.says(".shop-side"));
+    assert!(s.all("#skills-over").is_empty());
+    s.over_nothing();
+    s.run(300.0);
+    assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
+    let mut s = s.again();
+    s.press("#settings");
+    s.press("#to-connections");
+    shows_skills(&mut s);
+    s.until("the table has them", |s| !s.all("#skills-over").is_empty());
+    s.home();
+    assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
+}
+
+/// One that cannot come said so on the first page for ever, and nothing there took it away.
+#[test]
+fn a_skill_that_cannot_come_is_told_once_and_not_for_ever() {
+    let mut s = apart();
+    s.until("what only some agents have", |s| !s.all("#skills-over").is_empty());
+    s.press("#skills-over");
+    s.until("one stays, and why", |s| s.says(".shop-next").contains("Couldn't add pays. It contains a key"));
+    s.press("#next-not-skills");
+    s.over_nothing();
+    s.run(300.0);
+    assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
+    shows_skills(&mut s);
+    assert!(s.says(".skills-ends").contains("Couldn't add pays. It contains a key"), "the table still says it");
 }
 
 fn shows_skills(s: &mut Screen) {
     // What could come over can be known before what is here.
+    s.home();
     s.until("the skills", |s| !s.all("#skills").is_empty());
     s.press("#skills");
     s.until("the table", |s| !names(s).is_empty());

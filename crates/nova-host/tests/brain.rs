@@ -403,7 +403,11 @@ Content-Disposition: attachment; filename=\"../a plan.pdf\"\nContent-Transfer-En
 impl Post {
     /// The letters of this talk.
     async fn letters(&mut self, title: &str) -> Vec<brain::Entry> {
-        let all = self.stream(Which::Open).await.talks;
+        // Of sixty that came one after the other the first is on no page of fifty.
+        let look = Look { count: 100, ..Look::default() };
+        let GotBrain::Stream(Stream { talks: all, .. }) = self.asked(AskBrain::Look(look)).await else {
+            panic!("no stream")
+        };
         let id = all.iter().find(|it| it.title == title).unwrap_or_else(|| panic!("{all:?}")).id;
         let GotBrain::Talk { entries, .. } = self.asked(AskBrain::Talk(id)).await else { panic!("no talk") };
         entries
@@ -438,7 +442,7 @@ async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_
     assert_eq!(files.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["../a plan.pdf"]);
     assert_eq!(first, GotBrain::Files { letter, files: files.clone() });
     let other = s.no(AskBrain::CardFiles(nova_model::DecisionId::new())).await;
-    assert_eq!(other, "This letter is not here any more.");
+    assert_eq!(other, "This email no longer exists.");
     assert!(!at.join("attached").exists(), "nothing is brought before somebody asks");
     let file = files[0].clone();
     let ask = AskBrain::Attached { letter, file };
@@ -458,8 +462,8 @@ async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_
     std::fs::remove_dir_all(at.join("attached")).unwrap();
     assert_eq!(s.asked(ask).await, GotBrain::Attached(path));
     let gone = brain::Attached { part: "../../9".into(), ..files[0].clone() };
-    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This file is not there any more.");
-    assert_eq!(s.no(AskBrain::Files(i64::MAX)).await, "This letter is not here any more.");
+    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This file no longer exists.");
+    assert_eq!(s.no(AskBrain::Files(i64::MAX)).await, "This email no longer exists.");
     assert!(post.changes().is_empty() && post.sent().is_empty());
 }
 
@@ -1082,14 +1086,14 @@ async fn a_mailbox_that_is_only_cut_off_stays_with_its_letters_and_says_so() {
     let seen = s.stream(Which::Open).await;
     assert!(seen.open == 1 && sources(&seen).len() == 1, "{seen:?}");
     let wrong = |it: &Stream| it.feeds.iter().find(|it| it.kind == brain::Kind::Mail).unwrap().wrong.clone();
-    assert!(wrong(&seen).contains("switched off"), "{seen:?}");
+    assert!(wrong(&seen).contains("turned off"), "{seen:?}");
     // The password was changed there.
     post.password("other");
     s.w.ok(Act::Server(DoServer::Switch { id, on: true })).await;
     s.w.until("it does not work", |w| matches!(w.servers[&id].works, Works::No(_))).await;
     s.asked(AskBrain::Now).await;
     let seen = s.stream(Which::Open).await;
-    assert!(seen.open == 1 && !wrong(&seen).is_empty() && !wrong(&seen).contains("switched off"), "{seen:?}");
+    assert!(seen.open == 1 && !wrong(&seen).is_empty() && !wrong(&seen).contains("turned off"), "{seen:?}");
     // From the moment it works again nothing is wrong there, and nobody waits for the next round to hear that.
     post.password("abcd");
     s.w.ok(Act::Server(DoServer::Switch { id, on: false })).await;
@@ -1451,7 +1455,7 @@ async fn that_github_did_not_say_what_is_new_is_said_and_nothing_new_is_no_refus
     let well = Some(String::new());
     assert_eq!(looks(&mut s).await, well);
     assert_eq!(looks(&mut s).await, well, "nothing is new");
-    let refused = Some("GitHub did not say what is new. Nova asks again soon.".to_owned());
+    let refused = Some("Couldn't get updates from GitHub. Nova will try again soon.".to_owned());
     for then in [&one, &json!([])] {
         says("no", &one);
         assert_eq!(looks(&mut s).await, refused);
@@ -1602,7 +1606,7 @@ async fn a_transcript_that_cannot_be_read_once_stays_and_is_read_when_it_can_be(
 
     writes("Ada: The plums and the quinces go to Bo.\n", 2);
     may(0o000);
-    assert_eq!(finds(&mut s, "plums").await, (1, "Orchard.md cannot be read.".into()));
+    assert_eq!(finds(&mut s, "plums").await, (1, "Couldn't read Orchard.md.".into()));
     may(0o644);
     assert_eq!(finds(&mut s, "quinces").await, (1, String::new()));
 }

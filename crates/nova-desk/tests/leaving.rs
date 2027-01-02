@@ -79,16 +79,16 @@ fn where_it_can_go_on_and_what_stays_is_said_before_the_press() {
     let first = it.app.desk.ways_elsewhere(id).unwrap();
     assert_eq!(
         first.iter().map(|it| (&*it.name, &*it.says, it.goes)).collect::<Vec<_>>(),
-        [("Studio", "One moment", false)]
+        [("Studio", "Connecting", false)]
     );
     it.settle();
     assert_eq!(
         it.app.desk.ways_elsewhere(id).unwrap(),
         [
-            way(studio, "Studio", "Without .env and 3 more", ".env, id_rsa, prod.key and 1 more", true),
+            way(studio, "Studio", ".env and 3 more won't be moved", ".env, id_rsa, prod.key and 1 more", true),
             way(attic, "Attic", "Away", "", false),
             Way {
-                along: "With prod.key and 1 more from its commits".into(),
+                along: "Includes prod.key and 1 more from its commits".into(),
                 plan: true,
                 ..way(barn, "Barn", "", "", true)
             },
@@ -135,7 +135,7 @@ fn over_the_box_stands_where_it_goes_and_then_where_it_went() {
     it.settle();
     it.hosts[0].change(id, |it| it.mark = Mark::Working { work: Work::Think });
     it.goes(Some(Leaving::Waits), there);
-    assert_eq!(over(&it.app.desk, id), Some(("Goes to Studio when it is done".into(), String::new(), Next::Stays)));
+    assert_eq!(over(&it.app.desk, id), Some(("Moving to Studio when it's done".into(), String::new(), Next::Stays)));
     assert!(!it.app.desk.is_left(id), "until then one can write to it");
     it.app.desk.stay_here(id);
     it.settle();
@@ -143,21 +143,21 @@ fn over_the_box_stands_where_it_goes_and_then_where_it_went() {
 
     it.hosts[0].change(id, |it| it.mark = Mark::Seen);
     it.goes(Some(Leaving::Goes), there);
-    assert_eq!(over(&it.app.desk, id), Some(("Goes to Studio".into(), String::new(), Next::Stays)));
+    assert_eq!(over(&it.app.desk, id), Some(("Moving to Studio".into(), String::new(), Next::Stays)));
     it.goes(Some(Leaving::Closed), there);
-    let says = "It begins there as soon as that computer answers".to_owned();
-    assert_eq!(over(&it.app.desk, id), Some(("Goes to Studio".into(), says, Next::Back)));
+    let says = "Starts as soon as that computer responds".to_owned();
+    assert_eq!(over(&it.app.desk, id), Some(("Moving to Studio".into(), says, Next::Back)));
     assert!(it.app.desk.is_left(id));
     it.goes(Some(Leaving::Lost), there);
-    let says = "Studio is not paired any more. It may go on there too".to_owned();
-    assert_eq!(over(&it.app.desk, id), Some(("Goes to Studio".into(), says, Next::Here)));
+    let says = "Studio was removed from Nova. It may still run there".to_owned();
+    assert_eq!(over(&it.app.desk, id), Some(("Moving to Studio".into(), says, Next::Here)));
     assert!(it.app.desk.is_left(id), "nobody writes until the person lets it go on here");
     it.hosts[0].left.clear();
     it.app.desk.stay_here(id);
     it.settle();
     assert!(matches!(it.hosts[0].left[..], [(of, new, None)] if of == id && new == there), "{:?}", it.hosts[0].left);
     it.goes(Some(Leaving::Went), there);
-    assert_eq!(over(&it.app.desk, id), Some(("Went on at Studio".into(), String::new(), Next::Leads(Some(there)))));
+    assert_eq!(over(&it.app.desk, id), Some(("Continued on Studio".into(), String::new(), Next::Leads(Some(there)))));
     it.goes(Some(Leaving::Went), ThingId::new());
     assert_eq!(over(&it.app.desk, id).unwrap().2, Next::Leads(None), "it is not seen from here");
     it.goes(None, there);
@@ -187,10 +187,10 @@ fn in_the_list_the_one_that_was_left_says_where_it_went() {
     let says = |it: &Pair| it.app.desk.entry(id).map(|it| (it.line, it.left)).unwrap();
     for (way, left) in [
         (Some(Leaving::Waits), None),
-        (Some(Leaving::Goes), Some("Goes to Studio")),
-        (Some(Leaving::Closed), Some("Goes to Studio")),
-        (Some(Leaving::Lost), Some("Goes to Studio")),
-        (Some(Leaving::Went), Some("Went on at Studio")),
+        (Some(Leaving::Goes), Some("Moving to Studio")),
+        (Some(Leaving::Closed), Some("Moving to Studio")),
+        (Some(Leaving::Lost), Some("Moving to Studio")),
+        (Some(Leaving::Went), Some("Continued on Studio")),
         (None, None),
     ] {
         it.goes(way, ThingId::new());

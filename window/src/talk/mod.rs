@@ -1,6 +1,7 @@
 //! A talk: its rows, of which only those near the eye exist, over their end the box, and in that a question.
 
 mod activity;
+pub mod aside;
 mod ask;
 pub mod by_page;
 mod chart;
@@ -8,6 +9,10 @@ pub mod compose;
 pub mod crew;
 pub use crew::Watched;
 pub use passed::chosen_blocks;
+#[cfg(test)]
+mod aside_tests;
+#[cfg(test)]
+mod at_end_tests;
 #[cfg(test)]
 mod beat_tests;
 #[cfg(test)]
@@ -65,6 +70,8 @@ mod back_read_tests;
 #[cfg(test)]
 mod back_tests;
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod long_tests;
 pub mod may;
 mod opened;
@@ -115,6 +122,8 @@ mod ask_tests;
 #[cfg(test)]
 mod chapters_tests;
 #[cfg(test)]
+mod compacts_tests;
+#[cfg(test)]
 mod opened_tests;
 #[cfg(test)]
 mod passed_tests;
@@ -124,6 +133,8 @@ mod slider;
 mod sources;
 #[cfg(test)]
 mod sources_tests;
+#[cfg(test)]
+mod stopped_tests;
 #[cfg(test)]
 mod story_tests;
 #[cfg(test)]
@@ -386,6 +397,9 @@ pub struct Talk {
     question: NodeId,
     /// So high a card of questions stands over the box.
     card: f32,
+    /// And all that waits there. What waits became its line in this picture, or the other way.
+    asks_high: f32,
+    turned: bool,
     /// The field and what stands behind its caret.
     field: NodeId,
     quiet: NodeId,
@@ -393,6 +407,8 @@ pub struct Talk {
     eye: Rc<Eye>,
     /// The line that was pressed just now, where it stood and how high it was.
     pressed: Option<(NodeId, f32, f32)>,
+    /// It is the last line of the talk, right over the box, and what it opens is the new end.
+    at_end: bool,
     /// The row of the line that was pressed last. It can be drawn anew, and is the same one all the same.
     line_row: Option<RowId>,
     /// Its line stood for one step alone, and that step takes its place: its row is another one, and nothing is known of that yet.
@@ -404,6 +420,12 @@ pub struct Talk {
     shuts: f64,
     /// When that line was shut, until something new comes or the person goes elsewhere: nothing goes to the end for it.
     was_shut: Option<f64>,
+    /// How the rows stood from that of the opened line to the end, until something new came there. Not only the last one: who helps
+    /// stays at the end as long as they work, and what comes next stands over them.
+    had: Vec<(RowId, u32)>,
+    news: bool,
+    /// All that came since is in sight together with that line, and the talk goes on with what comes.
+    along: bool,
     /// When rows came or went last.
     changed: f64,
     /// When the talk got shorter than the place where somebody reads further up. Free room under it keeps their row, and they see its
@@ -510,7 +532,7 @@ impl Talk {
                 on:dragleave={|doc: &mut Document, ev: &mut Event| doc.remove_class(ev.current, "talk-takes")}
                 on:drop={move |doc: &mut Document, ev: &mut Event| given::dropped(doc, ev, thing)}>
                 <div ref={&mut fades} class="talk-fades"></div>
-                <div ref={&mut scroll} class="talk-scroll scrolls" role="log" aria-label="Conversation"
+                <div ref={&mut scroll} class="talk-scroll scrolls" role="log" aria-label="Session"
                     on:scroll={move |doc: &mut Document, ev: &mut Event| {
                         let (y, most) = (doc.node(ev.current).scroll.y, doc.max_scroll(ev.current).y);
                         let (was, ends) = (seen.y.get(), most - seen.room.get() - y < 2.0);
@@ -541,7 +563,7 @@ impl Talk {
                 <div ref={&mut back}></div>
                 <div ref={&mut came}></div>
                 <div ref={&mut dock} class="dock"></div>
-                <button ref={&mut to_end} class="glass clear icon to-end" title="To the end" aria-label="To the end" on:click={move |doc: &mut Document, _: &mut Event| {
+                <button ref={&mut to_end} class="glass clear icon to-end" title="Scroll to bottom" aria-label="Scroll to bottom" on:click={move |doc: &mut Document, _: &mut Event| {
                     by_page::to_end(doc, &goes);
                     soon(doc, |n| n.focus_box());
                 }}><i:arrow-down/></button>
@@ -623,16 +645,31 @@ impl Talk {
 }
 
 #[cfg(test)]
-thread_local! { static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How often a talk asked before a picture who works.
+    pub static ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Where what waits for the person stands at this box.
+fn place_id(thing: ThingId) -> String {
+    format!("at-box-{thing}")
+}
 
 impl Talk {
     /// It came from the talk, or it went and what stands over it comes down onto the box.
-    fn over_card(&mut self, doc: &mut Document, high: f32) {
-        let was = std::mem::replace(&mut self.card, high);
+    /// `all`: so high stands all that waits there. What becomes its line, or comes out of it, takes them along as well.
+    fn over_card(&mut self, doc: &mut Document, high: f32, all: f32) {
+        let (was, had) = (std::mem::replace(&mut self.card, high), std::mem::replace(&mut self.asks_high, all));
         crate::shown::card::lands(doc);
-        if high == 0.0 && was > 0.0 && self.at_once != f64::INFINITY && !crate::pace::at_once(doc) {
+        let by = match () {
+            () if std::mem::take(&mut self.turned) => all - had,
+            () if high == 0.0 => -was,
+            () => 0.0,
+        };
+        if by != 0.0 && self.at_once != f64::INFINITY && !crate::pace::at_once(doc) {
             for node in doc.query_all_in(self.dock, ".over-lines, .box-above").unwrap_or_default() {
-                crate::glide::goes(doc, node, Vec2::new(0.0, -was), crate::glide::SLIDES);
+                crate::glide::goes(doc, node, Vec2::new(0.0, by), crate::glide::SLIDES);
             }
         }
     }
@@ -836,7 +873,7 @@ impl Talk {
         let stands = |it: &Row| now.contains(&it.0.item);
         // Who opened a line reads there: the first row that they see stays where it is.
         let top = doc.offset_in(self.scroll, doc.root()).y - 0.5;
-        if self.eye.opened.get().is_some()
+        if self.reads_there()
             && let Some(it) = all.iter().find(|it| stands(it) && it.2 >= top)
         {
             return Some((it.0, it.2));
@@ -847,6 +884,13 @@ impl Talk {
             all.truncate(gone);
         }
         all.into_iter().rev().find(stands).map(|it| (it.0, it.2))
+    }
+
+    /// This line is under the last words of the talk, and nothing stands under it.
+    fn is_last(&self, doc: &Document, line: NodeId) -> bool {
+        let row = doc.closest(line, ".told").and_then(|_| doc.closest(line, ".talk-row"));
+        let down = |it| doc.offset_in(it, self.scroll).y;
+        row.is_some_and(|row| down(self.end) - down(row) - doc.box_size(row).h < ONE)
     }
 
     /// The line that was pressed last, in the row that took the place of its own.
@@ -871,6 +915,45 @@ impl Talk {
         }
     }
 
+    /// Who opened a line at the end reads there, and nothing leads away from it. What comes after that has to be seen all the same:
+    /// once it has room together with that line the talk goes on with its end, as it did before.
+    fn reads_there(&self) -> bool {
+        self.eye.opened.get().is_some() && !self.along
+    }
+
+    /// Whether it goes on with what came after a line was opened. Nothing moves while words are marked or a hand is at the wheel.
+    fn goes_along(&self, doc: &mut Document, nova: &Nova, end: f32) -> bool {
+        let Some(line) = self.eye.opened.get().filter(|it| doc.is_attached(*it)) else { return self.along };
+        if !self.along && (!self.news || self.pressed.is_some() || self.keeps.is_some()) {
+            return false;
+        }
+        let at = doc.rect(self.scroll).raw();
+        let marked = |it: &stencil_ui::gfx::Rect| it.x < at.x + at.w && at.x < it.x + it.w;
+        if stencil_ui::input::selection_rects(doc).iter().any(marked) {
+            return false;
+        }
+        // How high it is what it opened is known only then.
+        let rests = [(self.at_once + SOON) * 1_000.0, self.eye.turned.get().map_or(0.0, |it| it + HAND)];
+        let rests = rests.into_iter().fold(0.0, f64::max);
+        if !self.along && doc.now < rests {
+            doc.wake_at(rests);
+            return false;
+        }
+        // Where the talk ends is not known before the list has heard how high the newest row is, and that is a picture later.
+        if !self.along && !self.knows_rows(doc) {
+            doc.wake_at(doc.now);
+            return false;
+        }
+        // Nothing has to move for it, or that line is in sight too once the talk has gone to its end.
+        let stands = end - doc.node(self.scroll).scroll.y < 0.5;
+        self.along || stands || doc.offset_in(line, self.scroll).y - end >= TOP * nova.larger()
+    }
+
+    fn knows_rows(&self, doc: &Document) -> bool {
+        let rows = doc.mounted_items(self.list).map(|it| doc.item_extent(self.list, it));
+        rows.filter_map(|it| Some(doc.box_size(it.element?).h - it.px)).all(|it| it.abs() < 0.5)
+    }
+
     /// The line that was pressed last is open.
     fn reads_line(&self, doc: &Document) -> bool {
         let row = self.line_row.and_then(|id| {
@@ -891,7 +974,7 @@ impl Talk {
     fn stays(&mut self, doc: &mut Document, end: f32, part: f32, shuts: bool) {
         let y = doc.node(self.scroll).scroll.y;
         // Who opened something reads there, and nothing leads away from it.
-        let reads = shuts || self.eye.opened.get().is_some() || self.pressed.is_some();
+        let reads = shuts || self.reads_there() || self.pressed.is_some();
         let mut to = if reads { y.min(end) } else { end }.max(0.0);
         let mut over = self.over_it;
         // Who was led to something further up in this same picture stays there.
@@ -1133,8 +1216,7 @@ impl Area for Talk {
                 })
             });
         let lent = news.own::<crate::windows::Lending>() || news.own::<crate::pages::Web>();
-        let own = news.own::<ask::Mine>()
-            || news.own::<Looks>()
+        let own = news.own::<Looks>()
             || news.own::<sees::Sees>()
             || news.own::<voice::Voice>()
             || crate::fresh::changed(news)
@@ -1161,6 +1243,9 @@ impl Area for Talk {
                 }
             }
         }
+        // A step that runs says more, and its row is the same one.
+        let more = |show: &Show| matches!(show, Show::Says(it) | Show::Thinks(it) if *it == thing);
+        self.news |= self.reads_there() && news.any(more);
         if !news.any(mine) && !own {
             return;
         }
@@ -1182,6 +1267,7 @@ impl Area for Talk {
             }
             let high = doc.rect(line.0).raw().h;
             (self.pressed, self.at_once, self.softly) = (Some((line.0, line.1, high)), nova.clock, nova.clock + SOON);
+            self.at_end = self.is_last(doc, line.0);
             self.line_row = doc.closest(line.0, ".talk-row").and_then(|it| rows::line_of(doc, it)).map(|it| it.0);
             let step = nova.desk.gave_place(thing).filter(|it| self.line_row == Some(it.0));
             self.gave_place = step.is_some();
@@ -1203,14 +1289,23 @@ impl Area for Talk {
                 *id = step.filter(|it| it.0 == *id).map_or(*id, |it| it.1);
             }
         }
+        let from = |line: Option<RowId>| {
+            let mut all: Vec<_> = nova.desk.row_ids(thing).rev().take_while(|it| Some(it.0) != line).collect();
+            all.extend(nova.desk.row_ids(thing).rev().nth(all.len()));
+            all
+        };
         if let Some(did) = did {
             self.eye.opened.set(line.map(|it| it.0));
+            (self.had, self.news, self.along) = (line.map_or(vec![], |_| from(self.line_row)), false, false);
             self.leaves = if did.leaves { nova.clock + SOON } else { 0.0 };
         }
         if sent {
             self.eye.follows.set(true);
             self.was_shut = None;
             self.eye.opened.set(None);
+        }
+        if !self.news && self.reads_there() {
+            self.news = from(self.line_row) != self.had;
         }
         // The turn before goes into its line with the message that comes, in one movement.
         let had = |it: &RowId| it.part == nova_desk::Part::Live && nova.desk.row_ids(thing).all(|row| row.0 != *it);
@@ -1297,7 +1392,7 @@ impl Area for Talk {
             // While a line that was shut gets lower, rows come and go for that alone. What somebody says or does under it is new at
             // once: nothing else may come after it, and who reads the end would not see it.
             let new = || {
-                let last = nova.desk.row_ids(thing).last();
+                let last = nova.desk.row_ids(thing).next_back();
                 last.is_some_and(|(it, _)| self.all.iter().all(|was| was.item != it.item))
             };
             if self.keeps_up.is_some() && new() {
@@ -1386,7 +1481,10 @@ impl Area for Talk {
         }
         #[cfg(test)]
         DRAWS.set(DRAWS.get() + 1);
-        self.asked.turn(nova, thing);
+        if self.asked.turn(nova, thing) {
+            // Where the talk ended over it, its words stay as they are, and what comes next takes the room that it left.
+            (self.turned, self.leaves) = (true, self.leaves.max(nova.clock + SOON));
+        }
         crate::reach::back(doc, self.back, nova, thing);
         trace::back(doc, self.came, nova, thing);
         let it = compose::draw(doc, self.dock, nova, thing, &self.asked);
@@ -1406,7 +1504,7 @@ impl Area for Talk {
             self.sent_item = nova.desk.said_waiting(thing).iter().map(|it| it.item).max_by_key(|it| it.0);
         }
         if self.glass {
-            let lines = ".question, .left-behind, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
+            let lines = ".question, .aside-line, .left-behind, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
             let line = first(doc, lines).is_some();
             doc.toggle_class(self.at, "talk-ends", line);
         }
@@ -1417,15 +1515,17 @@ impl Area for Talk {
     /// counts it once more, and has the last word.
     fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
         self.ahead = None;
+        let near = crate::plans::near::beat(doc, nova, self.thing);
         let (y, since) = (doc.node(self.scroll).scroll.y, (nova.clock - self.clock).min(0.1));
-        let [end, high] = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova))?;
+        let goes = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova));
+        let Some([end, high]) = goes else { return near };
         let mut speed = self.speed;
         let left = glide((end - y).min(high), &mut speed, since);
         let to = if left > 0.5 { end - left } else { end };
         self.ahead = Some([y, to]);
         self.eye.y.set(to);
         doc.set_scroll(self.scroll, 0.0, to);
-        None
+        near
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
@@ -1544,8 +1644,10 @@ impl Area for Talk {
         // A card that waits there is as the box itself: the talk ends over it, and when it goes nothing of the talk comes down.
         let card = doc.query_all_in(self.question, ".over-card:not(.card-goes)").unwrap_or_default();
         let card = card.first().map_or(0.0, |it| doc.rect(*it).raw().h);
+        // So is the line of what was put aside: it can stand there for long, and nothing that comes is read through it.
+        let card = if self.asked.is_aside() { question } else { card };
+        self.over_card(doc, if self.asked.is_loose() || self.asked.is_aside() { card } else { 0.0 }, question);
         let question = question - card;
-        self.over_card(doc, if self.asked.is_loose() { card } else { 0.0 });
         let [says, line, left] = self.over_box.map(|it| it.filter(|it| doc.is_attached(*it)));
         let alone =
             line.or(left).is_some() && question + card < 1.0 && says.is_none_or(|it| doc.rect(it).raw().h < 1.0);
@@ -1596,7 +1698,7 @@ impl Area for Talk {
             || thought
             || nova.clock < self.leaves
             // Who opened a line reads there. New words can turn out lower than they were taken for, and nothing comes down for that.
-            || self.eye.opened.get().is_some()
+            || self.reads_there()
             || self.pressed.is_none() && (opened::goes_on(doc) || nova.clock < self.shuts);
         self.gives(doc, nova);
         self.names(doc);
@@ -1636,10 +1738,14 @@ impl Area for Talk {
             doc.set_scroll(self.scroll, 0.0, self.stood);
         }
         // What it does now has one place, as high as a thought of two lines. A step of one line leaves the rest of it free, and what
-        // comes there next moves nothing.
-        let works = doc.max_scroll(self.scroll).y > 0.5 && nova.desk.at_work(self.thing).is_some();
-        let newest = if works { self.newest(doc) } else { 0.0 };
-        let free = if newest > 0.0 { (PLACE * nova.larger() - newest / part).max(0.0) } else { 0.0 };
+        // comes there next moves nothing. Who works is asked last: to the desk it is a whole row of the list, for each picture.
+        let works = || {
+            #[cfg(test)]
+            ASKS.set(ASKS.get() + 1);
+            nova.desk.at_work(self.thing).is_some()
+        };
+        let newest = if doc.max_scroll(self.scroll).y > 0.5 { self.newest(doc) } else { 0.0 };
+        let free = if newest > 0.0 && works() { (PLACE * nova.larger() - newest / part).max(0.0) } else { 0.0 };
         let least = dock + free;
         let mut high = least;
         if high < self.air && self.at_once != f64::INFINITY {
@@ -1711,7 +1817,18 @@ impl Area for Talk {
             let ends = rect.y + rect.h - dock * part - room - now.h.min(high);
             let hides = open(doc, line) && ends - stood < shows.unwrap_or(ONE * part);
             let least = (ends - shows.unwrap_or(SHOWS * part)).max(rect.y + TOP * part);
-            let y = doc.node(self.scroll).scroll.y + now.y - if hides { stood.min(least) } else { stood };
+            let y = doc.node(self.scroll).scroll.y + now.y;
+            // Under what Nova said last that line is the end of the talk. All that it opens comes up over the box, and where that is
+            // more than half of the page the line stands in the middle: what was said is over it, what was done under it.
+            let middle = rect.y + (rect.h - dock * part - room) / 2.0;
+            let stands = if self.at_end && shows.is_none() && open(doc, line) {
+                stood.min((y - end).max(middle))
+            } else if hides {
+                stood.min(least)
+            } else {
+                stood
+            };
+            let y = y - stands;
             let lacks = y - doc.max_scroll(self.scroll).y;
             if !open(doc, line) {
                 self.shuts = nova.clock + SOON;
@@ -1738,10 +1855,11 @@ impl Area for Talk {
                 self.pressed = None;
             }
         }
+        self.along = self.goes_along(doc, nova, end);
         if self.keeps.is_none() {
             self.keeps = self.held.filter(|it| it.0 == nova.clock).map(|it| (it.1, it.2));
         } else {
-            let opened = self.eye.opened.get().is_some();
+            let opened = self.reads_there();
             self.held = self.keeps.filter(|_| opened).map(|it| (nova.clock, it.0, it.1));
         }
         self.was_shut = self.was_shut.filter(|at| self.eye.turned.get().is_none_or(|it| it <= *at));
@@ -1769,7 +1887,7 @@ impl Area for Talk {
                 self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
             });
         // It is shut again, or its line went, and the end is out of sight for all else that is open: one reads further up.
-        let was = self.eye.opened.replace(opened).is_some();
+        let was = self.eye.opened.replace(opened).is_some() && !self.along;
         if was && opened.is_none() && nova.clock >= self.leaves && end - self.eye.y.get() > ONE * part {
             self.eye.follows.set(false);
         }
@@ -1806,7 +1924,7 @@ impl Area for Talk {
             self.gone = gone;
             doc.style(if self.glass { self.at } else { self.fades }).var("--gone", &format!("{gone}px"));
         }
-        let up = !self.eye.follows.get() || opened.is_some();
+        let up = !self.eye.follows.get() || self.reads_there();
         doc.toggle_class(self.at, "looks-up", up && end - y > FAR * part);
         doc.toggle_class(self.at, "before-the-end", up && end - y > part);
         doc.toggle_class(self.at, "goes-under", up && end - y > UNDER * part);
@@ -1842,7 +1960,7 @@ impl Area for Talk {
         }
         // Then it is a line at the most, and who shut it has it under the pointer.
         shuts |= self.was_shut.is_some();
-        if !self.eye.follows.get() || opened.is_some() || shuts || end - y < 0.5 {
+        if !self.eye.follows.get() || self.reads_there() || shuts || end - y < 0.5 {
             if ahead.is_some() {
                 self.eye.y.set(y);
                 doc.set_scroll(self.scroll, 0.0, y);
@@ -1884,7 +2002,9 @@ impl Area for Talk {
         }
     }
 
-    fn leaves(&mut self, _: &mut Document, nova: &Nova) {
+    fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        let thing = self.thing;
+        soon(doc, move |n| crate::plans::near::gone(n, thing));
         let mut all = nova.see::<Places>().0.borrow_mut();
         match self.back_to.or(self.stands) {
             Some(it) => _ = all.insert(self.thing, it),

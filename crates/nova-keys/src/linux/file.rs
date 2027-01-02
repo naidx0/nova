@@ -42,7 +42,7 @@ impl Kept {
         if file.metadata().map_err(|_| NO_ANSWER)?.mode() & 0o077 != 0 {
             let at = self.0.display();
             return Err(format!(
-                "Others on this computer can read the keys of Nova, so it does not use them. To close them: chmod 600 {at}"
+                "Other users on this computer can read Nova's keys, so Nova won't use them. To fix this: chmod 600 {at}"
             ));
         }
         let mut bytes = Zeroizing::new(vec![]);

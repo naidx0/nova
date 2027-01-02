@@ -98,7 +98,9 @@ impl Canvas {
 		surf.glyph_scale = device_scale;
 		#[cfg(windows)]
 		{
-			surf.lcd = scale == device_scale && window.is_none_or(|w| w.lcd);
+			// Nova: none at all ([`crate::set_subpixel_letters`]).
+			let may = crate::SUBPIXEL.load(std::sync::atomic::Ordering::Relaxed);
+			surf.lcd = may && scale == device_scale && window.is_none_or(|w| w.lcd);
 			surf.lcd_opaque = (surf.lcd && c.0[3] == 1.0).then_some(surf.bounds);
 		}
 		self.damage.root_reads.clear();
@@ -135,6 +137,7 @@ impl Canvas {
 		let damaged = self.plan_deferred(&cx, sh, &mut surf, [w, h], origin, scale);
 		self.bufs.prims.truncate(self.bufs.prim_count);
 		self.bufs.runs.entries.truncate(self.bufs.runs.cursor);
+		self.timings.opaque = surf.opaque_pixels;
 		self.emit(surf);
 		if let Some(origin) = drawable {
 			// A fresh drawable can serve as the frame only if the last pass

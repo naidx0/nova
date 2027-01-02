@@ -31,9 +31,9 @@ use crate::start::Icon;
 
 /// What is asked of the engine here has numbers from here on.
 pub const MINE: u64 = 1 << 47;
-const NOT_GIVEN: &str = concat!(hello!(), " did not open, so nothing went");
-const OVER: &str = "That computer does not wait any more. Press there again";
-const BRINGS: &str = "Bring over";
+const NOT_GIVEN: &str = concat!(hello!(), " didn't confirm, so nothing was sent");
+const OVER: &str = "The request expired. Try again on that computer.";
+const BRINGS: &str = "Import";
 /// So many stand there without a press.
 const FEW: usize = 8;
 
@@ -177,13 +177,13 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
         }
         let name = d.nick(at);
         let (says, next, came) = match there.map(|it| (&it.is, &it.has)) {
-            Some((Is::Opens(_), _)) => (concat!(hello!(), " asks you first").into(), Some("Cancel"), false),
-            Some((Is::Asks(..), _)) => (format!("Say yes on {name}"), Some("Cancel"), false),
-            Some((Is::Came(0, 0), _)) => ("All passwords are here already".into(), None, true),
+            Some((Is::Opens(_), _)) => (concat!(hello!(), " will ask you first").into(), Some("Cancel"), false),
+            Some((Is::Asks(..), _)) => (format!("Approve on {name}"), Some("Cancel"), false),
+            Some((Is::Came(0, 0), _)) => ("You already have all passwords".into(), None, true),
             Some((Is::Came(new, lost), _)) => (fitted(*new, *lost), None, true),
             Some((Is::Wrong(why), _) | (Is::Rests, Some(Err(why)))) => (why.clone(), Some("Try again"), false),
             Some((Is::Rests, Some(Ok(has)))) => match has.new(&its.settled) {
-                (_, 0) => ("No passwords are saved there".into(), None, false),
+                (_, 0) => ("No passwords saved there".into(), None, false),
                 (0, _) => ("No new passwords".into(), None, true),
                 (new, all) => (count(new, if new == all { "passwords" } else { "new passwords" }), Some(BRINGS), false),
             },
@@ -231,7 +231,9 @@ pub fn bring(nova: &mut Nova, road: &str) {
         return;
     }
     // Before anybody goes to the other computer: what comes is sealed at once, and nobody has to come back for that.
-    signed::seals(nova, |n, opened| {
+    signed::seals(nova, true, |n, opened| {
+        let locks = signed::logins(n).can_seal();
+        let opened = opened.and_then(|()| if locks { Ok(()) } else { Err(nova_pages::ONLY_LOCKED.into()) });
         let its = n.my::<Crossing>();
         its.opens = false;
         let all = its.there.iter_mut().filter_map(|(road, it)| match &mut it.is {
@@ -254,7 +256,7 @@ fn begins(nova: &mut Nova, road: &str, mut only: Vec<u64>, opened: Result<(), St
             return Is::Rests;
         }
     }
-    let new = || Asking::new().ok_or_else(|| "This computer gave no random numbers. Try again".to_owned());
+    let new = || Asking::new().ok_or_else(|| "Something went wrong. Try again".to_owned());
     match opened.and_then(|()| new()) {
         Err(why) => Is::Wrong(why),
         Ok(it) => {
@@ -280,7 +282,7 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
         let has = match got {
             Ok(Got::Passwords(GotPasswords::Which(marks))) => Ok(which(nova, marks)),
             Ok(Got::Passwords(GotPasswords::Count(many))) => Ok(Has::Many(many)),
-            Ok(_) => Err("It did not say what it has".into()),
+            Ok(_) => Err("The other computer sent nothing".into()),
             Err(no) => Err(no.words),
         };
         let its = nova.my::<Crossing>();
@@ -306,22 +308,24 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
     let came = match got {
         Ok(Got::Passwords(GotPasswords::Sealed(sealed))) => asking.opens(&sealed).and_then(|all| {
             let names: Vec<_> = all.iter().map(|it| (it.origin.clone(), it.name.clone())).collect();
-            signed::logins(nova).keep_all(all).map(|(new, lost)| (names, new, lost))
+            signed::logins(nova).keep_all(all, true).map(|it| (names, it))
         }),
-        Ok(_) => Err("Something else came, and nothing was kept".into()),
+        Ok(_) => Err("Unexpected response. Nothing was saved.".into()),
         Err(no) => Err(no.words),
     };
     let is = match came {
-        Ok((mut names, new, lost)) => {
-            signed::doors(nova, &new);
+        Ok((mut names, nova_pages::Took { new, here, lost, coded, .. })) => {
+            // Of those that were here an import can have left them out of the list, when it was cut.
+            signed::doors(nova, &[new.clone(), here].concat());
             brings::done(nova);
             // What had no room is not here, and is still to come.
             let keys = signed::logins(nova);
+            names.retain(|it| !coded.contains(it));
             names.retain(|(door, name)| lost == 0 || keys.names(door).is_ok_and(|all| all.contains(name)));
             if let Some(me) = nova.see::<Crossing>().me.clone() {
                 settles(nova, names.iter().map(|(door, name)| mark(&me, door, name)));
             }
-            Is::Came(new.len(), lost)
+            Is::Came(new.len(), lost + coded.len())
         }
         Err(why) => Is::Wrong(why),
     };
@@ -484,12 +488,12 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     let pick = |it: &(String, String)| Pick {
         name: it.0.strip_prefix("https://").unwrap_or(&it.0).into(),
         under: it.1.clone(),
-        does: String::new(),
         on: !settled.contains(&its(it)),
+        ..Pick::default()
     };
     let (one, two) = all.split_at(first);
     let mut picks = vec![
-        Group { name: "Banks and mail", ticks: Ticks::All, open: true, all: one.iter().map(pick).collect() },
+        Group { name: "Banking and email", ticks: Ticks::All, open: true, all: one.iter().map(pick).collect() },
         Group {
             name: if first == 0 { "Sites" } else { "Other sites" },
             ticks: Ticks::All,
@@ -507,17 +511,17 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
 /// `why`: what was wrong with the last yes. That some could not be read stands there each time.
 fn question(name: &str, picks: Picks, unread: usize, why: Option<String>) -> Ask {
     let bad = why.is_some();
-    let mut line = why.unwrap_or_else(|| "They stay there, also after you remove that computer".into());
+    let mut line = why.unwrap_or_else(|| "They stay on that computer even if you remove it from Nova".into());
     if unread > 0 {
-        line = format!("{}. {} could not be read", line.trim_end_matches('.'), count(unread, "sites"));
+        line = format!("{}. {} couldn't be read", line.trim_end_matches('.'), count(unread, "sites"));
     }
     Ask {
         sign: Icon::Key,
-        title: format!("Give your passwords to {name}?"),
+        title: format!("Send your passwords to {name}?"),
         bad,
         line,
         picks: Some(picks),
-        yes: "Give",
+        yes: "Send",
         by_itself: true,
         does: Box::new(gives),
         ..Ask::default()
@@ -567,7 +571,7 @@ fn went(nova: &mut Nova, it: Went, took: bool) {
         return it.yes.ends(nova, Err(OVER.into()));
     }
     if it.stay > 0 {
-        nova.tell(format!("{} did not open and stayed here", count(it.stay, "passwords")));
+        nova.tell(format!("{} couldn't be unlocked and weren't sent", count(it.stay, "passwords")));
     }
     it.yes.ends(nova, Ok(()));
 }
@@ -613,5 +617,5 @@ pub fn left(nova: &mut Nova, road: &str) {
 /// Beside "Remove" of a computer: it keeps what it got.
 pub fn keeps(nova: &Nova, device: &str) -> Option<String> {
     let gave = &nova.see::<Crossing>().gave;
-    gave.contains(device).then(|| "It has passwords from here and keeps them".into())
+    gave.contains(device).then(|| "It has passwords from this computer and keeps them".into())
 }

@@ -19,7 +19,7 @@ use crate::talk::tests::hears;
 const WHY: [(&str, &str); 8] = [
     ("the light over words", ".talk-says, .step-lit"),
     ("the light along the line", ".edge-light"),
-    ("a sign", ".glyph, .gleam"),
+    ("a sign", ".glyph"),
     ("Nova's face", ".glyph"),
     ("a clock", ".clock, .digits"),
     ("the light over titles", ".session.busy .name, .session.busy .name-begins, .shines"),
@@ -190,10 +190,12 @@ fn while_a_hand_is_at_work_no_sign_goes_to_the_system() {
             s.press(".pane.on .field");
             seen(&mut s, &mut lends, 0.5, false);
         }
-        // Whatever takes them back.
+        // Whatever takes them back. That picture waits for the system only when no hand would feel it.
+        hand(&mut s, 0);
         s.window.rate.far = true;
         seen(&mut s, &mut lends, 0.05, false);
         assert!(!has(&lends));
+        assert_eq!(lends.as_ref().unwrap().hand, !goes, "while somebody {what}");
         s.window.rate.far = false;
         let mut went = false;
         for nth in 0..45 {

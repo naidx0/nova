@@ -7,6 +7,7 @@ in one job. `<commit>..<commit>` measures the second one instead of this. Withou
 `Test: windows:start:--git <commit>` counts and measures how often both start git, see window/tests/starts_git.py.
 `Test: windows:start:--begins <commit>` measures how soon both answer a letter and Enter, see window/tests/begins.py.
 `Test: windows:start:--list <commit>` measures what a list of 2,000 sessions costs in both, see window/tests/list_beside.py.
+`Test: windows:start:--list <commit> --talk` measures what a long talk costs in both, under the wheel and while words stream.
 `Test: windows:kit:test(name)` runs the tests of `window/vendor/stencil-gfx`."""
 import json, re, sys
 

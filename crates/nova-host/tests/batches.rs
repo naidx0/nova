@@ -189,7 +189,7 @@ async fn one_stop_ends_exactly_those_it_was_pressed_for() {
     p.w.say(p.boss, &[start("Done", "say 1"), waits, start("Late", "wait")].join("\n")).await;
     let (done, late) = (p.rests("Done").await, p.helper("Late").await);
     let (above, below) = (p.helper("Above").await, p.helper("Below").await);
-    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waits for")).await;
+    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waiting for")).await;
     p.w.say(p.boss, &start("Other", "wait")).await;
     let other = p.helper("Other").await;
     p.w.until("all are at it", |w| [above, below, late, other].iter().all(|id| w.thing(*id).busy())).await;
@@ -227,7 +227,7 @@ async fn one_stop_for_several_leaves_what_began_since_and_says_so() {
     p.w.ok(press(&[one, two], &tasks)).await;
     p.w.until("the other one ended", |w| stopped(w, two)).await;
     assert!(p.w.thing(one).busy(), "it goes on");
-    let says = "One had ended. What runs there now goes on.";
+    let says = "One had stopped. What runs there now continues.";
     p.w.until("the person reads it", |w| w.notes(p.boss).contains(&says)).await;
     let only = p.w.act(press(&[one], &tasks[..1])).await;
     let Outcome::No(no) = only else { panic!("{only:?}") };
@@ -300,7 +300,7 @@ async fn helpers_from_before_are_put_into_their_batches_once_from_what_stands_in
     let inside = "help h asks Explore | Check | Count again\nhelp h done Two";
     p.w.say(p.boss, &format!("{}\n{}\n{inside}", start("One", "say 1"), start("Two", "wait"))).await;
     let (one, two, check) = (p.rests("One").await, p.helper("Two").await, p.rests("Check").await);
-    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waits for")).await;
+    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waiting for")).await;
     // Written while nobody was started, and between two that were.
     p.w.say(p.boss, "say Nothing to do").await;
     p.w.until("it said so", |w| w.words(p.boss).contains(&"Nothing to do")).await;
@@ -432,7 +432,7 @@ async fn several_rounds_for_one_message_are_one_batch_and_a_message_in_between_i
     let (one, two, three) = (p.rests("One").await, p.rests("Two").await, p.helper("Three").await);
     let first = p.batch(one).id;
     assert_eq!([two, three].map(|id| p.batch(id).id), [first; 2]);
-    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waits for")).await;
+    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waiting for")).await;
     p.w.say(p.boss, &start("Four", "say 4")).await;
     let four = p.rests("Four").await;
     let second = p.batch(four).id;

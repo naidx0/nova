@@ -120,13 +120,14 @@ fn act_kind(act: &Act) -> usize {
         Act::TakeBackMoment { .. } => 72,
         Act::Batch { .. } => 73,
         Act::Board { .. } => 74,
+        Act::Heads { .. } => 80,
         Act::StartNow { .. } => 75,
         Act::KeepJob { .. } => 76,
         Act::GoElsewhere { .. } => 77,
         Act::Bring { .. } => 78,
     }
 }
-const ACTS: usize = 80;
+const ACTS: usize = 81;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -291,6 +292,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             let skill = nova_model::SkillId::Home("notes".into());
             Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill, is: None }
         }
+        80 => Act::Heads { id: thing, heads: nova_model::Sorted { hand: vec![SECRET.into()], ..Default::default() } },
         74 => Act::Board { id: thing, board: nova_model::Board { on: true, at: 1 } },
         73 => Act::Batch {
             batch: BatchId(id),
@@ -435,7 +437,9 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         }),
         42 => Get::Passwords(match luck.to(4) {
             0 => AskPasswords::Count { road: "the second".into() },
-            1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new(), only: vec![] } },
+            1 => {
+                AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new(), only: vec![] } }
+            }
             2 => AskPasswords::Leave(id),
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),

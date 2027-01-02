@@ -1,9 +1,11 @@
 //! What an agent did, in few words. And what keeps odd text from doing harm.
 
 use base64::Engine;
+use memchr::{memchr2, memmem};
 use nova_model::{Changes, INKED, Ink, Proven, Rights, Step, StepState, Tool, files};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     fmt::Write,
     fs,
@@ -102,9 +104,9 @@ pub fn opens_outside(command: &str) -> Option<Away> {
 /// Why a program did not open an old talk, when that is only because the talk is not there, not for this folder, or because it
 /// opens none at all. For any other reason nobody knows whose it was.
 pub fn talk_is_gone(why: &str) -> bool {
-    why.contains(" does not have this talk any more")
-        || why.contains(" does not go on with this talk in this folder")
-        || why.contains(" can't go on with an old talk.")
+    why.contains(" no longer has this session")
+        || why.contains(" can't resume this session in this folder")
+        || why.contains(" can't resume old sessions.")
 }
 
 /// In `Start::resume` before the name of a session that Nova did not begin. Its program goes on in a copy, and until that has
@@ -129,7 +131,7 @@ pub fn is_copy(original: &str, now: &str) -> bool {
 
 /// Said when it is none.
 pub fn no_copy(label: &str) -> String {
-    format!("{label}{NO_COPY} Nova stopped it, so that nothing goes into the original.")
+    format!("{label}{NO_COPY} Nova stopped it to keep the original safe.")
 }
 
 const NO_COPY: &str = " made no copy of this session.";
@@ -162,7 +164,7 @@ pub(crate) fn no_such_talk(said: &str, talk: &str) -> bool {
 
 /// Why a program did not start. That another account is signed in stays as it is said, so that the host knows it.
 pub(crate) fn no_start(label: &str, said: &str) -> String {
-    if nova_model::other_account(said) { said.into() } else { format!("{label} did not start: {said}") }
+    if nova_model::other_account(said) { said.into() } else { format!("{label} didn't start: {said}") }
 }
 
 fn first(rest: &str) -> &str {
@@ -294,19 +296,23 @@ pub(crate) fn plain(text: &str) -> String {
 }
 
 /// Without terminal colours, and otherwise as it was printed. Of a line written over itself only the last state.
-fn bare(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(char) = chars.next() {
-        match char {
-            '\u{1b}' if chars.next() == Some('[') => _ = chars.find(|end| ('@'..='~').contains(end)),
-            '\u{1b}' => {}
-            '\r' if chars.peek().is_none_or(|next| *next == '\n') => {}
-            '\r' => out.truncate(out.rfind('\n').map_or(0, |at| at + 1)),
-            _ => out.push(char),
+fn bare(text: &str) -> Cow<'_, str> {
+    let (mut out, mut from) = (String::new(), 0);
+    while let Some(at) = memchr2(b'\x1b', b'\r', &text.as_bytes()[from..]) {
+        let (plain, rest) = text[from..].split_at(at);
+        out.push_str(plain);
+        let mut rest = rest.chars();
+        if rest.next() == Some('\r') {
+            if !matches!(rest.clone().next(), None | Some('\n')) {
+                out.truncate(out.rfind('\n').map_or(0, |at| at + 1));
+            }
+        } else if rest.next() == Some('[') {
+            rest.find(|end| ('@'..='~').contains(end));
         }
+        from = text.len() - rest.as_str().len();
     }
-    out
+    // Most of what commands print has neither of them, and is not copied.
+    if from == 0 { text.into() } else { (out + &text[from..]).into() }
 }
 
 /// So much of what a call gave is kept with it.
@@ -473,13 +479,13 @@ pub(crate) fn hunks(diff: &str) -> String {
 
 fn found_lines(lines: Vec<String>) -> String {
     let (mut size, mut out) = (0, vec![]);
-    for line in lines {
+    for line in &lines {
         size += line.len() + 1;
         if size > OUT {
             out.push("@@ And more".into());
             break;
         }
-        out.push(bare(&line));
+        out.push(bare(line));
     }
     out.join("\n")
 }
@@ -529,76 +535,88 @@ pub fn ran(command: &str, output: &str, exit: Option<i64>) -> String {
 
 /// Whether what a command printed counts all of its tests, says that none failed, and holds nothing that speaks against it. That is
 /// all that one can go by when a `| tail` stands between the tests and how they ended.
-fn counts_all(output: &str) -> bool {
-    tests(output).is_some_and(|it| it.whole && it.failed == 0 && it.passed > 0)
+fn counts_all(it: &Tests) -> bool {
+    it.whole && it.failed == 0 && it.passed > 0
 }
 
 /// What says that a command that is over went well. `known`: its agent says how it ended.
 pub fn proven(output: &str, known: bool) -> Proven {
-    match (counts_all(output), known) {
-        (true, _) => Proven::Count,
-        (_, true) => match tests(output) {
-            Some(it) if it.strange => Proven::Strange,
-            Some(it) if !it.clean => Proven::Unsure,
-            _ => Proven::Exit,
-        },
+    match (tests(output), known) {
+        (Some(it), _) if counts_all(&it) => Proven::Count,
+        (Some(it), true) if it.strange => Proven::Strange,
+        (Some(it), true) if !it.clean => Proven::Unsure,
+        (_, true) => Proven::Exit,
         _ => Proven::Nothing,
     }
 }
 
+/// What says anywhere in a line that something failed.
+const SAYS: [&str; 11] = [
+    " target failed",
+    " targets failed",
+    " did not run",
+    "not met",
+    ": *** ",
+    "not reached",
+    "does not meet",
+    "panicked at",
+    "core dumped",
+    "BUILD FAIL",
+    "Segmentation fault",
+];
+
 /// Whether this line says that something failed: "FAIL src/till.test.ts", "Error: no tax", "npm error code 1", "exit 1", and that
 /// a run fell short of something. No later count makes that good again. The name of a test stands behind a sign.
-fn speaks_against(line: &str) -> bool {
+/// `says`: those of `SAYS` that there are in all that was printed. A run prints a line for each test, so none of them is copied.
+fn speaks_against(line: &str, says: &[&str]) -> bool {
     const BEGINS: [&str; 10] =
         ["FAIL", "FAILED", "ERROR", "ERR!", "FATAL", "Failed!", "Killed", "Aborted", "ELIFECYCLE", "Traceback"];
-    const SAYS: [&str; 11] = [
-        " target failed",
-        " targets failed",
-        " did not run",
-        "not met",
-        ": *** ",
-        "not reached",
-        "does not meet",
-        "panicked at",
-        "core dumped",
-        "BUILD FAIL",
-        "Segmentation fault",
-    ];
     let line = line.trim_start_matches(['=', '!', '-', ' ', '\t']);
-    let words: Vec<&str> = line.split_whitespace().take(12).collect();
-    let Some(first) = words.first() else { return false };
-    let next = words.get(1).copied().unwrap_or_default();
-    let low = first.to_lowercase();
+    let mut words = line.split_whitespace();
+    let Some(first) = words.next() else { return false };
+    let next = words.next().unwrap_or_default();
     // "Failures: 0"
     let none = next.trim_end_matches([',', '.']) == "0";
-    let names =
-        low.ends_with(':') && ["error:", "err:", "fail", "fatal:", "interrupted:"].iter().any(|it| low.contains(it));
-    let begins = BEGINS.contains(first)
-        || names
-        || low.starts_with("error[")
+    let names = || {
+        let low = first.to_lowercase();
+        ["error:", "err:", "fail", "fatal:", "interrupted:"].iter().any(|it| low.contains(it))
+    };
+    let begins = BEGINS.contains(&first)
+        || first.ends_with(':') && names()
+        || first.get(..6).is_some_and(|it| it.eq_ignore_ascii_case("error["))
         || first.starts_with("ERR_")
-        || low == "error" && (next == "Command" || next.starts_with("TS"))
-        || *first == "npm" && ["ERR!", "error"].contains(&next)
+        || first.eq_ignore_ascii_case("error") && (next == "Command" || next.starts_with("TS"))
+        || first == "npm" && ["ERR!", "error"].contains(&next)
         || next == "interrupted";
-    begins && !none || SAYS.iter().any(|it| line.contains(it)) || ends_badly(line)
+    begins && !none || says.iter().any(|it| line.contains(it)) || ends_badly(line)
 }
 
 /// "exit 1", "EXIT: 2", "rc=1", "exited with code 101", "Command exited with non-zero status 1".
 fn ends_badly(line: &str) -> bool {
-    let low = line.to_lowercase();
-    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty()).collect();
+    // Of other letters one can become two, and the second of them parts a word.
+    let line = if line.is_ascii() { line.into() } else { Cow::from(line.to_lowercase()) };
+    let is = |it: &str, all: &[&str]| all.iter().any(|one| it.eq_ignore_ascii_case(one));
     let number = |it: &str| it.parse::<u32>().is_ok_and(|it| it != 0);
-    if let [name, code] = words[..]
-        && ["rc", "ec", "code", "status"].contains(&name)
+    let mut words = line.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty());
+    let mut few = words.clone();
+    if let (Some(name), Some(code), None) = (few.next(), few.next(), few.next())
+        && is(name, &["rc", "ec", "code", "status"])
     {
         return number(code);
     }
-    words.iter().enumerate().filter(|it| ["exit", "exited", "exitcode"].contains(it.1)).any(|(at, _)| {
-        let more = words[at + 1..].iter().take(6);
-        more.copied()
-            .find(|it| !["with", "code", "non", "zero", "status", "is", "was"].contains(it))
-            .is_some_and(number)
-    })
+    // Most lines have no x.
+    if memchr2(b'x', b'X', line.as_bytes()).is_none() {
+        return false;
+    }
+    while let Some(word) = words.next() {
+        let mut more = words.clone().take(6);
+        if is(word, &["exit", "exited", "exitcode"])
+            && more.find(|it| !is(it, &["with", "code", "non", "zero", "status", "is", "was"])).is_some_and(number)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Default)]
@@ -655,10 +673,31 @@ fn sums_up(line: &str) -> Option<(Option<u64>, Option<u64>)> {
     (passed.is_some() || failed.is_some()).then_some((passed, failed))
 }
 
+/// Where a number stands before one of the words that count tests. A line without such a place is no count.
+fn counts(output: &str) -> Vec<usize> {
+    let mut all: Vec<_> = ["passed", "passing", "failed", "failing", "timed", "error"]
+        .iter()
+        .flat_map(|word| memmem::find_iter(output.as_bytes(), word.as_bytes()))
+        .filter(|at| {
+            let before = output[..*at].trim_end_matches(|c: char| !c.is_alphanumeric());
+            before.len() < *at && before.ends_with(|c: char| c.is_ascii_digit())
+        })
+        .collect();
+    all.sort_unstable();
+    all
+}
+
 /// What a test run says of itself. Its last count counts, and Cargo has one for each program, so those add up. A failure that was
 /// counted once stays: of two that run one after the other, the second one does not know of the first.
 fn tests(output: &str) -> Option<Tests> {
-    let output = bare(output);
+    let output = &*bare(output);
+    let counts = counts(output);
+    let has = |it: &&str| memmem::find(output.as_bytes(), it.as_bytes()).is_some();
+    // So it is with most of what commands print, and then no line of it is looked at.
+    if counts.is_empty() && !["no test", "No test", "collected 0 items"].iter().any(has) {
+        return None;
+    }
+    let says: Vec<&str> = SAYS.into_iter().filter(has).collect();
     let lines = || output.lines().map(str::trim_end);
     // "ok  	shop/pay	0.01s [no tests to run]", "?   	shop/pay	[no test files]"
     let go = |it: &str| it.starts_with("ok  \t") || it.starts_with("?   \t");
@@ -682,18 +721,23 @@ fn tests(output: &str) -> Option<Tests> {
     // The last word can be how it ended, alone: `echo $?`.
     let last = lines().rfind(|it| !it.trim().is_empty()).and_then(|it| it.trim().parse::<u32>().ok());
     let mut against = last.is_some_and(|it| it != 0);
-    for line in lines() {
+    let mut end = 0;
+    for line in output.split_inclusive('\n') {
+        let from = end;
+        end += line.len();
+        let counts = counts.partition_point(|at| *at < from) < counts.partition_point(|at| *at < end);
+        let line = line.trim_end();
         let start = line.trim_start();
-        let Some((passed, failed)) = sums_up(line) else {
+        let Some((passed, failed)) = counts.then(|| sums_up(line)).flatten() else {
             // "Error: No tests found" says how many there were, and how it ended says whether that is bad.
-            let bad = speaks_against(line) && !empty(line);
+            let bad = speaks_against(line, &says) && !empty(line);
             // Cargo begins with the next program, and its count is still to come.
             if bad || start.starts_with("running ") && (start.ends_with(" test") || start.ends_with(" tests")) {
                 all.whole = false;
                 all.none = false;
             }
             against |= bad;
-            if line.contains("passed") || line.contains("failed") {
+            if counts {
                 loose = in_passing(line).or(loose);
             }
             continue;
@@ -885,14 +929,14 @@ pub(crate) fn scripted(input: &Value, had: &mut Option<(String, String)>) -> (To
 /// The question a permission asks.
 pub(crate) fn may(tool: &Tool) -> String {
     match tool {
-        Tool::Read => "Read this?".into(),
-        Tool::Search => "Search here?".into(),
-        Tool::Write => "Change this?".into(),
-        Tool::Run => "Run this command?".into(),
-        Tool::Web => "Open this address?".into(),
-        Tool::Agent => "Start another agent?".into(),
-        Tool::Other(name) if name.is_empty() => "Use a tool that it does not name?".into(),
-        Tool::Other(name) => format!("Use {name}?"),
+        Tool::Read => "Allow reading this?".into(),
+        Tool::Search => "Allow searching here?".into(),
+        Tool::Write => "Allow this change?".into(),
+        Tool::Run => "Allow this command?".into(),
+        Tool::Web => "Allow opening this address?".into(),
+        Tool::Agent => "Allow another agent?".into(),
+        Tool::Other(name) if name.is_empty() => "Allow an unnamed tool?".into(),
+        Tool::Other(name) => format!("Allow {name}?"),
     }
 }
 
@@ -941,7 +985,7 @@ pub(crate) fn loosens(name: &str, text: &str, reads: bool) -> Option<String> {
 }
 
 pub(crate) fn not_passed_on(word: &str, label: &str) -> String {
-    format!("Nova does not pass {word} on. What {label} may do is chosen in Nova.")
+    format!("Nova doesn't pass on {word}. Set permissions for {label} in Nova.")
 }
 
 /// Whether the box offers this word. Who is signed in has its own place, and one that sends secrets away is for who knows it
@@ -963,22 +1007,22 @@ pub(crate) fn leave_out(text: &str, last: bool) -> String {
 
 /// The person chose `Auto`, and its program says that it is not there for this model, plan or version.
 pub(crate) fn no_auto(label: &str) -> String {
-    format!("{label} has no Auto here, so it asks before commands.")
+    format!("{label} has no Auto mode here, so it asks before commands.")
 }
 
 pub(crate) fn too_old_to_hold(label: &str) -> String {
-    format!("{label} cannot be told what it may do. Bring it up to date.")
+    format!("This version of {label} doesn't support permission settings. Update it.")
 }
 
 /// The person chose this, and its program would do more.
 pub(crate) fn not_held(label: &str, rights: Rights) -> String {
     let what = match rights {
-        Rights::All => return format!("{label} did not take what it may do."),
+        Rights::All => return format!("{label} didn't accept its permissions."),
         Rights::Asks => "ask before commands",
-        Rights::Reads => "only read",
-        Rights::Auto => "ask where its own check says so",
+        Rights::Reads => "read-only",
+        Rights::Auto => "ask when it finds something risky",
     };
-    format!("{label} cannot be told to {what}. Choose another agent, or let agents do everything in Settings.")
+    format!("{label} can't be set to {what}. Choose another agent, or set Agent permissions to Bypass in Settings.")
 }
 
 /// For the session of a helper that the person stopped, where its program does not say so.

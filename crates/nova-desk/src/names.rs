@@ -97,24 +97,24 @@ enum Act {
 /// By the names that Nova's own tool has for them.
 const ACTS: [(&str, &str, Act); 19] = [
     ("new", "Open a new session", Act::New),
-    ("plan", "Open the plan of this session", Act::Plan),
-    ("goal", "Work on until a command says that it is reached", Act::Goal),
-    ("changes", "See what changed in the files", Act::Changes),
-    ("compact", "Make the memory of this talk shorter", Act::Shorten),
-    ("model", "Choose who answers", Act::Model),
-    ("effort", "Choose how hard it thinks", Act::Model),
+    ("plan", "Open this session's plan", Act::Plan),
+    ("goal", "Keep working until a check passes", Act::Goal),
+    ("changes", "See changed files", Act::Changes),
+    ("compact", "Compact memory", Act::Shorten),
+    ("model", "Choose a model", Act::Model),
+    ("effort", "Choose the effort level", Act::Model),
     ("settle", "Settle this session", Act::Deed(Deed::Settle)),
-    ("rename", "Give this session another name", Act::With(Deed::Rename)),
-    ("pin", "Keep this session on top", Act::Deed(Deed::Pin)),
-    ("beside", "Open a second half at the right", Act::Deed(Deed::Beside)),
-    ("stop", "Stop what the agent does", Act::Deed(Deed::Stop)),
-    ("inbox", "See what waits for you", Act::Place(Place::Inbox)),
-    ("usage", "See what is used of your plans", Act::Place(Place::Usage)),
+    ("rename", "Rename this session", Act::With(Deed::Rename)),
+    ("pin", "Pin this session", Act::Deed(Deed::Pin)),
+    ("beside", "Open another pane on the right", Act::Deed(Deed::Beside)),
+    ("stop", "Stop the agent", Act::Deed(Deed::Stop)),
+    ("inbox", "Open your Inbox", Act::Place(Place::Inbox)),
+    ("usage", "See your plan usage", Act::Place(Place::Usage)),
     ("settings", "Open Settings", Act::Place(Place::Settings)),
-    ("connections", "Open what Nova is connected to", Act::Place(Place::Connections)),
-    ("routine", "Have something done again and again", Act::Routine),
-    ("routines", "Open what happens by itself", Act::Place(Place::Routines)),
-    ("memory", "Open what is remembered", Act::Place(Place::Memory)),
+    ("connections", "Open Connections", Act::Place(Place::Connections)),
+    ("routine", "Create a routine", Act::Routine),
+    ("routines", "Open your routines", Act::Place(Place::Routines)),
+    ("memory", "Open Memory", Act::Place(Place::Memory)),
 ];
 
 /// The sign before the caret that a word begins with, where it stands, and what is written behind it. A second `/` makes it
@@ -294,7 +294,7 @@ impl Desk {
             Some(offer(fits(it.name, plain)?, "Project", it.name, folder, it.name, folder.into()))
         });
         let nova = self.hosts[h].nova.filter(|it| *it != thing).and_then(|it| self.thing(it)).and_then(|it| {
-            Some(offer(fits(&it.name, plain)?, "Nova", &it.name, "Ask it here", &it.name, format!("{NAMED}{}", it.id)))
+            Some(offer(fits(&it.name, plain)?, "Nova", &it.name, "Ask here", &it.name, format!("{NAMED}{}", it.id)))
         });
         let new = self.thing(thing).is_none();
         let computers =
@@ -302,7 +302,7 @@ impl Desk {
         let computers = computers.filter_map(|at| {
             let name = &self.hosts[at].called;
             let far = fits(name, plain)?;
-            let about = if new { "Begin there" } else { "What goes on there" };
+            let about = if new { "Start there" } else { "Sessions there" };
             let (_, mut it) = offer(
                 far,
                 "Computer",
@@ -349,7 +349,7 @@ impl Desk {
         let may = |tool: &str| !does::refused(&who, tool);
         let lent = self.lent.iter().filter(|it| it.to == thing && may("borrow")).map(|it| {
             let name: String = it.name.chars().take(TITLE).collect();
-            (does::one(does::WINDOW, &it.id.0.to_string(), name.trim()), "Lent to this session")
+            (does::one(does::WINDOW, &it.id.0.to_string(), name.trim()), "Shared with this session")
         });
         let own = does::ALL.iter().filter(|it| it.is_for(&who)).map(|it| (format!("{TOOL}{}", it.key), it.about));
         lent.chain(own).filter_map(|(what, about)| tool(OURS[0], what, about, plain)).collect()
@@ -511,11 +511,35 @@ impl Desk {
         if a.is_some() || b.is_some() { a == b } else { h == there }
     }
 
-    /// Whether a new session in this project, or else in that of the one in front, begins where `it` is.
+    /// Where a new session can read `it`: the chosen project, or a project on its computer. Keep the computer even
+    /// when it has no projects yet. The project of the one in front comes first, then its own.
+    pub fn place_to_give(&self, it: ThingId, project: Option<WorkspaceId>) -> (usize, Option<WorkspaceId>) {
+        let source = self.host_of(it.0).filter(|h| !self.hosts[*h].room());
+        let usual = || {
+            let h = source?;
+            let mut all = [self.front().thing(), Some(it)].into_iter().flatten().filter_map(|it| self.project_of(it));
+            all.find(|it| self.host_of(it.0) == Some(h)).or_else(|| self.usual_space(h))
+        };
+        let project = project.or_else(usual);
+        let h = project.and_then(|it| self.host_of(it.0)).or(source).unwrap_or_else(|| self.home());
+        (h, project)
+    }
+
+    /// Begin where `place_to_give` said before the new tab was there. A first project waits for the first message.
+    pub fn begins_at(&mut self, new: ThingId, (h, project): (usize, Option<WorkspaceId>)) {
+        match project {
+            Some(project) => self.choose_project(new, project),
+            None => {
+                self.slip(new).h = h;
+                self.soon(new);
+                self.show(crate::Show::Box(new));
+            }
+        }
+    }
+
+    /// Whether that session begins where `it` is.
     pub fn begins_beside(&self, it: ThingId, project: Option<WorkspaceId>) -> bool {
-        let project = project.or_else(|| self.project_of(self.front().thing()?));
-        let there = project.and_then(|it| self.host_of(it.0)).unwrap_or_else(|| self.home());
-        self.host_of(it.0) == Some(there)
+        self.host_of(it.0) == Some(self.place_to_give(it, project).0)
     }
 
     /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.
@@ -705,7 +729,7 @@ impl Desk {
         let (agent, _) = self.slashes(thing).filter(|_| plain && here && self.company(thing).is_none())?;
         let all = self.to_do(thing, "", true);
         let known = all.iter().flatten().any(|(_, it)| it.name == word);
-        (!known).then(|| format!("{agent} does not know /{word}. Enter again sends it as words."))
+        (!known).then(|| format!("{agent} has no /{word} command. Press Enter again to send it as text."))
     }
 
     /// A program needs seconds to say what it does, so each is asked once before somebody types `/`.

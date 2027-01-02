@@ -42,7 +42,7 @@ all! {
     a_page_says_that_it_is_heard_can_be_silenced_and_is_still_once_it_is_closed,
     what_the_engine_throws_ends_nothing,
     a_page_in_the_background_runs_at_full_speed_as_long_as_an_agent_has_it,
-    a_small_picture_comes_once_a_second_and_wakes_nobody,
+    a_page_that_one_rests_on_is_seen_and_one_that_sleeps_is_not_woken,
     a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use,
     a_page_lies_in_the_room_it_is_given_and_grows_with_it,
     a_live_page_below_the_window_takes_only_uncovered_presses,
@@ -168,7 +168,7 @@ fn a_page_that_does_not_come_says_why_and_the_one_before_is_still_there() {
     let gone = format!("http://127.0.0.1:{shut}/");
     w.clear();
     w.pages.go(page, &gone);
-    w.hears(page, &News::Failed("The page could not be loaded: the site does not answer.".into()));
+    w.hears(page, &News::Failed("Couldn't load the page: the site isn't responding.".into()));
     w.hears(page, &News::Address(gone.clone()));
     w.hears(page, &News::CanGo { back: true, forward: false });
     // Again means the one that did not come.
@@ -198,7 +198,7 @@ fn a_load_that_is_cancelled_on_the_way_says_that_it_did_not_come() {
     };
     begins(&w, 1);
     w.js(&room, "stop()");
-    w.hears(page, &News::Failed("This page did not come.".into()));
+    w.hears(page, &News::Failed("This page couldn't load.".into()));
     w.hears(page, &News::Address(w.site.at("/never?token=1")));
     // The one of the page before can come late.
     let took = w.news.borrow().iter().find_map(|(_, n)| match n {
@@ -254,7 +254,7 @@ fn a_site_that_thinks_again_keeps_its_page_and_an_empty_tab_says_so() {
         news.iter().find_map(|(_, n)| if let News::Opened { page, .. } = n { Some(*page) } else { None })
     };
     w.until("a new tab", || new().is_some());
-    w.hears(new().expect("a new tab"), &News::Failed("This page did not come.".into()));
+    w.hears(new().expect("a new tab"), &News::Failed("This page couldn't load.".into()));
     assert!(!w.heard(page, |n| matches!(n, News::Failed(_))));
 }
 
@@ -339,7 +339,7 @@ fn one_line_of_the_menu_gives_what_was_pressed_to_an_agent() {
     menu.performActionForItemAtIndex(0);
     gave("the page", |it| *it == Given::Page);
     let menu = opens(&["WKMenuItemIdentifierCopyImage"]);
-    assert_eq!(first(&menu), "Give this picture to an agent");
+    assert_eq!(first(&menu), "Give this image to an agent");
     menu.performActionForItemAtIndex(0);
     gave("the picture", |it| {
         matches!(it, Given::Picture(png) if png.starts_with(b"\x89PNG") && {
@@ -463,7 +463,7 @@ fn a_site_that_proves_nothing_opens_when_the_person_says_so_and_only_as_it_was()
     w.clear();
     w.pages.go(page, &at);
     w.until("that it proves nothing", unproven);
-    w.hears(page, &News::Failed("The page could not be loaded: the site cannot prove who it is.".into()));
+    w.hears(page, &News::Failed("Couldn't load the page: the site's identity couldn't be verified.".into()));
     w.clear();
     w.pages.anyway(page);
     w.hears(page, &News::Loaded { ok: true });
@@ -515,30 +515,38 @@ fn a_page_in_the_background_runs_at_full_speed_as_long_as_an_agent_has_it() {
     w.hears(page, &News::Asleep(true));
 }
 
-fn a_small_picture_comes_once_a_second_and_wakes_nobody() {
+/// Who rests on the line of a page over the box sees it at once, also when it rests, and then only what changes.
+fn a_page_that_one_rests_on_is_seen_and_one_that_sleeps_is_not_woken() {
     let (_data, w) = world();
-    let page = w.open("/count");
+    let page = w.open("/ticks");
     w.does(page, "look()");
-    let glance = || {
-        let slot = Rc::new(RefCell::new(None));
-        let to = slot.clone();
-        w.pages.glance(page, 128, move |it| *to.borrow_mut() = Some(it));
-        w.until("an answer", || slot.borrow().is_some());
-        slot.take().expect("an answer")
+    let pictures = || {
+        let of = |(id, n): &(PageId, News)| match n {
+            News::Before { jpeg, .. } if *id == page => Some(nova_pages::bytes(jpeg)),
+            _ => None,
+        };
+        w.news.borrow().iter().filter_map(of).collect::<Vec<_>>()
     };
-    let bytes = glance().expect("a picture");
+    w.wait(Duration::from_millis(500));
+    assert!(pictures().is_empty(), "nobody rests there");
+    w.pages.rests_on(page, true);
+    w.until("a picture", || !pictures().is_empty());
+    let bytes = pictures().remove(0);
     let picture = objc2_app_kit::NSBitmapImageRep::imageRepWithData(&objc2_foundation::NSData::with_bytes(&bytes))
         .expect("one that can be read");
     let (wide, high) = (picture.pixelsWide(), picture.pixelsHigh());
-    assert!((wide == 128 || wide == 256) && high * 8 == wide * 5, "{wide} by {high}");
-    assert!(bytes.len() < 20_000, "{}", bytes.len());
-    assert!(glance().is_none(), "not again at once");
-    w.wait(Duration::from_millis(1000));
-    assert!(glance().is_some());
+    assert!(wide >= 1200 && high * 8 == wide * 5, "{wide} by {high}");
+    assert!(bytes.len() < 400_000, "{}", bytes.len());
+    w.clear();
+    w.wait(Duration::from_millis(1500));
+    assert!(pictures().is_empty(), "nothing changed");
+    w.pages.rests_on(page, false);
     w.pages.leave(page, w.agent);
     w.hears(page, &News::Asleep(true));
     w.clear();
-    assert!(glance().is_none(), "it sleeps, and shows what it showed");
+    w.pages.rests_on(page, true);
+    w.wait(Duration::from_millis(1000));
+    assert!(pictures().is_empty(), "it sleeps, and shows what it showed");
     assert!(!w.heard(page, |n| *n == News::Asleep(false)));
 }
 
@@ -1753,7 +1761,7 @@ fn with_memory_to_spare_every_tab_stays_as_it_is() {
     w.pages.place(tabs[0], None);
     w.hears(tabs[0], &News::Asleep(true));
     // The ones used longest ago go first, one after the other.
-    w.until("its program ended", || w.pages.weighs(tabs[1]).is_none());
+    w.until("the agent closed", || w.pages.weighs(tabs[1]).is_none());
     w.pages.place(tabs[1], room.place());
     w.hears(tabs[1], &News::Loading);
 }

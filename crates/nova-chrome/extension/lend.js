@@ -43,7 +43,7 @@ let lent = null;
 
 chrome.action.onClicked.addListener((tab) => {
   const same = lent?.tab === tab.id;
-  if (lent) end("You took it back in Chrome.");
+  if (lent) end("Sharing was stopped in Chrome.");
   if (!same) begin(tab.id);
 });
 
@@ -56,7 +56,7 @@ function begin(tab) {
     void chrome.runtime.lastError;
     if (lent !== it) return;
     end();
-    if (!it.attached) says("!", "Nova is not open. Open it and press again.");
+    if (!it.attached) says("!", "Nova isn't open. Open it and click again.");
   });
   nova.onMessage.addListener(async (word) => {
     if (lent !== it) return;
@@ -73,12 +73,12 @@ async function attach(it) {
   } catch (no) {
     if (lent !== it) return;
     end();
-    return says("!", `This tab cannot be lent. ${no.message}`);
+    return says("!", `This tab can't be shared. ${no.message}`);
   }
   if (lent !== it) return void chrome.debugger.detach({ tabId: it.tab }).catch(() => {});
   it.attached = true;
   it.nova.postMessage({ lent: true });
-  says("on", "Nova may use this tab. Press to take it back.");
+  says("on", "Nova can use this tab. Click to stop sharing.");
 }
 
 async function ask(it, { id, method, params = {}, session }) {
@@ -109,7 +109,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (!lent || source.tabId !== lent.tab) return;
   lent.attached = false;
-  end(reason === "target_closed" ? "The tab was closed." : "You took it back in Chrome.");
+  end(reason === "target_closed" ? "The tab was closed." : "Sharing was stopped in Chrome.");
 });
 
 function end(why) {
@@ -122,7 +122,7 @@ function end(why) {
   } catch {}
   // What was said last is on its way before the line is cut.
   setTimeout(() => it.nova.disconnect(), 100);
-  says("", "Lend this tab to Nova");
+  says("", "Share this tab with Nova");
 }
 
 function says(sign, words) {

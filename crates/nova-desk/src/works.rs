@@ -419,8 +419,8 @@ fn here_too(does: Pill) -> Pill {
     let says = match says {
         "Sign in" | "Sign in again" => "Sign in here",
         "Install" => "Install here",
-        "Get it" => "Get it here",
-        "Choose" | "Choose the program" => says,
+        "Download" => "Download here",
+        "Choose" | "Locate app" => says,
         _ => return None,
     };
     Some((says, does))
@@ -472,7 +472,7 @@ pub(crate) fn says(c: &Connected, d: &Desk, same: &Same, row: Row, place: Place,
     let gone = |does| Stands {
         title: own.title.clone(),
         idle: true,
-        about: d.absent(at).map_or_else(|| format!("{nick} is away"), |it| it.says()),
+        about: d.absent(at).map_or_else(|| format!("{nick} is offline"), |it| it.says()),
         away: Some(at),
         does,
         ..Stands::default()
@@ -502,8 +502,8 @@ pub(crate) fn says(c: &Connected, d: &Desk, same: &Same, row: Row, place: Place,
             idle,
             // An agent works over there, in a session of that computer. A service is used from here.
             about: match row {
-                Row::Server(_) => format!("Works through {nick}"),
-                _ => format!("Works while {nick} is on"),
+                Row::Server(_) => format!("Works via {nick}"),
+                _ => format!("Works while {nick} is online"),
             },
             does,
             ..Stands::default()
@@ -612,12 +612,12 @@ impl Sum {
         let mut all = vec![];
         if self.here > 0 || self.through.is_empty() {
             let n = self.here;
-            all.push(if n == 0 { "Nothing works here yet".into() } else { format!("{n} work{} here", s(n)) });
+            all.push(if n == 0 { "Nothing is set up here yet".into() } else { format!("{n} work{} here", s(n)) });
         }
         // With one that is away it waits.
         all.extend(self.through.iter().map(|&(at, n)| {
             let does = if d.absent(at).is_some() { "wait" } else { "work" };
-            let how = if does == "wait" { "for" } else { "through" };
+            let how = if does == "wait" { "for" } else { "via" };
             format!("{n} {does}{} {how} {}", s(n), d.nick(at))
         }));
         if self.nowhere > 0 {

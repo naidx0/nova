@@ -106,7 +106,7 @@ fn typing_finds_a_setting_and_it_can_be_pressed_there() {
     s.key(Key::Left, PLAIN);
     s.key(Key::Right, PLAIN);
     s.run(400.0);
-    assert_eq!(s.says(".settings-page"), "Nothing by that name");
+    assert_eq!(s.says(".settings-page"), "No results");
     s.key(Key::Escape, PLAIN);
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
@@ -118,9 +118,9 @@ fn typing_finds_a_setting_and_it_can_be_pressed_there() {
 fn typing_finds_the_other_lines_too() {
     let mut s = opened();
     for (words, says, sees) in [
-        ("folder", "Your work is kept in", "#show-work"),
-        ("update", "Updates of Nova", "#nova-news"),
-        ("shortcuts", "Keys", ".settings-keys"),
+        ("folder", "Your data is stored in", "#show-work"),
+        ("update", "Nova updates", "#nova-news"),
+        ("shortcuts", "Shortcuts", ".settings-keys"),
     ] {
         s.press("#settings-find");
         s.types(words);
@@ -165,10 +165,10 @@ fn a_rare_setting_that_was_changed_stands_at_once_the_next_time() {
 fn more_says_what_lies_in_it() {
     let mut s = opened();
     for (name, has) in [
-        ("appearance", "the line under the box, the line at the bottom"),
-        ("agents", "names, old tabs and sessions, help while you write, other programs"),
-        ("browser", "where agents work, what they open, your history"),
-        ("computers", "no telemetry, tell us what broke"),
+        ("appearance", "message box, status bar"),
+        ("agents", "names, old tabs and sessions, typing help, other apps"),
+        ("browser", "where agents work, what agents open, browsing history"),
+        ("computers", "no telemetry, report a problem"),
     ] {
         page(&mut s, name);
         let says = s.says("#settings-more");
@@ -188,11 +188,11 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
     let open = |s: &Screen| {
         s.window.ui.attr(s.one("#list-general"), "aria-expanded").and_then(|it| it.text()).as_deref() == Some("true")
     };
-    assert_eq!(names(&s), ["Set up", "General", "Connections", "Keys"]);
+    assert_eq!(names(&s), ["Set up", "General", "Connections", "Shortcuts"]);
     assert!(!open(&s));
     s.press("#list-general");
     s.run(400.0);
-    let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Keys"]).collect();
+    let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Shortcuts"]).collect();
     assert_eq!(names(&s), all);
     assert!(open(&s) && s.says(".set-head h2") == "Appearance", "the first of them shows");
     // All signs are in one column, so what comes after the parts stands apart from them.
@@ -226,7 +226,7 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
 fn the_lines_of_a_page_stand_in_the_right_order() {
     let mut s = opened();
     for (name, all) in [
-        ("appearance", &["frame", "size", "lines", "slim"][..]),
+        ("appearance", &["frame", "glass", "size", "lines", "slim"][..]),
         (
             "agents",
             &[
@@ -281,7 +281,177 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
     }
 }
 
-/// This one first, then the way to the others, and what takes Nova away is the last of all.
+/// "In their iOS apps, let you choose how much glass you want": two that have a name, and all between them by hand and by key.
+/// What one pulls shows it at once, and it is so at the next start too.
+#[test]
+fn one_chooses_how_clear_the_glass_is_and_it_stays_so() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let now = |s: &Screen| s.window.nova.desk.setting("glass").map(|it| it.now);
+    let own = |s: &Screen| {
+        let style = &s.window.ui.node(s.window.ui.root()).style().computed;
+        style.var_color("--opens-fill").unwrap().a()
+    };
+    assert_eq!(now(&s).as_deref(), Some("clear"));
+    assert_eq!(s.each("[id^=glass-][role=radio]"), ["Clear", "Tinted"]);
+    let clear = own(&s);
+    s.press("#glass-tinted");
+    s.run(300.0);
+    let tinted = own(&s);
+    assert!(now(&s).as_deref() == Some("tinted") && tinted > clear + 0.3, "{clear} to {tinted}");
+    // By hand, and neither of the two is lit between them.
+    let slide = s.one("#glass-slide");
+    let [x, y, w, h] = s.rect(slide);
+    // The middle of what one pulls goes from 22 behind its one end to 22 before the other.
+    let at = |part: f32| (x + 22.0 + (w - 44.0) * part, y + h / 2.0);
+    s.carries(at(0.7), at(0.4));
+    assert_eq!(now(&s).as_deref(), Some("40% tinted"), "while it is in the hand");
+    assert!((clear + 0.1..tinted).contains(&own(&s)), "{}", own(&s));
+    s.pulls(at(0.4), at(0.5));
+    assert_eq!(now(&s).as_deref(), Some("50% tinted"));
+    assert!(s.all("[id^=glass-].on").is_empty());
+    let says =
+        |s: &Screen, what: &str| s.window.ui.attr(s.one("#glass-slide"), what).unwrap().text().unwrap().into_owned();
+    assert_eq!((says(&s, "aria-valuenow"), says(&s, "aria-valuetext")), ("50".into(), "50% tinted".into()));
+    // By key.
+    s.window.ui.focus(slide);
+    for (key, to) in [
+        (Key::Right, "55% tinted"),
+        (Key::Left, "50% tinted"),
+        (Key::Home, "0% tinted"),
+        (Key::Left, "0% tinted"),
+        (Key::End, "100% tinted"),
+        (Key::Right, "100% tinted"),
+        (Key::PageDown, "80% tinted"),
+    ] {
+        s.key(key, PLAIN);
+        s.run(50.0);
+        assert_eq!(now(&s).as_deref(), Some(to), "{key:?}");
+    }
+    let was = own(&s);
+    s.run(1000.0);
+    let mut s = s.again();
+    s.run(300.0);
+    assert_eq!((now(&s).as_deref(), own(&s)), (Some("80% tinted"), was), "the next start");
+    // In a small window all of it has a place.
+    s.general();
+    for wide in [480.0, 1440.0] {
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(500.0);
+        let all = ["#glass-clear", "#glass-tinted", "#glass-slide"].map(|it| {
+            let it = s.one(it);
+            s.rect(it)
+        });
+        assert!(all.iter().all(|it| it[0] >= 0.0 && it[0] + it[2] <= wide && it[2] > 40.0), "{wide}: {all:?}");
+        assert!(all.windows(2).all(|it| it[0][0] + it[0][2] <= it[1][0]), "{wide}, one row: {all:?}");
+    }
+}
+
+/// Whoever takes the piece of glass has changed nothing yet, wherever on it they took it, and it stays under the hand. However
+/// large everything is.
+#[test]
+fn a_press_on_the_piece_of_glass_changes_nothing_and_it_stays_under_the_hand() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    s.window.ui.set_viewport(1440.0, 1000.0, 1.0);
+    let now = |s: &Screen| s.window.nova.desk.setting("glass").map(|it| it.now).unwrap();
+    for size in ["100", "150"] {
+        s.window.nova.act(|d| _ = d.set("size", size));
+        s.run(400.0);
+        for to in ["clear", "tinted", "0% tinted", "100% tinted", "33% tinted"] {
+            for part in [0.5, 0.15, 0.85] {
+                s.window.nova.act(|d| _ = d.set("glass", to));
+                s.run(100.0);
+                let knob = s.one(".glass-knob");
+                let [x, y, w, h] = s.rect(knob);
+                let at = (x + w * part, y + h / 2.0);
+                s.pulls(at, at);
+                assert_eq!(now(&s), to, "{size}, pressed at {part}");
+            }
+        }
+        // It goes as far as the hand does.
+        s.window.nova.act(|d| _ = d.set("glass", "clear"));
+        s.run(100.0);
+        let knob = s.one(".glass-knob");
+        let [x, y, w, h] = s.rect(knob);
+        let from = (x + w * 0.8, y + h / 2.0);
+        s.carries(from, (from.0 + w, from.1));
+        let went = s.rect(knob)[0] - x;
+        assert!((went - w).abs() < 1.5, "{size}: the hand went {w}, and it {went}");
+        s.pulls(from, from);
+        // Beside it, its middle comes to the hand, and at both ends of the way there is nothing further.
+        let slide = s.one("#glass-slide");
+        let [x, y, w, h] = s.rect(slide);
+        for (part, to) in [(0.99, "100% tinted"), (0.01, "0% tinted"), (0.5, "50% tinted")] {
+            let at = (x + w * part, y + h / 2.0);
+            s.pulls(at, at);
+            assert_eq!(now(&s), to, "{size}, pressed at {part} of the way");
+        }
+    }
+}
+
+/// "Why is there a rainbow spectrum on glass?" What the piece of glass lies on is grey from end to end, and one still sees at once how
+/// clear it is: what lies there comes through it, less with each step, and nothing where it is solid.
+#[test]
+fn the_way_of_the_glass_is_grey_and_is_seen_through_the_piece_that_one_pulls() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        let all = ["0", "50", "100"].map(|to| {
+            s.window.nova.act(|d| _ = d.set("glass", to));
+            s.over_nothing();
+            s.run(400.0);
+            let (slide, knob) = (s.one("#glass-slide"), s.one(".glass-knob"));
+            let (way, piece, image) = (s.rect(slide), s.rect(knob), s.image());
+            // In the middle of its height, from 8 behind one end to 8 before the other.
+            let row = |[x, y, w, h]: [f32; 4]| -> Vec<[u8; 3]> {
+                let (from, to) = ((x + 8.0) as u32, (x + w - 8.0) as u32);
+                (from..to).map(|x| image.pixel(x, (y + h / 2.0) as u32).rgb().0).collect()
+            };
+            for dot in row(way) {
+                let (low, high) = (dot.iter().min().unwrap(), dot.iter().max().unwrap());
+                assert!(high - low <= 2, "{look:?}, {to}: {dot:?} has a colour");
+            }
+            let light: Vec<_> = row(piece).iter().map(|it| it[1]).collect();
+            light.iter().max().unwrap() - light.iter().min().unwrap()
+        });
+        assert!(all[0] >= 8 && all[0] > all[1] && all[1] > all[2] && all[2] <= 1, "{look:?}: {all:?} come through");
+    }
+}
+
+/// One line says what it is for, so nobody waits for the box to change.
+#[test]
+fn it_says_what_the_glass_is_for() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let says = |s: &mut Screen| s.sees(".settings-line:has(.glass-row) .settings-about");
+    assert_eq!(says(&mut s), ["For menus and pop-ups"]);
+    s.window.ui.set_reduced_transparency(true);
+    s.run(300.0);
+    assert_eq!(says(&mut s), ["This screen shows no glass"]);
+}
+
+/// Under the piece of glass lie its way, and never a page. So it shows how the glass is set also while one is open.
+#[test]
+fn the_piece_of_glass_shows_how_it_is_set_also_beside_a_web_page() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let body = s.window.ui.body();
+    let mut own = |to: &str, web: bool| {
+        s.window.nova.act(|d| _ = d.set("glass", to));
+        s.run(100.0);
+        s.window.ui.toggle_class(body, "over-web", web);
+        s.run(100.0);
+        let knob = s.one(".glass-knob");
+        s.window.ui.node(knob).style().computed.color(stencil_ui::css::Property::BackgroundColor).a()
+    };
+    let all = ["0", "clear", "50", "tinted", "100"].map(|to| (own(to, false), own(to, true)));
+    assert!(all.iter().all(|it| it.0 == it.1) && all.windows(2).all(|it| it[0].1 < it[1].1), "{all:?}");
+}
+
+/// What is newest, then each computer, this one first, and the way to add one. Then what is about this one alone, and what takes
+/// Nova away is the last of all.
 #[test]
 fn computers_says_which_one_this_is_and_leads_to_the_others() {
     let mut s = opened();
@@ -292,12 +462,14 @@ fn computers_says_which_one_this_is_and_leads_to_the_others() {
     let text = s.says(".settings-page");
     let mut last = 0;
     for says in [
+        "What's new",
         &*here,
-        concat!("Nova ", env!("CARGO_PKG_VERSION")),
-        "Your work is kept in",
-        "Your other computers",
+        env!("CARGO_PKG_VERSION"),
+        "Add another computer",
+        "This computer",
+        "Your data is stored in",
         "No telemetry",
-        "Tell us what broke",
+        "Report a problem",
     ] {
         let at = text[last..].find(says).unwrap_or_else(|| panic!("{says} after {last} in {text}"));
         last += at;
@@ -315,36 +487,36 @@ fn typing_finds_by_the_words_that_people_use() {
         ("dark", "Theme"),
         ("dark mode", "Theme"),
         ("background color", "Theme"),
-        ("font size", "Size in percent"),
-        ("zoom", "Size in percent"),
-        ("bigger text", "Size in percent"),
-        ("sidebar", "Slim list"),
-        ("sound", "In other programs, say when something needs you"),
-        ("mute", "In other programs, say when something needs you"),
-        ("badge", "Number on the app icon"),
-        ("password", "Agents use your sign-ins"),
+        ("font size", "Interface size (%)"),
+        ("zoom", "Interface size (%)"),
+        ("bigger text", "Interface size (%)"),
+        ("sidebar", "Compact sidebar"),
+        ("sound", "Notify me in other apps when something needs me"),
+        ("mute", "Notify me in other apps when something needs me"),
+        ("badge", "Badge on the app icon"),
+        ("password", "Sign-ins for agents"),
         ("password", "Connections"),
-        ("login", "Agents use your sign-ins"),
-        ("cookies", "Agents use your sign-ins"),
-        ("chrome", "Agents use"),
-        ("search engine", "Search the web with"),
-        ("permission", "What agents may do"),
-        ("default model", "New sessions begin with"),
-        ("autocomplete", "Tab finishes the word"),
-        ("spell", "Put clear slips right"),
-        ("delete", "Take Nova off this computer"),
-        ("uninstall", "Take Nova off this computer"),
+        ("login", "Sign-ins for agents"),
+        ("cookies", "Sign-ins for agents"),
+        ("chrome", "Browser for agents"),
+        ("search engine", "Search engine"),
+        ("permission", "Agent permissions"),
+        ("default model", "Agent for new sessions"),
+        ("autocomplete", "Complete words with Tab"),
+        ("spell", "Correct typos automatically"),
+        ("delete", "Uninstall Nova"),
+        ("uninstall", "Uninstall Nova"),
         ("privacy", "No telemetry"),
-        ("bug", "Tell us what broke"),
-        ("help", "Tell us what broke"),
-        ("version", "Updates of Nova"),
-        ("where are my files", "Your work is kept in"),
-        ("shortcut", "Keys"),
+        ("bug", "Report a problem"),
+        ("help", "Report a problem"),
+        ("version", "Nova updates"),
+        ("where are my files", "Your data is stored in"),
+        ("shortcut", "Shortcuts"),
         ("phone", "Connections"),
         ("gmail", "Connections"),
     ] {
         // What cannot be taken off here has no line, on its page either.
-        if says.starts_with("Take Nova off") && !crate::setup::can_go() {
+        if says.starts_with("Uninstall Nova") && !crate::setup::can_go() {
             continue;
         }
         s.press("#settings-find");
@@ -499,7 +671,7 @@ fn typing_finds_by_the_names_that_were_there_before() {
         s.instead(words);
         s.run(200.0);
         let says = s.says(".settings-page");
-        if says == "Nothing by that name" {
+        if says == "No results" {
             none.push(words);
         }
     }

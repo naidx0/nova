@@ -102,42 +102,42 @@ fn a_run_leaves_out_whatever_is_more_than_reading() {
     let goes = [w.site.at("/alone?do=unsubscribe"), keyed, named];
     let goes = goes.each_ref().map(|it| (format!("goto({it:?})"), it));
     let mut all = vec![
-        (r#"press("Next")"#, "Press", "Next"),
-        (r##"press("css=#next")"##, "Press", "Next"),
-        (r#"press("Show more")"#, "Press", "Show more"),
-        (r#"press("Ada Lovelace")"#, "Press", "Ada Lovelace"),
-        (r##"press("css=#bare")"##, "Press a button without a name", ""),
-        (r#"press("Gift")"#, "Press", "Gift"),
-        (r#"press("Words")"#, "Press", "Words"),
-        (r#"press("Weekly mail")"#, "Press", "Weekly mail"),
-        (r#"press("Your order", { button: "right" })"#, "Press", "Your order"),
-        (r#"press("Sign out")"#, "Press", "Sign out"),
-        (r#"press("here")"#, "Press", "here"),
-        (r#"press("The bill")"#, "Press", "The bill"),
-        (r#"press("Your account")"#, "Press", "Your account"),
-        (r#"press("Later")"#, "Press", "Later"),
-        (r#"press("Sooner")"#, "Press", "Sooner"),
-        (r#"press("Place my bid")"#, "Press", "Place my bid"),
-        (r#"press("Old letters")"#, "Press", "Old letters"),
-        (r##"press("css=#inside")"##, "Press", "Look"),
+        (r#"press("Next")"#, "Click", "Next"),
+        (r##"press("css=#next")"##, "Click", "Next"),
+        (r#"press("Show more")"#, "Click", "Show more"),
+        (r#"press("Ada Lovelace")"#, "Click", "Ada Lovelace"),
+        (r##"press("css=#bare")"##, "Click a button without a name", ""),
+        (r#"press("Gift")"#, "Click", "Gift"),
+        (r#"press("Words")"#, "Click", "Words"),
+        (r#"press("Weekly mail")"#, "Click", "Weekly mail"),
+        (r#"press("Your order", { button: "right" })"#, "Click", "Your order"),
+        (r#"press("Sign out")"#, "Click", "Sign out"),
+        (r#"press("here")"#, "Click", "here"),
+        (r#"press("The bill")"#, "Click", "The bill"),
+        (r#"press("Your account")"#, "Click", "Your account"),
+        (r#"press("Later")"#, "Click", "Later"),
+        (r#"press("Sooner")"#, "Click", "Sooner"),
+        (r#"press("Place my bid")"#, "Click", "Place my bid"),
+        (r#"press("Old letters")"#, "Click", "Old letters"),
+        (r##"press("css=#inside")"##, "Click", "Look"),
         // A letter of mine: whoever opens such a link has said yes.
-        (r#"press("Approve this sign-in")"#, "Press", "Approve this sign-in"),
-        (r#"press("Your day in the garden")"#, "Press", "Your day in the garden"),
+        (r#"press("Approve this sign-in")"#, "Click", "Approve this sign-in"),
+        (r#"press("Your day in the garden")"#, "Click", "Your day in the garden"),
         // Nobody can tell what these are, so one gets the address to look at oneself.
         (r#"press("Why the bridge is shut")"#, "Open", &story),
         (r#"press("Почему мост закрыт")"#, "Open", &other),
-        (r#"type("Words", "Hello")"#, "Write into", "Words"),
-        (r#"type("Search letters", "plums"); key("Enter")"#, "Write into", "Search letters"),
-        (r#"type("Search elsewhere", "plums"); key("Enter")"#, "Write into", "Search elsewhere"),
-        (r#"type("Search by post", "plums"); key("Enter")"#, "Write into", "Search by post"),
-        (r#"choose("Size", "Large")"#, "Choose in", "Size"),
-        (r#"hover("Show more")"#, "Point at", "Show more"),
-        (r##"drag("css=#card", "css=#place")"##, "Move", "Card"),
-        (r##"upload("css=#words", "a.txt")"##, "Add a file to", "Words"),
-        (r#"key("Enter")"#, "Press the key", "Enter"),
-        (r#"key("Tab")"#, "Press the key", "Tab"),
-        (r#"key("Escape")"#, "Press the key", "Escape"),
-        (r#"key("a")"#, "Press the key", "a"),
+        (r#"type("Words", "Hello")"#, "Type into", "Words"),
+        (r#"type("Search letters", "plums"); key("Enter")"#, "Type into", "Search letters"),
+        (r#"type("Search elsewhere", "plums"); key("Enter")"#, "Type into", "Search elsewhere"),
+        (r#"type("Search by post", "plums"); key("Enter")"#, "Type into", "Search by post"),
+        (r#"choose("Size", "Large")"#, "Select an option in", "Size"),
+        (r#"hover("Show more")"#, "Hover over", "Show more"),
+        (r##"drag("css=#card", "css=#place")"##, "Drag", "Card"),
+        (r##"upload("css=#words", "a.txt")"##, "Upload a file to", "Words"),
+        (r#"key("Enter")"#, "Press", "Enter"),
+        (r#"key("Tab")"#, "Press", "Tab"),
+        (r#"key("Escape")"#, "Press", "Escape"),
+        (r#"key("a")"#, "Press", "a"),
     ];
     all.extend(goes.iter().map(|(program, to)| (program.as_str(), "Open", to.as_str())));
     let mut through = vec![];
@@ -251,7 +251,7 @@ fn once_it_read_what_others_wrote_a_run_opens_only_what_it_should() {
     well(its, &format!("{goes}; read()"), None);
     w.run(its, &format!("goto({:?})", w.site.at("/alone")));
     let answer = runs(&w, its, r#"press("Over there")"#, own.clone());
-    assert_eq!((answer.end, answer.left), (End::Left, Some(left("Press", "Over there", &here))), "{}", answer.text);
+    assert_eq!((answer.end, answer.left), (End::Left, Some(left("Click", "Over there", &here))), "{}", answer.text);
     // Where it is already, where its routine sends it, and before it read anything everywhere.
     well(its, &format!("goto({:?}); press(\"Your order\")", w.site.at("/alone")), Some(vec![]));
     let named = Alone { person: true, only: None, then: vec![there.clone()] };

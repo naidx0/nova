@@ -15,13 +15,15 @@ use crate::press::{Press, opens, press, soon};
 use crate::start::Icon;
 use crate::{clock, marks, pages, rove};
 
-pub const NAME: &str = "What goes on";
+pub const NAME: &str = "Activity";
+/// Of a command of which nothing else is known.
+pub const RUNS: &str = "Running";
 
 pub struct Line {
     pub key: String,
     pub sign: Icon,
     pub name: String,
-    /// What the person has to do there, or how it stands.
+    /// What the person has to do there, or how it stands. It is never empty: each has two lines, as those who help have.
     pub says: String,
     /// How much memory it has, when that is much.
     pub holds: Option<String>,
@@ -69,9 +71,9 @@ impl Going {
                 let says = if stops {
                     words::STOPPING
                 } else if it.line == NOT_ENDED {
-                    NOT_ENDED
+                    words::of_note(NOT_ENDED)
                 } else {
-                    ""
+                    RUNS
                 };
                 let end = End {
                     sign: Some(Icon::X),
@@ -82,7 +84,7 @@ impl Going {
                 // Only what was stopped as a job can be started again.
                 if let Some(job) = job.filter(|_| !stops) {
                     return Some(Line {
-                        heard: it.heard.filter(|_| !serves),
+                        heard: it.heard.filter(|_| !serves && job.state == JobState::Runs),
                         goes: press(move |n| prints::open(n, thing, Some(call))),
                         ..of_job(nova, job, it.does)
                     });
@@ -131,7 +133,7 @@ impl Going {
         let of = if self.pages.is_empty() { &self.earlier } else { &self.pages };
         let kinds = [
             (false, Icon::Globe, if self.pages.is_empty() { "Earlier pages" } else { "Pages" }, pages, of),
-            (true, Icon::Terminal, "Commands that run on", self.runs.len().to_string(), &self.runs),
+            (true, Icon::Terminal, "Running commands", self.runs.len().to_string(), &self.runs),
         ];
         ui!(retain doc, at =>
             <span class="over-kinds">
@@ -146,19 +148,19 @@ impl Going {
 
 /// What runs without its turn, whichever agent left it, with how much it holds and its Stop.
 fn of_job(nova: &Nova, it: &Job, name: String) -> Line {
+    let runs = || it.ports.first().map_or_else(|| RUNS.into(), |it| format!("Running on port {}", it.port));
     let (talk, id, call, on) = (it.thing, it.id, it.call, it.state == JobState::Stopped);
     let does = press(move |n| n.act(|d| d.turn_job(talk, id, on)));
     let end = End { sign: (!on).then_some(Icon::X), says: if on { AGAIN } else { words::STOP_COMMAND }, does };
     Line {
         key: format!("job-{}", id.0),
-        sign: Icon::Terminal,
+        sign: if on { Icon::Stopped } else { Icon::Terminal },
         name,
         says: match it.state {
-            JobState::Runs => "",
-            JobState::Stopping => words::STOPPING,
-            JobState::Stopped => "Stopped",
-        }
-        .into(),
+            JobState::Runs => runs(),
+            JobState::Stopping => words::STOPPING.into(),
+            JobState::Stopped => "Stopped".into(),
+        },
         holds: nova.desk.job_holds(it),
         alone: nova.desk.left_alone(it),
         calls: false,
@@ -219,7 +221,7 @@ impl Area for List {
         // What was pressed stays under the pointer: the menu grows upwards, so they come over it.
         let lines: Vec<_> = now.into_iter().chain(past.into_iter().filter(|_| shown)).collect();
         let name = match (self.runs, now_any) {
-            (true, _) => "Commands that run on",
+            (true, _) => "Running commands",
             (false, true) => "Pages",
             (false, false) => "Earlier pages",
         };
@@ -233,12 +235,12 @@ impl Area for List {
                             {|doc: &mut Document, at| line(doc, at, it)}
                             if let Some(end) = &it.end {
                                 if let Some(sign) = end.sign { <button class="icon small going-end" title={end.says} aria-label={format!("{} {}", end.says, it.name)} on:click={Press::clone(&end.does)}><i:{sign}/></button> }
-                                else { <button class="act bare going-end" on:click={Press::clone(&end.does)}>{end.says}</button> }
+                                else { <button class="act going-end" on:click={Press::clone(&end.does)}>{end.says}</button> }
                             }
                         </div>
                     }
                     if folds {
-                        <button class="row going-go" aria-expanded={shown.to_string()} on:click={press(move |n| n.my::<Earlier>().0 = !shown)}><i:{Icon::Globe}/><span class="fades">{words::many(many, "earlier page", "earlier pages")}</span></button>
+                        <button class="row going-go going-fold" aria-expanded={shown.to_string()} on:click={press(move |n| n.my::<Earlier>().0 = !shown)}><i:{Icon::Globe}/><span class="going-name fades">{words::many(many, "earlier page", "earlier pages")}</span></button>
                     }
                 </div>
                 if let Some(it) = pages::large(nova) { {|doc: &mut Document, at| pages::shows(doc, at, it)} }
@@ -259,9 +261,16 @@ fn line(doc: &mut Document, at: NodeId, it: &Line) -> NodeId {
         <button id={it.key.clone()} class="row going-go" title={it.name.clone()} aria-label={marks::listed(&[&it.name, if it.calls { "Needs you" } else { "" }, &it.says])} on:click={Press::clone(&goes)}
             on:pointerenter={move |doc: &mut Document, ev: &mut Event| pages::rests(doc, ev, looks)}
             on:pointerleave={|doc: &mut Document, ev: &mut Event| pages::rests(doc, ev, None)}>
-            <i:{it.sign}/><span class="going-name fades">{&it.name}</span>
-            if !it.says.is_empty() { <span class="going-says fades">{&it.says}</span> }
-            else if let Some(heard) = it.heard { <span class="going-says">{|doc: &mut Document, at| clock::quiet(doc, at, heard, false)}</span> }
+            <i:{if it.calls { Icon::Asks } else { it.sign }}/>
+            <span class="going-words">
+                <span class="going-name fades">{&it.name}</span>
+                <span class="going-says fades">
+                    if let Some(heard) = it.heard { {|doc: &mut Document, at| {
+                        let says = it.says.clone();
+                        clock::tells(doc, at, heard, move |ms| Some(words::quiet(ms)).filter(|it| !it.is_empty()).unwrap_or_else(|| says.clone()))
+                    }} } else { {&it.says} }
+                </span>
+            </span>
             if let Some(holds) = &it.holds { <span class="going-holds digits">{holds}</span> }
             if let Some(since) = it.since { <span class="helper-time digits">{|doc: &mut Document, at| clock::short(doc, at, since)}</span> }
         </button>

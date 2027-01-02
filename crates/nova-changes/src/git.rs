@@ -213,7 +213,7 @@ impl Program {
         if !matches!(self.runs, Runs::All) && top.is_some_and(|it| files::git_dir(it).is_err()) {
             return no(
                 NoCode::Forbidden,
-                "Git keeps what it knows of this folder on another computer, and Nova does not go there.",
+                "Git stores this folder's history on another computer, which Nova doesn't access.",
             );
         }
         let known = match &self.runs {
@@ -278,7 +278,7 @@ impl Program {
         let left = || limit.saturating_sub(began.elapsed());
         let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
         let name = self.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("{name} could not run: {e}") };
+        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("Couldn't run {name}: {e}") };
         let mut command = self.command(&args)?;
         let mut child = nova_first::alone(|| command.spawn()).map_err(failed)?;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -310,7 +310,7 @@ impl Program {
             }
         }
         end(&mut child);
-        no(NoCode::Failed, format!("{name} took too long, so Nova ended it."))
+        no(NoCode::Failed, format!("{name} took too long, so Nova stopped it."))
     }
 
     /// What it says when all went well, else its complaint.
@@ -343,13 +343,13 @@ impl Talk {
     /// `stays`: so long one waits for the next question.
     pub fn begins(program: &Program, args: &[&str], stays: Duration) -> Result<Self> {
         let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
-        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("git could not run: {e}") };
+        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("Couldn't run Git: {e}") };
         let mut command = program.command(&args)?;
         command.stderr(Stdio::null());
         let mut child = nova_first::alone(|| command.spawn()).map_err(failed)?;
         let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
             end(&mut child);
-            return no(NoCode::Failed, "git could not run.");
+            return no(NoCode::Failed, "Couldn't run Git.");
         };
         let child = Arc::new(Mutex::new(child));
         let ((asks, asked), ends) = (mpsc::channel::<(String, mpsc::Sender<String>)>(), child.clone());
@@ -456,12 +456,13 @@ fn all_of(pipe: impl Read, _: &AtomicBool) -> Vec<u8> {
 /// The lines of a complaint that say something.
 pub fn complaint(err: &str) -> String {
     if err.contains("promisor remote") || err.contains("' not allowed") && err.contains("unable to read ") {
-        return "A piece of this project is not on this computer, and Nova fetches nothing by itself. Run `git diff HEAD` here in a terminal, then look again.".into();
+        return "Part of this project isn't on this computer. Run `git diff HEAD` here in a terminal, then try again."
+            .into();
     }
     let useful = |line: &&str| !line.trim().is_empty() && !line.starts_with("hint:") && !line.starts_with("warning:");
     let words = err.lines().filter(useful).take(8).collect::<Vec<_>>().join("\n");
     let words = words.trim_start_matches("fatal: ").trim_start_matches("error: ");
-    if words.is_empty() { "Git did not say why it failed.".into() } else { words.chars().take(1000).collect() }
+    if words.is_empty() { "Git failed without giving a reason.".into() } else { words.chars().take(1000).collect() }
 }
 
 fn end(child: &mut Child) {
@@ -479,7 +480,7 @@ fn end(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub const NO_GH: &str = "The program gh is not on this computer.";
+pub const NO_GH: &str = "GitHub CLI (gh) isn't installed on this computer.";
 
 /// GitHub's program, which knows who the person is, or what stands for it in a test.
 pub trait Gh: Send + Sync {

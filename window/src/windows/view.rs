@@ -30,11 +30,11 @@ enum Does {
 impl Does {
     fn words(self) -> (&'static str, &'static str) {
         match self {
-            Self::Mouse => ("let-mouse", "Let it press"),
+            Self::Mouse => ("let-mouse", "Allow mouse"),
             Self::Halt => ("halt", "Stop"),
-            Self::Take => ("take", "Take back"),
-            Self::GoOn => ("go-on", "Let it go on"),
-            Self::Stop => ("stop-lending", "Stop lending"),
+            Self::Take => ("take", "Take over"),
+            Self::GoOn => ("go-on", "Resume"),
+            Self::Stop => ("stop-lending", "Stop sharing"),
         }
     }
 
@@ -54,14 +54,14 @@ impl Does {
 /// Who has it, in one sentence, and the one thing to do about it. What it waits for stands in its question.
 fn state(one: &One) -> (Cow<'static, str>, Does) {
     let (says, does) = match one.held {
-        _ if one.soon.is_some() => ("Sends or deletes in 3 seconds", Does::Halt),
+        _ if one.soon.is_some() => ("Sending or deleting in 3 seconds", Does::Halt),
         _ if one.mouse.is_some() => ("Needs your mouse", Does::Mouse),
-        Holder::Agent(_) if one.small => ("Made small, so the picture stands still", Does::Take),
-        Holder::Agent(_) => ("Nova uses this window", Does::Take),
-        Holder::Person if one.turn.is_some() => ("Your turn here", Does::GoOn),
-        Holder::Person => ("You have it", Does::GoOn),
-        _ if one.whole => return (format!("Nova may use all of {}", choose::short(&one.program)).into(), Does::Stop),
-        _ => ("Nova may use this window", Does::Stop),
+        Holder::Agent(_) if one.small => ("Minimized, so the preview is paused", Does::Take),
+        Holder::Agent(_) => ("Nova is using this window", Does::Take),
+        Holder::Person if one.turn.is_some() => ("Your turn", Does::GoOn),
+        Holder::Person => ("You're in control", Does::GoOn),
+        _ if one.whole => return (format!("Nova can use all of {}", choose::short(&one.program)).into(), Does::Stop),
+        _ => ("Nova can use this window", Does::Stop),
     };
     // Of a whole program one press ends all of it, also while an agent works there. Escape takes the one window.
     (says.into(), if one.whole && does == Does::Take { Does::Stop } else { does })
@@ -73,7 +73,7 @@ pub fn chips(doc: &mut Document, at: NodeId, nova: &Nova, thread: ThingId) -> No
     ui!(retain doc, at =>
         <div class="taken lent-taken">
             for (id, name) in all.iter().map(|one| (one.id, &one.name)), key = id.0 {
-                <button class="act chip" title={name.clone()} aria-label={format!("The window {name}, take away")} on:click={press(move |n| {
+                <button class="act chip" title={name.clone()} aria-label={format!("Stop sharing {name}")} on:click={press(move |n| {
                     end(n, id);
                     n.focus_box();
                 })}><i:{Icon::Monitor}/><span class="fades">{name}</span><i:{Icon::X12} class="small"/></button>
@@ -87,11 +87,11 @@ pub fn chips(doc: &mut Document, at: NodeId, nova: &Nova, thread: ThingId) -> No
 fn tab_state(nova: &Nova, one: &One) -> (&'static str, Option<Does>) {
     match one.held {
         _ if one.soon.is_some() => ("In 3 seconds:", Some(Does::Halt)),
-        Holder::Agent(_) => ("Works on", Some(Does::Take)),
+        Holder::Agent(_) => ("Using", Some(Does::Take)),
         // Its question stands right here, and has the answer.
-        Holder::Person if is_asked(nova, one) => ("You have", None),
-        Holder::Person => ("You have", Some(Does::GoOn)),
-        _ => ("May use", Some(Does::Stop)),
+        Holder::Person if is_asked(nova, one) => ("You're using", None),
+        Holder::Person => ("You're using", Some(Does::GoOn)),
+        _ => ("Can use", Some(Does::Stop)),
     }
 }
 
@@ -141,7 +141,7 @@ impl Area for Pane {
             <div class="lent-in">
                 if its.is_empty() {
                     <div class="lent-none">
-                        <p>"No window is lent here."</p>
+                        <p>"No window is shared here."</p>
                         if choose::could() { <button id="lend-one" class="act main large" on:click={press(move |n| choose::choose(n, thread, None))}>{choose::NAME}</button> }
                     </div>
                 }
@@ -182,9 +182,9 @@ fn lent(doc: &mut Document, at: NodeId, one: &One, room: &mut NodeId) -> NodeId 
     let calls = one.mouse.is_some() || one.turn.is_some();
     ui!(retain doc, at =>
         <div class="lent-with">
-            <div ref={room} class="lent-live" role="img" aria-label={format!("{} as it is now", one.name)}>
+            <div ref={room} class="lent-live" role="img" aria-label={format!("Live view of {}", one.name)}>
                 <i:{Icon::Monitor}/>
-                if one.unseen { <p>"This Mac does not let Nova show this window. It is still lent."</p> }
+                if one.unseen { <p>"macOS won't let Nova show this window. It's still shared."</p> }
             </div>
             <div class="glass clear floats lent-pill" class:lent-calls={calls} role="group" aria-label={one.name.clone()}>
                 <span>{says}</span>

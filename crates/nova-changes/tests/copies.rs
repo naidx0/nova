@@ -565,7 +565,7 @@ fn a_file_of_the_project_that_another_program_holds_keeps_all_of_it_out() {
     // Others may read it, and nobody may put another in its place.
     let held = fs::OpenOptions::new().read(true).share_mode(1).open(it.w.root.join("z.txt")).unwrap();
     let no = it.shelf.take(&copy, it.w.thing, "one").unwrap_err().words;
-    assert!(no.contains("z.txt") && no.contains("open in another program"), "{no}");
+    assert!(no.contains("z.txt") && no.contains("open in another app"), "{no}");
     assert_eq!(it.all(), before);
     drop(held);
     assert_eq!(it.take("one"), Vec::<String>::new());
@@ -584,7 +584,7 @@ fn a_file_in_the_copy_that_another_program_holds_is_said_and_nothing_is_taken() 
     let held = fs::OpenOptions::new().read(true).share_mode(0).open(copy.join("report.txt")).unwrap();
     let before = it.a();
     let no = it.shelf.take(&copy, it.w.thing, "one").unwrap_err().words;
-    assert!(no.contains("report.txt") && no.contains("another program"), "{no}");
+    assert!(no.contains("report.txt") && no.contains("another app"), "{no}");
     assert_eq!(it.a(), before);
     assert!(it.shelf.changed(&copy).is_err(), "it does not count as nothing");
     drop(held);
@@ -615,7 +615,7 @@ fn an_old_git_makes_no_copy_and_says_why() {
         Shelf::new(w.room.path().join("other"), move || Some(tools.clone())).copies(&w.root)
     };
     let no = says("git version 2.37.3").unwrap_err();
-    assert!(no.contains("older than 2.38"), "{no}");
+    assert!(no.contains("needs Git 2.38 or later"), "{no}");
     for new in
         ["git version 2.38.0", "git version 2.51.1.windows.1", "git version 3.0", "git version 2.39.5 (Apple Git-154)"]
     {

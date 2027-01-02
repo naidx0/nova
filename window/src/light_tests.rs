@@ -6,12 +6,10 @@
 
 use std::collections::HashMap;
 
-use nova_model::{
-    Body, Call, CallState, Down, Ended, Item, ItemId, Kind, Mark, Row, Said, Sent, Thing, ThingId, Tool, Who, Why,
-    Work, Workspace, WorkspaceId,
-};
-use stencil_ui::{InputEvent, Key, Modifiers, NodeId, ScrollBehavior, ScrollPhase};
+use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Work, Workspace, WorkspaceId};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, ScrollBehavior};
 
+use crate::calm_tests::{Talk, hears, turns};
 use crate::tests::{Screen, asked};
 
 /// What the pictures of one load were.
@@ -107,7 +105,7 @@ fn sessions(many: usize) -> Screen {
     let space = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Shop".into(), None, now) };
     let all = (0..many).map(|n| {
         let mark = if n % 50 == 0 { Mark::Working { work: Work::Run } } else { Mark::Seen };
-        let (kind, group) = (Kind::Thread { pick: None }, Some("All of them".into()));
+        let (kind, group) = (Kind::Thread { pick: None }, Some("All helpers".into()));
         let made = now - n as i64 * 60_000;
         Row::Thing(Thing {
             rev: 1,
@@ -137,83 +135,9 @@ fn letter(s: &mut Screen, n: usize) {
     s.does(InputEvent::Text(letter.into()));
 }
 
-fn mine(text: String) -> Body {
-    Body::Said(Said {
-        by: Who::Me,
-        text,
-        files: vec![],
-        pick: None,
-        sent: Sent::Taken,
-        answers: vec![],
-        left_out: false,
-        chosen: vec![],
-    })
-}
-
-/// What an agent did in one turn: what was asked, two steps and an answer.
-fn turn(n: usize) -> [Body; 5] {
-    let step = |tool, target: String| {
-        let (state, took) = (CallState::Done, Some(1_200));
-        Body::Call(Call { tool, target, state, took, ..Call::default() })
-    };
-    let answer = format!(
-        "Part **{n}** rounds once, in `total.ts`.\n\n- The till rounds first\n- The receipt takes its number\n\nThat is all of it."
-    );
-    [
-        mine(format!("What does part {n} of the receipt say?")),
-        step(Tool::Read, format!("src/part-{n}.ts")),
-        step(Tool::Run, format!("npm test -- part-{n}")),
-        Body::Words { text: answer, done: true },
-        Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }),
-    ]
-}
-
-/// A talk in which so many turns are over, and one whose agent works and writes.
-struct Talk {
-    s: Screen,
-    thing: ThingId,
-    item: ItemId,
-    at: u64,
-}
-
 impl Talk {
-    fn of(turns: usize) -> Self {
-        let mut s = Screen::new();
-        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-        // It works on until somebody stops it: one that has ended has no light, and nothing to draw.
-        s.say("say Hello.\nwait");
-        s.until("an answer", |s| s.says(".answer").contains("Hello"));
-        let thing = s.window.nova.here().unwrap();
-        s.window.nova.by_itself();
-        let head = "Here it is.\n\n";
-        let mut bodies: Vec<Body> = (0..turns).flat_map(turn).collect();
-        bodies.push(mine("And all of it once more?".into()));
-        bodies.push(Body::Words { text: head.into(), done: false });
-        let mut item = ItemId::new();
-        let items = bodies.into_iter().zip(1..).map(|(body, n)| {
-            let id = ItemId::new();
-            item = id;
-            Item { id, thing, n, rev: 50, at: n as i64 * 1_000, run: None, stands: None, body }
-        });
-        let down = Down::Items { thing, rev: 50, items: items.collect(), older: Some(false), anew: true };
-        s.window.nova.hear(nova_desk::HERE, vec![down]);
-        s.run(2_000.0);
-        Self { s, thing, item, at: head.len() as u64 }
-    }
-
     fn works(&self) -> bool {
         self.s.window.nova.desk.at_work(self.thing).is_some()
-    }
-
-    /// The agent writes on, as often as it does: in each twelfth picture.
-    fn writes(&mut self, n: usize) -> Vec<Down> {
-        if n % 12 != 0 {
-            return vec![];
-        }
-        let text = format!("- **Line {n}** of `an answer`, long enough to break in its middle in a narrow window.\n");
-        let (at, thing, item) = (self.at, self.thing, self.item);
-        self.at += text.len() as u64;
-        vec![Down::Grow { thing, item, at, text }]
     }
 
     /// One picture of it.
@@ -221,13 +145,6 @@ impl Talk {
         let said = self.writes(n);
         hears(&mut self.s, said);
         self.s.frame();
-    }
-}
-
-fn hears(s: &mut Screen, said: Vec<Down>) {
-    if !said.is_empty() {
-        s.window.nova.hear(nova_desk::HERE, said);
-        s.pictures.invalidate();
     }
 }
 
@@ -271,13 +188,6 @@ fn the_list_of_two_thousand() {
 #[ignore = "a measure"]
 fn the_list_of_two_thousand_under_the_pointer() {
     wheel("the list of 2000 under the wheel beside a new tab", |s, list, _| turns(s, list, 90.0));
-}
-
-/// The wheel where the pointer lies, and no picture yet.
-fn turns(s: &mut Screen, list: NodeId, dy: f32) {
-    let (x, y) = s.middle(list);
-    let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
-    s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods });
 }
 
 fn letters_in_a_talk(turns: usize) {
@@ -382,6 +292,23 @@ fn a_letter_in_a_new_tab_draws_nothing_of_the_list() {
     }
     assert_eq!(s.typed(".pane.on textarea").len(), 8);
     assert_eq!((crate::left::DRAWS.get() - from.0, crate::left::BUILT.get() - from.1), (0, 0));
+}
+
+/// Who works is a whole row of the list to the desk, with its name, its computer and its line. The talk asked for that before each
+/// picture, for the room under a line of work, also where it ends in words.
+#[test]
+fn a_letter_under_an_answer_does_not_ask_who_works() {
+    let mut it = Talk::of(20);
+    letter(&mut it.s, 0);
+    it.s.run(100.0);
+    let talk = it.s.one(".talk-scroll");
+    assert!(it.s.window.ui.max_scroll(talk).y > 100.0, "it is longer than its page");
+    let from = crate::talk::ASKS.get();
+    for n in 1..8 {
+        letter(&mut it.s, n);
+        it.s.frame();
+    }
+    assert_eq!(crate::talk::ASKS.get() - from, 0, "times for seven letters");
 }
 
 /// To find what a letter can mean goes through all sessions and all pages that one knows. Once it is handed on, and once it is
@@ -542,7 +469,8 @@ fn what_a_light_went_over_leaves_the_card_soon_after() {
         s.moment_of(|_| ());
         saw(&mut s);
     }
-    assert!(most >= 2, "no light made a layer, {most} were kept at the most");
+    // Since a sign that turns is cut only where it reaches over its edge, a slow computer keeps one at a time.
+    assert!(most >= 1, "no light made a layer");
     // Real time, for the card counts in it. A busy computer only waits longer.
     std::thread::sleep(std::time::Duration::from_millis(5_500));
     s.card().trim_fragments();

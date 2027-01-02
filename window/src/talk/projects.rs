@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
+use nova_desk::words::{FIRST_SPACE, NO_PROJECT, OWN_FOLDER};
 use nova_desk::{Computer, HERE, Paper, Show, Strip, View};
 use nova_model::files::{fits, names, same, words};
 use nova_model::{Thing, ThingId, WorkspaceId};
@@ -51,6 +52,8 @@ enum Row {
 struct Typed {
     words: String,
     thing: Option<ThingId>,
+    /// The word for the folder that was pressed.
+    place: String,
     /// What the last picture showed, without the line of the system.
     picture: RefCell<Vec<Row>>,
     /// The line that it lit, or to which the keys went since. Enter opens this one and no other.
@@ -110,13 +113,12 @@ pub fn is_gone(nova: &mut Nova, names: &[&str]) {
 
 /// What is in no project is in one that nobody chose, and that has no name in the box.
 pub fn chosen<'a>(paper: &Paper<'a>) -> Option<&'a str> {
-    paper.project.filter(|it| *it != nova_desk::words::NO_PROJECT)
+    paper.project.filter(|it| *it != NO_PROJECT)
 }
 
-/// The box of a new session has a button for the project. An empty one has "Project" under it, but not in the side.
-pub fn in_box(nova: &Nova, thing: ThingId) -> bool {
-    let paper = nova.desk.paper(thing);
-    chosen(&paper).is_some() || !paper.text.is_empty() || !paper.files.is_empty() || nova.desk.side_for(thing).is_some()
+/// In which folder a new session works when it is sent now. The box says it, and is the way to another one.
+pub fn goes_into(nova: &Nova, thing: ThingId) -> &str {
+    nova.desk.goes_into(thing).map_or(FIRST_SPACE, |it| it.reads)
 }
 
 /// Under the word that says it: where one worked last, and any folder of this computer by a word of its name.
@@ -125,11 +127,11 @@ pub fn choose(nova: &mut Nova, thing: ThingId, place: String) {
 }
 
 pub fn open(nova: &mut Nova, group: Option<String>) {
-    show(nova, None, Under::Window, String::new(), group);
+    show(nova, None, nova.at_press(), String::new(), group);
 }
 
 fn show(nova: &mut Nova, thing: Option<ThingId>, under: Under, place: String, group: Option<String>) {
-    *nova.my() = Typed { thing, group, ..Typed::default() };
+    *nova.my() = Typed { thing, group, place: place.clone(), ..Typed::default() };
     if far(nova, thing).is_none() {
         let here = nova.desk.projects().into_iter().filter(|it| is_here(nova, it));
         let known = here.filter_map(|it| it.folder.map(PathBuf::from)).collect();
@@ -283,7 +285,7 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
         found.extend(query.paths.iter().map(|it| line(it)));
     } else {
         let plain = words(typed).0;
-        let fits = projects.iter().filter(|it| !plain.is_empty() && fits(it.name, &plain).is_some());
+        let fits = projects.iter().filter(|it| !plain.is_empty() && fits(it.reads, &plain).is_some());
         found.extend(fits.take(MOST).map(|it| Row::Project(it.id)));
         if far(nova, thing).is_none() {
             found.extend(folders.find(typed, MOST).into_iter().map(|it| line(Path::new(it))));
@@ -353,13 +355,13 @@ fn why(nova: &Nova, thing: Option<ThingId>, nothing: bool) -> Option<String> {
     let typed = nova.see::<Typed>();
     let empty = typed.words.trim().is_empty();
     if typed.pending {
-        typed.slow.then(|| "Looking.".into())
+        typed.slow.then(|| "Searching.".into())
     } else if typed.missing {
-        (nothing || typed.refused).then(|| "This folder is not there.".into())
+        (nothing || typed.refused).then(|| "This folder doesn't exist.".into())
     } else if !nothing || empty && !looks(nova) {
         None
     } else if far(nova, thing).is_some() {
-        Some("No project has this name.".into())
+        Some("No matching projects.".into())
     } else if folders::is_share(&typed.words) {
         Some("Choose this folder in Explorer.".into())
     } else {
@@ -455,7 +457,11 @@ fn one(
         Row::Project(id) => {
             let Some(it) = nova.desk.project(*id) else { return at };
             let on = it.computer.filter(|_| !is_here(nova, &it)).map(|name| format!("on {name}"));
-            (Icon::Folder, it.name.to_owned(), on.unwrap_or_else(|| it.folder.map(folders::lies).unwrap_or_default()))
+            let lies = || match it.folder {
+                None if it.name == NO_PROJECT => OWN_FOLDER.into(),
+                its => its.map(folders::lies).unwrap_or_default(),
+            };
+            (Icon::Folder, it.reads.to_owned(), on.unwrap_or_else(lies))
         }
         Row::Folder(path) => {
             let whole = path.to_string_lossy();
@@ -468,7 +474,7 @@ fn one(
         ),
     };
     let project = if let Row::Project(id) = row { Some(*id) } else { None };
-    let chosen = project.is_some() && project == thing.and_then(|id| nova.desk.project_of(id));
+    let chosen = project.is_some() && project == thing.and_then(|id| Some(nova.desk.goes_into(id)?.id));
     let (row, place) = (row.clone(), place.to_owned());
     ui!(retain doc, at =>
         <div class="row folder-row" class:on={lit}>
@@ -478,7 +484,7 @@ fn one(
                 if chosen { <span class="folder-now"><i:check/></span> }
             </button>
             if let Some(id) = project.filter(|_| thing.is_some()) {
-                <button class="icon small project-more" title="What to do with it" aria-label="What to do with it" on:click={press(move |n| {
+                <button class="icon small project-more" title="More options" aria-label="More options" on:click={press(move |n| {
                     n.shut();
                     change::project(n, id, place.clone());
                 })}><i:more-horizontal/></button>
@@ -529,7 +535,8 @@ fn enter(nova: &mut Nova, thing: Option<ThingId>) {
 }
 
 fn takes(nova: &mut Nova, thing: Option<ThingId>, row: &Row) {
-    let group = nova.see::<Typed>().group.clone();
+    let Typed { group, place, .. } = nova.see();
+    let (group, place) = (group.clone(), place.clone());
     nova.shut();
     let apply = move |n: &mut Nova, id| match thing {
         Some(thing) => take(n, thing, id),
@@ -542,7 +549,7 @@ fn takes(nova: &mut Nova, thing: Option<ThingId>, row: &Row) {
             apply(nova, id);
         }
         Row::System => {
-            if thing.is_some_and(|thing| super::elsewhere::open(nova, thing)) {
+            if thing.is_some_and(|thing| super::elsewhere::open(nova, thing, place)) {
                 return;
             }
             let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
@@ -579,7 +586,7 @@ pub fn computers(nova: &mut Nova, thing: ThingId) {
     nova.menu(Under::Node(format!("computer-{thing}")), "Computer", all);
 }
 
-fn take(nova: &mut Nova, thing: ThingId, id: WorkspaceId) {
+pub(super) fn take(nova: &mut Nova, thing: ThingId, id: WorkspaceId) {
     let begun = nova.desk.thing(thing).is_some();
     nova.act_then_type(|d| {
         if begun {

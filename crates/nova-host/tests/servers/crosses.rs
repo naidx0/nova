@@ -160,7 +160,7 @@ async fn comes_over(house: &House, far: &mut Seat, w: &mut Window, tea: &Path) {
     }
     let mut files = 0;
     for it in &all {
-        let what = Ticked { kind: it.kind, key: it.key.clone(), stamp: it.stamp };
+        let what = Ticked { kind: it.kind, key: it.key.clone(), stamp: it.stamp, over: None };
         if let Some(Ok(FromCarry::Files(all))) = line(Carry::CarryFiles(what)).await {
             files += all.len();
             assert!(all.iter().all(|it| it.path != "state.json"), "what came later was not a part of it");

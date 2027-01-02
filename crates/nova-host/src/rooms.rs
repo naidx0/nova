@@ -356,7 +356,7 @@ pub fn enters(w: &mut Write, guest: PersonId) -> Result<Option<(Grant, Person)>>
 
 fn end(w: &mut Write, guest: PersonId) -> Result<()> {
     let Some(grant) = w.kept::<Grant>(GRANT, guest.0)? else {
-        return refuse(NoCode::Missing, "This person is not in the room any more.");
+        return refuse(NoCode::Missing, "This person is no longer in the session.");
     };
     w.keep::<Grant>(GRANT, guest.0, None)?;
     if grant.came.is_some() {
@@ -468,7 +468,7 @@ pub fn perform(w: &mut Write, act: &DoRoom, nova: ThingId) -> Result<()> {
                 return refuse(NoCode::Invalid, "Only a session can be shared.");
             }
             if w.row(guest.0)?.is_some() || w.kept::<Grant>(GRANT, guest.0)?.is_some() {
-                return refuse(NoCode::Clash, "This invitation is already there.");
+                return refuse(NoCode::Clash, "This invitation already exists.");
             }
             let all = w.all_kept::<Grant>(GRANT)?;
             let now = w.now;
@@ -477,12 +477,12 @@ pub fn perform(w: &mut Write, act: &DoRoom, nova: ThingId) -> Result<()> {
                 w.keep::<Grant>(GRANT, *id, None)?;
             }
             if all.iter().filter(|(_, g)| g.cutoff(*thing).is_some() && g.came.is_some()).count() >= GUESTS {
-                return refuse(NoCode::Invalid, "This room is full.");
+                return refuse(NoCode::Invalid, "This shared session is full.");
             }
             let after = from(w, *thing, *see)?;
             let (thing, may, see, made) = (*thing, *may, *see, w.now);
             let space = if *workspace {
-                let Some(t) = w.thing(thing)? else { return refuse(NoCode::Missing, "This session is gone.") };
+                let Some(t) = w.thing(thing)? else { return refuse(NoCode::Missing, "This session no longer exists.") };
                 let mut sessions = BTreeMap::new();
                 for id in w.sessions(t.workspace)? {
                     if id != nova {
@@ -490,7 +490,7 @@ pub fn perform(w: &mut Write, act: &DoRoom, nova: ThingId) -> Result<()> {
                     }
                 }
                 if !sessions.contains_key(&thing) {
-                    return refuse(NoCode::Invalid, "Choose a workspace session.");
+                    return refuse(NoCode::Invalid, "Choose a session in a workspace.");
                 }
                 Some((t.workspace, sessions))
             } else {
@@ -515,7 +515,7 @@ pub fn perform(w: &mut Write, act: &DoRoom, nova: ThingId) -> Result<()> {
         }
         DoRoom::Let { guest, may } => {
             let Some(mut grant) = grant(w, *guest)? else {
-                return refuse(NoCode::Missing, "This person is not in the room any more.");
+                return refuse(NoCode::Missing, "This person is no longer in the session.");
             };
             grant.may = *may;
             w.keep(GRANT, guest.0, Some(&grant))?;
@@ -526,14 +526,12 @@ pub fn perform(w: &mut Write, act: &DoRoom, nova: ThingId) -> Result<()> {
         // See `Host::share`.
         DoRoom::Share { .. } => refuse(NoCode::Invalid, acts::OLD),
         DoRoom::Name { thing, name } => {
-            let Some(room) = room(w, *thing)? else { return refuse(NoCode::Missing, "This is not a room.") };
+            let Some(room) = room(w, *thing)? else { return refuse(NoCode::Missing, "This session isn't shared.") };
             let name = named(&room, room.owner.id, name)?;
             w.keep(OWNER, Uuid::nil(), Some(&name))?;
             show(w, *thing, Some(name))
         }
-        DoRoom::Leave { .. } => {
-            refuse(NoCode::Invalid, "This room is on your computer. End it for the others instead.")
-        }
+        DoRoom::Leave { .. } => refuse(NoCode::Invalid, "This session is on your computer. Stop sharing it instead."),
     }
 }
 
@@ -547,7 +545,7 @@ pub struct Copy {
 
 fn share(w: &mut Write, thing: ThingId, id: ItemId, copy: Copy) -> Result<()> {
     let Some(mut room) = shared_room(w, thing)? else {
-        return refuse(NoCode::Invalid, "Nobody else is in this session. Invite somebody first.");
+        return refuse(NoCode::Invalid, "No one else is in this session. Invite someone first.");
     };
     begins(w, thing)?;
     if table(w, thing)?.is_some_and(|after| after >= PENDING) {
@@ -557,10 +555,10 @@ fn share(w: &mut Write, thing: ThingId, id: ItemId, copy: Copy) -> Result<()> {
         return refuse(NoCode::Invalid, LONG_COPY);
     }
     if room.shared.len() >= COPIES {
-        return refuse(NoCode::Invalid, "This room holds a hundred things already. End some of them first.");
+        return refuse(NoCode::Invalid, "You can share up to 100 items here. Stop sharing some first.");
     }
     if copy.is == SharedIs::Terminal && room.shared.iter().any(|it| it.is == copy.is && it.from == copy.from) {
-        return refuse(NoCode::Clash, "This terminal is in the room already.");
+        return refuse(NoCode::Clash, "This terminal is already shared here.");
     }
     let it = Shared { id, is: copy.is, name: words::clip(&plain(&copy.name), 120), from: copy.from, open: true };
     w.add(thing, id, None, Body::Shared(it.clone()))?;
@@ -575,7 +573,7 @@ fn share(w: &mut Write, thing: ThingId, id: ItemId, copy: Copy) -> Result<()> {
     w.change_thing(thing, |it| it.touched = now)
 }
 
-const LONG_COPY: &str = "This is too long to put into a room. Up to 1 MB of words can be.";
+const LONG_COPY: &str = "This is too long to share. The limit is 1 MB of text.";
 
 fn unshare(w: &mut Write, thing: ThingId, id: ItemId) -> Result<()> {
     w.keep::<String>(SHARED, id.0, None)?;
@@ -609,7 +607,7 @@ pub fn shared(
         if there { w.kept(SHARED, id.0) } else { Ok(None) }
     };
     let found = store.write(Keep::Soon, read).map_err(crate::failed)?.0;
-    found.ok_or_else(|| no(NoCode::Missing, "This is not shared any more."))
+    found.ok_or_else(|| no(NoCode::Missing, "This is no longer shared."))
 }
 
 /// The terminals that somebody with this grant may look at.
@@ -659,14 +657,12 @@ impl Host {
                 let read = move || {
                     let size = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file).map(|m| m.len());
                     match size {
-                        None => Err("This file is not there."),
+                        None => Err("This file doesn't exist."),
                         Some(size) if size > COPY as u64 => Err(LONG_COPY),
-                        Some(_) => {
-                            std::fs::read_to_string(&path).map_err(|_| "Only files with words can be shared for now.")
-                        }
+                        Some(_) => std::fs::read_to_string(&path).map_err(|_| "Only text files can be shared for now."),
                     }
                 };
-                let read = tokio::task::spawn_blocking(read).await.unwrap_or(Err("This file could not be read."));
+                let read = tokio::task::spawn_blocking(read).await.unwrap_or(Err("Couldn't read this file."));
                 let text = read.map_err(|why| no(NoCode::Invalid, why))?;
                 Ok(Copy { is: SharedIs::File, name, from: None, text })
             }
@@ -685,7 +681,7 @@ impl Host {
                     };
                     Ok(Some(Copy { is, name: it.name, from: Some(*id), text }))
                 });
-                made.map_err(crate::failed)?.0.ok_or_else(|| no(NoCode::Invalid, "This cannot be put into a room."))
+                made.map_err(crate::failed)?.0.ok_or_else(|| no(NoCode::Invalid, "This can't be shared."))
             }
         }
     }
@@ -811,10 +807,10 @@ pub fn does(w: &mut Write, me: PersonId, act: &Act, nova: ThingId, here: impl Fn
     }
 }
 
-const EARLIER: &str = "The agent still works on something from before the invitation. Try again when it is done.";
+const EARLIER: &str = "The agent is still working on something from before the invitation. Try again when it's done.";
 /// Of what a session left running, when a guest presses Stop.
-pub const NOT_THEIRS: &str = "Only its owner can end what runs there.";
-const NOT_YOURS: &str = "You cannot do this in this room.";
+pub const NOT_THEIRS: &str = "Only the owner can stop what runs there.";
+const NOT_YOURS: &str = "You don't have permission to do this here.";
 
 pub fn refused() -> Outcome {
     Outcome::No(no(NoCode::Forbidden, NOT_YOURS))
@@ -867,13 +863,13 @@ fn called(
             let Called::Agent(name) = is else { continue };
             (at, of_account(name).0.to_owned(), false)
         } else if let (None, Some(name)) = (&perhaps, missing) {
-            return refuse(NoCode::Forbidden, format!("{name} is not in this room."));
+            return refuse(NoCode::Forbidden, format!("{name} isn't in this session."));
         } else {
             return Ok(perhaps);
         };
         if by_hand && name == AGENT {
             let Some(usual) = usual else {
-                return refuse(NoCode::Invalid, "No agent is in this room yet. Its owner has to choose one.");
+                return refuse(NoCode::Invalid, "This session has no agent yet. The owner needs to choose one.");
             };
             return Ok(Some((at, usual.clone())));
         }
@@ -965,7 +961,7 @@ pub fn say(
     if let Some((at, call)) = called(w, &to, text, &chosen, &there, guest, &here)? {
         if may.is_some_and(|may| may < May::Ask) {
             let owner = room.map_or_else(|| "The owner".into(), |room| room.owner.name);
-            let words = format!("You can write here, but not ask the agent. {owner} can let you.");
+            let words = format!("You can write here, but not ask the agent. {owner} can give you access.");
             return refuse(NoCode::Forbidden, words);
         }
         let own = matches!(&to.kind, Kind::Thread { pick: Some(usual) } if usual.agent == call.agent);

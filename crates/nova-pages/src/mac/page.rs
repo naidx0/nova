@@ -33,7 +33,7 @@ use super::tools::Tools;
 use super::view::{Away, Ear, HEARD, Sheet, watched};
 use super::{Inner, icon, keys};
 use crate::line::{Board, Job};
-use crate::{Given, Holder, News, OUT_OF_SIGHT, Place, Profile, origin_of};
+use crate::{Given, Holder, News, Place, Profile, origin_of};
 
 /// What a page has on a Mac beside what each has.
 #[derive(Default)]
@@ -348,8 +348,12 @@ impl Page {
         if !sits {
             under.addSubview(view);
         }
-        let (wide, high) = self.out_of_sight();
-        let away = CGRect { origin: CGPoint::ZERO, size: CGSize { width: wide.into(), height: high.into() } };
+        // One that somebody left keeps its size. In another one it may be shorter, and that cuts how far it was scrolled.
+        let (wide, high) = self.sat.get().filter(|_| self.is_persons() && !self.lent()).unwrap_or_else(|| {
+            let (wide, high) = self.out_of_sight();
+            (wide.into(), high.into())
+        });
+        let away = CGRect { origin: CGPoint::ZERO, size: CGSize { width: wide, height: high } };
         view.setFrame(room.map_or(away, NSView::bounds));
         view.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -461,7 +465,7 @@ impl Page {
             return inner.elsewhere(self, address.into());
         }
         let Some(url) = NSURL::URLWithString(&NSString::from_str(address)) else {
-            return self.trouble("this is not an address");
+            return self.trouble("this isn't a web address");
         };
         self.awaited.set(true);
         self.sends.set(true);
@@ -523,7 +527,7 @@ impl Page {
                 // SAFETY: the engine hands over a live list or none, on the main thread.
                 unsafe {
                     let Some(rules) = rules.as_ref() else {
-                        return page.trouble("it cannot be kept to its own folder");
+                        return page.trouble("it can't be limited to its own folder");
                     };
                     let hears = view.configuration().userContentController();
                     hears.removeAllContentRuleLists();
@@ -820,18 +824,6 @@ impl Page {
         });
     }
 
-    pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
-        let Some(inner) = self.up.upgrade() else { return done(None) };
-        // SAFETY: made on the main thread. What it drew last is good enough and costs no new picture.
-        let how = unsafe {
-            let how = WKSnapshotConfiguration::new(inner.main);
-            how.setSnapshotWidth(Some(&NSNumber::new_f64(wide.into())));
-            how.setAfterScreenUpdates(false);
-            how
-        };
-        self.shot(NSBitmapImageFileType::JPEG, Some(&how), done);
-    }
-
     /// `how`: a part of it, or smaller.
     pub fn shot(
         self: &Rc<Self>,
@@ -1003,10 +995,10 @@ impl Page {
         self.can_go(&view);
         self.shared.note(|board| {
             board.loading = false;
-            board.trouble = Some("it was cancelled on the way".into());
+            board.trouble = Some("loading was canceled".into());
         });
         self.tell(News::Loaded { ok: false });
-        self.tell(News::Failed("This page did not come.".into()));
+        self.tell(News::Failed("This page couldn't load.".into()));
     }
 
     /// The person would rather not leave.
@@ -1027,7 +1019,7 @@ impl Page {
             board.trouble = Some(why.into());
         });
         self.tell(News::Loaded { ok: false });
-        self.tell(News::Failed(format!("The page could not be loaded: {why}.")));
+        self.tell(News::Failed(format!("Couldn't load the page: {why}.")));
     }
 
     /// Asks for its icon again where there is a page to ask.
@@ -1243,14 +1235,14 @@ pub fn is_from_the_engine(why: &NSError, code: isize) -> bool {
 
 pub fn trouble(why: &NSError) -> &'static str {
     match why.code() {
-        -1003 | -1006 => "there is no site by that name",
-        -1004 => "the site does not answer",
+        -1003 | -1006 => "the site doesn't exist",
+        -1004 => "the site isn't responding",
         -1001 => "it took too long",
         -1009 => "this computer is offline",
-        -1005 => "the connection broke",
-        -1206..=-1200 => "the site cannot prove who it is",
-        -1022 => "this Mac lets Nova open only safe addresses, with https",
-        _ => "something went wrong on the way",
+        -1005 => "the connection was lost",
+        -1206..=-1200 => "the site's identity couldn't be verified",
+        -1022 => "only https addresses can be opened on this Mac",
+        _ => "the connection failed",
     }
 }
 

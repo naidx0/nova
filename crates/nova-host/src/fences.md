@@ -1,4 +1,5 @@
-One number is a sentence, several to compare are a chart or a table. What they decide is a choice, your advice starred. What only they know is one form before you begin, each with your guess, starred, and why you ask. What you can find out you never ask.
+One number is a sentence, several to compare are a chart or a table. What they decide is a choice, your advice starred. What only they know is one form before you begin, each with your guess, starred, and why you ask. As long as nobody answers, your guesses hold. What you can find out you never ask.
+In a Markdown table, advice or a guess begins with a star and a space: `* Today`. Names and code such as `*.rs` or `*args` stay literal.
 Give the rows to `show`, or write a fence into your answer: one thing a line, the first may be `title X`. What they press comes as their next message.
 ```choice
 *Loft | €320 a day | Seats: 40

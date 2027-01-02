@@ -1,11 +1,10 @@
-//! While nothing about them changes the system plays the signs itself, and the lights over what an agent does now and over
-//! the signs of helpers, and Nova draws none of the pictures for that. They are ours again in the same picture in which
+//! While nothing about them changes the system plays the signs itself, and the light over what an agent does now, and Nova draws none of the pictures for that. They are ours again in the same picture in which
 //! anything about them changes: where they lie, what lies over them, what they show. Whatever is not known here means that we
 //! draw them.
 //!
 //! What plays them on a Mac and on Windows is in `nova-windows`. On Linux nothing does, and there only tests lend any.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -15,13 +14,12 @@ use stencil_ui::gfx::Rect;
 use stencil_ui::{Document, NativeHole, NativeLayer, NativeView, NodeId, PaintCx};
 use stencil_window::{Extension, Host};
 
-use super::cells::{COMES, Cells, EARLY, Line, Ring};
-use super::gleam::{self, Gleam};
+use super::cells::{Arc, COMES, Cells, EARLY, Hexagon};
 use super::letters::{self, Letters};
 use super::players::Players;
 use super::small::Dots;
-use super::still::{Covers, LIGHT, Plays, light, lights, lit, over_title, whole};
-use super::{WHO, under};
+use super::still::{Covers, LIGHT, Plays, light, lights, over_title, whole};
+use super::under;
 use crate::clock;
 use crate::pages::{meet, shown};
 
@@ -85,8 +83,6 @@ enum What {
     Line,
     /// These words, their colour, and that of the light over them.
     Words(u64, Rgba, Rgba),
-    /// The light over the sign of a helper that has this drawing.
-    Gleam(usize),
     /// The title of a session that works: its words, their colour, the shade beside the light and the light.
     Title(u64, [Rgba; 3]),
 }
@@ -111,6 +107,11 @@ pub struct Lends {
     /// How each looked, and since when.
     seen: Vec<(NodeId, Looks, f64)>,
     pub out: HashMap<NodeId, Looks>,
+    /// Those that are ours again with this picture, and that it has elsewhere or nowhere in sight, or that set off with it: the
+    /// one behind it has them elsewhere.
+    pub moved: HashSet<NodeId>,
+    /// Somebody would see it when this picture comes late.
+    pub hand: bool,
     looked: f64,
 }
 
@@ -127,7 +128,17 @@ impl Lends {
             return false;
         }
         let was = std::mem::replace(&mut self.out, now);
-        for node in was.keys().filter(|it| !self.out.contains_key(it)) {
+        self.hand = crate::pace::busy(doc);
+        self.moved.clear();
+        for (node, was) in was.iter().filter(|it| !self.out.contains_key(it.0)) {
+            let moves = match self.layers.iter().find(|it| it.node == *node) {
+                Some(it) => it.moving || it.rect.is_none_or(|it| in_dots(doc, it)[..2] != was.at[..2]),
+                // It has no light any more, as one that asks something and goes to the top of the list with that.
+                None => crate::glide::under_way(doc),
+            };
+            if moves {
+                self.moved.insert(*node);
+            }
             if doc.take_state::<Lent>(*node).is_some() {
                 clock::lends(doc, *node, false);
                 doc.mark_repaint(*node);
@@ -142,11 +153,12 @@ impl Lends {
     }
 
     /// All that move and can be seen, once nothing about any of them has changed for a while. One that is drawn brings
-    /// the pictures that the others would save, so it is all of them or none. Only the lights over helpers and titles
-    /// need none for most of their time, so nobody waits for those.
+    /// the pictures that the others would save, so it is all of them or none. Only the lights over titles need
+    /// none for most of their time, so nobody waits for those.
     fn calm(&mut self, doc: &mut Document) -> Option<HashMap<NodeId, Looks>> {
         if !asks(doc) || doc.state::<Cannot>(doc.root()).is_some() {
             self.seen.clear();
+            self.layers.clear();
             return None;
         }
         doc.native_layers(&mut self.layers, &mut self.holes);
@@ -157,7 +169,7 @@ impl Lends {
             }
             match looks(doc, layer, &self.layers[at + 1..], &self.holes) {
                 Some(looks) => now.push((layer.node, looks)),
-                None if doc.painted::<Gleam>(layer.node).is_some() || clock::title(doc, layer.node) => {}
+                None if clock::title(doc, layer.node) => {}
                 None => {
                     self.seen.clear();
                     return None;
@@ -179,7 +191,7 @@ impl Lends {
             return None;
         }
         let mut goes: HashMap<_, _> = self.seen.iter().filter(|it| calm(it)).map(|it| (it.0, it.1)).collect();
-        // Of words, and of the drawing of a helper, the system has to have a picture first. All are asked for at once.
+        // Of words the system has to have a picture first. All are asked for at once.
         let mut lacks = false;
         goes.retain(|node, it| {
             let has = !it.has_letters() || letters::of(doc, *node, *it).is_some();
@@ -192,30 +204,18 @@ impl Lends {
 
 impl Looks {
     fn has_letters(&self) -> bool {
-        matches!(self.what, What::Words(..) | What::Gleam(_) | What::Title(..))
+        matches!(self.what, What::Words(..) | What::Title(..))
     }
 
     /// Most of the time it asks for no pictures when we have it.
     fn is_seldom(&self) -> bool {
-        matches!(self.what, What::Gleam(_) | What::Title(..))
-    }
-
-    fn is_gleam(&self) -> bool {
-        matches!(self.what, What::Gleam(_))
-    }
-
-    /// Of the light over a helper: all that the picture of the drawing follows from, wherever that stands.
-    pub fn drawing(&self) -> Option<Self> {
-        let [x, y, w, h] = self.at;
-        // The same place in another line is a hair off.
-        let at = [x - whole(x), y - whole(y), w, h].map(|it| (it * 32.0).round() / 32.0);
-        self.is_gleam().then(|| Self { since: 0.0, at, ..*self })
+        matches!(self.what, What::Title(..))
     }
 }
 
 /// It stands still, and asks for no pictures.
 fn rests(doc: &Document, node: NodeId) -> bool {
-    doc.painted::<Ring>(node).is_some_and(|it| it.still) || doc.painted::<Cells>(node).is_some_and(|it| it.still)
+    doc.painted::<Arc>(node).is_some_and(|it| it.still) || doc.painted::<Cells>(node).is_some_and(|it| it.still)
 }
 
 fn ours(doc: &Document, layer: &NativeLayer) -> bool {
@@ -226,13 +226,11 @@ fn ours(doc: &Document, layer: &NativeLayer) -> bool {
 fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[NativeHole]) -> Option<Looks> {
     let node = layer.node;
     let rect = layer.rect?;
-    let gleam = doc.painted::<Gleam>(node);
-    // The drawing of a helper lies over that light, in the same place.
     let near = |a: &Rect| [a.x - rect.x, a.y - rect.y, a.w - rect.w, a.h - rect.h].iter().all(|it| it.abs() < 0.01);
     // The kit tells apart what floats, as holes, and all that is glass, as layers like this one. Every menu is one of both.
     let over = &holes[layer.holes.start..layer.occluders.end];
     let glass = later.iter().filter(|it| !ours(doc, it)).filter_map(shown).any(|it| meet(it, rect));
-    let covered = glass || over.iter().any(|it| gleam.is_none() || !near(&it.rect));
+    let covered = glass || !over.is_empty();
     // With dots of 150 % a line that shows all of it says so with a difference in the last digit.
     let cut = layer.clip.is_some_and(|it| !near(&it));
     if cut || covered || layer.moving || layer.transform.is_some() {
@@ -253,19 +251,15 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
         }
     }
     let now = doc.now;
-    let (what, since) = if let Some(it) = doc.painted::<Ring>(node) {
-        (What::Sign(Plays::Ring, it.ink), -EARLY)
-    } else if let Some(it) = doc.painted::<Line>(node) {
-        (What::Sign(Plays::Line, it.ink), -EARLY)
+    let (what, since) = if let Some(it) = doc.painted::<Arc>(node) {
+        (What::Sign(Plays::Arc, it.ink), -EARLY)
+    } else if let Some(it) = doc.painted::<Hexagon>(node) {
+        (What::Sign(Plays::Hexagon, it.ink), -EARLY)
     } else if let Some(it) = doc.painted::<Dots>(node) {
         (What::Sign(Plays::Dots, it.ink), 0.0)
     } else if let Some(it) = doc.painted::<Cells>(node) {
         let (does, since) = it.round(now / 1000.0)?;
         (What::Sign(Plays::Cells(does), it.ink), since * 1000.0)
-    } else if let Some(it) = gleam {
-        // What is dimmed has its drawing dimmed, too.
-        let (place, since) = it.round(doc).filter(|_| layer.alpha >= 1.0)?;
-        (What::Gleam(place % WHO.len()), since)
     } else if words || title {
         let mut says = DefaultHasher::new();
         doc.text_content(node).hash(&mut says);
@@ -282,9 +276,12 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
     } else {
         (What::Line, clock::line(doc)?)
     };
-    let dots = f64::from(doc.scale);
-    let at = [rect.x, rect.y, rect.w, rect.h].map(|it| f64::from(it) * dots);
-    Some(Looks { what, since, at, light: layer.alpha, dots })
+    Some(Looks { what, since, at: in_dots(doc, rect), light: layer.alpha, dots: doc.scale.into() })
+}
+
+/// Its left, top, width and height in the window.
+fn in_dots(doc: &Document, it: Rect) -> [f64; 4] {
+    [it.x, it.y, it.w, it.h].map(|it| f64::from(it) * f64::from(doc.scale))
 }
 
 #[derive(Default)]
@@ -351,13 +348,11 @@ impl Signs {
     /// Right before a picture goes out. When the system does not take one of them, all are ours again with the next picture, and
     /// stay so.
     pub fn goes_out(&mut self) -> bool {
-        if !std::mem::take(&mut self.changed) {
-            return true;
-        }
+        self.changed = false;
         let (Some(starts), Some(window)) = (self.starts, self.window) else { return true };
         let (letters, made) = (&self.letters, &mut self.made);
         let play = |node: &NodeId, player: &Player, it: &Looks| plays(player, it, starts, letters.get(node), made);
-        let took = self.players.follow(window, &self.lends.out, play);
+        let took = self.players.follow(window, &self.lends, play);
         self.fails |= !took;
         took
     }
@@ -398,14 +393,6 @@ fn plays(player: &Player, it: &Looks, starts: f64, letters: Option<&Rc<Letters>>
             let lights = over_title(it.dots, [works, shade, light]);
             let lights = Still { wide: lights.len() / 4, high: 1, dots: lights };
             player.shines(&letters.still, calm, &lights, room, [from, way], began, clock::TITLES / 1000.0)
-        }
-        What::Gleam(_) => {
-            let Some(drawing) = letters else { return false };
-            let (inside, size, room) = around(it.at);
-            let shows = Still { wide: size[0], high: size[1], dots: lit(w, inside, size, drawing) };
-            let (light, [from, way]) = gleam::passes(w, inside[1], size[1]);
-            let takes = clock::WORDS / 1000.0;
-            player.shines(&shows, [0.0; 4], &light, room, [inside[0] + from, way], began, takes)
         }
         What::Sign(plays, ink) => {
             let (inside, size, room) = around(it.at);

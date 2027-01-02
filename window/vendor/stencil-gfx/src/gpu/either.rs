@@ -734,6 +734,14 @@ impl<A: Pairable, B: Pairable> Surface<Either<A, B>> for Either<A::Surface, B::S
 	fn acquire(&mut self) -> Acquired<Either<A::Drawable, B::Drawable>> {
 		each!(self, surface => surface.acquire().map(Either::A), surface.acquire().map(Either::B))
 	}
+
+	fn keeps_frames(&self) -> bool {
+		each!(self, surface => surface.keeps_frames(), surface.keeps_frames())
+	}
+
+	fn keeps(&self, frame: u64) -> bool {
+		each!(self, surface => surface.keeps(frame), surface.keeps(frame))
+	}
 }
 
 impl<A: Pairable, B: Pairable> Drawable<Either<A, B>> for Either<A::Drawable, B::Drawable> {
@@ -751,6 +759,14 @@ impl<A: Pairable, B: Pairable> Drawable<Either<A, B>> for Either<A::Drawable, B:
 
 	fn hold(&mut self, frame: u64) {
 		each!(self, drawable => drawable.hold(frame), drawable.hold(frame));
+	}
+
+	fn is_opaque(&mut self) {
+		each!(self, drawable => drawable.is_opaque(), drawable.is_opaque());
+	}
+
+	fn before(&self) -> Option<Either<A::Texture, B::Texture>> {
+		each!(self, drawable => drawable.before().map(Either::A), drawable.before().map(Either::B))
 	}
 }
 

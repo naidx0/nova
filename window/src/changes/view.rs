@@ -109,7 +109,7 @@ impl Page {
                 <div ref={&mut to.top} class="ch-top-place"></div>
                 <div ref={&mut to.came} class="ch-top-place"></div>
                 <div class="ch-read">
-                    <div ref={&mut to.scroll} id={page_id(thing)} class="ch-page scrolls" role="document" aria-label="What changed" tabindex="0"
+                    <div ref={&mut to.scroll} id={page_id(thing)} class="ch-page scrolls" role="document" aria-label="Changes" tabindex="0"
                         on:focus={|doc: &mut Document, ev: &mut Event| {
                             // Who comes by key sees at once which part the keys are for: `fit` finds it.
                             if doc.has_class(doc.root(), "by-key") { doc.add_class(ev.current, "keys"); }
@@ -191,11 +191,11 @@ impl Page {
         let thing = self.thing;
         let style = to.as_ref().map_or_else(String::new, |(_, top)| format!("top: {top}px"));
         let says = to.as_ref().map(|(it, _)| match it.some {
-            0 => ("Undo".to_owned(), it.id.clone()),
-            n => (format!("Undo {n}"), it.id.clone()),
+            0 => ("Discard".to_owned(), it.id.clone()),
+            n => (format!("Discard {n}"), it.id.clone()),
         });
         let heard = to.as_ref().filter(|(it, _)| it.some > 0).map(|(it, _)| words::many(it.some, "line", "lines"));
-        let heard = heard.map(|it| format!("Undo {it}"));
+        let heard = heard.map(|it| format!("Discard {it}"));
         ui!(retain doc, self.to.undo =>
             <div class="ch-undo-at" style={style}>
                 if let Some((says, id)) = says {
@@ -225,7 +225,7 @@ impl Area for Page {
         let pane = nova.see::<Changes>().panes.get(&thing).unwrap_or(&fresh);
         let came = pane.look.as_ref().map_or(0, |it| it.came as usize);
         ui!(retain doc, self.to.came =>
-            <div>if came > 0 { <p class="ch-came">{format!("{} came with another branch", words::many(came, "file", "files"))}</p> }</div>
+            <div>if came > 0 { <p class="ch-came">{format!("{} from another branch", words::many(came, "file", "files"))}</p> }</div>
         );
         says(doc, self.to.says, nova, self.thing, pane);
         foot(doc, self.to.foot, pane, thing, may(nova, thing));
@@ -471,9 +471,9 @@ fn bring_back(nova: &mut Nova, thing: ThingId) {
 
 fn span_says(pane: Option<&Pane>, span: Span) -> &'static str {
     match span {
-        _ if pane.and_then(|it| it.look.as_ref()).is_some_and(|it| it.plan && it.span == span) => "The plan",
+        _ if pane.and_then(|it| it.look.as_ref()).is_some_and(|it| it.plan && it.span == span) => "Plan",
         Span::Last => "Last turn",
-        Span::Folder => "Not committed",
+        Span::Folder => "Uncommitted",
         Span::Branch => "Branch",
         Span::Job(_) | Span::Since(_) | Span::Plan(..) | Span::At(_) => "This turn",
     }
@@ -503,12 +503,12 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, named: 
             if named { <span class="ch-called" role="heading">"Changes"</span> }
             if let Some((files, look)) = files {
                 <button id={format!("changes-files-{thing}")} class="act bare ch-count" aria-haspopup="menu"
-                    aria-label={format!("{files}, {} of {} parts decided", look.kept + look.committed + look.dropped, look.parts + look.dropped)}
+                    aria-label={format!("{files}, {} of {} changes reviewed", look.kept + look.committed + look.dropped, look.parts + look.dropped)}
                     on:click={press(move |n| to_file(n, thing))}>{files}</button>
                 {|doc: &mut Document, at| counts(doc, at, look.added, look.removed, look.moved)}
             }
             <span class="ch-grows"></span>
-            <button id={format!("changes-span-{thing}")} class="act bare ch-soft" aria-haspopup="menu" aria-label={format!("Which changes: {says}")} title={notes}
+            <button id={format!("changes-span-{thing}")} class="act bare ch-soft" aria-haspopup="menu" aria-label={format!("Showing {says}")} title={notes}
                 on:click={press(move |n| which(n, thing))}>{says}<i:{Icon::ChevronDown12} class="caret"/></button>
         </div>
     )
@@ -530,7 +530,7 @@ fn which(nova: &mut Nova, thing: ThingId) {
         all.push(item(Icon::Undo, takes_back(undo), move |n| bring_back(n, thing)).keys(&crate::keys::here("Ctrl+Z")));
     }
     all.extend(super::pull::others(nova, thing));
-    nova.menu(Under::Node(format!("changes-span-{thing}")), "Which changes", all);
+    nova.menu(Under::Node(format!("changes-span-{thing}")), "Show changes from", all);
 }
 
 /// The names of all files. One that is chosen comes into sight.
@@ -548,7 +548,7 @@ fn to_file(nova: &mut Nova, thing: ThingId) {
     let mut all: Vec<_> = pane.files().iter().enumerate().take(MANY).map(one).collect();
     let count = pane.look.as_ref().map_or(0, |it| it.count as usize);
     if count > all.len() {
-        all.push(MenuItem::section(format!("And {} more", count - all.len())));
+        all.push(MenuItem::section(format!("{} more", count - all.len())));
     }
     nova.menu(Under::Node(format!("changes-files-{thing}")), "Files", all);
 }
@@ -563,19 +563,19 @@ fn whereto(nova: &mut Nova, thing: ThingId) {
         if !commits && out.push.as_ref().is_some_and(|it| !it.is_empty()) {
             let could = out.no.is_none() && !out.commits.is_empty();
             if could {
-                let says = if out.url.is_some() { "Add to the pull request" } else { "Open a pull request" };
+                let says = if out.url.is_some() { "Update pull request" } else { "Create pull request" };
                 all.push(item(Icon::GitBranch, says, move |n| publish(n, thing)));
             }
         }
         if let Some(url) = out.url.clone() {
-            all.push(item(Icon::ExternalLink, "See the pull request", move |n| see(n, url.clone())));
+            all.push(item(Icon::ExternalLink, "View pull request", move |n| see(n, url.clone())));
         }
     }
-    nova.menu(Under::Node(format!("changes-where-{thing}")), "Where it goes", all);
+    nova.menu(Under::Node(format!("changes-where-{thing}")), "Branch", all);
 }
 
 pub fn see(nova: &mut Nova, url: String) {
-    nova.browse(url, |n| n.tell("No browser opened."));
+    nova.browse(url, |n| n.tell("Couldn't open a browser."));
 }
 
 /// A Mac brings its own, with a window that asks once. Elsewhere its makers' page has it.
@@ -591,12 +591,12 @@ fn brings_git(nova: &mut Nova) {
 fn says(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, pane: &Pane) {
     let look = pane.look.as_deref();
     let words = match look {
-        None => Some(pane.trouble.as_deref().unwrap_or("Looking at what changed")),
+        None => Some(pane.trouble.as_deref().unwrap_or("Loading changes")),
         Some(it) if it.count > 0 || pane.pull.it.is_some() => None,
         Some(it) => Some(match it.span {
-            Span::Folder => "Everything here is committed.",
-            Span::Branch => "This branch is like the one it came from.",
-            _ => "Nothing is left of what the last job changed.",
+            Span::Folder => "No uncommitted changes",
+            Span::Branch => "No changes on this branch",
+            _ => "No changes left from the last turn",
         }),
     };
     let brings = words == Some(nova_model::NO_GIT) && nova.desk.is_here(thing);
@@ -840,9 +840,30 @@ fn draw(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
                 </div>
             );
         }
-        Row::More => _ = ui!(retain doc, at => <p class="ch-quiet">"More files are on their way"</p>),
+        Row::More => _ = ui!(retain doc, at => <p class="ch-quiet">"Loading more files"</p>),
         Row::Air(..) | Row::Foot => {}
     }
+}
+
+/// A line that one only reads.
+pub fn reads(doc: &mut Document, at: NodeId, line: &Line) -> NodeId {
+    let (class, heard) = match line.is {
+        Is::Same => ("ch-code ch-slim same", None),
+        Is::Added => ("ch-code ch-slim came", Some("Added")),
+        Is::Removed => ("ch-code ch-slim went", Some("Removed")),
+    };
+    let more = (line.cut > 0).then(|| format!("{} more characters", line.cut));
+    ui!(retain doc, at =>
+        <div class={class} aria-label={heard.map(|it| format!("{it}: {}", line.text))}>
+            <span class="ch-number" aria-hidden="true">{line.n.to_string()}</span>
+            <span class="ch-text">
+                for (i, (range, marked)) in pieces(line).into_iter().enumerate(), key = i {
+                    <span class:ch-mark={marked}>{&line.text[range]}</span>
+                }
+                if let Some(it) = more { <span class="ch-after">{it}</span> }
+            </span>
+        </div>
+    )
 }
 
 /// One line of code. A press on its number writes on it.
@@ -852,15 +873,15 @@ fn one(doc: &mut Document, at: NodeId, pane: &Pane, (f, p, n): (u32, u32, u32)) 
     let (class, heard) = match line.is {
         Is::Same => ("ch-code same", None),
         Is::Added if line.moved.is_some() => ("ch-code moved", Some("Moved here")),
-        Is::Removed if line.moved.is_some() => ("ch-code moved", Some("Moved away")),
+        Is::Removed if line.moved.is_some() => ("ch-code moved", Some("Moved from here")),
         Is::Added => ("ch-code came", Some("Added")),
         Is::Removed => ("ch-code went", Some("Removed")),
     };
     let from = line.moved.as_ref().filter(|it| !it.is_empty());
     let way = if line.is == Is::Added { "From" } else { "To" };
-    let cut = (line.cut > 0).then(|| format!("{} more letters in this line", line.cut));
-    let open = line.open_end.then(|| "No new line at the end".to_owned());
-    let some = (line.kept && part.kept == Kept::Some).then(|| "In the commit".to_owned());
+    let cut = (line.cut > 0).then(|| format!("{} more characters", line.cut));
+    let open = line.open_end.then(|| "No newline at end of file".to_owned());
+    let some = (line.kept && part.kept == Kept::Some).then(|| "Included in commit".to_owned());
     let after = [cut, open, some].into_iter().flatten();
     ui!(retain doc, at =>
         <div class={class} class:chosen={chosen(pane, f, p, n)} aria-label={heard.map(|it| format!("{it}: {}", line.text))}>
@@ -886,13 +907,13 @@ fn word(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, i: usize) -
     let it = &pane.words[i];
     let writes = pane.writes.as_ref().is_some_and(|w| w.at == i);
     let place = it.lines.lines().next().unwrap_or_default();
-    let goes = "Sent to the agent with your next words";
+    let goes = "Sent to the agent with your next message";
     let goes = if placed(pane, it) { goes.to_owned() } else { format!("{place}. {goes}") };
     let (this, that) = (it.clone(), it.clone());
     let node = ui!(retain doc, at =>
         <div class="ch-card">
             if writes {
-                <textarea id={word_id(thing)} class="ch-writes" rows="1" placeholder="What about this?" aria-label={format!("About {place}")}
+                <textarea id={word_id(thing)} class="ch-writes" rows="1" placeholder="Add a comment" aria-label={format!("Comment on {place}")}
                     on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| {
                         let Some(pane) = n.my::<Changes>().panes.get_mut(&thing) else { return };
                         if let Some(Writes { at, .. }) = pane.writes { pane.words[at].words = text; }
@@ -904,8 +925,8 @@ fn word(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, i: usize) -
                     })}
                     on:blur={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| wrote(n, thing, false))}></textarea>
             } else {
-                <button class="ch-said" aria-label={format!("About {place}: {}", it.words)} on:click={press(move |n| write_at(n, thing, &this))}>{&it.words}</button>
-                <button class="icon small ch-away" title="Take it away" aria-label="Take it away" on:click={press(move |n| { unwrite(n, thing, &that); n.focus_box(); })}><i:{Icon::X12} class="small"/></button>
+                <button class="ch-said" aria-label={format!("Comment on {place}: {}", it.words)} on:click={press(move |n| write_at(n, thing, &this))}>{&it.words}</button>
+                <button class="icon small ch-away" title="Delete comment" aria-label="Delete comment" on:click={press(move |n| { unwrite(n, thing, &that); n.focus_box(); })}><i:{Icon::X12} class="small"/></button>
             }
             <p class="ch-goes">{goes}</p>
         </div>
@@ -937,12 +958,13 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
     let became = match it.became {
         Became::Changed | Became::New => None,
         Became::Gone => Some("Deleted".to_owned()),
-        Became::Moved => it.was.as_ref().map(|was| format!("Was {was}")),
-        Became::OtherKind => Some("Other kind".into()),
+        Became::Moved => it.was.as_ref().map(|was| format!("Renamed from {was}")),
+        Became::OtherKind => Some("Type changed".into()),
     };
     let done = is_done(pane, it) && it.away.is_none();
     let state = became.or_else(|| done.then(|| "Committed".into()));
-    let away = it.away.as_ref().map(|it| if it.is_empty() { "Not here".into() } else { format!("In {it}") });
+    let away =
+        it.away.as_ref().map(|it| if it.is_empty() { "Not on this computer".into() } else { format!("In {it}") });
     // One part has an Undo of its own, and that says the same.
     let can = may
         && it.holds != Holds::Large
@@ -975,9 +997,9 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
                 if let Some(away) = &away { <span class="ch-folder ch-elsewhere fades">{away}</span> }
             </button>
             if can {
-                <button class="act ch-undo ch-undo-file" aria-label={format!("Undo {name}")} on:click={press(move |n| { drop_it(n, thing, &id); n.focus_box(); })}>"Undo"</button>
+                <button class="act ch-undo ch-undo-file" aria-label={format!("Discard {name}")} on:click={press(move |n| { drop_it(n, thing, &id); n.focus_box(); })}>"Discard"</button>
             }
-            if picked(it) { <span class="ch-in" role="img" aria-label="In the commit"><i:{Icon::Check12} class="small"/></span> }
+            if picked(it) { <span class="ch-in" role="img" aria-label="Included in commit"><i:{Icon::Check12} class="small"/></span> }
             if it.added + it.removed + it.moved > 0 { {|doc: &mut Document, at| counts(doc, at, it.added, it.removed, it.moved)} }
         </div>
     )
@@ -986,7 +1008,7 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
 /// What the right button offers on a file that was changed.
 fn about_file(nova: &mut Nova, thing: ThingId, path: String, at: Under) {
     let given = gives::files::Files::of(nova, thing, &path).map(|it| Rc::new(it) as Rc<dyn Taken>);
-    let opens = item(Icon::Plus, "Open as a tab", move |n| crate::talk::links::open_file(n, thing, &path, true));
+    let opens = item(Icon::Plus, "Open in tab", move |n| crate::talk::links::open_file(n, thing, &path, true));
     gives::only(nova, given, opens, at);
 }
 
@@ -995,7 +1017,7 @@ fn in_commit(doc: &mut Document, at: NodeId, thing: ThingId, it: &Part) {
     let id = it.id.clone();
     let place = if it.inside.is_empty() { format!("Line {}", it.new.max(1)) } else { it.inside.clone() };
     ui!(retain doc, at =>
-        <button class="ch-place" aria-expanded="false" aria-label={format!("{place}, in the commit")} on:click={press(move |n| {
+        <button class="ch-place" aria-expanded="false" aria-label={format!("{place}, included in commit")} on:click={press(move |n| {
             // It is there to be read again.
             lay_out(n, thing, |pane| (_, pane.at) = (pane.folds.open.insert(id.clone()), Some(id.clone())));
             n.focus_box();
@@ -1012,17 +1034,17 @@ fn about(doc: &mut Document, at: NodeId, it: &FileChange) -> NodeId {
     let size = nova_desk::words::file_size;
     let sizes = it.size.map(|(old, new)| match (old, new) {
         (0, new) => size(new),
-        (old, 0) => format!("It had {}", size(old)),
-        (old, new) => format!("{} before, {} now", size(old), size(new)),
+        (old, 0) => format!("Was {}", size(old)),
+        (old, new) => format!("{} before, {} after", size(old), size(new)),
     });
     let kind = match it.holds {
         Holds::Text if it.parts.is_empty() && it.note.is_none() => Some(match it.became {
-            Became::Moved => "Only its place changed.",
-            Became::New => "It is empty.",
-            _ => "No line of it changed.",
+            Became::Moved => "File moved. No content changes.",
+            Became::New => "Empty file",
+            _ => "No content changes",
         }),
-        Holds::Picture => Some("A picture."),
-        Holds::Binary => Some("Not text, so there are no lines to show."),
+        Holds::Picture => Some("An image."),
+        Holds::Binary => Some("Binary file. No preview."),
         _ => None,
     };
     let all = [kind.map(str::to_owned), it.note.clone(), sizes].into_iter().flatten();
@@ -1034,10 +1056,10 @@ fn about(doc: &mut Document, at: NodeId, it: &FileChange) -> NodeId {
 /// What the engine calls it, said the other way round.
 fn takes_back(it: &str) -> String {
     match (it.strip_prefix("Drop "), it.strip_prefix("Keep "), it.strip_prefix("Do not keep ")) {
-        (Some(what), ..) => format!("Bring back {what}"),
-        (_, Some(what), _) => format!("Leave out {what} again"),
-        (.., Some(what)) => format!("Pick {what} again"),
-        _ => format!("Take back: {it}"),
+        (Some(what), ..) => format!("Restore {what}"),
+        (_, Some(what), _) => format!("Exclude {what}"),
+        (.., Some(what)) => format!("Include {what}"),
+        _ => format!("Undo: {it}"),
     }
 }
 
@@ -1101,8 +1123,8 @@ fn foot(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool) 
         <div class="ch-foot-in">
             if let Some(back) = &undone {
                 <div class="glass floats opens-over ch-back" role="status">
-                    <span>"Undone"</span>
-                    <button id={id("back")} class="act bare" aria-label={back.clone()} on:click={press(move |n| bring_back(n, thing))}>"Bring back"</button>
+                    <span>"Discarded"</span>
+                    <button id={id("back")} class="act bare" aria-label={back.clone()} on:click={press(move |n| bring_back(n, thing))}>"Undo"</button>
                 </div>
             }
             if let Some(lacks) = &pane.lacks { <p class="glass floats ch-lacks" role="status">{lacks}</p> }
@@ -1120,10 +1142,10 @@ fn foot(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool) 
                             Bar::Next(next, _) => <p class="ch-says">{match next {
                                 Next::Ready => "A draft".to_owned(),
                                 Next::Merge => format!("Into {into}"),
-                                Next::Later => format!("As soon as GitHub lets it into {into}."),
-                                Next::NotLater => format!("It goes into {into} as soon as GitHub lets it."),
+                                Next::Later => format!("Merges into {into} when GitHub allows it"),
+                                Next::NotLater => format!("Will merge into {into} when GitHub allows it"),
                             }}</p>,
-                            Bar::See(_) => <p class="ch-says">"In the pull request"</p>,
+                            Bar::See(_) => <p class="ch-says">"Pull request updated"</p>,
                         }
                         if let Some(branch) = branch {
                             if pane.branch {
@@ -1134,23 +1156,23 @@ fn foot(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool) 
                             }
                         }
                         match bar {
-                            Bar::Commit(says) => <span class="ch-commits">if look.is_some_and(goes_on_with) { <button id={id("only")} class="act bare ch-soft" title="Commit without a push" disabled={busy || off} on:click={press(move |n| { commit(n, thing); n.focus_box(); })}>"Only commit"</button> }
+                            Bar::Commit(says) => <span class="ch-commits">if look.is_some_and(goes_on_with) { <button id={id("only")} class="act bare ch-soft" title="Commit without pushing" disabled={busy || off} on:click={press(move |n| { commit(n, thing); n.focus_box(); })}>"Only commit"</button> }
                                 <button id={id("commit")} class="act main large ch-go" disabled={busy || off} on:click={press(move |n| { commit_and_push(n, thing); n.focus_box(); })}>{go(says)}</button></span>,
                             Bar::Push(_) => <button id={id("push")} class="act main large ch-go" disabled={busy} on:click={press(move |n| { push(n, thing); n.focus_box(); })}>{go("Push")}</button>,
-                            Bar::Ask => <button id={id("publish")} class="act main large ch-go" disabled={busy} on:click={press(move |n| { publish(n, thing); n.focus_box(); })}>{go("Open a pull request")}</button>,
+                            Bar::Ask => <button id={id("publish")} class="act main large ch-go" disabled={busy} on:click={press(move |n| { publish(n, thing); n.focus_box(); })}>{go("Create pull request")}</button>,
                             Bar::Next(next, head) => <button id={id("next")} class="act main large ch-go" disabled={busy || !pane.pull.ripe} on:click={{
                                 let (next, head) = (*next, head.clone());
                                 press(move |n| { act(n, DoChanges::Next { thing, head: head.clone(), next }); n.focus_box(); })
                             }}>{go(match next {
-                                Next::Ready => "Mark it ready",
+                                Next::Ready => "Mark as ready",
                                 Next::Merge => "Merge",
-                                Next::Later => "Merge later",
-                                Next::NotLater => "Do not merge",
+                                Next::Later => "Merge when ready",
+                                Next::NotLater => "Cancel auto-merge",
                             })}</button>,
                             Bar::See(url) => <button id={id("see")} class="act main large ch-go" on:click={{
                                 let url = url.clone();
                                 press(move |n| see(n, url.clone()))
-                            }}>"See it"</button>,
+                            }}>"View"</button>,
                             Bar::No(_, Needs::History) => <button id={id("start")} class="act main large ch-go" disabled={busy} on:click={press(move |n| { act(n, DoChanges::Ready { thing, who: String::new() }); n.focus_box(); })}>"Start one"</button>,
                             Bar::No(..) => {}
                         }
@@ -1166,7 +1188,7 @@ fn foot(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool) 
 fn new_branch(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId) -> NodeId {
     let begun = doc.get_element_by_id(&branch_id(thing)).is_some();
     let node = ui!(retain doc, at =>
-        <input id={branch_id(thing)} class="types ch-branch" aria-label="Name of the new branch"
+        <input id={branch_id(thing)} class="types ch-branch" aria-label="New branch name"
             on:keydown={move |doc: &mut Document, ev: &mut Event| ends(doc, ev, move |n, name| { name_branch(n, thing, false, name); n.focus_box(); })}
             on:blur={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| name_branch(n, thing, false, None))}/>
     );
@@ -1179,7 +1201,7 @@ fn new_branch(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId) -> No
 /// What the commit says: one line, and all of it for who writes there. Enter commits, Shift and Enter make a line.
 fn message(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId) -> NodeId {
     let node = ui!(retain doc, at =>
-        <textarea id={message_id(thing)} class="ch-message" rows="1" placeholder="What the commit says" aria-label="What the commit says"
+        <textarea id={message_id(thing)} class="ch-message" rows="1" placeholder="Commit message" aria-label="Commit message"
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| if let Some(pane) = n.my::<Changes>().panes.get_mut(&thing) { pane.message = text })}
             on:keydown={move |doc: &mut Document, ev: &mut Event| ends(doc, ev, move |n, text| { if text.is_some() { commit_and_push(n, thing) } n.focus_box(); })}
             on:blur={|doc: &mut Document, ev: &mut Event| doc.scroll_to(ev.current, 0.0, 0.0, stencil_ui::ScrollBehavior::Auto)}></textarea>

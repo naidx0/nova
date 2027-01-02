@@ -17,7 +17,7 @@ use crate::nova::Nova;
 use crate::press::{drawn_in, press};
 use crate::start::Icon;
 
-pub const NAME: &str = if could() { "Lend a window" } else { "Lend a tab of Chrome" };
+pub const NAME: &str = if could() { "Let an agent use a window" } else { "Let an agent use a Chrome tab" };
 /// The answer that stands only here, at the computer where the window is: every window of its program, whose number follows.
 /// No engine hears it.
 const WHOLE: u32 = u32::MAX;
@@ -31,7 +31,7 @@ pub fn short(program: &str) -> String {
 }
 
 /// Before the yes to a program that is not open yet.
-const OPENS: &str = "Open and lend";
+const OPENS: &str = "Open and share";
 /// Longer names of programs are cut in an answer.
 const PROGRAM: usize = 28;
 /// Seconds between two looks at which window a question means, while one can see it.
@@ -92,11 +92,11 @@ impl Area for Tiles {
                 <h2 class="lend-head">{NAME}</h2>
                 if it.blind {
                     <div class="lend-blind">
-                        <p>"Allow Nova to record the screen"</p>
-                        <button id="let-see" class="act" on:click={press(asks)}>"Let Nova see them"</button>
+                        <p>"Allow screen recording to see your windows"</p>
+                        <button id="let-see" class="act" on:click={press(asks)}>"Allow"</button>
                     </div>
                 }
-                if could() && it.tiles.is_empty() { <p class="lend-none">"No other window is open."</p> }
+                if could() && it.tiles.is_empty() { <p class="lend-none">"No other windows are open."</p> }
                 <div class="lend-all scrolls">
                     for (n, (open, _)) in it.tiles.iter().enumerate(), key = open.id.0 {
                         <div>{|doc: &mut Document, at| tile(doc, at, n, open, &mut rooms[n])}</div>
@@ -191,12 +191,12 @@ pub fn answers(nova: &mut Nova, thing: ThingId, ask: AskId, answer: &Answer) -> 
 pub fn meant(nova: &Nova, q: &Question) -> Option<String> {
     q.window?;
     if let Some(it) = opening::opens(nova, q.id) {
-        return Some(format!("{} is opening.", it.name));
+        return Some(format!("Opening {}", it.name));
     }
     Some(match seen(nova).fits.get(&q.id)? {
-        None if let Some(it) = opening::fits(nova, q.id) => format!("{} is not open yet.", it.name),
+        None if let Some(it) = opening::fits(nova, q.id) => format!("{} isn't open yet.", it.name),
         Some(it) => format!("{}, {}", it.name, it.program),
-        None => "Which one is not clear. You choose it next.".into(),
+        None => "You choose the window next.".into(),
     })
 }
 
@@ -210,7 +210,7 @@ pub fn opens_first(nova: &Nova, q: &Question) -> Option<&'static str> {
 pub fn asks_to_open(nova: &Nova, q: &Question) -> Option<String> {
     let it =
         opening::opens(nova, q.id).or_else(|| opening::fits(nova, q.id).filter(|_| opens_first(nova, q).is_some()))?;
-    Some(format!("May I open {}?", short(&it.name)))
+    Some(format!("Open {}?", short(&it.name)))
 }
 
 /// What lends every window of its program. Nothing where only single windows are lent.
@@ -223,7 +223,7 @@ pub fn whole(nova: &Nova, q: &Question) -> Option<(String, Answer)> {
     let name = short(program);
     // Short enough for all of them to stand in one row, as where the program is open.
     let says =
-        if process == CLOSED { format!("{OPENS} all of {name}") } else { format!("Lend {name} for this session") };
+        if process == CLOSED { format!("{OPENS} all of {name}") } else { format!("Share {name} for this session") };
     Some((says, Answer::Picked(vec![WHOLE, process])))
 }
 

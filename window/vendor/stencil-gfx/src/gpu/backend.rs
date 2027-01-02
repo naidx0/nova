@@ -429,6 +429,19 @@ pub trait Surface<B: Backend>: Debug + 'static {
 
 	/// The next drawable of the configured surface.
 	fn acquire(&mut self) -> Acquired<B::Drawable>;
+
+	/// Nova: whether it keeps the frames that were drawn into its drawables
+	/// for the next one to go on from ([`Drawable::before`]). Nobody else may
+	/// hold on to one of its textures between two frames then.
+	fn keeps_frames(&self) -> bool {
+		false
+	}
+
+	/// Nova: whether the next drawable, or the one that was shown last, still
+	/// holds `frame` ([`Drawable::hold`]).
+	fn keeps(&self, _frame: u64) -> bool {
+		false
+	}
 }
 
 /// One frame of a surface: a texture ([`Uses::TARGET`](super::Uses::TARGET))
@@ -452,4 +465,13 @@ pub trait Drawable<B: Backend>: Sendable + Debug + 'static {
 	/// Nova: from now on it holds `frame`. Called for each that is presented,
 	/// before it is drawn.
 	fn hold(&mut self, _frame: u64) {}
+
+	/// Nova: nothing of this frame lets through what lies behind the window.
+	fn is_opaque(&mut self) {}
+
+	/// Nova: what was shown last, to copy from, where the surface keeps that
+	/// ([`Surface::keeps_frames`]).
+	fn before(&self) -> Option<B::Texture> {
+		None
+	}
 }

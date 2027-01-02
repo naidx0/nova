@@ -10,6 +10,7 @@ use stencil_ui::css::Property;
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Atom, Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
 
+use crate::float::by;
 use crate::nova::Nova;
 use crate::signs::boxed::{Of, sign_of};
 use crate::start::Icon;
@@ -195,22 +196,32 @@ pub fn ends(doc: &mut Document, ev: &mut Event, does: impl FnOnce(&mut Nova, Opt
     hand(doc, move |nova| does(nova, text));
 }
 
-/// The hand has a track.
-struct Pulls;
+/// The hand has a track, and what goes along it so far from its middle.
+struct Pulls(f32);
 
 /// In `on:pointerdown`, `on:pointermove` and `on:lostpointercapture` of a track: how far along it the hand is, from 0 to 1,
 /// for as long as it holds.
 pub fn along(doc: &mut Document, ev: &mut Event, does: impl FnOnce(&mut Nova, f32) + 'static) {
+    along_with(doc, ev, None, does);
+}
+
+/// The same with a piece that one pulls: how far its middle is on its way. Taken beside its middle it stays so under the hand.
+pub fn along_with(doc: &mut Document, ev: &mut Event, knob: Option<&str>, does: impl FnOnce(&mut Nova, f32) + 'static) {
     let track = ev.current;
+    let r = doc.rect(track).raw();
+    // As it is drawn: everything can be larger.
+    let knob = knob.and_then(|it| drawn_in(doc, track, it)).map(|it| doc.rect(it).raw());
     if ev.kind == EventKind::PointerDown && ev.button == PointerButton::Primary {
         doc.set_pointer_capture(track);
-        doc.set_state(track, Pulls);
+        let on = knob.filter(|it| (it.x..=it.x + it.w).contains(&ev.x));
+        doc.set_state(track, Pulls(on.map_or(0.0, |it| ev.x - it.x - it.w / 2.0)));
     } else if ev.kind == EventKind::LostPointerCapture {
         doc.take_state::<Pulls>(track);
     }
-    if doc.state::<Pulls>(track).is_some() {
-        let r = doc.rect(track).raw();
-        let to = ((ev.x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+    if let Some(Pulls(beside)) = doc.state::<Pulls>(track) {
+        // The same air is round it on every side, so its middle begins that and one half of it behind the end.
+        let end = knob.map_or(0.0, |it| (r.h - it.h + it.w) / 2.0);
+        let to = ((ev.x - beside - r.x - end) / (r.w - 2.0 * end).max(1.0)).clamp(0.0, 1.0);
         soon(doc, move |nova| does(nova, to));
     }
 }
@@ -422,6 +433,7 @@ pub fn listen(doc: &mut Document) {
         true
     });
     doc.on_capture_event(root, EventKind::PointerDown, |doc, ev| {
+        by::begins(doc, ev.target, Some(ev.x));
         let first = ev.button == PointerButton::Primary && ev.pointer.kind == PointerType::Mouse;
         // A screen reader presses what lies out of sight as well. No pointer is there, so none can miss it.
         let button = doc
@@ -468,6 +480,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::Click, |doc, ev| {
         let root = doc.root();
+        by::begins(doc, ev.target, Some(ev.x));
         if doc.state::<Pressed>(root).is_some_and(|it| it.stray) && ev.clicks > 1 {
             return taken(ev);
         }
@@ -487,6 +500,12 @@ pub fn listen(doc: &mut Document) {
         }
     });
     doc.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
+        // A letter that is typed opens nothing.
+        if matches!(ev.key, Some(Key::Char(_))) && !ev.mods.primary && !ev.mods.secondary {
+            by::ends(doc);
+        } else {
+            by::begins(doc, ev.target, None);
+        }
         soon(doc, |n| {
             (n.presses, n.typed, n.hand) = (1, n.clock, crate::nova::now());
             n.act(nova_desk::Desk::somebody_is_here);
@@ -511,6 +530,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::PointerUp, |doc, ev| {
         let root = doc.root();
+        by::begins(doc, ev.target, Some(ev.x));
         soon(doc, |n| (n.pressed, n.hand) = (n.clock, crate::nova::now()));
         if ev.button == PointerButton::Auxiliary
             && let Some(Middle(Some(it))) = doc.take_state::<Middle>(root)
@@ -596,6 +616,14 @@ fn words_on(doc: &Document, button: NodeId) -> String {
     doc.children(button).iter().filter(|it| !is_key(it)).map(|it| doc.text_content(*it)).collect()
 }
 
+/// What finds this button again after it was drawn anew, where it has a name.
+pub fn named(doc: &Document, button: NodeId) -> Option<String> {
+    match same_button(doc, button)? {
+        Same::Button(selector, _) => Some(selector),
+        Same::Link(..) => None,
+    }
+}
+
 fn same_button(doc: &Document, button: NodeId) -> Option<Same> {
     let safe = |node, name| {
         let s = doc.attr(node, name)?.text()?;
@@ -673,6 +701,10 @@ pub fn soon(doc: &mut Document, job: impl FnOnce(&mut Nova) + 'static) {
 
 fn wait(doc: &mut Document, job: Job, now: bool) {
     let root = doc.root();
+    let job = match by::now(doc) {
+        Some(by) => Box::new(move |nova: &mut Nova| nova.as_pressed(Some(by), job)),
+        None => job,
+    };
     if doc.state::<Waiting>(root).is_none() {
         doc.set_state(root, Waiting::default());
     }
@@ -690,6 +722,7 @@ pub fn urgent(doc: &Document) -> bool {
 
 /// Everything that was handed over since the last time.
 pub fn take(doc: &mut Document) -> Vec<Job> {
+    by::ends(doc);
     let root = doc.root();
     doc.state_mut::<Waiting>(root).map_or(vec![], |waiting| std::mem::take(waiting).jobs)
 }

@@ -156,7 +156,7 @@ pub fn asks(nova: &mut Nova, thing: ThingId) {
         }
     });
     if let Err(why) = made {
-        return nova.tell(format!("This drawing cannot be kept: {why}."));
+        return nova.tell(format!("Couldn't save this drawing: {why}."));
     }
     leaves_out(nova, thing, false);
     let to = beside(nova, thing);

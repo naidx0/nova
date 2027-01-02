@@ -19,13 +19,13 @@ pub(super) type Files = Vec<(String, Vec<u8>, bool)>;
 
 /// Why a file has to stay, whoever looks at it: the one that has it, and the one that gets it.
 fn stays(path: &str, body: &[u8]) -> Option<String> {
-    let key = || if memory::secret(path) { "A key is in it".into() } else { format!("A key is in it: {path}") };
+    let key = || if memory::secret(path) { "It contains a key".into() } else { format!("It contains a key: {path}") };
     match std::str::from_utf8(body) {
         Ok(text) if !text.contains('\0') => (memory::secret(text) || memory::secret(path)).then(key),
         _ => {
             let kind = path.rsplit_once('.').map(|it| it.1.to_ascii_lowercase()).unwrap_or_default();
             if !SEEN.contains(&&*kind) {
-                return Some(format!("Nova cannot look through {path}"));
+                return Some(format!("Nova can't read {path}"));
             }
             (memory::secret_in(body) || memory::secret(path)).then(key)
         }
@@ -34,13 +34,13 @@ fn stays(path: &str, body: &[u8]) -> Option<String> {
 
 /// All of it, sorted by name, and when one of them was changed last.
 pub(super) fn read(root: &Path) -> Result<(Files, Option<Ms>), String> {
-    let cannot = |_| "Nova cannot read all of it".to_owned();
+    let cannot = |_| "Nova can't read all of it".to_owned();
     let (mut all, mut last, mut left) = (Files::new(), None, BYTES);
     let mut pending = vec![String::new()];
     while let Some(dir) = pending.pop() {
         for one in fs::read_dir(root.join(&dir)).map_err(cannot)? {
             let one = one.map_err(cannot)?;
-            let name = one.file_name().into_string().map_err(|_| "A file in it has a name that Nova cannot use")?;
+            let name = one.file_name().into_string().map_err(|_| "It has a file name Nova can't use")?;
             if matches!(&*name, ".git" | ".DS_Store" | "__pycache__" | "node_modules") {
                 continue;
             }
@@ -51,16 +51,16 @@ pub(super) fn read(root: &Path) -> Result<(Files, Option<Ms>), String> {
                 continue;
             }
             if kind.is_symlink() {
-                return Err(format!("It leads to a file outside of it: {path}"));
+                return Err(format!("It links to a file outside its folder: {path}"));
             }
             let about = one.metadata().map_err(cannot)?;
             if !kind.is_file() || !component(&name) || path.len() > 512 {
                 let key = kind.is_file() && about.len() <= BYTES as u64;
                 let key = key.then(|| fs::read(one.path()).ok()).flatten().and_then(|body| stays(&path, &body));
-                return Err(key.unwrap_or_else(|| format!("Nova cannot bring {path}")));
+                return Err(key.unwrap_or_else(|| format!("Nova can't import {path}")));
             }
             let size = usize::try_from(about.len()).unwrap_or(usize::MAX);
-            left = left.checked_sub(size).ok_or("It is larger than 4 MB")?;
+            left = left.checked_sub(size).ok_or("It's larger than 4 MB")?;
             if all.len() >= FILES {
                 return Err("It has more than 512 files".into());
             }
@@ -107,8 +107,8 @@ impl Host {
             }
             let root = home.join(".agents/skills").join(&key);
             let read = match it.skill.notice {
-                Some(SkillNotice::Unreadable) => Err("Nova cannot read all of it".into()),
-                _ if !is_key(&key) => Err("Its folder has a name that Nova cannot use".into()),
+                Some(SkillNotice::Unreadable) => Err("Nova can't read all of it".into()),
+                _ if !is_key(&key) => Err("Nova can't use its folder name".into()),
                 _ => read(&root),
             };
             let (files, at, stays) = match read {
@@ -144,10 +144,23 @@ impl Host {
         Some(files.into_iter().map(|(path, body, runs)| carry::packs(path, &body, runs)).collect())
     }
 
+    /// What stands at this place: nothing, or something with its stamp. Without one it cannot be read whole, so it is none that
+    /// went from one computer to another. An error: nobody can tell now.
+    pub(crate) fn skill_at(&self, key: &str) -> Result<Option<Option<Uuid>>, No> {
+        let cannot = || no(NoCode::Failed, "Couldn't read the skills on this computer.");
+        let home = self.home.as_ref().filter(|_| is_key(key)).ok_or_else(cannot)?;
+        let root = home.join(".agents/skills").join(key);
+        match root.symlink_metadata() {
+            Ok(_) => Ok(Some(read(&root).ok().map(|it| stamp(&it.0)))),
+            Err(e) if missing(&e) => Ok(None),
+            Err(_) => Err(cannot()),
+        }
+    }
+
     /// Also what is no skill there, and what one of a plugin is called, is in its way.
     pub(crate) fn skill_beside(self: &Arc<Self>, it: &Carried) -> Result<Beside, No> {
         let Some(home) = self.home.as_ref().filter(|_| is_key(&it.key)) else {
-            return Ok(Beside::Stays("Its folder has a name that Nova cannot use".into()));
+            return Ok(Beside::Stays("Nova can't use its folder name".into()));
         };
         let path = home.join(".agents/skills").join(&it.key);
         match path.symlink_metadata() {
@@ -157,7 +170,7 @@ impl Host {
         let mut own = vec![];
         self.plugin_skills(&mut own, &[])?;
         let taken = own.iter().any(|own| own.skill.name == it.name);
-        Ok(if taken { Beside::Stays(format!("{} is here already", it.name)) } else { Beside::Missing })
+        Ok(if taken { Beside::Stays(format!("{} is already here", it.name)) } else { Beside::Missing })
     }
 
     pub(crate) fn lands_skill(self: &Arc<Self>, it: &Carried, files: Files) -> Result<(), No> {

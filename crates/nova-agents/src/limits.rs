@@ -97,7 +97,7 @@ fn no(said: &str) -> Used {
     let no = match read {
         _ if !why.is_empty() => why,
         Some(it) if !it.is_string() => "It named no limit.".into(),
-        None if data => "Its answer could not be read.".into(),
+        None if data => "Couldn't read its response.".into(),
         _ => String::new(),
     };
     Used { no, ..Used::default() }
@@ -105,7 +105,7 @@ fn no(said: &str) -> Used {
 
 /// Devin shows its limits only in its own window. Neither a command nor its protocol has them.
 pub fn devin() -> Used {
-    Used { no: "Devin does not tell its limits. Type /usage in Devin.".into(), ..Used::default() }
+    Used { no: "Devin doesn't share its limits. Type /usage in Devin.".into(), ..Used::default() }
 }
 
 fn message(said: &Value) -> Option<&str> {
@@ -356,8 +356,8 @@ mod tests {
         let house = r#"{"email":"someone@example.com","orgName":"The house of Someone"}"#;
         assert_eq!(said(house), "It named no limit.");
         let cut = r#"{"reports": [{"email": "someone@example.com", "orgName": "The house of Someone", "pl"#;
-        assert_eq!(said(cut), "Its answer could not be read.");
-        assert_eq!(said(&cut.replace(", ", ",\n  ").replace('{', "{\n")), "Its answer could not be read.");
+        assert_eq!(said(cut), "Couldn't read its response.");
+        assert_eq!(said(&cut.replace(", ", ",\n  ").replace('{', "{\n")), "Couldn't read its response.");
     }
 
     #[test]

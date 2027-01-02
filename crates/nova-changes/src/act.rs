@@ -27,7 +27,7 @@ type Blobs = BTreeMap<String, Vec<u8>>;
 /// A path and what git has there, before and after.
 pub type Turn = (String, [Option<Side>; 2]);
 
-const CHANGED: &str = "This changed since it was shown, so nothing was done. Look at it again.";
+const CHANGED: &str = "This changed since it was loaded, so nothing was done. Review it again.";
 
 fn late<T>() -> Result<T> {
     no(NoCode::Late, CHANGED)
@@ -44,7 +44,7 @@ struct Found<'a> {
 fn find<'a>(shown: &'a Shown, what: &What) -> Result<Found<'a>> {
     let Some(at) = shown.files.iter().position(|f| f.path == what.path) else { return late() };
     let Some(place) = shown.from[at] else {
-        return no(NoCode::Invalid, "This file is too large: Nova has no copy of what it was.");
+        return no(NoCode::Invalid, "This file is too large to undo. Nova has no copy of the earlier version.");
     };
     let file = &shown.patch.files[place];
     if what.ids == [file.id.clone()] {
@@ -57,7 +57,7 @@ fn find<'a>(shown: &'a Shown, what: &What) -> Result<Found<'a>> {
     if let Some((from, to)) = what.lines
         && (parts.len() != 1 || from >= to || to as usize > parts[0].rows.len())
     {
-        return no(NoCode::Invalid, "These lines are not in one part.");
+        return no(NoCode::Invalid, "These lines aren't next to each other.");
     }
     Ok(Found { file, parts, whole: false })
 }
@@ -82,9 +82,9 @@ fn here(shown: &Shown, file: &File) -> Result<()> {
     let path = &file.path;
     match shown.away.as_ref().and_then(|away| away.of(file)) {
         None => Ok(()),
-        Some("") => no(NoCode::Late, format!("{path} is another one in this folder now, so nothing was changed.")),
+        Some("") => no(NoCode::Late, format!("{path} is now a different file in this folder, so nothing was changed.")),
         Some(branch) => {
-            let words = format!("{path} is in the branch {branch} and not in this folder, so nothing was changed.");
+            let words = format!("{path} is on the branch {branch}, not in this folder, so nothing was changed.");
             no(NoCode::Late, words)
         }
     }
@@ -190,13 +190,13 @@ impl Book {
     /// Takes the last keep or drop back.
     pub fn undo(&self) -> Result<()> {
         let mut it = self.inner();
-        let Some(undo) = it.state.undo.last().cloned() else { return no(NoCode::Late, "There is nothing to undo.") };
+        let Some(undo) = it.state.undo.last().cloned() else { return no(NoCode::Late, "Nothing to undo.") };
         // A reopened book has a new staging name. A kill during Undo must leave it known.
         it.save()?;
         if let Err(mut why) = it.writes(&undo.files, true, true, &Blobs::new()) {
             if why.words == CHANGED {
                 // It stays: the bytes are still there when the file is as it was.
-                why.words = "This changed since then, so it cannot be undone here.".into();
+                why.words = "This has changed since then, so it can't be undone here.".into();
             }
             return Err(why);
         }
@@ -216,7 +216,7 @@ impl Inner {
         let Err(mut why) = self.writes(&files, false, true, &blobs) else { return Ok(()) };
         // Some may be there already. Nothing stays half way.
         if let Err(left) = self.writes(&files, true, false, &blobs) {
-            why.words += &format!(" Part of it is written already and could not be put back: {}", left.words);
+            why.words += &format!(" Some files were already changed and couldn't be restored: {}", left.words);
             return Err(why);
         }
         if let Some(undo) = self.state.undo.pop() {
@@ -229,7 +229,7 @@ impl Inner {
     /// How a file lies there now. Nothing when it is not there, also when it only has the place of one that `goes`.
     fn lies(&self, path: &str, goes: &HashSet<String>) -> Result<Option<(&'static str, Vec<u8>)>> {
         let place = self.safe(path)?;
-        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("{path} cannot be read: {e}") };
+        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("Couldn't read {path}: {e}") };
         let about = match fs::symlink_metadata(&place) {
             Ok(about) => about,
             Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
@@ -257,10 +257,7 @@ impl Inner {
         let mut above = place.parent();
         while let Some(folder) = above.filter(|f| *f != self.repo.root) {
             if fs::symlink_metadata(folder).is_ok_and(|m| m.is_symlink()) {
-                return no(
-                    NoCode::Invalid,
-                    format!("The folder of {path} is a link now, so nothing was written there."),
-                );
+                return no(NoCode::Invalid, format!("The folder of {path} is now a link, so nothing was changed."));
             }
             above = folder.parent();
         }
@@ -282,7 +279,7 @@ impl Inner {
         blobs: &mut Blobs,
     ) -> Result<Vec<Before>> {
         if all.iter().any(|it| it.1.iter().flatten().any(Side::is_repository)) {
-            return no(NoCode::Invalid, "This is another repository. Drop the change in there.");
+            return no(NoCode::Invalid, "This is another repository. Undo the change there.");
         }
         let (goes, mut out, mut keep) =
             (going(all.iter().filter(|it| it.1[1].is_none()).map(|it| &*it.0)), vec![], vec![]);
@@ -303,7 +300,7 @@ impl Inner {
                 match (&now, old.as_ref().zip(was.as_ref())) {
                     (None, None) => {}
                     (Some(_), None) => {
-                        return no(NoCode::Late, format!("{path} lies there already, so nothing was written."));
+                        return no(NoCode::Late, format!("{path} already exists, so nothing was changed."));
                     }
                     (Some(now), Some((side, was))) => {
                         if let Some(new) = new.as_ref().filter(|_| now.0 != LINK && now.1[..] != was[..]) {
@@ -370,7 +367,7 @@ impl Inner {
         if [file.from(), &*file.path].into_iter().all(|path| !strange(path) || has(path) == old(path)) {
             return Ok(());
         }
-        no(NoCode::Late, format!("{} is another one on this branch, so nothing was changed.", file.path))
+        no(NoCode::Late, format!("{} is different on this branch, so nothing was changed.", file.path))
     }
 
     /// The whole file as it was.
@@ -399,7 +396,7 @@ impl Inner {
         let (mode, bytes) = current;
         let back = edit::without(&shown.patch, file, bytes, &git, before.as_deref(), |at| rows.contains(&at));
         let Some(back) = back else {
-            let words = "Git keeps this file in another form than it has here, so only the whole file can be dropped.";
+            let words = "Git stores this file in a different form, so you can only undo the whole file.";
             return no(NoCode::Invalid, words);
         };
         let lay = |bytes: &[u8]| self.repo.keep(bytes).map(|id| Some(Side { mode: (*mode).into(), id }));
@@ -468,7 +465,7 @@ impl Inner {
             parts = self.state.parts(&self.repo);
         }
         if let Err(e) = fs::create_dir(&parts) {
-            return no(NoCode::Failed, format!("Could not stage the changes: {e}"));
+            return no(NoCode::Failed, format!("Couldn't stage the changes: {e}"));
         }
         let staged = self.stage(&ways, &goes, &parts, all, blobs);
         let (mut ready, mut trouble) = staged.inspect_err(|_| _ = fs::remove_dir_all(&parts))?;
@@ -523,7 +520,7 @@ impl Inner {
             }
         }
         on_the_disk(&parts.join(".gitignore"))
-            .or_else(|e| no(NoCode::Failed, format!("The disk did not take it: {e}")))?;
+            .or_else(|e| no(NoCode::Failed, format!("Couldn't write to the disk: {e}")))?;
         Ok((ready, trouble))
     }
 
@@ -536,15 +533,16 @@ impl Inner {
         goes: &HashSet<String>,
         part: &Path,
     ) -> Result<Option<Print>> {
-        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("{path} could not be written: {e}.") };
+        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("Couldn't write {path}: {e}.") };
         let now = print(self.lies(path, goes)?.as_ref().map(|it| (it.0, &it.1[..])));
         let [from, to] = ends.map(|side| {
             side.as_ref()
                 .map(|side| {
                     let bytes = known.iter().find_map(|map| map.get(&side.id));
-                    bytes
-                        .map(|b| (&*side.mode, &b[..]))
-                        .ok_or_else(|| No { code: NoCode::Failed, words: format!("Nova has lost what {path} was.") })
+                    bytes.map(|b| (&*side.mode, &b[..])).ok_or_else(|| No {
+                        code: NoCode::Failed,
+                        words: format!("Nova no longer has the earlier version of {path}."),
+                    })
                 })
                 .transpose()
         });
@@ -566,7 +564,7 @@ impl Inner {
 
     /// The part takes its place in one step, if nobody has saved there meanwhile. Without a part the file goes.
     fn lands(&self, path: &str, from: &Print, part: Option<&Path>) -> Result<()> {
-        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("{path} could not be written: {e}.") };
+        let failed = |e: io::Error| No { code: NoCode::Failed, words: format!("Couldn't write {path}: {e}.") };
         if print(self.lies(path, &HashSet::new())?.as_ref().map(|it| (it.0, &it.1[..]))) != *from {
             return late();
         }
@@ -649,9 +647,9 @@ fn free(place: &Path) -> io::Result<()> {
     let ask = fs::OpenOptions::new().access_mode(0x1_0000).custom_flags(0x20_0000).share_mode(7).open(place);
     match ask.and_then(|it| it.metadata()) {
         Ok(it) if it.permissions().readonly() => {
-            Err(io::Error::new(io::ErrorKind::ReadOnlyFilesystem, "it may only be read"))
+            Err(io::Error::new(io::ErrorKind::ReadOnlyFilesystem, "it's read-only"))
         }
-        Err(e) if e.raw_os_error() == Some(32) => Err(io::Error::new(e.kind(), "it is open in another program")),
+        Err(e) if e.raw_os_error() == Some(32) => Err(io::Error::new(e.kind(), "it's open in another app")),
         it => it.map(drop),
     }
 }

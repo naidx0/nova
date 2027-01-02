@@ -33,13 +33,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                         <div class="lacks-acts">{|doc: &mut Document, at| button(doc, at, thing, way, false, "line", "")}</div>
                     }
                     if it.next == Next::Waits {
-                        <div class="lacks-acts"><button class="act lacks-yes" data-does="shows" title="Its session comes in front on that computer. Nothing is answered from here." on:click={press(move |n| there::waits(n, thing))}>"Show it there"</button></div>
+                        <div class="lacks-acts"><button class="act lacks-yes" data-does="shows" title="Opens the session on that computer. You answer it there." on:click={press(move |n| there::waits(n, thing))}>"Open there"</button></div>
                     }
                     if it.next == Next::Stays {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="stays" on:click={press(move |n| n.act(|d| d.stay_here(thing)))}>"Stay here"</button></div>
                     }
                     if it.next == Next::Here {
-                        <div class="lacks-acts"><button class="act lacks-yes" data-does="here" on:click={press(move |n| n.act(|d| d.stay_here(thing)))}>"Go on here"</button></div>
+                        <div class="lacks-acts"><button class="act lacks-yes" data-does="here" on:click={press(move |n| n.act(|d| d.stay_here(thing)))}>"Continue here"</button></div>
                     }
                     if let (Next::Leads(Some(to)), true) = (it.next, left) {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="there" on:click={opens(move |n| n.act_then_type(|d| d.go(View::Thing(to))))}>"Open"</button></div>
@@ -88,9 +88,9 @@ pub fn button(
     let label = if name.is_empty() { says.clone() } else { format!("{says}: {name}") };
     if let Some(on) = *on {
         let title = if begins {
-            format!("{says}: another helper begins there with the same order.")
+            format!("{says}: another helper starts the same task there.")
         } else {
-            "Another helper does there what is missing.".into()
+            "Another helper finishes the task there.".into()
         };
         return ui!(retain doc, at =>
             <button id={id} class="act" data-does="elsewhere" title={title} aria-label={label}
@@ -104,9 +104,9 @@ pub fn button(
         _ => Under::Node(id.clone()),
     };
     let title = if begins {
-        format!("{says}: another helper begins with the same order, on the computer you choose.")
+        format!("{says}: another helper starts the same task on the computer you choose.")
     } else {
-        "Another helper does what is missing, on the computer you choose.".into()
+        "Another helper finishes the task on the computer you choose.".into()
     };
     ui!(retain doc, at =>
         <button id={id.clone()} class="act" data-does="elsewhere" title={title} aria-label={label} aria-haspopup="menu"

@@ -18,6 +18,13 @@
 .list > * { flex: none; }
 /* As much as fades at the end, or what stands last would lie in it. */
 :is(.list, .rest) { padding-bottom: 28px; }
+/* While a head is in the hand the others are folded around it, and the list is as high as it was. */
+.list { padding-bottom: calc(28px + var(--folds-under, 0px)); }
+.line.around-hand { margin-top: var(--folds-over, 0px); }
+/* It is the room behind the last line, so the list is as high as before and moves nothing. In a longer one it lies over the end. */
+.list:has(> .new-group) { padding-bottom: 0; }
+.new-group { position: sticky; z-index: 2; order: 1000000; bottom: 0; display: flex; align-items: center; height: 28px; padding: 0 12px; border-radius: var(--r-row); background: var(--lifts); color: var(--quiet); font: var(--interface); animation: appears var(--comes) var(--lands); }
+.new-group .ico { width: 14px; height: 14px; }
 .list + .pages-part { margin-top: 0; }
 .left-rest { flex: 1 0 8px; }
 .grows { flex: 1; min-width: 0; }
@@ -83,16 +90,17 @@
 .list > .line.bye { order: var(--was); }
 /* The ground of a line while it goes over another (`passes` in glide.rs): that of the list, and on glass one that hides. */
 .left { --lifts: var(--window); }
-.left:is(.glass, .over) { --lifts: var(--raised); }
+/* `--glass-ground` is what one sees of its glass over the page, for what has to look as the list does. */
+.left:is(.glass, .over) { --lifts: var(--raised); --glass-ground: color-mix(in srgb, var(--solid) 88%, var(--page)); }
 .line.holds { --high: calc(var(--tall) * 1px); --gap: 0px; height: calc(var(--high) + var(--gap)); padding-top: var(--gap); overflow: hidden; }
 .holds + .line.holds { --gap: 2px; }
 .line.bye { height: 0; overflow: visible; opacity: 0; transition: opacity var(--row) var(--lands); }
 .line.bye .session { background: none; }
 .line.holds.bye { height: 0; padding-top: 0; overflow: visible; }
 
-.session { position: relative; height: var(--high); border-radius: var(--r-row); }
-.session:hover { background: var(--raised); }
-.session.on { background: var(--chosen); }
+.session { position: relative; height: var(--high); border-radius: var(--r-row); --ground: var(--glass-ground, var(--lifts)); }
+.session:hover { background: var(--raised); --ground: var(--raised); }
+.session.on { background: var(--chosen); --ground: var(--chosen); }
 .what { display: flex; flex-direction: column; justify-content: center; gap: 5px; width: 100%; height: 100%; padding: 0 12px 0 28px; border-radius: var(--r-row); }
 .what:has(.at-foot) { gap: 4px; }
 /* With two lines a row is as high as what it says. The name, its sign and what one can do stand at the top of it, so none of
@@ -106,7 +114,7 @@
 /* Each line of the list `holds`, so this is for all, and what follows has its own colour. */
 .holds .stands { color: var(--step); }
 .holds .stands .glyph { color: inherit; }
-/* Of the light only one cell is as bright as that. So all of it is no brighter than what turned there. */
+/* The line is as bright as the name beside it, and what it runs on stays far behind both. */
 .holds .stands .ring-in .glyph { color: var(--words); }
 .asks .stands { color: var(--ask); }
 .ready .stands { color: var(--good); }
@@ -184,6 +192,11 @@
 /* Which computer it is on, in one column with how it stands. It ends where the time does, and alone it begins the line. */
 .far { flex: none; display: flex; align-items: center; gap: 5px; }
 .far > .ico { flex: none; }
+/* Of one that is away: what it says of itself stands where a corner of the computer is left out, so both are clear. */
+.far-gone { position: relative; flex: none; display: grid; width: 16px; height: 16px; }
+.far-gone .gone-is { margin: 0; }
+.far-gone .gone-is .ico:first-child { width: 16px; height: 16px; opacity: 1; clip-path: polygon(0 0, 100% 0, 100% 42%, 52% 42%, 52% 100%, 0 100%); }
+.far-gone :is(.gone-is .gone-mark, .gone-asks) { position: absolute; right: -1px; bottom: 0; width: 8px !important; height: 8px !important; color: var(--words); }
 .far-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .works-in .grows { margin-right: 0; }
 /* The sign of a computer that is away ends 14 before the row, on the line of the name, and the time 12 before it. */
@@ -195,12 +208,8 @@
 .where-it-works > .fades { margin-right: 0; }
 .unsent { flex: none; display: grid; }
 .unsent .ico { width: 14px; height: 14px; color: var(--row-works); }
-/* Who helps, one over the edge of the other: what lies under the next one ends 1.5 before it, on every ground. */
-.crew { flex: none; display: flex; align-items: center; height: 14px; transition: opacity var(--row) var(--lands); }
-.crew-one { flex: none; width: 14px; height: 14px; }
-.crew-one + .crew-one { margin-left: -5px; }
-.crew-one:has(+ .crew-one) { clip-path: polygon(0 0, 100% 0, 100% 4%, 65% 24%, 65% 76%, 100% 96%, 100% 100%, 0 100%); }
-.crew-one > *, .crew-one .ico { width: 14px; height: 14px; }
+/* Who helps. Its ground is that of the row. */
+.crew { flex: none; display: flex; align-items: center; height: 14px; margin-right: -2px; transition: opacity var(--row) var(--lands); }
 .crew-more { margin-left: 5px; }
 .wants { color: var(--words); }
 .asks .wants { color: var(--ask-words); }
@@ -292,6 +301,7 @@
 .slim .session .end :is(.ico, .glyph) { width: 12px; height: 12px; }
 .slim .head { width: 36px; height: 36px; margin: 0 auto; padding: 0; justify-content: center; border-radius: var(--r-row); }
 .slim .head { position: relative; }
+.slim .new-group { width: 36px; margin-left: auto; margin-right: auto; padding: 0; justify-content: center; }
 .slim .head > .grows { display: none; }
 .slim .head:has(.letters) .count { position: absolute; right: 1px; bottom: 1px; min-width: 0; font: var(--count); }
 /* What is settled, at the foot as in the wide list. */
@@ -305,9 +315,11 @@
 .slim .opened-go { justify-content: center; padding: 0; }
 
 /* Sessions of other programs. */
-div.bring-place { width: min(580px, 100vw - 32px); left: calc(50% - min(290px, 50vw - 16px)); top: max(64px, calc(50vh - 253px)); }
+div.bring-place { width: min(580px, 100vw - 32px); }
+div.bring-place:not(.at-press) { left: calc(50% - min(290px, 50vw - 16px)); top: max(64px, calc(50vh - 253px)); }
 .bring-sheet { display: flex; flex-direction: column; height: min(506px, calc(100vh - 128px)); }
-.bring-few .bring-sheet { height: auto; }
+.at-press > .bring-sheet { height: min(506px, var(--room)); }
+.bring-few > .bring-sheet { height: auto; }
 .bring-sheet .bring-head { padding: 10px 10px 14px; }
 .bring-find { flex: none; display: flex; align-items: center; min-height: 44px; padding-right: 10px; }
 .bring-find .bring-types { flex: 1; min-width: 0; margin: 4px 10px; }

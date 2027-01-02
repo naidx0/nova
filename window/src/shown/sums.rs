@@ -505,11 +505,11 @@ fn one(doc: &mut Document, at: NodeId, tries: &mut Tries, figure: &Figure, now: 
             if figure.foot && (tries.over || changed) {
                 <div class="sum-foot">
                     if changed {
-                        <button class="act bare" data-does="as-it-was" on:click={|doc: &mut Document, ev: &mut Event| as_it_was(doc, ev.current)}>"As it was"</button>
+                        <button class="act bare" data-does="as-it-was" on:click={|doc: &mut Document, ev: &mut Event| as_it_was(doc, ev.current)}>"Reset"</button>
                         if tries.may {
                             <button class="act large" class:main={tries.next && !tries.asks} data-does="send-numbers" on:click={|doc: &mut Document, ev: &mut Event| sends(doc, ev.current)}>"Send"</button>
-                        } else { <span class="sum-only">"Only who may ask the agent here can send"</span> }
-                    } else { <span>"Drag a number, the rest follows"</span> }
+                        } else { <span class="sum-only">"You don't have permission to send"</span> }
+                    } else { <span>"Drag a number to see the rest change"</span> }
                 </div>
             }
         </div>

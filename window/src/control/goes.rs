@@ -11,7 +11,7 @@ use crate::nova::Nova;
 use crate::start::Icon;
 
 /// Under the switches for mail.
-pub const LETTERS: &str = "Letters go to the model's company";
+pub const LETTERS: &str = "Emails are sent to the model's provider";
 
 pub struct Goes {
     /// That the person was asked is kept under this name.
@@ -24,35 +24,35 @@ pub struct Goes {
 
 pub static READS_MAIL: Goes = Goes {
     key: "goes-reads-mail",
-    all: "Letters of the last 90 days, yours too",
-    whole: "The letters of the last 90 days, yours too. What an agent reads goes to the company that runs its model.",
+    all: "Emails from the last 90 days, including yours",
+    whole: "Emails from the last 90 days, including yours. What an agent reads is sent to the company that runs its model.",
 };
 pub static READS: Goes = Goes {
     key: "goes-reads",
-    all: "Whatever agents read there",
-    whole: "What an agent reads goes to the company that runs its model.",
+    all: "Anything agents read there",
+    whole: "What an agent reads is sent to the company that runs its model.",
 };
 pub static LEARNS: Goes = Goes {
     key: "goes-learns",
-    all: "New talks once a day, your words too",
-    whole: "Once a day, newer talks from here, your words too, go to the company that runs Nova's model.",
+    all: "New conversations once a day, including your messages",
+    whole: "Once a day, new conversations from here, including your messages, are sent to the company that runs Nova's model.",
 };
 static THINKS_MAIL: Goes = Goes {
     key: "goes-thinks-mail",
-    all: "Unread letters, new talks, your words too, and what Nova knows of you",
-    whole: "Each unread letter with what Nova knows of you, and once a day newer talks, your words too, go to the company that runs Nova's model.",
+    all: "Unread emails, new conversations including your messages, and what Nova knows about you",
+    whole: "Each unread email with what Nova knows about you, and once a day new conversations including your messages, are sent to the company that runs Nova's model.",
 };
 static THINKS: Goes = Goes {
     key: "goes-thinks",
-    all: "Unread letters and what Nova knows of you",
-    whole: "Each unread letter, with what Nova knows of you, goes to the company that runs Nova's model.",
+    all: "Unread emails and what Nova knows about you",
+    whole: "Each unread email, with what Nova knows about you, is sent to the company that runs Nova's model.",
 };
 
 /// The one yes for all that Nova's model gets of the letters from there: what it does, and what goes.
 pub fn thinks(it: &Server) -> (&'static str, &'static Goes) {
     match it.reach.mailbox() {
-        Some(_) => ("Nova may draft, sort and learn", &THINKS_MAIL),
-        None => ("Nova may draft and sort", &THINKS),
+        Some(_) => ("Let Nova draft, sort and learn", &THINKS_MAIL),
+        None => ("Let Nova draft and sort", &THINKS),
     }
 }
 
@@ -60,9 +60,9 @@ pub fn thinks(it: &Server) -> (&'static str, &'static Goes) {
 pub fn from(kind: Kind) -> &'static str {
     match kind {
         Kind::Mail => LETTERS,
-        Kind::Message => "Messages go to the model's company",
-        Kind::Meeting => "Meetings go to the model's company",
-        Kind::Agent | Kind::Service => "This goes to the model's company",
+        Kind::Message => "Messages are sent to the model's provider",
+        Kind::Meeting => "Meeting notes are sent to the model's provider",
+        Kind::Agent | Kind::Service => "This is sent to the model's provider",
     }
 }
 
@@ -84,9 +84,10 @@ pub fn lets(nova: &mut Nova, it: &'static Goes, on: bool, does: impl FnOnce(&mut
     }
     nova.yes_or_no(Ask {
         sign: Icon::Inbox,
-        title: "Send this to the model's company?".into(),
+        title: "Send this to the model's provider?".into(),
         line: it.all.into(),
         yes: "Allow",
+        grave: true,
         does: Box::new(move |n, yes| {
             n.my::<Allowed>().0.insert(it.key);
             n.keep(it.key, Some(b"1".to_vec()));

@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 use iroh::address_lookup::memory::MemoryLookup;
 use nova_desk::{Fact, Out, View, load_words};
 use nova_model::health::{By, Load, Span, Takes, Used};
-use nova_model::{Down, Get, Got, Up};
+use nova_model::{Down, Get, Got, ThingId, Up};
 use stencil_effects::glyph::DocumentGlyphEffects;
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 use stencil_window::Doc;
 
 use super::{Busy, Foot, looks_with};
 use crate::areas::Area;
-use crate::devices::tests::{joined, screen};
+use crate::devices::tests::{joined, macbook, screen};
 use crate::nova::WALL;
 use crate::press;
 use crate::tests::Screen;
@@ -66,6 +66,58 @@ fn another_computer_says_how_busy_it_is_at_most_every_two_seconds_and_nothing_to
     stops(&mut b, 10, "others lie over the window");
     b.window.rate.covered = Some(|_| false);
     assert!(came(&mut b, 5) >= 2, "it is seen again");
+}
+
+/// A desktop where one sits, and a MacBook that is nearly full and busy, with a session of it in front.
+fn with_a_macbook() -> (Screen, [ThingId; 3]) {
+    let mut s = screen("Desktop", &MemoryLookup::new());
+    let its = macbook(&mut s, vec![]);
+    s.until("it asks the MacBook", |s| s.window.nova.see::<Busy>().from.as_deref() == Some("mac"));
+    let load = Load { busy: 0.9, cores: 10, used: 22.0, all: 24.0, net: [0.0; 2], disk: Some([38.0, 494.0]) };
+    s.window.nova.hear("mac", vec![Down::Busy(load)]);
+    s.run(300.0);
+    (s, its)
+}
+
+/// Told by a person at their desktop: with a web page in front the line had the disk of the MacBook, and a new tab was there.
+#[test]
+fn the_line_is_about_the_computer_where_one_sits_but_over_a_session_of_another_one() {
+    let (mut s, [cart, page, file]) = with_a_macbook();
+    let disk = |s: &Screen| s.says("#says-disk").trim().to_owned();
+    assert_eq!((disk(&s), s.says("#says-processor").trim()), ("38 GB free".into(), "90%"));
+    s.window.nova.act(|d| d.go(View::Thing(page)));
+    s.run(300.0);
+    assert_eq!((disk(&s), s.says("#says-processor").trim()), ("212 GB free".into(), "20%"), "over a web page");
+    assert_eq!(s.window.nova.see::<Busy>().from, None, "nobody asks the other one meanwhile");
+    s.window.nova.act(|d| d.go(View::Thing(cart)));
+    s.run(300.0);
+    assert_eq!(disk(&s), "38 GB free", "over its session again");
+    s.window.nova.act(|d| d.go(View::Thing(page)));
+    s.run(300.0);
+    s.window.nova.act(|d| d.go(View::Thing(file)));
+    s.run(300.0);
+    assert_eq!(disk(&s), "38 GB free", "over a file that lies there");
+    s.press("#new-tab");
+    s.run(300.0);
+    let new = s.window.nova.here().unwrap();
+    assert_eq!(s.says(&format!("#computer-{new}")).trim(), "Desktop");
+    assert_eq!(disk(&s), "212 GB free", "over a new tab");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_line_where_one_sits() {
+    for look in ["black", "night", "dusk"] {
+        let (mut s, [_, page, _]) = with_a_macbook();
+        s.window.nova.act(|d| d.set("frame", look));
+        let sizes = [(1440.0, 900.0), (480.0, 800.0)];
+        s.shots(&format!("sits-1-session-{look}"), &sizes, 400.0);
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.press("#new-tab");
+        s.shots(&format!("sits-2-new-tab-{look}"), &sizes, 400.0);
+        s.window.nova.act(|d| d.go(View::Thing(page)));
+        s.shots(&format!("sits-3-page-{look}"), &sizes, 400.0);
+    }
 }
 
 /// It waits as long as Windows wants, so the one who draws only takes what came of it.
@@ -214,7 +266,7 @@ fn the_pointer_on_a_number_says_what_it_is_made_of_and_the_next_one_at_once() {
     on(&mut s, "#says-plan-pretend");
     s.run(48.0);
     let plan = s.each(".foot-body:not(.bye) p");
-    assert!(plan[1].starts_with("5 hoursnew in 1 h 4") && plan[1].ends_with("34%") && plan.len() == 2, "{plan:?}");
+    assert!(plan[1].starts_with("5 hoursresets in 1 h 4") && plan[1].ends_with("34%") && plan.len() == 2, "{plan:?}");
     on(&mut s, "#says-disk");
     s.until("its folders", |s| s.says(".foot-body:not(.bye)").contains("Sessions and files"));
     assert!(s.says(".foot-body:not(.bye)").starts_with("Free212 GB of 494 GB"));
@@ -361,7 +413,7 @@ fn a_session_in_the_activity_opens_and_what_it_runs_is_stopped() {
     let runs = s.each("#activity .foot-run");
     assert!(runs[0].ends_with("2.0 GB") && runs[1] == "npm run dev1.5 GB" && runs[2] == "Nova256 MB", "{runs:?}");
     s.press("#activity [aria-label^='Stop npm']");
-    s.until("the engine heard it", |s| s.text().contains("does not run here any more"));
+    s.until("the engine heard it", |s| s.text().contains("This is no longer running here."));
     assert_eq!(s.all("#activity").len(), 1, "who stops one may want to stop another");
     // While it works it can be stopped with one press, and one leads there.
     s.press("#says-memory");
@@ -688,7 +740,7 @@ fn the_activity_shows_recent_cpu_and_memory_ranges_without_extra_samples() {
     }
     for (fact, much, peak, ours, gone, beside) in [
         // 1.3 of its own and 4.3 of its web pages, each of which stands rounded in the list below.
-        ("processor", "20% of 8 cores", "75%", "15%", "80% idle", &["Nova and its agents6%", "Highest75%"][..]),
+        ("processor", "20% of 8 cores", "75%", "15%", "80% idle", &["Nova and its agents6%", "Peak75%"][..]),
         // The highest one is read from the line, below.
         ("memory", "8.0 GB of 16 GB", "10 GB", "2.5 GB", "8.0 GB free", &["Nova210 MB", "Web pages640 MB"]),
     ] {
@@ -1217,7 +1269,7 @@ fn the_limits_at_the_foot_have_the_mark_of_the_pace_too() {
     marked(&mut s, "#activity");
     let bar = s.all("#activity .pace")[0];
     let says = s.window.ui.attr(bar, "title").unwrap().text().unwrap().into_owned();
-    assert_eq!(says, "34% used, 50% of the week is over: at this pace it lasts.");
+    assert_eq!(says, "34% used, 50% of the week has passed. At this pace it will last.");
 }
 
 /// "When you right-click anywhere in the footer bar, it could open up the actual editing system."
@@ -1378,7 +1430,7 @@ fn the_plug_opens_the_connections() {
     let mut s = Screen::new();
     s.press("#connections");
     s.run(100.0);
-    assert_eq!(s.all("#connect-linear").len(), 1, "{}", s.text());
+    assert_eq!(s.all("#shop-add").len(), 1, "{}", s.text());
     let lit = |s: &mut Screen| ["#settings.on", "#connections.on", "#usage.on"].map(|it| s.all(it).len());
     assert_eq!(lit(&mut s), [0, 1, 0], "one of them says where one is");
     s.general();
@@ -1624,13 +1676,13 @@ fn what_fills_the_context_opens_over_its_number() {
             (number[0] + number[2] - more[0] - more[2]).abs() < 9.0 && more[1] + more[3] <= number[1],
             "{more:?} over {number:?} at {wide}"
         );
-        assert!(!s.says(".foot-more").contains("Shortened"), "nobody did that");
+        assert!(!s.says(".foot-more").contains("Compacted"), "nobody did that");
         s.key(stencil_ui::Key::Escape, Default::default());
         s.run(300.0);
     }
-    // Its talk no longer says that the agent made its memory shorter, so it stands here.
+    // It stands here as well as in its talk.
     let run = Some(nova_model::RunId::new());
-    let body = nova_model::Body::Note(nova_model::SHORTENED.into());
+    let body = nova_model::Body::Compacted(Default::default());
     let at = crate::nova::now() - 5 * 60_000;
     let note = nova_model::Item { id: nova_model::ItemId::new(), thing, n: 1, rev: 90, at, run, stands: None, body };
     let down = nova_model::Down::Items { thing, rev: 90, items: vec![note], older: Some(false), anew: true };
@@ -1638,7 +1690,7 @@ fn what_fills_the_context_opens_over_its_number() {
     s.run(200.0);
     s.press_with(s.one(&format!("#says-context-{thing}")), stencil_ui::PointerButton::Primary);
     s.run(300.0);
-    assert!(s.each(".foot-fills").iter().any(|it| it.starts_with("Shortened5")), "{:?}", s.each(".foot-fills"));
+    assert!(s.each(".foot-fills").iter().any(|it| it.starts_with("Compacted5")), "{:?}", s.each(".foot-fills"));
 }
 
 /// Long names give way, and how full the context is stays. In the foot the memory of the computer goes first.

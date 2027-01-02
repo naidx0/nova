@@ -32,21 +32,21 @@ there=
 if [ -e "$app" ]; then
   there=$(id_of "$app")
   # app.sequence.next is the Nova before this one.
-  case "$there" in "$ID" | app.sequence.next) ;; *) fail "$app is another program. Move it, or say where: NOVA_INTO=<folder>" ;; esac
+  case "$there" in "$ID" | app.sequence.next) ;; *) fail "$app is a different app. Move it, or choose another folder: NOVA_INTO=<folder>" ;; esac
 fi
 
 room=$(mktemp -d "${TMPDIR:-/tmp}/nova-install.XXXXXX")
 trap 'rm -rf "$room"' EXIT
 trap 'exit 1' INT TERM
-echo "Fetching Nova"
-curl -fL --progress-bar "$FROM/$FILE" -o "$room/$FILE" || fail "The file could not be fetched. Nothing was installed."
-curl -fsSL "$FROM/SHA256SUMS" -o "$room/sums" || fail "Its sum could not be fetched. Nothing was installed."
+echo "Downloading Nova"
+curl -fL --progress-bar "$FROM/$FILE" -o "$room/$FILE" || fail "The download failed. Nothing was installed."
+curl -fsSL "$FROM/SHA256SUMS" -o "$room/sums" || fail "Couldn't download the checksum. Nothing was installed."
 want=$(awk -v name="$FILE" '$2 == name { print $1 }' "$room/sums")
 have=$(shasum -a 256 "$room/$FILE" | cut -d' ' -f1)
-[ -n "$want" ] && [ "$want" = "$have" ] || fail "The file is not the one that was published. Nothing was installed."
+[ -n "$want" ] && [ "$want" = "$have" ] || fail "The downloaded file doesn't match the published one. Nothing was installed."
 
-ditto -x -k "$room/$FILE" "$room/new" || fail "The file could not be unpacked. Nothing was installed."
-[ "$(id_of "$room/new/Nova.app")" = "$ID" ] || fail "There is no Nova in the file. Nothing was installed."
+ditto -x -k "$room/$FILE" "$room/new" || fail "Couldn't unpack the file. Nothing was installed."
+[ "$(id_of "$room/new/Nova.app")" = "$ID" ] || fail "The file doesn't contain Nova. Nothing was installed."
 codesign --verify --deep --strict "$room/new/Nova.app" 2>/dev/null || fail "The file is damaged. Nothing was installed."
 
 mkdir -p "$into"
@@ -54,9 +54,9 @@ mkdir -p "$into"
 [ -z "$there" ] || mv "$app" "$room/before"
 if ! mv "$room/new/Nova.app" "$app"; then
   [ -z "$there" ] || mv "$room/before" "$app"
-  fail "Nova could not be put into $into."
+  fail "Couldn't install Nova in $into."
 fi
-echo "Nova is in $into"
+echo "Nova is installed in $into"
 [ "${NOVA_QUIET:-}" = 1 ] || open "$app"
 }
 main

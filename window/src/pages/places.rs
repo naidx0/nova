@@ -121,7 +121,7 @@ pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, side: bo
             if row {
                 <div class="sites-row" role="group" aria-label="Bookmarks and recent sites">
                     for it in all.iter(), key = it.address.clone() { <div class="site-one">{|doc: &mut Document, at| one(doc, at, nova, thing, it)}</div> }
-                    <span class="sites-end"><button id={more.clone()} class="icon sites-more" title="What stands here" aria-label="What stands here" aria-haspopup="menu"
+                    <span class="sites-end"><button id={more.clone()} class="icon sites-more" title="Customize" aria-label="Customize" aria-haspopup="menu"
                         on:click={press(move |n| chooses(n, thing, Under::Node(more.clone())))}><i:more-horizontal/></button></span>
                 </div>
             }
@@ -155,12 +155,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, hit: &Hit) -
 
 fn asks(nova: &mut Nova, it: &Hit, at: Under) {
     let (hides, marked) = (it.clone(), seen(nova).known.is_marked(&it.address));
-    let mut all = vec![item(Icon::X, "Do not show", move |n| hide(n, &hides))];
+    let mut all = vec![item(Icon::X, "Hide", move |n| hide(n, &hides))];
     if marked {
         let address = it.address.clone();
-        all.push(item(Icon::Starred, "Remove the bookmark", move |n| kept::removes(n, &address)));
+        all.push(item(Icon::Starred, "Remove bookmark", move |n| kept::removes(n, &address)));
     }
-    nova.menu(at, "What to do with it", all);
+    nova.menu(at, "Options", all);
 }
 
 fn hide(nova: &mut Nova, it: &Hit) {
@@ -191,7 +191,7 @@ fn chooses(nova: &mut Nova, thing: ThingId, at: Under) {
         all.push(item(Icon::Star, "All bookmarks", move |n| kept::everything(n, thing, under.clone())));
     }
     if !now.these.is_empty() {
-        all.push(item(Icon::Undo, "Show the hidden ones", |n| change(n, |it| it.these.clear())));
+        all.push(item(Icon::Undo, "Show hidden sites", |n| change(n, |it| it.these.clear())));
     }
-    nova.menu(at, "What stands here", all);
+    nova.menu(at, "Customize", all);
 }

@@ -84,7 +84,9 @@ impl SelectionSerializer for Copies {
         MarkdownCopy.before_is_marker(doc, before)
     }
     fn one_line(&self, doc: &Document, node: NodeId) -> bool {
-        doc.node(node).tag() == Some(Tag::Tr) && doc.node(node).style().computed.is(Property::Display, Keyword::Grid)
+        doc.node(node).tag() == Some(Tag::Tr)
+            && (doc.node(node).style().computed.is(Property::Display, Keyword::Grid)
+                || doc.node(node).style().computed.is(Property::Display, Keyword::Flex))
             || MarkdownCopy.one_line(doc, node)
     }
 }
@@ -118,5 +120,30 @@ pub fn comes_back(
 
 /// Looks over the tables that were drawn anew.
 pub fn tables(doc: &mut Document, root: NodeId) {
+    for table in doc.query_all_in(root, ".tbl").unwrap_or_default() {
+        cells(doc, table);
+    }
     doc.query_all_in(root, ".tbl").unwrap_or_default().into_iter().for_each(|it| sort::table(doc, it));
+}
+
+/// What a sheet cannot see of a cell: what its column is called, and that all of it is advice or a guess.
+fn cells(doc: &mut Document, table: NodeId) {
+    let heads = doc.query_all_in(table, "thead th").unwrap_or_default();
+    let names: Vec<_> = heads.iter().map(|it| doc.text_content(*it).trim().to_owned()).collect();
+    let rows = doc.query_all_in(table, "tbody > tr").unwrap_or_default();
+    let rows: Vec<_> = rows.into_iter().map(|it| doc.children(it).to_vec()).collect();
+    for (cell, name) in rows.iter().flat_map(|it| it.iter().zip(&names).skip(1)) {
+        if doc.attr(*cell, "data-head").is_none() {
+            doc.set_attr(*cell, "data-head", name.clone());
+        }
+    }
+    // Record tables move prose into dd and wrap their title. Those have their
+    // own layout, but the same advice mark as an ordinary cell.
+    let cells = doc.query_all_in(table, "th, td, dd, .md-rec-t").unwrap_or_default();
+    for cell in cells {
+        let content: Vec<_> =
+            doc.children(cell).iter().copied().filter(|it| !doc.has_class(*it, "cell-parts")).collect();
+        let advice = matches!(&content[..], [one] if doc.node(*one).tag() == Some(Tag::Em));
+        doc.toggle_class(cell, "advice", advice);
+    }
 }

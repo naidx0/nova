@@ -356,7 +356,7 @@ fn a_step_that_stopped_says_why_and_again_begins_anew_with_its_history() {
     let step = &shop.plan().steps[0];
     assert_eq!((&*step.came, step.before.len()), ("Paid", 1));
     let past = format!("#past-{id}");
-    assert_eq!(shop.s.says(&past).trim(), "Once before: The bank is closed");
+    assert_eq!(shop.s.says(&past).trim(), "Tried once before: The bank is closed");
     nameless(&mut shop.s);
     shop.press(&past);
     assert_eq!(shop.s.window.nova.here(), first, "one can read what was tried");
@@ -396,6 +396,31 @@ fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
     shop.s.shot("stands-still");
     shop.press("#again-plan");
     shop.until("it was tried again", |it| it.steps[1].before.len() == 1 && !it.at_work());
+}
+
+/// When that was and the sign for copying belong to the word that it stopped, and not to the why under it, however long that is.
+#[test]
+fn what_is_told_of_a_turn_that_stopped_stands_right_behind_that_word() {
+    let why = "src/button.ts is open in another session, which changes it too";
+    let stops = format!("call plan {{\"state\": \"stopped\", \"came\": \"{why}\"}}\nsay I leave it.");
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [{"words": stops}, {"words": "say Written down"}]}));
+    shop.press("#start-plan");
+    shop.until("it stopped", |it| matches!(it.steps[0].state, State::Stopped(_)));
+    let thing = shop.plan().thing;
+    shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
+    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped after"));
+    for wide in [1_200.0, 480.0] {
+        shop.s.window.ui.set_viewport(wide, 800.0, 2.0);
+        shop.s.run(600.0);
+        shop.s.shot(&format!("stopped-{wide}"));
+        let [word, copy, under] = [".row-ended .told-end", ".row-ended .told-copy", ".row-ended .ended"]
+            .map(|it| shop.s.rect(shop.s.one(it)));
+        let gap = copy[0] - word[0] - word[2];
+        assert!((0.0..16.0).contains(&gap), "{gap} between them at {wide}: {word:?}, {copy:?}");
+        assert!((copy[1] + copy[3] / 2.0 - word[1] - word[3] / 2.0).abs() <= 1.0, "on one line: {word:?}, {copy:?}");
+        assert!(under[1] >= word[1] + word[3] && under[2] > word[2], "why stands under both: {word:?}, {under:?}");
+        assert!(under[0] + under[2] <= wide, "and is not cut: {under:?}");
+    }
 }
 
 /// Nobody wrote these words to the agent but the plan. So none of them is a bubble of the person: each stands as a quiet line at
@@ -445,7 +470,7 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
     shop.s.run(600.0);
     let under = format!("#under-{}", shop.ids()[1]);
     assert!(!shop.there(".plan .pl-cross") && shop.there(".plan .held"), "{}", shop.page());
-    shop.s.until("it says when", |s| s.says(&under).contains("It goes on by itself at "));
+    shop.s.until("it says when", |s| s.says(&under).contains("Resumes automatically at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
     assert!(!shop.s.text().contains("1 failed"), "{}", shop.s.text());
     let button = |s: &Screen, says: &str| {
@@ -457,11 +482,11 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
         let at = button(&shop.s, says).unwrap();
         shop.s.press_with(at, PointerButton::Primary);
     };
-    press(&mut shop, "Do not");
-    shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan opens at "));
+    press(&mut shop, "Cancel");
+    shop.s.until("it waits for the person", |s| s.says(&under).contains("Limit resets at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
-    press(&mut shop, "Go on at ");
-    shop.s.until("it says so", |s| s.says(&under).contains("It goes on by itself at "));
+    press(&mut shop, "Resume at ");
+    shop.s.until("it says so", |s| s.says(&under).contains("Resumes automatically at "));
 }
 
 /// Another session met the limit, so the next step waits. Those that are done keep what came of them: each of them said "Plan
@@ -482,9 +507,11 @@ fn what_is_done_keeps_its_words_while_the_next_step_waits_for_the_plan() {
     shop.s.until("the third waits", |s| s.window.nova.desk.waits_for_plan(home).is_some());
     shop.s.window.nova.act_then_type(|d| d.go(View::Thing(home)));
     shop.s.run(600.0);
+    shop.press(&format!("#done-{home}"));
+    shop.s.run(400.0);
     let under = |at: usize| shop.s.says(&format!("#under-{}", shop.ids()[at])).trim().to_owned();
     assert_eq!([under(0), under(1)], ["It is ten to four", "Two of them"]);
-    assert!(under(2).starts_with("Plan opens at "), "{}", under(2));
+    assert!(under(2).starts_with("Limit resets at "), "{}", under(2));
 }
 
 #[test]
@@ -500,7 +527,7 @@ fn a_step_at_work_works_by_the_old_words_until_it_is_told_the_new_ones() {
     shop.types("say Five");
     shop.key(Key::Escape);
     shop.until("both words", |it| it.steps[0].old.is_some());
-    assert!(shop.has("Works by the old words: sleep 60000"), "{}", shop.page());
+    assert!(shop.has("Working with the earlier text: sleep 60000"), "{}", shop.page());
     nameless(&mut shop.s);
     shop.press(&tell);
     shop.until("told", |it| it.steps[0].old.is_none());
@@ -725,15 +752,15 @@ fn what_three_devices_wrote_apart_is_all_there_and_one_press_takes_the_one_that_
     }
     assert_eq!(shop.words(), ["Ten to four"]);
     for words in ["Ten to five", "Ten to six"] {
-        assert!(shop.has(&format!("Written on another device too: {words}")), "{}", shop.page());
+        assert!(shop.has(&format!("Also edited on another device: {words}")), "{}", shop.page());
     }
     nameless(&mut shop.s);
     shop.press(&format!("#take-{step}-1"));
     assert_eq!(shop.words(), ["Ten to six"]);
-    assert!(shop.has("Written on another device too: Ten to five"), "the third is still there");
+    assert!(shop.has("Also edited on another device: Ten to five"), "the third is still there");
     shop.press(&format!("#leave-{step}"));
     assert_eq!(shop.words(), ["Ten to six"]);
-    assert!(!shop.has("Written on another device too"), "{}", shop.page());
+    assert!(!shop.has("Also edited on another device"), "{}", shop.page());
 }
 
 #[test]
@@ -752,20 +779,21 @@ fn a_step_is_one_row_until_it_has_something_to_say() {
     };
     let one = high(&mut shop);
     assert!(one.iter().all(|it| *it == one[0]), "{one:?}");
-    // An open rim, and no grey: nobody is at it yet.
+    // The icon of whoever will do it, without a sign at its foot: nobody is at it yet.
     let sign = |shop: &Shop| {
         shop.s
-            .all(".pl-step .helper-is")
+            .all(".pl-step .who")
             .into_iter()
-            .map(|it| ["to-come", "works"].into_iter().find(|is| shop.s.window.ui.has_class(it, is)))
+            .map(|it| ["who-named", "works"].into_iter().find(|is| shop.s.window.ui.has_class(it, is)))
             .collect::<Vec<_>>()
     };
-    assert_eq!(sign(&shop), [Some("to-come")]);
-    let ground = shop.s.one(".helper-is.to-come .helper-ground");
-    assert!(
-        shop.s.window.ui.node(ground).style().computed.color(stencil_ui::css::Property::Fill).a() == 0.0,
-        "it is filled"
-    );
+    assert_eq!(sign(&shop), [Some("who-named")]);
+    let whose = |shop: &Shop, of: &str| {
+        let agent = shop.s.window.ui.attr(shop.s.one(of), "data-agent").and_then(|it| Some(it.text()?.into_owned()));
+        agent.expect("an agent")
+    };
+    let to_come = whose(&shop, ".pl-step .who");
+    assert!(!to_come.is_empty());
     shop.press("#start-plan");
     shop.until("it begins", |it| it.steps[0].thing.is_some());
     // There were empty lines under all of them from Start on.
@@ -774,11 +802,7 @@ fn a_step_is_one_row_until_it_has_something_to_say() {
     // Who does it is the same sign in the line over the box, and stands there once.
     shop.s.run(500.0);
     assert_eq!(sign(&shop), [Some("works")]);
-    let colour = |of: &str| {
-        let it = shop.s.one(of);
-        shop.s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color).to_rgba8()
-    };
-    assert_eq!(colour(".talk-now .who"), colour(".pl-step .helper-is"));
+    assert_eq!([whose(&shop, ".talk-now .who"), whose(&shop, ".pl-step .who")], [to_come.clone(), to_come]);
 }
 
 /// In a narrow talk the words of the step were gone, and half of the line was empty.
@@ -925,9 +949,9 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
     let buttons: Vec<_> = shop.s.all(".plan-starts button").into_iter().map(|it| name(&shop.s, it)).collect();
     assert_eq!(buttons, ["Start", "Change", "Dismiss"]);
     nameless(&mut shop.s);
-    // It is one shape with the box and as wide as a question.
+    // It is one shape with the box and as wide.
     let ([x, _, w, _], [bx, _, bw, _]) = (shop.s.rect(shop.s.one(".question-place")), shop.s.rect(shop.s.one(".box")));
-    assert!((x - bx - 22.0).abs() < 1.0 && (w - bw + 44.0).abs() < 1.0, "{x} {w} over {bx} {bw}");
+    assert!((x - bx).abs() < 1.0 && (w - bw).abs() < 1.0, "{x} {w} over {bx} {bw}");
 
     shop.press(&format!("#change-{home}"));
     assert_eq!(there(&shop), [false, false, true]);
@@ -958,7 +982,7 @@ fn escape_says_that_one_more_stops_also_while_a_plan_stands_at_the_box() {
     s.run(100.0);
     let none = Modifiers { alt: false, alt_right: false, shift: false, primary: false, secondary: false };
     s.key(Key::Escape, none);
-    s.until("it asks", |s| s.says(".box-above").contains("Esc again to stop"));
+    s.until("it asks", |s| s.says(".box-above").contains("Press Esc again to stop"));
     s.run(400.0);
     let ([_, y, _, h], [_, top, _, _]) = (s.rect(s.one(".talk-does .fades")), s.rect(s.one(".question-place")));
     assert!(h > 0.0 && y + h <= top + 1.0, "{y} {h} over {top}");
@@ -986,21 +1010,116 @@ fn upright_strokes_say_how_far_a_plan_is() {
     shop.s.run(400.0);
     assert_eq!((says(&shop), shop.s.says(".step-now")), ([1, 1, 1], "sleep 60000".into()));
     let line = shop.s.one(&format!("#doing-{home}"));
-    assert_eq!(name(&shop.s, line), "sleep 60000, step 2 of 3, at work", "who does not see it hears the numbers");
-    // Side by side with the ground between them, each as high as the others: full, half lit and pale.
+    assert_eq!(name(&shop.s, line), "sleep 60000, step 2 of 3, running", "who does not see it hears the numbers");
+    // Side by side with the ground between them, each as high as the others: what is done is blue, what runs is the brightest of
+    // all, and what comes next is pale.
     shop.s.window.ui.set_viewport(1440.0, 900.0, 4.0);
     shop.s.run(400.0);
     let [x, y, w, h] = shop.s.rect(shop.s.one(".talk-now .plan-strokes"));
     assert_eq!((w, h), (10.0, 12.0));
     let image = shop.s.image();
-    let at = |right: f32, down: f32| image.pixel(((x + right) * 4.0) as u32, ((y + down) * 4.0) as u32).0[0];
+    let at = |right: f32, down: f32| image.pixel(((x + right) * 4.0) as u32, ((y + down) * 4.0) as u32).rgb();
+    let blue = |it: stencil_ui::color::Rgb8| i32::from(it.0[2]) - i32::from(it.0[0]);
     for down in [2.0, 6.0, 10.0] {
         let [first, gap, second, other, third] = [1.0, 3.0, 5.0, 7.0, 9.0].map(|right| at(right, down));
-        let ground = gap.max(other);
-        assert!(
-            first > second && second > third && third > ground + 10,
-            "{down}: {first} {second} {third} on {ground}"
-        );
+        let says = format!("{down}: {first:?} {second:?} {third:?} on {gap:?}");
+        assert!(blue(first) > 40 && blue(second) < 8 && blue(third) < 8, "{says}");
+        assert!(first.contrast(gap) >= 4.5 && second.contrast(first) >= 1.3 && first.contrast(third) >= 3.0, "{says}");
+        assert!(third.0[0] > gap.0[0].max(other.0[0]) + 10, "{says}");
+    }
+}
+
+/// "Better color on the plan bars, like a lighter blue when done maybe": what is done was grey in the line, grey on the page and
+/// green where a helper did it. It is one blue wherever a plan is drawn, and a step that failed or runs has none of it.
+#[test]
+fn what_is_done_in_a_plan_has_one_colour_wherever_it_is_drawn() {
+    use stencil_ui::css::Property;
+    let colours = |s: &Screen, of: &str| -> Vec<_> {
+        let ink = |it| s.window.ui.node(it).style().computed.color(Property::Color).to_rgba8();
+        s.all(of).into_iter().map(ink).collect()
+    };
+    let done = |s: &Screen| {
+        let style = &s.window.ui.node(s.one(".window")).style().computed;
+        style.var_color("--plan-done").expect("a colour of its own").to_rgba8()
+    };
+    let steps = json!([
+        {"words": "say One"}, {"words": "say Two", "needs": [], "helper": true},
+        {"words": "fail The till is locked", "needs": [], "helper": true}, {"words": "sleep 60000"},
+    ]);
+    let mut shop = Shop::with(json!({"title": "Four", "steps": steps}));
+    shop.press("#start-plan");
+    shop.until("two are done, one failed and one runs", |it| {
+        it.steps.iter().filter(|it| it.state == State::Done).count() == 2
+            && it.steps.iter().any(|it| matches!(it.state, State::Stopped(_)))
+    });
+    shop.s.run(2_500.0);
+    // What is done is one line, and a press shows it.
+    shop.press(&format!("#done-{}", shop.home));
+    shop.s.run(300.0);
+    let blue = done(&shop.s);
+    assert_eq!(colours(&shop.s, ".plan .pl-step .pl-tick"), [blue], "{}", shop.page());
+    assert_eq!(colours(&shop.s, ".plan .pl-step .sign-done"), [blue], "{}", shop.page());
+    assert!(colours(&shop.s, ".plan .pl-step .sign-wrong").iter().all(|it| *it != blue));
+    // The list that an agent keeps for itself, beside its talk and out of the box.
+    for wide in [1440.0, 700.0] {
+        let mut shop = own_list_at_work();
+        at(&mut shop, wide);
+        // The step that the list has its ring at is the one that runs here too.
+        let sign = shop.s.one(".step-now .plan-strokes");
+        assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [2, 1, 2], "{wide}");
+        shop.press(&format!("#doing-{}", shop.home));
+        shop.s.run(500.0);
+        assert_eq!(colours(&shop.s, ".plan-done .plan-tick"), [blue], "{wide}: {}", shop.s.text());
+        shop.press(&format!("#done-{}", shop.home));
+        shop.s.run(300.0);
+        assert_eq!(colours(&shop.s, ".plan-list .past .plan-tick"), [blue; 2], "{wide}: {}", shop.s.text());
+        assert!(colours(&shop.s, ".plan-of-list:not(.past) .plan-tick").iter().all(|it| *it != blue), "{wide}");
+    }
+}
+
+const OWN: &str =
+    "+Read how the till rounds, +Round each line once, Tell the kitchen of it, Run the tests, Write it down";
+
+/// An agent in the middle of the list that it keeps for itself.
+fn own_list_at_work() -> Shop {
+    let mut s = Screen::new();
+    s.say(&format!("say Each line of the till is rounded once now. I tell the kitchen next.\nplan {OWN}\nwait"));
+    let home = s.window.nova.here().unwrap();
+    s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty());
+    s.run(64.0);
+    Shop { s, home }
+}
+
+/// `NOVA_PICTURES=<folder>`: real plans in the middle of their work, in each place where one is drawn. `NOVA_LOOK` tries another
+/// colour: `:root { --plan-done: #a8d0ff; }`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_is_done_in_a_plan() {
+    for look in ["ultra", "night"] {
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            let size = format!("{look}-{wide}");
+            let steps = json!([
+                {"words": "say Open from 11 to 16"}, {"words": "say The page shows Sunday", "needs": [], "helper": true},
+                {"words": "fail The table of taxes is locked", "needs": [], "helper": true},
+                {"words": "sleep 60000"}, {"words": "Tell everybody"}, {"words": "Look whether the bus comes"},
+            ]);
+            let why = "People ask for it every week, and the bakery next door is open as well.";
+            let mut shop = Shop::with(json!({"title": "Open the shop on Sundays too", "why": why, "steps": steps}));
+            shop.s.window.nova.act(|d| _ = d.set("frame", look));
+            shop.press("#start-plan");
+            shop.until("it is in the middle", |it| {
+                it.steps.iter().filter(|it| it.state == State::Done).count() == 2
+                    && it.steps.iter().any(|it| matches!(it.state, State::Stopped(_)))
+            });
+            shop.s.run(2_500.0);
+            shop.s.still_at(&format!("plan-page-{size}"), wide, high);
+            let mut shop = own_list_at_work();
+            shop.s.window.nova.act(|d| _ = d.set("frame", look));
+            shop.s.still_at(&format!("plan-line-{size}"), wide, high);
+            shop.press(&format!("#doing-{}", shop.home));
+            shop.s.run(500.0);
+            shop.s.still_at(&format!("plan-list-{size}"), wide, high);
+        }
     }
 }
 
@@ -1196,7 +1315,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     let field = format!("#{}", box_id(home));
     shop.press(&field);
     shop.s.say("run npm run build\nwait");
-    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Building it"));
+    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Building"));
     // Below the split breakpoint the new pane takes the place of the talk.
     shop.s.press(".side-turns");
     shop.s.window.ui.set_viewport(900.0, 710.0, 1.0);
@@ -1211,7 +1330,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     assert!(!shop.there(".plan-starts") && shop.plan().waits());
     let [x, _, w, _] = shop.s.rect(shop.s.one(".plan-off"));
     assert!(w >= 16.0 && x >= left && x + w <= left + width + 1.0, "the way to it is in sight: {x} + {w}");
-    assert!(shop.s.says(".told-now:not(.bye)").contains("Building it"), "dismissing should never stop a turn");
+    assert!(shop.s.says(".told-now:not(.bye)").contains("Building"), "dismissing should never stop a turn");
 }
 
 #[test]
@@ -1383,19 +1502,19 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
     shop.s.asks_first();
     let signs = |shop: &Shop| {
         shop.s
-            .all(".pl-step .pl-sign .helper-is")
+            .all(".pl-step .pl-sign .who")
             .into_iter()
             .map(|it| {
-                ["to-come", "works", "asks", "done", "failed"]
+                ["who-named", "works", "asks", "done", "failed"]
                     .into_iter()
                     .find(|is| shop.s.window.ui.has_class(it, is))
                     .unwrap()
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(signs(&shop), ["to-come"; 4]);
-    let cells = shop.s.all(".pl-step .pl-sign .nobody svg").into_iter().map(|it| shop.s.rect(it)[2]);
-    assert_eq!(cells.collect::<Vec<_>>(), [16.0; 4], "a step that nobody has yet is an open cell, and one sees it");
+    assert_eq!(signs(&shop), ["who-named"; 4]);
+    let icons = shop.s.all(".pl-step .pl-sign .who > .who-is").into_iter().map(|it| shop.s.rect(it)[2]);
+    assert_eq!(icons.collect::<Vec<_>>(), [16.0; 4], "nobody has them yet, and one sees who will");
     let who = shop.s.one(&format!("#who-{}", shop.ids()[0]));
     assert_eq!(
         shop.s.window.ui.node(who).style().computed.number(stencil_ui::css::Property::Opacity),
@@ -1404,7 +1523,8 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
     );
     shop.press("#start-plan");
     shop.until("each is somewhere else", |it| it.steps[1].state == State::Waits && it.steps[2].state == State::Done);
-    assert_eq!(signs(&shop), ["works", "asks", "done", "to-come"]);
+    shop.press(&format!("#done-{}", shop.home));
+    assert_eq!(signs(&shop), ["done", "works", "asks", "who-named"]);
     let under = shop.s.one(&format!("#under-{}", shop.ids()[0]));
     let ui = &shop.s.window.ui;
     let parts: Vec<_> =
@@ -1530,7 +1650,7 @@ fn above_the_box_stand_the_helpers_and_a_press_goes_to_one() {
     shop.s.watch();
     shop.s.until("both hang there", |s| s.all(".helper").len() == 2);
     let all: Vec<String> = shop.s.all(".helper").into_iter().map(|it| name(&shop.s, it)).collect();
-    assert!(all[0].ends_with("Needs you") && all[1].ends_with("At work"), "who needs one is first: {all:?}");
+    assert!(all[0].ends_with("Needs you") && all[1].ends_with("Working"), "who needs one is first: {all:?}");
     nameless(&mut shop.s);
     let (asks, node) = (shop.plan().steps[1].thing, shop.s.all(".helper")[0]);
     shop.s.goes_to(node);
@@ -1936,13 +2056,13 @@ fn a_step_whose_helper_waits_for_its_plan_has_no_light_and_says_until_when() {
     });
     shop.s.run(1_000.0);
     assert!(helper(&shop).is_some());
-    assert_eq!(shop.s.all(".pl-step .held .ico").len(), 1, "the sign of a limit");
-    assert!(shop.s.all(".pl-step .gleam").is_empty(), "a light says that somebody works");
+    assert_eq!(shop.s.all(".pl-step .who.limit > .held").len(), 1, "the sign of a limit");
+    assert!(shop.s.all(".pl-step .who.works").is_empty(), "it looks as if it were at work");
     // Its limit is an hour and a half from now, which late in the day is tomorrow.
     let says = shop.s.says(".pl-step .pl-says-now");
-    assert!(says.starts_with("Plan opens ") && says.contains(" at "), "{}", shop.page());
+    assert!(says.starts_with("Limit resets ") && says.contains(" at "), "{}", shop.page());
     assert!(shop.s.all(".pl-step .pl-since").is_empty(), "no second is counted while nobody works");
-    assert!(shop.s.all(".talk-now .gleam").is_empty(), "nor in the line over the box");
+    assert!(shop.s.all(".talk-now .who.works").is_empty(), "nor in the line over the box");
 }
 
 /// As narrow as a side gets, with its half of the gap between the two.
@@ -1999,7 +2119,8 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     let mut shop = Shop { s, home };
     at(&mut shop, 1440.0);
     shop.press(&format!("#doing-{home}"));
-    let steps = |shop: &Shop, what: &str| shop.s.all(&format!(".plan .plan-of-list{what}")).len();
+    shop.press(&format!("#done-{home}"));
+    let steps = |shop: &Shop, what: &str| shop.s.all(&format!(".plan .plan-list .plan-of-list{what}")).len();
     assert_eq!((steps(&shop, ""), steps(&shop, ".past"), steps(&shop, ".now .glyph")), (2, 1, 1));
     // Before each step is one sign, and no number of the list beside it.
     let [pane, _, ..] = shop.s.rect(shop.s.one(".plan"));
@@ -2011,6 +2132,7 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     shop.s.run(400.0);
     assert_eq!((steps(&shop, ""), steps(&shop, ".past"), steps(&shop, ".now")), (2, 2, 0));
     assert!(!shop.there(".plan #make-plan"), "nothing is left to do in it");
+    shop.press(&format!("#{}", box_id(home)));
     shop.s.say("say Next.");
     shop.s.until("the next turn", |s| s.text().contains("Next.") && s.window.nova.desk.running().is_empty());
     shop.s.run(400.0);
@@ -2196,7 +2318,7 @@ fn a_press_on_a_step_of_the_offer_lets_one_say_something_about_it() {
         let field = shop.s.one(&format!("#{}", box_id(home)));
         shop.s.window.ui.attr(field, "placeholder").and_then(|it| it.text()).unwrap().trim().to_owned()
     };
-    assert_eq!(hint(&shop), "Or say what to change");
+    assert_eq!(hint(&shop), "Or describe what to change");
     nameless(&mut shop.s);
     shop.press(".plan-names li:nth-child(2) button");
     shop.types("Also in the app");
@@ -2214,7 +2336,7 @@ fn a_press_on_a_step_of_the_offer_lets_one_say_something_about_it() {
     // The words are on the page before the engine has them, and the plan goes when it has.
     shop.s.until("the agent answers first", |s| s.all(".plan-comes").is_empty());
     shop.s.run(300.0);
-    assert_ne!(hint(&shop), "Or say what to change");
+    assert_ne!(hint(&shop), "Or describe what to change");
 }
 
 /// In other programs the signs of steps stay behind what is done. Here each picture says what the engine last said (148).
@@ -2226,6 +2348,7 @@ fn the_sign_of_a_step_never_stays_behind_what_is_done() {
     let home = shop.home;
     shop.press(&format!("#start-{home}"));
     shop.s.window.nova.act(|d| d.plan_beside(home));
+    shop.s.window.nova.my::<Plans>().done.insert(home);
     shop.s.frame();
     let mut seen = vec![];
     while !shop.plan().over() {
@@ -2426,7 +2549,9 @@ fn of_forty_steps_the_one_it_is_at_is_in_sight() {
     shop.s.goes_on("a");
     is_at(&mut shop, 33);
     assert!(sees(&mut shop), "it goes along");
-    // Who reads further up is left alone.
+    // Who reads what is done is left alone.
+    shop.press(&format!("#done-{home}"));
+    shop.s.run(400.0);
     shop.s.wheel(".plan .pl-page", -5000.0);
     shop.s.run(400.0);
     let down = |shop: &Shop| shop.s.window.ui.node(shop.s.one(".plan .pl-page")).scroll.y;
@@ -2506,7 +2631,7 @@ fn the_plan_of_one_that_went_on_elsewhere_has_no_start() {
     shop.s.window.nova.act(|d| d.hear(nova_desk::HERE, rows));
     shop.s.run(600.0);
     shop.s.shot("plan-went-elsewhere");
-    assert!(shop.s.says(".talk-relay").contains("Went on at Studio"));
+    assert!(shop.s.says(".talk-relay").contains("Continued on Studio"));
     let sent = shop.s.window.nova.asked.len();
     shop.key(Key::Enter);
     shop.s.run(300.0);

@@ -303,7 +303,7 @@ fn what_moved_takes_along_no_line_that_the_folder_does_not_have() {
     assert_eq!(look.files.iter().map(|it| it.became).collect::<Vec<_>>(), [Became::Moved]);
     let no = w.book.commit_all(w.thing, Span::Last, "All", &look.id).unwrap_err();
     assert_eq!(no.code, NoCode::Invalid);
-    assert!(no.words.contains("own.txt has lines in the last commit that moved.txt does not have"), "{no:?}");
+    assert!(no.words.contains("own.txt has lines in the last commit that moved.txt doesn't have"), "{no:?}");
     assert_eq!(w.git(&["rev-parse", "HEAD"]), before);
     // There both can be seen, and one press takes the folder as it is.
     let look = w.look(Span::Folder);

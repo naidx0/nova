@@ -82,11 +82,16 @@ enum Then {
     Asks,
 }
 /// What a driver says when its program is not there.
-const NOT_HERE: &str = "is not installed on this computer";
+const NOT_HERE: &str = "isn't installed on this computer";
 const OFFLINE: &str = "No connection to the model. Is this computer online?";
-const NO_MODEL: &str = "Your plan does not open this model, or it is gone.";
-const OUT: &str = "You are signed out.";
-const OUT_OF: &str = "You are signed out of ";
+const NO_MODEL: &str = "Your plan doesn't include this model, or it's no longer available.";
+const OUT: &str = "You're signed out.";
+const OUT_OF: &str = "You're signed out of ";
+/// Whether one of these two was said. Before 0.0.15 they began otherwise, and sessions are kept.
+fn is_out(words: &str) -> bool {
+    let words = words.replacen("You are", "You're", 1);
+    words == OUT || words.starts_with(OUT_OF)
+}
 
 /// An agent speaks to somebody at its own prompt: of sockets, `/login` and `/model`. What a person here can do something
 /// about is said in plain words, everything else as it came.
@@ -192,11 +197,8 @@ fn manual(w: &mut Write, thing: ThingId) -> Result<()> {
     let mut card = Decision::new(
         of_thread(thing),
         SOURCE,
-        "Check who should answer",
-        format!(
-            "Nothing was sent again. Choose the agent and model, then use “{}” on the message or write a new one.",
-            nova_model::SEND_IT_AGAIN
-        ),
+        "Choose an agent and model",
+        "Nothing was sent again. Choose them, then click “Send again” on the message or write a new one.",
         w.now,
     );
     card.from = thread.name;
@@ -397,7 +399,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             with_agent(w, &it, &whose, title, then, until, ways)
         };
         // It may have others, and works on with them.
-        let over = matches!(&it.why, Why::Failed(words) if words == OUT || words.starts_with(OUT_OF));
+        let over = matches!(&it.why, Why::Failed(words) if is_out(words));
         // One that began after that does not know its models.
         let unknown = matches!(&it.why, Why::Failed(words) if words.starts_with("Model not found: "));
         let has = |plan: &str| info.iter().any(|i| nova_model::services(&i.models).iter().any(|it| it.0 == plan));
@@ -415,7 +417,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             } else if help.no_model {
                 (format!("{label}{NO_MODEL_YET}"), ONCE_THERE)
             } else {
-                (format!("{label} is not signed in"), "once you are signed in")
+                (format!("{label} isn't signed in"), "once you are signed in")
             };
             return agent_card(w, ended, &title, then, None, sign.into_iter().chain([again, leave]).collect());
         }
@@ -426,7 +428,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             return agent_card(
                 w,
                 None,
-                &format!("{label} is not on this computer"),
+                &format!("{label} isn't installed on this computer"),
                 "when you try again",
                 None,
                 get.into_iter().chain([again, leave]).collect(),
@@ -438,8 +440,10 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
                 None => again,
             };
             let then = if first.0.label == GO_ON_THEN { ONCE_PRESSED } else { "when you try again" };
-            let whose = plan.as_deref().map_or_else(|| "The plan".into(), nova_model::service);
-            let title = format!("{whose}'s limit is reached");
+            let title = plan.as_deref().map_or_else(
+                || "Plan limit reached".into(),
+                |plan| format!("{} plan limit reached", nova_model::service(plan)),
+            );
             // That it was to be open by now helps nobody: it was refused all the same.
             let until = until.filter(|until| *until > w.now);
             if let Some(until) = until {
@@ -466,7 +470,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             let (title, anew) = if another {
                 ("Another account is signed in", "Go on with this account")
             } else {
-                ("It could not open this session again", "Tell it all again")
+                ("Couldn't reopen this session", "Tell it all again")
             };
             let mut card = Decision::new(of_thread(it.thing), SOURCE, title, words.clone(), w.now);
             card.from.clone_from(&thing.name);
@@ -502,28 +506,28 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let words = match &it.why {
             _ if !stuck.is_empty() => stuck,
             Why::Failed(words) => words.clone(),
-            _ => "Nova or the agent ended in the middle of it.".into(),
+            _ => "Nova or the agent closed before it finished.".into(),
         };
         let send = nova_model::SEND_IT_AGAIN;
-        let old = nova_model::gone(&it.agent).map(|label| format!("Nova does not run {label} any more"));
+        let old = nova_model::gone(&it.agent).map(|label| format!("Nova no longer supports {label}"));
         let (title, main, does) = if let Some(old) = &old {
             (&**old, "Choose another model", Does::Model)
         } else if nova_model::no_plan(&words) {
-            ("This account has no plan for it", "Another plan", Does::Model)
+            ("This account's plan doesn't include it", "Choose another plan", Does::Model)
         } else if states.contains(&Some(Sent::Unsure)) {
-            ("Nobody knows whether your message arrived", send, Does::Back)
+            ("Nova can't tell if your message arrived", send, Does::Back)
         } else if nova_model::folder_gone(&words).is_some() {
-            ("The folder is gone", "Choose a folder", Does::Folder)
+            ("The folder no longer exists", "Choose a folder", Does::Folder)
         } else if words == NO_MODEL {
-            ("This model is not open to you", "Choose another model", Does::Model)
+            ("You don't have access to this model", "Choose another model", Does::Model)
         } else if words == OFFLINE {
             ("No connection", "Try again", Does::Back)
         } else if states.contains(&Some(Sent::NotSent)) {
-            ("Your message was not sent", send, Does::Back)
+            ("Your message wasn't sent", send, Does::Back)
         } else if it.why == Why::CutOff {
-            ("This was cut off in the middle", "Go on", Does::Back)
+            ("This was interrupted", "Go on", Does::Back)
         } else {
-            ("The agent could not go on", "Go on", Does::Back)
+            ("The agent couldn't continue", "Go on", Does::Back)
         };
         let mut card = Decision::new(of_thread(it.thing), SOURCE, title, words, w.now);
         card.from.clone_from(&thing.name);
@@ -588,18 +592,18 @@ fn in_use(w: &mut Write, it: &Stopped, thing: &Thing, label: &str, way: &InTheWa
     let (title, why) = match way {
         InTheWay::Sessions(names) => {
             let more = if names.len() > 1 { format!(" and {} more", names.len() - 1) } else { String::new() };
-            let rests = if names.len() > 1 { "they rest" } else { "it rests" };
+            let (uses, rests) = if names.len() > 1 { ("are", "they finish") } else { ("is", "it finishes") };
             (
-                format!("{label} is at work in another session"),
+                format!("{label} is working in another session"),
                 format!(
-                    "\"{}\"{more} works with it. Once {rests}, it is updated and your message goes again.",
+                    "\"{}\"{more} {uses} using it. When {rests}, Nova updates it and sends your message again.",
                     names[0]
                 ),
             )
         }
         InTheWay::Outside => (
-            format!("{label} runs outside Nova"),
-            "Say, in a terminal. Once it has ended there, it is updated and your message goes again.".into(),
+            format!("{label} is running outside Nova"),
+            "For example, in a terminal. When it closes, Nova updates it and sends your message again.".into(),
         ),
     };
     let mut card = Decision::new(of_thread(it.thing), SOURCE, &title, why, w.now);
@@ -673,8 +677,12 @@ fn by_itself(w: &Write, nova: ThingId, it: &Stopped, until: i64, used: &[Used]) 
         return Ok(Then::Asks);
     }
     let newest = w.newest(it.thing, 0, 200)?;
-    let came =
-        |body: &Body| !matches!(body, Body::Said(_) | Body::Note(_) | Body::Speaks(_) | Body::Ended(_) | Body::Did(_));
+    let came = |body: &Body| {
+        !matches!(
+            body,
+            Body::Said(_) | Body::Note(_) | Body::Compacted(_) | Body::Speaks(_) | Body::Ended(_) | Body::Did(_)
+        )
+    };
     if newest.iter().any(|item| item.run == it.run && matches!(&item.body, Body::Ended(it) if it.pays)) {
         return Ok(Then::Asks);
     }
@@ -731,7 +739,7 @@ fn alone(w: &mut Write, it: &Stopped, whose: &str, title: &str, until: i64, went
     w.keep(WAITS, it.thing.0, Some(&Waiting::Card { id }))?;
     let Some(went) = went else {
         stand_at(&mut card, &behind.waits, &name, ONCE_PRESSED);
-        card.why = format!("It went on by itself three times and finished nothing. {}", card.why);
+        card.why = format!("It continued automatically three times without finishing. {}", card.why);
         return put_card(w, card, behind);
     };
     stand_at(&mut card, &behind.waits, &name, "then");
@@ -772,9 +780,9 @@ fn stand_at(card: &mut Decision, waits: &[(ThingId, Vec<ItemId>)], name: &str, t
     let count = waits.len();
     card.from = if count == 1 { name.into() } else { format!("{count} sessions") };
     card.why = match waits {
-        [(_, items)] if !items.is_empty() => format!("Your message waits here. It goes out by itself {then}."),
-        [_] => format!("This session stands still. It goes on by itself {then}."),
-        _ => format!("{count} sessions stand still. They go on by themselves {then}."),
+        [(_, items)] if !items.is_empty() => format!("Your message is queued here. It sends automatically {then}."),
+        [_] => format!("This session is paused. It resumes automatically {then}."),
+        _ => format!("{count} sessions are paused. They resume automatically {then}."),
     };
     card.about = waits.first().map(|(thing, _)| (*thing, None));
     card.also = waits.iter().skip(1).map(|(thing, _)| *thing).collect();
@@ -1137,7 +1145,7 @@ mod tests {
                     Then::Goes(went) => Some(went),
                     _ => None,
                 };
-                alone(w, &it, "a", "The plan's limit is reached", until, went)?;
+                alone(w, &it, "a", "Your plan limit reached", until, went)?;
                 Ok::<_, nova_store::Error>(then)
             };
             let all = [false, false, false, false, true].map(|step| went(w, step));
@@ -1152,7 +1160,7 @@ mod tests {
             let until = w.now + HOUR;
             for thing in sessions(w, 3)? {
                 let it = cut_off(w, thing, true)?;
-                alone(w, &it, "a", "The plan's limit is reached", until, Some(Went::default()))?;
+                alone(w, &it, "a", "Your plan limit reached", until, Some(Went::default()))?;
             }
             let at = |w: &Write| -> Result<Vec<i64>> {
                 let all = w.all_kept::<Errand>(ERRAND)?.into_iter();

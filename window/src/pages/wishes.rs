@@ -19,14 +19,14 @@ pub const SEEN: f64 = 0.5;
 
 pub fn may(what: May) -> &'static str {
     match what {
-        May::Hear => "listen to your microphone",
+        May::Hear => "use your microphone",
         May::See => "use your camera",
-        May::Place => "know where you are",
-        May::Notify => "send you notices",
-        May::ReadCopied => "read what you copied",
-        May::WriteFiles => "write into files you gave it",
-        May::ManyFiles => "download several files",
-        May::Instruments => "use your music instruments",
+        May::Place => "know your location",
+        May::Notify => "send notifications",
+        May::ReadCopied => "read your clipboard",
+        May::WriteFiles => "edit files you gave it",
+        May::ManyFiles => "download multiple files",
+        May::Instruments => "use your MIDI devices",
     }
 }
 
@@ -36,7 +36,7 @@ fn words(it: &Wish) -> String {
 
 fn asked(it: &Start) -> String {
     let who = if it.origin.is_empty() { "This page" } else { site(&it.origin) };
-    format!("Open this in {}? {who} wants it.", it.program.as_deref().unwrap_or("another program"))
+    format!("Open this in {}? Requested by {who}.", it.program.as_deref().unwrap_or("another app"))
 }
 
 fn always_or_not(nova: &mut Nova, thing: ThingId, on: bool) {
@@ -76,8 +76,7 @@ pub fn starts(nova: &mut Nova, thing: ThingId, it: Start) {
     let Some(page) = page(nova, thing).filter(|it| !matches!(it.held, Holder::Agent(_))) else { return };
     let mine = page.mine;
     if it.program.is_none() {
-        return nova
-            .tell(format!("Nothing on this computer opens links that begin with \"{}:\".", scheme(&it.address)));
+        return nova.tell(format!("No app on this computer can open \"{}:\" links.", scheme(&it.address)));
     }
     if mine && signed::may_start(nova, &it) {
         return goes(nova, thing, &it);
@@ -172,7 +171,7 @@ pub fn live(doc: &mut Document, at: NodeId, nova: &Nova, of: Option<ThingId>) ->
         _ => "Microphone",
     };
     let who: BTreeSet<_> = all.iter().map(|it| site(&it.0)).collect();
-    let says = format!("{what} in use by {}. Press to end it.", who.into_iter().collect::<Vec<_>>().join(" and "));
+    let says = format!("{what} in use by {}. Click to stop.", who.into_iter().collect::<Vec<_>>().join(" and "));
     ui!(retain doc, at =>
         <button class="on-air" title={says.clone()} aria-label={says}
             on:pointerdown={|_: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { ev.stop(); }}
@@ -182,7 +181,7 @@ pub fn live(doc: &mut Document, at: NodeId, nova: &Nova, of: Option<ThingId>) ->
 
 fn ends(nova: &mut Nova, of: Option<ThingId>) {
     all(nova, of).iter().for_each(|(origin, what)| signed::lets(nova, origin, *what, false));
-    nova.tell("Ended. The page loads again, and has to ask you.");
+    nova.tell("Stopped. The page reloads and has to ask again.");
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
@@ -194,8 +193,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                     <div class="glass floats page-yours" role="alertdialog" aria-label={words(it)}>
                         <p>{words(it)}</p>
                         <span class="page-sign-acts">
-                            <button id={no_id(thing)} class="act page-way" data-does="no" title="Until the page loads again" on:click={press(move |n| answer(n, thing, false))}>"No"</button>
-                            <button class="act page-way main page-does" data-does="allow" title="Until Nova is closed" on:click={press(move |n| answer(n, thing, true))}>"Allow"</button>
+                            <button id={no_id(thing)} class="act page-way" data-does="no" title="Until the page reloads" on:click={press(move |n| answer(n, thing, false))}>"No"</button>
+                            <button class="act page-way main page-does" data-does="allow" title="Until you quit Nova" on:click={press(move |n| answer(n, thing, true))}>"Allow"</button>
                         </span>
                     </div>
                 </div>
@@ -219,10 +218,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             if let Some(what) = is_refused(nova, thing) {
                 <div class="page-sign page-refused" class:over-hand={above}>
                     <div class="glass floats page-yours" role="status">
-                        <p>{format!("Your Mac does not let Nova use the {}.", if what == May::See { "camera" } else { "microphone" })}</p>
+                        <p>{format!("macOS isn't letting Nova use the {}.", if what == May::See { "camera" } else { "microphone" })}</p>
                         <span class="page-sign-acts">
                             <button class="act page-way" data-does="no" on:click={press(move |n| { read(n, thing); n.focus_box(); })}>"Not now"</button>
-                            <button class="act page-way main page-does" data-does="allow" on:click={press(move |n| { read(n, thing); rights::leads(n, what); })}>"Allow it"</button>
+                            <button class="act page-way main page-does" data-does="allow" on:click={press(move |n| { read(n, thing); rights::leads(n, what); })}>"Allow"</button>
                         </span>
                     </div>
                 </div>

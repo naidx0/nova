@@ -128,7 +128,8 @@ pub struct Way {
     pub may: Vec<String>,
 }
 
-/// Where a host lets windows in. Whoever comes out of it has been checked.
+/// Where a host lets windows in. Whoever comes out of it has been checked. An error is its end: after one nobody comes in
+/// here any more.
 pub trait Door: Send + 'static {
     /// Only connections with full access may come out here.
     fn next(&mut self) -> Later<'_, io::Result<Box<dyn Stream>>>;

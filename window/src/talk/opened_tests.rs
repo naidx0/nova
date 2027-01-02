@@ -318,7 +318,7 @@ fn a_turn_that_failed() -> Vec<Body> {
     ]
 }
 
-/// Shut its line is red. Opened there is one cross, at the command that failed.
+/// Shut its line is red. Opened there is one cross, at the command that failed, and only there stands what became of it.
 #[test]
 fn a_turn_that_failed_is_red_when_it_is_shut_and_has_one_cross() {
     let mut s = Screen::new();
@@ -333,8 +333,87 @@ fn a_turn_that_failed_is_red_when_it_is_shut_and_has_one_cross() {
     super::tests::opens_work(&mut s);
     let crosses = s.all(".talk-row:not(.row-fold) .told-cross").len();
     assert_eq!((crosses, s.all(".told-step.wrong").len()), (1, 1), "{}", s.text());
-    assert!(s.each(".told-head")[1].ends_with("2 failed"), "{:?}", s.each(".told-head"));
+    assert!(s.each(".told-head, .told-quiet").iter().all(|it| !it.contains("failed")), "{}", s.text());
+    assert_eq!(s.each(".told-step.wrong .told-result"), ["2 failed, 9 passed"], "{}", s.text());
     assert_eq!(s.all(".told-head.wrong").len(), 1, "a search without a result did not fail");
+}
+
+/// A turn of many kinds of steps, with whole addresses in the one line that it becomes.
+fn a_turn_that_says_much() -> Vec<Body> {
+    let opened = |name: &str| {
+        Body::Did(Did {
+            what: What::Opened,
+            thing: None,
+            name: name.into(),
+            no: None,
+            picture: None,
+            sign_in: None,
+            set: None,
+            drew: None,
+            said: None,
+            sorted: None,
+            leads: None,
+            shown: false,
+        })
+    };
+    let change = "@@ Line 12\n-  return sum\n+  return round(sum)";
+    let mut all = vec![changed("src/export.ts", change), changed("src/till.ts", change)];
+    all.extend(
+        [
+            "https://shop.example/docs/deployments/managing-deployments",
+            "https://docs.harbour.example/reference/deployments-of-the-week",
+            "https://example.com/prices",
+            "https://example.com/receipts",
+        ]
+        .map(opened),
+    );
+    all.extend((0..40).map(|n| ran(&format!("node part-{n}.mjs"), "ok")));
+    all.extend((0..3).map(|n| failed(&format!("node last-{n}.mjs"), "exit code 1", "It is not there.")));
+    all.push(words(
+        "The receipt and the till now show the same total. The receipt rounded each line, now it rounds once, and the \
+         export does the same from today on.",
+    ));
+    all.push(Body::Ended(Ended { why: Why::Done, took: 248_000, ..Ended::default() }));
+    all
+}
+
+/// It went three hundred points past the words under it in the talk of a helper (the owner, 1 January 2027).
+#[test]
+fn the_line_of_a_turn_ends_where_its_words_end_however_much_it_says() {
+    let mut s = Screen::new();
+    hears(&mut s, a_turn_that_says_much());
+    super::tests::later(&mut s);
+    for wide in SIZES {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        let mut ends = |what: &str| {
+            let it = s.one(what);
+            let [x, _, w, _] = s.rect(it);
+            (x + w, w)
+        };
+        let column = ends(".row-answer .answer").0;
+        for what in [".took", ".took .arrow", ".took .told-wrong"] {
+            let (at, w) = ends(what);
+            assert!(w > 0.0 && at <= column + 0.6, "{wide}: {what} ends at {at}, the words under it at {column}");
+        }
+        assert_eq!(s.each(".took .told-wrong"), ["3 failed"], "{}", s.text());
+    }
+}
+
+#[test]
+#[ignore = "for looking at"]
+fn pictures_of_a_line_that_says_much() {
+    let mut s = Screen::new();
+    hears(&mut s, a_turn_that_says_much());
+    super::tests::later(&mut s);
+    for (ground, look) in LOOKS {
+        assert!(s.window.nova.act(|d| d.set("frame", ground.key())));
+        for wide in SIZES {
+            s.window.ui.set_viewport(wide, 700.0, 2.0);
+            s.run(600.0);
+            s.still(&format!("much-{look}-{wide}"));
+        }
+    }
 }
 
 /// What came of each chapter and of each line in it ends at one edge, however narrow the window is.
@@ -418,6 +497,6 @@ fn what_the_head_says_its_only_step_does_not_say_once_more() {
     let end = || Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
     hears(&mut s, vec![words("I run all tests:"), ran("npm test", "212 passed"), words("They are green."), end()]);
     super::tests::opens_work(&mut s);
-    assert!(s.text().contains("Ran the tests"), "{}", s.text());
+    assert!(s.text().contains("Ran tests"), "{}", s.text());
     assert_eq!(s.text().matches("212 passed").count(), 1, "{}", s.text());
 }

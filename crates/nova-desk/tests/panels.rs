@@ -65,7 +65,7 @@ fn what_waits_comes_first_and_then_all_others_by_use() {
         Some(Given { of: vec![(you, 1), (mint, 2), (tide, 9), (new, 3)], days: vec![], ..Given::default() });
     asks(&mut w);
     let all: Vec<(String, Vec<String>)> = [
-        ("Waiting for your yes", vec!["Pay at once"]),
+        ("Waiting for your approval", vec!["Pay at once"]),
         ("harbour", vec!["Noon is the tide"]),
         ("shop", vec!["Count the till twice", "Mint is out"]),
         ("You", vec!["Short answers"]),
@@ -123,10 +123,10 @@ fn the_days_of_all_computers_count_together_and_are_asked_for_anew_when_somethin
 fn what_the_bars_are_is_said_in_words() {
     let day = |back, times| GivenDay { folder: None, day: TODAY - back, times };
     let all: [(Vec<GivenDay>, &str); 5] = [
-        (vec![day(0, 1), day(5, 20), day(12, 11), day(6, 9)], "Given 41 times in four weeks, most on Friday"),
-        (vec![day(27, 2)], "Given 2 times in four weeks, most on Thursday"),
-        (vec![day(0, 1)], "Given once in four weeks, on Wednesday"),
-        (vec![day(0, 2), day(1, 2)], "Given 4 times in four weeks"),
+        (vec![day(0, 1), day(5, 20), day(12, 11), day(6, 9)], "Used 41 times in the last four weeks, most on Friday"),
+        (vec![day(27, 2)], "Used 2 times in the last four weeks, most on Thursday"),
+        (vec![day(0, 1)], "Used once in the last four weeks, on Wednesday"),
+        (vec![day(0, 2), day(1, 2)], "Used 4 times in the last four weeks"),
         (vec![], ""),
     ];
     for (days, says) in all {
@@ -271,7 +271,7 @@ fn what_waits_stays_on_top_and_what_comes_later_stands_behind_what_i_put() {
     let new = knows(&mut w, 0, "Jars are full", DAY, of("/work/honey"));
     w.all[0].times = Some(Given { of: vec![(new, 99)], days: vec![], ..Given::default() });
     asks(&mut w);
-    let all = ["Waiting for your yes", "harbour", "shop", "Aprons", "You", "honey"];
+    let all = ["Waiting for your approval", "harbour", "shop", "Aprons", "You", "honey"];
     assert_eq!(names(&w), all);
     let had = w.app.desk.sorted().cloned();
     for top in [Known::Waits, Known::New] {
@@ -281,7 +281,7 @@ fn what_waits_stays_on_top_and_what_comes_later_stands_behind_what_i_put() {
     puts(&mut w, project("shop"), Some(project("Aprons")));
     assert_eq!((names(&w), w.app.desk.sorted().cloned()), (all.map(str::to_owned).into(), had), "nothing moved");
     puts(&mut w, project("honey"), Some(Known::Waits));
-    assert_eq!(names(&w)[..3], ["Waiting for your yes", "honey", "harbour"]);
+    assert_eq!(names(&w)[..3], ["Waiting for your approval", "honey", "harbour"]);
 }
 
 /// "Stays there, on every computer of this person", and one that was off when it happened gets it when it is back.
@@ -310,7 +310,7 @@ fn as_i_put_them_they_stand_on_all_my_computers() {
         w.app.now += 1_000;
         let (at, name) = (w.app.now, format!("newer on {newer}"));
         let nova = w.all[newer].me.id;
-        let panels = Sorted { by: SortedBy::Hand, hand: vec![name.clone()], at };
+        let panels = Sorted { by: SortedBy::Hand, hand: vec![name.clone()], at, rev: 0 };
         w.all[newer].change(nova_model::ThingId(nova.0), |it| it.panels = Some(panels));
         w.rest();
         assert_eq!([0, 1].map(|at| hand(kept(&w, at))), [vec![name.clone()], vec![name]]);

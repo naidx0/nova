@@ -1,7 +1,7 @@
 //! The tab shows one agent thread at a time. All decisions and drafts still live in the desk.
 use nova_desk::{
-    Arrived, Desk, Doing, Far, Hand, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape, Show, Sign,
-    Strip, View, With, far, goes, plan_says, words,
+    Arrived, AtBox, Desk, Doing, Far, Hand, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape,
+    Show, Sign, Strip, View, With, far, goes, plan_says, words,
 };
 use nova_model::{
     Answer, AskId, DecisionId, DraftId, Fares, How, ItemId, Kind, Mark, NOT_ENDED, Routine, RoutineId, StepId, ThingId,
@@ -64,6 +64,9 @@ enum Action {
     Choose { thread: ThingId, ask: AskId, index: u32 },
     // Several of the answers at once.
     Picks { thread: ThingId, ask: AskId, picks: Vec<u32> },
+    // These wait as one line, or stand there whole again. `ticks`: what is ticked in the first of them so far. That is no answer,
+    // and their agent hears nothing of it.
+    Aside { thread: ThingId, asks: Vec<AskId>, aside: bool, ticks: Option<Vec<u32>> },
     Stop { thread: ThingId },
     // One of the rows behind `@`, by its place and its name, for the words with which it was seen.
     Put { thread: ThingId, text: String, n: usize, name: String },
@@ -160,12 +163,12 @@ fn owned(desk: &Desk, id: ThingId) -> Option<&nova_model::Thing> {
 pub fn declined(message: &str) -> &'static str {
     if let Ok(Action::Routine { text }) = serde_json::from_str(message) {
         match routines::read(&text) {
-            None => return "Say when, for example every day at 8:00, and what to do.",
+            None => return "Enter a time and what to do, for example every day at 8:00, summarize my email.",
             Some((_, words)) if words.len() > 1000 => return "Use a shorter sentence.",
             _ => {}
         }
     }
-    "This changed. Check it again."
+    "This changed in the meantime. Review it again."
 }
 
 // The host decides every act. Leave controls off until the desk knows the owner or a live grant.
@@ -473,6 +476,20 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         Action::OlderLetters { thread } if Some(thread) == current => desk.older_letters(desk.work_of(thread)),
         Action::Choose { thread, ask, index } if Some(thread) == current => return answer(desk, thread, ask, &[index]),
         Action::Picks { thread, ask, picks } if Some(thread) == current => return answer(desk, thread, ask, &picks),
+        Action::Aside { thread, asks, aside, ticks } if Some(thread) == current => {
+            // One that was answered elsewhere meanwhile has gone by itself.
+            let all = desk.questions(thread);
+            let open: Vec<_> = all.iter().map(|q| q.id).filter(|it| asks.contains(it)).map(AtBox::Asks).collect();
+            if open.is_empty() {
+                return false;
+            }
+            let takes = |q: &&Question| q.many && asks.first() == Some(&q.id);
+            let many = all.iter().find(takes).map(|q| (q.id, q.choices.len()));
+            if let Some((ticks, (ask, of))) = ticks.zip(many) {
+                desk.ticks(thread, ask, ticks.into_iter().filter(|it| (*it as usize) < of).collect());
+            }
+            desk.puts_aside(thread, &open, aside);
+        }
         Action::Routine { text } => {
             return routines::read(&text).is_some_and(|(_, what)| what.len() <= 1000) && desk.add_routine(&text);
         }
@@ -528,7 +545,7 @@ fn letters(desk: &Desk, thread: ThingId) -> Option<Value> {
     let work = desk.work_of(thread);
     let (trace, began) = (desk.trace(work).filter(|it| it.many() > 0)?, desk.thing(work)?.made);
     let all = trace.letters().map(|it| {
-        let note = if it.is == Arrived::Waits { "No answer yet" } else { it.stands() };
+        let note = if it.is == Arrived::Waits { "No reply yet" } else { it.stands() };
         json!({"id":it.id, "answer":it.answer, "at":words::into_it(it.at - began), "between":desk.between(&it, None), "of":[it.from, it.to], "says":it.line, "note":note,
             "item":it.place.1, "there":desk.thing(it.place.0).is_some()})
     });
@@ -585,7 +602,7 @@ fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
 }
 
 /// The list of old sessions is in the window alone, so here only the no is a choice.
-const IN_THE_WINDOW: &str = "Choose them in the window of Nova on the computer where they are.";
+const IN_THE_WINDOW: &str = "Choose them in Nova on the computer they're on.";
 
 fn question(q: &Question<'_>) -> Value {
     let (choices, notes): (Vec<_>, Vec<_>) = match (&q.wants, q.open) {
@@ -751,7 +768,9 @@ fn plan(desk: &Desk, thing: ThingId) -> Option<Plan> {
             id: Some(id),
             state: match far {
                 _ if step.proposed() => "proposed",
-                Far::Works if step.thing.is_some_and(|it| desk.waits_for_plan(it).is_some()) => "waits for its plan",
+                Far::Works if step.thing.is_some_and(|it| desk.waits_for_plan(it).is_some()) => {
+                    "waiting for the plan limit to reset"
+                }
                 far => far.words(),
             },
             words: called(&step.words),
@@ -778,13 +797,13 @@ fn runs(desk: &Desk, thread: ThingId) -> Option<Value> {
     if inside(desk, thread) {
         return None;
     }
-    let front = desk.commands(thread).into_iter().map(|it| json!({"call":it.id, "is":words::short(&Tool::Run, it.is), "stops":!it.stops && !it.stays, "note":if it.stops { words::STOPPING } else if it.stays { NOT_ENDED } else { "" }}));
+    let front = desk.commands(thread).into_iter().map(|it| json!({"call":it.id, "is":words::short(&Tool::Run, it.is), "stops":!it.stops && !it.stays, "note":if it.stops { words::STOPPING } else if it.stays { words::of_note(NOT_ENDED) } else { "" }}));
     let behind = desk.helping(thread).into_iter().filter_map(|it| {
         let (call, stops) = it.runs?;
         let note = if stops {
             words::STOPPING
         } else if it.line == NOT_ENDED {
-            NOT_ENDED
+            words::of_note(NOT_ENDED)
         } else {
             ""
         };
@@ -828,7 +847,8 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
             _ if it.asks => "asks",
             Fares::Stopped { failed: true } => "stopped",
             Fares::Stopped { .. } | Fares::Aside => "halted",
-            Fares::Done | Fares::Needs => "fresh",
+            Fares::Done | Fares::Needs if it.fresh => "fresh",
+            Fares::Done | Fares::Needs => "seen",
             Fares::Quiet | Fares::Waits => "waits",
             Fares::Works => {
                 if it.away.is_some() {
@@ -843,7 +863,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
         let next = there.and_then(|id| owned(desk, id)).filter(|t| t.undecided()).map_or(&[][..], |_| it.next(thread));
         // One with a turn of its own is stopped as in the Inbox.
         let own = there.filter(|id| it.took.is_none() && it.away.is_none() && !inside(desk, *id));
-        json!({"thread":there, "name":it.does, "who":[it.who, nova_desk::ink(it.who)], "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "ran":ran, "since":it.since,
+        json!({"thread":there, "name":it.does, "agent":it.agent, "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "ran":ran, "since":it.since,
             "took":it.took.map(words::clock), "call":ends(desk, it).filter(|_| it.away.is_none()), "turn":own, "next":next, "stopping":it.runs.is_some_and(|it| it.1)})
     };
     all.iter().map(of).collect()
@@ -856,10 +876,10 @@ fn does(it: &Helper) -> String {
         _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         None if it.asks => words::sign(Sign::NeedsYou).into(),
         None if it.line.is_empty() && it.fares(0) == Fares::Waits => "Waiting".into(),
-        _ if it.runs.is_some() => if it.line == NOT_ENDED { NOT_ENDED } else { "Still runs" }.into(),
+        _ if it.runs.is_some() => if it.line == NOT_ENDED { words::of_note(NOT_ENDED) } else { "Still running" }.into(),
         _ if !it.line.is_empty() => it.line.clone(),
         None => words::AT_WORK.into(),
-        _ if it.failed => "Did not get to its end".into(),
+        _ if it.failed => "Failed".into(),
         _ => "Done".into(),
     }
 }
@@ -867,7 +887,7 @@ fn does(it: &Helper) -> String {
 /// What is said to a helper goes through its session, and can wait there.
 fn helper(desk: &Desk, id: ThingId) -> Option<Value> {
     let (it, from) = (desk.helper(id).filter(|_| inside(desk, id))?, desk.thing(id)?.from);
-    let waits = if it.took.is_none() { "Waits until it is done" } else { "Waits for its turn" };
+    let waits = if it.took.is_none() { "Sends when it's done" } else { "Queued" };
     let told =
         desk.waits_to_be_told(id).into_iter().map(|(item, says)| json!({"item":item, "says":says, "note":waits}));
     Some(json!({"from":from, "told":told.collect::<Vec<_>>()}))
@@ -980,7 +1000,7 @@ fn also(desk: &Desk, id: ThingId) -> Option<Value> {
     let text = desk.paper(id).text;
     let here_too = !text.trim().is_empty();
     let first: String = it.text.split_whitespace().take(40).collect::<Vec<_>>().join(" ");
-    let mut ways = vec![("take", words::TAKE_IT), ("both", words::BOTH), ("leave", words::LEAVE_IT)];
+    let mut ways = vec![("take", words::TAKE_IT), ("both", words::BOTH), ("leave", words::NOT_NOW)];
     ways.retain(|(with, _)| here_too || *with != "both");
     Some(
         json!({"draft":it.id, "rev":draft_revision(it.rev, text), "on":words::typed_on(&it.on, here_too), "text":first, "ways":ways}),
@@ -1183,10 +1203,13 @@ mod tests {
         row.mark = Mark::Fresh;
         for serves in [false, true] {
             row.background = Some(nova_model::Background { count: 1, names: vec!["build".into()], serves });
-            let helper =
-                Helper { stands: Some((row.fares(0), None)), took: serves.then_some(1000), ..Helper::default() };
-            let all = crew(&desk, ThingId::new(), vec![helper]);
+            let took = serves.then_some(1000);
+            let helper = |fresh| Helper { stands: Some((row.fares(0), None)), took, fresh, ..Helper::default() };
+            let all = crew(&desk, ThingId::new(), vec![helper(true)]);
             assert_eq!(all[0]["state"], if serves { "fresh" } else { "waits" });
+            // Once the person saw that it is done, its tick is quiet.
+            let seen = crew(&desk, ThingId::new(), vec![helper(false)]);
+            assert_eq!(seen[0]["state"], if serves { "seen" } else { "waits" });
             if !serves {
                 assert!(all[0]["took"].is_null());
                 assert_eq!(all[0]["says"], "Waiting");
@@ -1260,7 +1283,7 @@ mod tests {
         // Only what stands there counts: a part of the view may itself be called so.
         fn says_away(it: &Value) -> bool {
             match it {
-                Value::String(it) => it.to_lowercase().contains("away"),
+                Value::String(it) => it.to_lowercase().contains("offline"),
                 Value::Array(all) => all.iter().any(says_away),
                 Value::Object(all) => all.values().any(says_away),
                 _ => false,
@@ -1298,7 +1321,7 @@ mod tests {
             assert_eq!((&shown["reach"], &shown["owner"]), (&json!("Away"), &json!(owner)));
             assert_eq!(shown["which"], if owner { which } else { Value::Null });
             let helps = &shown["helping"]["all"][0];
-            let says = if silent { "Studio is not answering" } else { "Studio is away" };
+            let says = if silent { "Studio isn't responding" } else { "Studio is offline" };
             assert_eq!((&helps["gone"], &helps["says"]), (&json!(true), &json!(says)), "{shown}");
             let word = if silent { words::SILENT } else { words::AWAY };
             assert_eq!((&shown["silent"], &shown["threads"][0]["stands"]), (&json!(silent), &json!(word)), "{shown}");

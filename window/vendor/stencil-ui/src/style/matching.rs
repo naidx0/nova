@@ -2593,23 +2593,37 @@ fn relaxed_prefix(
 	out.into_boxed_slice()
 }
 
+/// Whether `selector` styles a part that a component exposes.
+pub(super) fn exposes_part(selector: &Selector) -> bool {
+	selector
+		.parts
+		.last()
+		.is_some_and(|(link, _)| *link == Combinator::Part)
+}
+
 impl CompiledSelector {
+	/// Nova: compiles `selector` and tells nobody: what it depends on is
+	/// known since [`Self::new`], and it comes out the same each time.
+	pub(super) fn again(selector: &Selector) -> Self {
+		let parts = selector
+			.parts
+			.iter()
+			.map(|(combinator, compound)| (*combinator, CompiledCompound::new(compound)))
+			.collect();
+		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
+	}
+
 	/// Compiles `selector`, recording its ancestor features into `deps`. A
 	/// `:scope` in it is one of `roots`, those of the rule's `@scope`: a
 	/// feature it tests changes nothing on other elements.
 	pub(super) fn new(selector: &Selector, roots: &[Self], deps: &mut AncestorDeps) -> Self {
-		let parts: Box<[(Combinator, CompiledCompound)]> = selector
-			.parts
-			.iter()
-			.map(|(combinator, compound)| {
-				let compiled = CompiledCompound::new(compound);
-				compiled.record_names(&compiled, deps);
-				compiled.each_state(&Relaxed::default(), &mut |i, source| {
-					deps.state_compounds[i].insert(source);
-				});
-				(*combinator, compiled)
-			})
-			.collect();
+		let compiled = Self::again(selector);
+		for (_, compound) in &compiled.parts {
+			compound.record_names(compound, deps);
+			compound.each_state(&Relaxed::default(), &mut |i, source| {
+				deps.state_compounds[i].insert(source);
+			});
+		}
 		let mut roots = roots.iter().filter(|root| !root.never_matches());
 		let scope = match (roots.next(), roots.next()) {
 			(Some(Self { parts, .. }), None) => parts
@@ -2617,8 +2631,8 @@ impl CompiledSelector {
 				.map_or_default(|(_, root)| Relaxed::default().with(root)),
 			_ => Relaxed::default(),
 		};
-		Self::record_path(&parts, parts.len(), &scope, deps);
-		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
+		Self::record_path(&compiled.parts, compiled.parts.len(), &scope, deps);
+		compiled
 	}
 
 	/// Records how changes to this scope boundary can affect `subject`.
@@ -2777,13 +2791,6 @@ impl CompiledSelector {
 	/// Matches an indexed candidate, reusing any subject proof.
 	pub(super) fn matches_candidate(&self, doc: &Document, id: NodeId, proven: bool) -> bool {
 		SelectorMatcher(MatchCx::new(doc)).matches(&self.parts, id, SelectorScope::Document, proven)
-	}
-
-	pub(super) fn exposes_part(&self) -> bool {
-		self
-			.parts
-			.last()
-			.is_some_and(|(link, _)| *link == Combinator::Part)
 	}
 
 	pub(super) fn matches_in_scope(

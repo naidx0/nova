@@ -247,7 +247,7 @@ fn brings(kind: Kind, here: Set) -> Option<&'static str> {
         (_, SignedOut) => Some("Sign in here"),
         (Kind::Service, Missing) => Some("Sign in here too"),
         (Kind::Mailbox, Missing) => Some("Connect here"),
-        (Kind::GitHub, Missing) if nova_desk::known::github_installs().is_none() => Some("Get it here"),
+        (Kind::GitHub, Missing) if nova_desk::known::github_installs().is_none() => Some("Download here"),
         (Kind::GitHub, Missing) => Some("Install here"),
         _ => None,
     }
@@ -356,7 +356,7 @@ fn one_case(kind: Kind, here: Set, there: Set, how: Other) {
     let says = it.does.as_ref().map(|it| it.0);
     let helps = at == Where::There && there == Broken && how != Away;
     if helps {
-        assert_eq!(says, Some("Give it a key"), "{case}: as before, what helps stands beside what is wrong");
+        assert_eq!(says, Some("Add key"), "{case}: as before, what helps stands beside what is wrong");
     } else if at != Where::Here && needs.is_some() {
         assert_eq!(says, press, "{case}: {it:?}");
     }
@@ -364,14 +364,14 @@ fn one_case(kind: Kind, here: Set, there: Set, how: Other) {
     if good_there && how == Away {
         assert_eq!(
             (it.about, it.away, it.bad, it.idle),
-            (format!("{nick} is away"), Some(DESK), false, true),
+            (format!("{nick} is offline"), Some(DESK), false, true),
             "{case}"
         );
     } else if good_there {
         // An agent works over there, in a session of that computer. A service is used from here through it.
         let on = match row {
-            Line::Server(_) => format!("Works through {nick}"),
-            _ => format!("Works while {nick} is on"),
+            Line::Server(_) => format!("Works via {nick}"),
+            _ => format!("Works while {nick} is online"),
         };
         assert_eq!((it.about, it.away, it.bad, it.idle), (on, None, false, false), "{case}");
     } else if at == Where::SignIn && needs.is_some() && there == SignedOut {
@@ -412,7 +412,7 @@ fn what_is_here_and_there_stands_once_and_the_other_one_is_in_its_row() {
     let servers = two.list.rows().iter().filter(|row| matches!(row, Line::Server(_))).count();
     assert_eq!(servers, 2, "{:?}", two.list.rows());
     assert_eq!(works::others_in(d, Line::Server(here)), [(DESK, there)]);
-    assert_eq!(two.list.stands(d, Line::Server(here)).about, "1 tool for every agent");
+    assert_eq!(two.list.stands(d, Line::Server(here)).about, "1 tool for all agents");
 }
 
 /// Of two that have it the one that is on counts, wherever it stands in the list.
@@ -427,7 +427,7 @@ fn of_several_computers_one_that_is_on_counts_first() {
     all.cut(DESK);
     assert_eq!(all.list.place(&all.app.desk, row).needs, Some(2));
     let nick = all.app.desk.nick(2);
-    assert_eq!(all.list.stands(&all.app.desk, row).about, format!("Works through {nick}"));
+    assert_eq!(all.list.stands(&all.app.desk, row).about, format!("Works via {nick}"));
 }
 
 /// A computer that comes or goes moved the rows away under the pointer.
@@ -445,7 +445,7 @@ fn no_row_changes_its_group_while_somebody_is_at_the_list() {
     two.rest();
     assert_eq!(at(&two), Where::There, "somebody reads there");
     let it = two.list.stands(&two.app.desk, row);
-    assert_eq!(it.about, "1 tool for every agent", "what it says is true at once");
+    assert_eq!(it.about, "1 tool for all agents", "what it says is true at once");
     two.list.still = false;
     two.rest();
     assert_eq!(at(&two), Where::Here);
@@ -599,6 +599,30 @@ fn a_list_of_a_hundred_services_at_each_of_three_computers() {
     println!("the first turn {first:.2} ms, the next {turn:.2} ms, what the rows say {:.2} ms", ms(began) / 20.0);
 }
 
+/// What one just connected stands on top, where one looks. While the pointer is at the list it pushed away what lies there.
+#[test]
+fn a_service_that_comes_pushes_none_away_under_the_pointer() {
+    let mut two = Two::new(&["Mac"]);
+    let old = [Good, Good, SignedOut].map(|set| Line::Server(two.set(MAC, Kind::Service, set).unwrap()));
+    two.rest();
+    let all = |two: &Two| two.list.rows().iter().copied().filter(|row| row.group() == 0).collect::<Vec<_>>();
+    let was = all(&two);
+    assert!(old.iter().all(|row| was.contains(row)), "{was:?}");
+    two.list.still = true;
+    // Also one that needs the person.
+    for set in [Good, SignedOut] {
+        let new = Line::Server(two.set(MAC, Kind::Service, set).unwrap());
+        two.rest();
+        let now = all(&two);
+        assert_eq!(now[..was.len()], was, "{set:?}");
+        assert!(now.contains(&new), "it is there at once");
+    }
+    two.list.still = false;
+    let new = Line::Server(two.set(MAC, Kind::Service, Good).unwrap());
+    two.rest();
+    assert_eq!(all(&two)[0], new);
+}
+
 /// One signs in with the pointer on the row of the other computer. The new one takes its place when the pointer has left.
 #[test]
 fn a_row_does_not_change_into_the_one_of_this_computer_under_the_pointer() {
@@ -612,7 +636,7 @@ fn a_row_does_not_change_into_the_one_of_this_computer_under_the_pointer() {
     let has = |two: &Two, row| two.list.rows().contains(&row);
     assert!(has(&two, old) && !has(&two, new), "{:?}", two.list.rows());
     let says = two.list.stands(&two.app.desk, old);
-    assert_eq!((&*says.about, says.does), ("1 tool for every agent", None), "only its place waits");
+    assert_eq!((&*says.about, says.does), ("1 tool for all agents", None), "only its place waits");
     let group = two.list.groups(&two.app.desk).into_iter().find(|it| it.1.contains(&old)).unwrap().0;
     assert_eq!(group, Where::There);
     two.list.still = false;
@@ -775,9 +799,9 @@ fn how_a_computer_stands_is_said_in_one_line() {
     assert_eq!(says(1, 4), "1 works here, 4 need a sign-in");
     assert_eq!(says(9, 1), "9 work here, 1 needs a sign-in");
     assert_eq!(says(3, 0), "3 work here");
-    assert_eq!(says(0, 2), "Nothing works here yet, 2 need a sign-in");
-    assert_eq!(through(0, 3, 0), "3 work through Desk");
-    assert_eq!(through(2, 1, 1), "2 work here, 1 works through Desk, 1 needs a sign-in");
+    assert_eq!(says(0, 2), "Nothing is set up here yet, 2 need a sign-in");
+    assert_eq!(through(0, 3, 0), "3 work via Desk");
+    assert_eq!(through(2, 1, 1), "2 work here, 1 works via Desk, 1 needs a sign-in");
 }
 
 /// A plan stays with its computer: signed out here it is missing, also where the other one has it. Where even its program is

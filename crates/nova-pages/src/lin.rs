@@ -77,8 +77,8 @@ never! {
     shows_last(id: PageId, on: bool);
     lasts() -> (usize, usize);
     still(id: PageId, done: impl FnOnce(Option<Vec<u8>>) + 'static);
-    glance(id: PageId, wide: u32, done: impl FnOnce(Option<Vec<u8>>) + 'static);
     follow(id: PageId, on: bool);
+    rests_on(id: PageId, on: bool);
     weighs(id: PageId) -> Option<u64>;
     doing(id: PageId) -> Option<crate::Doing>;
     worked(id: PageId) -> Option<Duration>;
@@ -99,6 +99,7 @@ never! {
     as_person(id: PageId, by: Uuid, yes: bool);
     keep(id: PageId, yes: bool) -> Result<(), String>;
     fill(id: PageId, name: &str, done: impl FnOnce(Result<(), String>) + 'static);
+    sign_in(id: PageId, name: &str, done: impl FnOnce(Result<crate::SignedIn, crate::Stop>) + 'static);
     takes_made(id: PageId, done: impl FnOnce(Option<Secret>) + 'static);
     still_signed(address: &str, marks: Vec<String>, done: impl FnOnce(Option<bool>) + 'static);
     sign_out(address: &str);

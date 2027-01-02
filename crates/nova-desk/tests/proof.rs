@@ -141,11 +141,11 @@ fn tests_count_when_they_ran_after_the_last_change() {
     assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
     let mut t = Turn::new();
     t.ran("npm test", "48 passed", "").wrote("src/till.ts", 3, 1, "").ends();
-    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed since the tests ran"));
     // Between two changes they prove nothing of the second.
     let mut t = Turn::new();
     t.wrote("a.ts", 3, 1, "").ran("npm test", "48 passed", "").wrote("b.ts", 1, 0, "").ends();
-    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed since the tests ran"));
     // What no test can see changes nothing in that.
     let mut t = Turn::new();
     t.wrote("a.ts", 3, 1, "").ran("npm test", "1 passed", "").wrote("README.md", 1, 0, "").ends();
@@ -168,10 +168,10 @@ fn what_a_command_wrote_after_the_tests_is_a_change_after_them() {
     };
     assert_eq!(of(Some(-2_000), Some("git status")), is(Stand::Passed, "48 tests passed"));
     // Whatever may write takes the green away, also when nothing of that is seen.
-    assert_eq!(of(Some(-2_000), Some("python3 fix.py")), is(Stand::Unsaid, "The tests ran"));
-    assert_eq!(of(Some(2_000), Some("python3 fix.py")), is(Stand::Changed, "Changed after the tests"));
+    assert_eq!(of(Some(-2_000), Some("python3 fix.py")), is(Stand::Unsaid, "Tests ran"));
+    assert_eq!(of(Some(2_000), Some("python3 fix.py")), is(Stand::Changed, "Changed since the tests ran"));
     // From before Nova asked the folder: nobody knows it, unless only what writes nothing came after.
-    assert_eq!(of(None, Some("python3 fix.py")), is(Stand::Unsaid, "The tests ran"));
+    assert_eq!(of(None, Some("python3 fix.py")), is(Stand::Unsaid, "Tests ran"));
     assert_eq!(of(None, Some("git status")), is(Stand::Passed, "48 tests passed"));
     assert_eq!(of(None, None), is(Stand::Passed, "48 tests passed"));
 }
@@ -240,7 +240,7 @@ fn what_failed_and_was_not_put_right_stands_there() {
     // One that did not even begin says no number.
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").ran("cargo test", "exit 101", "error: it does not build").ends();
-    assert_eq!(t.tests(), is(Stand::Failed, "The tests failed"));
+    assert_eq!(t.tests(), is(Stand::Failed, "Tests failed"));
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn a_run_that_was_cut_off_or_hides_its_end_proves_nothing() {
     for state in [CallState::CutOff, CallState::Running] {
         let mut t = Turn::new();
         t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, "npm test", state, "", "ok 1").ends();
-        assert_eq!(t.tests(), is(Stand::Unended, "The tests did not end"), "{state:?}");
+        assert_eq!(t.tests(), is(Stand::Unended, "Tests didn't finish"), "{state:?}");
     }
     // The same came to its end since, and others after it.
     let mut t = Turn::new();
@@ -258,21 +258,21 @@ fn a_run_that_was_cut_off_or_hides_its_end_proves_nothing() {
     // A whole one from before the change does not count for one that was cut off after it.
     let mut t = Turn::new();
     t.ran("npm test", "48 passed", "").wrote("a.ts", 1, 0, "").call(Tool::Run, "npm test", CallState::CutOff, "", "");
-    assert_eq!(t.ends().tests(), is(Stand::Changed, "Changed after the tests"));
+    assert_eq!(t.ends().tests(), is(Stand::Changed, "Changed since the tests ran"));
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").ran("cargo test | tail -3", "3 lines", "").ends();
-    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    assert_eq!(t.tests(), is(Stand::Unsaid, "Tests ran"));
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").shown(Proven::Count, "cargo test | tail -3", "9 passed").ends();
     assert_eq!(t.tests(), is(Stand::Passed, "9 tests passed"), "it says so itself");
     // What stood over that is cut away, and can have said that one failed.
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").ran("npx playwright test | tail -1", "9 passed", "").ends();
-    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    assert_eq!(t.tests(), is(Stand::Unsaid, "Tests ran"));
     // Only some of its lines were picked out, or its agent only says that it is over.
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").shown(Proven::Count, "cargo test | grep passed", "9 passed").ends();
-    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    assert_eq!(t.tests(), is(Stand::Unsaid, "Tests ran"));
     // The count of the second says nothing of the first.
     for first in ["./run-tests.sh", "npm test"] {
         let mut t = Turn::new();
@@ -281,7 +281,7 @@ fn a_run_that_was_cut_off_or_hides_its_end_proves_nothing() {
     }
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").shown(Proven::Nothing, "cargo test", "9 lines").ends();
-    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    assert_eq!(t.tests(), is(Stand::Unsaid, "Tests ran"));
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn files_that_are_no_code_are_work_on_code_when_something_was_tried_with_them() 
     // Each of its files counts, for there is no other.
     let mut t = Turn::new();
     t.wrote("page.html", 3, 1, "").ran("npm test", "48 passed", "").wrote("page.html", 1, 1, "").ends();
-    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed since the tests ran"));
     let mut t = Turn::new();
     t.wrote("page.html", 3, 1, "").ran("npm test", "2 failed", BAD).ends();
     assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
@@ -387,7 +387,7 @@ fn what_people_type_for_their_tests_is_known() {
         assert_eq!(t.tests(), is(Stand::Passed, "9 tests passed"), "{target}");
         let mut t = Turn::new();
         t.wrote("src/till.ts", 3, 1, "").ran(target, "exit 1", "").ends();
-        assert_eq!(t.tests(), is(Stand::Failed, "The tests failed"), "{target}");
+        assert_eq!(t.tests(), is(Stand::Failed, "Tests failed"), "{target}");
     }
 }
 
@@ -422,7 +422,7 @@ fn a_failure_is_put_right_only_by_the_same_tests_or_by_more_of_them() {
     }
     // Put right as well, and not green: those are the tests of another folder.
     let elsewhere = of("cd web && npm test -- a", "cd web && npm test");
-    assert_eq!(elsewhere, is(Stand::Unsaid, "The tests ran"));
+    assert_eq!(elsewhere, is(Stand::Unsaid, "Tests ran"));
 }
 
 /// Tests can be in it, it failed, and nobody knows whether it was they.
@@ -456,8 +456,8 @@ fn where_nobody_knows_what_changed_nothing_is_green() {
     let mut t = Turn::new();
     t.ended.seen = Some(false);
     t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ends();
-    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
-    assert_eq!(t.opens_tests().rest, "48 passed. Nova could not see whether something changed after them");
+    assert_eq!(t.tests(), is(Stand::Unsaid, "Tests ran"));
+    assert_eq!(t.opens_tests().rest, "48 passed. Nova can't tell if something changed since");
     let mut t = Turn::new();
     t.ended.seen = Some(true);
     t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ends();
@@ -466,7 +466,7 @@ fn where_nobody_knows_what_changed_nothing_is_green() {
     let mut t = Turn::new();
     t.ended.seen = Some(false);
     t.ran("npm test", "48 passed", "").wrote("src/till.ts", 3, 1, "").ends();
-    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed since the tests ran"));
 }
 
 /// With a whole plan the same counts for all its turns. What nobody saw in one that was over before the tests ran lay there when
@@ -474,7 +474,7 @@ fn where_nobody_knows_what_changed_nothing_is_green() {
 #[test]
 fn of_a_plan_only_what_nobody_saw_since_the_tests_takes_the_green() {
     for (first, last, stands) in
-        [(false, true, is(Stand::Passed, "48 tests passed")), (true, false, is(Stand::Unsaid, "The tests ran"))]
+        [(false, true, is(Stand::Passed, "48 tests passed")), (true, false, is(Stand::Unsaid, "Tests ran"))]
     {
         let mut t = Turn::new();
         t.ended.seen = Some(first);
@@ -505,7 +505,7 @@ fn where_there_was_no_test_none_ran() {
     // It broke before it came to the first one.
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, "cargo test", CallState::Failed, "0 passed", "").ends();
-    assert_eq!(t.tests(), is(Stand::Failed, "The tests failed"));
+    assert_eq!(t.tests(), is(Stand::Failed, "Tests failed"));
 }
 
 /// Ends that were kept before still have such numbers.
@@ -573,7 +573,7 @@ fn the_quiet_line_says_nothing_of_tests_that_is_not_sure_either() {
         told.end.unwrap().tests
     };
     assert_eq!(of(&[("npm test", "48 passed")]), "48 tests passed");
-    assert_eq!(of(&[("npm run test:e2e", "1 failed"), ("npm run test", "48 passed")]), "1 test fails");
+    assert_eq!(of(&[("npm run test:e2e", "1 failed"), ("npm run test", "48 passed")]), "1 test failed");
     assert_eq!(of(&[("npm test -- a", "1 failed"), ("npm test", "48 passed")]), "48 tests passed");
     assert_eq!(of(&[("npx playwright test | tail -1", "9 passed")]), "");
     assert_eq!(of(&[("cargo test nosuch", "0 passed")]), "");

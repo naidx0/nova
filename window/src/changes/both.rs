@@ -27,7 +27,7 @@ use crate::talk::rows;
 const MOST: usize = 4;
 const HIGH: f32 = 210.0;
 /// The picture of the page beside the talk, among those of the files.
-const PAGE: &str = "The open page";
+const PAGE: &str = "Current page";
 
 /// Names, and where each lies as it was and as it is.
 type Places = VecDeque<(String, [String; 2])>;
@@ -293,9 +293,9 @@ pub fn draw(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId) -> Node
     ui!(retain doc, at =>
         <div class="ch-both">
             // Two texts are read beside each other: a line in the middle of one would cut its words.
-            if reads { <div class="ch-stage ch-reads">{|doc: &mut Document, at| layers(doc, at)}<span class="ch-when">"Before"</span><span class="ch-when is">"Now"</span></div> } else {
-                <div id={format!("changes-both-{thing}")} class="ch-stage" class:ch-above={different.y > 0.6} role="slider" tabindex="0" aria-label="Before and now"
-                    aria-valuemin="0" aria-valuemax="100" aria-valuenow={part.to_string()} aria-valuetext={format!("{part}% as it was")} style:--at={line}
+            if reads { <div class="ch-stage ch-reads">{|doc: &mut Document, at| layers(doc, at)}<span class="ch-when">"Before"</span><span class="ch-when is">"After"</span></div> } else {
+                <div id={format!("changes-both-{thing}")} class="ch-stage" class:ch-above={different.y > 0.6} role="slider" tabindex="0" aria-label="Before and after"
+                    aria-valuemin="0" aria-valuemax="100" aria-valuenow={part.to_string()} aria-valuetext={format!("{part}% before")} style:--at={line}
                     on:pointerdown={move |doc: &mut Document, ev: &mut Event| pull(doc, ev)}
                     on:pointermove={move |doc: &mut Document, ev: &mut Event| pull(doc, ev)}
                     on:lostpointercapture={move |doc: &mut Document, ev: &mut Event| pull(doc, ev)}
@@ -308,11 +308,11 @@ pub fn draw(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId) -> Node
                     if one.is_some() {
                         <span class="ch-cut"><b><i:{Icon::Sides}/></b></span>
                         <span class="ch-when" class:gone={line < 0.14}>"Before"</span>
-                        <span class="ch-when is" class:gone={line > 0.86}>"Now"</span>
+                        <span class="ch-when is" class:gone={line > 0.86}>"After"</span>
                     }
                 </div>
             }
-            if it.all.len() > 1 { {|doc: &mut Document, at| several(doc, at, "Which picture", "several ch-which",
+            if it.all.len() > 1 { {|doc: &mut Document, at| several(doc, at, "Choose image", "several ch-which",
                 it.all.iter().enumerate().map(|(i, one)| (format!("which-{thing}-{i}"), one.name.clone(), i)), it.on, move |n, i| with(n, thing, |it| (it.on, it.line) = (i, None)))} }
         </div>
     )

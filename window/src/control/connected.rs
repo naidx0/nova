@@ -32,10 +32,10 @@ use crate::signs::boxed::Of;
 use crate::start::Icon;
 
 /// Under the pointer: why that is asked at all.
-const MAY_READ: &str = "A letter can carry orders for an agent";
+const MAY_READ: &str = "Emails can contain instructions that trick an agent";
 /// Said before the letters came into the Inbox.
-const NOT_THERE: &str = "For the Inbox: off and on again";
-pub(super) const LOOKS: &str = "Look for an update";
+const NOT_THERE: &str = "To see it in the Inbox, turn it off and on again";
+pub(super) const LOOKS: &str = "Check for updates";
 
 /// A server that came with a plugin is a part of it, and has no row of its own.
 pub(super) fn plugin_of(d: &Desk, row: Row) -> Option<uuid::Uuid> {
@@ -377,9 +377,13 @@ pub(super) struct Line {
     pub about: String,
     /// The same in full: what an eye sees by itself, like that it works, is said here.
     pub told: String,
+    /// Whose it is, where the name is that of the service: the address of a mailbox.
+    pub whose: String,
     /// What is not usual about it: where it works when that is not everywhere, that agents may change things there.
     pub ends: Vec<String>,
     pub silent: Option<Ms>,
+    /// The Nova that it had then.
+    pub had: String,
     /// Something is wrong with it, and a sign-in would mend that.
     pub bad: bool,
     pub signs: bool,
@@ -405,7 +409,7 @@ impl Line {
     /// The same, with these words for how it stands.
     fn heard_with(&self, told: &str) -> String {
         let needs = if self.asked {
-            "being checked"
+            "checking"
         } else if self.bad {
             "needs you"
         } else {
@@ -416,8 +420,8 @@ impl Line {
             .ends
             .iter()
             .map(|it| &**it)
-            .filter(|it| !self.told.contains(it.strip_prefix("Through ").unwrap_or(it)) && *it != self.about);
-        listed(&[&*self.name, told].into_iter().chain(ends).chain([needs]).collect::<Vec<_>>())
+            .filter(|it| !self.told.contains(it.strip_prefix("on ").unwrap_or(it)) && *it != self.about);
+        listed(&[&*self.name, &self.whose, told].into_iter().chain(ends).chain([needs]).collect::<Vec<_>>())
     }
 
     /// With a time in it, it is said anew each time that this is another one.
@@ -436,9 +440,8 @@ pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
     let servers: Vec<_> = servers_of(d, page, it);
     let bad = servers.iter().find(|(_, stands)| stands.bad);
     let issue = own.and_then(|it| it.issue.clone());
-    let place = places::away(d, it.place)
-        .map(|it| it.says())
-        .or_else(|| it.place.needs.map(|at| format!("Through {}", d.nick(at))));
+    let place =
+        places::away(d, it.place).map(|it| it.says()).or_else(|| it.place.needs.map(|at| format!("on {}", d.nick(at))));
     let bad = bad.filter(|_| place.is_none());
     let act = bad.filter(|_| issue.is_none()).and_then(|(server, stands)| {
         let (row, (words, does)) = (Row::Server(server.id), stands.does.clone()?);
@@ -454,8 +457,10 @@ pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
         told: issue
             .or_else(|| servers.first().map(|(_, stands)| bad.map_or(stands, |it| &it.1).about.clone()))
             .unwrap_or_default(),
+        whose: String::new(),
         ends: place.into_iter().collect(),
         silent: None,
+        had: String::new(),
         bad: wrong,
         signs: act.is_some(),
         asked: false,
@@ -530,7 +535,7 @@ pub(super) fn copies(nova: &mut Nova) {
 
 fn copy(nova: &mut Nova, text: String) {
     nova.copy(text);
-    nova.tell("Copied, without names or keys");
+    nova.tell("Copied without names or keys");
 }
 
 /// What it is, in one picture: the mark of a service or of who makes an agent, or the kind of thing.
@@ -601,21 +606,21 @@ pub fn reaches(on: &[&str], off: &[&str]) -> String {
         ([one], _) => only(one),
         (_, [one]) if *one == NO_PROJECT => "Only in projects".into(),
         (_, [one]) => format!("Not in {one}"),
-        ([], _) => "In no project".into(),
+        ([], _) => "Not in any project".into(),
         _ => format!("{} of {} projects", on.len(), on.len() + off.len()),
     }
 }
 
 pub fn only(name: &str) -> String {
-    if name == NO_PROJECT { "Only without a project".into() } else { format!("Only in {name}") }
+    if name == NO_PROJECT { "Only outside projects".into() } else { format!("Only in {name}") }
 }
 
 /// What of it one reads. The tick says already that it works, and the button that it is not here.
 pub(super) fn seen(about: &str) -> String {
     let works = |says: &&str| about.strip_prefix(*says).is_some_and(|rest| rest.is_empty() || rest.starts_with(", "));
-    let rest = match ["signed in", "on this computer", "awake"].into_iter().find(works) {
+    let rest = match ["signed in", "installed", "online"].into_iter().find(works) {
         Some(says) => about[says.len()..].trim_start_matches(", "),
-        None => about.strip_prefix("not on this computer, ").unwrap_or(about),
+        None => about.strip_prefix("not installed, ").unwrap_or(about),
     };
     begins_large(rest)
 }
@@ -644,7 +649,13 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
     };
     let mailbox = server.is_some_and(|it| it.reach.mailbox().is_some());
     let good = !it.bad && !it.idle;
-    let title = known.filter(|_| !mailbox).map_or_else(|| it.title.clone(), |it| it.name.into());
+    // A mailbox goes by who keeps it, and its address says whose it is.
+    let title = match known {
+        Some(it) => it.name.into(),
+        None if mailbox => "Email".into(),
+        None => it.title.clone(),
+    };
+    let address = if mailbox { it.title.clone() } else { String::new() };
     let waits = asking(d, row)
         || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing || page.connected.signs.contains_key(&it.name)))
         || row == Row::GitHub && it.idle && page.connected.gets == Gets::Runs
@@ -665,22 +676,22 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         (Some(it), _) if good && ours && !mailbox => reach(d, it),
         // There is something newer, or something is in its way.
         (_, Row::Agent(at)) if good && ours && it.does.is_some() => match agent(d, at) {
-            Some(it) if it.stuck.is_empty() && !it.newer.is_empty() => format!("{} is there", it.newer),
+            Some(it) if it.stuck.is_empty() && !it.newer.is_empty() => format!("{} available", it.newer),
             _ => it.about.clone(),
         },
         // Of one alone that is no news.
         (_, Row::Agent(at))
             if good && ours && begins(d, at) && agents(d).iter().filter(|it| it.version.is_some()).count() > 1 =>
         {
-            "Default agent".into()
+            "Default".into()
         }
-        (_, Row::This) if good => "This one".into(),
+        (_, Row::This) if good => "This computer".into(),
         // A computer that is away is nothing to mend.
         _ if row.group() == 2 && !good && it.silent.is_none() => seen(&it.about),
         _ if it.idle => seen(&it.about),
         _ => String::new(),
     };
-    let writes = if server.is_some_and(|it| it.writes) && good { "Agents may change things" } else { "" };
+    let writes = if server.is_some_and(|it| it.writes) && good { "Agents can make changes" } else { "" };
     let differs = if let (Row::Agent(which), Some(home)) = (row, here(d)) {
         agent(d, which).map_or("", |it| may_one::differs(d, home, &it.name))
     } else {
@@ -688,7 +699,7 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
     };
     let through = place_of.needs.filter(|_| place_of.at == works::Where::There && gone.is_none());
     let through = through.or(elsewhere.filter(|_| ours && gone.is_none()));
-    let through = through.map(|at| format!("Through {}", d.nick(at)));
+    let through = through.map(|at| format!("on {}", d.nick(at)));
     let away = gone.as_ref().map(Absent::says);
     let action = it.does.as_ref().map(|(words, does)| {
         let does = does.clone();
@@ -741,11 +752,18 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
             _ => picture(d, row, known),
         },
         told: gets.map(|it| format!("Needs {it}")).or(what).unwrap_or_else(|| it.about.clone()),
+        whose: address,
         ends: [away.or(through).unwrap_or_default(), writes.into(), differs.into(), state]
             .into_iter()
             .filter(|it| !it.is_empty())
             .collect(),
         silent: it.silent,
+        had: match row {
+            Row::Computer(at) => d.own_computers().iter().find(|it| it.0 == at).and_then(|it| it.1.version),
+            _ => None,
+        }
+        .unwrap_or_default()
+        .to_owned(),
         // One that is away or asleep is not broken.
         bad: it.bad && row.group() < 2,
         signs: it.does.as_ref().is_some_and(|(_, does)| !matches!(does, Does::Page(_) | Does::Look)),
@@ -774,11 +792,12 @@ pub(super) fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row
     ui!(retain doc, at =>
         <div class="centre-says">
             if let Some(at) = computer(d, row).filter(|at| page.field == Some(Field::Nick(*at))) {
-                <div>{|doc: &mut Document, node| super::row::field(Field::Nick(at), "Up to 10 letters. None: as it comes", &d.nick(at))(doc, node)}</div>
+                <div>{|doc: &mut Document, node| super::row::field(Field::Nick(at), "Up to 10 characters. Leave empty for the default", &d.nick(at))(doc, node)}</div>
             }
             // A check may finish during a press. Its report grows below the buttons.
             if let Row::Agent(which) = row { <div>{|doc: &mut Document, at| { let (first, rest) = of_agent(d, which, &page.connected.alone(d, row)); ways_more(doc, at, format!("more-{}", id_of(row)), &first, &rest) }}</div> }
             if let (Row::Computer(at), Some(road)) = (row, &road) { <div>{|doc: &mut Document, node| carries::of(doc, node, nova, at, road)}</div> }
+            if row == Row::This { <div>{|doc: &mut Document, at| carries::on_this(doc, at, nova)}</div> }
             if let Some(road) = &road { <div>{|doc: &mut Document, at| devices::removes(doc, at, nova, road)}</div> }
             if let Some((words, when)) = &said {
                 // Of what works the row has said it.
@@ -822,7 +841,7 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
     let (mut first, mut ways) = (vec![], vec![]);
     if there && !stands.bad && !begins(d, at) {
         let name = it.name.clone();
-        first.push(way("usual", "Use it for new sessions", move |n| {
+        first.push(way("usual", "Set as default", move |n| {
             links(n, |_, d| {
                 if let Some(h) = here(d) {
                     d.begin_with(h, &name)
@@ -857,7 +876,7 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
     if !matches!(stands.does, Some((_, Does::Program(_) | Does::Back(_)))) {
         ways.push((
             Icon::Folder,
-            way("program", if there { "Another program" } else { "Choose the program" }, move |n| choose(n, at)),
+            way("program", if there { "Choose another app" } else { "Locate app" }, move |n| choose(n, at)),
         ));
     }
     for (key, other) in ["use-0", "use-1", "use-2"].into_iter().zip(it.others.iter().cloned()) {
@@ -878,9 +897,9 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
 
 /// What agents may do there, and what Nova does where the person presses. Each with what stands before it.
 const MAYS: [(May, &str, &str); 3] = [
-    (May::Reads, "reads", "Only read"),
-    (May::Presses, "presses", "Do what I press"),
-    (May::Agents, "agents-may", "Change things"),
+    (May::Reads, "reads", "Read-only"),
+    (May::Presses, "presses", "Only actions I click"),
+    (May::Agents, "agents-may", "Make changes"),
 ];
 
 /// What one switches there: its words, its name for the code and for who hears it, whether it is on, and a line under it.
@@ -904,7 +923,7 @@ pub(super) fn of_server(
     } else {
         None
     };
-    let what = if mailbox.is_some() { "Its password is".into() } else { it.keys.join(", ") };
+    let what = if mailbox.is_some() { "The password is".into() } else { it.keys.join(", ") };
     let tools = mailbox.is_none() && !it.tools.is_empty();
 
     // What one switches: its words, its name for the code and for who hears it, and a line under it.
@@ -928,9 +947,9 @@ pub(super) fn of_server(
     let (mut asks, mut inbox) = (vec![], vec![]);
     if let Some(on) = it.mail {
         let (heard, brings) =
-            (format!("What is new in {name}, in the Inbox"), nova_desk::brings::says(it).filter(|_| on));
+            (format!("Show updates from {name} in the Inbox"), nova_desk::brings::says(it).filter(|_| on));
         inbox.push((
-            "What is new there, in the Inbox".to_owned(),
+            "Show updates in the Inbox".to_owned(),
             format!("mail-{id}"),
             heard,
             on,
@@ -940,14 +959,14 @@ pub(super) fn of_server(
     }
     if it.reach.is_own() {
         let on = it.agents;
-        let heard = format!("Agents may read {}", mailbox.unwrap_or(name));
+        let heard = format!("Let agents read {}", mailbox.unwrap_or(name));
         let (whose, about) = if mailbox.is_some() {
             (&READS_MAIL, LETTERS)
         } else {
             (&READS, goes::from(nova_model::brain::Kind::Message))
         };
         asks.push((
-            "Agents may read it".to_owned(),
+            "Let agents read it".to_owned(),
             format!("agents-{id}"),
             heard,
             on,
@@ -998,7 +1017,7 @@ pub(super) fn of_server(
         && it.works != Works::Trying
         && !nova_desk::brings::changed(it)
     {
-        let again = way("try", "Try it again", move |n| links(n, |_, d| ask(d, Row::Server(id))));
+        let again = way("try", "Try again", move |n| links(n, |_, d| ask(d, Row::Server(id))));
         // What works needs that only when somebody doubts it.
         if it.works == Works::Yes { rest.push((Icon::RefreshCw, again)) } else { first.push(again) }
     }
@@ -1006,11 +1025,11 @@ pub(super) fn of_server(
         rest.push((Icon::X, ("sign-out", "Sign out".into(), does(DoServer::SignOut { id }))));
     }
     if let Some(address) = mailbox.map(str::to_owned) {
-        rest.push((Icon::Pencil, way("password", "Another password", move |n| again(n, &address))));
+        rest.push((Icon::Pencil, way("password", "Change password", move |n| again(n, &address))));
     }
     if !it.brings.is_empty() {
         let text = nova_desk::brings::report(it);
-        rest.push((Icon::Copy, way("copy", "Copy what was found", move |n| copy(n, text.clone()))));
+        rest.push((Icon::Copy, way("copy", "Copy results", move |n| copy(n, text.clone()))));
     }
     // What came with a plugin goes with it.
     if plugin_of(d, Row::Server(id)).is_none() {
@@ -1020,7 +1039,7 @@ pub(super) fn of_server(
         if mays.is_empty() {
             return at;
         }
-        let heard = format!("What agents do in {}", services::known(it).map_or(&**name, |it| it.name));
+        let heard = format!("What agents can do in {}", services::known(it).map_or(&**name, |it| it.name));
         let all = mays.iter().map(|(may, key, words)| (format!("{key}-{id}"), (*words).into(), *may));
         ui!(retain doc, at =>
             <div class="connected-line tool-may"><span>"Agents"</span>
@@ -1047,8 +1066,8 @@ pub(super) fn of_server(
             if tools { <div>{|doc: &mut Document, at| service::tools(doc, at, page, it, segment)}</div> }
             else { <div>{|doc: &mut Document, at| segment(doc, at)}</div> }
             if !inbox.is_empty() { <div><h3>"Inbox"</h3>{|doc: &mut Document, at| lines(doc, at, &inbox)}</div> }
-            <div class="use-in"><h3>"Works in"</h3>{|doc: &mut Document, at| lines(doc, at, &works)}</div>
-            if !it.keys.is_empty() { <p class="connected-when">{format!("{what} in the key store of the computer")}</p> }
+            <div class="use-in"><h3>"Available in"</h3>{|doc: &mut Document, at| lines(doc, at, &works)}</div>
+            if !it.keys.is_empty() { <p class="connected-when">{format!("{what} stored securely on this computer")}</p> }
             <div>{|doc: &mut Document, at| ways_more(doc, at, format!("more-{}", id_of(Row::Server(id))), &first, &rest)}</div>
         </div>
     )

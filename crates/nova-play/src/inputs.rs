@@ -14,7 +14,7 @@ use nova_desk::{KEYS, Need, View};
 use nova_model::{
     Act, ActId, AskId, AskMoments, BatchId, Browser, CallerId, DecisionId, Do, DoAccount, DoBatch, DoControl, DoDoor,
     DoDraft, DoWaiting, DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer,
-    PersonId, RoutineId, RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
+    PersonId, RoutineId, RuleId, RunId, ServerId, Soon, Sorted, SortedBy, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -41,24 +41,24 @@ pub fn deck(seed: u64, shift: usize) -> Vec<Step> {
         .into_iter()
         .enumerate()
         .map(|(index, verb)| {
-            let (who, home) =
-                match verb {
-                    PhoneNew | PhoneOpen | PhoneEdit | PhonePut | PhoneDraft | PhoneRecover | PhoneSend
-                    | PhoneSteer | PhoneChoose | PhonePicks | PhoneStop | PhonePlan | PhoneOlder | PhoneRoutine
-                    | PhonePause | PhoneName | PhoneFold | PhoneMore | PhonePin | PhoneRename | PhoneGroup
-                    | PhoneSettle | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneModels
-                    | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer
-                    | PhoneStopCall | PhonePrints | PhoneGoesOn | PhoneStays | PhoneLook | PhoneLetter
-                    | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo | InboxHalt
-                    | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
-                    RoomName | PhoneRead | PhoneLeave => (GUEST, 0),
-                    // The new account on the first host must not be needed for a switch on the second.
-                    AccountUse => (2, 1),
-                    Say => (if rng.random_bool(0.5) { 1 } else { GUEST }, 0),
-                    MakeWorkspace | RenameWorkspace | CloseWorkspace | Make | Rename | Move | Went | Settle
-                    | Remember => (rng.random_range(0..3), rng.random_range(0..3)),
-                    _ => (2, 0),
-                };
+            let (who, home) = match verb {
+                PhoneNew | PhoneOpen | PhoneEdit | PhonePut | PhoneDraft | PhoneRecover | PhoneSend | PhoneSteer
+                | PhoneChoose | PhonePicks | PhoneAside | PhoneStop | PhonePlan | PhoneOlder | PhoneRoutine
+                | PhonePause | PhoneName | PhoneFold | PhoneMore | PhonePin | PhoneRename | PhoneGroup
+                | PhoneSettle | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneModels
+                | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer
+                | PhoneStopCall | PhonePrints | PhoneGoesOn | PhoneStays | PhoneLook | PhoneLetter
+                | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo | InboxHalt
+                | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
+                RoomName | PhoneRead | PhoneLeave => (GUEST, 0),
+                // The new account on the first host must not be needed for a switch on the second.
+                AccountUse => (2, 1),
+                Say => (if rng.random_bool(0.5) { 1 } else { GUEST }, 0),
+                MakeWorkspace | RenameWorkspace | CloseWorkspace | Make | Rename | Move | Went | Settle | Remember => {
+                    (rng.random_range(0..3), rng.random_range(0..3))
+                }
+                _ => (2, 0),
+            };
             Step { index, who, home, verb }
         })
         .collect()
@@ -191,6 +191,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
         Tidy => desk.settle_after(if index % 2 == 0 { 24 } else { 0 }),
         Board => desk.show_as_board(index % 2 == 0),
+        // With one head there is nothing to put before another.
+        Heads => {
+            let id = desk.own_novas().find(|it| it.0 == home).expect("its computer").1.id;
+            let heads = Sorted { by: SortedBy::Hand, hand: vec![name], at: i64::from(index as u32), rev: 0 };
+            return send(act(Act::Heads { id, heads }), None);
+        }
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
         // Off, the session would stay that `PhoneStays` has to stay.
@@ -1028,11 +1034,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     Some(StopCall)
                 }
                 PhoneGoesOn => {
-                    let one = screen["helping"]["all"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|it| it["next"][0] == "Start it again");
+                    let one =
+                        screen["helping"]["all"].as_array().into_iter().flatten().find(|it| it["next"][0] == "Restart");
                     tap(
                         json!({"action":"goes_on", "thread":on, "helper":one.ok_or_else(gone)?["thread"], "without":false}),
                     )?;
@@ -1249,8 +1252,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             actor.flush("")?;
             return Ok(Receipt::Window);
         }
-        PhoneNew | PhoneOpen | PhoneEdit | PhoneSend | PhoneSteer | PhoneChoose | PhonePicks | PhoneStop
-        | PhonePlan | PhoneOlder | PhoneRoutine | PhonePause => {
+        PhoneNew | PhoneOpen | PhoneEdit | PhoneSend | PhoneSteer | PhoneChoose | PhonePicks | PhoneAside
+        | PhoneStop | PhonePlan | PhoneOlder | PhoneRoutine | PhonePause => {
             let target = slot.thread.unwrap_or(thing);
             let revision = if verb == PhonePause {
                 let screen = tab::view(desk);
@@ -1285,6 +1288,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 PhoneSteer => json!({"action":"steer","thread":target,"text":step.words()}),
                 PhoneChoose => json!({"action":"choose","thread":target,"ask":ask(),"index":0}),
                 PhonePicks => json!({"action":"picks","thread":target,"ask":ask(),"picks":[1]}),
+                PhoneAside => json!({"action":"aside","thread":target,"asks":[ask()],"aside":true}),
                 PhoneStop => json!({"action":"stop","thread":target}),
                 PhonePlan => json!({"action":"plan","act":slot.plan}),
                 PhoneOlder => json!({"action":"older","thread":target}),
@@ -1293,6 +1297,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 _ => unreachable!(),
             })?;
             actor.flush("")?;
+            // It waits, and nobody hears of it.
+            if verb == PhoneAside && actor.presses[before..].contains(&(home, Answer)) {
+                return Err(issue("press", "what was put aside was answered"));
+            }
             let sent = match verb {
                 PhoneSend | PhoneSteer => Some(Say),
                 PhoneChoose | PhonePicks => Some(Answer),

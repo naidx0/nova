@@ -104,12 +104,12 @@ impl Source for Pages {
             let (found, key_mark) = match quoted(&rule.text) {
                 Some(words) => {
                     let has = |line: &&String| line.to_lowercase().contains(&words.to_lowercase());
-                    (lines.iter().find(has).map(|line| format!("It says: \"{}\"", clean(line, 160))), String::new())
+                    (lines.iter().find(has).map(|line| format!("It now says: \"{}\"", clean(line, 160))), String::new())
                 }
                 None => {
                     let what = match new {
                         Some(line) => format!("New on it: \"{}\"", clean(line, 160)),
-                        None => "Some of its words are gone.".into(),
+                        None => "Some text was removed.".into(),
                     };
                     ((now != first).then_some(what), mark(&now))
                 }
@@ -117,7 +117,8 @@ impl Source for Pages {
             known[&key] = json!({"rule": rule.text, "lines": first});
             if let Some(why) = found {
                 let site = url.split('/').nth(2).unwrap_or(url);
-                let title = if quoted(&rule.text).is_some() { "The page says it now" } else { "The page has changed" };
+                let title =
+                    if quoted(&rule.text).is_some() { "Found your text on the page" } else { "The page has changed" };
                 let mut card = Decision::new(DecisionId(Uuid::nil()), "page", title, why, 0);
                 card.from = clean(site, 60);
                 card.url = Some(url.into());

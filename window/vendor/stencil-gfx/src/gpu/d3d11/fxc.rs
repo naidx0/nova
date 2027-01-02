@@ -16,10 +16,10 @@ use parking_lot::Mutex;
 use stencil_hash::HashMap;
 use windows::{
 	Win32::{
-		Foundation::HMODULE,
 		Graphics::Direct3D::{Fxc::D3DCOMPILE_ENABLE_STRICTNESS, ID3DBlob},
-		System::LibraryLoader::{
-			GetModuleFileNameW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+		System::{
+			LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+			SystemInformation::GetSystemDirectoryW,
 		},
 	},
 	core::{HRESULT, PCSTR, s, w},
@@ -50,9 +50,7 @@ const FLAGS: u32 = D3DCOMPILE_ENABLE_STRICTNESS;
 /// The loaded compiler.
 #[derive(Debug)]
 struct Fxc {
-	compile:  D3DCompile,
-	/// Its path, size and date: part of every cache key.
-	identity: String,
+	compile: D3DCompile,
 }
 
 impl Fxc {
@@ -71,7 +69,7 @@ impl Fxc {
 		// `Option<ID3DBlob>` is.
 		let compile =
 			unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, D3DCompile>(proc) };
-		Ok(Self { compile, identity: identity(module) })
+		Ok(Self { compile })
 	}
 
 	/// The DXBC of `entry` in `source`, for `profile`.
@@ -142,18 +140,23 @@ fn bytes(blob: &ID3DBlob) -> &[u8] {
 	unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) }
 }
 
-/// What tells this compiler from another: its file's path, size and date.
-fn identity(module: HMODULE) -> String {
+/// What tells this compiler from another: its file's path, size and date. Part
+/// of every cache key.
+///
+/// Nova: asked of the file, and not of the loaded library. That is 5 MB, and
+/// whoever finds everything on the disk needs no more of it.
+pub(super) static IDENTITY: LazyLock<String> = LazyLock::new(|| {
 	let mut path = [0_u16; 1024];
-	// SAFETY: `module` is loaded; the call writes at most `path.len()`
-	// UTF-16 units and returns how many.
-	let len = unsafe { GetModuleFileNameW(Some(module), &mut path) } as usize;
-	let path = String::from_utf16_lossy(&path[..len.min(path.len())]);
+	// SAFETY: the call writes at most `path.len()` UTF-16 units and returns how
+	// many.
+	let len = unsafe { GetSystemDirectoryW(Some(&mut path)) } as usize;
+	let folder = String::from_utf16_lossy(&path[..len.min(path.len())]);
+	let path = format!("{folder}\\d3dcompiler_47.dll");
 	match std::fs::metadata(&path) {
 		Ok(meta) => format!("{path} {} {:?}", meta.len(), meta.modified().ok()),
 		Err(_) => path,
 	}
-}
+});
 
 /// One computation that every caller asking for its key while it runs
 /// shares, settled with its outcome.
@@ -199,15 +202,14 @@ static COMPILED: LazyLock<Dxbc> = LazyLock::new(Mutex::default);
 /// Nova: what the disk keeps is not kept here as well, 3 MB for all stages of
 /// a window: who asks after that reads the file.
 pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
-	let fxc = FXC.as_ref().map_err(Clone::clone)?;
-	let key = cache::key(hlsl.name(), profile, FLAGS, &fxc.identity);
+	let key = cache::key(hlsl.name(), profile, FLAGS, &IDENTITY);
 	let dir = crate::gpu::cache::dir();
 	let code = single_flight(&COMPILED, key, || {
 		if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
 			return Ok(code.into());
 		}
 		let _span = tracing::debug_span!("fxc", entry = %hlsl.entry, profile).entered();
-		let code = fxc.compile(&hlsl.source, &hlsl.entry, profile)?;
+		let code = compile(&hlsl.source, &hlsl.entry, profile)?;
 		if let Some(dir) = dir {
 			key.store(dir, &code);
 		}
@@ -234,8 +236,8 @@ impl Waits {
 
 	/// What the disk keeps of the HLSL of this `name`.
 	pub fn kept(name: Digest, profile: &str) -> Option<Self> {
-		let (fxc, dir) = (FXC.as_ref().ok()?, crate::gpu::cache::dir()?);
-		let (file, long) = cache::open(cache::key(name, profile, FLAGS, &fxc.identity), dir)?;
+		let dir = crate::gpu::cache::dir()?;
+		let (file, long) = cache::open(cache::key(name, profile, FLAGS, &IDENTITY), dir)?;
 		if long < Self::SMALL {
 			return Key::content(&file).ok().map(|code| Self::Here(code.into()));
 		}

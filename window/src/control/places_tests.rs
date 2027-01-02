@@ -23,6 +23,7 @@ pub fn agents(data: &std::path::Path, all: &[(&str, &str, Option<bool>)]) {
 
 pub fn connects(s: &mut Screen, link: &str) {
     connected(s);
+    s.every();
     s.press("#connect");
     s.types(link);
     s.key(Key::Enter, Modifiers::default());
@@ -41,9 +42,10 @@ pub fn under(s: &Screen, what: &str) -> Vec<String> {
         return all.filter(|it| ui.query_all_in(*it, ".good").unwrap().is_empty()).map(name).collect();
     }
     let needs = under(s, SIGN_IN);
-    let all = s.all(".shop [aria-label=\"Services\"] .shop-line, .shop [aria-label=\"Agents\"] .shop-line");
-    let heard = |it: stencil_ui::NodeId| ui.attr(it, "aria-label").unwrap().text().unwrap().into_owned();
-    let there = |it| ["Through", "through", "while ", " is away"].iter().any(|words| heard(it).contains(words));
+    let all =
+        s.all(".shop [aria-label=\"Services\"] .shop-line:not(#add-service), .shop [aria-label=\"Agents\"] .shop-line");
+    let heard = |it| ui.attr(it, "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+    let there = |it| ["on Desk", "via ", "while ", " is offline"].iter().any(|words| heard(it).contains(words));
     all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).filter(|it| !needs.contains(it)).collect()
 }
 
@@ -95,6 +97,32 @@ pub fn joins(b: &mut Screen, a: &mut Screen) {
     b.does(InputEvent::Paste(link));
     b.run(64.0);
     b.types(&digits);
+    // It says that the other one is there, and the list has it.
+    b.until("the other computer", |s| s.window.nova.desk.own_computers().len() > 1);
+    b.run(300.0);
+}
+
+/// The Laptop has no agent of its own, and the one of the Desk works for it. So none is needed before anything else, and one
+/// can still get one here.
+#[test]
+fn who_has_an_agent_at_the_other_computer_is_not_told_to_get_one_first() {
+    let book = MemoryLookup::new();
+    let (mut a, _engine) = screen_and_engine("Desk", &book, |data| agents(data, &[("codex", "Codex", Some(true))]));
+    connected(&mut a);
+    let mut b = screen_with("Laptop", &book, |data| {
+        agents(data, &[("codex", "Codex", None), ("grok", "Grok Build", None)]);
+        std::fs::write(data.join("absent"), "").unwrap();
+    });
+    connected(&mut b);
+    assert_eq!(b.each(".shop-side h3")[0], "No agents installed yet");
+    joins(&mut b, &mut a);
+    b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
+    no(&mut b);
+    b.until("the one of the Desk", |s| under(s, THERE).iter().any(|it| it == "Codex"));
+    b.run(600.0);
+    assert!(b.all(".shop-agents").is_empty(), "{}", b.says(".shop-side"));
+    b.adds("#add-agent");
+    b.until("one that can come here", |s| s.each(".shop-way b").iter().any(|it| it == "Grok Build"));
 }
 
 #[test]
@@ -105,17 +133,19 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     b.until("what stands where", |s| [HERE, THERE, SIGN_IN].iter().all(|it| !under(s, it).is_empty()));
     b.until("the service", |s| under(s, THERE).len() == 3);
     b.run(600.0);
-    let set = b.rect(b.one(".shop-list"));
+    let set = b.rect(b.one(".shop-side"));
     let first = b.rect(b.one(".shop-needs"));
     assert!(first[1] >= set[1] && first[1] < set[1] + 200.0, "one sees it from its top: {first:?} in {set:?}");
     assert_eq!(under(&b, THERE)[..2], ["127-0-0-1", "Codex"], "{}", b.says(".shop"));
     assert_eq!(under(&b, SIGN_IN), ["Grok Build"]);
-    assert!(b.says("#program-1").contains("Through Desk"), "{}", b.says(".shop"));
+    assert!(b.says("#program-1").contains("on Desk"), "{}", b.says(".shop"));
     assert_eq!(b.act_says("#program-1"), "Install here");
+    b.home();
     let orchard = b.window.nova.desk.servers()[0].id;
     let row = format!("#server-{orchard}");
-    assert!(b.says(&row).contains("Through Desk"), "{}", b.says(&row));
+    assert!(b.says(&row).contains("on Desk"), "{}", b.says(&row));
     assert_eq!(b.act_says(&row), "Sign in here too");
+    b.home();
     assert!(b.all(&format!("{row}.off, {row} .wrong")).is_empty(), "it works");
     assert_eq!(under(&a, THERE).len(), 0, "the first one did not let it in, so it has one computer as before");
 
@@ -123,10 +153,10 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     let road = b.window.nova.roads().into_iter().find(|it| it != nova_desk::HERE).unwrap();
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(64.0);
-    assert!(b.says(&row).contains("Desk is away"), "{}", b.says(&row));
-    assert!(!b.says(&row).contains("Through"), "{}", b.says(&row));
+    assert!(b.says(&row).contains("Desk is offline"), "{}", b.says(&row));
+    assert!(!b.says(&row).contains("on Desk"), "{}", b.says(&row));
     let heard = b.window.ui.attr(b.one(&row), "aria-label").unwrap().text().unwrap().into_owned();
-    assert!(heard.contains("Desk is away"), "{heard}");
+    assert!(heard.contains("Desk is offline"), "{heard}");
     assert_eq!(under(&b, THERE).len(), 3);
 
     // Signed in here it works here. Whoever signed in sees it go up at once, also with the pointer over it.
@@ -136,6 +166,7 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     allow(&b.window.nova.went[went]);
     b.until("its own", |s| s.window.nova.desk.servers().iter().filter(|it| it.works == Works::Yes).count() == 2);
     b.run(300.0);
+    b.home();
     let is = |it: &String| it.starts_with("127");
     assert!(!b.says(&row).contains("Sign in here"), "it is done: {}", b.says(&row));
     b.until("it works here, once", |s| under(s, HERE).iter().any(is) && !under(s, THERE).iter().any(is));
@@ -154,13 +185,13 @@ fn after_either_answer_the_list_stands_at_its_top() {
             b.until("what the Desk has", |s| under(s, THERE).len() == 3);
             b.run(600.0);
             // Somebody looked further down behind it, or a row came in over what they saw.
-            let last = b.all(".shop-list .shop-line").pop().unwrap();
+            let last = b.all(".shop-side .shop-line").pop().unwrap();
             b.window.ui.scroll_into_view(last, stencil_ui::ScrollBlock::End);
             b.run(300.0);
             b.press(answer);
             b.until("no question any more", |s| s.all(".yes-title").is_empty());
             b.run(600.0);
-            let set = b.rect(b.one(".shop-list"));
+            let set = b.rect(b.one(".shop-side"));
             let first = b.rect(b.one(".shop-needs"));
             let from = first[1] - set[1];
             assert!((0.0..200.0).contains(&from), "{answer} at {wide}: {first:?} in {set:?}");
@@ -194,11 +225,18 @@ fn a_first_page_goes_on_with_what_works_on_the_other_computer() {
         assert!(signs.iter().filter(|it| it.starts_with("Sign in")).count() < 2, "one at a time: {signs:?}");
     }
     // By hand it is this computer. Then the first question is asked, with those of the Desk over it.
-    let home = b.window.nova.desk.own_computers().into_iter().map(|it| it.0).find(|at| b.window.nova.desk.nick(*at) == "Laptop");
+    let home = b
+        .window
+        .nova
+        .desk
+        .own_computers()
+        .into_iter()
+        .map(|it| it.0)
+        .find(|at| b.window.nova.desk.nick(*at) == "Laptop");
     b.window.nova.act(|d| d.choose_computer(here, home.unwrap()));
     b.until("who works there", |s| !s.all("#lends-codex").is_empty());
     let says = b.says(".minute-lends");
-    assert!(says.contains("Codex") && says.contains("Works while Desk is on"), "{says}");
+    assert!(says.contains("Codex") && says.contains("Works while Desk is online"), "{says}");
     assert!(!says.contains("Grok"), "nobody is signed in there: {says}");
     assert!(b.says(".minute").contains("Sign in to Grok Build"), "and one can still have it here");
     let signs: Vec<_> = b.all(".pane.on button").into_iter().map(|it| b.window.ui.text_content(it)).collect();
@@ -242,20 +280,20 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     };
     assert!(chooses(&mut b), "Mine is only on the Desk");
     let was = [HERE, THERE, SIGN_IN].map(|it| under(&b, it));
-    let all = |s: &Screen| s.says(".shop-list");
-    assert_eq!(all(&b).matches("Through Desk").count(), 3, "{}", all(&b));
+    let all = |s: &Screen| s.says(".shop-side");
+    assert_eq!(all(&b).matches("on Desk").count(), 3, "{}", all(&b));
 
     engine.off();
-    b.until("it is away, everywhere in the list", |s| all(s).matches("Desk is away").count() == 3);
+    b.until("it is away, everywhere in the list", |s| all(s).matches("Desk is offline").count() == 3);
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was, "nothing moves for that");
-    assert!(!all(&b).contains("Through"), "{}", all(&b));
+    assert!(!all(&b).contains("on Desk"), "{}", all(&b));
     assert!(chooses(&mut b), "what one writes there waits for it, so its list stands as it was");
 
     engine.on();
-    b.until("it is back", |s| !all(s).contains("Desk is away"));
+    b.until("it is back", |s| !all(s).contains("Desk is offline"));
     b.until("and says so", |s| {
         let all = all(s);
-        all.matches("Through Desk").count() == 3
+        all.matches("on Desk").count() == 3
     });
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was);
     // Its models come right behind it.
@@ -280,12 +318,15 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
 
     // The Desk takes the Laptop off its list.
     connected(&mut a);
+    a.home();
     a.until("the Laptop", |s| !s.all("[id^=\"phone-\"]").is_empty());
     a.opens("[id^=\"phone-\"]");
     a.run(300.0);
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
-    b.until("why", |s| s.says(".shop [id^=\"computer-\"]").contains("did not let you in"));
+    b.until("why", |s| {
+        s.says(".shop [id^=\"computer-\"]").contains("The other computer refused the connection. Ask for a new code.")
+    });
     b.run(64.0);
     assert!(under(&b, THERE).is_empty(), "one computer again: {}", b.says(".shop"));
     assert!(!b.says(".shop").contains("Mine") && !b.says(".shop").contains("while Desk"), "{}", b.says(".shop"));
@@ -308,6 +349,7 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     let shop = Some(a.folder().to_string_lossy().into_owned());
     a.window.nova.act(|d| d.make_project(0, "Shop", shop));
     connected(&mut a);
+    a.every();
     a.press("#connect");
     a.types(&bundle.path().to_string_lossy());
     a.key(Key::Enter, Modifiers::default());
@@ -325,9 +367,10 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     b.press("#skills");
     b.run(300.0);
     assert!(b.says(".skill").starts_with("stock"), "{}", b.says(".shop"));
+    b.home();
     let row = b.all(".shop-line").into_iter().find(|it| b.window.ui.text_content(*it).starts_with("tea"));
     let row = row.unwrap();
-    assert!(b.window.ui.text_content(row).contains("Through Desk"), "{}", b.says(".shop"));
+    assert!(b.window.ui.text_content(row).contains("on Desk"), "{}", b.says(".shop"));
     b.press_with(row, stencil_ui::PointerButton::Primary);
     b.run(500.0);
     let all = b.says(".shop");
@@ -335,6 +378,7 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     let road = b.window.nova.roads().into_iter().find(|it| it != nova_desk::HERE).unwrap();
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
+    b.home();
     assert_eq!(under(&b, THERE), ["tea"], "it stays");
     b.press("#skills");
     b.run(300.0);

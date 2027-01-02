@@ -342,7 +342,7 @@ async fn one_that_nobody_added_is_never_started_and_the_person_can_add_it() {
     assert_eq!(list(&mut w).await[0].is(), Is::Unused, "the list knows it without a start");
     let (is, words) = checked(&mut w, "opencode").await;
     assert_eq!(is, Is::Unused);
-    assert_eq!(words, "Its program is on this computer. Nova does not start it before you add it.");
+    assert_eq!(words, "The app is installed. Nova won't start it until you add it.");
     assert_eq!(agents[0].counts(), (0, 0, 0));
     w.ok(Act::Program { agent: "opencode".into(), file: None }).await;
     assert_eq!(checked(&mut w, "opencode").await.0, Is::Good);
@@ -372,7 +372,7 @@ async fn an_old_session_with_an_agent_that_nova_runs_no_longer_goes_on_with_anot
     w.look_at(thing).await;
     w.until("the old words", |w| w.words(thing).contains(&"from before")).await;
     let Outcome::No(no) = w.act(say(thing, "and now?").1).await else { panic!("it was taken") };
-    assert_eq!(no.words, "Nova does not run Gemini CLI any more. Choose another agent.");
+    assert_eq!(no.words, "Nova no longer supports Gemini CLI. Choose another agent.");
     w.ok(Act::Pick { id: thing, pick: pick_of("a") }).await;
     w.say(thing, "and now?").await;
     of_a.next().await.answer("here").await;
@@ -464,7 +464,7 @@ async fn opened_after_sign_in(resumed: bool) {
     w.ended(thing, 1).await;
     before.leaves().await;
     // A failed turn starts a separate check for the Inbox. It must see the refusal too.
-    w.until("the sign-in card", |w| w.decisions.iter().any(|it| it.title == "OpenCode is not signed in")).await;
+    w.until("the sign-in card", |w| w.decisions.iter().any(|it| it.title == "OpenCode isn't signed in")).await;
     assert_eq!(list(&mut w).await[0].signed_in, Some(false));
     *agent.info.lock().unwrap() = Some(info.clone());
     assert_eq!(list(&mut w).await[0].signed_in, Some(false), "no successful talk yet");

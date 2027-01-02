@@ -6,6 +6,9 @@ mod alone;
 mod alone_tries;
 mod asks;
 mod away;
+mod back;
+#[cfg(windows)]
+mod broken;
 mod extends;
 mod far;
 mod files;
@@ -22,8 +25,6 @@ mod speed;
 mod whose;
 mod world;
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use agent::{sleeps, slow_program};
@@ -1168,28 +1169,83 @@ fn a_page_in_the_background_runs_at_full_speed_as_long_as_an_agent_has_it() {
     w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
 }
 
+/// How many threads of this program look at a page for somebody who watches. Each has its name from `eyes.rs`.
+fn eyes() -> usize {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    use windows::Win32::System::Threading::*;
+    use windows::core::Owned;
+    let mut many = 0;
+    // SAFETY: a list of what runs and threads that may be gone by now, each closed at the end, and a name that is given back.
+    unsafe {
+        let list = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).expect("a list"));
+        let mut one = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut more = Thread32First(*list, &mut one).is_ok();
+        while more {
+            if one.th32OwnerProcessID == std::process::id()
+                && let Ok(it) = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, one.th32ThreadID)
+                && let Ok(name) = GetThreadDescription(*Owned::new(it))
+            {
+                many += usize::from(name.to_string().is_ok_and(|it| it == "page eyes"));
+                let _ = LocalFree(Some(HLOCAL(name.0.cast())));
+            }
+            more = Thread32Next(*list, &mut one).is_ok();
+        }
+    }
+    many
+}
+
+/// Its tab is closed while its talk is in sight or one rests on its line: nobody can end the look any more, so it goes too.
 #[test]
-fn a_small_picture_comes_once_a_second_and_wakes_nobody() {
+fn a_page_that_closes_while_somebody_watches_leaves_no_thread() {
     let (_data, w) = world();
-    let page = w.open("/count");
+    for rests in [false, true] {
+        let page = w.open("/ticks");
+        w.look(page, false);
+        if rests {
+            w.pages.rests_on(page, true)
+        } else {
+            w.pages.follow(page, true)
+        }
+        w.until("somebody looks", || eyes() == 1);
+        w.until("a picture", || w.heard(page, |n| matches!(n, News::Before { .. })));
+        w.pages.close(page);
+        w.wait(Duration::from_millis(1500));
+        assert_eq!(eyes(), 0, "it is closed, and somebody rested on it: {rests}");
+    }
+}
+
+/// Who rests on the line of a page over the box sees it at once, also when it rests, and then only what changes.
+#[test]
+fn a_page_that_one_rests_on_is_seen_and_one_that_sleeps_is_not_woken() {
+    let (_data, w) = world();
+    let page = w.open("/ticks");
     w.look(page, false);
-    let glance = || {
-        let slot = Rc::new(RefCell::new(None));
-        let to = slot.clone();
-        w.pages.glance(page, 128, move |it| *to.borrow_mut() = Some(it));
-        w.until("an answer", || slot.borrow().is_some());
-        slot.take().expect("an answer")
+    let pictures = || {
+        let of = |(id, n): &(PageId, News)| match n {
+            News::Before { jpeg, .. } if *id == page => Some(nova_pages::bytes(jpeg)),
+            _ => None,
+        };
+        w.news.borrow().iter().filter_map(of).collect::<Vec<_>>()
     };
-    let picture = glance().expect("a picture");
-    assert_eq!(w.size_of(&picture), Some((128, 80)));
-    assert!(picture.len() < 20_000, "{}", picture.len());
-    assert!(glance().is_none(), "not again at once");
-    w.wait(Duration::from_millis(1000));
-    assert!(glance().is_some());
+    w.wait(Duration::from_millis(500));
+    assert!(pictures().is_empty(), "nobody rests there");
+    w.pages.rests_on(page, true);
+    w.until("a picture", || !pictures().is_empty());
+    let bytes = pictures().remove(0);
+    let (wide, high) = w.size_of(&bytes).expect("one that can be read");
+    assert!((1200..=1360).contains(&wide) && high * 8 == wide * 5, "{wide} by {high}");
+    assert!(bytes.len() < 400_000, "{}", bytes.len());
+    w.news.borrow_mut().clear();
+    w.wait(Duration::from_millis(1500));
+    assert!(pictures().is_empty(), "nothing changed");
+    w.pages.rests_on(page, false);
     w.pages.leave(page, w.agent);
     w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
     w.news.borrow_mut().clear();
-    assert!(glance().is_none(), "it sleeps, and shows what it showed");
+    w.pages.rests_on(page, true);
+    w.wait(Duration::from_millis(1000));
+    assert!(pictures().is_empty(), "it sleeps, and shows what it showed");
     assert!(!w.heard(page, |n| *n == News::Asleep(false)));
 }
 

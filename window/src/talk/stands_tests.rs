@@ -77,7 +77,7 @@ fn lines(t: &mut Told) -> Vec<NodeId> {
 }
 
 /// `DBG="storm 3, step 29, did 3"` says where each row is in the pictures of that step.
-fn dump(t: &mut Told, when: &str, what: &str) {
+pub(super) fn dump(t: &mut Told, when: &str, what: &str) {
     if !std::env::var("DBG").is_ok_and(|it| it == when) {
         return;
     }
@@ -87,7 +87,8 @@ fn dump(t: &mut Told, when: &str, what: &str) {
         format!("{y:.0}+{high:.0} {}", says.chars().take(30).collect::<String>())
     };
     let rows: Vec<_> = all.into_iter().map(row).collect();
-    eprintln!("DBG {what}: {}", rows.join(" | "));
+    let (left, [_, dock, ..]) = (under(t), t.s.rect(t.s.one(".dock")));
+    eprintln!("DBG {what}, {left:.0} left, the box at {dock:.0}: {}", rows.join(" | "));
 }
 
 /// Presses it and follows it for 40 pictures. Its largest way, and how much of what it opened may be out of sight.
@@ -358,6 +359,22 @@ fn a_step_alone_opens_in_its_place_at_the_upper_edge_too() {
     }
 }
 
+/// Who opened a line while they read the end reads there. What came under it is in sight together with that line when both have
+/// room, and then they read the end again: whether the talk went on with it, and how much of that is not as it should be. `went`:
+/// so far it moved.
+pub(super) fn goes_on(t: &mut Told, line: NodeId, went: f32) -> (bool, f32) {
+    let (hidden, top) = (hides(t), t.s.rect(t.s.one(".talk-scroll"))[1]);
+    if !t.s.window.ui.is_attached(line) {
+        return (went > 1.0, if went > 1.0 { hidden } else { 0.0 });
+    }
+    let room = t.s.rect(line)[1] - top;
+    if went > 1.0 {
+        return (true, hidden.max(-room));
+    }
+    // It stands: both are in sight, and it goes on with what comes next, or there was no room for both.
+    (hidden <= 1.0, if hidden > 1.0 && under(t) < room - 14.0 { hidden } else { 0.0 })
+}
+
 /// One storm for all four of them: steps, words and thoughts come, turns end, lines are opened and shut, one goes up and down, leaves
 /// and comes back. `NOVA_STORMS=<how many>` for more of them. The largest jump of each is said.
 #[test]
@@ -368,7 +385,7 @@ fn what_one_reads_stands_still_in_every_storm() {
     (from..from + many).for_each(|seed| storm(seed, &mut worst));
     // Those that found something once.
     if many == 4 {
-        [14, 25, 37].into_iter().for_each(|seed| storm(seed, &mut worst));
+        [14, 25, 37, 101].into_iter().for_each(|seed| storm(seed, &mut worst));
     }
     for (rule, (by, when)) in RULES.iter().zip(&worst.0) {
         println!("{rule}: {by:.1} points, {when}");
@@ -397,6 +414,7 @@ fn storm(seed: u64, worst: &mut Worst) {
     let mut shut = false;
     // Who opened a line while they read the end, and shuts it again, reads the end.
     let mut from_end = false;
+    let mut line_open = None;
     for step in 0..60 {
         let what = any(12);
         let when = format!("storm {seed}, step {step}, did {what}");
@@ -410,8 +428,11 @@ fn storm(seed: u64, worst: &mut Worst) {
         match what {
             // Something comes. Who is further up keeps their row for it, and who is at the end sees the end.
             0..=6 => {
-                // Who opened a line reads there, and the talk does not lead them away from it.
+                // Who opened a line reads there, and the talk leads them away from it only when what comes has room beside it.
                 let (above, stood) = (!(follows(&t) || shut) || opened, reads(&mut t));
+                let led = super::by_page::follows(&t.s.window.ui, t.s.one(".talk-scroll"));
+                let along = line_open.filter(|_| opened && led);
+                let mut went = 0.0_f32;
                 shut = false;
                 if let Some((id, n)) = run.take() {
                     t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
@@ -450,10 +471,22 @@ fn storm(seed: u64, worst: &mut Worst) {
                     if let Some((node, was)) = stood.filter(|it| above && t.s.window.ui.is_attached(it.0)) {
                         let by = (t.s.rect(node)[1] - was).abs();
                         let open = t.s.each(".talk-scroll [aria-expanded=true]").join(" / ");
-                        worst.saw(1, by, &format!("{when}, picture {picture}, open: {open}"));
+                        went = went.max(by);
+                        if along.is_none() {
+                            worst.saw(1, by, &format!("{when}, picture {picture}, open: {open}"));
+                        }
                     }
                 }
-                if !above {
+                if let Some(line) = along {
+                    t.s.run(2_500.0);
+                    let went = stood
+                        .filter(|it| t.s.window.ui.is_attached(it.0))
+                        .map_or(went, |it| went.max((t.s.rect(it.0)[1] - it.1).abs()));
+                    dump(&mut t, &when, "after");
+                    let (goes, by) = goes_on(&mut t, line, went);
+                    worst.saw(0, by, &format!("{when}, with a line open, went {went}"));
+                    opened &= !goes;
+                } else if !above {
                     // Words unroll at the pace of who reads, and the end is there when they are.
                     t.s.run(2_500.0);
                     let by = hides(&mut t);
@@ -472,6 +505,7 @@ fn storm(seed: u64, worst: &mut Worst) {
                     presses(&mut t, line, worst, &when);
                     // A line with one step alone gives its place to that step, which then is open in place of it.
                     opened = open(&t) > was;
+                    line_open = Some(line).filter(|_| opened);
                     shut = end && !opened && under(&t) < 24.0;
                 }
             }

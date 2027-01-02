@@ -16,12 +16,12 @@ use crate::start::Icon;
 use crate::talk::sees;
 
 /// The one pill over what an agent uses, here and on a lent window.
-const USES: &str = "Nova uses this page";
+const USES: &str = "Nova is using this page";
 /// The same where it is signed in as the person.
-const AS_YOU: &str = "Nova uses this page as you";
-const TAKE: &str = "Take back";
+const AS_YOU: &str = "Nova is using this page with your account";
+const TAKE: &str = "Take over";
 /// Said of a page that the person took.
-const YOURS: &str = "You have this page. The agent waits.";
+const YOURS: &str = "You're in control. The agent is paused.";
 
 /// Who works on a page, until the turn in which it did is over, or the person gave back what they took.
 pub struct Hand {
@@ -81,7 +81,7 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
             PageWant::Look => None,
         });
         let left = left.flatten().map(|(what, _)| nova_model::Undone {
-            does: "Press".into(),
+            does: "Click".into(),
             what: what.into(),
             site: site.clone(),
         });
@@ -285,7 +285,7 @@ pub fn frame(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
                     if has {
                         <button class="act main page-take" on:click={press(move |n| take(n, thing))}>{TAKE}</button>
                     } else {
-                        <button class="act main page-take" on:click={press(move |n| let_go_on(n, thing))}>"Let it go on"</button>
+                        <button class="act main page-take" on:click={press(move |n| let_go_on(n, thing))}>"Resume"</button>
                     }
                 </div>
                 </div>

@@ -83,9 +83,10 @@ mod tests {
     use std::path::Path;
 
     /// How each place moves that says of itself that it is open or not: so many in this file, and by what.
-    const FOLDS: [(&str, usize, &str); 37] = [
+    const FOLDS: [(&str, usize, &str); 40] = [
         ("changes/view.rs", 2, "the list: glide, .ch-rows"),
         ("control/came.rs", 2, "rolls"),
+        ("control/differs.rs", 1, "rolls"),
         ("control/itself.rs", 2, "rolls"),
         ("control/letter.rs", 1, "at once: the names under a field are others with each letter that one types"),
         ("control/memory.rs", 1, "rolls"),
@@ -104,15 +105,17 @@ mod tests {
         ("foot/mod.rs", 1, "a sheet"),
         ("foot/sheet.rs", 1, "rolls"),
         ("fresh/going.rs", 1, "rolls"),
+        ("helpers/mod.rs", 1, "rolls"),
         ("left/mod.rs", 4, "rolls, and the list: glide::slide"),
         ("pages/does.rs", 1, "rolls"),
         ("pages/signed.rs", 2, "rolls"),
         ("panes/mod.rs", 1, "a menu"),
         ("plans/view.rs", 3, "the page: glide, .pl-in, and a sheet"),
-        ("plans/glass.rs", 1, "a sheet"),
+        ("plans/glass.rs", 2, "rolls, and a sheet"),
         ("reach/mod.rs", 2, "a sheet"),
         ("setup/mod.rs", 1, "rolls"),
         ("shown/card.rs", 2, "it stays as high as it is, and its lines go to their place: glide::goes"),
+        ("talk/aside.rs", 1, "one takes the place of the other, and comes in as a question does: `comes`"),
         ("talk/crew.rs", 2, "a sheet"),
         ("talk/going.rs", 1, "a sheet that gets higher: glide"),
         ("talk/head.rs", 1, "a menu"),

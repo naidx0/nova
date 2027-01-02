@@ -33,7 +33,7 @@ impl Stop {
     pub fn strange(reply: &Reply) -> Self {
         match reply {
             Reply::No(no) | Reply::Bye(no) => no.clone().into(),
-            _ => Self::new(NOBODY, "Nova says something that this program does not know. Update the older one."),
+            _ => Self::new(NOBODY, "This program and Nova have different versions. Update the older one."),
         }
     }
 }
@@ -70,8 +70,8 @@ impl On {
 }
 
 fn nobody() -> Stop {
-    let words = "Nova does not run, or it is closed to other programs. The person starts it (on a computer without a window \
-                 with `nova start`) and opens it in the settings of Nova, or with `nova door open`.";
+    let words = "Nova isn't running, or it blocks other programs. Open Nova (on a server: `nova start`) and allow other \
+                 programs in Settings, or with `nova door open`.";
     Stop::new(NOBODY, words)
 }
 
@@ -84,7 +84,7 @@ pub async fn knocks(folder: &Path, name: &str, mut asks: impl FnMut(&str, &str))
             Ok(Reply::Asks { name, code }) => asks(&name, &code),
             Ok(Reply::Key { name, key }) => return Ok((name, key)),
             Ok(other) => return Err(Stop::strange(&other)),
-            Err(_) => return Err(Stop::new(NOBODY, "Nova went away before the person said something. Ask again.")),
+            Err(_) => return Err(Stop::new(NOBODY, "Nova closed before the user answered. Ask again.")),
         }
     }
 }

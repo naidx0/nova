@@ -215,7 +215,7 @@ async fn what_changes_while_its_agent_is_away_comes_with_the_next_message() {
 
     // What came with a message may be gone with what is summed up.
     p.tell(Event::Fill(Fill { used: 90, all: 100, ..Fill::default() })).await;
-    p.tell(Event::Shortened).await;
+    p.tell(Event::Shortened(Default::default())).await;
     w.until("it is summed up", |w| w.thing(talk).fill.is_some_and(|it| it.shortened > 0)).await;
     says(&mut w, talk, "a", "Six").await;
     let text = heard(&mut w, talk, &mut p).await;

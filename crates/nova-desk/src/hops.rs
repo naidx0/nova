@@ -2,12 +2,12 @@
 
 use crate::{
     Asked, Desk, Show,
-    chat::{Helper, RowId},
+    chat::{Chat, Helper, RowId, by_call, given_to},
     places::View,
     words::{Ends, Stand},
 };
 use nova_model::{
-    Body, Did, Fares, Get, Got, Hop, Item, ItemId, LINE, Ms, No, Said, Sending, Sent, Thing, ThingId, Who, clip,
+    Body, Did, Fares, Get, Got, Hop, Item, ItemId, LINE, Ms, No, Said, Sending, Sent, Thing, ThingId, Who, Why, clip,
     plain_line,
 };
 use std::{
@@ -84,7 +84,7 @@ impl<'a> Passed<'a> {
             Arrived::There | Arrived::Waits => "",
             Arrived::Late => "Not delivered yet",
             Arrived::Never => "Never delivered",
-            Arrived::Cancelled => "Cancelled",
+            Arrived::Cancelled => "Canceled",
         }
     }
 }
@@ -279,8 +279,19 @@ impl Talks {
     }
 }
 
-/// So many signs lie beside each other at most in the head of a block.
-const SIGNS: usize = 5;
+/// So many signs stand beside each other at most in the head of a block.
+const SIGNS: usize = 3;
+
+/// Each once, in the order in which they come.
+fn signs(all: impl Iterator<Item = String>) -> Vec<String> {
+    let mut signs = vec![];
+    for it in all {
+        if signs.len() < SIGNS && !signs.contains(&it) {
+            signs.push(it);
+        }
+    }
+    signs
+}
 
 /// Those that one turn put on some work, as their block in the talk says it.
 #[derive(Debug, Default)]
@@ -291,8 +302,10 @@ pub struct Job {
     pub asks: usize,
     stand: Stand,
     took: Ms,
-    /// The signs of the first of them, by their places.
-    pub signs: Vec<usize>,
+    /// The agents that they run in, each once. How many they are its name says.
+    pub signs: Vec<String>,
+    /// Agent, helper name and model, also while the finished block is folded.
+    pub models: Vec<(String, String, String)>,
     /// It shows who helps: while one is at work, or when a person opened it.
     pub open: bool,
     /// In the order in which they were sent. None when it is only its head.
@@ -385,7 +398,7 @@ impl Desk {
     pub fn name_then<'a>(&'a self, id: ThingId, was: &'a str) -> &'a str {
         match self.thing(id) {
             Some(it) => &it.name,
-            None if was.is_empty() => "a session that is gone",
+            None if was.is_empty() => "a deleted session",
             None => was,
         }
     }
@@ -506,11 +519,10 @@ impl Desk {
     pub fn job(&self, thing: ThingId, row: RowId, open: bool) -> Job {
         let Some(chat) = self.chat(thing) else { return Job::default() };
         let Some(n) = chat.item(row.item).map(|it| it.n) else { return Job::default() };
-        let who: Vec<ThingId> = chat
-            .job(n)
-            .into_iter()
-            .filter_map(|it| if let Body::Did(did) = &it.body { did.thing } else { None })
-            .collect();
+        if chat.nova {
+            return self.tasks(chat, n, open);
+        }
+        let who: Vec<ThingId> = chat.job(n).into_iter().filter_map(given_to).collect();
         let things: Vec<&Thing> = who.iter().filter_map(|it| self.thing(*it)).collect();
         let asking = self.helpers_asking(thing);
         let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.stands(self.now) };
@@ -519,7 +531,13 @@ impl Desk {
         let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy() && fares(it) != Fares::Waits)).chain(gone));
         let (asks, ends) = (stand.needs, stand.ends);
         let works = ends.all - ends.over;
-        let signs = things.iter().take(SIGNS).map(|it| self.who(it)).collect();
+        let signs = signs(things.iter().map(|it| self.provider(it.id).to_owned()));
+        let mut for_models = things.clone();
+        for_models.sort_by_key(|it| !it.busy());
+        let models = for_models
+            .iter()
+            .map(|it| (self.provider(it.id).to_owned(), it.name.clone(), self.runs_as(it.id)))
+            .collect();
         // In the order in which they were sent: they stand in the middle of a talk, and nobody changes place there.
         let open = open || works > 0 || asks > 0 || who.len() == 1;
         let crew: Vec<Helper> = if open { who.iter().filter_map(|it| self.helper(*it)).collect() } else { vec![] };
@@ -550,7 +568,124 @@ impl Desk {
         });
         let lines = open.then(|| self.of_block(thing, row)).flatten().map(|all| self.lines_of(thing, row, &all));
         let lines = lines.unwrap_or_default();
-        Job { name, ends, asks, stand, took, signs, open, crew, lines, messages, among }
+        Job { name, ends, asks, stand, took, signs, models, open, crew, lines, messages, among }
+    }
+
+    /// The same in Nova's own talk, where each is a task: it stays what it was when its session is at something else by now.
+    fn tasks(&self, chat: &Chat, n: u64, open: bool) -> Job {
+        let given = chat.job(n);
+        let crew: Vec<Helper> = given.iter().filter_map(|it| self.task(chat, it)).collect();
+        let stand = Stand::helpers(&crew, self.now);
+        let began = given.iter().map(|it| it.at).min().unwrap_or(0);
+        let end = crew.iter().map(|it| it.since + it.took.unwrap_or(0)).max().unwrap_or(began);
+        let name = if stand.over() { stand.ends.tasks() } else { crate::words::many(crew.len(), "task", "tasks") };
+        let who = given.iter().filter_map(|it| given_to(it)).collect();
+        let lines = given.first().and_then(|it| {
+            let row = RowId { item: it.id, part: crate::chat::Part::Job };
+            Some(self.lines_of(chat.thing, row, &self.of_block(chat.thing, row)?))
+        });
+        let signs = signs(crew.iter().map(|it| it.agent.clone()));
+        let mut for_models: Vec<_> = crew.iter().collect();
+        for_models.sort_by_key(|it| it.took.is_some());
+        let models = for_models.iter().map(|it| (it.agent.clone(), it.does.clone(), it.model.clone())).collect();
+        let open = open || crew.len() == 1;
+        Job {
+            name,
+            ends: stand.ends,
+            asks: stand.needs,
+            stand,
+            took: end - began,
+            signs,
+            models,
+            open,
+            crew: if open { crew } else { vec![] },
+            lines: lines.unwrap_or_default(),
+            messages: None,
+            among: Among { session: chat.thing, who, began },
+        }
+    }
+
+    /// Who works on what this item of Nova's talk gave away, or what came of it.
+    fn task(&self, chat: &Chat, item: &Item) -> Option<Helper> {
+        let did = match &item.body {
+            // Its program says how it stands, and its page what it does.
+            Body::Call(call) => {
+                let page = call.helper.and_then(|id| self.helper(id));
+                // One without a page runs within the program of this session.
+                let agent = || self.provider(chat.thing).to_owned();
+                let model = || self.runs_as(chat.thing);
+                return Some(page.unwrap_or_else(|| Helper { agent: agent(), model: model(), ..by_call(item, call) }));
+            }
+            Body::Did(did) => did,
+            _ => return None,
+        };
+        let (to, came) = (did.thing?, chat.came_of(item));
+        let what = |why: &Option<Why>| match why {
+            Some(Why::Failed(_) | Why::Limit { .. }) => Fares::Stopped { failed: true },
+            Some(Why::Stopped) => Fares::Stopped { failed: false },
+            _ => Fares::Done,
+        };
+        let took = came.map(|it| (it.0.at - item.at).max(0));
+        let as_it_was = |it: Helper| {
+            let fares = came.map_or(Fares::Done, |it| what(&it.1.why));
+            Helper {
+                since: item.at,
+                took: took.or(Some(0)),
+                line: came.map(|it| it.1.line.clone()).unwrap_or_default(),
+                failed: fares == Fares::Stopped { failed: true },
+                stands: Some((fares, None)),
+                ..it
+            }
+        };
+        let Some(t) = self.thing(to) else {
+            // It is gone, and who did it stands here all the same.
+            return Some(as_it_was(Helper { asked: Some(item.id.0), does: did.name.clone(), ..Helper::default() }));
+        };
+        let mut it = self.helper(to)?;
+        it.alone = t.from != Some(chat.thing);
+        // It is at something else since then, or was told to do it once more.
+        let other = came.filter(|it| {
+            let later = || chat.gives_again(to, it.0.n);
+            if what(&it.1.why) == Fares::Done { t.busy() || later() } else { later() }
+        });
+        if let Some(other) = other {
+            let end = other.0.at;
+            let ran = t.ran.iter().filter(|ran| ran.at > 0 && ran.at <= end).max_by_key(|ran| ran.at);
+            let (agent, model) = ran.map_or_else(
+                || (String::new(), String::new()),
+                |ran| {
+                    let agent = nova_model::of_account(&ran.pick.agent).0.to_owned();
+                    let model = ran
+                        .model
+                        .as_ref()
+                        .or(ran.pick.model.as_ref())
+                        .map(|model| self.model_called(to, model))
+                        .unwrap_or_default();
+                    (agent, model)
+                },
+            );
+            let Helper { thing, does, role, alone, .. } = it;
+            return Some(as_it_was(Helper {
+                thing,
+                does,
+                role,
+                by: model.clone(),
+                model,
+                agent,
+                alone,
+                ..Helper::default()
+            }));
+        }
+        it.since = item.at;
+        // Of one that nobody waits for it is not known when it was through with this.
+        it.took = it.took.map(|_| match &did.said {
+            Some(said) if said.waits => took.unwrap_or((t.touched - item.at).max(0)),
+            _ => 0,
+        });
+        if let Some((_, came)) = came.filter(|it| what(&it.1.why) == Fares::Done && !it.1.line.is_empty()) {
+            it.line.clone_from(&came.line);
+        }
+        Some(it)
     }
 
     /// The blocks in sight are drawn again when something in them changed.
@@ -563,10 +698,12 @@ impl Desk {
             for row in &rows {
                 let open = self.is_block_open(thing, *row);
                 let job = self.job(thing, *row, open);
-                (open, &job.name, job.stand, &job.messages).hash(&mut now);
+                (open, &job.name, job.stand, &job.messages, &job.models).hash(&mut now);
                 for it in &job.crew {
                     let waits = it.stands.is_some_and(|it| it.0 == Fares::Waits);
-                    (it.thing, &it.does, &it.line, it.took, it.asks, waits, it.steps).hash(&mut now);
+                    (it.thing, it.asked, it.failed, &it.does, &it.line, it.took, it.asks, waits, it.steps)
+                        .hash(&mut now);
+                    it.fresh.hash(&mut now);
                     (it.starts, &it.elsewhere).hash(&mut now);
                 }
             }

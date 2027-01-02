@@ -30,15 +30,11 @@ pub(crate) struct List {
     settled: Arc<Vec<ThingId>>,
     /// What those were made of.
     calm: Calm,
-    /// `held::Turns` at which the places were made.
-    kin: u64,
     pub hold: bool,
     /// Something is in the hand, wherever that is.
     pub hand: bool,
     /// How many threads each one started that work now.
     helpers: HashMap<ThingId, u32>,
-    /// Of each that helps its place among those that ever helped the same session.
-    pub places: Arc<HashMap<ThingId, usize>>,
     /// How many of those that help one need the person, and how many failed and nobody has said yet what now.
     trouble: HashMap<ThingId, [u32; 2]>,
     needs: Vec<Need>,
@@ -102,6 +98,8 @@ pub struct Open<'a> {
 pub struct Project<'a> {
     pub id: WorkspaceId,
     pub name: &'a str,
+    /// The same as a person reads it: also where they work in no project there is one.
+    pub reads: &'a str,
     pub folder: Option<&'a str>,
     /// Which computer it is on, when there are several.
     pub computer: Option<&'a str>,
@@ -156,6 +154,8 @@ pub struct Entry<'a> {
     pub seen: Option<Ms>,
     /// The project or the folder that its agent works in, by its name.
     pub project: &'a str,
+    /// The same as a person reads it: also where they work in no project there is one.
+    pub reads: &'a str,
     /// Which computer it is on, when there are several.
     pub computer: Option<&'a str>,
     /// The same, always, and whether that is a laptop.
@@ -235,6 +235,8 @@ pub struct Computer<'a> {
     pub made: computer::Kind,
     /// The Nova that ran there when it was last here. Nothing: it never was. See `nova_model::beside`.
     pub version: Option<&'a str>,
+    /// It answers, so that is what it has. Else that is only what it had then.
+    pub now: bool,
     /// It answered, and its Nova and this one no longer speak the same words.
     pub strange: bool,
     pub road: Option<&'a str>,
@@ -427,9 +429,9 @@ impl Desk {
         all.into_iter().map(|(space, h)| self.as_project(space, h)).collect()
     }
 
-    fn as_project<'a>(&'a self, space: &'a Workspace, h: usize) -> Project<'a> {
+    pub(crate) fn as_project<'a>(&'a self, space: &'a Workspace, h: usize) -> Project<'a> {
         let (folder, computer) = (space.folder.as_deref(), self.computer_of(h));
-        Project { id: space.id, name: called(space), folder, computer, away: self.away(h) }
+        Project { id: space.id, name: called(space), reads: &space.name, folder, computer, away: self.away(h) }
     }
 
     /// The one of them that this is.
@@ -556,9 +558,29 @@ impl Desk {
         own || self.is_nova(parent)
     }
 
-    /// Each computer on which that session could be has said once what it has.
-    pub(crate) fn each_said(&self) -> bool {
-        self.hosts.iter().all(|it| it.said_all() || !it.may_say())
+    /// Each computer on which that session could be has said once what it has, or does not answer: what one has settled does not
+    /// wait for that.
+    fn each_said(&self) -> bool {
+        self.hosts.iter().all(|it| it.said_all() || !it.may_say() || it.reach == Reach::Away)
+    }
+
+    /// Its session is not known here, and a computer that has not said what it has since this one began can have it.
+    pub(crate) fn may_come(&self, it: &Thing) -> bool {
+        self.may_be_at(it).next().is_some()
+    }
+
+    /// Those computers.
+    pub(crate) fn may_be_at(&self, it: &Thing) -> impl Iterator<Item = usize> {
+        let made = it.made - self.host_of(it.id.0).map_or(0, |h| self.hosts[h].fast);
+        let lost = it.from.is_some_and(|of| self.places.lost.contains(&of));
+        self.hosts.iter().enumerate().filter(move |(_, host)| !lost && host.may_have(made)).map(|(h, _)| h)
+    }
+
+    /// The person has more than one computer. This helps a session that none of them has here, and nobody knows yet that it
+    /// is gone.
+    pub(crate) fn helps_unseen(&self, it: &Thing) -> bool {
+        let of = it.from.filter(|_| it.is_thread() && !it.pinned && it.group.is_none());
+        of.is_some_and(|of| self.thing(of).is_none() && !self.is_nova(of)) && self.may_come(it)
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
@@ -623,9 +645,9 @@ impl Desk {
         } else {
             self.helped_line(thing).unwrap_or_else(|| thing.line.clone())
         };
-        let project = match thing.from {
-            Some(from) if self.is_nova(from) && thing.is_thread() => words::WORKER,
-            _ => self.elsewhere(id).map_or_else(|| self.folder_of(thing), |it| it.1),
+        let (project, reads) = match thing.from {
+            Some(from) if self.is_nova(from) && thing.is_thread() => (words::WORKER, words::WORKER),
+            _ => self.elsewhere(id).map_or_else(|| self.folder_names(thing), |it| (it.1, it.1)),
         };
         // Nobody has to be told of the one they sit at.
         let computer = self.computer_of(h).filter(|_| self.hosts[h].road.as_deref() != Some(HERE));
@@ -661,6 +683,7 @@ impl Desk {
             absent,
             seen: (away && matches!(thing.mark, Mark::Working { .. })).then_some(seen),
             project,
+            reads,
             computer,
             on,
             laptop,
@@ -676,7 +699,7 @@ impl Desk {
     }
 
     /// Whom or what it waits for while it does nothing itself.
-    pub(crate) fn waits_on(&self, thing: &Thing) -> String {
+    pub fn waits_on(&self, thing: &Thing) -> String {
         let goes_on = |it: &&Thing| it.from == Some(thing.id) && goes_on(it, self.now);
         let mut helpers = self.rows.kin(thing.id).filter(goes_on);
         match (helpers.next(), helpers.count()) {
@@ -791,7 +814,8 @@ impl Desk {
             laptop: h.laptop,
             made,
             version: (!h.version.is_empty()).then_some(&*h.version),
-            strange: h.reach == Reach::Away && h.trouble == nova_model::STRANGE,
+            now: h.reach == Reach::Here,
+            strange: h.reach == Reach::Away && h.trouble == words::STRANGE,
             road: h.road.as_deref(),
             reach,
             words,
@@ -984,25 +1008,7 @@ impl Desk {
             self.show(Show::Control);
         }
         (self.list.helpers, self.list.trouble) = (old.helpers, old.trouble);
-        self.list.places = old.places;
-        // Else nobody came, went or helps another one.
-        if std::mem::replace(&mut self.list.kin, self.rows.turns().kin) != self.rows.turns().kin {
-            self.places_anew();
-        }
         debug_assert!(self.rows.fits() && self.lists_fit(), "what is kept beside the rows is not what they say");
-    }
-
-    fn places_anew(&mut self) {
-        let mut all: Vec<_> =
-            self.things().filter(|t| t.is_thread()).filter_map(|t| Some((t.from?, t.made, t.id))).collect();
-        all.sort_unstable();
-        let places = all
-            .chunk_by(|a, b| a.0 == b.0)
-            .flat_map(|of| of.iter().enumerate().map(|(place, it)| (it.2, place)))
-            .collect();
-        if *self.list.places != places {
-            self.list.places = Arc::new(places);
-        }
     }
 
     /// Who needs the person is 0, who failed is 1. One that failed counts until the person decided about it or began something
@@ -1036,13 +1042,7 @@ impl Desk {
     }
 
     fn listed(&self) -> List {
-        let mut list = List {
-            hold: self.list.hold,
-            hand: self.list.hand,
-            still: self.list.still,
-            kin: self.list.kin,
-            ..List::default()
-        };
+        let mut list = List { hold: self.list.hold, hand: self.list.hand, still: self.list.still, ..List::default() };
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
         let mut things: Vec<(&Thing, bool)> = vec![];
         // What holds up work comes first, and of that what holds up most of it. Then what has waited longest.
@@ -1150,14 +1150,6 @@ impl Desk {
         settled.retain(|it| !self.still_stands(it));
         settled.retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.settled_on_its_own(it));
         settled.sort_unstable_by_key(|it| put_away(it));
-        let mut helps: Vec<_> =
-            self.things().filter(|t| t.is_thread()).filter_map(|t| Some((t.from?, t.made, t.id))).collect();
-        helps.sort_unstable();
-        let place = |(at, it): (usize, &(ThingId, Ms, ThingId))| {
-            let first = helps[..at].iter().rposition(|other| other.0 != it.0).map_or(0, |last| last + 1);
-            (it.2, at - first)
-        };
-        let places: HashMap<_, _> = helps.iter().enumerate().map(place).collect();
-        settled.iter().map(|it| it.id).eq(self.list.settled.iter().copied()) && places == *self.list.places
+        settled.iter().map(|it| it.id).eq(self.list.settled.iter().copied())
     }
 }

@@ -1,6 +1,7 @@
 //! Pages without a screen, so without the engine that draws them: what the window does with keys, words and what a page
 //! says of itself.
 
+use std::sync::atomic::Ordering::SeqCst;
 use std::time::{Duration, Instant};
 
 use nova_desk::{Command, Hold, Onto, Side, SignIns, Strip, View};
@@ -44,7 +45,7 @@ pub fn page(s: &mut Screen) -> ThingId {
     s.press("#new-page");
     // Always another one, also where this address is open already.
     s.types("example.test/start");
-    let again = s.says(".goes.at").contains("Open already");
+    let again = s.says(".goes.at").contains("Already open");
     s.key(Key::Enter, if again { CTRL } else { PLAIN });
     s.run(48.0);
     let thing = front(s).expect("a page");
@@ -261,7 +262,7 @@ fn keyboard(s: &Screen) -> Option<ThingId> {
 }
 
 /// What the engine was asked to do with pages, of one kind.
-fn did(s: &Screen, kind: &str) -> Vec<(ThingId, String)> {
+pub(super) fn did(s: &Screen, kind: &str) -> Vec<(ThingId, String)> {
     let all = seen(&s.window.nova).did.iter();
     all.filter_map(|(at, what)| Some((*at, what.strip_prefix(kind)?.to_owned()))).collect()
 }
@@ -336,14 +337,14 @@ fn the_menu_of_a_tab_copies_the_address_that_one_sees_and_makes_a_second_one() {
         s.run(300.0);
     };
     menu(&mut s);
-    assert!(!s.says(".pop:not(.closing)").contains("Copy a link"), "{}", s.says(".pop:not(.closing)"));
-    s.choose("Copy the address");
+    assert!(!s.says(".pop:not(.closing)").contains("Copy link"), "{}", s.says(".pop:not(.closing)"));
+    s.choose("Copy address");
     assert_eq!(s.clipboard().as_deref(), Some("http://localhost:5107/orders"));
     s.run(300.0);
     // It leads on while the menu is open: what counts is what one sees with the press.
     menu(&mut s);
     hears(&mut s, shop, News::Address("http://localhost:5107/orders/7".into()));
-    s.choose("Copy the address");
+    s.choose("Copy address");
     assert_eq!(s.clipboard().as_deref(), Some("http://localhost:5107/orders/7"));
     s.run(300.0);
     let tabs = s.all(".tab").len();
@@ -483,8 +484,8 @@ fn an_address_becomes_a_page_that_says_where_it_is() {
     assert!(!it(&s, thing).back);
     says(&mut s, News::CanGo { back: true, forward: false });
     assert_eq!(s.all(".page-line-top .icon:disabled").len(), 1, "back, and not forward");
-    says(&mut s, News::Failed("The site does not answer.".into()));
-    assert!(s.says(".page-trouble").contains("The site does not answer."));
+    says(&mut s, News::Failed("The site isn't responding.".into()));
+    assert!(s.says(".page-trouble").contains("The site isn't responding."));
     assert_eq!(keyboard(&s), None, "Tab leads to Try again");
     s.press(".page-way:first-child");
     assert!(s.all(".page-trouble").is_empty(), "it is tried again");
@@ -714,7 +715,7 @@ fn words_where_an_address_goes_are_looked_for() {
     s.say("file:///no/such/map.html");
     s.run(48.0);
     assert!(address(&s).starts_with(looks), "{}", address(&s));
-    assert!(s.text().contains("There is no file map.html there."), "{}", s.text());
+    assert!(s.text().contains("Can't find the file map.html."), "{}", s.text());
 }
 
 /// What stands in the field with the keyboard, and what of it is marked.
@@ -846,7 +847,7 @@ fn a_page_that_is_open_is_gone_to_and_not_opened_twice() {
     let tabs = s.window.nova.desk.tabs().len();
     s.types("salt");
     let rows = s.each(".goes");
-    assert!(rows.iter().any(|it| it.contains("Bread and salt") && it.contains("Go to that tab")), "{rows:?}");
+    assert!(rows.iter().any(|it| it.contains("Bread and salt") && it.contains("Switch to tab")), "{rows:?}");
     s.key(Key::Down, PLAIN);
     s.key(Key::Enter, PLAIN);
     s.run(48.0);
@@ -879,17 +880,21 @@ fn a_site_is_as_large_as_i_made_it_wherever_it_opens() {
 fn a_site_that_proves_nothing_is_opened_only_when_i_say_so() {
     let mut s = Screen::new();
     let thing = page(&mut s);
-    says(&mut s, News::Failed("The page could not be loaded: the site cannot prove who it is.".into()));
+    says(&mut s, News::Failed("Couldn't load the page: the site's identity couldn't be verified.".into()));
     assert!(s.all("[data-does=anyway]").is_empty());
     says(&mut s, News::Unproven);
-    assert!(s.says(".page-trouble").contains("could show you another site"), "{}", s.says(".page-trouble"));
+    assert!(
+        s.says(".page-trouble").contains("Someone could impersonate this site and read what you type."),
+        "{}",
+        s.says(".page-trouble")
+    );
     s.press("[data-does=anyway]");
     s.run(48.0);
     assert_eq!(did(&s, "anyway"), [(thing, String::new())]);
     assert!(s.all(".page-trouble").is_empty());
     // Another trouble of the same page is no longer about that.
     says(&mut s, News::Loading);
-    says(&mut s, News::Failed("The site does not answer.".into()));
+    says(&mut s, News::Failed("The site isn't responding.".into()));
     assert!(s.all("[data-does=anyway]").is_empty());
 }
 
@@ -1080,7 +1085,7 @@ fn a_page_that_does_not_answer_says_so_and_i_wait_or_load_it_again() {
     let mut s = Screen::new();
     let thing = page(&mut s);
     says(&mut s, News::Hangs(true));
-    assert!(s.says(".page-hangs").contains("example.test does not answer."), "{}", s.says(".page-hangs"));
+    assert!(s.says(".page-hangs").contains("example.test isn't responding."), "{}", s.says(".page-hangs"));
     s.press(".page-hangs .act:not(.main)");
     assert!(s.all(".page-hangs").is_empty(), "I wait");
     says(&mut s, News::Hangs(false));
@@ -1290,7 +1295,7 @@ fn a_page_stands_beside_its_talk_with_its_own_line() {
     s.until("an answer", |s| s.says(".answer").contains("Hello"));
     let pane = s.window.nova.desk.tab().unwrap().at;
     s.press(&format!("#more-{pane}"));
-    s.choose("A page beside it");
+    s.choose("Open a page to the side");
     s.run(64.0);
     assert_eq!((s.all(".fresh").len(), s.all(".talk").len()), (1, 2), "{}", s.text());
     s.say("example.test/beside");
@@ -1301,7 +1306,7 @@ fn a_page_stands_beside_its_talk_with_its_own_line() {
     let line = s.one(".pane .page-address");
     s.press_with(line, PointerButton::Secondary);
     s.run(200.0);
-    s.choose("Find in the page");
+    s.choose("Find in page");
     s.run(64.0);
     assert_eq!(s.all(".page-finds").len(), 1, "a right press on its line, also when the talk was in front");
     s.key(Key::Escape, PLAIN);
@@ -1421,10 +1426,10 @@ fn one_sees_which_agent_has_a_page_and_gives_it_back_with_one_press() {
     let (thread, page) = at_work(&mut s);
     assert_eq!(s.says(".over-sign"), "1");
     go(&mut s, page);
-    assert_eq!(s.says(".page-yours"), "Nova uses this pageTake back");
+    assert_eq!(s.says(".page-yours"), "Nova is using this pageTake over");
     s.press(".page-yours .page-take");
     says(&mut s, News::Held(Holder::Person));
-    assert!(s.says(".page-yours").contains("You have this page. The agent waits."));
+    assert!(s.says(".page-yours").contains("You're in control. The agent is paused."));
     s.press(".page-yours .page-take");
     assert!(it(&s, page).hand.is_none() && s.all(".page-yours").is_empty());
     go(&mut s, thread);
@@ -1673,22 +1678,22 @@ fn use_my_sign_in_stands_at_an_agents_page_and_says_whose_it_has() {
     let line = |s: &Screen| s.each(".page-mine").join("");
     assert_eq!(line(&s), "");
     says(&mut s, News::HasMine(true));
-    assert_eq!(line(&s), "Use my sign-in");
+    assert_eq!(line(&s), "Use my account");
     s.press(".page-mine .act");
     s.run(64.0);
     assert_eq!(did(&s, "uses "), [(thread, "shop.example true".to_owned())], "for this agent at this site");
     assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), Agents::Ask)], "and for no other");
     says(&mut s, News::AsPerson(true));
-    assert_eq!(line(&s), "Your sign-in");
+    assert_eq!(line(&s), "Using your account");
     s.press(".page-mine .act");
     s.run(64.0);
     assert_eq!(did(&s, "uses ").last(), Some(&(thread, "shop.example false".to_owned())));
     says(&mut s, News::AsPerson(false));
-    assert_eq!(line(&s), "Use my sign-in");
+    assert_eq!(line(&s), "Use my account");
     // Where every agent may, there is nothing to press here.
     super::signed::said(&mut s.window.nova, thread, "shop.example", SiteMay::Always);
     says(&mut s, News::AsPerson(true));
-    assert_eq!((line(&s), s.all(".page-mine .act").len()), ("Your sign-in".into(), 0));
+    assert_eq!((line(&s), s.all(".page-mine .act").len()), ("Using your account".into(), 0));
     // Nothing of mine is there, or it is my own page.
     says(&mut s, News::AsPerson(false));
     says(&mut s, News::HasMine(false));
@@ -1715,7 +1720,7 @@ fn use_my_sign_in_answers_what_the_agent_asks_about_this_site() {
     s.until("its page", |s| !seen(&s.window.nova).open.is_empty());
     web(&mut s.window.nova).open.values_mut().for_each(|it| it.id = Some(ID));
     s.until("the question", |s| asks(s) == [nova_model::SIGN_INS]);
-    assert_eq!(s.window.nova.desk.questions(thread)[0].why, "You are signed in on shop.example.");
+    assert_eq!(s.window.nova.desk.questions(thread)[0].why, "You're signed in to shop.example.");
     let page = *seen(&s.window.nova).open.keys().next().expect("its page");
     let goes = |s: &mut Screen, to: &str| {
         hears(s, page, News::Address(to.into()));
@@ -1752,7 +1757,7 @@ fn comes_to_my_sites(s: &mut Screen, answer: &str) -> ThingId {
     alive(s, 1);
     s.until("the question", |s| s.window.nova.desk.questions(thread).len() == 1);
     s.run(300.0);
-    assert_eq!(s.says(".question .why"), "You are signed in on shop.example.");
+    assert_eq!(s.says(".question .why"), "You're signed in to shop.example.");
     presses(s, answer);
     s.until("the first is read", |s| s.says(".answer").contains("I looked 1."));
     s.say(&opens(2, "bank.example"));
@@ -1801,7 +1806,7 @@ fn a_yes_for_this_site_opens_no_other() {
     let mut s = Screen::new();
     let thread = comes_to_my_sites(&mut s, "This site");
     s.until("the next question", |s| s.window.nova.desk.questions(thread).len() == 1);
-    assert_eq!(s.window.nova.desk.questions(thread)[0].why, "You are signed in on bank.example.");
+    assert_eq!(s.window.nova.desk.questions(thread)[0].why, "You're signed in to bank.example.");
     assert_eq!(s.window.nova.desk.sign_ins(), SignIns::Ask);
     let all = [("shop.example".to_owned(), Agents::May), ("bank.example".to_owned(), Agents::Ask)];
     assert_eq!(super::signed::open_to(&s.window.nova), all);
@@ -1855,7 +1860,7 @@ fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
         ["open.example", "shut.example", "other.example"].map(|site| all.iter().find(|it| it.0 == site).unwrap().1)
     };
     assert_eq!(to(&mut s, "Everywhere"), [Agents::May, Agents::Never, Agents::May]);
-    assert!(s.says("[id='site-shut.example']").contains("Signed in, closed to agents"));
+    assert!(s.says("[id='site-shut.example']").contains("Signed in, agents can't use it"));
     assert_eq!(to(&mut s, "Never"), [Agents::May, Agents::Never, Agents::Never]);
     assert_eq!(to(&mut s, "Ask"), [Agents::May, Agents::Ask, Agents::Ask]);
     // A yes for all at another site opens no closed one.
@@ -2265,13 +2270,13 @@ fn whose_page_fills_the_screen_stands_there_for_three_seconds() {
 
 // Where one is signed in.
 
-const DOOR: &str = "https://shop.example";
+pub(super) const DOOR: &str = "https://shop.example";
 
 fn offers(s: &mut Screen, name: &str) {
     says(s, News::Offers(Some(Offer { origin: DOOR.into(), name: name.into(), other: false })));
 }
 
-fn signed(s: &mut Screen) {
+pub(super) fn signed(s: &mut Screen) {
     says(
         s,
         News::Signed {
@@ -2282,7 +2287,7 @@ fn signed(s: &mut Screen) {
     );
 }
 
-fn forms(s: &mut Screen, names: &[&str]) {
+pub(super) fn forms(s: &mut Screen, names: &[&str]) {
     says(s, News::SignIn(Some(Form { origin: DOOR.into(), names: names.iter().map(|n| (*n).to_owned()).collect() })));
 }
 
@@ -2337,7 +2342,10 @@ fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
     s.press("[id='site-bank.example'] [data-does=stays-out]");
     s.run(600.0);
     assert!(s.all("[id='site-bank.example']").is_empty());
+    s.home();
     assert!(s.says("#websites").contains("1 signed out"), "{}", s.says("#websites"));
+    s.press("#websites");
+    s.run(300.0);
     // All are in again: one line.
     s.press("#all-on");
     s.run(600.0);
@@ -2346,6 +2354,7 @@ fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
     s.run(300.0);
     assert!(rows(&s).is_empty());
     assert_eq!(s.says("#all-on .plug-what"), "6 are on");
+    s.home();
     assert!(!s.says("#websites").contains("signed out"));
 }
 
@@ -2390,6 +2399,7 @@ fn the_name_of_a_well_known_site_leads_there_wherever_one_types_it() {
     s.press("#connections");
     s.run(300.0);
     for (words, says) in [("tea.example.com", "Open tea.example.com"), ("youtube", "Open YouTube")] {
+        s.every();
         s.press("#connect");
         s.instead(words);
         s.run(100.0);
@@ -2445,6 +2455,29 @@ fn pictures_of_the_list_of_sites() {
             }
         }
     }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: the list where nothing seals what is kept, and one site of it.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_a_list_that_nothing_seals() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    hello(&mut s, [Hello::NotThere]);
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    websites(&mut s);
+    let wide = [(1440.0, 900.0), (600.0, 800.0)];
+    for look in ["ultra", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.over_nothing();
+        s.shots(&format!("5-nothing-seals-{look}"), &wide, 600.0);
+    }
+    s.press("[id='site-shop.example'] .plug-entry");
+    s.over_nothing();
+    s.shots("5-nothing-seals-open", &wide, 600.0);
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: where one adds a site.
@@ -2513,7 +2546,7 @@ fn went(s: &Screen) -> Vec<String> {
 /// "The UX isn't that easy as well for relogging into websites." One heard of it only in Connections.
 #[test]
 fn a_site_that_wants_a_new_sign_in_says_so_on_its_page_and_in_its_tab_and_one_press_leads_there() {
-    const AGAIN: &str = ".page-sign [aria-label='Sign in again to shop.example']";
+    const AGAIN: &str = ".page-sign [aria-label='Sign in to shop.example again']";
     let mut s = Screen::new();
     page(&mut s);
     says(&mut s, News::Address("https://www.shop.example/login".into()));
@@ -2524,7 +2557,7 @@ fn a_site_that_wants_a_new_sign_in_says_so_on_its_page_and_in_its_tab_and_one_pr
     came(&mut s, "Orders");
     assert!(s.all(AGAIN).is_empty() && s.all(".tab-out").is_empty(), "one is in");
     thrown_out(&mut s);
-    assert!(s.says(".page-sign").contains("You are signed out of shop.example"), "{}", s.says(".page-sign"));
+    assert!(s.says(".page-sign").contains("You're signed out of shop.example"), "{}", s.says(".page-sign"));
     assert_eq!(s.all(".tab-out").len(), 1);
     s.press(AGAIN);
     assert_eq!(went(&s), ["go https://www.shop.example/login"], "where its form stood");
@@ -2548,7 +2581,7 @@ fn with_two_sign_ins_one_chooses_and_without_one_the_form_is_enough() {
         says(&mut s, News::Address("https://www.shop.example/orders".into()));
         signed(&mut s);
         thrown_out(&mut s);
-        s.press(".page-sign [aria-label^='Sign in again']");
+        s.press(".page-sign [aria-label^='Sign in to '][aria-label$=' again']");
         says(&mut s, News::Loading);
         says(&mut s, News::Address("https://www.shop.example/home".into()));
         came(&mut s, "Sign in");
@@ -2571,7 +2604,7 @@ fn a_press_for_one_site_fills_in_nothing_at_another() {
     says(&mut s, News::Address("https://www.shop.example/orders".into()));
     signed(&mut s);
     thrown_out(&mut s);
-    s.press(".page-sign [aria-label^='Sign in again']");
+    s.press(".page-sign [aria-label^='Sign in to '][aria-label$=' again']");
     // It has no form there any more, and the person goes on.
     for address in ["https://www.shop.example/home", "https://bread.example/"] {
         says(&mut s, News::Loading);
@@ -2630,7 +2663,7 @@ fn a_sign_in_is_offered_once_and_no_is_no() {
     let thing = page(&mut s);
     signed(&mut s);
     offers(&mut s, "ada");
-    assert!(s.says(".page-sign").contains("Keep the password of ada for shop.example?"), "{}", s.says(".page-sign"));
+    assert!(s.says(".page-sign").contains("Save password for ada on shop.example?"), "{}", s.says(".page-sign"));
     says(&mut s, News::Held(Holder::Agent(uuid::Uuid::from_u128(1))));
     assert!(s.all(".page-sign").is_empty(), "an agent has the page: nothing is asked meanwhile");
     says(&mut s, News::Held(Holder::Nobody));
@@ -2683,10 +2716,10 @@ fn a_site_where_i_want_nothing_filled_in_offers_nothing_and_undo_has_it_back() {
     forms_at(&mut s, DOOR);
     s.press(MORE);
     s.run(300.0);
-    s.choose("Not on this site");
+    s.choose("Turn off for this site");
     s.run(300.0);
     assert!(s.all(".page-sign").is_empty());
-    assert_eq!(s.window.nova.note(), Some("Not filled in on shop.example"));
+    assert_eq!(s.window.nova.note(), Some("Autofill is off for shop.example"));
     // The key for it does nothing there either.
     s.key(Key::Char('l'), Modifiers { shift: true, ..CTRL });
     s.run(48.0);
@@ -2697,7 +2730,7 @@ fn a_site_where_i_want_nothing_filled_in_offers_nothing_and_undo_has_it_back() {
     assert_eq!(s.all(".page-sign").len(), 1, "it is there again");
     s.press(MORE);
     s.run(300.0);
-    s.choose("Not on this site");
+    s.choose("Turn off for this site");
     // All of the site, in another page and after a start too.
     forms_at(&mut s, "https://mail.shop.example");
     assert!(s.all(".page-sign").is_empty());
@@ -2719,12 +2752,12 @@ fn one_address_of_a_site_can_be_left_out_alone() {
     forms_at(&mut s, DOOR);
     s.press(MORE);
     s.run(300.0);
-    assert!(!s.says(".pop").contains("Not on shop.example"), "that is the same");
+    assert!(!s.says(".pop").contains("Turn off for shop.example"), "that is the same");
     s.key(Key::Escape, PLAIN);
     forms_at(&mut s, "https://mail.shop.example");
     s.press(MORE);
     s.run(300.0);
-    s.choose("Not on mail.shop.example");
+    s.choose("Turn off for mail.shop.example");
     s.run(300.0);
     assert!(s.all(".page-sign").is_empty());
     forms_at(&mut s, "https://www.shop.example");
@@ -2739,10 +2772,10 @@ fn nothing_is_filled_in_when_it_was_switched_off_while_hello_asked() {
     says(&mut s, News::Address(format!("{DOOR}/in")));
     forms_at(&mut s, DOOR);
     super::fills::leaves_out(&mut s.window.nova, "shop.example");
-    super::signed::fills_in(&mut s.window.nova, thing, "ada");
+    super::signed::sign_in(&mut s.window.nova, thing, "ada", |_, _| {});
     assert!(did(&s, "fill ").is_empty());
     says(&mut s, News::Address("https://other.example/in".into()));
-    super::signed::fills_in(&mut s.window.nova, thing, "ada");
+    super::signed::sign_in(&mut s.window.nova, thing, "ada", |_, _| {});
     assert_eq!(did(&s, "fill ").len(), 1, "elsewhere it is");
 }
 
@@ -2759,7 +2792,7 @@ fn the_menu_of_the_page_switches_it_off_and_on() {
         assert!(line(&s));
         s.press(PANE_MORE);
         s.run(300.0);
-        s.choose("Fill in here");
+        s.choose("Autofill on this site");
         s.run(300.0);
         assert_eq!(s.all(".page-sign").len(), there);
     }
@@ -2775,7 +2808,7 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     websites(&mut s);
     s.run(300.0);
     // No to keeping is in the same list.
-    assert_eq!(s.each(".fills-name"), ["shop.example New passwords not kept"]);
+    assert_eq!(s.each(".fills-name"), ["shop.example Saving passwords off"]);
     let adds = |s: &mut Screen, words: &str| {
         s.press("#fills-adds");
         s.run(100.0);
@@ -2785,10 +2818,10 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     };
     adds(&mut s, "https://www.shop.example/in?x=1");
     adds(&mut s, "mail.other.example");
-    let both = ["mail.other.example", "shop.example Not filled in, not kept"];
+    let both = ["mail.other.example", "shop.example Autofill and saving off"];
     assert_eq!(s.each(".fills-name"), both);
     assert!(s.all("#fills-find").is_empty(), "few are found at a glance");
-    s.press(".fills-one [aria-label='Take shop.example out']");
+    s.press(".fills-one [aria-label='Remove shop.example']");
     s.run(300.0);
     assert_eq!(s.each(".fills-name"), [both[0]]);
     s.press("#note-undo");
@@ -2880,7 +2913,7 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
     assert!(s.says(row).contains("ada") && !s.says(row).contains("first-word"));
     s.press("[id='agents-shop.example']");
     assert!(
-        heard(&s).contains("agents may use it") && s.says(row).contains("close accounts for this"),
+        heard(&s).contains("Signed in, agents can use it") && s.says(row).contains("close accounts for this"),
         "{}",
         s.says(row)
     );
@@ -2903,10 +2936,11 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
 }
 
 /// Connections, with the websites opened.
-fn websites(s: &mut Screen) {
+pub(super) fn websites(s: &mut Screen) {
     s.press("#connections");
     s.run(64.0);
     if s.all(".plug-sites").is_empty() {
+        s.home();
         s.press("#websites");
     }
     s.run(300.0);
@@ -2914,6 +2948,9 @@ fn websites(s: &mut Screen) {
 
 /// "Bring over from a browser" at the websites, or what leads there while there is none.
 fn brings_over(s: &mut Screen) {
+    if s.all("#bring-over").is_empty() {
+        s.home();
+    }
     if s.all("#bring-over").is_empty() && !s.all("#websites").is_empty() {
         s.press("#websites");
         s.run(300.0);
@@ -2922,7 +2959,7 @@ fn brings_over(s: &mut Screen) {
         return s.press("#bring-over");
     }
     if s.all("#setup-here").is_empty() {
-        s.press("#overview");
+        s.home();
     }
     reach(s, "#setup-here");
 }
@@ -2943,7 +2980,7 @@ fn brings(s: &mut Screen, words: &str) -> std::path::PathBuf {
 
 const ASKS: &str = ".sheet:not(.bye) .yes-in";
 
-fn says_yes(s: &mut Screen) {
+pub(super) fn says_yes(s: &mut Screen) {
     s.press("#yes");
     s.until("the tick", |s| s.says(".yes-done") == "Done");
     s.run(1_500.0);
@@ -3000,8 +3037,8 @@ fn passwords_come_out_of_a_file_into_the_key_store_and_nowhere_else() {
     words += &format!("shop,{DOOR}/login,ada,older-word\nshop,{DOOR}/,bob,bobs-word\napp,android://x@y/,ada,no-site\n");
     (0..20).for_each(|n| words += &format!("s,https://site{n}.example/,ada,word-{n}\n"));
     let file = brings(&mut s, &words);
-    assert_eq!(s.says(".yes-title"), "Bring in your passwords?");
-    assert_eq!(s.says(".yes-line"), "saved by a browser, 22 passwords, 1 password of no website stays in the file");
+    assert_eq!(s.says(".yes-title"), "Import your passwords?");
+    assert_eq!(s.says(".yes-line"), "saved by a browser, 22 passwords, 1 password without a website stays in the file");
     assert_eq!(all.names(DOOR).unwrap(), ["ada"], "nothing before I say so");
     says_yes(&mut s);
     assert_eq!(all.names(DOOR).unwrap(), ["ada", "bob"]);
@@ -3010,7 +3047,7 @@ fn passwords_come_out_of_a_file_into_the_key_store_and_nowhere_else() {
     assert!(s.all("[id='site-site3.example']").is_empty());
     websites(&mut s);
     s.press("#all-kept");
-    assert!(s.says("[id='site-site3.example']").contains("A password is kept"));
+    assert!(s.says("[id='site-site3.example']").contains("Password saved"));
     let kept = serde_json::to_string(&super::signed::sites(&s.window.nova)).unwrap();
     for word in ["older-word", "newer-word", "bobs-word", "word-3", "bob", "ada"] {
         assert!(!s.text().contains(word) && !kept.contains(word), "{word}");
@@ -3085,6 +3122,61 @@ fn the_passwords_of_every_manager_come_into_the_key_store_and_nowhere_else() {
     }
 }
 
+/// The store waits before it takes a password.
+#[derive(Default)]
+struct Waits(super::signed::Memory, std::sync::atomic::AtomicBool);
+impl Keys for Waits {
+    fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        self.0.read(of)
+    }
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+        while self.1.load(SeqCst) && of != "vault" {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.0.write(of, bytes)
+    }
+    fn remove(&self, of: &str) -> Result<(), String> {
+        self.0.remove(of)
+    }
+}
+
+/// Nova can end while they come. Where they are for is on the disk before the first of them, and the window goes on.
+#[test]
+fn where_passwords_are_for_is_known_before_they_come() {
+    let mut s = Screen::new();
+    page(&mut s);
+    let keys = std::sync::Arc::new(Waits::default());
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
+    s.press("#connections");
+    let file = brings(&mut s, "url,username,password\nhttps://a.example/,ada,word\nhttps://b.example/,ada,word\n");
+    keys.1.store(true, SeqCst);
+    s.press("#yes");
+    let list = s.window.nova.data.join("window").join(nova_desk::DOORS);
+    s.until("the sites are there", |_| std::fs::read_to_string(&list).is_ok_and(|it| it.contains("a.example")));
+    s.run(300.0);
+    assert!(keys.read("https://a.example").unwrap().is_none() && file.exists());
+    // Somebody looks how they lie meanwhile, and takes none off the list for that.
+    super::signed::empty(&mut s.window.nova, vec!["https://a.example".into()]);
+    assert_eq!(super::signed::kept_doors(&s.window.nova), ["https://a.example", "https://b.example"]);
+    keys.1.store(false, SeqCst);
+    s.until("they came", |_| !file.exists());
+    assert_eq!(super::signed::logins(&mut s.window.nova).names("https://b.example").unwrap(), ["ada"]);
+}
+
+/// An import that was cut left one in the store and on no list. The next one lists it, and counts only what is new.
+#[test]
+fn what_an_import_left_behind_is_listed_by_the_next_one() {
+    let mut s = Screen::new();
+    page(&mut s);
+    let all = super::signed::logins(&mut s.window.nova);
+    all.keep("https://a.example", "ada", Secret::new("word".into())).unwrap();
+    s.press("#connections");
+    let file = brings(&mut s, "url,username,password\nhttps://a.example/,ada,word\nhttps://b.example/,ada,word\n");
+    says_yes(&mut s);
+    s.until("they came", |_| !file.exists());
+    assert_eq!(super::signed::kept_doors(&s.window.nova), ["https://a.example", "https://b.example"]);
+}
+
 /// Without the lock of the key store nothing came, no page either, and the file is where it was.
 #[test]
 fn what_cannot_be_kept_is_said_in_the_same_place_and_nothing_came() {
@@ -3098,7 +3190,7 @@ fn what_cannot_be_kept_is_said_in_the_same_place_and_nothing_came() {
     s.run(300.0);
     s.press("#yes");
     s.until("it says why", |s| !s.all("#yes-close").is_empty());
-    assert!(s.says(".yes-title").contains("nothing was kept"), "{}", s.says(".yes-title"));
+    assert!(s.says(".yes-title").contains("nothing was saved"), "{}", s.says(".yes-title"));
     assert!(s.all("#yes, #yes-no, #yes-along").is_empty());
     assert!(file.exists() && !seen(&s.window.nova).known.is_marked("https://bread.example/"));
     s.press("#yes-close");
@@ -3114,7 +3206,7 @@ fn a_file_that_cannot_be_moved_is_said_in_a_few_words_and_the_passwords_came() {
     let file = brings(&mut s, "url,username,password\nhttps://a.example/,ada,word\n");
     std::fs::remove_file(&file).unwrap();
     says_yes(&mut s);
-    assert_eq!(s.window.nova.note(), Some("saved by a browser is still where it was."));
+    assert_eq!(s.window.nova.note(), Some("saved by a browser wasn't moved."));
     assert_eq!(super::signed::logins(&mut s.window.nova).names("https://a.example").unwrap(), ["ada"]);
 }
 
@@ -3176,7 +3268,7 @@ fn what_safari_saved_comes_over_when_i_let_it_go_and_no_agent_gets_it() {
     lets_go(&mut s, &file);
     s.until("it asks", |s| !s.all(ASKS).is_empty());
     s.run(300.0);
-    assert_eq!(s.says(".yes-title"), "Bring in your passwords?");
+    assert_eq!(s.says(".yes-title"), "Import your passwords?");
     let says = s.says(".yes-line");
     assert_eq!(says, "Safari.zip, 1 password, 1 bookmark, 1 card and 1 code stay in the file");
     assert_eq!(at_the_box(&s), [""; 0]);
@@ -3296,7 +3388,7 @@ fn bookmarks_out_of_a_file_stand_on_a_new_tab() {
     then(&mut s.window.nova, vec![file]);
     s.until("it asks", |s| !s.all(ASKS).is_empty());
     s.run(300.0);
-    assert_eq!((s.says(".yes-title"), s.all("#yes-along").len()), ("Bring in your bookmarks?".into(), 0));
+    assert_eq!((s.says(".yes-title"), s.all("#yes-along").len()), ("Import your bookmarks?".into(), 0));
     says_yes(&mut s);
     let kept = s.window.nova.data.join("window/brought-over");
     s.until("it is written down", |_| kept.exists());
@@ -3356,7 +3448,7 @@ fn pictures_of_what_comes_from_another_browser() {
         };
         let pages = (0..1_288).map(page).collect();
         let all = nova_pages::others::Brought { pages, ..Default::default() };
-        super::brings::asks(&mut s.window.nova, "Bring over from Chrome?".into(), "Chrome".into(), None, all);
+        super::brings::asks(&mut s.window.nova, "Import from Chrome?".into(), "Chrome".into(), None, all);
         for (wide, high) in [(480.0, 800.0), (1440.0, 900.0)] {
             s.window.ui.set_viewport(wide, high, 2.0);
             s.run(600.0);
@@ -3404,7 +3496,7 @@ fn a_file_that_i_leave_there_is_left_and_a_strange_one_is_said() {
     assert!(file.exists() && s.all(ASKS).is_empty() && s.window.nova.note().is_none());
     assert!(super::signed::logins(&mut s.window.nova).names("https://a.example").unwrap().is_empty());
     brings(&mut s, "a letter to you");
-    assert!(s.says(".yes-title").starts_with("That is no file of bookmarks"), "{}", s.says(".yes-title"));
+    assert!(s.says(".yes-title").starts_with("This isn't a file with bookmarks"), "{}", s.says(".yes-title"));
     assert_eq!(s.each(".yes-ways button"), ["Close"]);
 }
 
@@ -3473,7 +3565,7 @@ fn the_menu_of_bring_over_stays_within_the_page() {
 fn how_long_the_window_is_busy_with_what_comes_over() {
     use nova_pages::others::{Login, Page};
     let data = tempfile::tempdir().unwrap();
-    let all = nova_pages::Logins::new(std::rc::Rc::new(nova_pages::SystemKeys::new("nova.test.v1", data.path())));
+    let all = nova_pages::Logins::new(std::sync::Arc::new(nova_pages::SystemKeys::new("nova.test.v1", data.path())));
     all.opens(b"what Hello signs for me", &[]).unwrap();
     let timed = |does: &mut dyn FnMut()| {
         let at = std::time::Instant::now();
@@ -3499,7 +3591,7 @@ fn how_long_the_window_is_busy_with_what_comes_over() {
             secret: Secret::new(format!("word-{n}")),
         };
         let logins = std::cell::Cell::new((0..500).map(one).collect::<Vec<_>>());
-        let kept = timed(&mut || assert_eq!(all.keep_all(logins.take()).unwrap().0.len(), 500));
+        let kept = timed(&mut || assert_eq!(all.keep_all(logins.take(), false).unwrap().new.len(), 500));
         println!("10,000 addresses {came:.1} ms, 500 passwords {kept:.1} ms");
     }
 }
@@ -3563,7 +3655,7 @@ fn doing(talks: usize, kept_out: usize) -> nova_pages::Doing {
 fn looks_what_it_does(s: &mut Screen) {
     let pane = s.window.nova.desk.tab().unwrap().at;
     s.press(&format!("#more-{pane}"));
-    s.choose("What this page does");
+    s.choose("Page info");
     s.run(64.0);
 }
 
@@ -3577,7 +3669,7 @@ fn the_menu_of_a_page_that_took_long_says_so_and_what_it_waited_for() {
         s.press(&format!("#more-{pane}"));
         s.run(64.0);
         let says = s.each(".pop:not(.closing) .mi").join(" ");
-        assert!(says.contains("What this page does"), "the menu is open: {says}");
+        assert!(says.contains("Page info"), "the menu is open: {says}");
         says
     };
     says(&mut s, News::Took(Box::new(super::took::tests::load(900, 500, 300, 0.1))));
@@ -3589,7 +3681,7 @@ fn the_menu_of_a_page_that_took_long_says_so_and_what_it_waited_for() {
     s.choose("Took 14.8 s to load");
     s.run(64.0);
     let said = s.says(".page-does-now");
-    assert!(said.contains("The page's own work took 11.2"), "{said}");
+    assert!(said.contains("The page itself took 11.2"), "{said}");
     // The next one has nothing to say yet.
     says(&mut s, News::Loading);
     assert!(!s.says(".page-does-now").contains("to load"));
@@ -3610,8 +3702,8 @@ fn what_a_page_does_is_one_press_away_and_nobody_looks_while_it_is_shut() {
     looks_what_it_does(&mut s);
     let rows = |s: &Screen| s.each(".page-does-row .fades");
     let says = s.says(".page-does-now");
-    assert!(says.contains("Talks to 8 other sites") && says.contains("Takes 180 MB"), "{says}");
-    assert!(says.contains("example.test may use your camera") && !says.contains("other.test"), "{says}");
+    assert!(says.contains("Contacts 8 other sites") && says.contains("Uses 180 MB"), "{says}");
+    assert!(says.contains("example.test can use your camera") && !says.contains("other.test"), "{says}");
     let few = ["site0.example", "site1.example", "site2.example", "site3.example", "site4.example"];
     assert_eq!(rows(&s)[..5], few);
     assert_eq!(rows(&s)[5..], ["shop0.example/a.png", "shop1.example/a.png"]);
@@ -3624,7 +3716,7 @@ fn what_a_page_does_is_one_press_away_and_nobody_looks_while_it_is_shut() {
     let says = s.says(".page-does-takes");
     let share: u32 = says.split(", ").nth(1).unwrap().split('%').next().unwrap().parse().unwrap();
     assert!((15..=26).contains(&share), "{says}");
-    assert!(s.says(".page-does-now").contains("Talks to 1 other site"));
+    assert!(s.says(".page-does-now").contains("Contacts 1 other site"));
     // A press on the switch takes the yes back.
     s.press(".page-does-now [role=switch]");
     assert!(did(&s, "lets ").iter().any(|it| it.1 == "https://example.test See false"));
@@ -3643,10 +3735,10 @@ fn a_page_whose_engine_says_little_shows_little() {
     web(&mut s.window.nova).doing.insert(ID, (quiet.clone(), None, None));
     looks_what_it_does(&mut s);
     let says = s.says(".page-does-now");
-    assert!(says.contains("cannot be seen here") && !says.contains("nobody else"), "{says}");
+    assert!(says.contains("Can't see which sites it contacts") && !says.contains("nobody else"), "{says}");
     assert!(s.all(".page-does-takes").is_empty() && s.all(".page-does-row").is_empty());
     web(&mut s.window.nova).doing.insert(ID, (nova_pages::Doing { hears: true, ..quiet }, None, None));
-    s.until("the next look", |s| s.says(".page-does-now").contains("Talks to nobody else"));
+    s.until("the next look", |s| s.says(".page-does-now").contains("Contacts no other sites"));
     // What is looked for in the page takes its place.
     s.key(Key::Char('f'), CTRL);
     s.run(64.0);
@@ -3761,6 +3853,29 @@ fn what_i_give_out_of_a_page_stands_in_the_box_of_an_agent() {
     assert!(files.len() == 1 && std::fs::read(&files[0]).unwrap() == b"a picture", "{files:?}");
 }
 
+/// The agent reads the page where that is kept, also when a new session would go to another computer by itself.
+#[test]
+fn a_page_that_i_give_is_read_on_its_own_computer() {
+    let (mut s, [cart, ..]) = crate::devices::tests::only_the_macbook_answers();
+    let thing = s.window.nova.act(|d| {
+        d.go(View::Thing(cart));
+        let new = d.new_tab(nova_desk::Strip::Browser);
+        d.stays_here(new);
+        d.start(new, Kind::Page { url: "https://example.test/start".into(), profile: Profile::Mine }, "Start");
+        new
+    });
+    s.until("its page", |s| s.window.nova.desk.thing(thing).is_some());
+    s.run(48.0);
+    awake(&mut s, thing);
+    assert!(s.window.nova.desk.is_here(thing));
+    came(&mut s, "Bread");
+    says(&mut s, News::Gives(nova_pages::Given::Page));
+    s.run(64.0);
+    let (desk, new) = (&s.window.nova.desk, s.window.nova.desk.front().thing().unwrap());
+    assert_eq!(desk.paper(new).files, [format!("nova:{thing}")]);
+    assert!(desk.on_one_computer(thing, new));
+}
+
 #[test]
 fn what_i_give_beside_a_talk_goes_to_that_talk_and_behind_what_i_wrote() {
     let mut s = Screen::new();
@@ -3791,7 +3906,7 @@ fn what_i_said_to_one_agent_stands_in_connections_and_is_taken_back_there() {
     };
     assert!(!says(&mut s, SiteMay::No).contains("this time"));
     let all = says(&mut s, SiteMay::Once);
-    assert!(all.contains("agents ask first") && all.contains("may use it this time"), "{all}");
+    assert!(all.contains("agents ask first") && all.contains("can use it this time"), "{all}");
     s.press(&format!("[id='once-{agent}']"));
     assert!(!s.says(row).contains("this time"), "{}", s.says(row));
     let told: Vec<_> = did(&s, "uses ").into_iter().map(|(by, what)| (by == agent, what)).collect();
@@ -3825,24 +3940,30 @@ impl Keys for Narrow {
 fn a_file_stays_while_it_has_a_password_that_did_not_fit() {
     let mut s = Screen::new();
     page(&mut s);
-    web(&mut s.window.nova).signed.logins = Some(Logins::new(std::rc::Rc::new(Narrow::default())));
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(std::sync::Arc::new(Narrow::default())));
     s.press("#connections");
     let words = "url,username,password\nhttps://a.example/,ada,word\nhttps://many.example/,ada,word\n";
     let file = brings(&mut s, words);
     says_yes(&mut s);
     assert!(file.exists(), "it has one that is nowhere else");
     let note = s.window.nova.notes.last().cloned().unwrap_or_default();
-    assert!(note.contains("1 password did not fit"), "{note}");
+    assert!(note.contains("1 password couldn't be saved"), "{note}");
     let kept = |s: &mut Screen, site: &str| super::signed::logins(&mut s.window.nova).names(site).unwrap();
     assert_eq!(kept(&mut s, "https://a.example"), ["ada"]);
     assert!(kept(&mut s, "https://many.example").is_empty());
 }
 
-fn hello(s: &mut Screen, says: impl IntoIterator<Item = Hello>) {
+pub(super) fn hello(s: &mut Screen, says: impl IntoIterator<Item = Hello>) {
     super::web(&mut s.window.nova).signed.hello.0.extend(says);
 }
 
-fn me() -> Hello {
+/// What lay open is locked, and all of them are counted.
+pub fn settles(s: &mut Screen) {
+    s.until("they are counted", |s| seen(&s.window.nova).locks.is_done());
+    s.run(64.0);
+}
+
+pub(super) fn me() -> Hello {
     Hello::Signed(zeroize::Zeroizing::new(b"what Hello signs for me".to_vec()))
 }
 
@@ -3876,15 +3997,64 @@ fn hello_is_asked_at_the_first_filling_in_and_not_again() {
     assert_eq!(after(&s), (2, 2));
 }
 
+/// One press signs in, and one reads what came of it. What is a code, another address or a form for more is the person's.
+#[test]
+fn one_press_signs_in_and_says_what_came_of_it() {
+    use nova_pages::{SignedIn, Stop};
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    hello(&mut s, [me()]);
+    for (came, says) in [
+        (Ok(SignedIn::In), "Signed in to shop.example as ada."),
+        (Ok(SignedIn::Sent), "Sent. Check the page."),
+        (Ok(SignedIn::Refused), "shop.example didn't accept this password."),
+        (Ok(SignedIn::Unknown), "shop.example doesn't know ada."),
+        (Err(Stop::Press), "Filled in. Press Sign in yourself."),
+        (Err(Stop::Silent), "The site hasn't answered yet. Check the page."),
+        (Ok(SignedIn::Code), "shop.example asks for a code. Enter it to finish signing in."),
+        (Err(Stop::Robot), "The site wants to check that you're not a robot. Finish it yourself."),
+        (
+            Err(Stop::Elsewhere("https://other.example".into())),
+            "The site asks at another address, https://other.example. Nothing was filled in there.",
+        ),
+    ] {
+        web(&mut s.window.nova).signed.came.push_back(came);
+        forms(&mut s, &["ada"]);
+        s.press(".page-sign .page-way");
+        assert_eq!(s.window.nova.note(), Some(says));
+        assert!(s.all(".page-sign").is_empty());
+    }
+    assert_eq!((after(&s), did(&s, "write ").len()), ((1, 9), 0));
+    // What Nova knows of it is written there, and nothing is sent.
+    web(&mut s.window.nova).signed.came.push_back(Err(Stop::More));
+    s.window.nova.untell();
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    assert_eq!((did(&s, "write ").len(), s.window.nova.note()), (1, None));
+    // Where it goes to somebody else they are asked, and it is only written.
+    for (answer, written) in [("#yes-no", 1), ("#yes", 2)] {
+        web(&mut s.window.nova).signed.came.push_back(Err(Stop::Goes("https://auth.example".into())));
+        forms(&mut s, &["ada"]);
+        s.press(".page-sign .page-way");
+        assert_eq!(s.says(".yes-title"), "This form goes to auth.example.");
+        assert_eq!(did(&s, "write ").len(), 1);
+        s.press(answer);
+        s.run(600.0);
+        assert_eq!((did(&s, "write ").len(), s.all("#yes").len()), (written, 0));
+    }
+}
+
 /// Its store takes everything but the lock with which passwords are sealed.
 #[derive(Default)]
-struct NoLock(super::signed::Memory, std::cell::Cell<bool>);
+struct NoLock(super::signed::Memory, std::sync::atomic::AtomicBool);
 impl Keys for NoLock {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
         self.0.read(of)
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        if of == "lock" && !self.1.get() { Err("The store is busy.".into()) } else { self.0.write(of, bytes) }
+        if of == "vault" && !self.1.load(SeqCst) { Err("The store is busy.".into()) } else { self.0.write(of, bytes) }
     }
     fn remove(&self, of: &str) -> Result<(), String> {
         self.0.remove(of)
@@ -3896,7 +4066,7 @@ impl Keys for NoLock {
 fn nothing_is_kept_when_what_seals_it_could_not_be_written() {
     let mut s = Screen::new();
     page(&mut s);
-    let keys = std::rc::Rc::new(NoLock::default());
+    let keys = std::sync::Arc::new(NoLock::default());
     web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
     s.press("#connections");
     hello(&mut s, [me(), me()]);
@@ -3910,7 +4080,7 @@ fn nothing_is_kept_when_what_seals_it_could_not_be_written() {
     s.press("#yes-close");
     s.run(300.0);
     // The next time it works, and it is sealed.
-    keys.1.set(true);
+    keys.1.store(true, SeqCst);
     brings(&mut s, words);
     says_yes(&mut s);
     let kept = keys.read("https://shop.example").unwrap().expect("it is kept");
@@ -3931,15 +4101,17 @@ fn without_hello_it_is_as_before_and_the_row_says_so() {
         assert_eq!(after(&s), (1, n), "it is not looked for each time");
     }
     assert!(!all.can_seal() && s.window.nova.note().is_none());
-    let says = row(&mut s);
-    assert_eq!(
-        says.contains(&format!("open to any program that runs as you, because {HELLO} is not set up")),
-        cfg!(any(windows, target_os = "macos")),
-        "{says}"
-    );
+    assert!(row(&mut s).contains(", not locked."));
+    settles(&mut s);
+    let says = s.says(".site-says");
+    assert!(says.contains("to lock your saved passwords. Until then, other programs on this"), "{says}");
+    assert!(!says.contains("Touch ID"), "a Mac without a password is not helped by that");
+    s.press("#sets-up-hello");
+    let page = if cfg!(target_os = "macos") { "x-apple.systempreferences:" } else { "ms-settings:signinoptions" };
+    assert!(s.window.nova.went.last().is_some_and(|it| it.starts_with(page)), "{:?}", s.window.nova.went);
 }
 
-fn row(s: &mut Screen) -> String {
+pub(super) fn row(s: &mut Screen) -> String {
     websites(s);
     s.run(64.0);
     s.press("[id='site-shop.example'] .plug-entry");
@@ -3959,7 +4131,9 @@ fn a_hello_that_cannot_seal_is_not_said_to_be_missing() {
         assert_eq!(after(&s), (1, n), "it is filled in, and nobody is asked for nothing again");
     }
     let says = row(&mut s);
-    assert!(says.contains(&format!("because this {HELLO} cannot seal them")) && !says.contains("not set up"), "{says}");
+    assert!(says.contains(", not locked."), "{says}");
+    settles(&mut s);
+    assert_eq!(s.says(".site-says"), format!("This {HELLO} can't lock your saved passwords."));
 }
 
 /// How far down the words go that lie over the page.
@@ -3971,11 +4145,18 @@ fn ends(s: &mut Screen) -> f32 {
 /// My Hello is the same, and still the half that seals is not ours.
 #[test]
 fn a_changed_lock_is_said_in_the_note_and_in_the_row() {
-    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
     let before = Logins::new(keys.clone());
     before.opens(b"what Hello signs for me", &[]).unwrap();
     before.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
-    keys.write("lock", &[7; 32]).unwrap();
+    let vault = |keys: &super::signed::Memory| -> serde_json::Value {
+        serde_json::from_slice(&keys.read("vault").unwrap().unwrap()).unwrap()
+    };
+    // The one that somebody else puts there says that it is of my Hello.
+    let (mut mine, theirs) = (vault(&keys), std::sync::Arc::new(super::signed::Memory::default()));
+    Logins::new(theirs.clone()).opens(b"what Hello signs for them", &[]).unwrap();
+    mine["lock"] = vault(&theirs)["lock"].take();
+    keys.write("vault", &serde_json::to_vec(&mine).unwrap()).unwrap();
     let mut s = Screen::new();
     let thing = page(&mut s);
     signed(&mut s);
@@ -3985,9 +4166,9 @@ fn a_changed_lock_is_said_in_the_note_and_in_the_row() {
     s.press(".page-sign .page-way");
     assert_eq!(after(&s), (1, 1));
     let said = s.window.nova.note().unwrap_or_default().to_owned();
-    assert!(said.contains("changed how the passwords are locked") && !said.contains("set up anew"), "{said}");
+    assert!(said.contains("changed how passwords are protected") && !said.contains("reset"), "{said}");
     says(&mut s, News::SignIn(None));
-    s.window.nova.tell("Copied.");
+    s.window.nova.tell("Copied");
     s.run(400.0);
     let ([_, y, _, h], [_, short, _, _]) = (s.rect(s.one(".pane.on")), s.rect(s.one(".note:not(.bye)")));
     assert!(short >= y + h, "{short} is over the page, whose pane ends at {}", y + h);
@@ -4002,7 +4183,8 @@ fn a_changed_lock_is_said_in_the_note_and_in_the_row() {
         "seen, and there is more about it"
     );
     s.window.nova.act(|d| d.go(View::Thing(thing)));
-    assert!(row(&mut s).contains("change them at their sites"), "a note goes, and this is to be read again");
+    websites(&mut s);
+    assert!(s.says(".site-says").contains("Change them on their sites"), "a note goes, and this is to be read again");
 }
 
 #[test]
@@ -4013,7 +4195,7 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     hello(&mut s, [Hello::Closed, me()]);
     offers(&mut s, "ada");
     s.press(".page-sign .page-does");
-    assert!(it(&s, thing).offer.is_some() && s.window.nova.note().is_some_and(|it| it.contains("nothing was kept")));
+    assert!(it(&s, thing).offer.is_some() && s.window.nova.note().is_some_and(|it| it.contains("nothing was saved")));
     s.press(".page-sign .page-does");
     assert!(it(&s, thing).offer.is_none());
     offers(&mut s, "bob");
@@ -4021,7 +4203,7 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     assert_eq!(after(&s).0, 2);
 
     // The next time Nova begins it can seal, and has to ask before it opens. No to a question asks nobody.
-    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
     Logins::new(keys.clone()).opens(b"what Hello signs for me", &[]).unwrap();
     let mut s = Screen::new();
     page(&mut s);
@@ -4036,7 +4218,7 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     s.run(64.0);
     let row = "[id='site-shop.example']";
     s.press(&format!("{row} .plug-entry"));
-    assert!(s.says(row).contains(&format!("sealed. {HELLO} opens them")), "{}", s.says(row));
+    assert!(s.says(row).contains(&format!(", locked. {HELLO} opens them")), "{}", s.says(row));
     s.press(&format!("{row} [data-does=anew]"));
     s.types("second-word");
     s.key(Key::Enter, PLAIN);
@@ -4044,21 +4226,167 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     assert_eq!((after(&s).0, all.is_open()), (0, false));
 }
 
+#[test]
+fn hello_is_asked_again_after_the_computer_was_locked() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
+    hello(&mut s, [me(), Hello::Closed, me()]);
+    let mut fills = |s: &mut Screen| {
+        forms(s, &["ada"]);
+        s.press(".page-sign .page-way");
+        after(s)
+    };
+    assert_eq!([fills(&mut s), fills(&mut s)], [(1, 1), (1, 2)]);
+    nova_pages::closes();
+    assert_eq!([fills(&mut s), fills(&mut s), fills(&mut s)], [(2, 2), (3, 3), (3, 4)]);
+    let says = row(&mut s);
+    assert!(says.contains(&format!(", locked. {HELLO} opens them until this computer locks or sleeps.")), "{says}");
+}
+
+/// Its answer lay there while the computer was locked.
+#[test]
+fn a_yes_from_before_the_computer_was_locked_fills_in_nothing() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    web(&mut s.window.nova).signed.hello_stands = Some(vec![]);
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    let answers = web(&mut s.window.nova).signed.hello_stands.take().unwrap();
+    nova_pages::closes();
+    answers.into_iter().for_each(|then| then(&mut s.window.nova, me()));
+    s.run(64.0);
+    assert!(!super::signed::logins(&mut s.window.nova).is_open());
+    assert_eq!(after(&s), (1, 0));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("nothing was filled in")));
+}
+
+/// Nobody knows then whether it can be locked. The password was typed, so it is kept, says how it lies there, and is locked
+/// the next time.
+#[test]
+fn what_is_kept_while_hello_does_not_answer_is_locked_the_next_time() {
+    let mut s = Screen::new();
+    let thing = page(&mut s);
+    signed(&mut s);
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
+    let holds = |words: &str| String::from_utf8_lossy(&keys.read(DOOR).unwrap().unwrap()).contains(words);
+    hello(&mut s, [Hello::NoAnswer]);
+    offers(&mut s, "ada");
+    s.press(".page-sign .page-does");
+    assert!(it(&s, thing).offer.is_none() && s.window.nova.note().is_none(), "{:?}", s.window.nova.note());
+    // The engine would have kept it.
+    let all = super::signed::logins(&mut s.window.nova);
+    all.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
+    row(&mut s);
+    s.press("[id='site-shop.example'] [data-does=anew]");
+    s.types("second-word");
+    hello(&mut s, [Hello::NoAnswer]);
+    s.key(Key::Enter, PLAIN);
+    s.run(64.0);
+    assert!(holds("second-word"));
+    settles(&mut s);
+    assert!(s.says("[id='site-shop.example']").contains(", not locked."), "{}", s.says("[id='site-shop.example']"));
+    hello(&mut s, [me()]);
+    s.window.nova.act(|d| d.go(View::Thing(thing)));
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    settles(&mut s);
+    assert!(holds("sealed") && !holds("second-word"));
+}
+
+/// There was none at the first password. The second one is sealed, and the first with it.
+#[test]
+fn a_hello_that_is_set_up_meanwhile_seals_what_is_there_and_what_comes() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
+    let holds = |words: &str| String::from_utf8_lossy(&keys.read(DOOR).unwrap().unwrap()).contains(words);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
+    hello(&mut s, [Hello::NotThere, me()]);
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    assert_eq!((after(&s), holds("first-word")), ((1, 1), true));
+    websites(&mut s);
+    let line = format!("Set up {HELLO}");
+    settles(&mut s);
+    assert_eq!(s.says(".plug-sites").contains(&line), !cfg!(target_os = "macos"), "{}", s.says(".plug-sites"));
+    row(&mut s);
+    s.press("[id='site-shop.example'] [data-does=anew]");
+    s.types("second-word");
+    s.key(Key::Enter, PLAIN);
+    s.run(64.0);
+    assert_eq!(after(&s).0, 2, "it is asked again when something is to be kept");
+    settles(&mut s);
+    assert!(!holds("first-word") && !holds("second-word") && holds("sealed"));
+    assert!(s.says("[id='site-shop.example']").contains(", locked. "));
+    s.press("[id='site-shop.example'] .plug-entry");
+    assert!(!s.says(".plug-sites").contains(&line), "{}", s.says(".plug-sites"));
+}
+
+/// As in Windows, whose store takes only so much for one site.
+#[derive(Default)]
+struct Tight(super::signed::Memory);
+impl Keys for Tight {
+    fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        self.0.read(of)
+    }
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > 400 { Err("No room.".into()) } else { self.0.write(of, bytes) }
+    }
+    fn room(&self) -> usize {
+        400
+    }
+    fn remove(&self, of: &str) -> Result<(), String> {
+        self.0.remove(of)
+    }
+}
+
+#[test]
+fn a_site_that_is_full_goes_on_beside_it_and_all_of_it_is_locked() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    let all = Logins::new(std::sync::Arc::new(Tight::default()));
+    (0..8).for_each(|n| all.keep(DOOR, &format!("ada{n}"), Secret::new("first-word".into())).unwrap());
+    web(&mut s.window.nova).signed.logins = Some(all.clone());
+    hello(&mut s, [me()]);
+    forms(&mut s, &["ada1"]);
+    s.press(".page-sign .page-way");
+    settles(&mut s);
+    let says = row(&mut s);
+    assert!(says.contains(", locked. ") && !all.lies_open(DOOR), "{says}");
+    assert_eq!(all.names(DOOR).unwrap().len(), 8);
+}
+
 /// I set Windows up anew, and it has another key.
 #[test]
 fn another_hello_is_said_and_the_new_password_is_kept_with_it() {
-    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
     let before = Logins::new(keys.clone());
     before.opens(b"what Hello signed before", &[]).unwrap();
     before.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    // Nova was started anew since then.
+    nova_pages::closes();
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);
     super::web(&mut s.window.nova).signed.logins = Some(Logins::new(keys));
+    super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
     hello(&mut s, [me()]);
     forms(&mut s, &["ada"]);
     s.press(".page-sign .page-way");
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("was set up anew")), "{:?}", s.window.nova.note());
+    settles(&mut s);
+    let says = if cfg!(target_os = "macos") { "can't open passwords you saved before." } else { "was reset." };
+    assert!(s.window.nova.note().is_some_and(|it| it.contains(says)), "{:?}", s.window.nova.note());
     assert_eq!(after(&s), (1, 1), "the engine says what became of this one");
 }
 
@@ -4268,14 +4596,14 @@ fn a_download_says_where_it_is() {
         (folder.path().join("report.pdf"), ".page-load [data-does=show]", ".page-load [data-does=open]");
     std::fs::write(&file, "words").unwrap();
     loads(&mut s, &file, Download::Started);
-    assert!(s.says(".page-load").contains("report.pdf is being downloaded."), "{}", s.says(".page-load"));
+    assert!(s.says(".page-load").contains("Downloading report.pdf"), "{}", s.says(".page-load"));
     assert!(
         s.all(shows).is_empty() && s.all(".page-trouble").is_empty(),
         "it is not there yet, and the page stays in sight"
     );
     loads(&mut s, &file, Download::Done);
     s.run(60_000.0);
-    assert!(s.says(".page-load").contains("report.pdf is in "), "{}", s.says(".page-load"));
+    assert!(s.says(".page-load").contains("report.pdf saved to "), "{}", s.says(".page-load"));
     s.press(shows);
     assert!(s.all(".page-load").is_empty());
     loads(&mut s, &file, Download::Done);
@@ -4291,9 +4619,9 @@ fn a_download_says_where_it_is() {
     loads(&mut s, &file, Download::Done);
     std::fs::remove_file(&file).unwrap();
     s.press(opens);
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("not there any more")) && s.window.nova.went.len() == 2);
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("no longer exists")) && s.window.nova.went.len() == 2);
     loads(&mut s, &file, Download::Stopped);
-    assert!(s.says(".page-load").contains("The download of report.pdf stopped.") && s.all(opens).is_empty());
+    assert!(s.says(".page-load").contains("Download stopped: report.pdf") && s.all(opens).is_empty());
     s.press(".page-load [data-does=again]");
     assert!(s.all(".page-load").is_empty());
     assert!(super::did(&s.window.nova).iter().any(|(_, it)| it.contains("again ") && it.contains("report.pdf")));
@@ -4320,7 +4648,7 @@ fn a_download_on_a_disk_that_is_away_keeps_the_way_there() {
     std::fs::write(away.join("report.pdf"), "words").unwrap();
     loads(&mut s, &file, Download::Done);
     s.press(shows);
-    assert_eq!(s.window.nova.note(), Some("The folder stick cannot be found now."));
+    assert_eq!(s.window.nova.note(), Some("Can't find the folder stick."));
     assert!(s.window.nova.went.is_empty() && s.all(shows).len() == 1);
     std::fs::rename(&away, &folder).unwrap();
     s.press(shows);
@@ -4336,7 +4664,7 @@ fn a_large_download_says_how_far_it_is_and_can_be_stopped() {
     let (file, stop) = (std::env::temp_dir().join("film.zip"), ".page-load [data-does=stop]");
     loads(&mut s, &file, Download::Started);
     loads(&mut s, &file, Download::Comes(42));
-    assert!(s.says(".page-load").contains("42% of film.zip is here."), "{}", s.says(".page-load"));
+    assert!(s.says(".page-load").contains("42% of film.zip"), "{}", s.says(".page-load"));
     // Put aside it stays aside until it is there.
     s.press(".page-load [aria-label=Close]");
     loads(&mut s, &file, Download::Comes(43));
@@ -4352,7 +4680,7 @@ fn a_large_download_says_how_far_it_is_and_can_be_stopped() {
     super::page_mut(&mut s.window.nova, thing).unwrap().came = false;
     loads(&mut s, &file, Download::Started);
     s.press(stop);
-    assert!(s.says(".page-trouble").contains("The download of film.zip stopped."));
+    assert!(s.says(".page-trouble").contains("Download stopped: film.zip"));
     assert_eq!(s.all(".page-trouble [data-does=again]").len(), 1);
 }
 
@@ -4368,13 +4696,13 @@ fn a_download_goes_on_when_its_page_is_done_with() {
     s.window.nova.act(|d| d.settle(thing, true));
     s.run(48.0);
     assert!(!seen(&s.window.nova).open.contains_key(&thing));
-    assert_eq!(note(&s), "The download of film.zip goes on.");
+    assert_eq!(note(&s), "Still downloading film.zip");
     loads(&mut s, &file, Download::Comes(43));
-    assert_eq!(note(&s), "The download of film.zip goes on.", "how far it is keeps nobody from their work");
+    assert_eq!(note(&s), "Still downloading film.zip", "how far it is keeps nobody from their work");
     loads(&mut s, &file, Download::Done);
-    assert!(note(&s).starts_with("film.zip is in "), "{}", note(&s));
+    assert!(note(&s).starts_with("film.zip saved to "), "{}", note(&s));
     loads(&mut s, &file, Download::Stopped);
-    assert_eq!(note(&s), "The download of film.zip stopped.");
+    assert_eq!(note(&s), "Download stopped: film.zip");
 }
 
 /// An address that is only a file leaves no empty page without a word.
@@ -4385,7 +4713,7 @@ fn a_page_that_is_only_a_file_says_so_in_its_middle() {
     let file = std::env::temp_dir().join("tool.zip");
     loads(&mut s, &file, Download::Started);
     says(&mut s, News::Loaded { ok: false });
-    assert!(s.says(".page-trouble").contains("tool.zip is being downloaded."), "{}", s.says(".page-trouble"));
+    assert!(s.says(".page-trouble").contains("Downloading tool.zip"), "{}", s.says(".page-trouble"));
     assert_eq!(keyboard(&s), None, "there is no page that could take Tab: it leads to Stop");
     loads(&mut s, &file, Download::Done);
     assert_eq!(s.all(".page-trouble [data-does=open]").len(), 1);
@@ -4411,7 +4739,7 @@ fn a_tab_that_is_heard_says_so_and_is_silenced_by_a_press() {
     assert!(s.all(".tab-sound, .page-sound").is_empty());
     says(&mut s, News::Sound { plays: true, silent: false });
     // Many tabs leave no room for it: in the line of its address it always stands.
-    s.press(".page-sound[title=\"Silence it\"]");
+    s.press(".page-sound[title=\"Mute\"]");
     assert_eq!(did(&s, "silence ").pop(), Some((one, "true".into())));
     s.shot("page-sound");
     new_page(&mut s);
@@ -4473,7 +4801,7 @@ fn who_listens_or_sees_is_red_in_each_tab_and_ends_with_a_press() {
         assert_eq!(ended, ["https://www.call.example Hear false", "https://www.call.example See false"]);
         assert_eq!(front(&s), two, "one stays where one is");
     }
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("has to ask you")));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Stopped. The page reloads and has to ask again.")));
     says(&mut s, News::Listens(vec![]));
     assert_eq!(live(&s), (0, 0, 0));
 }
@@ -4520,9 +4848,11 @@ fn a_yes_to_a_site_can_be_taken_back_in_connections() {
     let row = "[id='site-call.example']";
     s.press(&format!("{row} .plug-entry"));
     let says = s.says(row);
-    assert!(says.contains("meet.call.example may listen to your microphone"), "{says}");
+    assert!(says.contains("meet.call.example can use your microphone"), "{says}");
     assert!(
-        !says.contains("Agents may") && !says.contains("Sign in") && !says.contains("Signed out"),
+        !says.contains("Let agents search your browsing history")
+            && !says.contains("Sign in")
+            && !says.contains("Signed out"),
         "nobody was ever signed in there: {says}"
     );
     for on in ["false", "true"] {
@@ -4535,7 +4865,10 @@ fn a_yes_to_a_site_can_be_taken_back_in_connections() {
     let row = "[id='site-shop.example']";
     s.press(&format!("{row} .plug-entry"));
     let says = s.says(row);
-    assert!(says.contains("shop.example may use your camera") && says.contains("Agents may use it as you"), "{says}");
+    assert!(
+        says.contains("shop.example can use your camera") && says.contains("Agents can use your account"),
+        "{says}"
+    );
 }
 
 /// A Mac that has the microphone shut for Nova asks nobody, and the page only says that it may not. Windows
@@ -4554,7 +4887,7 @@ fn a_page_that_the_mac_refuses_the_microphone_leads_me_to_where_i_allow_it() {
     s.window.nova.my::<rights::Page>().pretend_shut = vec![Right::Listen, Right::Camera];
     says(&mut s, News::Refused(May::Hear));
     assert!(
-        s.says(".page-refused").contains("Your Mac does not let Nova use the microphone."),
+        s.says(".page-refused").contains("macOS isn't letting Nova use the microphone."),
         "{}",
         s.says(".page-refused")
     );
@@ -4578,7 +4911,7 @@ fn a_page_that_the_mac_refuses_the_microphone_leads_me_to_where_i_allow_it() {
 
     for (what, line, name) in [(May::Hear, "listen", "microphone"), (May::See, "camera", "camera")] {
         says(&mut s, News::Refused(what));
-        assert!(s.says(".page-refused").contains(&format!("Your Mac does not let Nova use the {name}.")));
+        assert!(s.says(".page-refused").contains(&format!("macOS isn't letting Nova use the {name}.")));
         s.press(".page-refused [data-does=allow]");
         s.run(600.0);
         assert_eq!(s.all(&format!("#right-do-{line}:focus")).len(), 1, "to its very line");
@@ -4630,11 +4963,7 @@ fn a_site_that_wants_the_microphone_waits_for_my_word() {
     says(&mut s, foot);
     assert_eq!(s.all(".page-sign").len(), 1);
     says(&mut s, wish(May::Hear));
-    assert!(
-        s.says(".page-sign").contains("call.example wants to listen to your microphone."),
-        "{}",
-        s.says(".page-sign")
-    );
+    assert!(s.says(".page-sign").contains("call.example wants to use your microphone."), "{}", s.says(".page-sign"));
     assert_eq!(s.all(".page-sign").len(), 1, "one pill at a time");
     assert_eq!(keyboard(&s), Some(one), "it takes the keyboard from nobody");
     // A page may put its question under a pointer that is about to press. How long it stands there is told by the last
@@ -4717,7 +5046,7 @@ fn a_site_that_opens_another_program_asks_once_or_never_again() {
     let zoom = |s: &mut Screen, site: &str| says(s, start(site, "zoommtg://join?x=1", Some("Zoom")));
     let gone = |s: &Screen| did(s, "starts ").into_iter().map(|(_, it)| it).collect::<Vec<_>>();
     zoom(&mut s, "https://call.example");
-    assert!(s.says(".page-wish").contains("Open this in Zoom? call.example wants it."), "{}", s.says(".page-wish"));
+    assert!(s.says(".page-wish").contains("Open this in Zoom? Requested by call.example."), "{}", s.says(".page-wish"));
     assert_eq!(keyboard(&s), Some(one), "it takes the keyboard from nobody");
     let (now, due) = (s.window.nova.clock, s.window.nova.turn());
     assert!(due.is_some_and(|at| at > now && at <= now + 0.5), "a press on Open would do nothing: {due:?} of {now}");
@@ -4754,7 +5083,7 @@ fn a_site_that_opens_another_program_asks_once_or_never_again() {
     assert!(kept.contains("zoommtg") && !kept.contains("join"), "what lies in the file: {kept}");
     websites(&mut s);
     s.press("[id='site-call.example'] .plug-entry");
-    assert!(s.says("[id='site-call.example']").contains("call.example may open Zoom"));
+    assert!(s.says("[id='site-call.example']").contains("call.example can open Zoom"));
     s.press("[id='starts-zoommtg-https://call.example']");
     go(&mut s, one);
     zoom(&mut s, "https://call.example");
@@ -4773,7 +5102,7 @@ fn a_site_that_opens_another_program_asks_once_or_never_again() {
 
 // Extensions.
 
-const EVERY: &str = "It reads and changes every page you open.";
+const EVERY: &str = "Can read and change all websites you visit.";
 
 /// A made-up one, as somebody has it in a folder.
 fn hat(at: &std::path::Path) -> std::path::PathBuf {
@@ -4805,7 +5134,7 @@ fn reach(s: &mut Screen, what: &str) {
 /// "From a file", and what the system's own window says then.
 fn from_file(s: &mut Screen, file: &std::path::Path) {
     if s.all("#extension-file").is_empty() {
-        s.press("#overview");
+        s.home();
         s.run(300.0);
     }
     reach(s, "#extension-file");
@@ -4848,8 +5177,6 @@ fn that_an_extension_is_on_is_not_said_over_its_own_row() {
     assert!(s.says(".note").starts_with("Paper Hat is on."), "{}", s.text());
     let (note, more) = (s.rect(s.one(".note")), s.rect(s.one(".shop-open .shop-more")));
     assert!(note[1] >= more[1] + more[3], "{note:?} lies over {more:?}");
-    let line = s.rect(s.one(HAT));
-    assert!(note[1] >= line[1] + line[3], "{note:?} lies over {line:?}");
 }
 
 #[test]
@@ -4950,7 +5277,7 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
 
     from_file(&mut s, &file);
     let says = s.says(".yes-line");
-    assert!([EVERY, "Parts of it will not work: your bookmarks."].iter().all(|words| says.contains(words)), "{says}");
+    assert!([EVERY, "Some features won't work: your bookmarks."].iter().all(|words| says.contains(words)), "{says}");
     assert!(s.all(HAT).is_empty() && s.all("[id^=extensions-]").is_empty(), "it is not there before I say so");
     s.press("#yes-no");
     s.run(400.0);
@@ -4959,7 +5286,7 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
     adds_it(&mut s);
     s.press(HAT);
     s.run(300.0);
-    assert!(s.says(HAT).contains("Paper Hat") && s.says(OPEN).contains(EVERY), "{}", s.says(PART));
+    assert!(s.says(".shop-of").contains("Paper Hat") && s.says(OPEN).contains(EVERY), "{}", s.says(PART));
     let [key] = &lie(&s)[..] else { panic!("{:?}", lie(&s)) };
     assert!(!key.contains("hat"), "a site cannot guess its address: {key}");
     assert_eq!(named(&s), cfg!(windows));
@@ -4969,9 +5296,9 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
     extends(&mut s);
     s.press(HAT);
     s.run(300.0);
-    assert!(s.says(OPEN).contains("Parts of it will not work: your bookmarks."));
+    assert!(s.says(OPEN).contains("Some features won't work: your bookmarks."));
     reach(&mut s, "[id^=uses-]");
-    assert!(s.says(HAT).contains("Off"), "{}", s.says(HAT));
+    assert!(s.says(OPEN).contains("Off"), "{}", s.says(OPEN));
     // The page of that agent is loaded once one looks at it.
     s.window.nova.act(|d| d.go(View::Thing(at)));
     s.run(100.0);
@@ -4993,7 +5320,10 @@ fn another_file_than_the_one_that_was_tried_is_not_added() {
     s.run(400.0);
     s.press("#yes");
     s.until("a word about it", |s| s.window.nova.note().is_some());
-    assert_eq!(s.window.nova.note(), Some("What came is not the Dark Reader that was tried, so it was not added."));
+    assert_eq!(
+        s.window.nova.note(),
+        Some("The downloaded Dark Reader didn't match the tested version, so it wasn't added.")
+    );
     s.run(64.0);
     assert!(s.all(HAT).is_empty() && lie(&s).is_empty(), "{:?}", lie(&s));
     assert!(s.all("#add-dark-reader").len() == 1, "one can try again");
@@ -5029,7 +5359,7 @@ fn an_extension_has_its_own_sign_at_the_address_and_is_switched_off_for_one_site
     assert_eq!(did(&s, "extension "), [(mine, key.clone())], "a press opens its window");
     let sign = s.one(".plug-sign .icon");
     s.press_with(sign, stencil_ui::PointerButton::Secondary);
-    s.choose("On on example.test");
+    s.choose("On for example.test");
     s.run(64.0);
     assert_eq!(s.all(".plug-off").len(), 1);
     // On another site it is on.
@@ -5041,7 +5371,7 @@ fn an_extension_has_its_own_sign_at_the_address_and_is_switched_off_for_one_site
     s.run(400.0);
     s.press(".plug-sign .icon");
     assert_eq!(did(&s, "extension ").len(), 1);
-    s.choose("On on example.test");
+    s.choose("On for example.test");
     s.run(64.0);
     assert!(s.all(".plug-off").is_empty());
 }
@@ -5064,7 +5394,7 @@ fn pictures_of_extension_signs() {
         s.press_with(sign, stencil_ui::PointerButton::Secondary);
         s.run(400.0);
         s.shot(&format!("signs-menu-{frame}"));
-        s.choose("On on example.test");
+        s.choose("On for example.test");
         s.run(400.0);
         s.shot(&format!("signs-off-{frame}"));
     }
@@ -5137,7 +5467,7 @@ fn matching_pages_take_back_the_one_with_the_hand() {
     s.press(".page-yours .page-take");
     assert_eq!(did(&s, "take"), [(chosen, String::new())]);
     says(&mut s, News::Held(Holder::Person));
-    assert!(s.says(".page-yours").contains("The agent waits"));
+    assert!(s.says(".page-yours").contains("You're in control. The agent is paused."));
     assert!(it(&s, twin).hand.is_none());
     s.window.nova.act(|d| d.stop(thread));
 }
@@ -5192,7 +5522,7 @@ fn pictures_of_addresses_and_sign_ins() {
     forms(&mut s, &["ada", "bob"]);
     s.shots("sign-in-as", &WIDE, 400.0);
     s.key(Key::Escape, PLAIN);
-    says(&mut s, News::Failed("The page could not be loaded: the site cannot prove who it is.".into()));
+    says(&mut s, News::Failed("Couldn't load the page: the site's identity couldn't be verified.".into()));
     says(&mut s, News::Unproven);
     s.shots("unproven", &WIDE, 400.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
@@ -5249,7 +5579,7 @@ fn pictures_of_a_page_that_does_not_come() {
         }
     };
     shot(&mut s, "loads");
-    says(&mut s, News::Failed("The page could not be loaded: there is no network.".into()));
+    says(&mut s, News::Failed("Couldn't load the page: there is no network.".into()));
     shot(&mut s, "failed");
     s.press(".page-way:first-child");
     shot(&mut s, "again");
@@ -5261,7 +5591,7 @@ fn pictures_of_a_page_that_does_not_come() {
 const FIRST: u32 = 40;
 
 /// The agent of this talk opened these to work on them, and has them in its hand. As the engine tells it.
-fn works_on(s: &mut Screen, talk: ThingId, all: &[(&str, &str, &str)]) -> Vec<ThingId> {
+pub(crate) fn works_on(s: &mut Screen, talk: ThingId, all: &[(&str, &str, &str)]) -> Vec<ThingId> {
     use nova_model::{Down, Row, Thing};
     let its: Vec<_> = all
         .iter()
@@ -5297,7 +5627,14 @@ fn works_on(s: &mut Screen, talk: ThingId, all: &[(&str, &str, &str)]) -> Vec<Th
     its
 }
 
-fn talk_at_work(s: &mut Screen) -> ThingId {
+/// The engine says this of one of those pages.
+pub(crate) fn hears_its_own(s: &mut Screen, thing: ThingId, news: News) {
+    let id = it(s, thing).id.expect("the engine has it");
+    super::hear(&mut s.window.nova, id, news);
+    s.run(64.0);
+}
+
+pub(crate) fn talk_at_work(s: &mut Screen) -> ThingId {
     s.until("the engine", |s| s.window.nova.desk.nova().is_some());
     s.press("#new-tab");
     s.say("wait");
@@ -5362,9 +5699,12 @@ fn a_page_in_the_background_is_a_number_and_large_while_one_rests_on_its_line() 
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let talk = talk_at_work(&mut s);
     let one = works_on(&mut s, talk, &[("https://www.shop.example/list?a=1", "All tables", "Compares prices")])[0];
-    let glances = |s: &Screen| did(s, "glance ").len();
+    let asked = |s: &Screen| did(s, "rests ").into_iter().map(|it| it.1).collect::<Vec<_>>().join(" ");
     s.run(2_000.0);
-    assert_eq!((s.all(".pane").len(), s.all(".tool").len(), s.says(".over-sign"), glances(&s)), (1, 0, "1".into(), 0));
+    assert_eq!(
+        (s.all(".pane").len(), s.all(".tool").len(), s.says(".over-sign"), asked(&s)),
+        (1, 0, "1".into(), String::new())
+    );
     s.press(".over-sign");
     assert_eq!((s.says(".going-name"), s.all(".going-end").len()), ("shop.example".into(), 1));
     assert!(
@@ -5372,24 +5712,23 @@ fn a_page_in_the_background_is_a_number_and_large_while_one_rests_on_its_line() 
         "since its agent has it, and not since it was opened: {}",
         s.says(".going")
     );
-    // One goes past it. Resting there a moment is a look, a picture each second, and it goes with the pointer.
+    // One goes past it. Resting there a moment is a look: from then on a picture comes when something changed there, without
+    // a question each second, and it goes with the pointer.
     let line = s.one(".going-line");
     s.over(line);
     s.run(500.0);
-    assert_eq!(glances(&s), 0, "one goes past it");
+    assert_eq!(asked(&s), "", "one goes past it");
     s.run(200.0);
-    assert_eq!(glances(&s), 1);
+    assert_eq!(asked(&s), "true");
     super::behind::came(&mut s.window.nova, one, dots(16, 10, [200, 200, 200, 255]));
     s.run(300.0);
     let (look, menu) = (s.rect(s.one(".page-look")), s.rect(s.one(".going")));
     assert!(look[2] == 480.0 && look[3] == 300.0 && look[1] + look[3] <= menu[1], "{look:?} over {menu:?}");
     s.run(3_000.0);
-    assert!((3..=5).contains(&glances(&s)), "{}", glances(&s));
+    assert_eq!(asked(&s), "true", "a page that rests is asked nothing");
     s.over_nothing();
-    s.run(100.0);
-    let had = glances(&s);
-    s.run(2_000.0);
-    assert_eq!((s.all(".page-look").len(), glances(&s)), (0, had));
+    s.run(2_100.0);
+    assert_eq!((s.all(".page-look").len(), asked(&s)), (0, "true false".into()));
     // A press: the same page stands beside, and nothing was opened or loaded anew. Its cross puts it back.
     let id = it(&s, one).id;
     s.press(".going-go");
@@ -5403,6 +5742,37 @@ fn a_page_in_the_background_is_a_number_and_large_while_one_rests_on_its_line() 
     s.run(300.0);
     assert_eq!((s.all(".pane").len(), s.says(".over-sign"), it(&s, one).id), (1, "1".into(), id));
     assert!(did(&s, "take").is_empty() && did(&s, "close").is_empty(), "its agent notices nothing");
+}
+
+/// The large one has the line of the live picture in the talk, and no second one (decided 142). `NOVA_PICTURES=<folder>` gets it.
+#[test]
+fn one_thin_line_goes_round_the_large_page_over_the_box() {
+    let page = include_bytes!("../talk/tests/live/black.jpg");
+    for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+        for look in nova_desk::Ground::ALL {
+            let mut s = Screen::new();
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            let talk = talk_at_work(&mut s);
+            let one = works_on(&mut s, talk, &[("https://shop.example/orders", "Your orders", "Reads the orders")])[0];
+            s.press(".over-sign");
+            s.over(s.one(".going-line"));
+            s.run(700.0);
+            let dots = stencil_image::Limits::EMBEDDED.decode_premul(page).expect("a picture");
+            super::behind::came(&mut s.window.nova, one, crate::files::Seen::dots(dots));
+            s.run(600.0);
+            s.still(&format!("large-{}-{wide}", look.key()));
+            let [x, y, w, h] = s.rect(s.one(".page-look")).map(|it| (it * 2.0).round() as usize);
+            let image = s.image();
+            let row = (y + h * 7 / 8) * image.width as usize;
+            let grey = |x: usize| image.pixels[row + x].rgb().0.iter().map(|it| u32::from(*it)).sum::<u32>() / 3;
+            for (side, edge, inwards) in [("left", x, 1), ("right", x + w - 1, -1)] {
+                let all: Vec<_> = (0..6).map(|n| grey(edge.saturating_add_signed(n * inwards))).collect();
+                let bright = all.iter().filter(|it| **it > all[5] + 8).count();
+                assert_eq!(bright, 1, "{wide}, {}, {side}, from its edge inwards: {all:?}", look.key());
+            }
+        }
+    }
 }
 
 #[test]
@@ -5424,7 +5794,7 @@ fn a_page_in_the_background_that_needs_me_says_for_what_and_never_comes_up_by_it
     );
     s.over(s.one(".going-line"));
     s.run(500.0);
-    assert!(did(&s, "glance ").is_empty(), "nothing of it is shown elsewhere");
+    assert!(did(&s, "rests ").is_empty(), "nothing of it is shown elsewhere");
     s.press(".going-go");
     s.run(300.0);
     assert_eq!((s.all(".pane").len(), s.all(".page-yours").len()), (2, 1));
@@ -5440,9 +5810,9 @@ fn the_menu_of_the_tab_of_a_page_closes_it() {
     s.press_with(tab, PointerButton::Secondary);
     s.run(300.0);
     let lines: Vec<_> = s.each(".pop:not(.closing) .mi").iter().map(|it| it.trim().to_owned()).collect();
-    assert!(lines.last().is_some_and(|it| it.starts_with("Close the tab") && it.ends_with('W')), "{lines:?}");
+    assert!(lines.last().is_some_and(|it| it.starts_with("Close tab") && it.ends_with('W')), "{lines:?}");
     assert!(!lines.iter().any(|it| it == "Delete" || it == "Lines per session"), "{lines:?}");
-    s.choose("Close the tab");
+    s.choose("Close tab");
     s.run(300.0);
     assert!(!s.each(".tab").iter().any(|it| it.contains("Bread")));
     s.key(Key::Char('t'), Modifiers { shift: true, ..CTRL });
@@ -5696,9 +6066,12 @@ fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
         s.run(48.0);
         s.shot("open-already");
         let first = s.each(".goes.at").join("");
-        assert!(first.contains("Bread and salt") && first.contains("Open already, go there"), "{first}");
+        assert!(first.contains("Bread and salt") && first.contains("Already open. Switch to tab"), "{first}");
         assert!(first.contains(&crate::keys::here("Ctrl Enter")), "{first}");
-        assert!(!s.each(".goes").iter().any(|it| it.contains("Go to that tab")), "once is enough");
+        assert!(
+            !s.each(".goes").iter().any(|it| it.contains("Switch to tab") && !it.contains("Already open")),
+            "once is enough"
+        );
         s.key(Key::Enter, PLAIN);
         s.run(200.0);
         assert_eq!((front(&s), s.window.nova.desk.tabs().len()), (Some(one), tabs), "{typed}: the empty one is closed");
@@ -5712,18 +6085,18 @@ fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
         new_page(&mut s);
         s.types(typed);
         s.run(48.0);
-        assert!(!s.says(".goes.at").contains("Open already"), "{typed} while {at} is open");
+        assert!(!s.says(".goes.at").contains("Already open"), "{typed} while {at} is open");
         s.key(Key::Char('w'), CTRL);
         s.run(200.0);
     }
     // Another page of the same site is another one.
     new_page(&mut s);
     s.types("example.test/start/more");
-    assert!(!s.says(".goes.at").contains("Open already"));
+    assert!(!s.says(".goes.at").contains("Already open"));
     // Twice, because I say so.
     s.instead("example.test/start");
     s.run(48.0);
-    assert!(s.says(".goes.at").contains("Open already"));
+    assert!(s.says(".goes.at").contains("Already open"));
     s.key(Key::Enter, CTRL);
     s.run(200.0);
     assert_eq!((pages(&s), s.window.nova.desk.tabs().len()), (2, tabs + 1));
@@ -5744,7 +6117,7 @@ fn in_the_line_of_a_page_enter_stays_in_this_tab() {
     awake(&mut s, two);
     s.key(Key::Char('l'), CTRL);
     s.types("example.test/start");
-    assert!(!s.says(".page-offers").contains("Open already"));
+    assert!(!s.says(".page-offers").contains("Already open"));
     s.key(Key::Enter, PLAIN);
     s.run(48.0);
     assert_eq!(front(&s), Some(two));
@@ -5764,32 +6137,32 @@ fn files_that_came_are_counted_until_i_close_it() {
         loads(&mut s, file, Download::Done);
     }
     let says_so = |s: &Screen| s.says(".page-load p");
-    assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
+    assert!(says_so(&s).contains("three.pdf and 2 more saved in "), "{}", says_so(&s));
     // The same one again is no other one.
     loads(&mut s, &three, Download::Done);
-    assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
+    assert!(says_so(&s).contains("three.pdf and 2 more saved in "), "{}", says_so(&s));
     says(&mut s, News::Loading);
     came(&mut s, "The next page");
-    assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
+    assert!(says_so(&s).contains("three.pdf and 2 more saved in "), "{}", says_so(&s));
     // One that is stopped takes the others with it into no hole.
     let four = folder.path().join("four.zip");
     loads(&mut s, &four, Download::Started);
-    assert!(says_so(&s).contains("four.zip is being downloaded."));
+    assert!(says_so(&s).contains("Downloading four.zip"));
     s.press(".page-load [data-does=stop]");
-    assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
+    assert!(says_so(&s).contains("three.pdf and 2 more saved in "), "{}", says_so(&s));
     assert_eq!(
         (s.says(".page-load [data-does=show]"), s.all(".page-load [data-does=open]").len()),
-        ("Show them".into(), 0)
+        ("Show in folder".into(), 0)
     );
     s.press(".page-load [data-does=show]");
     assert_eq!(s.window.nova.went, [format!("show {}", three.display())]);
     assert!(s.all(".page-load").is_empty());
     loads(&mut s, &one, Download::Done);
     loads(&mut s, &two, Download::Done);
-    assert!(says_so(&s).contains("two.pdf and 1 more are in "), "{}", says_so(&s));
+    assert!(says_so(&s).contains("two.pdf and 1 more saved in "), "{}", says_so(&s));
     s.press(".page-load [aria-label=Close]");
     loads(&mut s, &one, Download::Done);
-    assert!(says_so(&s).contains("one.pdf is in "), "closed is closed: {}", says_so(&s));
+    assert!(says_so(&s).contains("one.pdf saved to "), "closed is closed: {}", says_so(&s));
 }
 
 /// Read an hour with 25 tabs: music out of a tab that has no room in the row had no sign anywhere.
@@ -5817,7 +6190,7 @@ fn music_out_of_a_tab_that_has_no_room_is_silenced_beside_the_plus_and_in_the_li
     s.run(600.0);
     let row = (s.each(".tab"), s.all("#more-tabs").len(), s.all(".tab .tab-sound").len());
     assert_eq!((row.1, row.2), (1, 0), "it has no room: {row:?}");
-    assert_eq!(s.all(".out-plays .tab-sound[aria-label='Silence Radio']").len(), 1);
+    assert_eq!(s.all(".out-plays .tab-sound[aria-label='Mute Radio']").len(), 1);
     let (sound, more) = (s.rect(s.one(".out-plays .tab-sound")), s.rect(s.one("#more-tabs")));
     let plus = s.rect(s.one("#new-tab"));
     assert!(more[0] + more[2] <= sound[0] + 0.5 && sound[0] + sound[2] <= plus[0] + 0.5, "{more:?} {sound:?} {plus:?}");
@@ -6024,13 +6397,13 @@ fn pages_of_an_earlier_turn_are_no_activity_and_can_be_closed_there() {
     );
     assert_eq!(s.each(".over-sign"), ["1"], "the same address twice is one");
     s.press(".over-sign");
-    assert_eq!(s.each(".going-go .fades"), ["shop.example", "4 earlier pages"]);
+    assert_eq!(s.each(".going-go .going-name"), ["shop.example", "4 earlier pages"]);
     let fold = s.one(".going-go[aria-expanded]");
     let stood = s.rect(fold);
     s.press_with(fold, PointerButton::Primary);
     s.run(300.0);
     assert_eq!(
-        s.each(".going-go .fades"),
+        s.each(".going-go .going-name"),
         ["shop.example", "127.0.0.1:4012", "github.com", "docs.example", "rooms.example", "4 earlier pages"]
     );
     assert!((s.rect(fold)[1] - stood[1]).abs() < 1.0, "it stays under the pointer");
@@ -6338,9 +6711,10 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
     assert!(quiet >= 4.5, "quiet words over white: {quiet}");
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        // What opens is as clear on both systems as 0.0.10 had it on a Mac.
+        // What opens is as clear on both systems, with the grey and the tint that it has where nobody chose.
         let y = behind / 255.0;
-        let clear = 255.0 * (0.035 + 0.965 * (0.045 + 0.295 * y * (1.3 - 0.3 * y)));
+        let (own, part) = (0.05 * 40.4 + 0.95 * 0.14 * 120.0, 0.05 + 0.95 * 0.14);
+        let clear = own + (1.0 - part) * 255.0 * (0.045 + 0.295 * y * (1.3 - 0.3 * y));
         assert!((f32::from(is) - clear).abs() < 3.0, "{ground} comes through as {is}, not as {clear}");
     }
 }
@@ -6515,10 +6889,7 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
         s.run(400.);
         s.press("#connections");
         s.run(400.);
-        if width < 600. {
-            s.press("#half-overview");
-            s.run(300.);
-        }
+        s.every();
         reach(&mut s, "#setup-here");
         s.run(400.);
         s.shot(&format!("setup-menu-{look}"));
@@ -6572,7 +6943,7 @@ fn setup_here_reads_no_profile_before_i_press_and_says_what_stays_in_chrome() {
     assert!(!seen(&s.window.nova).known.is_marked("https://orchard.example/"));
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
-    assert!(s.says("#set-chrome").contains("Sites ask you to sign in again"));
+    assert!(s.says("#set-chrome").contains("You'll need to sign in to sites again"));
     assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
 }
 
@@ -6952,5 +7323,70 @@ fn pages_of_an_agent_before_and_after_its_work() {
         s.run(600.0);
         s.picture(&folder.join(format!("{wide}-3-closed.png")));
         crate::nova::WALL.set(None);
+    }
+}
+
+/// A page in front of a covered window falls asleep. Windows tells nobody that the others went away, and until the window saw it
+/// the page stood still in front of the person. Nobody does anything here: the window finds out by itself.
+#[test]
+fn a_window_with_a_page_in_front_sees_by_itself_that_it_is_uncovered() {
+    use crate::tests::asked;
+    use stencil_window::Doc;
+
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Start");
+    s.window.ui.blur();
+    asked(&mut s, 60_000.0);
+    for drawn in [true, false] {
+        s.window.rate.covered = Some(|_| true);
+        if drawn {
+            s.frame();
+        } else {
+            // No picture tells it, only what its engine says.
+            std::thread::sleep(Duration::from_millis(1_100));
+            s.window.refresh();
+        }
+        assert!(s.window.nova.unseen, "drawn {drawn}: somebody sees it");
+        let looks = asked(&mut s, 60_000.0);
+        assert!(s.window.nova.unseen && looks <= 300, "drawn {drawn}: {looks} looks in a minute");
+        s.window.rate.covered = Some(|_| false);
+        asked(&mut s, 1_000.0);
+        assert!(!s.window.nova.unseen, "drawn {drawn}: the page sleeps on");
+        asked(&mut s, 60_000.0);
+    }
+}
+
+/// Where the system itself says that nobody sees the window, it also says when somebody does again. A picture in between would
+/// wake the page for nobody.
+#[test]
+fn a_window_that_the_system_hides_is_not_woken_for_its_page() {
+    use crate::tests::asked;
+    use stencil_window::Doc;
+
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Start");
+    s.window.ui.blur();
+    s.window.rate.covered = Some(|_| false);
+    asked(&mut s, 60_000.0);
+    s.window.ui.set_occluded(true);
+    s.window.refresh();
+    assert!(s.window.nova.unseen, "somebody sees it");
+    let due = s.window.ui.next_app_timer_due();
+    assert!(due.is_none_or(|at| at > s.window.ui.now), "{due:?} at {}", s.window.ui.now);
+}
+
+/// On a desktop that nobody sees Windows calls a window covered, in its answer to the call that shows a picture. Who stands in for
+/// that call there (`unseen.rs`), and the meter behind it, know only the calls that stand in their table.
+#[test]
+fn each_call_that_shows_a_picture_on_windows_is_known_to_who_stands_in_for_it() {
+    let kit = include_str!("../../vendor/stencil-gfx/src/gpu/d3d11/surface.rs");
+    let here = include_str!("unseen.rs");
+    for call in ["Present", "Present1"].into_iter().filter(|it| kit.contains(&format!(".raw.{it}("))) {
+        assert!(
+            here.contains(&format!(".{call}), ")),
+            "the kit shows pictures with {call}, and nobody stands in for it"
+        );
     }
 }

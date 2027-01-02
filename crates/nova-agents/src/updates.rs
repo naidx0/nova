@@ -176,13 +176,13 @@ impl Package {
                 }
             };
             let why = match (about(&self.folder), about(&made)) {
-                (_, None) => Some("The installer brought nothing."),
-                (_, Some(it)) if it["version"] != version => Some("The installer brought another version."),
+                (_, None) => Some("The installer didn't install anything."),
+                (_, Some(it)) if it["version"] != version => Some("The installer installed a different version."),
                 // What stands on the way of a shell leads to a file in it.
                 (was, Some(it)) if was.as_ref().is_some_and(|was| was["bin"] != it["bin"]) => {
                     Some("It is started in another way than before.")
                 }
-                _ if !works(&made) => Some("It did not start."),
+                _ if !works(&made) => Some("It didn't start."),
                 _ => None,
             };
             if let Some(why) = why {

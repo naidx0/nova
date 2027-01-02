@@ -67,7 +67,7 @@ fn full(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Fill) 
     ui!(retain doc, at =>
         <div>
             <div title={format!("{} of {}", words::exact(it.used), words::exact(it.all))}>{|doc: &mut Document, at| meter(doc, at, &one)}</div>
-            if let Some(at) = nova.desk.shortened(thing) { <p class="foot-fills"><span>"Shortened"</span>{|doc: &mut Document, node| crate::clock::ago(doc, node, at)}</p> }
+            if let Some(at) = nova.desk.shortened(thing) { <p class="foot-fills"><span>"Compacted"</span>{|doc: &mut Document, node| crate::clock::ago(doc, node, at)}</p> }
             for (name, count) in words::fills(it), key = name { <p class="foot-fills"><span>{name}</span><span title={words::exact(count)} aria-label={words::exact(count)}>{|doc: &mut Document, at| crate::count::awake(doc, at, &words::tokens(count))}</span></p> }
             if nova.desk.can_shorten(thing) {
                 <button class="act pill memory-now" on:click={press(move |n| {

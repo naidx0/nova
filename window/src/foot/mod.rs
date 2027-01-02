@@ -270,9 +270,9 @@ fn looks_with(look: fn(&mut Clock) -> Option<Load>) -> Look {
     })
 }
 
-/// The road to the computer that the session in front is on.
+/// The road to the computer that the line is about: that of the session in front, else the one where the person sits.
 fn front(nova: &Nova) -> &str {
-    nova.desk.front().thing().and_then(|it| nova.desk.road_of(it)).unwrap_or(HERE)
+    nova.desk.works_in_front().and_then(|it| nova.desk.road_of(it)).unwrap_or(HERE)
 }
 
 /// The number that a card or a sheet at the bottom is about.
@@ -335,7 +335,7 @@ fn away(nova: &Nova) -> Vec<String> {
         _ if [nova_model::AWAY, words::SILENT].contains(&&*c.words) => {
             format!("{} {}. {}", c.name, c.is_gone(), words::GOES_LATER)
         }
-        _ if c.strange => format!("The Nova on {} does not fit this one", c.name),
+        _ if c.strange => format!("Nova on {} has an incompatible version", c.name),
         _ => format!("{}: {}", c.name, c.words),
     })
     .collect()
@@ -368,7 +368,7 @@ impl Area for Foot {
         let mut numbers = nova.desk.numbers(nova.see::<Busy>().of(road));
         numbers.retain(|it| roomy || !ASKED.contains(&it.fact));
         ui!(retain doc, self.at =>
-            <footer id="foot" class="foot digits" aria-label="Your plans, and how busy it is"
+            <footer id="foot" class="foot digits" aria-label="Plan usage and activity"
                 on:pointerdown={|doc: &mut Document, ev: &mut Event| { soon(doc, card::away); float::asks(doc, ev, list::show); }}
                 on:keydown={|doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::F(10)) && ev.mods.shift {
                     taken(ev);
@@ -376,7 +376,7 @@ impl Area for Foot {
                     hand(doc, move |n| list::show(n, Under::Point(at.x, at.y)));
                 }}>
                 <div id="foot-ways" class="foot-yours" class:longer={setup::says(nova)}>
-                <button id="settings" class="icon mid" class:on={settings} title="Settings" aria-label={match mark { Some(Mark::Calls) => "Settings, something needs you", Some(Mark::Open) => "Settings, not all is set up", None => "Settings" }}
+                <button id="settings" class="icon mid" class:on={settings} title="Settings" aria-label={match mark { Some(Mark::Calls) => "Settings, needs your attention", Some(Mark::Open) => "Settings, setup not finished", None => "Settings" }}
                     aria-pressed={settings.to_string()} on:click={press(|n| control::come(n))}>
                     <i:settings/>
                     if let Some(mark) = mark { <i class="step-mark" class:calls={mark == Mark::Calls} class:open={mark == Mark::Open}></i> }
@@ -393,7 +393,7 @@ impl Area for Foot {
                 </div>
                 <span class="foot-space"></span>
                 for words in away(nova), key = words.clone() { <span class="foot-away fades">{words}</span> }
-                <div id="foot-says" class="foot-numbers" retain="fragment" role="group" aria-label="Your plans, and how busy it is">
+                <div id="foot-says" class="foot-numbers" retain="fragment" role="group" aria-label="Plan usage and activity">
                     for it in numbers.iter(), key = it.key.clone() {
                         <div>{|doc: &mut Document, at| number(doc, at, nova, it, None)}</div>
                     }
@@ -513,7 +513,7 @@ pub fn under(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
     let numbers = nova.desk.numbers_of(thing);
     let folder = numbers.iter().any(|it| it.fact == Fact::Folder);
     ui!(retain doc, at =>
-        <div id={format!("under-{thing}")} class="foot-numbers foot-under-box digits" retain="fragment" role="group" aria-label="Where this session is">
+        <div id={format!("under-{thing}")} class="foot-numbers foot-under-box digits" retain="fragment" role="group" aria-label="Session location">
             for it in numbers.iter(), key = it.key.clone() {
                 <div class:in-folder={folder && it.fact == Fact::Branch}>{|doc: &mut Document, at| number(doc, at, nova, it, Some(thing))}</div>
             }
@@ -527,7 +527,7 @@ pub fn chooses(nova: &mut Nova, at: Under) {
         choice(format!("Show {}", name.to_lowercase()), nova.desk.says(fact), move |n| n.act(|d| d.say_or_not(fact)))
     };
     let all = Fact::UNDER.map(one).into();
-    nova.menu(at, "Under the box", all);
+    nova.menu(at, "Below the message box", all);
 }
 
 /// The branches of the folder that this session works in. A press on its name asked for them.
@@ -544,7 +544,7 @@ fn pressed(nova: &mut Nova, fact: Fact, of: Option<ThingId>, agent: &str, key: &
         of.filter(|it| nova.desk.road_of(*it).and_then(|road| nova.desk.computer_at(road)).is_some_and(|it| !it.room));
     // This computer has no numbers of the one on which a helper works.
     if let Some(name) = own.filter(|_| fact == Fact::Computers).and_then(|it| elsewhere(nova, it)) {
-        return nova.tell(format!("It works on {name}"));
+        return nova.tell(format!("This runs on {name}"));
     }
     match (fact, own) {
         (Fact::Folder, Some(it)) => projects::choose(nova, it, format!("says-folder-{it}")),

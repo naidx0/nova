@@ -11,8 +11,8 @@ use crate::{
     words::{self, list},
 };
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, ModelInfo, NOT_LET, Pick, Retires, Rights, Slash, Spent,
-    Tool, Wants, Why,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Compacted, ModelInfo, NOT_LET, Pick, Retires, Rights,
+    Slash, Spent, Tool, Wants, Why,
 };
 use nova_model::{
     files,
@@ -612,6 +612,8 @@ struct Speaks {
     turn: Option<String>,
     /// The next turn is the one that we asked for to make its memory shorter.
     shortens: bool,
+    /// So much was in its memory before this turn, or when it began to make it shorter.
+    was: Option<u64>,
     /// The turn our prompt is in, once it said so.
     ours: Option<String>,
     /// A turn that was over before it said so. It may have been that one.
@@ -870,6 +872,7 @@ impl Speaks {
     fn anew(&mut self) {
         self.turns += 1;
         (self.ours, self.over, self.before) = (None, None, None);
+        self.was = self.memory().map(|it| it.0);
         self.now = Value::Null;
         self.said.clear();
         // What runs behind prints on, whatever is asked next.
@@ -990,7 +993,7 @@ impl Speaks {
             (Sent::Thread, None)
                 if self.keeps.as_ref().is_some_and(|it| result["activePermissionProfile"]["id"] != *it.name) =>
             {
-                desk.gone(Why::Failed(format!("{LABEL} cannot be kept to its folder. A newer version of it can.")));
+                desk.gone(Why::Failed(format!("{LABEL} can't be limited to its folder. A newer version can.")));
             }
             (Sent::Thread, None) if self.hears_own(&result["instructionSources"]) => {
                 desk.gone(Why::Failed(rooms::tells_own(LABEL)));
@@ -1038,7 +1041,7 @@ impl Speaks {
                 desk.ready(copies.or_else(|| self.resumed.then(|| self.thread.clone())), self.model.clone());
             }
             (Sent::Thread, Some(error)) if self.resumed && error.contains("no rollout") => {
-                desk.gone(Why::Failed(format!("{LABEL} does not have this talk any more. Go on in a new session.")));
+                desk.gone(Why::Failed(format!("{LABEL} no longer has this session. Start a new one.")));
             }
             (Sent::Thread, Some(error))
                 if (error.contains(ASKS_FIRST) || error.contains("pproval"))
@@ -1337,7 +1340,10 @@ impl Speaks {
                 desk.thought(part, text(&params["delta"]));
             }
             "item/reasoning/summaryPartAdded" if self.said.contains(part) => desk.thought(part, "\n\n"),
-            "item/started" if params["item"]["type"] == "contextCompaction" => desk.shortens(true),
+            "item/started" if params["item"]["type"] == "contextCompaction" => {
+                self.was = self.memory().map(|it| it.0).or(self.was);
+                desk.shortens(true);
+            }
             // Most of its models give no words for it.
             "item/started" if params["item"]["type"] == "reasoning" => desk.thinks(),
             "error" if params["willRetry"] == true => {
@@ -1350,7 +1356,14 @@ impl Speaks {
                 desk.again(words::no_answer(status, &said), None, nth);
             }
             "item/started" => self.item(&params["item"], false, desk),
-            "item/completed" if params["item"]["type"] == "contextCompaction" => desk.shortened(),
+            "item/completed" if params["item"]["type"] == "contextCompaction" => {
+                let (was, now) = (self.was.take(), self.memory().map(|it| it.0));
+                desk.shortened(Compacted {
+                    was,
+                    now: now.filter(|now| was.is_none_or(|was| *now < was)),
+                    says: String::new(),
+                });
+            }
             "item/completed" => self.item(&params["item"], true, desk),
             "turn/plan/updated" => {
                 let steps = list(&params["plan"]).iter();
@@ -1867,7 +1880,7 @@ mod failed_lists {
     use super::*;
     use tokio::time::{Duration, Instant, sleep_until};
 
-    const NOTICE: &str = "Nova cannot see whether your command still runs.";
+    const NOTICE: &str = "Nova can't tell if your command is still running.";
 
     fn notices(desk: &Desk) -> usize {
         desk.told()
@@ -1962,5 +1975,26 @@ mod failed_lists {
         );
         assert!(!desk.told().iter().any(|e| matches!(e, Event::Call { call, .. } if call.exit_unknown)));
         assert!(agent.background.is_empty());
+    }
+
+    #[test]
+    fn a_turn_without_token_usage_clears_the_previous_compaction_baseline() {
+        let (mut agent, mut desk) = (Speaks::default(), Desk::default());
+        agent.hear(
+            json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"last": {"totalTokens": 105}, "modelContextWindow": 1000}}}),
+            &mut desk,
+        );
+        // Intervening turn supplies no token usage update.
+        agent.anew();
+        // Next turn compacts and reports 40.
+        agent.shorten(&mut desk);
+        agent.hear(json!({"method": "item/started", "params": {"item": {"type": "contextCompaction"}}}), &mut desk);
+        agent.hear(
+            json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"last": {"totalTokens": 40}, "modelContextWindow": 1000}}}),
+            &mut desk,
+        );
+        agent.hear(json!({"method": "item/completed", "params": {"item": {"type": "contextCompaction"}}}), &mut desk);
+        let got = desk.told().iter().find_map(|e| if let Event::Shortened(it) = e { Some((it.was, it.now)) } else { None });
+        assert_eq!(got, Some((None, Some(40))));
     }
 }

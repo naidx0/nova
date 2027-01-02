@@ -10,7 +10,7 @@ use crate::{
 };
 use nova_model::{NO_GIT, NoCode};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, PoisonError, TryLockError},
@@ -24,6 +24,9 @@ const YOUNG: Duration = Duration::from_secs(14 * 24 * 3_600);
 /// Of a pack its list says when it was written, and the list has to be as old as a single object. The pack itself is made young with
 /// the first of its objects that git finds again, and that is at each start of Nova. So it is asked only whether that was just now.
 const FOUND: Duration = Duration::from_secs(3_600);
+
+/// From so much on git writes a file straight into a pack, as `Repo::take` tells it. What it finds on that way it leaves as old as it is.
+const STRAIGHT: u64 = 8 << 20;
 
 /// One object, or a pack with many.
 struct Old {
@@ -78,9 +81,11 @@ impl Shelf {
             Program::new(git.path.clone(), own).run(&["init", "--quiet", "--bare", kind, "git.part"], b"")?;
             fs::rename(part, own.join("git")).or_else(|e| no(NoCode::Failed, e.to_string()))?;
         }
-        let Some(named) = self.named(own)?.filter(|_| rests()) else { return Ok(0) };
+        let open = each(&self.books.lock().unwrap_or_else(PoisonError::into_inner));
+        let Some(named) = self.named(&open, own, |it| it)?.filter(|_| rests()) else { return Ok(0) };
         let needed = below(&git, named)?;
-        let mut went = 0;
+        let large = large(&git, old.iter().flat_map(|it| &it.names).filter(|name| !needed.contains(*name)))?;
+        let (mut went, mut last) = (0, vec![]);
         for it in &old {
             let stays: Vec<&String> = it.names.iter().filter(|name| needed.contains(*name)).collect();
             if !stays.is_empty() && stays.len() == it.names.len() {
@@ -91,23 +96,38 @@ impl Shelf {
             }
             // The first files of a folder lie in one pack. What is needed of it has to be in another one before it goes.
             let again = if stays.is_empty() { 0 } else { packs(&git, &store, &stays)? };
-            went += takes(it).saturating_sub(again);
+            if it.names.iter().any(|name| large.contains(name)) {
+                last.push((it, again));
+            } else {
+                went += takes(it).saturating_sub(again);
+            }
         }
-        Ok(went)
+        if last.is_empty() || !rests() {
+            return Ok(went);
+        }
+        // Git leaves these as old as they are when a turn finds them. So they go while nobody can begin one or open a book, and only
+        // when nothing is named that was not before.
+        let open = each(&self.books.lock().unwrap_or_else(PoisonError::into_inner));
+        let goes = |now: HashSet<String>| {
+            let books = match self.books.try_lock() {
+                Ok(it) => it,
+                Err(TryLockError::Poisoned(it)) => it.into_inner(),
+                Err(TryLockError::WouldBlock) => return 0,
+            };
+            if !now.is_subset(&needed) || !books.values().all(|it| open.iter().any(|held| Arc::ptr_eq(held, it))) {
+                return 0;
+            }
+            last.iter().map(|(it, again)| takes(it).saturating_sub(*again)).sum()
+        };
+        Ok(went + self.named(&open, own, goes)?.unwrap_or(0))
     }
 
     /// Everything that the books of this project and of its copies name, and more: whatever may be a name. None: one of them is in
-    /// use or damaged.
-    fn named(&self, own: &Path) -> Result<Option<HashSet<String>>> {
-        let mut open: Vec<Arc<Book>> = vec![];
-        for book in self.books.lock().unwrap_or_else(PoisonError::into_inner).values() {
-            if !open.iter().any(|it| Arc::ptr_eq(it, book)) {
-                open.push(book.clone());
-            }
-        }
+    /// use or damaged. What is done with it is done while all of them are held.
+    fn named<T>(&self, open: &[Arc<Book>], own: &Path, with: impl FnOnce(HashSet<String>) -> T) -> Result<Option<T>> {
         // All at once, or a change could go from one to the other in between. Never waiting: two of them may wait for each other.
         let mut held = vec![];
-        for book in &open {
+        for book in open {
             let inner = match book.inner.try_lock() {
                 Ok(it) => it,
                 Err(TryLockError::Poisoned(it)) => it.into_inner(),
@@ -163,8 +183,19 @@ impl Shelf {
                 }
             }
         }
-        Ok(Some(names))
+        Ok(Some(with(names)))
     }
+}
+
+/// Two folders of one repository have the same book.
+fn each(books: &HashMap<PathBuf, Arc<Book>>) -> Vec<Arc<Book>> {
+    let mut all: Vec<Arc<Book>> = vec![];
+    for book in books.values() {
+        if !all.iter().any(|it| Arc::ptr_eq(it, book)) {
+            all.push(book.clone());
+        }
+    }
+    all
 }
 
 /// Words that may be the name of an object. Which part of the book names it does not matter, so none can be forgotten here.
@@ -188,6 +219,19 @@ fn below(git: &Program, names: HashSet<String>) -> Result<HashSet<String>> {
         all.extend(String::from_utf8_lossy(&said).lines().map(str::to_owned));
     }
     Ok(all)
+}
+
+/// Those of them that git does not make young again when it finds them.
+fn large<'a>(git: &Program, names: impl Iterator<Item = &'a String>) -> Result<HashSet<String>> {
+    let ask: String = names.flat_map(|it| [it, "\n"]).collect();
+    if ask.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let said = git.run(&["cat-file", "--batch-check=%(objectsize) %(objectname)"], ask.as_bytes())?;
+    let one = |it: &str| {
+        it.split_once(' ').filter(|it| it.0.parse().is_ok_and(|size: u64| size >= STRAIGHT)).map(|it| it.1.into())
+    };
+    Ok(String::from_utf8_lossy(&said).lines().filter_map(one).collect())
 }
 
 /// Puts these into a pack of their own. Gives how many bytes that are.
@@ -254,7 +298,8 @@ fn is_old(file: &Path, until: SystemTime) -> bool {
 }
 
 /// Its age is looked at once more right before, and that has to stay: between `named`, which lets go of all books at its end, and
-/// this a turn can begin or a copy be made that needs it. Git finds it there, writes nothing, and makes it as young as now.
+/// this a turn can begin or a copy be made that needs it. Git finds it there, writes nothing, and makes it as young as now. What
+/// is `large` it does not.
 fn takes(Old { file, until, .. }: &Old) -> u64 {
     if !is_old(file, *until) {
         return 0;

@@ -282,22 +282,22 @@ def all_of_it(folder):
 
     step("root is refused, and an ordinary user starts it with one line")
     refused = docker("exec", box("server"), "/try/nova", "start", ok=False)
-    is_so(refused.returncode == 1 and b"does not run as root" in refused.stderr, "root is refused")
+    is_so(refused.returncode == 1 and b"can't run as root" in refused.stderr, "root is refused")
     first = trial(folder, "0.1.0").rename(folder / PUBLISHED)
     (folder / "SHA256SUMS").write_text(f"{'0' * 64}  {PUBLISHED}\n")
     line = "curl -fsS https://127.0.0.1:8000/install-server.sh | NOVA_FROM=https://127.0.0.1:8000 sh 2>&1"
     said = until("the place it is fetched from", lambda: shell("server", line, ok=False))
-    is_so("not the one that was published. Nothing was installed." in said, said)
+    is_so("doesn't match the published one. Nothing was installed." in said, said)
     is_so(shell("server", f"ls -d {TRY}/Programs ~/.nova-install* 2>/dev/null", ok=False) == "", "nothing is there")
     (folder / "SHA256SUMS").write_text(f"{hashlib.sha256(first.read_bytes()).hexdigest()}  {PUBLISHED}\n")
     said = shell("server", line)
     # From here on there is no encryption but the one in the program: many servers have none, and one that is whole in itself
     # cannot load it.
     docker("exec", box("server"), "sh", "-c", "rm /usr/lib/*/libssl.so*")
-    is_so("Nova 0.1 runs." in said and "There is no key store for this user here" in said, said)
+    is_so("Nova 0.1 is running." in said and "This user has no credential store" in said, said)
     nova("own", "start", program="/try/nova")
-    is_so(nova("server", "status").startswith("Nova 0.1 runs."), "its state")
-    is_so("runs already" in nova("server", "start"), "a second start changes nothing")
+    is_so(nova("server", "status").startswith("Nova 0.1 is running."), "its state")
+    is_so("is already running" in nova("server", "start"), "a second start changes nothing")
     is_so((len(engines("server")), len(all_that_run("server"))) == (1, 2), f"one engine and what starts it again: {all_that_run('server')}")
 
     time.sleep(REST)
@@ -342,7 +342,7 @@ def all_of_it(folder):
         passes("server", hours)
         time.sleep(3)
     said = nova("server", "status")
-    is_so("1 question waits for you" in said, said)
+    is_so("1 question is waiting for you" in said, said)
     docker("unpause", box("own"))
     window = Window()
     window.opens(server, thread)
@@ -367,7 +367,7 @@ def all_of_it(folder):
     kept = window.acts(says(thread, "say sent while it was away"))
     time.sleep(CUT)
     # Only now: an agent that says nothing for an hour is ended, and this one is done.
-    is_so("none works" in nova("server", "status"), "the work ended while the line was cut")
+    is_so("none running" in nova("server", "status"), "the work ended while the line was cut")
     passes("server", 10), passes("own", 1)
     time.sleep(3)
     is_so(not window.sees("after"), "nothing comes over a line that is cut")
@@ -423,15 +423,15 @@ def all_of_it(folder):
     ask = until("the first half", lambda: [it for it in window.questions() if it["state"] == "open"])[0]
     updates = subprocess.Popen(["docker", *within("server", DOOR["server"], "update")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     said = ""
-    while "because 1 session works" not in said:
+    while "because 1 session is running" not in said:
         line = updates.stdout.readline()
         is_so(line, f"it waits: {said}")
         said += line
     time.sleep(2)
-    is_so(updates.poll() is None and "Nova 0.1 runs." in nova("server", "status"), "the one before runs as long as something works")
+    is_so(updates.poll() is None and "Nova 0.1 is running." in nova("server", "status"), "the one before runs as long as something works")
     window.acts({"answer": {"ask": ask["id"], "answer": "allow"}})
     said += updates.communicate(timeout=120)[0]
-    is_so(updates.returncode == 0 and "Nova 0.2 runs." in said, said)
+    is_so(updates.returncode == 0 and "Nova 0.2 is running." in said, said)
     until("the second half", lambda: "done with it" in window.words())
     window.acts(says(thread, "say in the newer one"))
     until("an answer of it", lambda: "in the newer one" in window.words())
@@ -440,21 +440,21 @@ def all_of_it(folder):
     step("one that does not run makes room for the one before")
     offers(folder, "0.3.0", "0.3.0 ends")
     code, said = nova("server", "update", ok=False, seconds=120)
-    is_so(code == 1 and "Nova 0.3 did not run here, so it is 0.2 again" in said, said)
+    is_so(code == 1 and "Nova 0.3 didn't run here, so Nova went back to 0.2" in said, said)
     window.acts(says(thread, "say still here"))
     until("an answer", lambda: "still here" in window.words())
-    is_so("Nova 0.2 is the newest one" in nova("server", "update"), "the bad one is not fetched again")
+    is_so("Nova 0.2 is the latest version" in nova("server", "update"), "the bad one is not fetched again")
     is_so(not [it for it in listens("server") if it != "tcp 0100007F:1F40"], f"no port waits for the world: {listens('server')}")
     whole = window.words()
 
     step("a stop holds, and a start brings it all back")
     nova("server", "stop")
-    until("the word of it", lambda: any("was stopped" in it for it in window.byes))
+    until("the word of it", lambda: any("was closed on this computer" in it for it in window.byes))
     is_so(not all_that_run("server"), "nothing runs")
     nova("server", "start")
 
     step("taken off and brought back, the work is there")
-    is_so("Your work is still in" in nova("server", "off", "--quiet"), "it says where the work is")
+    is_so("Your data is still in" in nova("server", "off", "--quiet"), "it says where the work is")
     is_so(not all_that_run("server"), "nothing runs")
     is_so(shell("server", f"find {TRY}/Programs {TRY}/Start ! -type d") == "", "no program is left")
     nova("server", "start", program="/try/nova-0.2.0")
@@ -468,7 +468,7 @@ def all_of_it(folder):
         act["say"]["thing"] = one
         kept += [window.acts({"make": {"id": one, "workspace": place, "kind": {"thread": {"pick": pick}}, "name": None}}), window.acts(act)]
     until("a word to all of them", lambda: all(window.done.get(it) == "ok" for it in kept), 60)
-    until("the end of all work", lambda: "none works" in nova("server", "status"), 90)
+    until("the end of all work", lambda: "none running" in nova("server", "status"), 90)
     welcomes = window.welcomes
     nova("server", "stop"), nova("server", "start")
     until("the own computer again", lambda: window.welcomes > welcomes, 90)
@@ -479,10 +479,10 @@ def all_of_it(folder):
     lost = nova("server", "computers").split()[0]
     nova("server", "forget", lost)
     window.acts(says(thread, "say from the thief"))
-    until("a no", lambda: any("did not let you in" in it for it in window.byes))
+    until("a no", lambda: any("refused the connection" in it for it in window.byes))
     window.closes()
     is_so(told("say from the thief") == "0", "nothing of it arrived")
-    is_so("No computer may use this one yet" in nova("server", "computers"), "nobody is left")
+    is_so("No computer has access yet" in nova("server", "computers"), "nobody is left")
 
     step("taken off with the work, nothing is left")
     nova("server", "off", "--work", "--quiet")

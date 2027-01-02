@@ -325,7 +325,7 @@ fn after_many_changes_of_accounts_the_agents_that_speak_later_are_still_asked_fo
 fn an_engine_that_does_not_know_a_sign_out_says_no_and_the_account_is_as_it_was() {
     let mut w = World::new(info(vec![], ""));
     let id = w.app.desk.signs_out(0, "claude").unwrap();
-    let words = "The Nova that does the work is too old for this. Update Nova on that computer.";
+    let words = "That computer has an older version of Nova. Update it there first.";
     let no = No { code: NoCode::Invalid, words: words.into() };
     w.app.desk.hear(&road(0), Down::Done { id, outcome: Outcome::No(no) });
     assert_eq!(w.app.desk.signed_out(), [(id, Err(words.to_owned()))]);
@@ -432,11 +432,11 @@ fn the_page_of_a_helper_says_how_it_ran_each_time() {
     };
     let time = |more: Ms| nova_desk::words::hour(at + more);
     let one = format!(
-        "Claude Code, Opus 5.6, High | PC, Windows | Folder shop | Asks before commands | Account Home | Began {}",
+        "Claude Code, Opus 5.6, High | PC, Windows | Folder shop | Asks before commands | Account Home | Started {}",
         time(0)
     );
     let two = format!(
-        "Claude Code, Sonnet 5.6 | PC, Windows | Its own copy, branch till | Only reads | Account Work | Began {}",
+        "Claude Code, Sonnet 5.6 | PC, Windows | Separate copy, branch till | Read only | Account Work | Started {}",
         time(60_000)
     );
     assert_eq!(
@@ -444,7 +444,7 @@ fn the_page_of_a_helper_says_how_it_ran_each_time() {
         [one.clone(), two.clone()]
     );
     assert_eq!(says(vec![first.clone(), then], Mark::Seen), [one, format!("{two} | Ended {}", time(120_000))]);
-    assert_eq!(says(vec![], Mark::Seen), ["How it ran: Not known"], "from before this version");
+    assert_eq!(says(vec![], Mark::Seen), ["Setup: Not known"], "from before this version");
     w.all[0].change(thing, |t| (t.ran, t.follows) = (vec![first.clone()], Some("DESKTOP".into())));
     w.rest();
     let how = w.app.desk.how_it_ran(thing);
@@ -465,15 +465,15 @@ fn the_page_of_a_helper_says_how_it_ran_each_time() {
         w.app.desk.how_it_ran(thing).into_iter().map(|it| it.0.join(" | ")).collect::<Vec<_>>()
     };
     assert_eq!(says(vec![], Mark::Working { work: Work::Think }), [""; 0], "it has not begun");
-    // The folder that Nova keeps for a session without a project has no name that means anything to a person.
+    // The folder that Nova keeps for a session without a project is called by an id, and Home to a person.
     let none = Ran { folder: format!("/nova/work/{}", WorkspaceId::new()), account: None, ..first.clone() };
     let said = says(vec![none], Mark::Working { work: Work::Think });
-    assert!(said[0].contains(" | No project"), "{said:?}");
+    assert!(said[0].contains(" | Home"), "{said:?}");
     // What was not written down is left out.
     let bare = Ran { lies: None, rights: None, account: None, folder: String::new(), ..first };
     assert_eq!(
         says(vec![bare], Mark::Working { work: Work::Think })[0],
-        format!("Claude Code, Opus 5.6, High | PC, Windows | Began {}", time(0))
+        format!("Claude Code, Opus 5.6, High | PC, Windows | Started {}", time(0))
     );
 }
 

@@ -352,6 +352,8 @@ pub struct LayoutState {
 	anon:          SlotMap<AnonKey, Box<AnonBox>>,
 	/// Relayout pass counter (stamps visited nodes).
 	pass:          u64,
+	/// Nova: the last pass that [`place_layer_anchors`] wrote the output of.
+	placed:        u64,
 	/// Counts the builds of boxes' child lists, which can run more than once
 	/// a pass ([`tree::BoxData::lists`]).
 	lists:         u64,

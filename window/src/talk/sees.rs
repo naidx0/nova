@@ -36,8 +36,10 @@ const TINY_ONE: usize = 2;
 const NEWEST: usize = 3;
 const UNDER: usize = 4;
 const KEEPS: usize = 12 << 20;
-/// How long one picture takes to become the next, in seconds.
+/// How long one picture takes to become the next, in seconds. One that follows sooner than `QUICK` is there at once: a page
+/// that moves is a film then, and two pictures over each other would only blur it.
 const FADES: f64 = 0.12;
+const QUICK: f64 = 1.0;
 /// Width by height, as in the sheet of styles.
 const SHAPE: f64 = 1.6;
 
@@ -118,10 +120,7 @@ pub fn turn(nova: &mut Nova) {
 pub fn followed(nova: &Nova, by: ThingId) -> bool {
     let there = || nova.desk.tab().is_some_and(|tab| tab.pane_of(View::Thing(by)).is_some());
     let beside = || control::now::shows(nova, by);
-    !nova.unseen
-        && nova.desk.is_here(by)
-        && works(nova, by)
-        && (there() || nova.desk.nova() == Some(by) && reach::is_here(nova) || beside())
+    !nova.unseen && works(nova, by) && (there() || nova.desk.nova() == Some(by) && reach::is_here(nova) || beside())
 }
 
 /// The panes say what they show: a tab can have more than the window has room for.
@@ -158,14 +157,19 @@ pub struct State {
 }
 
 pub fn state(nova: &Nova, thing: ThingId, it: &Line) -> Option<State> {
-    let [_, newest] = it.looks.filter(|_| nova.desk.is_here(thing))?;
+    let [_, newest] = it.looks?;
+    let here = nova.desk.is_here(thing);
     let sees = nova.see::<Sees>();
     let goes = newest && (works(nova, thing) || waits(nova, thing));
     // What stands beside it or in a card over the box is not shown large a second time.
     let twice = |to: View| sees.1.contains(&to) || to.thing().is_some_and(|it| nova.desk.behind(thing).contains(&it));
     let large = goes && !it.to.is_some_and(twice);
     let live = || goes && it.looks.is_some_and(|it| it[0]) && sees.0.get(&thing).is_some_and(|it| it.picture.is_some());
-    let has = live() || it.pictures.last().is_some_and(|it| kept(nova, it.0));
+    let has = live() || here && it.pictures.last().is_some_and(|it| kept(nova, it.0));
+    // Of an agent on another computer only what stands in this window can be shown. Without that its line is a plain one.
+    if !here && !has {
+        return None;
+    }
     Some(State { goes, large, has, n: if goes { sees.0.get(&thing).map_or(0, |it| it.n) } else { 0 } })
 }
 
@@ -208,8 +212,10 @@ pub fn draw(
 ) -> NodeId {
     let now = nova.see::<Sees>().0.get(&thing);
     let live = now.filter(|_| goes && it.looks.is_some_and(|[now, _]| now));
+    // Those that were kept of a talk on another computer lie there.
+    let pictures = if nova.desk.is_here(thing) { &it.pictures[..] } else { &[] };
     let (newest, older) =
-        it.pictures.split_last().map_or((None, &[][..]), |(last, older)| (Some(last.0.to_owned()), older));
+        pictures.split_last().map_or((None, &[][..]), |(last, older)| (Some(last.0.to_owned()), older));
     let icon = icon.unwrap_or(Icon::Globe);
     let asks = goes && waits(nova, thing);
     let says = if asks { "Needs you" } else { live.map_or("", |it| &it.does) };
@@ -235,7 +241,7 @@ pub fn draw(
                 if !says.is_empty() { <span class="sees-does" class:asks={asks} role="status">if asks { <i class="needs"><i:asks/></i> }<span class="fades">{says}</span></span> }
             </div>
             if has {
-                <button class="seen-shot" title={&it.thing} aria-label={if unfolds { "Show what it saw before".into() } else { format!("Open {}", it.thing) }}
+                <button class="seen-shot" title={&it.thing} aria-label={if unfolds { "Show earlier pictures".into() } else { format!("Open {}", it.thing) }}
                     on:click={move |doc: &mut Document, ev: &mut Event| {
                         if unfolds { return unfold(doc, ev, thing, id) }
                         let file = file.clone();
@@ -252,7 +258,7 @@ pub fn draw(
             if count > 0 { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="seen-older">
                     for (i, (old, verb, name)) in older.iter().rev().take(MOST).enumerate(), key = i {
-                        <button class="seen-old" title={format!("{verb} {name}")} aria-label={format!("Look at {name}")}
+                        <button class="seen-old" title={format!("{verb} {name}")} aria-label={format!("Open {name}")}
                             on:click={opens({ let kept = (*old).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                             <span class="seen-stage small" data-path={*old}></span>
                         </button>
@@ -295,7 +301,7 @@ pub fn strip(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: 
         ui!(retain doc, at =>
             <div class="seen-row">
                 for (i, (path, verb, name)) in all.iter().copied().enumerate(), key = i {
-                    <button class="seen-tile" style={if i == 0 && more > 0 { format!("grid-column: {begins}") } else { String::new() }} title={format!("{verb} {name}")} aria-label={format!("Look at {name}")}
+                    <button class="seen-tile" style={if i == 0 && more > 0 { format!("grid-column: {begins}") } else { String::new() }} title={format!("{verb} {name}")} aria-label={format!("Open {name}")}
                         on:click={opens({ let kept = (*path).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                         <span class="seen-pane"><span class="seen-stage small" data-path={*path}></span></span>
                         <span class="seen-says fades">{name.as_str()}</span>
@@ -477,22 +483,22 @@ pub fn read_stands(
     let at = ui!(retain doc, node =>
         <div class="read-shots" class:read-none={all.is_empty() && gone == 0}>
             if let Some((path, name)) = &newest {
-                <button class="seen-shot read-newest" title={name} aria-label={format!("Look at {name}")}
+                <button class="seen-shot read-newest" title={name} aria-label={format!("Open {name}")}
                     on:click={opens({ let kept = (*path).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                     <span class="seen-stage newest" data-path={*path}></span>
                 </button>
             }
             for (i, (path, name)) in tiny.iter().map(|it| (it.kept, named(it))).enumerate(), key = i {
-                <button class="read-tiny" class:if-room={i >= TINY[1]} title={&name} aria-label={format!("Look at {name}")}
+                <button class="read-tiny" class:if-room={i >= TINY[1]} title={&name} aria-label={format!("Open {name}")}
                     on:click={opens({ let kept = path.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                     <span class="seen-stage tiny" data-path={path}></span>
                 </button>
             }
             for (class, many, kept) in more.into_iter().filter(|it| it.1 > 0 && newest.is_none()), key = class {
-                <button class={class} aria-label={format!("Look at {many} more")}
+                <button class={class} aria-label={format!("Show {many} more")}
                     on:click={opens(move |n| if let Some(kept) = &kept { crate::files::looks_at(n, thing, kept) })}>{format!("+{many}")}</button>
             }
-            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 picture is gone".to_owned() } else { format!("{gone} pictures are gone") }}</span> }
+            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 image is no longer available".to_owned() } else { format!("{gone} images are no longer available") }}</span> }
         </div>
     );
     stages(doc, at, nova, thing, &all);
@@ -504,13 +510,13 @@ pub fn last(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, all: &[
     let at = ui!(retain doc, at =>
         <div class="read-shots read-last" class:read-none={all.is_empty()}>
             for (i, (path, name)) in last.iter().map(|it| (it.kept, crate::files::shot_called(nova, it))).enumerate(), key = i {
-                <button class="read-tiny" title={&name} aria-label={format!("Look at {name}")}
+                <button class="read-tiny" title={&name} aria-label={format!("Open {name}")}
                     on:click={opens({ let kept = path.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                     <span class="seen-stage last" data-path={path}></span>
                 </button>
             }
             if let Some(it) = before.last() {
-                <button class="act bare read-more digits" aria-label={format!("Look at {} more", before.len())}
+                <button class="act bare read-more digits" aria-label={format!("Show {} more", before.len())}
                     on:click={opens({ let kept = it.kept.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>{format!("{} more", before.len())}</button>
             }
         </div>
@@ -682,6 +688,8 @@ struct Drawing {
     /// Which it is, its size and its dots.
     is: (String, [f32; 2], ImageKey),
     was: Option<([f32; 2], ImageKey)>,
+    /// When it was put there, and when it was first drawn.
+    came: f64,
     since: Option<f64>,
     /// All of it stands in the middle of its place, and no dot of it is larger than one.
     whole: bool,
@@ -719,16 +727,17 @@ pub fn small(doc: &mut Document, at: NodeId, nova: &Nova, by: ThingId) -> bool {
 
 pub fn paint(doc: &mut Document, at: NodeId, name: &str, seen: &Seen) {
     let Drawn::Dots(dots) = &seen.is else { return };
-    let before = doc.painted::<Drawing>(at).map(|it| (it.is.clone(), it.was));
-    if before.as_ref().is_some_and(|(is, _)| is.0 == name) {
+    let before = doc.painted::<Drawing>(at).map(|it| (it.is.clone(), it.was, it.came));
+    if before.as_ref().is_some_and(|(is, ..)| is.0 == name) {
         return;
     }
-    if let Some((_, Some((_, gone)))) = before {
+    if let Some((_, Some((_, gone)), _)) = before {
         doc.remove_image(gone);
     }
     let key = doc.add_mipmapped_image_for(at, (**dots).clone());
-    let mut was = before.map(|((_, size, key), _)| (size, key));
-    if doc.reduced_motion {
+    let quick = before.as_ref().is_some_and(|it| doc.now - it.2 < QUICK * 1000.0);
+    let mut was = before.map(|((_, size, key), ..)| (size, key));
+    if doc.reduced_motion || quick {
         if let Some((_, gone)) = was.take() {
             doc.remove_image(gone);
         }
@@ -744,7 +753,13 @@ pub fn paint(doc: &mut Document, at: NodeId, name: &str, seen: &Seen) {
         });
     }
     let whole = ["tiny", "newest"].iter().any(|it| doc.has_class(at, it));
-    doc.set_painted(at, Drawing { is: (name.into(), [seen.size.w, seen.size.h], key), was, since: None, whole });
+    let now = doc.now;
+    // With it comes the line round it.
+    doc.set_attr(at, "data-drawn", "");
+    doc.set_painted(
+        at,
+        Drawing { is: (name.into(), [seen.size.w, seen.size.h], key), was, came: now, since: None, whole },
+    );
 }
 
 impl Painted for Drawing {

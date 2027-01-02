@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use nova_windows::Plays as Player;
 use stencil_ui::NodeId;
 
-use super::lent::Looks;
+use super::lent::{Lends, Looks};
 
 #[derive(Default)]
 pub struct Players {
@@ -26,7 +26,7 @@ impl Players {
     pub fn follow(
         &mut self,
         window: isize,
-        out: &HashMap<NodeId, Looks>,
+        Lends { out, .. }: &Lends,
         mut plays: impl FnMut(&NodeId, &Player, &Looks) -> bool,
     ) -> bool {
         self.all.retain(|node, _| out.contains_key(node));
@@ -89,17 +89,18 @@ impl Players {
         self.over.get().is_some()
     }
 
-    /// Windows has no moment in which a picture and what lies over it change together. So those that come do it right before
-    /// the picture goes out, and those that go once it is on the screen.
+    /// Windows has no moment in which a picture and what lies over it change together: see `Over::changes`.
     pub fn follow(
         &mut self,
         window: isize,
-        out: &HashMap<NodeId, Looks>,
+        Lends { out, moved, hand, .. }: &Lends,
         mut plays: impl FnMut(&NodeId, &Player, &Looks) -> bool,
     ) -> bool {
         let Some(over) = self.over.get().cloned() else { return out.is_empty() };
-        let (mut go, mut come): (Vec<_>, Vec<_>) =
-            (self.all.extract_if(|node, _| !out.contains_key(node)).map(|it| it.1.1).collect(), vec![]);
+        let (mut go, mut moves, mut come) = (vec![], vec![], vec![]);
+        for (node, (_, player)) in self.all.extract_if(|node, _| !out.contains_key(node)) {
+            if moved.contains(&node) { moves.push(player) } else { go.push(player) }
+        }
         let mut took = true;
         for (node, looks) in out {
             if self.all.get(node).is_some_and(|it| it.0 == *looks) {
@@ -114,7 +115,8 @@ impl Players {
             }
         }
         let come: Vec<_> = come.iter().filter_map(|node| self.all.get(node)).map(|it| &it.1).collect();
-        stencil_ui::gfx::with_next_picture(window, over.changes(&come, go));
+        let (before, behind, seen) = over.changes(&come, go, moves, !hand);
+        stencil_ui::gfx::with_next_picture(window, stencil_ui::gfx::Beside { before, behind, seen });
         took
     }
 }

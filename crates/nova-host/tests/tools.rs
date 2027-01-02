@@ -321,7 +321,7 @@ async fn three_helpers_one_is_stopped_and_the_results_come_together() {
     let helps = Mark::Working { work: Work::Help };
     // It waits, and the list says for whom.
     p.w.until("the turn of the boss is over", |w| w.ends(boss).len() == 1 && w.thing(boss).mark == helps).await;
-    assert_eq!(p.w.thing(boss).line, "Waits for 3 others");
+    assert_eq!(p.w.thing(boss).line, "Waiting for 3 others");
     assert!([two, three].iter().all(|t| p.w.thing(*t).from == Some(boss)));
     let one = p.come("One").await;
     p.w.ended(one, 1).await;
@@ -516,13 +516,13 @@ async fn what_is_remembered_is_there_in_the_same_folder_and_not_elsewhere() {
     assert!(p.does(same, &find).await[0].contains("We never charge twice"));
     let elsewhere = p.does(away, &find).await;
     assert!(!elsewhere[0].contains("We never"), "{elsewhere:?}");
-    // At the start it is simply there: the only difference between the two.
+    // At its start no session is told of it, in the same folder as little as elsewhere.
     let abouts: Vec<usize> = told(p.folder.path())
         .iter()
         .filter_map(|l| l.strip_prefix("start fine resume=None about=")?.parse().ok())
         .collect();
     assert_eq!(abouts.len(), 3);
-    assert!(abouts[1] > abouts[2] + "We never charge twice".len() && abouts[0] == abouts[2], "{abouts:?}");
+    assert!(abouts.iter().all(|it| *it == abouts[0]), "{abouts:?}");
 
     // A better one takes its place and says so.
     let id = p.w.memories.values().next().unwrap().id;
@@ -1817,7 +1817,7 @@ async fn a_talk_is_opened_to_hear_of_an_agent_only_when_something_is_new() {
     is("2", false);
     let thing = w.thread_with(Pick { agent: "other".into(), model: None, effort: None }).await;
     w.say(thing, "hello").await;
-    w.until("the card", |w| w.decisions.iter().any(|it| it.title == "Other is not signed in")).await;
+    w.until("the card", |w| w.decisions.iter().any(|it| it.title == "Other isn't signed in")).await;
     looks(folder.path(), false).await;
 }
 
@@ -2338,7 +2338,7 @@ async fn an_agent_has_the_persons_sign_in_when_they_say_so() {
     p.w.until("the question", |w| w.asks(one).len() == 2).await;
     // Their extensions are named only where they are on.
     let whys: Vec<_> = p.w.asks(one).iter().map(|it| &*it.why).collect();
-    assert_eq!(whys, ["You are signed in on x.example.", "You are signed in on bank.example, with your extensions."]);
+    assert_eq!(whys, ["You're signed in to x.example.", "You're signed in to bank.example, with your extensions."]);
     let ask = p.w.asks(one)[1].id;
     p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![2]) }).await;
     p.w.until("the end of the turn", |w| w.ends(one).len() == 3).await;
@@ -2533,7 +2533,7 @@ async fn a_question_for_a_sign_in_waits_and_the_answer_counts_later() {
         p.w.send(Up::Paged { id: p.w.pages[n].id, answer: stops.clone() });
         p.w.until("the end of the turn", |w| w.ends(one).len() == n + 2).await;
         let said = p.w.words(one).last().unwrap().to_string();
-        assert!(said.contains("signed in to x.example") && said.contains("has not answered yet"), "{said}");
+        assert!(said.contains("signed in to x.example") && said.contains("not answered yet"), "{said}");
     }
     assert_eq!((p.w.asks(one).len(), p.w.may.len()), (1, 0));
     let ask = p.w.asks(one)[0].id;
@@ -2907,7 +2907,7 @@ async fn draw_needs_no_page_and_takes_its_steps_in_each_way() {
 /// answer in the files of the person.
 #[tokio::test]
 async fn the_window_of_a_tryout_answers_every_tool() {
-    const SILENT: [&str; 3] = ["did not answer in time", "has not answered yet", "No window of Nova"];
+    const SILENT: [&str; 3] = ["did not answer in time", "not answered yet", "No window of Nova"];
     let mut p = Place::new();
     let space = p.project("shop").await;
     let shop = p.folder.path().join("shop");
@@ -2970,11 +2970,24 @@ async fn show_without_anything_says_what_else_an_answer_can_hold() {
     for fence in ["numbers", "steps", "colors", "choice", "ask", "compare", "pictures", "page", "mermaid"] {
         assert!(said[0].contains(&format!("```{fence}\n")), "{fence}: {}", said[0]);
     }
-    for when in ["is a sentence", "compare", "decide", "only they know", "find out"] {
+    // Nobody says "Not now" to it any more: the form waits, and its agent does not.
+    for when in ["is a sentence", "compare", "decide", "only they know", "find out", "As long as nobody answers"] {
         assert!(said[0].contains(when), "it is told when: {when}: {}", said[0]);
     }
     let said = p.does(one, &tool("show", json!({"title": "Orders"}))).await;
     assert!(said[0].contains("at least two columns"), "{said:?}");
+}
+
+/// A form can be put aside, and then nobody tells its agent so. It hears with the form what it goes on with until somebody answers.
+#[tokio::test]
+async fn who_shows_a_form_hears_that_its_guesses_hold_until_it_is_answered() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let form = json!({"as": "form", "title": "Before I begin", "rows": [["Until when?", "a day, *2027-03-20", ""]]});
+    let said = p.does(one, &tool("show", form)).await;
+    // First comes the form, as it stands in the answer, then what its agent is told.
+    assert!(said.last().is_some_and(|it| it.contains("as long as nobody answers")), "{said:?}");
 }
 
 /// Two makers' agents showed charts each time and never a choice or a form: the first words named a place for numbers and none
@@ -3006,6 +3019,22 @@ fn the_first_words_have_a_place_for_what_only_the_person_says() {
         assert!(has(|it| matches!(it, Field::Number(it) if it.guess.is_some())), "{where_}: a number: {all:?}");
         for it in &all {
             assert!(!matches!(it, Field::Words { hint, .. } if !hint.is_empty()), "{where_}: not understood: {it:?}");
+        }
+    }
+}
+
+/// "No headings, no bold" made Nova cram sentences into a table with five columns, without one link. And whoever was to show a
+/// change of a look gave links to pages, because the two fences for that stood only in what one asks for.
+#[test]
+fn the_first_words_say_how_a_list_reads_and_where_a_look_is_shown() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    assert!(!nova.contains("No headings") && !nova.contains("no bold"), "{nova}");
+    for word in ["bold headings", "bullets", "https", "4 columns"] {
+        assert!(nova.contains(word), "{word}: {nova}");
+    }
+    for (who, text) in [("a session", first), ("Nova itself", nova)] {
+        for word in ["`compare`", "`pictures`", "target/proof/", ".png | Before", "HTML"] {
+            assert!(text.contains(word), "{who}, {word}: {text}");
         }
     }
 }
@@ -3326,7 +3355,7 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
         ("settings", "Settings, General, Agents"),
-        ("permissions", "What agents may do"),
+        ("permissions", "Agent permissions"),
         ("window", "`borrow` asks"),
     ] {
         for (name, given) in [("find", json!({"words": words})), ("read", json!({"what": words}))] {
@@ -3487,11 +3516,12 @@ async fn what_an_agent_tells_the_person_in_the_middle_stands_there_as_words() {
     assert!(p.did(one).is_empty() && !p.w.all(one).any(|it| matches!(it.body, Body::Call(_))), "it is no step");
 
     p.kill().await;
-    p.w.until("the end", |w| w.ends(one).len() == 1).await;
+    p.w.until("the end", |w| !w.ends(one).is_empty()).await;
     let mut later = Window::open(p.folder.path());
     later.look_at(one).await;
-    later.until("the talk", |w| w.words(one).len() == 3).await;
-    assert_eq!((later.words(one), is(&later).map(|it| (it.n, it.run))), (all.to_vec(), Some((item.n, item.run))));
+    // The turn goes on by itself after the crash, and what it says then can be there already.
+    later.until("the talk", |w| w.words(one).len() >= 3).await;
+    assert_eq!((&later.words(one)[..3], is(&later).map(|it| (it.n, it.run))), (&all[..], Some((item.n, item.run))));
 }
 
 /// Who waits for it hears its last words alone. "Do not write the same again" kept from them what it had found.
@@ -3857,6 +3887,14 @@ fn the_standing_text_is_short() {
     assert!(words(include_str!("../src/thread.md")) < 160);
 }
 
+/// "Stop collecting so much memory": a session keeps a sentence when the person asks for that, and Nova as it sees fit.
+#[test]
+fn a_session_is_told_to_keep_only_what_it_is_asked_to() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    assert!(first.contains("Only when they ask: remember.") && !first.contains("How they want"));
+    assert!(nova.contains("How they want things, and your role: remember."));
+}
+
 /// A question waits a week for a reply without keeping a program running.
 #[tokio::test]
 async fn a_question_waits_a_week_with_no_window_and_no_program() {
@@ -3975,12 +4013,12 @@ async fn a_command_it_opens_runs_and_can_be_read() {
     let mut said = String::new();
     for _ in 0..100 {
         said = p.does(one, &read).await.remove(0);
-        if said.contains("The shell has ended.") {
+        if said.contains("Terminal ended.") {
             break;
         }
         p.w.wait(50).await;
     }
-    assert!(said.starts_with("The shell has ended. The end of what it shows:\n<data "), "{said}");
+    assert!(said.starts_with("Terminal ended. The end of what it shows:\n<data "), "{said}");
     // What a shell makes of it, not the words as they were typed.
     let sum = if cfg!(windows) { "three" } else { "42 three" };
     assert!(said.contains("one  two") && said.contains(sum) && said.contains("from=\"terminal "), "{said}");
@@ -4243,6 +4281,7 @@ async fn scoped_search(queries: &[&str], extra: usize, samples: usize) {
                 })
                 .unwrap();
         }
+        store.indexes(1).unwrap();
         let global = store.finder().unwrap().find("quartz", 1_002).unwrap();
         assert_eq!(global.len(), 1_002);
         assert_eq!(global[1_001].thing, local);

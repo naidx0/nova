@@ -139,6 +139,8 @@ struct Talk {
     ended: usize,
     /// What it said last about its memory. It may come at any time, so it stands in no list.
     fill: Option<Fill>,
+    /// What was left after it compacted its memory, where that is said apart.
+    measured: Option<u64>,
     forbidden: Option<bool>,
     /// The same of its plan.
     used: Option<Vec<Span>>,
@@ -164,6 +166,7 @@ impl Talk {
             began: 0,
             ended: 0,
             fill: None,
+            measured: None,
             forbidden: None,
             used: None,
             plan: String::new(),
@@ -176,6 +179,7 @@ impl Talk {
         let event = loop {
             match timeout(Duration::from_secs(20), self.session.events.recv()).await.expect("nothing came") {
                 Some(Event::Fill(fill)) => self.fill = Some(fill),
+                Some(Event::Measured(used)) => self.measured = Some(used),
                 Some(Event::Forbidden(is)) => self.forbidden = Some(is),
                 Some(Event::Who { .. }) => {}
                 Some(Event::Used(spans, plan)) => (self.used, self.plan) = (Some(spans), plan),
@@ -218,6 +222,7 @@ impl Talk {
         while self.fill.is_none_or(|fill| fill.used != used) {
             match timeout(Duration::from_secs(20), self.session.events.recv()).await {
                 Ok(Some(Event::Fill(fill))) => self.fill = Some(fill),
+                Ok(Some(Event::Measured(used))) => self.measured = Some(used),
                 Ok(Some(Event::Forbidden(is))) => self.forbidden = Some(is),
                 Ok(Some(Event::Who { .. })) => {}
                 Ok(Some(Event::Used(spans, plan))) => (self.used, self.plan) = (Some(spans), plan),
@@ -324,8 +329,9 @@ fn short(event: Event) -> String {
         Event::Who { signed_in, models, .. } => format!("who {signed_in:?} {}", models.len()),
         Event::Used(spans, plan) => format!("{spans:?} {plan}"),
         Event::Shortens(on) => format!("shortens {on}"),
-        Event::Shortened => "shortened".into(),
-        Event::Summed(name) => format!("summed {name}"),
+        Event::Shortened(it) if it.now.is_none() && it.says.is_empty() => "shortened, unmeasured".into(),
+        Event::Shortened(_) => "shortened".into(),
+        Event::Measured(used) => format!("measured {used}"),
         Event::Thinks => "thinks".into(),
         Event::Again { why, wait, nth } => {
             let nth = nth.map_or_else(String::new, |(nth, of)| format!(", {nth} of {of}"));
@@ -607,7 +613,7 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
         }
         if talk.name == "devin" {
             // It has no command for it, so whoever asks reads where it stands instead of nothing at all.
-            let no = "Devin does not tell its limits. Type /usage in Devin.".into();
+            let no = "Devin doesn't share its limits. Type /usage in Devin.".into();
             says = Some(Used { no, ..Used::default() });
         }
         let mut said = agent(talk.name, program).plan().await;
@@ -677,7 +683,7 @@ async fn a_claude_code_that_asks_nobody_by_itself_still_says_what_is_used_now() 
     }
     // Its maker does not answer. What was said before stays then, with why there is nothing newer.
     fs::write(home.join("no-answer"), "").unwrap();
-    let no = "Claude Code did not say how much is used.".to_owned();
+    let no = "Claude Code didn't report its usage.".to_owned();
     assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
 }
 
@@ -693,7 +699,7 @@ async fn a_claude_code_that_a_company_keeps_quiet_has_no_old_numbers() {
     fs::create_dir_all(&more).unwrap();
     fs::write(folder.0.join("managed/managed-settings.json"), settings("1")).unwrap();
     fs::write(home.0.join("managed.json"), settings("1")).unwrap();
-    let no = "Claude Code did not say how much is used.".to_owned();
+    let no = "Claude Code didn't report its usage.".to_owned();
     assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
     // Of several files the later one counts, by its name. What is no such file says nothing.
     fs::write(more.join("10-all.json"), settings("1")).unwrap();
@@ -1189,9 +1195,9 @@ async fn codex_alone_asks_for_what_goes_further() {
 async fn codex_does_not_begin_where_it_does_not_say_that_it_is_kept() {
     let home = Folder::new();
     for (start, others, why) in [
-        ("looser", false, "Codex cannot be kept to its folder. A newer version of it can."),
-        ("unread", false, "Codex did not start: the config cannot be read"),
-        ("tells", true, "Codex tells every session what your AGENTS.md says, so it cannot work in a room with others."),
+        ("looser", false, "Codex can't be limited to its folder. A newer version can."),
+        ("unread", false, "Codex didn't start: the config cannot be read"),
+        ("tells", true, "Codex shares your AGENTS.md with every session, so it can't be used in a shared session."),
     ] {
         assert_eq!(kept(Rights::All, start, others, &home.0).await.0.err().as_deref(), Some(why), "{start}");
     }
@@ -1403,8 +1409,8 @@ async fn a_question_about_the_computer_ends_with_the_turn() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_question_ends_with_the_turn() {
-    turn_until_ask("allow", "ask Run this command? Run rm x (It deletes a file)").await;
-    turn_until_ask("allow once", "ask Run this command? Run rm x (It deletes a file) only once").await;
+    turn_until_ask("allow", "ask Allow this command? Run rm x (It deletes a file)").await;
+    turn_until_ask("allow once", "ask Allow this command? Run rm x (It deletes a file) only once").await;
     turn_until_ask("ask", TEA).await;
 }
 
@@ -1595,13 +1601,13 @@ async fn what_was_read_already_is_not_taken_back() {
     });
 }
 
-/// It said "OMP ended by itself (exit 1): Or create /home/me/.omp/agent/models.yml".
+/// It said "OMP stopped unexpectedly (exit 1): Or create /home/me/.omp/agent/models.yml".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn omp_without_a_model_says_so() {
     let mut talk = of(FAKES[3], Rights::All, "no model").await;
     talk.say("hello").await;
     let lines = talk.until(|line| line.starts_with("gone")).await;
-    let expect = "gone Failed(\"OMP has no model yet. Sign in to a provider, then send it again.\")";
+    let expect = "gone Failed(\"OMP has no model yet. Sign in to a provider, then send again.\")";
     assert_eq!(lines.last().unwrap(), expect);
 }
 
@@ -2095,7 +2101,7 @@ async fn a_word_behind_a_slash_is_heard_and_none_lets_it_loose() {
         assert!(told(talk.turn().await).contains(&"words you said /review".into()), "{name}");
         talk.say(&format!("{word} go on")).await;
         let label = if name == "omp" { "OMP".into() } else { known(name).label };
-        let no = format!("Nova does not pass {word} on. What {label} may do is chosen in Nova.");
+        let no = format!("Nova doesn't pass on {word}. Set permissions for {label} in Nova.");
         assert_eq!(told(talk.turn().await), [format!("ended Failed({no:?})")]);
         talk.say("about").await;
         let lines = talk.turn().await;
@@ -2108,7 +2114,7 @@ async fn a_word_behind_a_slash_is_heard_and_none_lets_it_loose() {
 async fn no_word_of_omp_lets_it_loose_by_another_way() {
     let mut talk = Talk::new(FAKES[3].0, FAKES[3].1).await;
     talk.say("/mcp:add more").await;
-    let no = "Nova does not pass /mcp on. What OMP may do is chosen in Nova.";
+    let no = "Nova doesn't pass on /mcp. Set permissions for OMP in Nova.";
     assert_eq!(told(talk.turn().await), [format!("ended Failed({no:?})")]);
     talk.say("/force:read go on").await;
     assert!(told(talk.turn().await).contains(&"words you said /force:read go on".into()));
@@ -2491,10 +2497,7 @@ async fn a_model_that_is_gone_is_answered_by_no_other() {
     let mut talk = Talk::new("claude", env!("CARGO_BIN_EXE_fake-claude")).await;
     let with = |model: &str| Pick { model: Some(model.into()), ..pick("claude") };
     talk.say_to("hello", with("gone")).await;
-    assert_eq!(
-        told(talk.turn().await),
-        ["ended Failed(\"Claude Code cannot use this model: There is no model gone\")"]
-    );
+    assert_eq!(told(talk.turn().await), ["ended Failed(\"Claude Code can't use this model: There is no model gone\")"]);
     talk.say_to("hello", with("big")).await;
     assert_eq!(told(talk.turn().await).last().unwrap(), "ended Done");
 }
@@ -2522,7 +2525,7 @@ async fn a_death_in_the_middle_ends_the_turn_and_says_why() {
         talk.say("hello").await;
         let mut lines = told(talk.until(|line| line.starts_with("gone")).await);
         let last = lines.pop().unwrap();
-        assert!(last.contains("ended by itself (exit 7): disk on fire"), "{last}");
+        assert!(last.contains("stopped unexpectedly (exit 7): disk on fire"), "{last}");
         let begin = ["began", "c1 Run cargo test Running ", "c1 Run cargo test CutOff "];
         assert_eq!(lines, [&begin[..], &["ended CutOff", "ended CutOff"]].concat(), "{}", talk.name);
         assert_eq!(talk.next().await, None);
@@ -2535,7 +2538,7 @@ async fn neither_an_old_complaint_nor_a_warning_is_the_reason_of_a_death() {
         every!(talk {
             talk.say(prompt).await;
             let last = talk.until(|line| line.starts_with("gone")).await.pop().unwrap();
-            assert!(last.ends_with("ended by itself (exit 7)\")"), "{last}");
+            assert!(last.ends_with("stopped unexpectedly (exit 7)\")"), "{last}");
         });
     }
 }
@@ -2734,7 +2737,7 @@ async fn a_codex_that_refuses_the_old_word_asks_before_commands_all_the_same() {
         let mut talk = of(FAKES[1], Rights::Asks, start).await;
         talk.say("rights").await;
         let lines = talk.until(|line| line.starts_with("gone")).await;
-        let expect = "gone Failed(\"Codex cannot be told to ask before commands. Choose another agent, or let agents do everything in Settings.\")";
+        let expect = "gone Failed(\"Codex can't be set to ask before commands. Choose another agent, or set Agent permissions to Bypass in Settings.\")";
         assert_eq!(lines.last().unwrap(), expect, "{start}");
     }
 }
@@ -2895,7 +2898,7 @@ async fn where_auto_is_not_there_it_asks_and_says_so_once() {
     ] {
         let (_, it) = builtins().into_iter().find(|it| it.0 == name).unwrap();
         let mut talk = chose(&*it, name, Rights::Auto, start).await;
-        let note = format!("note {} has no Auto here, so it asks before commands.", it.label());
+        let note = format!("note {} has no Auto mode here, so it asks before commands.", it.label());
         for notes in [1, 0] {
             talk.say("rights").await;
             let lines = told(talk.turn().await);
@@ -2929,7 +2932,7 @@ async fn who_would_do_more_than_auto_does_nothing() {
         let mut talk = chose(&*it, name, rights, start).await;
         talk.say("rights").await;
         let lines = told(talk.turn().await);
-        let no = format!("{} cannot be told to ask", it.label());
+        let no = format!("{} can't be set to ask", it.label());
         assert!(lines.iter().any(|it| it.contains(&no)), "{name}: {lines:?}");
         assert!(!lines.iter().any(|it| it.starts_with("words bypass")), "{name}: {lines:?}");
     }
@@ -3177,23 +3180,26 @@ async fn gone(name: &str, program: &str, start: &str) -> String {
 async fn a_start_that_fails_says_why() {
     for (name, program) in FAKES {
         let words = gone(name, program, "dies").await;
-        assert!(words.ends_with("ended by itself (exit 9): no room left"), "{name}: {words}");
+        assert!(words.ends_with("stopped unexpectedly (exit 9): no room left"), "{name}: {words}");
         assert!(!nova_agents::talk_is_gone(&words), "{name}: nobody knows why");
         let words = gone(name, program, "lost").await;
-        assert!(words.ends_with("Go on in a new session."), "{name}: {words}");
+        assert!(words.ends_with("Start a new one."), "{name}: {words}");
         assert!(nova_agents::talk_is_gone(&words), "{name}: {words}");
         let words = gone(name, "nova-no-such-program", "").await;
-        assert!(words.ends_with("is not installed on this computer."), "{name}: {words}");
+        assert!(words.ends_with("isn't installed on this computer."), "{name}: {words}");
         let start = plain(name, Path::new("nova-no-such-folder"));
         let first = agent(name, program).start(start).await.events.recv().await;
-        assert!(matches!(&first, Some(Event::Gone(Why::Failed(words))) if words.contains("is not there")), "{first:?}");
+        assert!(
+            matches!(&first, Some(Event::Gone(Why::Failed(words))) if words.contains("doesn't exist")),
+            "{first:?}"
+        );
     }
     let words = gone("fake", FAKES[2].1, "signed out").await;
-    assert!(words.contains("is not signed in"), "{words}");
+    assert!(words.contains("isn't signed in"), "{words}");
     let words = gone(FAKES[1].0, FAKES[1].1, "another").await;
     assert!(nova_model::other_account(&words) && !nova_agents::talk_is_gone(&words), "{words}");
     let words = gone("omp", FAKES[3].1, "elsewhere").await;
-    assert!(words.contains("in this folder. Go on in a new session."), "{words}");
+    assert!(words.contains("in this folder. Start a new one."), "{words}");
     assert!(nova_agents::talk_is_gone(&words), "{words}");
 }
 
@@ -3236,7 +3242,7 @@ async fn a_program_that_never_answers_is_given_up() {
     }
     for (name, words) in all {
         let words = words.await.unwrap();
-        assert!(words.ends_with("did not answer when it was started."), "{name}: {words}");
+        assert!(words.ends_with("didn't respond when it started."), "{name}: {words}");
     }
 }
 
@@ -3282,15 +3288,15 @@ async fn how_full_its_memory_is_and_with_what_as_far_as_it_says() {
     });
 }
 
-/// Nova said that its memory was shorter, and the number stood where it was.
+/// Nova said that its memory was shorter, and the number stood where it was. It says that it was compacted, and no size.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_grok_that_does_not_look_how_full_it_is_now_is_not_said_to_be_shorter() {
+async fn a_grok_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     let mut talk = of(FAKES[6], Rights::All, "unmeasured").await;
     talk.say("hello").await;
     talk.turn().await;
     talk.shorten().await;
     let lines = told(talk.turn().await);
-    assert!(lines.contains(&"summed Grok Build".into()) && !lines.contains(&"shortened".into()), "{lines:?}");
+    assert!(lines.contains(&"shortened, unmeasured".into()) && !lines.contains(&"shortened".into()), "{lines:?}");
     assert_eq!(lines.last().unwrap(), "ended Done");
 }
 
@@ -3302,7 +3308,7 @@ async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
         let lines = ends(talk.turn().await);
         if !shortens(talk.name) {
             let label = if talk.name == "fake" { "Fake".into() } else { known(talk.name).label };
-            assert_eq!(lines, [format!("ended Failed(\"{label} cannot do that when it is asked.\")")]);
+            assert_eq!(lines, [format!("ended Failed(\"{label} can't do that on request.\")")]);
             return;
         }
         assert_eq!(lines.last().unwrap(), "ended Failed(\"Not enough messages to compact.\")", "{}", talk.name);
@@ -3327,6 +3333,56 @@ async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
     });
 }
 
+/// From how much to how much, and what it still knows, as far as its program says it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_says_from_how_much_to_how_much_and_what_it_still_knows() {
+    every!(talk {
+        if !shortens(talk.name) {
+            return;
+        }
+        talk.say("hello").await;
+        talk.turn().await;
+        talk.holds(105).await;
+        talk.shorten().await;
+        let mut all = String::new();
+        while let Some(event) = talk.next().await {
+            all += &format!("{event:?}\n");
+            if matches!(event, Event::Ended { .. }) {
+                break;
+            }
+        }
+        let knows = ["claude", "omp"].contains(&talk.name);
+        assert_eq!(all.matches("They said hello.").count(), usize::from(knows), "{}: {all}", talk.name);
+        assert!(all.contains("was: Some(105)"), "{}: {all}", talk.name);
+        // Oh My Pi says the new size only when it is asked how full it is.
+        let now = if talk.name == "omp" { "now: None" } else { "now: Some(40)" };
+        assert!(all.contains(now), "{}: {all}", talk.name);
+        talk.holds(40).await;
+        assert_eq!(talk.measured, (talk.name == "omp").then_some(40), "{}", talk.name);
+    });
+}
+
+/// It says how full it was and no more. What it is asked then stands in the same line, or comes after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_does_not_say_how_small_its_memory_got_is_asked() {
+    let mut talk = of(FAKES[0], Rights::All, "unsized").await;
+    talk.say("hello").await;
+    talk.turn().await;
+    talk.holds(105).await;
+    talk.shorten().await;
+    let mut now = None;
+    // The measurement may follow the turn's spending and end.
+    loop {
+        match talk.next().await.unwrap() {
+            Event::Shortened(it) => now = Some(it.now),
+            Event::Ended(..) => break,
+            _ => {}
+        }
+    }
+    talk.holds(40).await;
+    assert_eq!(now.expect("it was compacted").or(talk.measured), Some(40));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
     every!(talk {
@@ -3340,6 +3396,16 @@ async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
         assert!(!shortens(talk.name) || on.is_some() && on < off && off < at("shortened"), "{}: {lines:?}", talk.name);
         assert_eq!(lines.last().unwrap(), "ended Done", "{}", talk.name);
     });
+}
+
+/// What it still knows comes with its next line, and there is none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_ends_right_after_it_compacted_its_memory_still_said_so() {
+    let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
+    talk.say("full and die").await;
+    let lines = told(talk.until(|line| line.starts_with("gone")).await);
+    assert_eq!(lines.iter().filter(|line| *line == "shortened").count(), 1, "{lines:?}");
+    assert!(lines.iter().position(|line| line == "shortened") < lines.iter().position(|line| line == "ended CutOff"));
 }
 
 /// While a turn runs, and without a turn of its own. An older one does not know the question.
@@ -3731,10 +3797,7 @@ async fn a_plan_of_omp_is_there_to_be_read_whole() {
     let (asked, _) = wants(&mut talk, "a lost plan", Answer::Deny).await;
     let Some(Event::Ask { kind: AskKind::Permission { target, .. }, .. }) = asked else { panic!("{asked:?}") };
     assert!(target.starts_with("# Plan\n1. Step"), "{target}");
-    assert!(
-        target.ends_with("11. Step\n…\n\nThis is only how it begins. Nova cannot read the file with all of it."),
-        "{target}"
-    );
+    assert!(target.ends_with("11. Step\n…\n\nThis is only the beginning. Nova can't read the full file."), "{target}");
 }
 
 /// Of the real one a helper ran a command that its session would have asked for (`docs/approval-mode.md` says the same).
@@ -3753,7 +3816,7 @@ async fn before_omp_starts_a_helper_one_reads_that_it_asks_nobody() {
                 break (text, kind);
             }
         };
-        assert_eq!(text, "Start another agent? It asks nobody before it runs a command.");
+        assert_eq!(text, "Allow another agent? It runs commands without asking.");
         let AskKind::Permission { target, .. } = kind else { panic!("{kind:?}") };
         assert_eq!(target, says);
     }
@@ -4418,7 +4481,7 @@ async fn a_yes_for_the_session_is_for_one_tool_of_one_server() {
             let Some(Event::Ask { kind, text, why, wants, .. }) = asked else { panic!("{form}: nobody was asked") };
             let one = AskKind::Permission { tool: Tool::Other(tool.into()), target: String::new(), always: true };
             assert_eq!((&kind, wants, &*heard), (&one, Wants::Leave, "allowed"), "{form}");
-            assert_eq!((text, &*why), (format!("Use {tool}?"), "cup: blue"), "{form}");
+            assert_eq!((text, &*why), (format!("Allow {tool}?"), "cup: blue"), "{form}");
         }
     }
 }
@@ -4449,7 +4512,7 @@ async fn a_wrapper_that_does_not_say_what_is_in_it_is_asked_for_each_time() {
             };
             assert!(why.contains(if form == "blind" { "blue" } else { "cupshop" }), "{form}: what it holds: {why}");
             assert_eq!((tool, always), (Tool::Other(String::new()), false), "{form}");
-            assert_eq!(text, "Use a tool that it does not name?", "{form}");
+            assert_eq!(text, "Allow an unnamed tool?", "{form}");
         }
     }
 }
@@ -4523,13 +4586,13 @@ async fn devin_is_never_let_loose() {
     // It says yes and is in another mode, or does not say in which.
     for (at, name) in [(4, "Devin"), (5, "Antigravity")] {
         for start in ["stubborn", "says no mode"] {
-            let mut all = vec![(Rights::Asks, "cannot be told to ask before commands")];
-            all.extend((at == 4).then_some((Rights::Reads, "cannot be told to only read")));
+            let mut all = vec![(Rights::Asks, "can't be set to ask before commands")];
+            all.extend((at == 4).then_some((Rights::Reads, "can't be set to read-only")));
             for (rights, says) in all {
                 let mut talk = of(FAKES[at], rights, start).await;
                 talk.say("hello").await;
                 let lines = told(talk.turn().await);
-                let instead = "Choose another agent, or let agents do everything in Settings.";
+                let instead = "Choose another agent, or set Agent permissions to Bypass in Settings.";
                 assert_eq!(lines, [format!("ended Failed(\"{name} {says}. {instead}\")")], "{start}");
             }
         }

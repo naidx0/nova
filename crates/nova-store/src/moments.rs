@@ -293,7 +293,7 @@ impl Write<'_> {
         if back {
             those.reverse();
         }
-        let (mut done, mut wrong) = (false, no(NoCode::Missing, "This cannot be taken back any more."));
+        let (mut done, mut wrong) = (false, no(NoCode::Missing, "This can't be undone anymore."));
         for n in those {
             // Read anew, for the one before can have given a sentence another id.
             let Some(it) = self.lines(moment)?.into_iter().find(|it| it.n == n) else { continue };
@@ -317,7 +317,7 @@ impl Write<'_> {
         let (id, text) = it.about()?;
         let now = self.memory(id)?;
         if !same(now.as_ref(), it.after.as_ref()) {
-            return Err(no(NoCode::Clash, format!("This has changed since, so it stays: {text}")).into());
+            return Err(no(NoCode::Clash, format!("This has changed since then, so it can't be undone: {text}")).into());
         }
         let mut others = vec![];
         for was in it.was.iter().filter(|was| was.id != id || now.is_none()) {
@@ -350,7 +350,7 @@ impl Write<'_> {
             stands &= self.memory(id)?.is_none();
         }
         if !stands {
-            return Err(no(NoCode::Clash, "This has changed since, so it stays as it is now.").into());
+            return Err(no(NoCode::Clash, "This has changed since then, so it can't be undone.").into());
         }
         let after = it.after.as_ref();
         for was in it.was.iter().filter(|was| after.is_none_or(|it| it.id != was.id)) {
@@ -403,10 +403,10 @@ impl Kept {
     /// What it is about, when enough of it is still known to take it back or to do it again.
     fn about(&self) -> Result<(MemoryId, &str)> {
         let Some(about) = self.change.about() else {
-            return Err(no(NoCode::Invalid, "Nova has to be updated.").into());
+            return Err(no(NoCode::Invalid, "Update Nova first.").into());
         };
         if self.after.is_none() && (self.was.is_empty() || !matches!(self.change, MomentChange::Gone { .. })) {
-            return Err(no(NoCode::Missing, "What it was before is not known.").into());
+            return Err(no(NoCode::Missing, "The earlier version isn't available.").into());
         }
         Ok(about)
     }

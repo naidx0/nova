@@ -205,7 +205,7 @@ impl Show {
 
     /// The first letters take tens of milliseconds, which would be a gap in the first glide.
     pub fn warms(&mut self, paper: &Paper) {
-        self.act.how = "Presses";
+        self.act.how = "Clicking";
         self.glide = Some(Glide::default());
         self.draws(paper);
         (self.glide, self.act) = (None, Act::default());
@@ -480,7 +480,7 @@ mod tests {
             if let Some(n) = n {
                 let thing = Room { left: left + 40, top: top + 60, right: left + 100, bottom: top + 80 };
                 shared.acts(|act| {
-                    *act = Act { n, room: Some(thing), how: "Presses", what: "Save".into(), ..act.clone() }
+                    *act = Act { n, room: Some(thing), how: "Clicking", what: "Save".into(), ..act.clone() }
                 });
             }
             let whole = Room { left: AWAY - 500, top: 0, right: AWAY + 3000, bottom: 2000 };

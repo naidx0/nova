@@ -162,6 +162,13 @@ pub struct Engine {
     pub carry_fails: Vec<(String, String)>,
     /// The other computer went away before these.
     pub carry_waits: Vec<String>,
+    /// What another computer put in the place of something here, and what stands in two skills.
+    pub carry_swaps: Vec<carry::Swapped>,
+    pub carry_words: Vec<carry::Words>,
+    /// Why nothing goes back now.
+    pub carry_stuck: Option<String>,
+    /// And nothing of it is kept any more.
+    pub carry_gone: bool,
     /// Skills that the person changed since they came.
     pub skills_changed: Vec<String>,
 }
@@ -245,6 +252,10 @@ impl Engine {
             carry_asked: vec![],
             carry_fails: vec![],
             carry_waits: vec![],
+            carry_swaps: vec![],
+            carry_words: vec![],
+            carry_stuck: None,
+            carry_gone: false,
             skills_changed: vec![],
             given: HashMap::new(),
             full: false,
@@ -651,26 +662,43 @@ impl Engine {
                 }
                 if get == Get::Server(servers::AskServer::Plugins) {
                     self.asked_plugins += 1;
-                    let words = "Open Nova on the computer that has this service.".into();
+                    let words = "Open Nova on the computer with this service.".into();
                     let no = No { code: NoCode::Forbidden, words };
                     let got = if self.old { Err(no) } else { Ok(Got::Plugins(self.plugins.clone())) };
                     line.down.push_back(Down::Got { id, got });
                     return true;
                 }
                 if let Get::Carry(ask) = &get {
-                    self.carry_asked.push(ask.clone());
+                    // What a window asks by itself when it begins.
+                    if *ask != carry::AskCarry::Swaps {
+                        self.carry_asked.push(ask.clone());
+                    }
                     let came = |it: &carry::Ticked| {
                         let why = self.carry_fails.iter().find(|no| no.0 == it.key).map(|no| no.1.clone());
                         let has_id = matches!(it.kind, carry::Carries::Plugin | carry::Carries::Service);
                         let waits = self.carry_waits.contains(&it.key);
-                        let why = why.or(waits.then(|| "The other computer is away.".into()));
+                        let why = why.or(waits.then(|| "The other computer is offline.".into()));
                         let id = (has_id && why.is_none()).then(Uuid::now_v7);
-                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits }
+                        let over = it.over.as_ref().filter(|it| it.stays != carry::Stays::Both);
+                        let swap = over.filter(|_| why.is_none()).map(|it| Uuid::new_v5(&it.here, b"swap"));
+                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits, swap }
                     };
                     let got = match ask {
                         carry::AskCarry::Has(_) => Ok(carry::GotCarry::Has),
                         carry::AskCarry::From { .. } => self.carries.clone().map(carry::GotCarry::There),
                         carry::AskCarry::Bring { all, .. } => Ok(carry::GotCarry::Came(all.iter().map(came).collect())),
+                        carry::AskCarry::Swaps => Ok(carry::GotCarry::Swaps(self.carry_swaps.clone())),
+                        carry::AskCarry::Set(_) => Ok(carry::GotCarry::Has),
+                        carry::AskCarry::Undo { here, there, .. } => {
+                            let one = |id: &Uuid| {
+                                let away = self.carry_waits.iter().any(|_| there.contains(id));
+                                let why = away.then(|| "The other computer is away.".into());
+                                let why = why.or(self.carry_stuck.clone());
+                                carry::Undone { id: *id, why, waits: away, gone: self.carry_gone }
+                            };
+                            Ok(carry::GotCarry::Undone(here.iter().chain(there).map(one).collect()))
+                        }
+                        carry::AskCarry::Words { .. } => Ok(carry::GotCarry::Words(self.carry_words.clone())),
                     };
                     line.down.push_back(Down::Got { id, got: got.map(Got::Carry) });
                     return true;
@@ -678,7 +706,7 @@ impl Engine {
                 if let Get::Bring { name, .. } = &get
                     && self.full
                 {
-                    let words = format!("The file {name} did not arrive: No space left on device");
+                    let words = format!("The file {name} didn't arrive: No space left on device");
                     line.down.push_back(Down::Got { id, got: Err(No { code: NoCode::Failed, words }) });
                     return true;
                 }
@@ -885,7 +913,7 @@ impl Engine {
                             |had: &wrote::Wrote| !matches!(had.stage, wrote::Stage::Draft | wrote::Stage::Unknown);
                         let had = self.wrote.iter().flatten().find(|had| had.id == it.id());
                         if matches!(it, wrote::DoLetter::Keep { .. }) && had.is_some_and(gone) {
-                            let words = "It has gone already.".into();
+                            let words = "It was already sent.".into();
                             let no = Down::Got { id, got: Err(No { code: NoCode::Late, words }) };
                             line.down.push_back(no);
                             return true;
@@ -902,7 +930,7 @@ impl Engine {
                         if let wrote::DoLetter::Send { says, .. } = &it
                             && let Some(who) = says.to.iter().find(|it| !it.contains('@'))
                         {
-                            let no = No { code: NoCode::Invalid, words: format!("{who} is no address.") };
+                            let no = No { code: NoCode::Invalid, words: format!("{who} isn't an email address.") };
                             line.down.push_back(Down::Got { id, got: Err(no) });
                             return true;
                         }
@@ -1209,6 +1237,15 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Heads { .. } if self.old => no(NoCode::Invalid),
+            Act::Heads { id, heads } => {
+                self.change(id, |t| {
+                    if t.heads.as_ref().and_then(nova_model::Sorted::rank) <= heads.rank() {
+                        t.heads = Some(heads)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::Board { .. } if self.old => no(NoCode::Invalid),
             Act::Board { id, board } => {
                 self.change(id, |t| {
@@ -1496,7 +1533,7 @@ impl Engine {
             }
             // As `remove_skill` in `nova-host`.
             Act::RemoveSkill { skill: SkillId::Home(key), is: Some(_), .. } if self.skills_changed.contains(&key) => {
-                let words = format!("{key} stays, for you changed it here since.");
+                let words = format!("{key} wasn't deleted because you changed it here.");
                 Outcome::No(No { code: NoCode::Invalid, words })
             }
             Act::RemoveSkill { .. } => Outcome::Ok,
@@ -1606,7 +1643,7 @@ impl Engine {
             self.change(id, change);
             return Outcome::Ok;
         }
-        Outcome::No(No { code: NoCode::Missing, words: "This is not there any more.".into() })
+        Outcome::No(No { code: NoCode::Missing, words: "This no longer is.".into() })
     }
 }
 
@@ -1672,6 +1709,7 @@ pub fn chance(c: &mut Engine, rng: &mut Rng) {
                 Body::Did(_)
                 | Body::Ended(_)
                 | Body::Note(_)
+                | Body::Compacted(_)
                 | Body::Shared(_)
                 | Body::Speaks(_)
                 | Body::Unknown(_) => {}
@@ -1860,6 +1898,7 @@ impl Link {
             | Down::Waits(_)
             | Down::Renewal(_)
             | Down::ComesNewest
+            | Down::Swaps
             | Down::Clock(_)
             | Down::Busy(_) => true,
         }

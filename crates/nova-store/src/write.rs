@@ -1,9 +1,10 @@
-use crate::{Growing, News, PLACES, Result, column, json, no, streams};
+use crate::{Growing, LONG, News, PLACES, Result, SHORT, column, json, no, streams};
 use nova_model::{
     AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Kind, Ms, NoCode, Rev, RoomId, Row, RunId, Sent,
     Thing, ThingId, Workspace, WorkspaceId, of_account,
 };
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
+use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -16,6 +17,8 @@ pub struct Write<'a> {
     pub(crate) db: Transaction<'a>,
     pub(crate) growing: &'a HashMap<ItemId, Growing>,
     pub(crate) news: News,
+    /// So many letters more wait for the index.
+    pub(crate) left: usize,
     pub now: Ms,
 }
 
@@ -41,7 +44,7 @@ const PART: i64 = 5_000;
 
 /// What is gone stays gone: nothing is written into it by any way.
 pub(crate) fn missing<T>() -> Result<T> {
-    Err(no(NoCode::Missing, "This is not there any more.").into())
+    Err(no(NoCode::Missing, "This no longer exists.").into())
 }
 
 impl Write<'_> {
@@ -51,19 +54,20 @@ impl Write<'_> {
         Ok(row.query_row([id], column).optional()?)
     }
 
-    pub(crate) fn one<T: InRow>(&self, id: Uuid) -> Result<Option<T>> {
-        Ok(self.row(id)?.and_then(T::out))
+    pub(crate) fn one<T: InRow + DeserializeOwned>(&self, id: Uuid) -> Result<Option<T>> {
+        let mut row = self.db.prepare_cached("SELECT json FROM rows WHERE id = ?")?;
+        Ok(row.query_row([id], out).optional()?.flatten())
     }
 
     /// What this finds of one kind.
-    pub(crate) fn found<T: InRow>(&self, sql: &str, by: impl Params) -> Result<Vec<T>> {
+    pub(crate) fn found<T: InRow + DeserializeOwned>(&self, sql: &str, by: impl Params) -> Result<Vec<T>> {
         let mut all = self.db.prepare_cached(sql)?;
-        let all = all.query_map(by, column::<Row>)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(all.into_iter().filter_map(T::out).collect())
+        let all = all.query_map(by, out)?.filter_map(rusqlite::Result::transpose).collect::<rusqlite::Result<_>>()?;
+        Ok(all)
     }
 
     /// All of one kind. With these words SQLite takes the small index that `schema.sql` has for some of them.
-    pub(crate) fn all<T: InRow>(&self) -> Result<Vec<T>> {
+    pub(crate) fn all<T: InRow + DeserializeOwned>(&self) -> Result<Vec<T>> {
         let kind = T::NAME;
         self.found(&format!("SELECT json FROM rows WHERE json >= '{{\"{kind}\"' AND json < '{{\"{kind}#'"), [])
     }
@@ -76,8 +80,12 @@ impl Write<'_> {
         self.one(id.0)
     }
 
-    pub fn put_thing(&mut self, mut thing: Thing) -> Result<()> {
+    pub fn put_thing(&mut self, thing: Thing) -> Result<()> {
         let before = self.thing(thing.id)?;
+        self.put_over(before, thing)
+    }
+
+    fn put_over(&mut self, before: Option<Thing>, mut thing: Thing) -> Result<()> {
         // The days of a plan are no work.
         let stands = if thing.waits_for_plan() { nova_model::Mark::Seen } else { thing.mark };
         thing.times.note(&stands, self.now);
@@ -126,9 +134,10 @@ impl Write<'_> {
 
     /// Nothing happens to one that is gone.
     pub fn change_thing(&mut self, id: ThingId, change: impl FnOnce(&mut Thing)) -> Result<()> {
-        let Some(mut thing) = self.thing(id)? else { return Ok(()) };
+        let Some(before) = self.thing(id)? else { return Ok(()) };
+        let mut thing = before.clone();
         change(&mut thing);
-        self.put_thing(thing)
+        self.put_over(Some(before), thing)
     }
 
     /// It asks the person something. In a list whoever it helps says so, so that is a moment there too.
@@ -171,6 +180,7 @@ impl Write<'_> {
     pub fn delete_thing(&mut self, thing: ThingId) -> Result<()> {
         let Some(key) = key(&self.db, thing.0)? else { return Ok(()) };
         self.db.execute("DELETE FROM words WHERE rowid = ?", [key * PLACES])?;
+        self.db.execute("DELETE FROM words_wait WHERE key BETWEEN ? AND ?", [key * PLACES, (key + 1) * PLACES - 1])?;
         for of in ["turns", "talks", "leftovers", "renamed", "waits", "chains", "sources"] {
             self.db.execute(&format!("DELETE FROM {of} WHERE thing = ?"), [thing.0])?;
         }
@@ -256,6 +266,7 @@ impl Write<'_> {
     /// These items with all that is kept beside them.
     fn drop_items(&mut self, range: [i64; 2], ids: Vec<Uuid>) -> Result<()> {
         self.db.prepare_cached("DELETE FROM words WHERE rowid BETWEEN ? AND ?")?.execute(range)?;
+        self.db.prepare_cached("DELETE FROM words_wait WHERE key BETWEEN ? AND ?")?.execute(range)?;
         self.db.prepare_cached("DELETE FROM message_revs WHERE item BETWEEN ? AND ?")?.execute(range)?;
         self.db.prepare_cached("DELETE FROM ends WHERE item BETWEEN ? AND ?")?.execute(range)?;
         {
@@ -367,19 +378,26 @@ impl Write<'_> {
         Ok(self.db.execute(sql, [from.0, crate::COMES])? > 0)
     }
 
-    fn keep_item(&self, item: &Item) -> Result<()> {
-        let Some(thing) = key(&self.db, item.thing.0)? else { return missing() };
-        self.save(thing * PLACES + item.n as i64, item)
+    fn keep_item(&mut self, item: &Item) -> Result<()> {
+        let key = save(&self.db, item)?;
+        match looked_for(&item.body) {
+            Some(text) if text.len() >= LONG => {
+                self.db.prepare_cached("DELETE FROM words_wait WHERE key = ?")?.execute([key])?;
+                index(&self.db, key, text)?;
+            }
+            Some(text) => {
+                let more =
+                    "INSERT INTO words_wait VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET text = ?2 WHERE text != ?2";
+                self.left += self.db.prepare_cached(more)?.execute(params![key, text])? * text.len().max(SHORT);
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     fn save(&self, key: i64, item: &Item) -> Result<()> {
         save_at(&self.db, key, item)?;
-        match &item.body {
-            Body::Said(said) => index(&self.db, key, nova_model::own_words(&said.text))?,
-            Body::Words { text, done: true } => index(&self.db, key, text)?,
-            _ => {}
-        }
-        Ok(())
+        looked_for(&item.body).map_or(Ok(()), |text| index(&self.db, key, text))
     }
 
     /// Some of what `Finder::ends_left` found.
@@ -590,6 +608,26 @@ fn save_at(db: &Connection, key: i64, item: &Item) -> Result<i64> {
         .execute(params![key, item.id.0, item.rev, open, json])?;
     }
     Ok(key)
+}
+
+/// What the first column holds, when it is of this kind. A row can be one of a later version, and for that serde first puts all of it
+/// into a form between, which takes as long again. What is of this kind is read as that at once.
+fn out<T: InRow + DeserializeOwned>(row: &rusqlite::Row) -> rusqlite::Result<Option<T>> {
+    let json = row.get_ref(0)?.as_str()?;
+    let it = json.strip_prefix("{\"").and_then(|it| it.strip_prefix(T::NAME)?.strip_prefix("\":")?.strip_suffix('}'));
+    match it.and_then(|it| serde_json::from_str(it).ok()) {
+        Some(it) => Ok(Some(it)),
+        None => column::<Row>(row).map(T::out),
+    }
+}
+
+/// The words of a message and of an answer that is whole.
+fn looked_for(body: &Body) -> Option<&str> {
+    match body {
+        Body::Said(said) => Some(nova_model::own_words(&said.text)),
+        Body::Words { text, done: true } => Some(text),
+        _ => None,
+    }
 }
 
 fn index(db: &Connection, key: i64, text: &str) -> Result<()> {

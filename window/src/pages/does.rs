@@ -114,10 +114,10 @@ fn part(busy: u32) -> String {
 
 fn others(many: usize, hears: bool) -> String {
     match many {
-        _ if !hears => "Whom it talks to cannot be seen here".into(),
-        0 => "Talks to nobody else".into(),
-        1 => "Talks to 1 other site".into(),
-        many => format!("Talks to {many} other sites"),
+        _ if !hears => "Can't see which sites it contacts".into(),
+        0 => "Contacts no other sites".into(),
+        1 => "Contacts 1 other site".into(),
+        many => format!("Contacts {many} other sites"),
     }
 }
 
@@ -157,19 +157,19 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let (talks, kept) = (it.is.talks.len(), it.is.kept_out.len());
     let [all_talks, all_kept] = it.whole;
     ui!(retain doc, at =>
-        <div class="glass page-does-now" role="dialog" aria-label="What this page does">
+        <div class="glass page-does-now" role="dialog" aria-label="Page info">
             <div class="page-does-top">
                 <b class="fades">{site}</b>
                 <button id={id(thing)} class="icon" title="Close" aria-label="Close" on:click={press(move |n| closes(n, thing))}><i:x/></button>
             </div>
             <div class="page-does-in scrolls soft-end">
-            if !takes.is_empty() { <p class="page-does-takes digits">{format!("Takes {takes}")}</p> }
+            if !takes.is_empty() { <p class="page-does-takes digits">{format!("Uses {takes}")}</p> }
             if let Some(took) = &page.took { <p class="page-does-takes digits">{took.says()}</p> }
             if !may.is_empty() {
-                <p class="page-does-head">"You decided, until Nova is closed"</p>
+                <p class="page-does-head">"Your permissions until you quit Nova"</p>
                 for (origin, what, on) in may.iter(), key = format!("{origin} {what:?}") {
-                    <div class="connected-line"><span>{format!("{} may {}", known::site(origin), wishes::may(*what))}</span>
-                        {|doc: &mut Document, at| { let (origin, what, on) = (origin.clone(), *what, *on); switch(doc, at, &format!("does-{what:?}-{}", known::site(&origin)), &format!("{} may {}", known::site(&origin), wishes::may(what)), on, move |n| signed::lets(n, &origin, what, !on)) }}
+                    <div class="connected-line"><span>{format!("{} can {}", known::site(origin), wishes::may(*what))}</span>
+                        {|doc: &mut Document, at| { let (origin, what, on) = (origin.clone(), *what, *on); switch(doc, at, &format!("does-{what:?}-{}", known::site(&origin)), &format!("{} can {}", known::site(&origin), wishes::may(what)), on, move |n| signed::lets(n, &origin, what, !on)) }}
                     </div>
                 }
             }
@@ -177,7 +177,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             {|doc: &mut Document, at| rows(doc, at, &it.is.talks[..talks.min(FEW)])}
             if talks > FEW { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, all_talks, |doc, at| rows(doc, at, &it.is.talks[FEW..]))} <div>{|doc: &mut Document, at| more(doc, at, thing, 0, talks - FEW, all_talks)}</div> }
             if kept > 0 {
-                <p class="page-does-head">"Did not get through"</p>
+                <p class="page-does-head">"Blocked or failed"</p>
                 {|doc: &mut Document, at| outs(doc, at, &it.is.kept_out[..kept.min(FEW)])}
                 if kept > FEW { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, all_kept, |doc, at| outs(doc, at, &it.is.kept_out[FEW..]))} <div>{|doc: &mut Document, at| more(doc, at, thing, 1, kept - FEW, all_kept)}</div> }
             }

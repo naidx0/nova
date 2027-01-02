@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use nova_desk::{
-    Far, Helper, SWARM, View,
+    Helper, SWARM, View,
     words::{self, Ends},
 };
 use nova_model::{Copied, Fares, ItemId, Stage, ThingId};
@@ -12,10 +12,10 @@ use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
 
 use crate::float::Under;
-use crate::left::SIGNS;
 use crate::news::News;
 use crate::nova::{Nova, now};
 use crate::press::{Press, focus, hand, item, opens, press, soon, taken};
+use crate::signs::Stands;
 use crate::start::Icon;
 use crate::{clock, helpers, marks, rove, signs};
 
@@ -113,11 +113,11 @@ fn button(nova: &Nova, thing: ThingId) -> (bool, bool, &'static str) {
         on,
         open,
         if on {
-            "Hide who helps"
+            "Hide helpers"
         } else if open {
-            "Keep watching"
+            "Keep open"
         } else {
-            "Watch who helps"
+            "Show helpers"
         },
     )
 }
@@ -222,9 +222,9 @@ impl Crew {
         Self { all, field: vec![], gone: vec![], parts: vec![], opened: None, lines }
     }
 
-    /// Those of a block that have a line.
+    /// Those of a block that have a line. One without a page has none of its own, and is said all the same.
     fn in_block(&self) -> Vec<Stand<'_>> {
-        let has = |it: &&Helper| it.thing.is_some_and(|it| self.lines.contains(&it));
+        let has = |it: &&Helper| it.thing.is_none_or(|it| self.lines.contains(&it));
         self.all.iter().filter(has).map(Stand::One).collect()
     }
 
@@ -294,7 +294,7 @@ impl Crew {
     }
 
     fn called(&self, nova: &Nova, thing: ThingId) -> &'static str {
-        if nova.desk.nova() == Some(thing) { "What goes on" } else { "Who helps" }
+        if nova.desk.nova() == Some(thing) { "Activity" } else { "Helpers" }
     }
 
     /// All of them on one glass over the line, as long as the person wants to watch: how far they are in numbers, and under that
@@ -317,7 +317,7 @@ impl Crew {
             ui!(retain doc, at =>
                 <div class="crew-sums digits">
                     if self.all.iter().any(|it| it.thing != Some(thing)) { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &done)}</b><span>{helpers}</span></span> }
-                    if let Some(since) = since { <span class="crew-sum"><b>{|doc: &mut Document, at| clock::short(doc, at, since)}</b><span>"at work"</span></span> }
+                    if let Some(since) = since { <span class="crew-sum"><b>{|doc: &mut Document, at| clock::short(doc, at, since)}</b><span>"working"</span></span> }
                     for (count, one, more) in counts.into_iter().filter(|it| it.0 > 0), key = one { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &count.to_string())}</b><span>{if count == 1 { one } else { more }}</span></span> }
                     <span class="with-grows"></span>
                     if self.all.iter().filter(|it| it.thing.is_some_and(|it| it != thing)).count() > 1 && nova.desk.nova() != Some(thing) {
@@ -340,7 +340,7 @@ impl Crew {
                 } else {
                     rove::along(doc, ev, ev.current, ".helper:not([disabled])", [&[Key::Up], &[Key::Down]]);
                 }}>
-                {|doc: &mut Document, at| super::head::draw(doc, at, thing, "who helps", None, &sums)}
+                {|doc: &mut Document, at| super::head::draw(doc, at, thing, "helpers", None, &sums)}
                 if !self.field.is_empty() { {|doc: &mut Document, at| comb(doc, at, thing, &self.field)} }
                 <div class="crew-list scrolls">{|doc: &mut Document, at| self.cards(doc, at, nova, thing, &stands)}</div>
             </div>
@@ -475,9 +475,8 @@ fn passes(doc: &mut Document, lines: NodeId, has: Vec<String>) {
     doc.set_state(lines, Had(has));
 }
 
-/// So long the tick of one that is done stands there, and the model of one that begins, in milliseconds.
+/// So long the tick of one that is done stands there, in milliseconds.
 const TICKS: f64 = 1_200.0;
-const NAMED: i64 = 4_000;
 
 /// So long one can take back over the box what went into the project, in milliseconds. Then only in the talk of that helper.
 const UNDO: i64 = 60_000;
@@ -493,7 +492,7 @@ fn undo_goes(it: &Helper) -> Option<i64> {
 #[derive(Default)]
 struct Stood(HashMap<String, Option<f64>>);
 
-/// Those at work, one over the other. Whoever needs the person is always among them, and one that is done has its tick
+/// Those at work, beside each other. Whoever needs the person is always among them, and one that is done has its tick
 /// before it goes. `counts`: no words beside them say already what matters most.
 fn stack_of(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Helper], counts: bool) -> NodeId {
     let mut stood = doc.take_state::<Stood>(at).unwrap_or_default();
@@ -505,32 +504,21 @@ fn stack_of(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Helper], coun
             done.get_or_insert(doc.now);
         }
     }
-    let (clock, now) = (doc.now, now());
+    let clock = doc.now;
     let ticks = |it: &Helper| Some((*stood.0.get(&it.key())?)? + TICKS - clock).filter(|left| *left > 0.0);
-    let named = |it: &Helper| {
-        Some((it.since + NAMED - now) as f64).filter(|left| (1.0..=NAMED as f64).contains(left) && it.took.is_none())
-    };
     let mut seen: Vec<_> = all.iter().filter(|it| it.took.is_none() || ticks(it).is_some()).collect();
     seen.sort_by_key(|it| (!it.asks, it.since, it.thing));
     // A tick that goes in a moment makes no number.
     let works = seen.iter().filter(|it| it.took.is_none()).count();
-    let signs = if works > SIGNS { SIGNS - 1 } else { SIGNS };
-    let more = seen.iter().skip(signs).filter(|it| it.took.is_none()).count();
-    seen.truncate(signs);
-    // Whoever needs the person is what the line is about then.
-    let calls = all.iter().any(|it| it.asks || it.failed);
-    let by =
-        all.iter().filter(|_| !calls).filter(|it| !it.by.is_empty() && named(it).is_some()).max_by_key(|it| it.since);
-    let next = all.iter().filter_map(|it| ticks(it).or_else(|| named(it))).reduce(f64::min);
+    let most = if works > signs::MOST { signs::split(works).0 } else { signs::MOST };
+    let more = seen.iter().skip(most).filter(|it| it.took.is_none()).count();
+    seen.truncate(most);
+    let next = all.iter().filter_map(ticks).reduce(f64::min);
+    // With which model each runs is never in words here: it is under the pointer, and in the glass.
+    let ones: Vec<_> = seen.into_iter().map(one).collect();
     let node = ui!(retain doc, at =>
         <span class="helper-stack">
-            <span class="stack-signs" style={format!("--of: {}", seen.len())}>
-                for (n, it) in seen.into_iter().enumerate(), key = it.key() {
-                    <span class="waits-one" style={format!("--n: {n}")} title={(!it.by.is_empty()).then(|| marks::listed(&[&it.does, &it.by]))} data-tab-thing={it.thing.map(|id| id.to_string())} exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| sign(doc, at, it)}</span>
-                }
-            </span>
-            if counts && more > 0 { <span class="stack-more digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
-            if let Some(it) = by { <span class="stack-by" exit={ExitTransition::class("bye")}>{&it.by}</span> }
+            {|doc: &mut Document, at| signs::together(doc, at, signs::BOX, &ones, if counts { more } else { 0 })}
         </span>
     );
     doc.set_state(at, stood);
@@ -640,7 +628,7 @@ pub fn card(doc: &mut Document, at: NodeId, it: &Card) -> NodeId {
                 <span class="helper-says">
                     <span class="helper-first">
                         <span class="helper-name"><span class="fades">{it.name}</span>if !it.kind.is_empty() { <span class="helper-role">{it.kind}</span> }</span>
-                        if let Some((made, name)) = it.on { <span class="helper-on" title={name.clone()}><i:{marks::computer(*made)}/></span> }
+                        if let Some((made, name)) = it.on { <span class="helper-on" title={if it.title.is_empty() { name.clone() } else { it.title.clone() }}><i:{marks::computer(*made)}/></span> }
                         if let Some(time) = it.time { <span class="helper-time">{|doc: &mut Document, at| time(doc, at)}</span> }
                     </span>
                     <span retain="fragment" class="helper-now fades">{|doc: &mut Document, at| (it.step)(doc, at)}</span>
@@ -677,7 +665,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let ran = it.took.and_then(words::took).map(|took| format!("Took {took}")).unwrap_or_default();
     let whole = if it.whole.is_empty() { &it.does } else { &it.whole };
     let on = it.on.as_ref().map_or("", |it| &*it.1);
-    let title = [marks::listed(&[whole, &it.role, &it.by, on, &steps, &ran]), said, told]
+    let title = [marks::listed(&[whole, &it.role, &it.model, on, &steps, &ran]), said, told]
         .into_iter()
         .filter(|it| !it.is_empty())
         .collect::<Vec<_>>()
@@ -685,7 +673,9 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let stands = it.fares(now());
     let stop = stops(nova, thing, it);
     let (copied, time) = (it.waits() || it.undoes(), |doc: &mut Document, at| time(doc, at, it));
-    let sign = |doc: &mut Document, at| if gave_up { over(doc, at, true, false) } else { sign(doc, at, it) };
+    let sign = |doc: &mut Document, at| {
+        if gave_up { signs::named(doc, at, &it.agent, Stands::Failed, &named(it)) } else { sign(doc, at, it) }
+    };
     // Where its session is on that computer too, the line over the box says so for both (decided 67).
     let said = it.away.is_some() && it.away == nova.desk.absent_from(thing);
     let step = |doc: &mut Document, at| step(doc, at, it, &does, glass, said);
@@ -753,46 +743,74 @@ pub fn does(it: &Helper, copy: Option<&str>) -> String {
         Some(copy) if it.took.is_some() => copy.into(),
         _ if !it.line.is_empty() => it.line.clone(),
         _ if it.took.is_none() => words::AT_WORK.into(),
-        _ if it.failed => "Did not get to its end".into(),
+        _ if it.failed => "Didn't finish".into(),
         _ => "Done".into(),
     }
 }
 
-/// Of one or several that work no more: nothing where nothing went wrong and not all is done.
+/// Of several that work no more, or of a step: nothing where nothing went wrong and not all is done.
 pub fn over(doc: &mut Document, at: NodeId, failed: bool, stopped: bool) -> NodeId {
-    if stopped && !failed {
+    if failed {
+        ui!(retain doc, at => <i:{Icon::Wrong} class="sign-shape sign-wrong"/>)
+    } else if stopped {
         ui!(retain doc, at => <i class="sign-shape"></i>)
     } else {
-        signs::helper(doc, at, None, if failed { Far::Stopped } else { Far::Done })
+        ui!(retain doc, at => <i:{Icon::Done} class="sign-shape sign-done"/>)
     }
 }
 
-/// So long ago at most it was done just now.
-const JUST: i64 = 2_000;
-
-/// Its own sign as long as it is at it, and what came of it then. A light goes over those at work, and once more over one that
-/// is done.
+/// The icon of its provider, and how it stands. What its call says goes before what its own row does.
 pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
+    signs::named(doc, at, &it.agent, stands(it), &named(it))
+}
+
+/// Who it is and with which model, for the pointer.
+fn named(it: &Helper) -> String {
+    marks::listed(&[&it.does, &it.model])
+}
+
+/// The same of one that is known by its id alone.
+pub fn named_of(nova: &Nova, id: ThingId) -> String {
+    marks::listed(&[nova.desk.thing(id).map_or("", |it| &*it.name), &nova.desk.runs_as(id)])
+}
+
+/// One of several in one sign.
+pub fn one(it: &Helper) -> signs::One<'_> {
+    signs::One { key: it.key(), agent: &it.agent, stands: stands(it), name: named(it), thing: it.thing }
+}
+
+/// How it stands, for its sign.
+fn stands(it: &Helper) -> Stands {
     let fares = it.fares(now());
-    let far = match fares {
-        _ if it.asks => Far::Waits,
-        _ if it.took.is_some() && it.failed => Far::Stopped,
-        Fares::Aside | Fares::Stopped { failed: false } if it.took.is_some() => {
-            return signs::who(doc, at, it.who, true);
-        }
-        _ if it.took.is_some_and(|took| (0..JUST).contains(&(now() - it.since - took))) => return signs::done(doc, at),
-        _ if it.took.is_some() => Far::Done,
-        // It has nothing in hand itself, as a session that waits, and has the same sign.
-        Fares::Waits if it.away.is_none() => return ui!(retain doc, at => <i:waits class="sign-shape"/>),
-        _ if it.away.is_some() || rests(fares) => return signs::who(doc, at, it.who, true),
-        _ => return signs::works(doc, at, it.who),
+    let stands = match fares {
+        _ if it.asks => Stands::Asks,
+        _ if it.took.is_some() && it.failed => Stands::Failed,
+        _ if let Some(from) = it.away.as_ref().filter(|_| it.took.is_none()) => Stands::gone(from),
+        Fares::Waits | Fares::Stopped { failed: false } if it.limit => Stands::Limit,
+        // What it changed in its copy waits for the person, and the words beside it say that.
+        Fares::Needs if it.took.is_some() => Stands::Done,
+        _ => fares.into(),
     };
-    signs::helper(doc, at, it.thing, far)
+    stands.told(it.fresh)
 }
 
 pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     if let Some(took) = it.took {
-        ui!(retain doc, at => <span class="digits clock">{words::took_them(clock::seconds(it.since, it.since + took)).unwrap_or_default()}</span>)
+        // Zero also represents an unknown end for tasks that nobody waited for.
+        if took == 0 {
+            return ui!(retain doc, at => <span class="digits clock"></span>);
+        }
+        let done = it.fares(now()) == Fares::Done;
+        let node =
+            clock::tells(
+                doc,
+                at,
+                it.since + took,
+                move |ms| if done && ms < 60_000 { "Done".into() } else { words::passed(ms) },
+            );
+        doc.add_class(node, "digits");
+        doc.add_class(node, "clock");
+        node
     } else {
         // Of a computer that is away one knows since when, and not what goes on there.
         clock::short(doc, at, it.away.as_ref().map_or(it.since, |it| it.seen))
@@ -854,7 +872,7 @@ pub fn starts(doc: &mut Document, at: NodeId, id: ThingId, it: &Helper, place: &
     ui!(retain doc, at =>
         <div class="helper-starts" class:starts-in-list={place != "own"}>
             if let Some(cost) = cost { <span class="starts-cost">{cost}</span> }
-            <button class="act" data-does="start-now" title="It begins before all others and does not wait for room." aria-label={label} on:click={press(move |n| n.act(|d| d.start_now(id)))}>{START_NOW}</button>
+            <button class="act" data-does="start-now" title="Starts now, ahead of the others." aria-label={label} on:click={press(move |n| n.act(|d| d.start_now(id)))}>{START_NOW}</button>
             if let Some(way) = &it.elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, true, place, &it.does)} }
         </div>
     )
@@ -862,18 +880,21 @@ pub fn starts(doc: &mut Document, at: NodeId, id: ThingId, it: &Helper, place: &
 
 const START_NOW: &str = "Start now";
 
-/// One of a swarm: its sign without the drawing, which nobody could tell apart at that size.
+/// One of a swarm: its sign, which is that of how it stands once something happened. Both have no room at that size.
 #[derive(PartialEq)]
 struct Cell {
     to: Option<ThingId>,
+    name: String,
     says: String,
-    who: usize,
-    fares: Fares,
+    agent: String,
+    stands: Stands,
 }
 
 impl Cell {
     fn of(it: &Helper) -> Self {
-        Self { to: it.thing, says: marks::listed(&[&it.does, &does(it, None)]), who: it.who, fares: it.fares(now()) }
+        let name = named(it);
+        let says = marks::listed(&[&name, &does(it, None)]);
+        Self { to: it.thing, name, says, agent: it.agent.clone(), stands: stands(it) }
     }
 }
 
@@ -882,23 +903,14 @@ const ROWS: usize = 3;
 /// How all of a swarm stand, each in the place that it keeps. The pointer says who it is, and a press opens it.
 fn comb(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Cell]) -> NodeId {
     ui!(retain doc, at =>
-        <div class="comb" style:--columns={all.len().div_ceil(ROWS)} role="group" aria-label="All of them"
+        <div class="comb" style:--columns={all.len().div_ceil(ROWS)} role="group" aria-label="All helpers"
             on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".comb-one", [&[Key::Left, Key::Up], &[Key::Right, Key::Down]])}>
             for (i, it) in all.iter().enumerate(), key = i {
-                <button class="comb-one" class:rests={rests(it.fares)} style={format!("--column: {}; --row: {}; --who: {}", (i / ROWS) as f32 + if i % ROWS == 1 { 0.5 } else { 0.0 }, i % ROWS, match it.fares {
-                    Fares::Needs => "var(--ask)".into(),
-                    Fares::Stopped { failed: true } => "var(--stopped)".into(),
-                    Fares::Done => "var(--good)".into(),
-                    _ => signs::ink(it.who),
-                })} title={it.says.clone()} aria-label={it.says.clone()} disabled={it.to.is_none()} on:click={opens({ let to = it.to; move |n| if let Some(to) = to { helpers::shows(n, thing, to) } })}><i:cell/></button>
+                <button class="comb-one" style={format!("--column: {}; --row: {}", (i / ROWS) as f32 + if i % ROWS == 1 { 0.5 } else { 0.0 }, i % ROWS)}
+                    title={it.says.clone()} aria-label={it.says.clone()} disabled={it.to.is_none()} on:click={opens({ let to = it.to; move |n| if let Some(to) = to { helpers::shows(n, thing, to) } })}>{|doc: &mut Document, at| signs::named(doc, at, &it.agent, it.stands, &it.name)}</button>
             }
         </div>
     )
-}
-
-/// It is not at work now: it waits, nothing was heard of it, or somebody stopped it.
-fn rests(it: Fares) -> bool {
-    matches!(it, Fares::Quiet | Fares::Waits | Fares::Aside | Fares::Stopped { failed: false })
 }
 
 /// How one that helps is ended alone.
@@ -964,8 +976,8 @@ fn goes_on(
     let (again, without) = (next.first().copied(), next.get(1).copied());
     ui!(retain doc, at =>
         <div class="helper-acts goes-on">
-            if let Some(again) = again { <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
-            if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}>{says}</button> }
+            if let Some(again) = again { <button class="act" class:main={without.is_some()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
+            if let Some(says) = without { <button class="act bare or-sign" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}><i:x/><span>{says}</span></button> }
             if let Some(way) = elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, false, "card", name)} }
         </div>
     )
@@ -973,8 +985,8 @@ fn goes_on(
 
 /// What it changed is nowhere else, and does not come back.
 fn throws(nova: &mut Nova, of: ThingId, under: String) {
-    let sure = item(Icon::Trash, "Throw away what it changed", move |n| n.act_then_type(|d| d.take_copy(of, false)));
-    nova.menu(Under::Node(under), "Throw away", vec![sure, item(Icon::Undo, "Keep it", |_| ())]);
+    let sure = item(Icon::Trash, "Discard its changes", move |n| n.act_then_type(|d| d.take_copy(of, false)));
+    nova.menu(Under::Node(under), "Discard", vec![sure, item(Icon::Undo, "Keep", |_| ())]);
 }
 
 /// What comes of the changes in its own copy, or takes them back.
@@ -982,7 +994,7 @@ fn take_over(doc: &mut Document, at: NodeId, of: ThingId, name: &str, copy: &Cop
     let (away, folder) = (format!("copy-{of}"), copy.folder.clone());
     if copy.undoes() {
         return ui!(retain doc, at => <div class="helper-acts">
-            <button class="act" aria-label={format!("Take what {name} changed out of the project again")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, false)))}>"Undo"</button>
+            <button class="act" aria-label={format!("Undo the changes by {name}")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, false)))}>"Undo"</button>
         </div>);
     }
     let changed = copy.changed > 0 || copy.stuck.is_some();
@@ -991,13 +1003,13 @@ fn take_over(doc: &mut Document, at: NodeId, of: ThingId, name: &str, copy: &Cop
     ui!(retain doc, at =>
         <div class="helper-acts">
             if changed {
-                <button class="act" aria-label={format!("Take over what {name} changed")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, true)))}>"Take over"</button>
-                <button class="act bare" aria-label={format!("Look at what {name} changed")} on:click={press(move |n| n.act(|d| d.go(View::Changes(of))))}>"Look"</button>
+                <button class="act" aria-label={format!("Apply the changes by {name}")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, true)))}>"Apply"</button>
+                <button class="act bare or-sign" title="Review" aria-label={format!("Review the changes by {name}")} on:click={press(move |n| n.act(|d| d.go(View::Changes(of))))}><i:{Icon::Diff}/><span>"Review"</span></button>
             } else {
-                <button class="act bare" aria-label={format!("Open the copy of {name}")} on:click={press(move |n| n.file(folder.clone().into(), false))}>"Open its folder"</button>
+                <button class="act bare" aria-label={format!("Open the copy of {name}")} on:click={press(move |n| n.file(folder.clone().into(), false))}>"Open folder"</button>
             }
-            <button id={away.clone()} class="act bare" aria-label={format!("Throw away the copy of {name}")} aria-haspopup={asks.then_some("menu")}
-                on:click={press(move |n| if asks { throws(n, of, away.clone()) } else { n.act_then_type(|d| d.take_copy(of, false)) })}>"Throw away"</button>
+            <button id={away.clone()} class="act bare or-sign" title="Discard" aria-label={format!("Discard the copy of {name}")} aria-haspopup={asks.then_some("menu")}
+                on:click={press(move |n| if asks { throws(n, of, away.clone()) } else { n.act_then_type(|d| d.take_copy(of, false)) })}><i:{Icon::Trash}/><span>"Discard"</span></button>
         </div>
     )
 }

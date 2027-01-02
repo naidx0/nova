@@ -152,7 +152,7 @@ async fn the_window_distinguishes_a_refused_connection_from_no_answer() {
     let (_up, mut news) = nova_link::connect(window.road(id), "window");
     assert!(matches!(timeout(Duration::from_secs(2), news.recv()).await.unwrap(), Some(Down::Welcome { .. })));
     host.remove(right.id()).await.unwrap();
-    let refused = Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() };
+    let refused = Down::Bye { words: "The other computer refused the connection. Ask for a new code.".into() };
     timeout(Duration::from_secs(2), async {
         while let Some(message) = news.recv().await {
             if message != (Down::Bye { words: nova_link::AWAY.into() }) {
@@ -190,6 +190,55 @@ async fn the_window_distinguishes_a_refused_connection_from_no_answer() {
     tokio::join!(left.close(), right.close());
 }
 
+/// Comes to the door at which the windows of this computer ask for others, and leaves at once.
+fn visits(folder: &Path) {
+    #[cfg(unix)]
+    drop(std::os::unix::net::UnixStream::connect(folder.join("road/host.sock")));
+    #[cfg(windows)]
+    {
+        let id: uuid::Uuid = std::fs::read_to_string(folder.join("road/host.door")).unwrap().parse().unwrap();
+        // It is busy while the one before is being let in.
+        drop(std::fs::File::open(format!(r"\\.\pipe\nova-{}", id.simple())));
+    }
+}
+
+/// All lines from here to other computers stand in the same program as that door. One window that closed while it came in
+/// ended the door, and with it every line and each later try, until Nova was started anew.
+#[tokio::test]
+async fn who_leaves_at_the_door_cuts_no_line_to_another_computer() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let book = MemoryLookup::new();
+    let (left, right) = tokio::join!(device(&book), device(&book));
+    let (host, run_a) = start(a.path(), &left).await;
+    let (window, run_b) = start(b.path(), &right).await;
+    let offer = host.invite().await.unwrap();
+    let id = window.pair(offer.link(), offer.digits()).await.unwrap();
+    let (up, mut news) = nova_link::connect(window.road(id), "stands");
+    assert!(matches!(timeout(HANGS, news.recv()).await.unwrap(), Some(Down::Welcome { .. })));
+    // Each leaves before the engine, which shares this thread, comes to the door. A Mac refuses who comes while 128 stand there.
+    for _ in 0..20 {
+        visits(b.path());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    timeout(HANGS, window.devices()).await.unwrap().expect("the door is open for the next");
+    up.send(Up::Watch { since: None }).unwrap();
+    timeout(HANGS, async {
+        loop {
+            match news.recv().await.expect("its line") {
+                Down::Rows { .. } => return,
+                Down::Bye { words } => panic!("its line was cut: {words}"),
+                Down::Welcome { .. } => panic!("its line was cut, and it came again"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the other computer answers on the line that stood there");
+    drop(run_a);
+    drop(run_b);
+    tokio::join!(left.close(), right.close());
+}
+
 /// The other computer takes this one away while a window opens, and the engine here hears of it before that line is answered.
 #[tokio::test]
 async fn a_line_that_is_cut_because_this_computer_was_taken_away_says_why() {
@@ -204,7 +253,7 @@ async fn a_line_that_is_cut_because_this_computer_was_taken_away_says_why() {
     let (mut ear, _line, _send) = nova_link::open(window.road(id).dial().await.unwrap());
     right.remove(id).await.unwrap();
     let heard = timeout(HANGS, ear.next::<Down>()).await.unwrap().unwrap();
-    assert_eq!(heard, Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() });
+    assert_eq!(heard, Down::Bye { words: "The other computer refused the connection. Ask for a new code.".into() });
     drop(run_a);
     drop(run_b);
     tokio::join!(left.close(), right.close());
@@ -223,7 +272,7 @@ async fn a_line_that_the_other_computer_cuts_before_its_first_word_says_why() {
     let (mut ear, _line, _send) = nova_link::open(window.road(id).dial().await.unwrap());
     host.remove(right.id()).await.unwrap();
     let heard = timeout(HANGS, ear.next::<Down>()).await.unwrap().unwrap();
-    assert_eq!(heard, Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() });
+    assert_eq!(heard, Down::Bye { words: "The other computer refused the connection. Ask for a new code.".into() });
     drop(run_a);
     drop(run_b);
     tokio::join!(left.close(), right.close());
@@ -547,7 +596,7 @@ async fn whoever_joins_hears_whether_it_was_the_digits_or_the_link() {
     window.pair(one.link(), one.digits()).await.unwrap();
     let all = host.invite().await.unwrap();
     let error = window.pair(all.link(), all.digits()).await.unwrap_err();
-    assert_eq!((Unpaired::of(&error), &*error.to_string()), (None, "Nova could not pair these devices."));
+    assert_eq!((Unpaired::of(&error), &*error.to_string()), (None, "Couldn't connect these devices."));
     drop(run_a);
     drop(run_b);
     tokio::join!(left.close(), right.close());

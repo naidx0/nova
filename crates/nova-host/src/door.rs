@@ -72,10 +72,10 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// So long until the next look whether files are still needed.
 const AGAIN: Duration = Duration::from_secs(1);
 
-const TAKEN: &str = "This program may not start sessions in Nova. The person took that back, or never allowed it.";
-const CLOSED: &str = "The person closed Nova to other programs.";
-const NOT_HERE: &str = "Only at this computer itself can you allow this.";
-const NOT_ITS: &str = "This program has no such session.";
+const TAKEN: &str = "This program doesn't have access to Nova. It was never allowed, or its access was removed.";
+const CLOSED: &str = "Nova blocks other programs. To allow them, open Settings in Nova.";
+const NOT_HERE: &str = "You can only allow this on this computer itself.";
+const NOT_ITS: &str = "This program didn't start a session with this ID.";
 
 /// A program that may, as the store keeps it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -186,10 +186,16 @@ pub fn inherits(w: &mut Write, who: CallerId, new: &mut Thing) -> Result<()> {
 fn has_room(w: &Write, who: CallerId, new: bool) -> Result<()> {
     let all = own(w, who)?;
     if all.iter().filter(|it| it.busy()).count() >= AT_WORK {
-        return refuse(NoCode::Late, format!("{AT_WORK} sessions of this program work already. Wait for one."));
+        return refuse(
+            NoCode::Late,
+            format!("This program already has {AT_WORK} running sessions. Wait until one is done."),
+        );
     }
     if new && all.iter().filter(|it| (w.now - it.made).abs() < 60_000).count() >= A_MINUTE {
-        return refuse(NoCode::Late, format!("This program began {A_MINUTE} sessions within a minute. Wait a little."));
+        return refuse(
+            NoCode::Late,
+            format!("This program started {A_MINUTE} sessions in a minute. Try again shortly."),
+        );
     }
     Ok(())
 }
@@ -294,7 +300,7 @@ pub fn stops(w: &mut Write, host: &Host, thing: ThingId, deep: u32) -> Result<Ve
 fn named(name: &str, taken: &[String]) -> Result<String> {
     let name = crate::rooms::seen(name);
     if name.is_empty() {
-        return refuse(NoCode::Invalid, "It needs a name.");
+        return refuse(NoCode::Invalid, "Enter a name.");
     }
     let is_taken = |it: &str| {
         let it = it.to_lowercase();
@@ -403,6 +409,7 @@ fn tells(item: Item) -> Option<Told> {
             Told::Asks { id, text: ask.for_agents().into(), open: ask.state == nova_model::AskState::Open }
         }
         Body::Note(text) => Told::Note { id, text },
+        Body::Compacted(_) => Told::Note { id, text: nova_model::SHORTENED.into() },
         Body::Ended(end) => {
             let (why, words) = match end.why {
                 Why::Done => ("done", None),
@@ -491,7 +498,7 @@ pub async fn keep(host: Arc<Host>) {
         }
         let folder = host.folder.join(PLACE);
         let door = listens(&folder);
-        host.door_stands(door.as_ref().err().map(|e| format!("Nova could not open it: {e}.")));
+        host.door_stands(door.as_ref().err().map(|e| format!("Nova couldn't open it: {e}.")));
         match door {
             Ok(door) => {
                 let mut lines = JoinSet::new();
@@ -584,7 +591,7 @@ async fn first(host: &Arc<Host>, id: u64, ear: &mut Ear, line: &Line) -> Option<
         _ => return Some(no(NoCode::Forbidden, TAKEN)),
     };
     if version != VERSION {
-        return Some(no(NoCode::Invalid, "This program and Nova are not of the same version. Update the older one."));
+        return Some(no(NoCode::Invalid, "This program and Nova have different versions. Update the older one."));
     }
     let Some(key) = key else { return knocks(host, id, &name, ear, line).await };
     let who = match host.core().enters(id, &key) {
@@ -614,7 +621,7 @@ async fn knocks(host: &Arc<Host>, id: u64, name: &str, ear: &mut Ear, line: &Lin
     say(line, &Reply::Asks { name: asking.name, code: asking.code });
     // The key comes from whoever says yes. Here it is only seen when the program goes away.
     let gone = timeout(PATIENCE, async { while ear.frame().await.is_ok() {} }).await;
-    gone.err().map(|_| no(NoCode::Late, "Nobody answered in Nova. Ask again when somebody is there."))
+    gone.err().map(|_| no(NoCode::Late, "No answer in Nova. Try again when someone is there."))
 }
 
 fn refused(e: Error) -> No {
@@ -648,7 +655,7 @@ async fn hears(host: &Arc<Host>, id: u64, who: &Caller, words: &[u8], ear: &mut 
         Ok(Call::Bring { id: file, name, at, piece, last }) => {
             host.call_brings(id, who, file, name, at, piece, last).await
         }
-        _ => refuse(NoCode::Invalid, "This Nova does not know that. Update it."),
+        _ => refuse(NoCode::Invalid, "This version of Nova can't do this. Update Nova."),
     };
     say(line, &done.unwrap_or_else(|e| Reply::No(refused(e))));
     None
@@ -683,11 +690,11 @@ impl Core {
 
     fn asks(&mut self, line: u64, name: &str) -> Result<Asking> {
         if self.door.asks.len() >= ASKING {
-            return refuse(NoCode::Late, "Too many programs ask already. Answer those in Nova first.");
+            return refuse(NoCode::Late, "Too many programs are waiting for approval. Answer them in Nova first.");
         }
         let all = self.store.write(Keep::Soon, |w| w.all_kept::<May>(PROGRAM))?.0;
         if all.len() >= PROGRAMS {
-            return refuse(NoCode::Late, "Nova knows too many programs already. Take back one that you do not need.");
+            return refuse(NoCode::Late, "Too many programs are connected to Nova. Remove one that you don't need.");
         }
         let asks = self.door.asks.iter().map(|(_, it)| it.name.clone());
         let taken: Vec<_> = all.into_iter().map(|(_, it)| it.name).chain(asks).collect();
@@ -712,7 +719,7 @@ impl Core {
         };
         let id = CallerId(id);
         if self.door.on.values().filter(|it| it.who == Some(id)).count() >= OF_ONE {
-            return refuse(NoCode::Late, "This program has too many lines to Nova already.");
+            return refuse(NoCode::Late, "This program has too many connections to Nova.");
         }
         let Some(on) = self.door.on.get_mut(&line) else { return refuse(NoCode::Forbidden, CLOSED) };
         on.who = Some(id);
@@ -808,7 +815,7 @@ impl Host {
         if spawn_blocking(move || may_have(&folders, &files)).await.unwrap_or(false) {
             return Ok(());
         }
-        refuse(NoCode::Forbidden, "A file is not there, or not in this project.")
+        refuse(NoCode::Forbidden, "A file doesn't exist or isn't in this project.")
     }
 
     /// An agent that cannot be held to what its session may would do more than that.
@@ -816,10 +823,7 @@ impl Host {
         let agent = nova_model::of_account(agent).0;
         let Some(it) = self.agents.iter().find(|it| it.name() == agent) else {
             let all: Vec<_> = self.agents.iter().map(|it| it.name()).collect();
-            return refuse(
-                NoCode::Invalid,
-                format!("There is no agent {} here. There are: {}.", plain(agent), all.join(", ")),
-            );
+            return refuse(NoCode::Invalid, format!("Unknown agent: {}. Available: {}.", plain(agent), all.join(", ")));
         };
         let holds = match rights {
             Rights::All => true,
@@ -830,8 +834,11 @@ impl Host {
         if holds {
             return Ok(());
         }
-        let cannot = if rights == Rights::Reads { "be held to only reading" } else { "be told to ask first" };
-        refuse(NoCode::Forbidden, format!("{} cannot {cannot}, and this program may do no more than that.", it.label()))
+        let cannot = if rights == Rights::Reads { "be limited to reading" } else { "be told to ask first" };
+        refuse(
+            NoCode::Forbidden,
+            format!("{} can't {cannot}, and this program isn't allowed more than that.", it.label()),
+        )
     }
 
     async fn call_starts(self: &Arc<Self>, line: u64, who: &Caller, it: Start) -> Result<Reply> {
@@ -845,15 +852,15 @@ impl Host {
                 let same = began(w, thing)? == Some(who.id);
                 return match w.item(it.item)?.filter(|item| same && item.thing == thing) {
                     Some(item) => Ok((item.n, vec![])),
-                    None => refuse(NoCode::Clash, "This session is already there."),
+                    None => refuse(NoCode::Clash, "This session already exists."),
                 };
             }
             let Some((space, _)) = found else {
-                let words = "This folder is in no project of Nova. The person adds it in Nova first.";
+                let words = "This folder isn't in a Nova project. Add it in Nova first.";
                 return refuse(NoCode::Forbidden, words);
             };
             if it.text.trim().is_empty() {
-                return refuse(NoCode::Invalid, "Say what it should do.");
+                return refuse(NoCode::Invalid, "Enter a task.");
             }
             has_room(w, who.id, true)?;
             let pick = Pick { agent: it.agent, model: tools::given(it.model), effort: tools::given(it.effort) };
@@ -887,7 +894,10 @@ impl Host {
         (how, did): (How, &str),
     ) -> Result<Added> {
         if crate::rooms::shared_room(w, thing)?.is_some() {
-            return refuse(NoCode::Forbidden, "Other people are in this session, so no program writes there.");
+            return refuse(
+                NoCode::Forbidden,
+                "This session is shared with other people, so programs can't write in it.",
+            );
         }
         let by = Who::Caller(who.clone());
         let order = acts::say(w, thing, item, text, files, None, by, how, |name| self.has(name))?;
@@ -926,18 +936,19 @@ impl Host {
                 return Ok((there.n, vec![]));
             }
             if w.workspace(row.workspace)?.is_some_and(|it| it.closed) {
-                return refuse(NoCode::Forbidden, "The person closed this project in Nova, so nothing goes on in it.");
+                return refuse(NoCode::Forbidden, "This project was closed in Nova, so its sessions can't continue.");
             }
             let rights = health::rights_of(w, thing)?;
             if rights < may.may {
-                let words = "The person gave this session more than this program may, so only they write there now.";
+                let words =
+                    "This session now has more permissions than this program, so only the user can write in it.";
                 return refuse(NoCode::Forbidden, words);
             }
             if let Kind::Thread { pick: Some(pick) } = &row.kind {
                 self.is_held(&pick.agent, rights)?;
             }
             if waiting(w, thing)?.len() >= WAITING {
-                return refuse(NoCode::Late, "Too many messages wait there already.");
+                return refuse(NoCode::Late, "Too many messages are waiting in this session.");
             }
             if !row.busy() {
                 has_room(w, who.id, false)?;
@@ -957,7 +968,7 @@ impl Host {
                 return Ok(((), vec![]));
             }
             if !is_its_work(w, thing, who.id)? {
-                return refuse(NoCode::Forbidden, "The person went on in this session, so only they stop it now.");
+                return refuse(NoCode::Forbidden, "The user continued this session, so only they can stop it.");
             }
             may.last = Some((w.now, format!("Stopped {}", row.name)));
             Ok(((), stops(w, self, thing, 0)?))
@@ -1063,9 +1074,9 @@ impl Host {
         });
         match done.await {
             Ok(Ok(Ok(path))) => Ok(Reply::Brought(path)),
-            Ok(Ok(Err(e))) => refuse(NoCode::Invalid, format!("The file did not come: {e}.")),
+            Ok(Ok(Err(e))) => refuse(NoCode::Invalid, format!("Couldn't read the file: {e}.")),
             Ok(Err(e)) => Err(e),
-            Err(_) => refuse(NoCode::Failed, "The file did not come."),
+            Err(_) => refuse(NoCode::Failed, "Couldn't read the file."),
         }
     }
 
@@ -1086,7 +1097,7 @@ impl Host {
             if !here && !less {
                 return refuse(NoCode::Forbidden, NOT_HERE);
             }
-            let gone = || refuse(NoCode::Missing, "This program does not ask any more.");
+            let gone = || refuse(NoCode::Missing, "This program is no longer asking.");
             let mut orders = vec![];
             match does {
                 DoDoor::Open(open) => w.keep(OPEN, Uuid::nil(), Some(open))?,
@@ -1112,7 +1123,7 @@ impl Host {
                 }
                 DoDoor::End { id } => {
                     if program(w, *id)?.is_none() {
-                        return refuse(NoCode::Missing, "This was taken back already.");
+                        return refuse(NoCode::Missing, "This access was already removed.");
                     }
                     w.keep::<May>(PROGRAM, id.0, None)?;
                     for thing in own(w, *id)? {
@@ -1151,7 +1162,7 @@ impl Host {
                 let of: Vec<_> = core.door.on.keys().copied().filter(|it| Some(*it) == line).collect();
                 for line in of {
                     if let Some(on) = core.door.on.remove(&line) {
-                        let words = "The person said no to this program.";
+                        let words = "The user declined this program.";
                         on.line.end(Out::words(&Reply::Bye(no(NoCode::Forbidden, words))).ok());
                     }
                     core.door.asks.retain(|(it, _)| *it != line);

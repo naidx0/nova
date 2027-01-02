@@ -128,7 +128,7 @@ fn a_skill_is_taken_away_and_brought_back_by_an_id_of_the_window() {
         "goes":[
             [{"home":"notes"},"alone"],
             [{"project":"hours"},"shared"],
-            [{"home":"plugins/x/cup"},{"stays":"Comes with the plugin Figma"}]
+            [{"home":"plugins/x/cup"},{"stays":"From the plugin Figma"}]
         ],
         "gone":[{"id":ID,"skill":{"project":"old"},"name":"old","until":9}]
     }});
@@ -230,6 +230,23 @@ fn what_a_later_version_adds_keeps_its_place_and_is_not_lost() {
             serde_json::to_value(&odd).unwrap()
         );
     }
+}
+
+/// An older one reads the sentence and passes over what stands beside it. What it wrote itself reads as the same thing.
+#[test]
+fn a_memory_that_was_compacted_is_written_so_that_an_older_one_reads_it() {
+    let note = format!(r#"{{"note":"{}"}}"#, nova_model::SHORTENED);
+    let plain = item(&note);
+    let more = plain.replace(&note, &format!(r#"{note},"compacted":{{"was":182000,"now":24000,"says":"One"}}"#));
+    let of_grok =
+        item(r#"{"note":"Earlier messages are summed up now. Grok Build gives the new size with its next answer."}"#);
+    let read = |it: &str| serde_json::from_str::<Item>(it).unwrap();
+    for it in [&plain, &more] {
+        let value: serde_json::Value = serde_json::from_str(it).unwrap();
+        assert_eq!(serde_json::to_value(read(it)).unwrap(), value);
+    }
+    assert_eq!(read(&of_grok), read(&plain), "one thing, whichever program it was");
+    assert!(!matches!(read(&plain).body, Body::Note(_)), "nobody compares sentences to know it");
 }
 
 #[test]
@@ -555,6 +572,27 @@ fn all_of_an_answer_reads_as_plain_words_on_one_line() {
     let says = "## Done\n\nCards are **charged once** now, see [the test](/tmp/t.rs):\n\n- `pay.ts` keeps the key\n\n```rust\nlet all = 2 ** 3; // **as it is**\n```\n\n| Part | Before |\n|---|---:|\n| reader | 4.2 ms |";
     let plain = "Done Cards are charged once now, see the test: pay.ts keeps the key let all = 2 ** 3; // **as it is** Part, Before reader, 4.2 ms";
     assert_eq!(nova_model::plain(says), plain);
+}
+
+/// What a window knows by its words comes from engines of every age, and goes to windows of every age: an update of Nova never
+/// changes them. What a person reads for them is the matter of the window (`nova_desk::words::of_note`).
+#[test]
+fn what_is_known_by_its_words_keeps_them() {
+    for (is, was) in [
+        (
+            STRANGE,
+            "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If it does not, close Nova everywhere and open it again.",
+        ),
+        (CLOSED, "This room is not open to you. Ask its owner for a new invitation."),
+        (NOT_BACK, "Could not take it back."),
+        (NOT_ENDED, "Could not stop it"),
+        (KEEPS_ACCOUNT, "A session works with this account. Stop it, or wait until it is done."),
+        (HAD_ENDED_GOES_ON, "It had ended. What runs there now goes on."),
+        (plans::AT_LIMIT, "The limit of its agent is reached."),
+    ] {
+        assert_eq!(is, was);
+    }
+    assert!(NOT_LET.starts_with("macOS has not allowed it yet. In System Settings, Privacy & Security, turn on "));
 }
 
 /// A window and a host of different versions: what the other does not say reads as nothing, what is new is passed over.

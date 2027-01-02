@@ -212,7 +212,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         // Its sign says what a fact is, so none has a word for that. A computer that is away has its own line.
                         let on = if gone.is_some() { "" } else { it.on };
                         let unsent = unsent.as_ref().map_or((Icon::Pencil, ""), |it| (it.sign, &*it.says));
-                        let facts = [(Icon::Folder, it.project), (marks::computer(it.made), on), (maker, &*model), (Icon::Diff, &*wrote), unsent];
+                        let facts = [(Icon::Folder, it.reads), (marks::computer(it.made), on), (maker, &*model), (Icon::Diff, &*wrote), unsent];
                         ui!(retain doc, at =>
                             <div class="about-in">
                                 <p class="about-name">{it.name}</p>
@@ -231,7 +231,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                 if !crew.is_empty() { <div class="about-crew">
                                     for (id, fares) in crew.iter().copied().take(shown), key = id {
                                         <p>
-                                            {|doc: &mut Document, at| super::helper(doc, at, id, fares, gone.is_some())}
+                                            {|doc: &mut Document, at| signs::named(doc, at, nova.desk.provider(id), super::helper(fares, gone), &crew::named_of(nova, id))}
                                             {|doc: &mut Document, at| helps(doc, at, nova, id, &it.nick)}
                                         </p>
                                     }
@@ -267,7 +267,7 @@ fn helps(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, home: &str) -
     ui!(retain doc, at => <span class="about-helps">
         <span class="about-who fades">{nova.desk.thing(id).map_or("", |it| &*it.name)}</span>
         <span class="about-with">
-            if !agent.is_empty() { <i:{marks::agent(&agent)}/> }
+            if !agent.is_empty() { <i:{marks::agent(&agent)} style={marks::colour(&agent)}/> }
             if let Some(model) = model { <span class="about-model">{model}</span> }
             if let Some(on) = on { <span class="about-on">{on}</span> }
         </span>
@@ -278,21 +278,28 @@ fn helps(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, home: &str) -
     </span>)
 }
 
-/// As high as its session, unless there is no room for it down there. `was`: how high it stood.
-pub fn fit(doc: &mut Document, nova: &Nova, was: &mut f32) {
+/// Beside which row the card stood, how high that one was, and how high the card.
+#[derive(Default, PartialEq)]
+pub struct Stood(Option<(NodeId, f32)>, f32);
+
+/// As high as its session, unless there is no room for it down there. Its words change with each step and take one line or two.
+/// So it goes up once to have room, and does not come down again while it stands beside the same row.
+pub fn fit(doc: &mut Document, nova: &Nova, was: &mut Stood) {
     let on = now(nova);
     let line = on.and_then(|(_, line)| doc.get_element_by_id(line));
     // Its row went, and of a row that is taken out nobody hears that the pointer or the keyboard left it.
     if on.is_some() && line.is_none() {
         soon(doc, away);
     }
-    let (Some(card), Some(line)) = (doc.get_element_by_id("about"), line) else { return *was = f32::NAN };
+    let (Some(card), Some(line)) = (doc.get_element_by_id("about"), line) else { return *was = Stood::default() };
     let part = nova.larger();
     let foot = doc.get_element_by_id("foot").map_or(doc.viewport.h, |foot| doc.rect(foot).raw().y);
     let most = foot / part - FREE - doc.rect(card).raw().h / part;
-    let top = (doc.rect(line).raw().y / part).min(most).max(FREE);
-    if top != *was {
-        *was = top;
+    let row = doc.rect(line).raw().y / part;
+    let top = row.min(most).max(FREE);
+    let top = if was.0 == Some((line, row)) { top.min(was.1) } else { top };
+    if *was != Stood(Some((line, row)), top) {
+        *was = Stood(Some((line, row)), top);
         doc.set_style(card, format!("top: {top}px"));
     }
 }

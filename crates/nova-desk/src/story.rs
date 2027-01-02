@@ -211,6 +211,8 @@ impl Chat {
             }
         }
         let Says { name, wrong: bad, figure, changes } = says(items, named.as_ref().map(|it| &*it.1.name), wrong);
+        // What failed is said once: by what is shut over it, or where it stands.
+        let figure = if open && bad { String::new() } else { figure };
         told.push(Told {
             n: first.n,
             order: 1,
@@ -466,6 +468,9 @@ impl Chat {
             figure = words::ASIDE.into();
         }
         let wrong = wrong && !aside || !bad.is_empty();
+        if open && wrong {
+            figure.clear();
+        }
         let made = Made::Quiet { says, figure, wrong, reads: small(all, open), open };
         told.push(Told { n, order, id, inside: 2, made: Some(made), of: vec![] });
         if open {
@@ -638,7 +643,7 @@ fn says(items: &[&Item], name: Option<&str>, wrong: &HashSet<ItemId>) -> Says {
         (_, Some(_)) => String::new(),
         _ if steps.is_empty() => String::new(),
         _ if steps.iter().any(|i| has_picture(i)) => {
-            words::many(steps.iter().filter(|i| has_picture(i)).count(), "picture", "pictures")
+            words::many(steps.iter().filter(|i| has_picture(i)).count(), "image", "images")
         }
         _ => words::many(steps.len(), "step", "steps"),
     };

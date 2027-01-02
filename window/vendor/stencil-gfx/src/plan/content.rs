@@ -46,8 +46,13 @@ impl Canvas {
 		// Glyphs only drop clip levels, so the whole stack decides the
 		// pipeline.
 		let pathless = clips_pathless(&surf.clips, surf.clips.len());
-		let pipe = if paint_idx == NONE && effects.is_none() && !scaled && pathless {
+		let still = effects.is_none() && !scaled;
+		let pipe = if paint_idx == NONE && still && pathless {
 			Pipe::Text
+		} else if self.compact && pathless && paint_idx == NONE {
+			Pipe::MovingText
+		} else if self.compact && pathless && still && self.custom_paint(paint_idx).is_none() {
+			Pipe::PaintedText
 		} else {
 			self.prim_pipe(kind::GLYPH, pathless, paint_idx)
 		};

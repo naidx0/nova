@@ -206,12 +206,13 @@ fn what_its_program_calls_a_helper_stands_in_no_list() {
 }
 
 /// Its buttons came under the pointer in the moment one pressed the card to read why, and the helper was dropped. Now they stand
-/// under its reason all the time, and a press on the line opens it.
+/// at its right all the time, where the line that one presses ends, and a press on the line opens it.
 #[test]
-fn a_press_on_who_failed_opens_it_and_its_buttons_stand_under_it() {
+fn a_press_on_who_failed_opens_it_and_its_buttons_stand_beside_it() {
     let mut s = one_failed();
     let [line, acts] = [".broke .helper", ".broke .goes-on"].map(|it| s.rect(s.one(it)));
-    assert!(acts[1] >= line[1] + line[3] && acts[3] >= 20.0, "{acts:?} under {line:?}");
+    let inside = acts[1] >= line[1] && acts[1] + acts[3] <= line[1] + line[3];
+    assert!(acts[0] >= line[0] + line[2] - 0.1 && inside && acts[3] >= 20.0, "{acts:?} beside {line:?}");
     s.goes_to(s.one(".broke .helper"));
     s.until("its page", |s| s.all(".talk").len() == 2);
     assert_eq!(s.all(".talk .helps.broke").len(), 1, "it is still there");
@@ -234,8 +235,8 @@ fn that_helpers_were_sent_has_no_second_sign_of_work() {
     let mut s = one_failed();
     s.watch();
     assert_eq!(
-        (s.says(".helpers-done").as_str(), s.all(".helpers-done .glyph").len(), s.all(".crew-glass .who").len()),
-        ("Sent helpers, 1 failed", 0, 1)
+        (s.says(".helpers-done").as_str(), s.all(".helpers-done .glyph").len(), s.all(".crew-glass .who.works").len()),
+        ("Started helpers, 1 failed", 0, 1)
     );
     s.shot("helpers-two-ended");
 }
@@ -249,7 +250,7 @@ fn beside_the_signs_what_is_done_now_stays_and_the_step_is_its_number() {
         helpers(3)
     ));
     s.watch();
-    s.until("all of it", |s| s.all(".helps").len() == 3 && s.says(".told-now:not(.bye)").contains("Building it"));
+    s.until("all of it", |s| s.all(".helps").len() == 3 && s.says(".told-now:not(.bye)").contains("Building"));
     unwatched(&mut s);
     let clocks = s.all(".talk-now .clock").into_iter().filter(|it| s.rect(*it)[2] > 0.0).count();
     assert_eq!(clocks, 1, "one time in one line");

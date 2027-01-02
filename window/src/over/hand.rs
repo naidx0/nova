@@ -92,7 +92,6 @@ pub fn lies(nova: &mut Nova, tab: TabId, at: (f32, f32)) {
 fn card(nova: &Nova, tab: &Open) -> (Card, Size) {
     let larger = nova.larger();
     let mut ui = start::paper();
-    crate::signs::knows(&mut ui, &nova.desk);
     let body = ui.body();
     start::stands_on(&mut ui, nova.desk.ground());
     ui!(retain &mut ui, body =>

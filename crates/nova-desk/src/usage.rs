@@ -447,7 +447,7 @@ impl Desk {
     pub fn no_plan(&self) -> String {
         match self.hosts.iter().position(|it| it.road.as_deref() == Some(crate::HERE)) {
             Some(h) if self.away(h) => {
-                format!("{}. How much of your plans is used shows when it is back.", self.who_is_away(h))
+                format!("{}. Plan usage shows when it's back online.", self.who_is_away(h))
             }
             _ => crate::words::NO_PLAN.into(),
         }
@@ -576,14 +576,14 @@ impl Desk {
             m if m.is_multiple_of(60) => format!("{} hours", m / 60),
             m => format!("{m} minutes"),
         };
-        let mut says = format!("{used}% used, {}% of the {name} is over", over * 100 / long);
+        let mut says = format!("{used}% used, {}% of the {name} has passed", over * 100 / long);
         // Of a beginning, and of what is used up, there is no pace.
         let went = at - begin;
         if went * 20 >= long && used < 100 {
             match (used > 0).then(|| begin + went * 100 / used.max(1)).filter(|end| *end < until) {
                 Some(end) if end <= self.now => {}
-                Some(end) => says += &format!(": at this pace it ends about {}", self.about(end, long)),
-                None => says += ": at this pace it lasts",
+                Some(end) => says += &format!(". At this pace it runs out around {}", self.about(end, long)),
+                None => says += ". At this pace it will last",
             }
         }
         Some(Even { part: (over * 10_000 / long) as u16, says: says + "." })
@@ -641,7 +641,8 @@ impl Desk {
             Some(_) => self.limit(&Span { minutes: it.minutes, model: String::new(), percent: 0, until: None }).name,
             None if it.unit.is_empty() => "Plan".into(),
             None if counted => words::capital(&it.unit),
-            None => "Money".into(),
+            None if used.is_some() => "Spending".into(),
+            None => "Balance".into(),
         };
         let bare = |n: u64| if counted { words::thousandths(n) } else { words::money(n, &it.unit) };
         let with = |n: u64| match &*it.unit {
@@ -658,7 +659,7 @@ impl Desk {
             (None, Some(of), None) => format!("up to {}", with(of)),
             (None, None, None) => return None,
         };
-        let until = it.until.map(|at| if anew { "new again".into() } else { self.anew(at) });
+        let until = it.until.map(|at| if anew { "has reset".into() } else { self.anew(at) });
         Some(Extra { name, says, until: until.unwrap_or_default() })
     }
 
@@ -666,10 +667,10 @@ impl Desk {
         // The minute that has begun counts, so that it never says that it is now while it is not.
         let left = (at - self.now + 59_999).div_euclid(60_000).max(1);
         match left {
-            m if m < 60 => format!("new in {m} min"),
-            m if m < 24 * 60 => format!("new in {} h {:02}", m / 60, m % 60),
-            m if m < 7 * 24 * 60 => format!("new {}", weekday((at + self.ahead).div_euclid(DAY))),
-            _ => format!("new {}", date((at + self.ahead).div_euclid(DAY))),
+            m if m < 60 => format!("resets in {m} min"),
+            m if m < 24 * 60 => format!("resets in {} h {:02}", m / 60, m % 60),
+            m if m < 7 * 24 * 60 => format!("resets {}", weekday((at + self.ahead).div_euclid(DAY))),
+            _ => format!("resets {}", date((at + self.ahead).div_euclid(DAY))),
         }
     }
 
@@ -677,7 +678,7 @@ impl Desk {
     pub(crate) fn maker(&self, agent: &str) -> String {
         let label = || self.hosts.iter().flat_map(|h| &h.agents).find(|it| it.name == agent);
         if agent == LETTERS {
-            return "Reading letters".into();
+            return "Reading emails".into();
         }
         crate::known::label(agent)
             .map(str::to_owned)

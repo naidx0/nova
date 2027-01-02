@@ -37,6 +37,9 @@ struct Gone {
     moving: bool,
     /// Those that lead into it. Only what led nowhere without it goes with it.
     links: Vec<Link>,
+    /// Another one of its name took its place, so it is not in the list of those that went.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    swapped: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -50,25 +53,27 @@ fn stays(words: &str) -> No {
 }
 
 fn missing() -> No {
-    no(NoCode::Missing, "This skill is no longer there.")
+    no(NoCode::Missing, "This skill no longer exists.")
 }
 
 fn behind() -> No {
-    stays("It lies behind a link, so Nova leaves it there.")
+    stays("This skill is a linked folder, so Nova can't delete it.")
 }
 
 fn too_late() -> No {
-    no(NoCode::Missing, "This skill can no longer be brought back.")
+    no(NoCode::Missing, "This skill can't be restored anymore.")
 }
 
 fn refused(e: &io::Error) -> No {
     let words = match e.kind() {
         // Windows says the same of an open file and of a folder of somebody else, or that it is shared: 32.
         kind if cfg!(windows) && (kind == ErrorKind::PermissionDenied || e.raw_os_error() == Some(32)) => {
-            "A file of this skill is open in another program, or Nova may not change it. Nothing was changed."
+            "A file in this skill is open in another app or is protected. Nothing was changed."
         }
-        ErrorKind::PermissionDenied => "Nova may not change this folder, so the skill stays.",
-        _ => "Nova could not put this skill aside, so it stays.",
+        ErrorKind::PermissionDenied => {
+            "Nova doesn't have permission to change this folder, so the skill wasn't deleted."
+        }
+        _ => "Couldn't delete this skill.",
     };
     no(NoCode::Failed, words)
 }
@@ -96,7 +101,7 @@ fn path_of(id: &SkillId) -> &str {
 fn place(base: &Path, id: &SkillId) -> Result<(PathBuf, PathBuf), No> {
     let path = path_of(id);
     if !valid(id) || cfg!(windows) && !path.split('/').all(component) {
-        return Err(stays("Choose a skill in the list."));
+        return Err(stays("Choose a skill from the list."));
     }
     let (above, name) = path.rsplit_once('/').map_or((None, path), |(above, name)| (Some(above), name));
     let mut at = base.to_owned();
@@ -122,8 +127,8 @@ fn found(base: &Path, id: &SkillId) -> Result<(PathBuf, PathBuf), No> {
     if !about.is_symlink() {
         let file = whole.join("SKILL.md");
         match file.symlink_metadata() {
-            Ok(it) if it.is_file() => _ = fs::File::open(&file).map_err(|_| stays("Nova cannot read it"))?,
-            Err(e) if !super::missing(&e) => return Err(stays("Nova cannot read it")),
+            Ok(it) if it.is_file() => _ = fs::File::open(&file).map_err(|_| stays("Nova can't read it"))?,
+            Err(e) if !super::missing(&e) => return Err(stays("Nova can't read it")),
             _ => return Err(missing()),
         }
     }
@@ -435,6 +440,17 @@ impl Host {
         skill: &SkillId,
         is: Option<uuid::Uuid>,
     ) -> Result<(), No> {
+        self.goes_aside(id, workspace, skill, is, false)
+    }
+
+    fn goes_aside(
+        self: &Arc<Self>,
+        id: SkillGoneId,
+        workspace: WorkspaceId,
+        skill: &SkillId,
+        is: Option<uuid::Uuid>,
+        swapped: bool,
+    ) -> Result<(), No> {
         let project = self.skill_project(workspace);
         let _one = lock(&self.skills_move);
         if let Some(before) = self.gone(id)? {
@@ -469,10 +485,10 @@ impl Host {
         let last = path_of(skill).rsplit('/').next().unwrap_or_default();
         let name = heading.ok().flatten().map_or_else(|| last.to_owned(), |it| it.0);
         if is.is_some_and(|is| !super::carries::is_still(&whole, is)) {
-            return Err(stays(&format!("{name} stays, for you changed it here since.")));
+            return Err(stays(&format!("{name} wasn't deleted because you changed it here.")));
         }
         let links = links_into(&bases, &whole);
-        let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links };
+        let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links, swapped };
         self.notes(id, Some(&gone))?;
         let away = Away::of(self, id, &gone);
         away.goes().and_then(|()| away.links_go(&gone.links)).map_err(|e| {
@@ -517,14 +533,15 @@ impl Host {
     }
 
     pub(crate) fn bring_skill(self: &Arc<Self>, id: SkillGoneId, workspace: WorkspaceId) -> Result<(), No> {
-        let project = self.skill_project(workspace)?;
+        let project = self.skill_project(workspace);
         let _one = lock(&self.skills_move);
         let gone = self.gone(id)?.filter(|it| !it.moving).ok_or_else(too_late)?;
-        if matches!(gone.skill, SkillId::Project(_)) && gone.base != project {
+        // One of the home folder is there for all projects, and comes back where there is none as well.
+        if matches!(gone.skill, SkillId::Project(_)) && gone.base != project? {
             return Err(too_late());
         }
         let away = Away::of(self, id, &gone);
-        let clash = || no(NoCode::Clash, "Something new stands in its place, so Nova changed nothing.");
+        let clash = || no(NoCode::Clash, "There's a new folder with the same name, so nothing was changed.");
         if !there(&away.skill) {
             // It came back already, and the answer was lost.
             if !there(&away.whole) {
@@ -535,11 +552,12 @@ impl Host {
                 return Err(clash());
             }
         } else {
-            if gone.at + KEPT <= now() {
+            // How long another one's place can be taken back is known where that is written down.
+            if !gone.swapped && gone.at + KEPT <= now() {
                 return Err(too_late());
             }
             if !gone.base.is_dir() {
-                return Err(no(NoCode::Missing, "The folder of this project is not there."));
+                return Err(no(NoCode::Missing, "Can't find this project's folder."));
             }
             let inside = away.parent.strip_prefix(&gone.base).map_err(|_| too_late())?;
             let mut at = gone.base.clone();
@@ -555,6 +573,45 @@ impl Host {
             away.comes().map_err(|e| if there(&away.whole) { clash() } else { refused_back(&e) })?;
         }
         away.links_come(&gone.links);
+        Ok(())
+    }
+
+    /// It makes room for another one of its name, as long as it is still what the person saw.
+    pub(crate) fn puts_skill_aside(self: &Arc<Self>, id: SkillGoneId, key: &str, is: uuid::Uuid) -> Result<(), No> {
+        self.goes_aside(id, WorkspaceId(uuid::Uuid::nil()), &SkillId::Home(key.into()), Some(is), true)?;
+        self.write(Keep::Disk, |w| went(self, w, id)).map_err(crate::failed)
+    }
+
+    /// An error: nobody can tell now.
+    pub(crate) fn skill_is_aside(&self, id: SkillGoneId) -> Result<bool, No> {
+        match self.folder.join(ASIDE).join(id.to_string()).join("skill").symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if super::missing(&e) => Ok(false),
+            Err(e) => Err(refused_back(&e)),
+        }
+    }
+
+    /// What led to the one that went leads to the one in its place.
+    pub(crate) fn links_skill(self: &Arc<Self>, id: SkillGoneId) {
+        let _one = lock(&self.skills_move);
+        if let Ok(Some(gone)) = self.gone(id) {
+            Away::of(self, id, &gone).links_come(&gone.links);
+        }
+    }
+
+    /// Also when it was cut off on its way out, and as often as one likes.
+    pub(crate) fn brings_skill_again(self: &Arc<Self>, id: SkillGoneId) -> Result<(), No> {
+        if let Some(gone) = self.gone(id)?.filter(|it| it.moving) {
+            let _one = lock(&self.skills_move);
+            return match self.puts_back(id, &gone) {
+                true if there(&Away::of(self, id, &gone).whole) => Ok(()),
+                true => Err(too_late()),
+                false => Err(refused_back(&ErrorKind::Other.into())),
+            };
+        }
+        self.bring_skill(id, WorkspaceId(uuid::Uuid::nil()))?;
+        self.write(Keep::Disk, |w| came(self, w, id)).map_err(crate::failed)?;
+        self.clear_skill(id);
         Ok(())
     }
 
@@ -587,6 +644,9 @@ impl Host {
         let _one = lock(&self.skills_move);
         let Ok(all) = self.write(Keep::Soon, |w| w.all_kept::<Gone>(GONE)) else { return };
         for (id, gone) in all.into_iter().filter(|(_, it)| !it.moving && it.at + KEPT + LATER <= now()) {
+            if gone.swapped && self.swap_moves(id) {
+                continue;
+            }
             let id = SkillGoneId(id);
             self.ends_gone(id, &Away::of(self, id, &gone));
         }
@@ -612,7 +672,7 @@ impl Host {
             let way = match (&id, it.skill.notice) {
                 (_, Some(SkillNotice::Incomplete)) => return None,
                 (id, _) if plugins.contains_key(id) => SkillGoes::Stays(comes_with(&plugins[id])),
-                (_, Some(SkillNotice::Unreadable)) => SkillGoes::Stays("Nova cannot read it".into()),
+                (_, Some(SkillNotice::Unreadable)) => SkillGoes::Stays("Nova can't read it".into()),
                 (SkillId::Home(_), _) => way_of(self.home.as_deref()?, &id, false),
                 (SkillId::Project(path), _) => way_of(&project, &id, tracked.contains(path)),
             };
@@ -629,7 +689,7 @@ impl Host {
         let mine = |(id, it): (uuid::Uuid, Gone)| {
             let (id, until) = (SkillGoneId(id), it.at + KEPT);
             let of = matches!(it.skill, SkillId::Home(_)) || it.base == project;
-            let can = of && !it.moving && until > now() && there(&Away::of(self, id, &it).skill);
+            let can = of && !it.moving && !it.swapped && until > now() && there(&Away::of(self, id, &it).skill);
             can.then_some((it.at, SkillGone { id, skill: it.skill, name: it.name, until }))
         };
         let mut gone: Vec<_> = kept.into_iter().filter_map(mine).collect();
@@ -645,13 +705,15 @@ impl Host {
 
 fn refused_back(e: &io::Error) -> No {
     match e.kind() {
-        ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova may not change this folder, so the skill stays away."),
-        _ => no(NoCode::Failed, "Nova could not bring this skill back. It is still put aside."),
+        ErrorKind::PermissionDenied => {
+            no(NoCode::Failed, "Nova doesn't have permission to change this folder, so the skill wasn't restored.")
+        }
+        _ => no(NoCode::Failed, "Couldn't restore this skill. It's still saved."),
     }
 }
 
 fn comes_with(plugin: &str) -> String {
-    format!("Comes with the plugin {plugin}")
+    format!("Part of the plugin {plugin}")
 }
 
 fn way_of(base: &Path, id: &SkillId, shared: bool) -> SkillGoes {
@@ -683,7 +745,11 @@ fn tracked(project: &Path) -> HashSet<String> {
 pub async fn keep(host: Arc<Host>) {
     loop {
         let clears = host.clone();
-        let _ = tokio::task::spawn_blocking(move || clears.clear_skills()).await;
+        let clear = move || {
+            clears.clear_skills();
+            clears.clear_swaps();
+        };
+        let _ = tokio::task::spawn_blocking(clear).await;
         tokio::time::sleep(Duration::from_millis(DAY as u64)).await;
     }
 }

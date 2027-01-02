@@ -2,7 +2,12 @@ use crate::{Door, Later, Road, Stream};
 use std::{
     io,
     path::{Path, PathBuf},
+    time::Duration,
 };
+use tokio::time::sleep;
+
+/// So long until the next try when nobody could be let in, as when the system has no number left for one more line.
+const AGAIN: Duration = Duration::from_millis(100);
 
 /// The way to the host that owns a data folder on this computer. Only the person who runs it gets in, and only a host
 /// that this same person runs is trusted.
@@ -33,9 +38,17 @@ impl Road for Local {
 
 pub struct LocalDoor(system::Listener);
 
+/// It is open as long as it is there. What goes wrong is between it and one who came, and says nothing about the next.
 impl Door for LocalDoor {
     fn next(&mut self) -> Later<'_, io::Result<Box<dyn Stream>>> {
-        Box::pin(system::next(&mut self.0))
+        Box::pin(async {
+            loop {
+                match system::next(&mut self.0).await {
+                    Err(_) => sleep(AGAIN).await,
+                    came => return came,
+                }
+            }
+        })
     }
 }
 
@@ -50,7 +63,7 @@ mod system {
     };
     use tokio::net::{UnixListener, UnixStream};
 
-    pub struct Listener(UnixListener, u32);
+    pub struct Listener(pub(super) UnixListener, pub(super) u32);
 
     pub fn listen(folder: &Path) -> io::Result<Listener> {
         let place = &folder.join("host.sock");
@@ -65,7 +78,8 @@ mod system {
     pub async fn next(door: &mut Listener) -> io::Result<Box<dyn Stream>> {
         loop {
             let (stream, _) = door.0.accept().await?;
-            if stream.peer_cred()?.uid() == door.1 {
+            // Of who has left before this, a Mac says no name.
+            if stream.peer_cred().is_ok_and(|it| it.uid() == door.1) {
                 return Ok(Box::new(stream));
             }
         }
@@ -230,5 +244,41 @@ mod system {
 
     fn check(ok: i32) -> io::Result<()> {
         if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{fs, os::fd::AsFd, os::unix::fs::MetadataExt};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{UnixListener, UnixSocket, UnixStream},
+        time::timeout,
+    };
+
+    /// As when it has no number left for one more line. Here it refuses because nobody listens at the place yet; a Mac only
+    /// waits then.
+    #[tokio::test]
+    async fn who_comes_after_the_system_refused_for_a_while_gets_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = &folder.path().join("host.sock");
+        let socket = UnixSocket::new_stream().unwrap();
+        socket.bind(place).unwrap();
+        let same = std::os::unix::net::UnixListener::from(socket.as_fd().try_clone_to_owned().unwrap());
+        let me = fs::metadata(place).unwrap().uid();
+        let mut door = LocalDoor(system::Listener(UnixListener::from_std(same).unwrap(), me));
+        #[cfg(target_os = "linux")]
+        assert!(system::next(&mut door.0).await.is_err(), "the specimen");
+        let said = timeout(Duration::from_millis(300), door.next()).await;
+        assert!(said.is_err(), "the door is done: {:?}", said.map(|it| it.err()));
+
+        let _listens = socket.listen(8).unwrap();
+        let mut stays = UnixStream::connect(place).await.unwrap();
+        let mut came = timeout(Duration::from_secs(20), door.next()).await.unwrap().unwrap();
+        stays.write_all(b"here").await.unwrap();
+        let mut words = [0; 4];
+        came.read_exact(&mut words).await.unwrap();
+        assert_eq!(&words, b"here");
     }
 }

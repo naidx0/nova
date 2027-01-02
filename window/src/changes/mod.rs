@@ -33,7 +33,7 @@ use crate::nova::Nova;
 use pull::Pulled;
 use rows::{Folds, Row, Rows, picked, rows};
 
-pub use view::{Page, SHEET, line};
+pub use view::{Page, SHEET, line, reads};
 
 /// The window's own count for what it asks starts here, far from the desk's.
 pub const MINE: u64 = 1 << 40;
@@ -1077,10 +1077,10 @@ fn commit_and_push(nova: &mut Nova, thing: ThingId) {
 /// What goes out after a commit: that one and those the person knew of, or nothing.
 fn goes_on(thing: ThingId, before: &[String], out: Option<&GoesOut>) -> Result<DoChanges, String> {
     let all = out.and_then(|out| Some((&out.head, out.push.as_deref()?)));
-    let Some((head, [_, rest @ ..])) = all else { return Err("There is no place to send it to.".into()) };
+    let Some((head, [_, rest @ ..])) = all else { return Err("This branch has no remote to push to.".into()) };
     // Of very many only the newest are named.
     if rest.len() > before.len() || !before.starts_with(rest) || rest.len() < before.len().min(LOGGED - 1) {
-        return Err("Not sent: somebody else committed too".into());
+        return Err("Not pushed. Someone else committed too. Check the commits, then click Push.".into());
     }
     Ok(DoChanges::Push { thing, head: head.clone() })
 }

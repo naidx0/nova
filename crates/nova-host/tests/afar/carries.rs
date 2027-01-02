@@ -1,5 +1,7 @@
 //! What one added at one computer comes to the other one with a press: seen first, only what was ticked, and never what signs
 //! in to something.
+mod differs;
+
 use super::*;
 use crate::servers::{Shop, add};
 use nova_model::{
@@ -42,7 +44,7 @@ async fn looks(seat: &mut Seat) -> Vec<Coming> {
 }
 
 fn ticks<'a>(all: impl IntoIterator<Item = &'a Coming>) -> Vec<Ticked> {
-    let one = |it: &Coming| Ticked { kind: it.it.kind, key: it.it.key.clone(), stamp: it.it.stamp };
+    let one = |it: &Coming| Ticked { kind: it.it.kind, key: it.it.key.clone(), stamp: it.it.stamp, over: None };
     all.into_iter().map(one).collect()
 }
 
@@ -83,6 +85,11 @@ async fn plugs(seat: &mut Seat, at: &Path, name: &str, server: &str) -> Plugin {
     put(".mcp.json", json!({"mcpServers": {name: {"command": server, "args": ["pretend-server", at]}}}).to_string());
     let hook = json!({"type": "command", "command": "echo ran > ran.txt"});
     put("hooks/hooks.json", json!({"hooks": {"SessionStart": [{"hooks": [hook]}]}}).to_string());
+    adds(seat, at, name).await
+}
+
+/// What lies in this folder is added, all of it.
+async fn adds(seat: &mut Seat, at: &Path, name: &str) -> Plugin {
     let folder = at.display().to_string();
     let Got::Plugins(all) = gets(seat, Get::Server(AskServer::Preview { folder: folder.clone() })).await.unwrap()
     else {
@@ -237,7 +244,7 @@ async fn what_was_ticked_comes_and_nothing_else_and_looking_brings_nothing() {
 #[tokio::test]
 async fn a_skill_that_one_changed_since_it_came_stays() {
     let (it, mut near, _far) = Two::new().await;
-    skill(it.folders[1].path(), "notes", "As it was");
+    skill(it.folders[1].path(), "notes", "Reset");
     let all = looks(&mut near).await;
     assert_eq!(brings(&mut near, ticks(&all)).await.iter().filter_map(|it| it.why.clone()).count(), 0);
     let mine = it.folders[0].path().join(".agents/skills/notes");
@@ -245,7 +252,7 @@ async fn a_skill_that_one_changed_since_it_came_stays() {
     let goes = || Act::RemoveSkill { id: SkillGoneId::new(), workspace: it.space, skill: skill.clone(), is };
     fs::write(mine.join("mine.md"), "My own.").unwrap();
     let Outcome::No(no) = near.act(goes()).await else { panic!("what the person wrote went away") };
-    assert_eq!(no.words, "notes stays, for you changed it here since.");
+    assert_eq!(no.words, "notes wasn't deleted because you changed it here.");
     assert!(mine.join("mine.md").exists() && mine.join("SKILL.md").exists());
     fs::remove_file(mine.join("mine.md")).unwrap();
     near.does(goes()).await;
@@ -258,7 +265,7 @@ async fn nothing_that_is_here_is_overwritten() {
     let (it, mut near, mut far) = Two::new().await;
     let (home, there) = (it.folders[0].path(), it.folders[1].path());
     let old = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let (own, theirs) = (skill(home, "notes", "As I like it"), skill(there, "notes", "As it was"));
+    let (own, theirs) = (skill(home, "notes", "As I like it"), skill(there, "notes", "Reset"));
     for (folder, at) in [(&own, old), (&theirs, old + Duration::from_secs(60))] {
         fs::File::options().write(true).open(folder.join("SKILL.md")).unwrap().set_modified(at).unwrap();
     }
@@ -318,7 +325,7 @@ async fn what_changed_over_there_since_one_looked_does_not_come() {
     assert!(!it.folders[0].path().join(".agents/skills/notes").exists() && plugins(&mut near).await.is_empty());
     assert!(servers(&near).is_empty(), "{:?}", servers(&near));
     // What nobody has there is no reason to stop either.
-    let gone = Ticked { kind: Carries::Skill, key: "../../secrets".into(), stamp: all[0].it.stamp };
+    let gone = Ticked { kind: Carries::Skill, key: "../../secrets".into(), stamp: all[0].it.stamp, over: None };
     assert!(brings(&mut near, vec![gone]).await[0].why.is_some());
 }
 
@@ -385,7 +392,7 @@ async fn a_command_with_a_key_in_it_is_said_without_the_key() {
     assert_eq!(asks_for(&mut far, AskCarry::Has(vec![hat])).await, Ok(GotCarry::Has));
     let all = looks(&mut near).await;
     assert_eq!(the(&all, "hat").it.does, ["Command at start: ***", "***", "Skill /tea"]);
-    assert_eq!(stays(the(&all, "hat")), "A key is in it");
+    assert_eq!(stays(the(&all, "hat")), "It contains a key");
     assert!(!near.all().contains(KEY));
 }
 
@@ -413,11 +420,11 @@ async fn what_holds_a_key_stays_and_what_needs_one_says_so() {
     fs::write(bundle.join("later.json"), json!({"token": KEY}).to_string()).unwrap();
 
     let all = looks(&mut near).await;
-    assert_eq!(stays(the(&all, "pays")), "A key is in it: run.sh");
-    assert_eq!(stays(the(&all, "says")), "A key is in it: SKILL.md");
-    assert_eq!(stays(the(&all, "shows")), "Nova cannot look through own.db");
+    assert_eq!(stays(the(&all, "pays")), "It contains a key: run.sh");
+    assert_eq!(stays(the(&all, "says")), "It contains a key: SKILL.md");
+    assert_eq!(stays(the(&all, "shows")), "Nova can't read own.db");
     #[cfg(unix)]
-    assert_eq!(stays(the(&all, "leads")), "It leads to a file outside of it: name");
+    assert_eq!(stays(the(&all, "leads")), "It links to a file outside its folder: name");
     let service = the(&all, "shop");
     assert_eq!((&service.beside, &service.it.wants), (&Beside::Missing, &vec!["TOKEN".to_owned()]));
     assert!(!serde_json::to_string(&all).unwrap().contains(KEY));
@@ -457,11 +464,11 @@ async fn what_cannot_work_here_says_why_in_one_line() {
     skill(it.folders[0].path(), "tea-brew", "Mine");
 
     let all = looks(&mut near).await;
-    assert_eq!(stays(the(&all, "no-such-program-of-mine")), "no-such-program-of-mine is not on this computer");
-    assert_eq!(stays(the(&all, "papers")), "It works in a folder that is not on this computer");
-    assert_eq!(stays(the(&all, "post")), "The password of a mailbox stays on Desk. Add it here");
+    assert_eq!(stays(the(&all, "no-such-program-of-mine")), "no-such-program-of-mine isn't installed on this computer");
+    assert_eq!(stays(the(&all, "papers")), "It uses a folder that isn't on this computer");
+    assert_eq!(stays(the(&all, "post")), "Email passwords stay on Desk. Add the account here");
     assert!(!serde_json::to_string(&all).unwrap().contains("shop@example.com"));
-    assert_eq!(stays(the(&all, "tea")), "tea-brew is here already");
+    assert_eq!(stays(the(&all, "tea")), "tea-brew is already here");
     let came = brings(&mut near, ticks(&all)).await;
     assert!(came.iter().all(|it| it.why.is_some()), "{came:?}");
     assert!(servers(&near).is_empty() && plugins(&mut near).await.is_empty());
@@ -521,9 +528,9 @@ async fn a_guest_and_a_computer_that_is_no_longer_paired_get_nothing() {
     assert!(line(Carry::CarryList).await.is_none(), "it gives nothing any more");
     assert!(line(Carry::CarryFiles(ticks(&all)[0].clone())).await.is_none());
     let no = asks_for(&mut near, AskCarry::From { road: ROAD.into() }).await.unwrap_err();
-    assert_eq!(no.words, "That computer is no longer paired with this one.");
+    assert_eq!(no.words, "That computer was removed from Nova.");
     let no = asks_for(&mut near, AskCarry::Bring { road: ROAD.into(), all: ticks(&all) }).await.unwrap_err();
-    assert_eq!(no.words, "That computer is no longer paired with this one.");
+    assert_eq!(no.words, "That computer was removed from Nova.");
     assert!(!it.folders[0].path().join(".agents").exists());
     drop(far.heard.split_off(0));
 }
@@ -533,11 +540,11 @@ async fn an_older_nova_over_there_is_said_and_so_is_one_that_is_away() {
     let (it, mut near, _far) = Two::new().await;
     it.wire.old.store(true, SeqCst);
     let no = asks_for(&mut near, AskCarry::From { road: ROAD.into() }).await.unwrap_err();
-    assert_eq!(no.words, "The other computer gave no answer. It may need the new Nova.");
+    assert_eq!(no.words, "The other computer didn't respond. It may need a Nova update.");
     it.wire.old.store(false, SeqCst);
     it.wire.cut();
     let no = asks_for(&mut near, AskCarry::From { road: ROAD.into() }).await.unwrap_err();
-    assert_eq!(no.words, "The other computer is away. Try again when it is back.");
+    assert_eq!(no.words, "The other computer is offline. Try again when it's back online.");
 }
 
 /// What was set is told with when it was set, and what a window says of a key goes no further than this computer.
@@ -553,7 +560,7 @@ async fn a_setting_has_the_time_when_it_was_changed_and_never_a_key() {
     asks_for(&mut far, has(vec![setting("frame", "dusk"), setting("size", "110"), search])).await.unwrap();
     let all = looks(&mut near).await;
     assert!(the(&all, "frame").it.at.is_some() && the(&all, "size").it.at.is_none());
-    assert_eq!((stays(the(&all, "search")), &the(&all, "search").it.value), ("A key is in it", &None));
+    assert_eq!((stays(the(&all, "search")), &the(&all, "search").it.value), ("It contains a key", &None));
     assert!(!near.all().contains(KEY));
     // Set back to how it comes, it is nothing that one has.
     asks_for(&mut far, has(vec![])).await.unwrap();

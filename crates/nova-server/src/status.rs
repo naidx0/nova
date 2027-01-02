@@ -14,7 +14,7 @@ fn works(look: &talk::Look) -> String {
         return "No session yet.".into();
     }
     let mut line = many(look.sessions, "session");
-    line += &if look.works == 0 { ", none works".into() } else { format!(", {} at work", look.works) };
+    line += &if look.works == 0 { ", none running".into() } else { format!(", {} running", look.works) };
     if look.asks > 0 {
         line += &format!(", and {} for you in Nova on your own computer", waits(look.asks));
     }
@@ -22,36 +22,36 @@ fn works(look: &talk::Look) -> String {
 }
 
 fn waits(n: usize) -> String {
-    if n == 1 { "1 question waits".into() } else { format!("{n} questions wait") }
+    if n == 1 { "1 question is waiting".into() } else { format!("{n} questions are waiting") }
 }
 
 pub fn status(nova: &Nova) -> Said<ExitCode> {
     let runs = talk::run(talk::is_there(nova.data()))?;
     let now = nova.home.now().ok().and_then(|it| it.now).map_or(nova.version, |it| it.version);
     if runs {
-        println!("Nova {now} runs.");
+        println!("Nova {now} is running.");
         match talk::run(talk::look(nova.data()))? {
             Ok(look) => {
                 println!("{}", works(&look));
                 let here = look.devices.iter().filter(|it| it.here).count();
-                println!("{} connected now.", many(here, "other computer"));
+                println!("{} connected.", many(here, "other computer"));
             }
-            Err(why) => println!("It does not say what works in it: {why}"),
+            Err(why) => println!("Couldn't get its sessions: {why}"),
         }
     } else {
-        println!("Nova {now} does not run. To start it: {} start", name(nova));
+        println!("Nova {now} isn't running. To start it: {} start", name(nova));
     }
     if let Some(bad) = nova.home.is_bad() {
         println!(
-            "Nova {bad} did not last here, so this is the one before. A version after that one is taken when it comes."
+            "Nova {bad} kept crashing here, so Nova went back to the previous version. It will update when a later version is available."
         );
     }
     let service = if service::is_there(nova) && !nova.stopped().exists() { "yes" } else { "no" };
     println!("\nStarts with this computer:  {service}");
-    println!("Newer versions come:        {}", if nova.home.looks() { "by themselves" } else { "not" });
-    println!("Your work:                  {}", nova.data().display());
-    println!("Its keys:                   {}", keys::said(nova));
-    println!("Its log:                    {}", log::file(nova).display());
+    println!("Automatic updates:          {}", if nova.home.looks() { "on" } else { "off" });
+    println!("Your data:                  {}", nova.data().display());
+    println!("Keys:                       {}", keys::said(nova));
+    println!("Log:                        {}", log::file(nova).display());
     Ok(ExitCode::from(if runs { 0 } else { 3 }))
 }
 
@@ -63,8 +63,14 @@ mod tests {
     fn it_says_in_one_line_what_goes_on() {
         let of = |sessions, works, asks| super::works(&talk::Look { sessions, works, asks, devices: vec![] });
         assert_eq!(of(0, 0, 0), "No session yet.");
-        assert_eq!(of(1, 0, 0), "1 session, none works.");
-        assert_eq!(of(3, 2, 1), "3 sessions, 2 at work, and 1 question waits for you in Nova on your own computer.");
-        assert_eq!(of(3, 0, 2), "3 sessions, none works, and 2 questions wait for you in Nova on your own computer.");
+        assert_eq!(of(1, 0, 0), "1 session, none running.");
+        assert_eq!(
+            of(3, 2, 1),
+            "3 sessions, 2 running, and 1 question is waiting for you in Nova on your own computer."
+        );
+        assert_eq!(
+            of(3, 0, 2),
+            "3 sessions, none running, and 2 questions are waiting for you in Nova on your own computer."
+        );
     }
 }

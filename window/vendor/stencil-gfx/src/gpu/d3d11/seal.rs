@@ -14,9 +14,18 @@ use windows::Win32::{
 	},
 };
 
-use super::{context::Immediate, device::Shared, fxc, resources::Texture};
+use super::{context::Immediate, device::Shared, resources::Texture};
 
 /// One triangle over the whole target, writing 1.
+///
+/// Nova: what the compiler of Windows makes of `HLSL`. It is brought along, so
+/// nobody compiles it, and nobody looks for it on the disk.
+const VERTEX: &[u8] = include_bytes!("seal-vs.bin");
+const PIXEL: &[u8] = include_bytes!("seal-ps.bin");
+
+/// What both were made of: `fxc /Ges /T vs_5_0 /E vs /Fo seal-vs.bin`, and the
+/// same with `ps`.
+#[cfg(test)]
 const HLSL: &str = "
 float4 vs(uint id : SV_VertexID) : SV_Position {
 	float2 uv = float2((id << 1) & 2, id & 2);
@@ -36,11 +45,6 @@ pub(super) struct Seal {
 
 impl Seal {
 	pub(super) fn new(shared: &Shared) -> windows::core::Result<Self> {
-		let compile = |entry, profile| {
-			fxc::compile(HLSL, entry, profile)
-				.map_err(|error| windows::core::Error::new(E_FAIL, error))
-		};
-		let (vs, ps) = (compile("vs", "vs_5_0")?, compile("ps", "ps_5_0")?);
 		let mut desc = D3D11_BLEND_DESC::default();
 		desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
 			RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALPHA.0 as u8,
@@ -51,10 +55,10 @@ impl Seal {
 		unsafe {
 			shared
 				.device
-				.CreateVertexShader(&vs, None, Some(&mut vertex))?;
+				.CreateVertexShader(VERTEX, None, Some(&mut vertex))?;
 			shared
 				.device
-				.CreatePixelShader(&ps, None, Some(&mut pixel))?;
+				.CreatePixelShader(PIXEL, None, Some(&mut pixel))?;
 			shared.device.CreateBlendState(&desc, Some(&mut blend))?;
 		}
 		let missing = || windows::core::Error::from_hresult(E_FAIL);
@@ -91,5 +95,52 @@ impl Seal {
 			context.Draw(3, 0);
 		}
 		immediate.clear_state();
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::w};
+
+	use super::{HLSL, PIXEL, Seal, VERTEX};
+	use crate::gpu::{
+		Adapter, InstanceDesc,
+		d3d11::{Direct3D11, fxc},
+	};
+
+	/// Nobody brought these two, so the first start of each version loaded the
+	/// compiler for them alone. Other tests load it too, and it stays, so this is a
+	/// program of its own.
+	#[test]
+	fn nova_what_seals_a_window_is_compiled_by_nobody() {
+		const ALONE: &str = "NOVA_TEST_SEAL";
+		if std::env::var_os(ALONE).is_none() {
+			let name = "gpu::d3d11::seal::tests::nova_what_seals_a_window_is_compiled_by_nobody";
+			let me = std::process::Command::new(std::env::current_exe().unwrap())
+				.args(["--exact", name])
+				.env(ALONE, "1")
+				.output()
+				.unwrap();
+			let said = String::from_utf8_lossy(&me.stdout);
+			assert!(said.contains("1 passed"), "{said}");
+			return;
+		}
+		let device = pollster::block_on(async {
+			for adapter in Adapter::<Direct3D11>::list(InstanceDesc::default()).await {
+				if let Ok(device) = adapter.open().await {
+					return device;
+				}
+			}
+			panic!("no Direct3D 11 device");
+		});
+		// SAFETY: it only asks.
+		let compiler = || unsafe { GetModuleHandleW(w!("d3dcompiler_47.dll")) };
+		Seal::new(&device.0.raw.0).unwrap();
+		assert!(compiler().is_err(), "the compiler is there");
+		for (entry, profile, brought) in [("vs", "vs_5_0", VERTEX), ("ps", "ps_5_0", PIXEL)] {
+			let made = fxc::compile(HLSL, entry, profile).unwrap();
+			assert!(*made == *brought, "seal-{entry}.bin is to be written anew");
+		}
+		assert!(compiler().is_ok(), "it does not see the compiler, so this test says nothing");
 	}
 }

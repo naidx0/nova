@@ -480,7 +480,7 @@ fn sentences(text: &str) -> Vec<std::ops::Range<usize>> {
 /// What a step of a plan is called: its first line, when that is short, else the first thing that it says, without what
 /// stands in brackets. Marks are gone, and of a path stands only the file.
 pub fn called(words: &str) -> String {
-    let line = plain_line(words).split_whitespace().map(short_path).collect::<Vec<_>>().join(" ");
+    let line = short_line(words);
     if line.chars().count() <= CALLED {
         return line;
     }
@@ -511,6 +511,16 @@ pub fn called(words: &str) -> String {
     }
     let cut = strong.or(weak).map(|end| line[..end].trim_end().trim_end_matches(ENDS));
     cut.map_or_else(|| clip(line.trim_end_matches(['.', ':']), CALLED), Into::into)
+}
+
+/// The same for a row that fades out where it ends: what would be cut in the middle stands there whole.
+pub fn called_in_a_row(words: &str) -> String {
+    let name = called(words);
+    if name.ends_with('\u{2026}') { short_line(words) } else { name }
+}
+
+fn short_line(words: &str) -> String {
+    plain_line(words).split_whitespace().map(short_path).collect::<Vec<_>>().join(" ")
 }
 
 /// Of a path its file, without the lines in it, and of an address its site. Other words stay as they are.
@@ -733,11 +743,11 @@ pub fn to_helpers(message: &str) -> Option<(Vec<&str>, &str)> {
             .or_else(|| about(OF_EACH, EACH_DONE))
             .map(|(names, text)| (names.split(BETWEEN).collect(), text))
     };
-    let again = || pressed(FAILED, STARTS_AGAIN).map(|name| (vec![name], "Try again"));
+    let again = || pressed(FAILED, STARTS_AGAIN).map(|name| (vec![name], "Retry"));
     passes_on(message)
         .or_else(done)
         .or_else(again)
-        .or_else(|| pressed(STOPPED, GOES_ON).map(|name| (vec![name], "Go on")))
+        .or_else(|| pressed(STOPPED, GOES_ON).map(|name| (vec![name], "Resume")))
 }
 
 /// What a person wrote of a message. Nothing, where they only pressed "Try again" or "Go on".
@@ -924,6 +934,16 @@ mod tests {
         }
     }
 
+    /// A row fades where it ends, and three dots before that say the same twice.
+    #[test]
+    fn in_a_row_a_name_that_would_be_cut_is_whole() {
+        let long = "Delete all the old receipts, except those of the harbour shop that the tax office still has to see";
+        assert!(called(long).ends_with('\u{2026}'));
+        assert_eq!(called_in_a_row(&format!("{long}\n- and tell them")), long);
+        let ends = "Run the tests of the counter with the card terminal switched off and look at the drawer";
+        assert_eq!(called_in_a_row(ends), called(ends));
+    }
+
     #[test]
     fn what_is_for_a_helper_is_told_apart_from_what_the_person_said() {
         for (names, works) in [
@@ -936,7 +956,7 @@ mod tests {
             assert_eq!(to_helpers(&message), Some((names, "Leave out: the \"tea\"")), "{message}");
             assert_eq!(own_words(&message), "Leave out: the \"tea\"");
         }
-        for (failed, says) in [(true, "Try again"), (false, "Go on")] {
+        for (failed, says) in [(true, "Retry"), (false, "Resume")] {
             let message = starts_again("Till", failed);
             assert_eq!((to_helpers(&message), own_words(&message)), (Some((vec!["Till"], says)), ""));
         }

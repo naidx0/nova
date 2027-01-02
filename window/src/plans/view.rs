@@ -2,15 +2,15 @@
 
 use nova_desk::{Far, Show, Sign, Under, View, words};
 use nova_model::{
-    StepId, ThingId, called, own_name, plain,
+    StepId, ThingId, called_in_a_row, own_name, plain,
     plans::{By, DoPlan, Plan, State, Step},
 };
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
 
 use super::{
-    Caret, Field, Plans, enter, field_id, fields, focus_is, folds, glass, hand_on_all, home, is_long, join, moves,
-    pull, start, step_to, take_list, to, typed, unfold,
+    Caret, Field, Plans, enter, field_id, fields, focus_is, folds, glass, hand_on_all, home, is_long, join, keeps_keys,
+    moves, pull, start, step_to, take_list, to, typed, unfold,
 };
 use crate::areas::Area;
 use crate::news::News;
@@ -46,6 +46,8 @@ pub struct Page {
 /// The list goes with the step it is at, as a talk goes with its end. Who scrolled is left alone until that step is in sight.
 struct Goes {
     step: Option<usize>,
+    /// Where its row stood on the page, and how high it was.
+    stood: Option<[f32; 2]>,
     /// How far it was scrolled in the last picture.
     down: f32,
     along: bool,
@@ -62,7 +64,7 @@ impl Page {
             why: Default::default(),
             writes: None,
             list: false,
-            goes: Goes { step: None, down: 0.0, along: true },
+            goes: Goes { step: None, stood: None, down: 0.0, along: true },
         }
     }
 }
@@ -72,6 +74,8 @@ impl Area for Page {
         let thing = self.thing;
         let mine = |show: &Show| match show {
             Show::Plan(it) | Show::Chat(it) => *it == thing,
+            // The list of an agent stands in its talk.
+            Show::Rows { thing: it, .. } => *it == thing && super::is_list(nova, thing),
             Show::Thing(_) | Show::List | Show::Models | Show::Computers => true,
             // Whether a step at its limit goes on by itself is said there.
             Show::Control => nova.desk.plan(thing).is_some_and(|it| it.steps.iter().any(|step| step.state.at_limit())),
@@ -80,6 +84,35 @@ impl Area for Page {
         if !news.any(mine) && !news.own::<Plans>() {
             return;
         }
+        keeps_keys(doc, self.at, thing, |doc| self.lays(doc, nova));
+    }
+
+    fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        if self.list {
+            let step = nova.desk.doing(self.thing).filter(|it| !it.page).map(|it| it.at);
+            return self.goes.fit(doc, self.page, step);
+        }
+        pull::carry(doc, self.page, Some(nova.larger()));
+        if doc.contains(self.why[0]) {
+            let [shown, all] = self.why.map(|it| doc.rect(it).raw().h);
+            doc.toggle_class(self.why[0], "pl-short", all > shown + 1.0);
+        }
+        let thing = self.thing;
+        let focused = doc.focused();
+        let of = |field: Field, key: u32| {
+            !matches!(field, Field::Folder(_)) && focused.is_some() && doc.get_element_by_id(&field_id(key)) == focused
+        };
+        let lines = nova.see::<Plans>().pages.get(&thing).into_iter().flat_map(|page| &page.lines);
+        let writes = lines.filter(|(field, line)| of(**field, line.key)).map(|(_, line)| line.key).next();
+        if std::mem::replace(&mut self.writes, writes) != writes {
+            soon(doc, move |n| focus_is(n, thing, writes));
+        }
+    }
+}
+
+impl Page {
+    fn lays(&mut self, doc: &mut Document, nova: &Nova) {
+        let thing = self.thing;
         // Without a plan of Nova's it is the list that the agent keeps for itself, to be read.
         let list = super::is_list(nova, thing);
         if std::mem::replace(&mut self.list, list) != list {
@@ -90,7 +123,7 @@ impl Area for Page {
             ui!(retain doc, self.at =>
                 <div class="pl-all">
                     <div ref={&mut self.page} id={page_id(thing)} class="pl-page scrolls" role="group" aria-label={words::OWN_LIST} tabindex="0">
-                        <div class="pl-in pl-list">{|doc: &mut Document, at| glass::of_list(doc, at, nova, thing)}</div>
+                        <div class="pl-in pl-list">{|doc: &mut Document, at| glass::of_list(doc, at, nova, thing)}{|doc: &mut Document, at| glass::makes(doc, at, nova, thing)}</div>
                     </div>
                 </div>
             );
@@ -102,6 +135,13 @@ impl Area for Page {
         // The first picture may come before they are filled.
         let steps = fields(nova, thing).into_iter().filter(|it| matches!(it, Field::Step(_) | Field::New));
         let steps: Vec<(u32, Field)> = steps.filter_map(|it| Some((plans.line(thing, it)?.key, it))).collect();
+        let is_past = |field: &Field| {
+            let Field::Step(id) = field else { return false };
+            it.step(*id).is_some_and(|step| super::is_past(nova, it, step))
+        };
+        let (past, steps): (Vec<_>, Vec<_>) = steps.into_iter().partition(|(_, field)| is_past(field));
+        let (done, opened) =
+            (it.steps.iter().filter(|step| super::is_past(nova, it, step)).count(), plans.done.contains(&thing));
         let held = plans.held.filter(|it| it.thing == thing);
         let (marks, whole) = (|words: &str| !words.is_empty() && plain(words) != words, plans.whole.contains(&thing));
         let title = Some(&*it.title).filter(|it| marks(it) || it.chars().count() > 30).map(plain);
@@ -130,9 +170,9 @@ impl Area for Page {
                                 })}>{if whole { "less" } else { "more" }}</button>
                             }
                         </div>
-                        for (key, one) in steps.iter().copied(), key = key {
-                            <div>{|doc: &mut Document, at| line(doc, at, nova, it, one)}</div>
-                        }
+                        if done > 0 && !it.over() { {|doc: &mut Document, at| glass::done_opens(doc, at, thing, done, opened)} }
+                        {|doc: &mut Document, at| crate::unroll::rolls(doc, at, opened && done > 0, |doc, at| lines(doc, at, nova, it, &past))}
+                        {|doc: &mut Document, at| lines(doc, at, nova, it, &steps)}
                     </div>
                     if let Some(words) = carried { <div class="glass pl-held" aria-hidden="true"><span class="fades">{words}</span></div> }
                 </div>
@@ -140,46 +180,30 @@ impl Area for Page {
             </div>
         );
     }
-
-    fn fit(&mut self, doc: &mut Document, nova: &Nova) {
-        if self.list {
-            let step = nova.desk.doing(self.thing).filter(|it| !it.page).map(|it| it.at);
-            return self.goes.fit(doc, self.page, step);
-        }
-        pull::carry(doc, self.page, Some(nova.larger()));
-        if doc.contains(self.why[0]) {
-            let [shown, all] = self.why.map(|it| doc.rect(it).raw().h);
-            doc.toggle_class(self.why[0], "pl-short", all > shown + 1.0);
-        }
-        let thing = self.thing;
-        let focused = doc.focused();
-        let of = |field: Field, key: u32| {
-            !matches!(field, Field::Folder(_)) && focused.is_some() && doc.get_element_by_id(&field_id(key)) == focused
-        };
-        let lines = nova.see::<Plans>().pages.get(&thing).into_iter().flat_map(|page| &page.lines);
-        let writes = lines.filter(|(field, line)| of(**field, line.key)).map(|(_, line)| line.key).next();
-        if std::mem::replace(&mut self.writes, writes) != writes {
-            soon(doc, move |n| focus_is(n, thing, writes));
-        }
-    }
 }
 
 impl Goes {
     fn fit(&mut self, doc: &mut Document, page: NodeId, step: Option<usize>) {
-        let rows = doc.query_all_in(page, ".plan-of-list").unwrap_or_default();
-        let row = |step: Option<usize>| step.and_then(|it| rows.get(it).copied());
-        // This comes only with something new, so a step can have changed since the person scrolled.
-        if (doc.node(page).scroll.y - self.down).abs() > 1.0
-            && let Some(was) = row(self.step)
+        let (down, room) = (doc.node(page).scroll.y, doc.rect(page).raw());
+        // This comes only with something new, so a step can have changed since the person scrolled. Its row is gone then.
+        if (down - self.down).abs() > 1.0
+            && let Some([y, h]) = self.stood
         {
-            let (it, room) = (doc.rect(was).raw(), doc.rect(page).raw());
-            self.along = it.y < room.y + room.h && it.y + it.h > room.y;
+            self.along = y < down + room.h && y + h > down;
         }
-        let Some(now) = row(step) else { return };
-        if std::mem::replace(&mut self.step, step) != step && self.along {
-            doc.scroll_into_view(now, ScrollBlock::Nearest);
+        let Some(now) = crate::press::drawn_in(doc, page, ".plan-of-list.now") else { return };
+        let it = doc.rect(now).raw();
+        let y = it.y - room.y + down;
+        if std::mem::replace(&mut self.step, step) != step {
+            if self.along {
+                doc.scroll_into_view(now, ScrollBlock::Nearest);
+            }
+        } else if self.stood.is_some_and(|[was, _]| (y - was).abs() > 1.0) {
+            // Who opened what is done reads that, though nothing was scrolled.
+            self.along = y < down + room.h && y + it.h > down;
         }
         self.down = doc.node(page).scroll.y;
+        self.stood = Some([y, it.h]);
     }
 }
 
@@ -236,16 +260,17 @@ pub fn reads(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, step: &Step, nth: usize) -> NodeId {
     let far = nova_desk::far(step);
     let who = if step.by == By::Here { Some(thing) } else { step.thing };
-    if far == Far::Limit || far == Far::Works && who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
-        return marks::draw(doc, at, Sign::Limit, Icon::Limit);
+    let held = far == Far::Limit || far == Far::Works && who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some());
+    if let Some(agent) = nova.desk.helps_with(thing, step) {
+        return signs::helps(doc, at, agent, if held { Far::Limit } else { far });
     }
-    if step.by != By::Here {
-        return signs::helper(doc, at, step.thing, far);
+    if held {
+        return marks::draw(doc, at, Sign::Limit, Icon::Limit);
     }
     ui!(retain doc, at =>
         <span class="pl-is">match far {
             Far::ToCome => <i class="pl-nth digits" class:due={step.due}>{nth.to_string()}</i>,
-            Far::Works => <span class="pl-works">{|doc: &mut Document, at| signs::ring(doc, at, false)}</span>,
+            Far::Works => <span class="pl-works">{|doc: &mut Document, at| signs::one_of_many(doc, at, false)}</span>,
             Far::Waits => <i class="needs"><i:asks/></i>,
             Far::Done => <i class="pl-tick"><i:check/></i>,
             Far::Stopped => <i class="pl-cross"><i:x/></i>,
@@ -285,6 +310,14 @@ fn keys(doc: &mut Document, ev: &mut Event, thing: ThingId, key: u32) {
     hand(doc, job);
 }
 
+fn lines(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, all: &[(u32, Field)]) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="pl-steps">for (key, one) in all.iter().copied(), key = key {
+            <div>{|doc: &mut Document, at| line(doc, at, nova, it, one)}</div>
+        }</div>
+    )
+}
+
 /// A step, or the empty line that becomes one: the same nodes, so that whoever writes there writes on.
 fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, of: Field) -> NodeId {
     let thing = it.thing;
@@ -292,10 +325,19 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, of: Field) -> No
     let step = at_step.map(|at| &it.steps[at]);
     let proposed = step.is_some_and(Step::proposed);
     let far = step.filter(|_| !proposed).map(nova_desk::far);
+    let opened = nova.see::<Plans>().done.contains(&thing);
     let held = nova.see::<Plans>().held.filter(|held| held.thing == thing);
     let lands = held.and_then(|held| held.lands).and_then(|to| match to {
         Some(to) if step.is_some_and(|step| step.id == to) => Some("below"),
-        None if at_step == Some(0) => Some("above"),
+        // Above the first that one sees there.
+        to if at_step.is_some_and(|at| {
+            at.checked_sub(1)
+                .map(|at| &it.steps[at])
+                .map_or(to.is_none(), |above| to == Some(above.id) && super::is_past(nova, it, above) && !opened)
+        }) =>
+        {
+            Some("above")
+        }
         _ => None,
     });
     let nth = at_step.map_or(0, |at| it.steps[..=at].iter().filter(|step| !step.proposed()).count());
@@ -316,9 +358,12 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, of: Field) -> No
     let long = step.filter(|step| !proposed && is_long(step));
     let folds = step.filter(|step| !proposed && folds(step)).map(|step| step.id);
     let open = folds.is_some_and(|id| nova.see::<Plans>().open.contains(&id));
+    // Anywhere on its row, but not when it was only let go there.
+    let presses = folds.filter(|_| !open && held.is_none());
     ui!(retain doc, at =>
         <div class={if step.is_some() { "pl-line pl-step" } else { "pl-line" }} class:in-hand={held.is_some_and(|held| step.is_some_and(|step| step.id == held.step))}
-            class:past={far == Some(Far::Done)} class:wished={proposed} class:open={open} data-step={step.map(|step| step.id.to_string())}>
+            class:past={far == Some(Far::Done)} class:wished={proposed} class:open={open} data-step={step.map(|step| step.id.to_string())}
+            on:click={move |doc: &mut Document, ev: &mut Event| if let Some(id) = presses && doc.closest(ev.target, "button, textarea, a").is_none() { hand(doc, move |n| unfold(n, id)) }}>
             <span class="pl-sign">
                 match step.filter(|_| !proposed) {
                     None => <i class="pl-plus"><i:{Icon::Plus12} class="small"/></i>,
@@ -330,7 +375,7 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, of: Field) -> No
                     if let Some(step) = step.filter(|_| proposed) { {|doc: &mut Document, at| reads(doc, at, &step.words)} } else { {|doc: &mut Document, at| field(doc, at, nova, thing, of, &heard, hint)} }
                     if let Some(step) = long {
                         if open { <div class="pl-drawn" on:click={move |doc: &mut Document, _: &mut Event| writes(doc, thing, of)}>{|doc: &mut Document, at| reads(doc, at, &step.words)}</div> }
-                        else { <p class="pl-drawn pl-name" on:click={press({ let id = step.id; move |n| unfold(n, id) })}>{called(&step.words)}</p> }
+                        else { <p class="pl-drawn pl-name">{called_in_a_row(&step.words)}</p> }
                     }
                 </div>
                 if let (Some(step), Some(until)) = (done, until) {
@@ -422,7 +467,7 @@ fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step, at
 fn who(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step) -> NodeId {
     let (thing, id) = (it.thing, step.id);
     let [short, name] = nova.desk.step_by(it, step);
-    let open = nova.is_open(glass::STEP) && nova.see::<Plans>().glass == Some((thing, id));
+    let open = nova.is_open(glass::STEP) && nova.see::<Plans>().glass.is_some_and(|it| (it.0, it.1) == (thing, id));
     ui!(retain doc, at =>
         <button id={who_id(id)} class="act bare pl-who" class:usual={step.by == By::Here && step.folder.is_empty() && !open} aria-haspopup="dialog"
             aria-expanded={open.to_string()} aria-label={format!("Who does it: {name}")} title={name.clone()} on:click={press(move |n| glass::step(n, thing, id))}>
@@ -444,7 +489,9 @@ fn foot(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
     let list = nova.desk.doing(thing).filter(|it| !some && !it.page && !nova.desk.is_guest(thing));
     let says = match &list {
         Some(list) => format!("The agent works by a list of its own, {}", list.count()),
-        None => nova_desk::plan_says(it),
+        // Until then the line of what is done says it.
+        None if it.over() => nova_desk::plan_says(it),
+        None => String::new(),
     };
     // It counts only among helpers: the thread itself does one after the other.
     let again = nova.desk.again_all(it);

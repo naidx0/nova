@@ -224,9 +224,12 @@ fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     // With other computers of one's own the agents stand under where they work, and all of them are in the list.
     let says = s.each("[id^=\"program-\"]").join("\n");
     assert!(!says.contains("Signed in"), "the tick says it: {says}");
-    // Only who needs it says so, on top and with its button. Whoever hears the page has it in the label.
-    assert_eq!((says.matches("Not signed in").count(), s.all("[id^=\"need-program-\"]").len()), (1, 1), "{says}");
-    let labels = s.all("[id^=\"program-\"]").into_iter().filter_map(|it| s.window.ui.attr(it, "aria-label"));
+    // Who needs it stands on top with its button, and that says it. Whoever hears the page has it in the label.
+    assert_eq!((says.matches("Not signed in").count(), s.all("[id^=\"need-program-\"]").len()), (0, 1), "{says}");
+    let labels = s
+        .all(".shop-line[id^=\"program-\"], .shop-need[id^=\"need-program-\"]")
+        .into_iter()
+        .filter_map(|it| s.window.ui.attr(it, "aria-label"));
     let labels: Vec<_> = labels.map(|it| it.text().unwrap().into_owned()).collect();
     assert_eq!(labels.iter().filter(|it| it.contains(", not signed in, needs you")).count(), 1, "{labels:?}");
     assert_eq!((says.matches("Claude Code").count(), says.matches("Codex").count()), (1, 1), "{says}");
@@ -237,8 +240,8 @@ fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     assert!(heard.contains(", signed in"), "who does not see the tick hears it: {heard}");
     for at in SIZES {
         size(&mut s, at);
-        one_edge(&mut s, ".shop-line[id^=\"program-\"] b", 10);
-        one_edge(&mut s, ".shop-line[id^=\"program-\"] .shop-sign", 10);
+        one_edge(&mut s, "[id^=\"program-\"] b", 10);
+        one_edge(&mut s, ":is(.shop-line[id^=\"program-\"], .shop-need[id^=\"need-program-\"]) .shop-sign", 10);
         whole(&mut s, "[id^=\"program-\"] b");
     }
     size(&mut s, SIZES[0]);
@@ -347,7 +350,7 @@ fn twelve_services_and_four_computers_say_only_what_is_unusual() {
     connections(&mut s);
     let says = s.says(".shop");
     assert!(!says.contains("Awake"), "the tick says it: {says}");
-    assert_eq!(says.matches("Agents may change things").count(), 1, "{says}");
+    assert_eq!(says.matches("Agents can make changes").count(), 1, "{says}");
     assert_eq!(says.matches("Linear").count(), 1, "what one has is not offered once more: {says}");
     let computers = "#this-computer b, [id^=\"computer-\"] b";
     for at in SIZES {

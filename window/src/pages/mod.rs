@@ -61,6 +61,9 @@ mod hits;
 mod icon;
 mod known;
 mod loads;
+mod locks;
+#[cfg(test)]
+mod locks_tests;
 pub mod makes;
 mod names;
 mod near;
@@ -158,7 +161,7 @@ pub struct Pixels(Arc<ImageData>);
 /// What one saw last of the tabs that nobody looks at.
 pub fn weighs(nova: &Nova) -> nova_desk::Weight {
     let (many, bytes) = seen(nova).pages.as_ref().map_or((0, 0), |pages| pages.lasts());
-    nova_desk::Weight { what: "last pictures of web pages", many, bytes }
+    nova_desk::Weight { what: "webpage previews", many, bytes }
 }
 
 fn pixels(png: &[u8]) -> Option<Pixels> {
@@ -212,6 +215,7 @@ pub struct Web {
     loads: took::Loads,
     zooms: zooms::Zooms,
     signed: signed::Signed,
+    locks: locks::Locks,
     /// The mailbox for which the person makes a password now.
     makes: Option<makes::Makes>,
     /// The app that the person makes for themselves at Slack.
@@ -403,7 +407,7 @@ pub fn goes_on(nova: &Nova, thing: ThingId) -> bool {
 
 /// What a press on the sign of its sound does.
 pub fn sounds(silent: bool) -> &'static str {
-    if silent { "Let it be heard" } else { "Silence it" }
+    if silent { "Unmute" } else { "Mute" }
 }
 
 pub fn silence(nova: &mut Nova, thing: ThingId, on: bool) {
@@ -527,7 +531,14 @@ pub fn begin(nova: &mut Nova) {
     nova.act(|d| match d.tab().map(|t| (t.id, t.at, t.panes().len() > 1)) {
         Some((_, half, true)) => d.open_tool(half, Opens::Page),
         here => {
-            d.new_tab(Strip::Browser);
+            match d.front().thing() {
+                Some(from) => {
+                    d.new_draft(from, Strip::Browser);
+                }
+                None => {
+                    d.new_tab(Strip::Browser);
+                }
+            }
             here.into_iter().for_each(|(tab, ..)| d.close_tab(tab));
         }
     });
@@ -539,7 +550,7 @@ pub fn begin(nova: &mut Nova) {
 pub fn turns_back(nova: &mut Nova, thing: ThingId) -> ThingId {
     let tab = nova.desk.tab().map(|t| (t.id, t.panes().len() > 1));
     let new = nova.act(|d| {
-        let new = d.new_tab(Strip::Agent);
+        let new = d.new_draft(thing, Strip::Agent);
         match tab {
             Some((_, true)) => d.leaves(thing),
             tab => tab.into_iter().for_each(|(tab, _)| d.close_tab(tab)),
@@ -601,8 +612,9 @@ impl Area for Watch {
         None
     }
 
-    #[cfg(windows)]
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        tiny::fit(doc, nova);
+        #[cfg(windows)]
         glass::fit(doc, nova);
     }
 }
@@ -615,6 +627,12 @@ pub fn begins(nova: &Nova, thing: ThingId) -> bool {
 /// The page the person has in front of them.
 fn front(nova: &Nova) -> Option<ThingId> {
     of(nova, nova.desk.front())
+}
+
+/// Whether the large window shows one.
+pub fn any_in_front(nova: &Nova) -> bool {
+    let is_open = |view| of(nova, view).is_some_and(|it| seen(nova).open.contains_key(&it));
+    !nova.small && nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|p| is_open(p.view)))
 }
 
 /// A page with the sign-ins of agents, and none of the person's.
@@ -640,7 +658,7 @@ fn start(nova: &mut Nova) -> bool {
     // Without a window, as in tests, there is nothing to draw into.
     let Some(window) = nova.window.filter(|_| seen(nova).trouble.is_none()) else { return false };
     if !seat::is_there(window) {
-        web(nova).trouble = Some("Web pages cannot be shown here.".into());
+        web(nova).trouble = Some("Web pages can't be shown here.".into());
         return false;
     }
     let post = nova.post();
@@ -758,7 +776,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     // Whether a question stood there long enough is told by the last picture, so one is due when a yes counts.
     let counts = seen(nova).open.values().filter_map(wishes::since).map(|at| at + wishes::SEEN);
     let counts = counts.filter(|at| *at > clock).reduce(f64::min);
-    let glances = earlier(behind::turn(nova), does::turn(nova, |it| shown.contains(&it)));
+    behind::turn(nova);
+    let does = does::turn(nova, |it| shown.contains(&it));
     let came = |it: &&ThingId| nova.desk.thing(**it).is_some() && !seen(nova).open[*it].wants.is_empty();
     for thing in seen(nova).open.keys().filter(came).copied().collect::<Vec<_>>() {
         let Some(page) = page_mut(nova, thing) else { continue };
@@ -767,7 +786,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     let open = seen(nova).open.iter().map(|(it, page)| (*it, page.id)).collect();
     next = earlier(next, files::far::turn(nova, &open));
-    earlier(earlier(earlier(next, counts), glances), remember(nova))
+    earlier(earlier(earlier(next, counts), does), remember(nova))
 }
 
 /// It gets a page of the engine. `waits`: it only stands there as one that loads, until it is its turn. Gives when the next
@@ -853,6 +872,7 @@ pub fn in_front(nova: &mut Nova, on: bool) {
     web.pages.iter().for_each(|pages| pages.in_front(on));
     if on {
         crate::fresh::going::anew(nova);
+        locks::in_front(nova);
     }
 }
 
@@ -1152,7 +1172,7 @@ fn edit_address(nova: &mut Nova, thing: ThingId) {
 
 /// The engine made the new page already. It gets a tab and stays the one that its opener can talk to.
 fn opened(nova: &mut Nova, opener: ThingId, id: PageId, address: String, behind: bool) {
-    let name = words::address(&address).map_or_else(|| "New page".into(), |(_, name)| name);
+    let name = words::address(&address).map_or_else(|| "New tab".into(), |(_, name)| name);
     let made = nova.act(|d| d.page_from(opener, address.clone(), &name, behind));
     let mine = !is_agents(nova, opener);
     let web = web(nova);
@@ -1266,6 +1286,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         && let Some(by) = hand::page_by(nova, thing)
     {
         match &says {
+            Says::Before { jpeg, .. } if behind::hears(nova, thing, by, jpeg) => {}
             Says::Before { jpeg, size } => sees::came(nova, by, Some(*size), {
                 let jpeg = jpeg.clone();
                 move || nova_pages::bytes(&jpeg)
@@ -1441,7 +1462,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             }
         }
         Says::Link { address, front } if page.mine && !matches!(page.held, Holder::Agent(_)) => {
-            let name = words::address(&address).map_or_else(|| "New page".into(), |(_, name)| name);
+            let name = words::address(&address).map_or_else(|| "New tab".into(), |(_, name)| name);
             crate::press::in_a_tab(nova, Some(front && is_front), move |n| {
                 n.act(|d| d.page_as_tab(thing, Kind::Page { url: address, profile: Profile::Mine }, &name));
             });
@@ -1506,7 +1527,7 @@ pub fn anew(nova: &mut Nova, thing: ThingId) {
 
 /// The first page an engine asks about is not here.
 fn not_here(nova: &mut Nova, thing: ThingId, id: Uuid) {
-    let text = "This window does not have that page.".into();
+    let text = "This window doesn't have that page.".into();
     nova.ask(thing, Up::Paged { id, answer: PageAnswer { ok: false, text, pictures: vec![], ..Default::default() } });
 }
 

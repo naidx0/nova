@@ -386,9 +386,7 @@ impl Patch {
             .map(|at| {
                 let row = &self.rows[at];
                 let all = String::from_utf8_lossy(self.words(row));
-                let all = all.strip_suffix('\r').unwrap_or(&all);
-                let text = all[..all.floor_char_boundary(LONG)].to_owned();
-                let cut = all[text.len()..].chars().count() as u32;
+                let (text, cut) = part(all.strip_suffix('\r').unwrap_or(&all), 0);
                 let (kept, moved) = (kept(at), self.other(at));
                 Line { is: row.is, n: row.n, text, cut, marks: vec![], open_end: row.open_end, kept, moved }
             })
@@ -396,6 +394,23 @@ impl Patch {
         mark_inside(&mut out);
         out
     }
+}
+
+/// As much of a line as one reads from there on, and how many letters it has before that and after it.
+fn part(line: &str, from: usize) -> (String, u32) {
+    let (before, line) = line.split_at(from);
+    let (text, after) = line.split_at(line.floor_char_boundary(LONG));
+    let dots = if from > 0 { "…" } else { "" };
+    (format!("{dots}{text}"), before.chars().chain(after.chars()).count() as u32)
+}
+
+/// From where one reads a line that is beside another one: from its beginning, or from shortly before the first letter that is
+/// another one, where that lies behind what one reads.
+fn apart(line: &str, other: &str) -> usize {
+    const BEFORE: usize = 100;
+    let same = line.bytes().zip(other.bytes()).take_while(|(a, b)| a == b).count();
+    let whole = line.len().max(other.len()) <= LONG;
+    if whole || same + BEFORE < LONG { 0 } else { line.floor_char_boundary(same - BEFORE) }
 }
 
 /// In a run of removed lines followed by as many added ones, line by line what is different inside.
@@ -458,6 +473,41 @@ pub fn differ(old: &str, new: &str) -> (Marks, Marks) {
         }
     }
     if same * 3 < old.trim().len().max(new.trim().len()) { (vec![], vec![]) } else { (olds, news) }
+}
+
+/// The lines that are not the same in two texts, and two around them. Of two that have nothing in common all.
+pub fn compare(old: &str, new: &str) -> Vec<Line> {
+    const AROUND: usize = 2;
+    let (olds, news): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let runs = lines::runs(&olds, &news).unwrap_or_else(|| vec![Run::Removed(olds.len()), Run::Added(news.len())]);
+    let (mut all, mut a, mut b) = (vec![], 0, 0);
+    let one = |is, text: &[&str], at: usize, other: Option<&str>| {
+        let (text, cut) = part(text[at], other.map_or(0, |other| apart(text[at], other)));
+        Line { is, n: at as u32 + 1, text, cut, ..Line::default() }
+    };
+    for (at, run) in runs.iter().enumerate() {
+        match *run {
+            Run::Same(n) => {
+                let (after, before) = (at > 0, at + 1 < runs.len());
+                let near = |it: &usize| after && *it < b + AROUND || before && *it + AROUND >= b + n;
+                all.extend((b..b + n).filter(near).map(|it| one(Is::Same, &news, it, None)));
+                (a, b) = (a + n, b + n);
+            }
+            Run::Removed(n) => {
+                // The first that went is beside the first that came, and so on.
+                let came = if let Some(Run::Added(m)) = runs.get(at + 1) { *m } else { 0 };
+                all.extend((0..n).map(|i| one(Is::Removed, &olds, a + i, (i < came).then(|| news[b + i]))));
+                a += n;
+            }
+            Run::Added(n) => {
+                let went = if let Some(Run::Removed(m)) = runs[..at].last() { *m } else { 0 };
+                all.extend((0..n).map(|i| one(Is::Added, &news, b + i, (i < went).then(|| olds[a - went + i]))));
+                b += n;
+            }
+        }
+    }
+    mark_inside(&mut all);
+    all
 }
 
 impl Side {

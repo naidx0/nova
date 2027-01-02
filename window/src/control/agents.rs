@@ -75,7 +75,7 @@ pub fn draw_done(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> No
             })}</div>
             if done > 1 {
                 <button id="settle-all" class="act bare need-quiet" on:click={press(|n| change(n, |page, d| { let all = self::done(d); page.settle(d, all) }))}>
-                    {format!("Settle all {done} that are done")}
+                    {format!("Settle all {done} finished")}
                 </button>
             }
         </div>
@@ -140,9 +140,9 @@ pub fn chosen(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
         ui!(retain doc, at =>
             <div class="centre-ways">
                 if page.field == Some(Field::SayAll) {
-                    {|doc: &mut Document, at| says_to(doc, at, page, Field::SayAll, "Say something to all of them")}
+                    {|doc: &mut Document, at| says_to(doc, at, page, Field::SayAll, "Message all of them")}
                 } else {
-                    <button id="say-picked" class="act main" on:click={press(|n| write(n, Field::SayAll))}>"Say something"</button>
+                    <button id="say-picked" class="act main" on:click={press(|n| write(n, Field::SayAll))}>"Send a message"</button>
                     if stops {
                         <button id="stop-picked" class="act" on:click={press(|n| change(n, |page, d| {
                             std::mem::take(&mut page.picked).into_iter().filter(|id| d.can_stop(*id)).collect::<Vec<_>>().into_iter().for_each(|id| d.stop(id));
@@ -183,16 +183,16 @@ fn agent(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: ThingId, 
         d.thing(id).and_then(|it| it.fill).filter(|it| it.all > 0).map(|it| (it.used as f64 / it.all as f64).min(1.0));
     let mut all = vec![];
     if still.is_some() {
-        all.push("It may be stuck, or run something long".into());
+        all.push("It may be stuck or running something long".into());
         all.push(if it.line.is_empty() {
             words::sign(it.sign).into()
         } else {
             it.line.trim_end_matches('.').to_owned()
         });
     }
-    all.extend(worked(d, id).filter(|_| still.is_none()).map(|ms| format!("It has worked for {}", minutes(ms))));
-    all.extend(full.map(|part| format!("Its memory is {:.0}% full", part * 100.0)));
-    all.extend(from.map(|from| format!("\u{201c}{from}\u{201d} started it")));
+    all.extend(worked(d, id).filter(|_| still.is_none()).map(|ms| format!("Working for {}", minutes(ms))));
+    all.extend(full.map(|part| format!("Memory {:.0}% full", part * 100.0)));
+    all.extend(from.map(|from| format!("Started by \u{201c}{from}\u{201d}")));
     // Who started it stands above.
     if ![words::NO_PROJECT, words::WORKER].contains(&it.project) {
         all.push(format!("In {}", it.project));
@@ -205,13 +205,13 @@ fn agent(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: ThingId, 
             <div class="centre-says">
                 if !all.is_empty() { <p>{&all}</p> }
                 if page.field == Some(Field::Say(id)) {
-                    {|doc: &mut Document, at| says_to(doc, at, page, Field::Say(id), "Say something to it")}
+                    {|doc: &mut Document, at| says_to(doc, at, page, Field::Say(id), "Send it a message")}
                 } else {
                     <div class="centre-ways">
                         <span>{|doc: &mut Document, at| can(doc, at, "open", "Open", move |n| visit(n, id, None))}</span>
-                        if still.is_some() { <span>{|doc: &mut Document, at| can(doc, at, "how", "Ask how far it is", move |n| n.say_to(id, HOW_FAR))}</span> }
+                        if still.is_some() { <span>{|doc: &mut Document, at| can(doc, at, "how", "Ask for progress", move |n| n.say_to(id, HOW_FAR))}</span> }
                         <button class="act bare need-quiet" data-does="pick" on:click={press(move |n| change(n, |page, _| page.pick(id)))}>
-                            {if picked { "Not this one" } else { "Choose several" }}<kbd>"X"</kbd>
+                            {if picked { "Deselect" } else { "Select" }}<kbd>"X"</kbd>
                         </button>
                     </div>
                 }
@@ -223,13 +223,13 @@ fn agent(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: ThingId, 
     let since = still.map_or_else(|| d.since(id).unwrap_or(d.now()), |quiet| d.now() - quiet);
     let act = |key: &str, words: &str, title: String, does| (key.to_owned(), words.to_owned(), title, does);
     let acts = [
-        act("say", "Say something", format!("Say something to {name}"), press(move |n| write(n, Field::Say(id)))),
+        act("say", "Send a message", format!("Message {name}"), press(move |n| write(n, Field::Say(id)))),
         act("stop", words::STOP, format!("{} {name}", words::STOP), press(move |n| n.act(|d| d.stop(id)))),
     ];
     // Until its plan opens nobody works on it: nothing turns, and the hour stands there in place of a clock.
     let limit = it.sign == Sign::Limit;
     let sign = move |doc: &mut Document, at: NodeId| {
-        if limit { marks::draw(doc, at, Sign::Limit, Icon::Limit) } else { signs::ring(doc, at, false) }
+        if limit { marks::draw(doc, at, Sign::Limit, Icon::Limit) } else { signs::one_of_many(doc, at, false) }
     };
     let until = it.until.clone().filter(|_| limit);
     let time = move |doc: &mut Document, at: NodeId| match until.clone() {

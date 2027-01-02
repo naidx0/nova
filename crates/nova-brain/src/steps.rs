@@ -52,7 +52,8 @@ fn brain(letters: i64) -> (tempfile::TempDir, Brain) {
     (folder, it)
 }
 
-/// Who waits stands first, and then it goes by time. Of two that came in one moment the unread one is above.
+/// Who waits stands first, and then it goes by time. Of two that came in one moment the one that was here first is above, and
+/// it stays there when it is read.
 #[test]
 fn everything_has_the_same_letters_in_the_same_order_as_when_all_are_sorted() {
     let (_folder, mut it) = brain(700);
@@ -60,7 +61,7 @@ fn everything_has_the_same_letters_in_the_same_order_as_when_all_are_sorted() {
         it.is_away("club", away).unwrap();
         let sql = format!(
             "SELECT t.id FROM talks t JOIN feeds f ON f.key = t.feed WHERE t.stand < 2 AND f.away = 0 AND {CAME}
-             ORDER BY t.waits DESC, t.at DESC, t.stand, t.id"
+             ORDER BY t.waits DESC, t.at DESC, t.id"
         );
         let mut all = it.db.prepare(&sql).unwrap();
         let all: Vec<i64> = all.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();

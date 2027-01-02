@@ -190,7 +190,7 @@ pub fn press(
     nova: ThingId,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Vec<(ThingId, Order)>> {
-    let Some(mut it) = w.batch(batch)? else { return refuse(NoCode::Missing, "These helpers are not there any more.") };
+    let Some(mut it) = w.batch(batch)? else { return refuse(NoCode::Missing, "These helpers no longer exist.") };
     let mut orders = vec![];
     // Those that had ended, while something else is at work there by now.
     let mut go_on = vec![];

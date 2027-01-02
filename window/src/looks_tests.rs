@@ -50,6 +50,7 @@ fn every_look_can_be_read() {
         "ask-words",
         "stopped",
         "learned-sign",
+        "plan-done",
     ];
     let signs =
         ["ask", "gauge", "gauge-all", "gauge-line", "claude", "codex", "gemini", "grok", "xai", "google", "meta"];
@@ -159,6 +160,37 @@ fn every_look_can_be_read() {
     assert!(wrong.is_empty(), "{wrong:#?}");
     // It finds what cannot be read.
     assert!(value(&s, "--twig").contrast(value(&s, "--page")) < 3.0);
+}
+
+/// As an eye sees it that has no cones for red, or none for green (Vienot, Brettel and Mollon, 1999).
+fn without(ink: Rgb8, green: bool) -> Rgb8 {
+    let [r, g, b] = ink.0.map(|it| (f64::from(it) / 255.0).powf(2.2));
+    let (long, blue) = if green {
+        (0.29275 * r + 0.70725 * g, -0.02234 * r + 0.02234 * g + b)
+    } else {
+        (0.11238 * r + 0.88762 * g, 0.00401 * r - 0.00401 * g + b)
+    };
+    Rgb8([long, long, blue].map(|it| (it.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8))
+}
+
+/// What is done in a plan is blue, what runs is white and what comes next is pale. So they are told apart by their light alone,
+/// and by their colour also in eyes that see red and green alike. That blue is not the one that calls the person.
+#[test]
+fn what_is_done_in_a_plan_is_told_from_what_runs_and_what_comes_by_every_eye() {
+    let mut s = Screen::new();
+    for ground in Ground::ALL {
+        wears(&mut s, ground);
+        let all = ["--plan-done", "--words", "--to-come", "--ask"].map(|it| value(&s, it));
+        for (eye, all) in
+            [("all", all), ("no red", all.map(|it| without(it, false))), ("no green", all.map(|it| without(it, true)))]
+        {
+            let [done, runs, comes, asks] = all;
+            let at = format!("{}, {eye}: {all:?}", ground.name());
+            let blue = |it: Rgb8| i32::from(it.0[2]) - i32::from(it.0[0]);
+            assert!(runs.contrast(done) >= 1.3 && done.contrast(comes) >= 3.0 && done.contrast(asks) >= 1.2, "{at}");
+            assert!(blue(done) >= 40 && blue(runs).abs() < 8 && blue(comes).abs() < 8, "{at}");
+        }
+    }
 }
 
 /// "Still a clean border ... it needs some type of border, some type of dark system" (decided 53): one thin edge that is seen, as

@@ -55,27 +55,27 @@ pub struct Offer {
 pub const OFFERS: [Offer; 4] = [
     Offer {
         name: "uBlock Origin Lite",
-        what: "Keeps ads and trackers out.",
+        what: "Blocks ads and trackers.",
         takes: [30, 80],
-        may: "It reads and changes every page you open.",
+        may: "Can read and change all websites you visit.",
         asks: &["userScripts"],
         from: "https://github.com/uBlockOrigin/uBOL-home/releases/download/2026.1223.54/uBOLite_2026.1223.54.chromium.zip",
         sum: "23786d6edc047dbb0705bfa23b1abaea564e0569baa8868599f858c35450ebb5",
     },
     Offer {
         name: "Dark Reader",
-        what: "Makes bright pages dark.",
+        what: "Dark mode for websites.",
         takes: [35, 50],
-        may: "It reads and changes every page you open.",
+        may: "Can read and change all websites you visit.",
         asks: &["fontSettings"],
         from: "https://github.com/darkreader/darkreader/releases/download/v4.9.138/darkreader-chrome-mv3.zip",
         sum: "78670b6509aa75776e21d85d9587cb8e9c77450df98dc17d46f05e4c2ed1ab19",
     },
     Offer {
         name: "Vimium",
-        what: "Keys for pages.",
+        what: "Keyboard shortcuts.",
         takes: [20, 30],
-        may: "It reads and changes every page you open.",
+        may: "Can read and change all websites you visit.",
         asks: &["bookmarks", "history", "sessions", "notifications"],
         from: "https://github.com/philc/vimium/archive/refs/tags/v2.4.2.zip",
         sum: "43e4eeb3b9e5ed38ae549e219fcbd883d2f6702e0d86a5923abe56283d114aad",
@@ -84,7 +84,7 @@ pub const OFFERS: [Offer; 4] = [
         name: "Bitwarden Password Manager",
         what: "Fills in your passwords.",
         takes: [120, 100],
-        may: "It reads and changes every page you open, and sees what you copied.",
+        may: "Can read and change all websites you visit, and read your clipboard.",
         asks: &["notifications", "nativeMessaging", "sidePanel", "idle"],
         from: "https://github.com/bitwarden/clients/releases/download/browser-v2026.11.2/oss-dist-chrome-2026.11.2.zip",
         sum: "cc2b928a0eb132266b60f495a672e3f3e46b5900b0033ce13546beb49004c28d",
@@ -93,26 +93,26 @@ pub const OFFERS: [Offer; 4] = [
 
 /// What the engine does not have, by the word in the manifest.
 const MISSING: [(&str, &str); 16] = [
-    ("webRequestBlocking", "keeping things out of pages"),
-    ("devtools_page", "its panel for developers"),
+    ("webRequestBlocking", "blocking content"),
+    ("devtools_page", "its developer tools panel"),
     ("bookmarks", "your bookmarks"),
     ("history", "your history"),
-    ("sessions", "opening closed pages again"),
-    ("notifications", "its notices"),
-    ("nativeMessaging", "its program on this computer"),
+    ("sessions", "reopening closed tabs"),
+    ("notifications", "notifications"),
+    ("nativeMessaging", "its companion app"),
     ("sidePanel", "its side panel"),
-    ("userScripts", "scripts of your own"),
-    ("fontSettings", "its list of fonts"),
-    ("idle", "locking when you are away"),
+    ("userScripts", "user scripts"),
+    ("fontSettings", "font settings"),
+    ("idle", "locking when you're away"),
     ("identity", "signing in through Google"),
-    ("chrome_url_overrides", "its own new tab"),
+    ("chrome_url_overrides", "a custom new tab page"),
     ("tabCapture", "recording a page"),
     ("desktopCapture", "recording the screen"),
-    ("proxy", "another way to the web"),
+    ("proxy", "proxy settings"),
 ];
 /// Those of them that the engine of Windows has.
 const WINDOWS: [&str; 4] = ["history", "fontSettings", "idle", "proxy"];
-const SEES: [(&str, &str); 2] = [("cookies", "your sign-ins"), ("clipboardRead", "what you copied")];
+const SEES: [(&str, &str); 2] = [("cookies", "your sign-ins"), ("clipboardRead", "your clipboard")];
 
 /// Our own file, which stands first everywhere.
 #[cfg(not(windows))]
@@ -142,7 +142,7 @@ fn why(why: impl Display) -> String {
 
 impl Offer {
     pub fn what(&self) -> String {
-        format!("{} About {} MB of memory.", self.what, self.takes[usize::from(cfg!(windows))])
+        format!("{} Uses about {} MB of memory.", self.what, self.takes[usize::from(cfg!(windows))])
     }
 
     /// What of it will not work here.
@@ -166,13 +166,13 @@ pub fn unpack(from: &Path, to: &Path) -> Result<Extension, String> {
         if from.is_file() {
             // It reads a .crx too, which is a .zip behind a signature, and takes nothing out of the folder that it is told.
             let done = nova_first::output(tar().arg("-xf").arg(from).arg("-C").arg(&loose)).map_err(why)?;
-            done.status.success().then_some(()).ok_or("It could not be unpacked.")?;
+            done.status.success().then_some(()).ok_or("Couldn't unpack it.")?;
         }
         let folder = if from.is_file() { &loose } else { from };
         // It may lie in a folder of its own in there.
         let inside = fs::read_dir(folder).map_err(why)?.flatten().map(|it| it.path());
         let folder = [folder.to_owned()].into_iter().chain(inside).find(|it| it.join("manifest.json").is_file());
-        copy(&folder.ok_or("There is no extension in it: it has no manifest.json.")?, to)
+        copy(&folder.ok_or("This isn't an extension. manifest.json is missing.")?, to)
     };
     let done = ready();
     if done.is_err() {
@@ -199,8 +199,8 @@ fn tar() -> Command {
 
 fn copy(from: &Path, to: &Path) -> Result<Extension, String> {
     let text = fs::read_to_string(from.join("manifest.json")).map_err(why)?;
-    let mut manifest: Value = serde_json::from_str(&plain(&text)).map_err(|_| "Its manifest.json cannot be read.")?;
-    let it = Extension::of(&manifest, from).ok_or("Its manifest.json has no name.")?;
+    let mut manifest: Value = serde_json::from_str(&plain(&text)).map_err(|_| "Couldn't read its manifest.json.")?;
+    let it = Extension::of(&manifest, from).ok_or("Its manifest.json doesn't include a name.")?;
     let back = &manifest["background"];
     let worker = back["service_worker"].as_str().map(|at| at.trim_start_matches(['.', '/']).to_owned());
     let first = if back["type"] == "module" { format!("import '/{FILE}';\n") } else { FIRST.into() };
@@ -232,7 +232,7 @@ fn files(from: &Path, to: &Path, at: &str, worker: &Option<(String, String)>) ->
         }
         // Through a link it could read any file of the person.
         if !kind.is_file() {
-            return Err("It points to files outside of itself, so it was not added.".into());
+            return Err("It links to files outside its folder, so it wasn't added.".into());
         }
         let first = worker.as_ref().filter(|it| it.0 == at).map(|it| &it.1);
         let page = name.ends_with(".html").then(|| fs::read_to_string(&from).ok()).flatten();
@@ -333,7 +333,7 @@ fn sign(manifest: &Value, folder: &Path) -> Option<String> {
 fn not(asks: impl Fn(&str) -> bool) -> String {
     let lacks = MISSING.iter().filter(|(it, _)| asks(it) && !(cfg!(windows) && WINDOWS.contains(it)));
     let lacks: Vec<_> = lacks.map(|it| it.1).collect();
-    if lacks.is_empty() { String::new() } else { format!("Parts of it will not work: {}.", lacks.join(", ")) }
+    if lacks.is_empty() { String::new() } else { format!("Some features won't work: {}.", lacks.join(", ")) }
 }
 
 /// What it asks for and gets, for somebody who never wrote one.
@@ -343,16 +343,16 @@ fn may(asks: &BTreeSet<String>) -> String {
     let sites: BTreeSet<_> = asks.iter().filter_map(site).filter(|it| !it.is_empty()).collect();
     let sites: Vec<_> = sites.into_iter().collect();
     let what = match &*sites {
-        _ if every => "It reads and changes every page you open".into(),
-        [] if asks.contains("activeTab") => "It reads and changes a page only when you press its name there".into(),
-        [] => "It reads none of your pages".into(),
+        _ if every => "Can read and change all websites you visit".into(),
+        [] if asks.contains("activeTab") => "Can read and change a page only when you click it there".into(),
+        [] => "Can't read your pages".into(),
         [one, two, _, _, ..] => {
-            format!("It reads and changes pages of {one}, {two} and {} more sites", sites.len() - 2)
+            format!("Can read and change {one}, {two} and {} more sites", sites.len() - 2)
         }
-        few => format!("It reads and changes pages of {}", few.join(", ")),
+        few => format!("Can read and change {}", few.join(", ")),
     };
     let sees: Vec<_> = SEES.iter().filter(|(it, _)| asks.contains(*it)).map(|it| it.1).collect();
-    if sees.is_empty() { format!("{what}.") } else { format!("{what}, and sees {}.", sees.join(" and ")) }
+    if sees.is_empty() { format!("{what}.") } else { format!("{what}, and see {}.", sees.join(" and ")) }
 }
 
 #[cfg(test)]
@@ -398,26 +398,23 @@ mod tests {
     #[test]
     fn what_one_may_do_is_said_in_plain_words() {
         let with = |more: &str| read(&format!(r#"{{"name": "It", {more}}}"#));
-        let every = "It reads and changes every page you open.";
+        let every = "Can read and change all websites you visit.";
         assert_eq!(with(r#""host_permissions": ["<all_urls>"]"#).may, every);
         assert_eq!(with(r#""permissions": ["https://*/*"]"#).may, every);
         assert_eq!(with(r#""content_scripts": [{"matches": ["*://*/*"], "js": ["a.js"]}]"#).may, every);
-        assert_eq!(with(r#""permissions": ["storage"]"#).may, "It reads none of your pages.");
+        assert_eq!(with(r#""permissions": ["storage"]"#).may, "Can't read your pages.");
         assert_eq!(
             with(r#""permissions": ["activeTab"]"#).may,
-            "It reads and changes a page only when you press its name there."
+            "Can read and change a page only when you click it there."
         );
         let some =
             |sites: &[&str]| with(&format!(r#""host_permissions": {:?}, "permissions": ["cookies"]"#, sites)).may;
         assert_eq!(
             some(&["https://*.b.example/*", "http://b.example/x"]),
-            "It reads and changes pages of b.example, and sees your sign-ins."
+            "Can read and change b.example, and see your sign-ins."
         );
         let many = ["https://a.example/*", "https://b.example/*", "https://c.example/*", "https://d.example/*"];
-        assert_eq!(
-            some(&many),
-            "It reads and changes pages of a.example, b.example and 2 more sites, and sees your sign-ins."
-        );
+        assert_eq!(some(&many), "Can read and change a.example, b.example and 2 more sites, and see your sign-ins.");
     }
 
     #[test]
@@ -425,13 +422,10 @@ mod tests {
         let it = read(
             r#"{"name": "It", "devtools_page": "a.html", "permissions": ["bookmarks", "tabs"], "optional_permissions": ["nativeMessaging"]}"#,
         );
-        assert_eq!(
-            it.not,
-            "Parts of it will not work: its panel for developers, your bookmarks, its program on this computer."
-        );
+        assert_eq!(it.not, "Some features won't work: its developer tools panel, your bookmarks, its companion app.");
         // Windows has these.
         let it = read(r#"{"name": "It", "permissions": ["history", "fontSettings", "idle", "proxy"]}"#);
-        let not = "Parts of it will not work: your history, its list of fonts, locking when you are away, another way to the web.";
+        let not = "Some features won't work: your history, font settings, locking when you're away, proxy settings.";
         assert_eq!(it.not, if cfg!(windows) { "" } else { not });
         assert_eq!(read(r#"{"name": "It", "permissions": ["tabs"]}"#).not, "");
     }
@@ -501,16 +495,16 @@ mod tests {
         let (from, to) = (folder.path().join("from"), folder.path().join("to"));
         fs::create_dir_all(&from).unwrap();
         let no = |from: &Path| unpack(from, &to).unwrap_err();
-        assert_eq!(no(&from), "There is no extension in it: it has no manifest.json.");
+        assert_eq!(no(&from), "This isn't an extension. manifest.json is missing.");
         fs::write(folder.path().join("no.zip"), "words").unwrap();
-        assert_eq!(no(&folder.path().join("no.zip")), "It could not be unpacked.");
+        assert_eq!(no(&folder.path().join("no.zip")), "Couldn't unpack it.");
         fs::write(from.join("manifest.json"), "words").unwrap();
-        assert_eq!(no(&from), "Its manifest.json cannot be read.");
+        assert_eq!(no(&from), "Couldn't read its manifest.json.");
         fs::write(from.join("manifest.json"), r#"{"name": "It"}"#).unwrap();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/etc", from.join("more")).unwrap();
-            assert_eq!(no(&from), "It points to files outside of itself, so it was not added.");
+            assert_eq!(no(&from), "It links to files outside its folder, so it wasn't added.");
         }
         assert!(!to.exists() && !to.with_extension("loose").exists(), "nothing of it stays");
     }

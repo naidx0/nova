@@ -120,7 +120,7 @@ pub fn load_meters(it: &Load, fact: Fact) -> Vec<Meter> {
         Fact::Disk => {
             let part = |[free, all]: [f32; 2]| {
                 one(
-                    "Free on the disk",
+                    "Free disk space",
                     format!("{} of {}", size(free), size(all)),
                     Some(1.0 - free / all.max(0.1)),
                     None,
@@ -133,7 +133,7 @@ pub fn load_meters(it: &Load, fact: Fact) -> Vec<Meter> {
             .into_iter()
             .flat_map(|fact| load_meters(it, fact))
             .collect(),
-        Fact::Network => vec![one("Comes in", down, None, None), one("Goes out", up, None, None)],
+        Fact::Network => vec![one("Receiving", down, None, None), one("Sending", up, None, None)],
         _ => vec![],
     }
 }
@@ -154,12 +154,12 @@ impl Desk {
             all.push(plain(Fact::Computers, "computers", it.name.into(), format!("Runs on {}", it.name)));
         }
         let Some(row) = self.thing(thing) else { return all };
-        if let Some(folder) = self.entry(thing).map(|it| it.project).filter(|it| *it != words::NO_PROJECT) {
+        if let Some(folder) = self.entry(thing).map(|it| it.reads) {
             let whole = row.works.as_deref().or_else(|| self.space(row.workspace)?.0.folder.as_deref());
             all.push(plain(Fact::Folder, "folder", folder.into(), format!("Works in {}", whole.unwrap_or(folder))));
         }
         if let Some(branch) = &row.branch {
-            all.push(plain(Fact::Branch, "branch", branch.clone(), format!("On the branch {branch}")));
+            all.push(plain(Fact::Branch, "branch", branch.clone(), format!("On branch {branch}")));
         }
         if let Some(it) = self.memory(thing) {
             let context = plain(Fact::Talk, "context", String::new(), words::context(&it));
@@ -170,17 +170,28 @@ impl Desk {
         all
     }
 
+    /// The thing in front whose computer the line at the bottom is about. A web page is drawn by this window, so that is
+    /// about this computer, whichever one keeps the page. A file lies where it lies.
+    pub fn works_in_front(&self) -> Option<ThingId> {
+        self.front().thing().filter(|it| !self.thing(*it).is_some_and(|it| it.kind.is_site()))
+    }
+
     /// Of two plans of one maker the one that the session in front uses, and with none in front that of this computer. Unless it
     /// is certain that nobody is signed in there, that of another computer is not put in the place of what nobody knows.
     pub(crate) fn plans_shown(&self) -> Vec<Plan> {
-        let front = self.front().thing().and_then(|it| self.rows.get(&it.0)).map(|row| row.h);
-        let front = front.or_else(|| crate::connected::here(self));
+        let front = self.plans_of();
         let others = |it: &Plan| front.is_some_and(|h| !it.hosts.contains(&h) && self.has_plan_of(h, &it.agent));
         let mut plans = self.plan_limits();
         plans.retain(|it| self.plan_in_use(it) && !others(it));
         plans.sort_by_key(|it| (it.agent.clone(), !front.is_some_and(|h| it.hosts.contains(&h))));
         plans.dedup_by(|a, b| a.agent == b.agent);
         plans
+    }
+
+    /// The computer whose plans come first.
+    pub(crate) fn plans_of(&self) -> Option<usize> {
+        let front = self.works_in_front().and_then(|it| self.rows.get(&it.0)).map(|row| row.h);
+        front.or_else(|| crate::connected::here(self))
     }
 
     /// Whether the person may spend a plan of that maker on this computer, also when nothing is known of it now.
@@ -223,7 +234,7 @@ impl Desk {
             all.push(plain(Fact::Processor, "processor", busy.clone(), format!("Processor {busy}")));
             all.push(plain(Fact::Memory, "memory", used.clone(), format!("{used} of memory in use")));
             if let Some([room, whole]) = load.disk {
-                let disk = plain(Fact::Disk, "disk", format!("{free} free"), format!("{free} free on the disk"));
+                let disk = plain(Fact::Disk, "disk", format!("{free} free"), format!("{free} of disk space free"));
                 all.push(Number { nearly: is_full([room, whole]), ..disk });
             }
             all.push(plain(Fact::Network, "network", net.clone(), format!("Network {net}")));

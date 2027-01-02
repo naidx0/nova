@@ -14,19 +14,14 @@ const HELPERS: &str = "goto back look press drag hover type key choose waitFor r
                        answer yourTurn pause log";
 
 /// Does what an agent wants, on a thread of its own. The board and a last job say how it ended. False: there is no thread.
-pub fn start(shared: Arc<Shared>, run: u64, ask: Ask, fresh: bool) -> bool {
+pub fn start(shared: Arc<Shared>, run: u64, ask: Ask) -> bool {
     let until = Instant::now() + ask.limit;
     let work = move || {
         let folder = match &ask.want {
             Want::Run { folder, .. } => folder.clone(),
             Want::Look { .. } => None,
         };
-        let hand = Rc::new(Hand {
-            line: Line::new(shared.clone(), run, until, folder),
-            fresh: fresh.into(),
-            told: Default::default(),
-            sought: Default::default(),
-        });
+        let hand = Rc::new(Hand::new(Line::new(shared.clone(), run, until, folder)));
         let (end, words) = work(&hand, &ask.want);
         if !words.is_empty() {
             hand.line.record(|board| board.say(words));
@@ -52,7 +47,7 @@ fn work(hand: &Rc<Hand>, want: &Want) -> (End, String) {
             if line.shared.board().dialog.is_some() {
                 return (End::Done, String::new());
             }
-            hand.does("Reads");
+            hand.does("Reading");
             hand.stays(true);
             let seen = hand.wipe().and_then(|()| look(line, *all)).map(|seen| seen.text);
             if *picture
@@ -244,7 +239,7 @@ fn taking_back_during_a_pause_prevents_the_next_save_from_reaching_the_page() {
         page.note(|b| (b.open, b.run) = (true, 1));
         let program = "say('ready'); pause(1); press('Save')".into();
         let want = Want::Run { program, folder: None };
-        assert!(start(page.clone(), 1, Ask { by: uuid::Uuid::nil(), want, limit, alone: None }, false));
+        assert!(start(page.clone(), 1, Ask { by: uuid::Uuid::nil(), want, limit, alone: None }));
         let deadline = Instant::now() + limit;
         while page.board().lines.is_empty() {
             assert!(Instant::now() < deadline);

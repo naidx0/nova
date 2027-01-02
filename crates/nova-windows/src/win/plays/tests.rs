@@ -21,6 +21,7 @@ const GROUND: u8 = 38;
 
 struct World {
     window: HWND,
+    gpu: ID3D11Device,
     over: Rc<Over>,
     beats: f64,
 }
@@ -83,7 +84,7 @@ fn world() -> Option<World> {
     let (window, gpu) = bare()?;
     let over = Over::new(window.0 as isize, &gpu).expect("the system can play them");
     let beats = over.beats;
-    let world = World { window, over, beats };
+    let world = World { window, gpu, over, beats };
     world.lives(400);
     Some(world)
 }
@@ -148,11 +149,43 @@ impl World {
     }
 
     fn shows(&self, come: &[&Plays]) {
-        self.over.changes(come, vec![]).into_iter().flatten().for_each(|does| does());
+        self.changes(come, vec![]);
     }
 
     fn takes(&self, go: Vec<Plays>) {
-        self.over.changes(&[], go).into_iter().flatten().for_each(|does| does());
+        self.changes(&[], go);
+    }
+
+    /// With a picture that is nothing but ground, and is on the screen at once.
+    fn changes(&self, come: &[&Plays], go: Vec<Plays>) {
+        let (before, behind, seen) = self.over.changes(come, go, vec![], true);
+        before.unwrap()(&self.picture(|_, _| [GROUND; 3]));
+        behind.unwrap()();
+        seen.unwrap()();
+    }
+
+    /// One of the whole window, as the kit gives it. `dot`: its red, green and blue there.
+    fn picture(&self, dot: impl Fn(i32, i32) -> [u8; 3]) -> ID3D11Texture2D {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+        let all = (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y)));
+        let dots: Vec<[u8; 4]> = all.map(|(x, y)| dot(x, y)).map(|[r, g, b]| [b, g, r, 255]).collect();
+        let about = D3D11_TEXTURE2D_DESC {
+            Width: SIZE[0] as u32,
+            Height: SIZE[1] as u32,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let wide = 4 * SIZE[0] as u32;
+        let with = D3D11_SUBRESOURCE_DATA { pSysMem: dots.as_ptr().cast(), SysMemPitch: wide, SysMemSlicePitch: 0 };
+        let mut made = None;
+        // SAFETY: as many dots as the numbers say.
+        unsafe { self.gpu.CreateTexture2D(&about, Some(&with), Some(&mut made)).unwrap() };
+        made.unwrap()
     }
 }
 
@@ -238,6 +271,136 @@ fn a_film_goes_round_in_its_place_and_nowhere_else() {
     w.lives(100);
     let (seen, _) = w.screen(around);
     assert!(seen.iter().all(|it| *it == [GROUND; 3]), "it was taken away");
+}
+
+/// A sign that covers half of what lies under it, at its place for good.
+fn half(w: &World, at: Room) -> Plays {
+    let it = Plays::new(&w.over).unwrap();
+    assert!(it.turns(&[Still { wide: 18, high: 16, dots: HALF.repeat(18 * 16) }], &[0.0, 1.0], at, 0.0, 1.0));
+    it
+}
+const HALF: [u8; 4] = [60, 90, 30, 128];
+
+/// Every dot of this place and of a line around it: `under` lies there, and over it `sign`. Around it is ground.
+fn has(w: &World, when: &str, at: Room, under: impl Fn(i32, i32) -> [u8; 3], sign: bool) {
+    let (left, top, wide) = (at.left - 1, at.top - 1, at.wide() + 2);
+    let (seen, _) = w.screen(room(left, top, wide, at.high() + 2));
+    for (n, seen) in seen.iter().enumerate() {
+        let (x, y) = (left + n as i32 % wide, top + n as i32 / wide);
+        let inside = (at.left..at.right).contains(&x) && (at.top..at.bottom).contains(&y);
+        let under = if inside { under(x, y) } else { [GROUND; 3] }.map(f64::from);
+        let lit = [0, 1, 2].map(|k| f64::from(HALF[k]) + under[k] * 127.0 / 255.0);
+        let should = if inside && sign { lit } else { under };
+        let off = (0..3).map(|k| (f64::from(seen[k]) - should[k]).abs()).fold(0.0, f64::max);
+        assert!(off <= 2.0, "{when}, at {x} {y}: {seen:?} for {should:?}");
+    }
+}
+
+/// Another dot at each place, so that a still of a wrong one is another one. So is that of another picture, `n`.
+fn dots(n: i32) -> impl Fn(i32, i32) -> [u8; 3] + Copy {
+    move |x, y| [(x * 5 % 200) as u8, (y * 7 % 200) as u8, (90 + 40 * n) as u8]
+}
+
+/// While a picture is on its way to the screen nobody knows which refresh it will be there with. Its places show until then what
+/// it has: under a sign that comes, and where one goes. All other dots wait for the picture.
+#[test]
+fn until_a_picture_is_there_its_places_show_what_it_has() {
+    let Some(w) = world() else { return };
+    let [left, right] = [room(30, 40, 18, 16), room(90, 40, 18, 16)];
+    let (goes, comes) = (half(&w, left), half(&w, right));
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    w.shows(&[&goes]);
+    w.lives(150);
+    has(&w, "before", left, ground, true);
+    has(&w, "before", right, ground, false);
+    let (before, behind, seen) = w.over.changes(&[&comes], vec![goes], vec![], true);
+    before.unwrap()(&w.picture(dots(0)));
+    w.lives(150);
+    has(&w, "while it is on its way", left, dots(0), false);
+    has(&w, "while it is on its way", right, dots(0), true);
+    behind.unwrap()();
+    w.lives(150);
+    has(&w, "nobody has seen it yet", left, dots(0), false);
+    has(&w, "nobody has seen it yet", right, dots(0), true);
+    seen.unwrap()();
+    w.lives(150);
+    has(&w, "once it is there", left, ground, false);
+    has(&w, "once it is there", right, ground, true);
+}
+
+/// The list of a sign went on with the picture in which it is ours again, and goes on with the next ones. So the system has the
+/// sign where it was until that picture has gone out, and then nothing of it lies anywhere. Nobody waits for that.
+#[test]
+fn one_that_moves_on_leaves_nothing_there() {
+    let Some(w) = world() else { return };
+    let at = room(30, 40, 18, 16);
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    let moves = half(&w, at);
+    w.shows(&[&moves]);
+    w.lives(150);
+    let (before, behind, seen) = w.over.changes(&[], vec![], vec![moves], true);
+    assert!(before.is_none() && seen.is_none());
+    has(&w, "before the picture", at, ground, true);
+    behind.unwrap()();
+    w.lives(150);
+    has(&w, "behind it", at, ground, false);
+}
+
+/// What lies there for one picture is gone with the next one, in which everything may be elsewhere, whoever has seen the first.
+/// After that nothing is told to the system.
+#[test]
+fn no_still_outlives_the_next_picture() {
+    let Some(w) = world() else { return };
+    let at = room(30, 40, 18, 16);
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    let goes = half(&w, at);
+    w.shows(&[&goes]);
+    w.lives(150);
+    let (before, behind, seen) = w.over.changes(&[], vec![goes], vec![], false);
+    before.unwrap()(&w.picture(dots(0)));
+    behind.unwrap()();
+    w.lives(150);
+    has(&w, "its own picture", at, dots(0), false);
+    let (before, behind, nobody) = w.over.changes(&[], vec![], vec![], false);
+    assert!(before.is_none() && nobody.is_none());
+    behind.unwrap()();
+    w.lives(150);
+    has(&w, "the next one", at, ground, false);
+    assert!(w.over.changes(&[], vec![], vec![], false).1.is_none());
+    seen.unwrap()();
+    w.lives(150);
+    has(&w, "whoever comes late", at, ground, false);
+}
+
+/// A sign that goes again, and one that comes again, while the pictures before are still on their way. What the newest of them
+/// has is what one sees, and once that one is there nothing of an older one is left, whoever says so first.
+#[test]
+fn of_two_pictures_on_their_way_the_newer_one_is_seen() {
+    let Some(w) = world() else { return };
+    let at = room(30, 40, 18, 16);
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    let (one, two) = (half(&w, at), half(&w, at));
+    let (before, _, first) = w.over.changes(&[&one], vec![], vec![], true);
+    before.unwrap()(&w.picture(dots(0)));
+    w.lives(150);
+    has(&w, "it came", at, dots(0), true);
+    let (before, _, second) = w.over.changes(&[], vec![one], vec![], true);
+    before.unwrap()(&w.picture(dots(1)));
+    w.lives(150);
+    has(&w, "it went before the first was there", at, dots(1), false);
+    let (before, _, third) = w.over.changes(&[&two], vec![], vec![], true);
+    before.unwrap()(&w.picture(dots(2)));
+    w.lives(150);
+    has(&w, "another came before the second was there", at, dots(2), true);
+    first.unwrap()();
+    w.lives(150);
+    has(&w, "the first is there", at, dots(2), true);
+    third.unwrap()();
+    w.lives(150);
+    has(&w, "the third is there, and so was the second", at, ground, true);
+    second.unwrap()();
+    w.lives(150);
+    has(&w, "nobody waits any more", at, ground, true);
 }
 
 #[test]

@@ -597,7 +597,7 @@ fn works_with(thing: &Thing) -> Option<String> {
 }
 
 const ONLY_READS: &str =
-    "The person lets you only read. They change that in the settings, under What agents may do. Say what you would do.";
+    "The person lets you only read. They change that in the settings, under Agent permissions. Say what you would do.";
 
 // The slot stays with the worker on early return and with its result until joined or discarded.
 type FileLookup = JoinHandle<(Vec<String>, SemaphorePermit<'static>)>;
@@ -1140,7 +1140,7 @@ impl Host {
             move || files(&folder, &terms)
         });
         let search = move |pending: Option<FileLookup>| -> Result<String> {
-            let finder = crate::lock(&host.finder);
+            let finder = host.searches();
             let (mut things, spaces) = finder.things()?;
             if me.after > 0
                 && let Some(own) = things.iter_mut().find(|t| t.id == me.thing.id)
@@ -3279,7 +3279,7 @@ impl Host {
                 name: old.map(|it| it.name).unwrap_or_default(),
             };
             let id = it.id;
-            const OFF: &str = " On pages as you is off again: the words are new, so the person turns it on.";
+            const OFF: &str = " \"Use your sign-ins on websites\" is off again: the words are new, so the person turns it on.";
             let off = if old_as_you && !it.as_you { OFF } else { "" };
             did_set(w, &me, What::Routine, Some(ThingId(id.0)), &format!("{how}, {}: {}", it.when.words(), it.what), Some(set))?;
             Ok(format!(
@@ -4010,7 +4010,7 @@ impl Host {
         item: ItemId,
     ) -> std::result::Result<nova_model::FilePiece, No> {
         use base64::{Engine, engine::general_purpose::STANDARD};
-        let gone = || no(NoCode::Missing, "The picture is not there any more.");
+        let gone = || no(NoCode::Missing, "This image is no longer available.");
         let kept = self.write(Keep::Soon, |w| {
             Ok(w.item(item)?.filter(|it| it.thing == thing).and_then(|it| match it.body {
                 Body::Call(call) => call.picture,
@@ -4199,8 +4199,8 @@ pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     let upon: Vec<ThingId> = w.waits_of(thing)?.into_iter().filter(on_its_way).filter_map(|wait| wait.upon).collect();
     let line = match &upon[..] {
         [] => return Ok(goals::waiting(w, thing)?.or(plans::waiting(w, thing)?)),
-        [one] => format!("Waits for {}", w.thing(*one)?.map(|t| t.name).unwrap_or_default()),
-        more => format!("Waits for {} others", more.len()),
+        [one] => format!("Waiting for {}", w.thing(*one)?.map(|t| t.name).unwrap_or_default()),
+        more => format!("Waiting for {} others", more.len()),
     };
     Ok(Some((Mark::Working { work: Work::Help }, words::line(&line))))
 }
@@ -4911,6 +4911,9 @@ fn broke(why: &Why) -> bool {
         _ => return false,
     };
     [
+        "stopped unexpectedly",
+        "closed before it was ready",
+        // From before 0.0.15, in sessions that are kept.
         "ended by itself",
         "ended before it was ready",
         "in time.",
@@ -5751,6 +5754,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                 format!("From here on: {}", who.model.as_deref().unwrap_or(nova_model::of_account(&who.agent).0))
             }
             Body::Note(text) => format!("Nova: {text}"),
+            Body::Compacted(_) => format!("Nova: {}", nova_model::SHORTENED),
             Body::Shared(it) => format!("Put into the room for everybody: {}", it.name),
             // Its own business, and it can be long.
             Body::Thought { .. } | Body::Unknown(_) => continue,
