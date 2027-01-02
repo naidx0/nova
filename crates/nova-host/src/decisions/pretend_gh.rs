@@ -3,7 +3,7 @@
 //!
 //! `does` in that file says how it goes: `out` (nobody is signed in), `no` (it refuses), `lost` (it is done and the answer
 //! gets lost), `slow` (it takes a second before and after it is done, time enough to die in between). Who changes the file
-//! holds `gh.lock` meanwhile. `refuses` is a run that does not start again. For `gh auth status` there are also `away` (no network), `mixed` (one of two accounts ran out) and `hangs`.
+//! holds `gh.lock` meanwhile. `refuses` is a run that does not start again. For `gh auth status` there are also `away` (no network), `mixed` (one of two accounts ran out), `old` (the same, and that one is in use) and `hangs`.
 //!
 //! For the changes of a folder: `pulls` are pull requests as the long question gives them, `open` is what `gh pr list` says,
 //! `logs` what each job wrote, by its number.
@@ -75,7 +75,7 @@ impl Gh for PretendGh {
             return match &*does {
                 "out" => said(1, "", "You are not logged into any GitHub hosts. To log in, run: gh auth login"),
                 // One of its two accounts ran out, and that is an error of all of it.
-                "mixed" => said(
+                "mixed" | "old" => said(
                     1,
                     "github.com\n  \u{2713} Logged in to github.com account someone (keyring)\n  - Active account: true",
                     "  X Failed to log in to github.com account an-other (keyring)\n  - The token in keyring is invalid.",
@@ -95,6 +95,9 @@ impl Gh for PretendGh {
         }
         if does == "out" {
             return said(4, "", "To get started with GitHub CLI, please run: gh auth login");
+        }
+        if does == "old" {
+            return said(1, "", "gh: Bad credentials (HTTP 401)");
         }
         let after = |name: &str| args.iter().find_map(|a| a.strip_prefix(name)).unwrap_or_default().to_owned();
         let flag = |name: &str| args.iter().skip_while(|a| **a != name).nth(1).copied().unwrap_or_default();

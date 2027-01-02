@@ -438,15 +438,48 @@ async fn the_same_person_who_signed_in_once_more_since_stays_in() {
 /// "nobody is in".
 #[tokio::test]
 async fn who_is_in_at_github_beside_an_account_that_ran_out_is_signed_out() {
+    // Where the one in use ran out, the cards hear that nobody is in. Who is found there after that has not come later.
+    for does in ["mixed", "old"] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        github(at, does);
+        fs::write(at.join("gh.asked"), "").unwrap();
+        let _engine = Engine::start(at);
+        let mut w = open(at).await;
+        while fs::read_to_string(at.join("gh.asked")).unwrap().is_empty() {
+            w.wait(20).await;
+        }
+        w.wait(300).await;
+        says(&mut w, OutOf::Github, nova_store::now()).await;
+        done(&mut w, &[OutOf::Github]).await;
+        let out = |who: &str| format!("auth logout --hostname github.com --user {who}");
+        assert_eq!(did(at), ["someone", "an-other"].map(out), "{does}");
+    }
+}
+
+/// The same as for an agent: who signed in at GitHub once more, and was in before, has come later than a word from before that.
+#[tokio::test]
+async fn who_signed_in_at_github_once_more_since_stays_in() {
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
-    github(at, "mixed");
+    github(at, "");
+    fs::write(at.join("gh.asked"), "").unwrap();
     let _engine = Engine::start(at);
     let mut w = open(at).await;
+    while fs::read_to_string(at.join("gh.asked")).unwrap().is_empty() {
+        w.wait(20).await;
+    }
+    w.wait(300).await;
+    let said = nova_store::now();
+    w.wait(5).await;
+    let (mut typed, id) = crate::accounts::begins(at, &mut w, "echo Welcome").await;
+    typed.over(id).await;
+    says(&mut w, OutOf::Github, said).await;
+    done(&mut w, &[OutOf::Github]).await;
+    assert!(did(at).is_empty(), "{:?}", did(at));
     says(&mut w, OutOf::Github, nova_store::now()).await;
     done(&mut w, &[OutOf::Github]).await;
-    let out = |who: &str| format!("auth logout --hostname github.com --user {who}");
-    assert_eq!(did(at), ["someone", "an-other"].map(out));
+    assert_eq!(did(at).len(), 1, "a word from after that counts");
 }
 
 /// Found by a reader, 2 January: its command failed, and then it did not say in time who is still in. That silence was taken for its
