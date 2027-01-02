@@ -113,7 +113,7 @@ struct Heap {
     /// What they have in common, as a number.
     key: u64,
     name: String,
-    /// Each by its place among all, and the newest, which lies on top.
+    /// Each by its place among all, in that order, and the newest, which lies on top.
     all: Vec<usize>,
     top: usize,
 }
@@ -697,7 +697,7 @@ fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bo
     let pinned = laid.place_of(page.at).and_then(|it| laid.row_of(it));
     // In the stack of a session its name stands in the line, and not on each card once more.
     let within = laid.opened().filter(|_| nova.desk.made_in() == MadeIn::Session);
-    let within: HashSet<_> = within.into_iter().flat_map(|it| it.all.iter().copied()).collect();
+    let says = |n: usize| within.is_none_or(|it| it.all.binary_search(&n).is_err());
     let band = doc.item_band(list, doc.wanted_items(list));
     let there: Vec<_> = band.indices().map(|i| (i, doc.item_element(list, i))).collect();
     let stay: HashSet<_> = there.iter().filter_map(|it| it.1).collect();
@@ -735,7 +735,7 @@ fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bo
             if let Line::Places(row) = is { <div class={format!("pieces across-{across}")} style={&parts}>
                 for (n, place) in laid.places[row.clone()].iter().copied().enumerate(), key = n {
                     <div>{|doc: &mut Document, at| match place {
-                        Place::Card(n) => one(doc, at, nova, seen.all[n].0, &seen.all[n].1, !within.contains(&n), room(n)),
+                        Place::Card(n) => one(doc, at, nova, seen.all[n].0, &seen.all[n].1, says(n), room(n)),
                         Place::Stack(heap) => stack(doc, at, nova, seen, &seen.heaps[heap], (&page.empty, seen.heaps[heap].top, i)),
                     }}</div>
                 }
