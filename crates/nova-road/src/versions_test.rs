@@ -228,15 +228,19 @@ async fn a_call_is_left_to_others_only_as_long_as_they_may_bring_it() {
         (&elsewhere, false, false, 0),
     ] {
         let (failed, began, mut comes_in) = (Failed::default(), Instant::now(), None);
+        let leaves = || failed.leaves(&here, relay, || stands);
         failed.mark(missed, who);
         for after in [0, 1, 2] {
             tokio::time::sleep(Duration::from_secs(after)).await;
-            if !failed.leaves(&here, relay, || stands) {
+            if !leaves() {
                 comes_in = Some(began.elapsed().as_secs());
                 break;
             }
         }
-        assert_eq!(comes_in, Some(at), "missed here {}, relay {relay}, a line stands {stands}", missed == &here);
+        let missed = missed == &here;
+        assert_eq!(comes_in, Some(at), "missed here {missed}, relay {relay}, a line stands {stands}");
+        // Another call that began in the same moment. Where an answer got lost one of them is enough.
+        assert_eq!(leaves(), missed, "the second of two, relay {relay}, a line stands {stands}");
     }
 }
 
@@ -436,7 +440,8 @@ async fn who_has_only_the_direct_way_does_not_wait_longer_because_others_come_ov
 }
 
 /// Somebody missed an answer a moment ago. Who it was calls again, and can come on another way first. So a call on any direct way
-/// is left to the relay, but nobody waits long for that: who has nothing else is let in after a second, when they call again.
+/// is left to the relay, but nobody waits long for that: who has nothing else is let in after a second, when they call again. A
+/// computer that wakes makes two calls at once.
 #[cfg(feature = "relay-test")]
 #[tokio::test]
 async fn who_has_only_the_direct_way_waits_for_a_second_when_somebody_else_missed_an_answer() {
@@ -444,7 +449,8 @@ async fn who_has_only_the_direct_way_waits_for_a_second_when_somebody_else_misse
     let (_door, alone) = (host.door(), without_a_relay().await);
     host.failed.mark(&TransportAddr::Ip(window.sockets()[0]), window.id());
     let (began, to) = (Instant::now(), EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
-    drop(alone.connect(to, ALPN).await.expect("a line"));
+    let (one, two) = tokio::join!(alone.connect(to.clone(), ALPN), alone.connect(to, ALPN));
+    let _both = (one.expect("a line"), two.expect("a line"));
     assert!(began.elapsed() < Duration::from_millis(2500), "{:?}", began.elapsed());
     tokio::join!(host.close(), window.close());
 }
