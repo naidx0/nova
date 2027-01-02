@@ -338,7 +338,7 @@ pub(super) fn holds(nova: &mut Nova, then: impl FnOnce(&mut Nova, Option<bool>) 
     let says = move |n: &mut Nova, there: Option<bool>| {
         // It signed since this was asked, perhaps with a new one.
         let there = if seen(n).locks.signs == signs { there } else { Some(true) };
-        logins(n).locks(there == Some(true));
+        logins(n).locks(there);
         web(n).locks.holds = there;
         then(n, there);
     };

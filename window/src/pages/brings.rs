@@ -197,9 +197,9 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
         return yes.ends(nova, Ok(()));
     };
     let many = all.len();
-    signed::seals(nova, false, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
+    signed::seals(nova, false, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all, false)) {
         Err(why) => yes.ends(n, Err(why)),
-        Ok((new, lost)) => {
+        Ok(nova_pages::Took { new, lost, .. }) => {
             signed::doors(n, &new);
             set_up::came(n, many - lost, None);
             pages(n, it.pages);

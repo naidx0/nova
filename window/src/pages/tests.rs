@@ -3523,7 +3523,7 @@ fn how_long_the_window_is_busy_with_what_comes_over() {
             secret: Secret::new(format!("word-{n}")),
         };
         let logins = std::cell::Cell::new((0..500).map(one).collect::<Vec<_>>());
-        let kept = timed(&mut || assert_eq!(all.keep_all(logins.take()).unwrap().0.len(), 500));
+        let kept = timed(&mut || assert_eq!(all.keep_all(logins.take(), false).unwrap().new.len(), 500));
         println!("10,000 addresses {came:.1} ms, 500 passwords {kept:.1} ms");
     }
 }

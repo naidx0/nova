@@ -40,7 +40,7 @@ fn saves(s: &mut Screen, all: &[(&str, &str, &str)]) {
         secret: Secret::new((*words).into()),
     };
     let n = &mut s.window.nova;
-    let (new, _) = signed::logins(n).keep_all(all.iter().map(new).collect()).unwrap();
+    let new = signed::logins(n).keep_all(all.iter().map(new).collect(), false).unwrap().new;
     signed::doors(n, &new);
 }
 
@@ -917,7 +917,7 @@ fn every_window_asks_for_all_that_any_window_kept() {
     web(&mut other.window.nova).signed.logins = Some(keys.clone());
     let new =
         |it: &(&str, &str, &str)| Login { origin: it.0.into(), name: it.1.into(), secret: Secret::new(it.2.into()) };
-    keys.keep_all(ALL[3..].iter().map(new).collect()).unwrap();
+    keys.keep_all(ALL[3..].iter().map(new).collect(), false).unwrap();
     saves(&mut one, &ALL[..2]);
     saves(&mut other, &ALL[2..3]);
     hear_each_other(&mut one, &mut other);

@@ -306,7 +306,7 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
     let came = match got {
         Ok(Got::Passwords(GotPasswords::Sealed(sealed))) => asking.opens(&sealed).and_then(|all| {
             let names: Vec<_> = all.iter().map(|it| (it.origin.clone(), it.name.clone())).collect();
-            signed::logins(nova).keep_all(all).map(|(new, lost)| (names, new, lost))
+            signed::logins(nova).keep_all(all, false).map(|it| (names, it.new, it.lost))
         }),
         Ok(_) => Err("Something else came, and nothing was kept".into()),
         Err(no) => Err(no.words),

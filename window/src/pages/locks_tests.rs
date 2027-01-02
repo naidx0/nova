@@ -256,7 +256,7 @@ fn it_fills_in_first_and_locks_what_lay_open_while_the_window_goes_on() {
         name: "ada".into(),
         secret: Secret::new("first-word".into()),
     };
-    let (new, _) = signed::logins(&mut s.window.nova).keep_all((0..2_000).map(new).collect()).unwrap();
+    let new = signed::logins(&mut s.window.nova).keep_all((0..2_000).map(new).collect(), false).unwrap().new;
     signed::doors(&mut s.window.nova, &new);
     keys.1.store(true, SeqCst);
     hello(&mut s, [me()]);

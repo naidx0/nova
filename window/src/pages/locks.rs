@@ -231,7 +231,7 @@ fn removes(nova: &mut Nova) {
                     return yes.ends(n, Err(STILL.into()));
                 }
                 std::thread::spawn(move || {
-                    let done = all.gives_up(&doors).map(drop);
+                    let done = all.gives_up(&doors, false).map(drop);
                     post.send(move |n: &mut Nova| {
                         signed::went(n, doors);
                         yes.ends(n, done);
@@ -269,7 +269,7 @@ fn shows(code: Zeroizing<String>) -> Ask {
     let copies = move |n: &mut Nova| {
         n.copy(copied.to_string());
         n.tell("Recovery code copied.");
-        has_code(n);
+        has_code(n, &copied);
     };
     Ask {
         sign: Icon::Key,
@@ -284,8 +284,8 @@ fn shows(code: Zeroizing<String>) -> Ask {
     }
 }
 
-fn has_code(nova: &mut Nova) {
-    match logins(nova).code_is_saved() {
+fn has_code(nova: &mut Nova, code: &str) {
+    match logins(nova).code_is_saved(code) {
         Ok(()) => looks(nova),
         Err(why) => nova.tell(why),
     }
@@ -303,7 +303,7 @@ fn saves_file(nova: &mut Nova, yes: Yes, code: Zeroizing<String>) {
             let done = nova_first::whole(&to, words.as_bytes());
             post.send(move |n: &mut Nova| match done {
                 Ok(()) => {
-                    has_code(n);
+                    has_code(n, &code);
                     yes.ends(n, Ok(()));
                 }
                 Err(why) => {

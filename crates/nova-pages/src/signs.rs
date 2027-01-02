@@ -111,6 +111,19 @@ pub struct Counts {
     pub stuck: usize,
 }
 
+/// What came of those that were to be kept together.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Took {
+    /// Where and for whom one came.
+    pub new: Vec<(String, String)>,
+    /// Those that were kept here before and open.
+    pub here: Vec<(String, String)>,
+    /// So many had no room.
+    pub lost: usize,
+    /// So many were kept here before, and nobody can say now whether they open.
+    pub unsure: usize,
+}
+
 /// The recovery code of the vault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
@@ -387,8 +400,8 @@ impl Logins {
     }
 
     /// What is new can be sealed for the lock that lies there, or not: what opens it is gone.
-    pub fn locks(&self, yes: bool) {
-        self.0.shut.store(!yes, Ordering::SeqCst);
+    pub fn locks(&self, there: Option<bool>) {
+        self.0.shut.store(there != Some(true), Ordering::SeqCst);
     }
 
     /// What is new can be sealed without asking.
@@ -419,6 +432,11 @@ impl Logins {
 
     /// With what Hello signed. What is at these sites is sealed for it with `seals`, when there is time.
     pub fn opens(&self, signed: &[u8], origins: &[String]) -> Result<Opened, String> {
+        self.opens_since(signed, origins, closings())
+    }
+
+    /// The same, where the person was asked when it had closed so often.
+    pub fn opens_since(&self, signed: &[u8], origins: &[String], _since: u64) -> Result<Opened, String> {
         let (hello, closed, one) = (Key::of(signed), closings(), held(&WRITES));
         let all = self.vaults()?;
         let first = all.first().cloned().flatten();
@@ -684,7 +702,7 @@ impl Logins {
 
     /// Those of another browser or another computer, in one go. What is kept here already is newer than a file that somebody
     /// saved once, so it stays. Gives where and for whom one is new, and how many had no room. An error: none of them is kept.
-    pub fn keep_all(&self, new: Vec<Login>) -> Result<(Vec<(String, String)>, usize), String> {
+    pub fn keep_all(&self, new: Vec<Login>, _sealed: bool) -> Result<Took, String> {
         let _one = held(&WRITES);
         let lock = self.lock()?;
         let (mut each, mut came) = (std::collections::BTreeMap::<String, (Site, bool)>::new(), vec![]);
@@ -717,8 +735,8 @@ impl Logins {
             at.is_some_and(|n| !lost.contains(&n) && each[n].1.each().any(|it| it.0 == *name))
         };
         came.retain(there);
-        let left = many - came.len();
-        Ok((came, left))
+        let lost = many - came.len();
+        Ok(Took { new: came, here: vec![], lost, unsure: 0 })
     }
 
     pub fn forget(&self, origin: &str, name: &str) -> Result<(), String> {
@@ -860,7 +878,7 @@ impl Logins {
     }
 
     /// The person has it.
-    pub fn code_is_saved(&self) -> Result<(), String> {
+    pub fn code_is_saved(&self, _code: &str) -> Result<(), String> {
         let _one = held(&WRITES);
         let mut vault = self.first_vault().ok_or(NO_ANSWER)?;
         vault.code_is_saved();
@@ -912,7 +930,7 @@ impl Logins {
 
     /// The person gives up what nothing here opens: it goes, and with it what waited for its code. Gives how many went. Without
     /// an open vault all that is locked goes, so that is only for one whose key is gone.
-    pub fn gives_up(&self, origins: &[String]) -> Result<usize, String> {
+    pub fn gives_up(&self, origins: &[String], _was_open: bool) -> Result<usize, String> {
         let (_one, ring, mut many) = (held(&WRITES), self.ring(), 0);
         for origin in origins {
             let Ok(mut site) = self.site(origin) else { continue };
@@ -2050,8 +2068,8 @@ mod tests {
         // From another browser, and one that is too long for any entry.
         let new = |n: usize| Login { origin: site.into(), name: name(n), secret: Secret::new(words(n)) };
         let long = Login { origin: site.into(), name: "eve".into(), secret: Secret::new("x".repeat(900)) };
-        let (came, left) = all.keep_all([long].into_iter().chain((0..9).map(new)).collect()).unwrap();
-        assert_eq!((came.len(), left, all.names(site).unwrap().len()), (9, 1, 9));
+        let came = all.keep_all([long].into_iter().chain((0..9).map(new)).collect(), false).unwrap();
+        assert_eq!((came.new.len(), came.lost, all.names(site).unwrap().len()), (9, 1, 9));
     }
 
     /// Whatever moves from one entry of a site into the next is in one of them at every moment.
@@ -2128,7 +2146,7 @@ mod tests {
         let first = all.new_code().unwrap();
         assert_eq!(all.code(), Code::Missing, "the person did not take it yet");
         let code = all.new_code().unwrap();
-        all.code_is_saved().unwrap();
+        all.code_is_saved(code.words()).unwrap();
         assert_eq!(all.code(), Code::Saved);
         assert!(!holds(&tiny, code.words()) && !holds(&tiny, &code.words().replace('-', "")));
 
@@ -2144,7 +2162,7 @@ mod tests {
         assert_eq!(all.seals(&sites), Counts { open: 0, locked: 4, stuck: 0 });
         // The code alone opens it where no Hello is, and one that is set up after that opens the same vault.
         let it = Logins::new(tiny.clone());
-        it.locks(false);
+        it.locks(Some(false));
         assert_eq!((it.recovers(code.words()), it.secret(THREE[0].0, "ada")), (Ok(true), Ok(Some(new("tiger-1")))));
         assert_eq!(it.opens(b"signed by three", &sites), Ok(Opened::Fine));
         assert_eq!(it.seals(&sites), Counts { open: 0, locked: 4, stuck: 0 });
@@ -2171,15 +2189,15 @@ mod tests {
         assert_eq!(opens(&all, b"signed by two", &sites), Ok(Opened::Reset));
         assert!(!all.waits_for_code(), "nobody ever had one");
         all.keep(THREE[0].0, "eve", Secret::new("fox-4".into())).unwrap();
-        assert_eq!(all.gives_up(&sites), Ok(3));
+        assert_eq!(all.gives_up(&sites, true), Ok(3));
         assert_eq!((all.names(&sites[0]), all.names(&sites[1])), (Ok(vec!["eve".into()]), Ok(vec![])));
         assert_eq!(all.secret(THREE[0].0, "eve"), Ok(Some(Secret::new("fox-4".into()))));
         // And where there is no Hello at all any more.
         all.keep(THREE[2].0, "ada", Secret::new("fox-5".into())).unwrap();
         let all = Logins::new(tiny.clone());
-        all.locks(false);
+        all.locks(Some(false));
         all.keep(THREE[2].0, "bob", Secret::new("fox-6".into())).unwrap();
-        assert_eq!(all.gives_up(&sites), Ok(2));
+        assert_eq!(all.gives_up(&sites, false), Ok(2));
         assert_eq!(all.secret(THREE[2].0, "bob"), Ok(Some(Secret::new("fox-6".into()))));
         assert_eq!(tiny.0.lock().unwrap().len(), 1);
     }
@@ -2192,11 +2210,11 @@ mod tests {
         opens(&Logins::new(tiny.clone()), b"signed by one", &[]).unwrap();
         let all = Logins::new(tiny.clone());
         assert!(all.can_seal());
-        all.locks(false);
+        all.locks(Some(false));
         assert!(!all.can_seal());
         all.keep(site, "ada", new("tiger-1")).unwrap();
         let bob = Login { origin: site.into(), name: "bob".into(), secret: new("lion-2") };
-        assert_eq!(all.keep_all(vec![bob]).unwrap().1, 0);
+        assert_eq!(all.keep_all(vec![bob], false).unwrap().lost, 0);
         for (name, words) in [("ada", "tiger-1"), ("bob", "lion-2")] {
             assert_eq!(all.secret(site, name), Ok(Some(new(words))));
         }
@@ -2204,6 +2222,225 @@ mod tests {
         // With the next Hello it is sealed as before.
         assert_eq!(opens(&all, b"signed by two", &[site.into()]), Ok(Opened::Reset));
         assert!(all.can_seal() && !holds(&tiny, "tiger-1"));
+    }
+
+    /// As another Nova of this computer has it: nothing of it lies in the memory of this one.
+    fn apart(keys: Arc<dyn Keys>) -> Logins {
+        Logins(Arc::new(Both { keys, ring: Arc::default(), shut: Default::default(), lately: Mutex::default() }))
+    }
+
+    /// The person resets Hello in the settings of the system while one window has all of it open. Another one asks the new one.
+    #[test]
+    fn a_hello_that_is_set_up_anew_while_a_window_is_open_opens_the_same() {
+        let (tiny, sites) = (Arc::new(Tiny::default()), sites());
+        let new = |words: &str| Secret::new(words.into());
+        let (a, b) = (Logins::new(tiny.clone()), Logins::new(tiny.clone()));
+        THREE.iter().for_each(|it| a.keep(it.0, it.1, new(it.2)).unwrap());
+        opens(&a, b"signed by one", &sites).unwrap();
+        assert_eq!(opens(&b, b"signed by two", &sites), Ok(Opened::Fine));
+        a.keep(THREE[0].0, "eve", new("fox-4")).unwrap();
+        for all in [&b, &Logins::new(tiny.clone())] {
+            assert_eq!(opens(all, b"signed by two", &sites), Ok(Opened::Fine));
+            for (site, name, words) in THREE.into_iter().chain([(THREE[0].0, "eve", "fox-4")]) {
+                assert_eq!(all.secret(site, name), Ok(Some(new(words))));
+            }
+            assert_eq!(all.seals(&sites), Counts { open: 0, locked: 4, stuck: 0 });
+        }
+    }
+
+    /// Another Nova of this computer began a vault of its own meanwhile. That one counts, and this one takes nothing away of
+    /// which it cannot say whether it opens.
+    #[test]
+    fn who_has_the_vault_before_open_goes_by_the_newest_one() {
+        let (tiny, sites) = (Arc::new(Tiny::default()), sites());
+        let new = |words: &str| Secret::new(words.into());
+        let (a, b) = (apart(tiny.clone()), Logins::new(tiny.clone()));
+        a.keep(THREE[0].0, "ada", new("tiger-1")).unwrap();
+        opens(&a, b"signed by one", &sites).unwrap();
+        assert_eq!(opens(&b, b"signed by two", &sites), Ok(Opened::Reset));
+        b.keep(THREE[2].0, "ada", new("bear-3")).unwrap();
+        a.keep(THREE[0].0, "bob", new("lion-2")).unwrap();
+        assert_eq!(b.secret(THREE[0].0, "bob"), Ok(Some(new("lion-2"))), "it is locked for the one that counts");
+        assert_eq!(a.seals(&sites).stuck, 0, "it cannot say that");
+        assert!(a.gives_up(&sites, true).is_err());
+        assert_eq!(b.secret(THREE[2].0, "ada"), Ok(Some(new("bear-3"))));
+        assert_eq!(a.secret(THREE[0].0, "ada"), Ok(Some(new("tiger-1"))), "what it has open it still reads");
+    }
+
+    /// As one of two windows shows it while the other one makes another.
+    #[test]
+    fn a_code_counts_from_when_it_is_shown_and_the_saved_one_until_another_is_saved() {
+        let (tiny, sites) = (Arc::new(Tiny::default()), sites());
+        let (a, b) = (Logins::new(tiny.clone()), Logins::new(tiny.clone()));
+        a.keep(THREE[0].0, "ada", Secret::new("tiger-1".into())).unwrap();
+        for it in [&a, &b] {
+            opens(it, b"signed by one", &sites).unwrap();
+        }
+        let brings = |code: &Secret| {
+            // A copy of the store as it is now, at a Hello that is another one.
+            let now = Arc::new(Tiny(Mutex::new(tiny.0.lock().unwrap().clone())));
+            let it = apart(now);
+            opens(&it, b"signed by two", &sites).unwrap();
+            it.recovers(code.words()).unwrap() && it.secret(THREE[0].0, "ada").is_ok()
+        };
+        let (one, two) = (a.new_code().unwrap(), b.new_code().unwrap());
+        a.code_is_saved(one.words()).unwrap();
+        assert!(brings(&one) && brings(&two), "the first one was saved, and the second one stands there still");
+        assert_eq!(a.code(), Code::Saved);
+        b.code_is_saved(two.words()).unwrap();
+        assert!(!brings(&one) && brings(&two), "a newer one was saved");
+        let three = a.new_code().unwrap();
+        assert_eq!((brings(&two), brings(&three), a.code()), (true, true, Code::Saved), "nobody saved that one");
+        // However many were shown since then, the one that is saved at last opens it, and there is room for it.
+        let many: Vec<_> = (0..40).map(|_| a.new_code().unwrap()).collect();
+        assert!(tiny.read(VAULT).unwrap().unwrap().len() < 1_200);
+        assert!(brings(&two) && brings(&many[39]));
+        a.code_is_saved(three.words()).unwrap();
+        assert!(brings(&three));
+        // Closed meanwhile, as when the computer locked while the code stood there.
+        let four = a.new_code().unwrap();
+        closes();
+        a.code_is_saved(four.words()).unwrap();
+        assert!(brings(&four) && !brings(&three));
+        assert!(a.code_is_saved(one.words()).is_err(), "it opens nothing any more, and who saves it has to hear that");
+    }
+
+    /// The person has them in a file, and brings them once more.
+    #[test]
+    fn what_nothing_opens_any_more_makes_room_for_what_comes() {
+        let (tiny, sites) = (Arc::new(Tiny::default()), sites());
+        let new = |words: &str| Secret::new(words.into());
+        let all = Logins::new(tiny.clone());
+        THREE.iter().for_each(|it| all.keep(it.0, it.1, new(it.2)).unwrap());
+        opens(&all, b"signed by one", &sites).unwrap();
+        let file =
+            || THREE.iter().map(|it| Login { origin: it.0.into(), name: it.1.into(), secret: new("fox-9") }).collect();
+        let who =
+            |it: &[(&str, &str, &str)]| it.iter().map(|it| (it.0.to_owned(), it.1.to_owned())).collect::<Vec<_>>();
+        let all = apart(tiny.clone());
+        let came = all.keep_all(file(), false).unwrap();
+        assert_eq!(came, Took { unsure: 3, ..Took::default() }, "nobody can say now whether they open");
+        opens(&all, b"signed by two", &sites).unwrap();
+        all.keep(THREE[2].0, "ada", new("bear-4")).unwrap();
+        let came = all.keep_all(file(), false).unwrap();
+        assert_eq!(came, Took { new: who(&THREE[..2]), here: who(&THREE[2..]), ..Took::default() });
+        for (it, words) in THREE.iter().zip(["fox-9", "fox-9", "bear-4"]) {
+            assert_eq!(all.secret(it.0, it.1), Ok(Some(new(words))));
+        }
+        assert_eq!(all.seals(&sites), Counts { open: 0, locked: 3, stuck: 0 });
+        // And where its key is gone, and no other one is there.
+        let all = apart(tiny.clone());
+        all.locks(Some(false));
+        assert_eq!(all.keep_all(file(), false).unwrap().new, who(&THREE));
+        assert_eq!(all.secret(THREE[0].0, "ada"), Ok(Some(new("fox-9"))));
+    }
+
+    #[test]
+    fn what_comes_from_another_computer_is_locked_or_stays_away() {
+        let tiny = Arc::new(Tiny::default());
+        let one =
+            || vec![Login { origin: THREE[0].0.into(), name: "ada".into(), secret: Secret::new("tiger-1".into()) }];
+        let all = Logins::new(tiny.clone());
+        assert!(all.keep_all(one(), true).is_err());
+        assert!(tiny.0.lock().unwrap().is_empty());
+        all.opens(b"signed by one", &[]).unwrap();
+        assert_eq!(all.keep_all(one(), true).unwrap().new.len(), 1);
+        assert!(!holds(&tiny, "tiger-1"));
+        all.forget(THREE[0].0, "ada").unwrap();
+        // Its key is gone since then.
+        let all = apart(tiny.clone());
+        all.locks(Some(false));
+        assert!(all.keep_all(one(), true).is_err() && all.names(THREE[0].0).unwrap().is_empty());
+    }
+
+    /// Over Remote Desktop the system does not say whether the key is there.
+    #[test]
+    fn where_nobody_knows_of_the_key_a_saved_code_is_enough_to_lock() {
+        let site = "https://a.example";
+        let new = |words: &str| Secret::new(words.into());
+        for saved in [false, true] {
+            let tiny = Arc::new(Tiny::default());
+            let all = Logins::new(tiny.clone());
+            all.keep(site, "ada", new("tiger-1")).unwrap();
+            opens(&all, b"signed by one", &[site.into()]).unwrap();
+            let code = all.new_code().unwrap();
+            if saved {
+                all.code_is_saved(code.words()).unwrap();
+            }
+            let all = Logins::new(tiny.clone());
+            all.locks(None);
+            assert_eq!(all.can_seal(), saved);
+            all.keep(site, "bob", new("lion-2")).unwrap();
+            assert_eq!(holds(&tiny, "lion-2"), !saved);
+            // Another password for one that is locked waits in memory until somebody can compare.
+            assert_eq!(all.can_keep(site, "ada", &new("fox-4")), None);
+            assert_eq!(opens(&all, b"signed by one", &[site.into()]), Ok(Opened::Fine));
+            assert_eq!(all.lately(), [Offer { origin: site.into(), name: "ada".into(), other: true }], "{saved}");
+        }
+    }
+
+    /// Of a site that needs three entries: one more is kept there and that ends in the middle, and so does what tidies up after
+    /// it.
+    #[test]
+    fn nobody_is_lost_when_it_ends_twice() {
+        let site = "https://a.example";
+        let all: Vec<_> = ["ada", "bob", "eve", "kim"].into_iter().map(|it| (it, it.repeat(90))).collect();
+        let begun = Arc::new(Tiny::default());
+        let first = apart(Arc::new(Tight(begun.clone())));
+        first.opens(b"signed by one", &[]).unwrap();
+        all.iter().for_each(|(name, words)| first.keep(site, name, Secret::new(words.clone())).unwrap());
+        let ends = |tiny: &Arc<Tiny>, calls, took, does: &dyn Fn(&Logins)| {
+            let it = apart(Arc::new(Tight(Arc::new(Ends(tiny.clone(), AtomicUsize::new(calls), took)))));
+            if it.opens(b"signed by one", &[]).is_ok() {
+                does(&it);
+            }
+        };
+        let copy = |it: &Tiny| Arc::new(Tiny(Mutex::new(it.0.lock().unwrap().clone())));
+        for (one, took) in (0..24).flat_map(|n| [(n, false), (n, true)]) {
+            let begun = copy(&begun);
+            ends(&begun, one, took, &|it| _ = it.keep(site, "new", Secret::new("new".repeat(90))));
+            for (two, took) in (0..24).flat_map(|n| [(n, false), (n, true)]) {
+                let tiny = copy(&begun);
+                ends(&tiny, two, took, &|it| _ = it.seals(&[site.into()]));
+                let next = apart(Arc::new(Tight(tiny.clone())));
+                opens(&next, b"signed by one", &[site.into()]).unwrap();
+                for (name, words) in &all {
+                    let is = next.secret(site, name).unwrap();
+                    assert_eq!(is, Some(Secret::new(words.clone())), "{name}, ended after {one} and then {two} calls");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_yes_from_before_the_computer_locked_counts_from_when_it_was_asked_for() {
+        let all = Logins::new(Arc::new(Tiny::default()));
+        let asked = closings();
+        closes();
+        all.opens_since(b"signed by one", &[], asked).unwrap();
+        assert!(!all.is_open());
+        all.opens_since(b"signed by one", &[], closings()).unwrap();
+        assert!(all.is_open());
+    }
+
+    /// The person said yes to two of them while it was open. The computer locks before that is done.
+    #[test]
+    fn nothing_is_given_up_when_it_closed_meanwhile() {
+        let (tiny, sites) = (Arc::new(Tiny::default()), sites());
+        let all = Logins::new(tiny.clone());
+        THREE.iter().for_each(|it| all.keep(it.0, it.1, Secret::new(it.2.into())).unwrap());
+        opens(&all, b"signed by one", &sites).unwrap();
+        let before = tiny.0.lock().unwrap().clone();
+        closes();
+        assert!(all.gives_up(&sites, true).is_err());
+        assert_eq!(*tiny.0.lock().unwrap(), before);
+        // Nor where nobody said that its key is gone, or another window has it open.
+        assert!(all.gives_up(&sites, false).is_err());
+        let other = Logins::new(tiny.clone());
+        opens(&other, b"signed by one", &sites).unwrap();
+        all.locks(Some(false));
+        assert!(all.gives_up(&sites, false).is_err());
+        assert_eq!(*tiny.0.lock().unwrap(), before);
     }
 
     #[test]

@@ -214,8 +214,8 @@ fn goes_in(nova: &mut Nova, from: &'static str, it: SignIns) {
 /// `left`: so many did not open.
 fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, left: usize) {
     // A Mac has one file for all, so there none is left out.
-    let kept = if logins.is_empty() { Ok((vec![], 0)) } else { signed::logins(nova).keep_all(logins) };
-    let (new, lost) = kept.map_or_else(|why| (vec![], Some(why)), |(new, _)| (new, None));
+    let kept = if logins.is_empty() { Ok(Default::default()) } else { signed::logins(nova).keep_all(logins, false) };
+    let (new, lost) = kept.map_or_else(|why| (vec![], Some(why)), |it| (it.new, None));
     if !new.is_empty() {
         signed::doors(nova, &new);
     }
