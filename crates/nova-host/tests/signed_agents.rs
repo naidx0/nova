@@ -433,3 +433,45 @@ async fn the_same_person_who_signed_in_once_more_since_stays_in() {
     done(&mut w, &[account("only")]).await;
     assert_eq!(left(at), ["only"], "a word from after that counts");
 }
+
+/// Found by a reader, 2 January: one of two accounts at GitHub ran out. Its program ends with an error then, and that was taken for
+/// "nobody is in".
+#[tokio::test]
+async fn who_is_in_at_github_beside_an_account_that_ran_out_is_signed_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    github(at, "mixed");
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    says(&mut w, OutOf::Github, nova_store::now()).await;
+    done(&mut w, &[OutOf::Github]).await;
+    let out = |who: &str| format!("auth logout --hostname github.com --user {who}");
+    assert_eq!(did(at), ["someone", "an-other"].map(out));
+}
+
+/// Found by a reader, 2 January: its command failed, and then it did not say in time who is still in. That silence was taken for its
+/// answer each time that it was tried again.
+#[tokio::test]
+async fn an_agent_that_was_silent_after_its_command_failed_is_asked_anew() {
+    let folder = tempfile::tempdir().unwrap();
+    let (at, gpt) = (folder.path(), "openai-codex/gpt");
+    agents(at, &[omp(&[gpt])]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    sees(&mut w, &[gpt]).await;
+    fs::write(at.join("leaving"), "").unwrap();
+    says(&mut w, plan("openai-codex"), nova_store::now()).await;
+    let heard = |what: &'static str| move |_: &Window| told(at).iter().any(|it| it == what);
+    w.until("its command", heard("signs out omp of openai-codex")).await;
+    agents(at, &[with(with(omp(&[gpt]), "leaves", "fails"), "hangs", true)]);
+    fs::remove_file(at.join("leaving")).unwrap();
+    w.until("it is asked and says nothing", heard("hangs")).await;
+    // So long the engine waits for an answer.
+    w.wait(20_500).await;
+    looked_again(&mut w).await;
+    assert!(order(&w, &plan("openai-codex")).unwrap().waits());
+    agents(at, &[omp(&[gpt])]);
+    says(&mut w, plan("openai-codex"), nova_store::now()).await;
+    done(&mut w, &[plan("openai-codex")]).await;
+    assert_eq!(left(at).len(), 2);
+}

@@ -797,6 +797,24 @@ git.shop.example
         }
     }
 
+    /// Found by a reader, 2 January: with one account that ran out its program ends with an error, whoever else is still in.
+    #[test]
+    fn who_is_still_in_beside_an_account_that_ran_out_is_not_said_to_be_out() {
+        /// It signs nobody out.
+        struct Stuck(&'static str);
+        impl Gh for Stuck {
+            fn say(&self, _: &Path, args: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
+                let err = if args == ["auth", "status"] { self.0 } else { "no" };
+                Ok(nova_changes::Heard { code: 1, out: String::new(), err: err.into() })
+            }
+        }
+        let old = "github.com\n  X Failed to log in to github.com account an-other (keyring)";
+        let both = "github.com\n  \u{2713} Logged in to github.com account someone (keyring)
+  X Failed to log in to github.com account an-other (keyring)";
+        assert_eq!(at(Stuck(both)).signs_out().map(|it| it.is), Some(Is::Good));
+        assert_eq!(at(Stuck(old)).signs_out().map(|it| it.is), Some(Is::SignedOut), "that one is worth nothing");
+    }
+
     /// GitHub with these talks. It gives what it is asked for and no more.
     struct Talks {
         all: Mutex<Vec<Value>>,
