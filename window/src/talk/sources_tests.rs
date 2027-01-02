@@ -174,7 +174,7 @@ fn work_on_code_has_no_such_line() {
 }
 
 /// A round sign in this colour for each of these sites, as if one had been there.
-fn signs(s: &mut Screen, all: &[(&str, [u8; 3])]) {
+pub(super) fn signs(s: &mut Screen, all: &[(&str, [u8; 3])]) {
     let file = s.folder().join("sign.png");
     for (url, [r, g, b]) in all {
         let dot = |n: i32| if (n % 32 - 16).pow(2) + (n / 32 - 16).pow(2) < 225 { [*r, *g, *b, 255] } else { [0; 4] };
