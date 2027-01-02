@@ -2086,8 +2086,9 @@ pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
             let letters = |it: &str| {
                 it.chars().count() + it.chars().filter(|c| c.is_uppercase() || "mw".contains(*c)).count().div_ceil(2)
             };
-            // The sign of a link stands before its first word and never without it.
-            let sign = if cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
+            // The sign of a link, or of advice, stands before its first word and never without it.
+            let advice = cell.trim_start().strip_prefix('*').is_some_and(|it| !it.starts_with('*'));
+            let sign = if advice || cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
             let cell = nova_model::plain(cell);
             let (word, long) =
                 (cell.split_whitespace().map(letters).max().unwrap_or(0) + sign, letters(&cell).max(3) + sign);
