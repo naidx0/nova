@@ -54,6 +54,8 @@ pub mod plus;
 mod programs;
 #[cfg(test)]
 mod programs_tests;
+#[cfg(test)]
+mod roster_tests;
 pub(crate) mod row;
 #[cfg(test)]
 mod shop_read;

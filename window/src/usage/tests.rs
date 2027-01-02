@@ -864,7 +864,7 @@ fn span(now: i64, minutes: u32, percent: u8, hours: i64) -> Span {
     Span { minutes: Some(minutes), model: String::new(), percent, until: Some(now + hours * 3_600_000 + 60_000) }
 }
 
-fn plan(now: i64, agent: &str, plan: &str, day: u8, week: u8) -> Used {
+pub fn plan(now: i64, agent: &str, plan: &str, day: u8, week: u8) -> Used {
     let spans = vec![span(now, 300, day, 3), span(now, 10_080, week, 60)];
     Used { agent: agent.into(), at: now, spans, plan: plan.into(), ..Used::default() }
 }
@@ -901,7 +901,7 @@ fn agents(s: &mut Screen, besides: &[&str], uses: &str, is_in: bool) {
     said_agents(s, agents);
 }
 
-fn said_agents(s: &mut Screen, agents: Vec<nova_model::AgentInfo>) {
+pub fn said_agents(s: &mut Screen, agents: Vec<nova_model::AgentInfo>) {
     use nova_desk::Out;
     use nova_model::{Get, Got, Up};
     let desk = &mut s.window.nova.desk;

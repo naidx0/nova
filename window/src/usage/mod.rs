@@ -2,7 +2,7 @@
 
 pub mod pace;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use std::rc::Rc;
 
