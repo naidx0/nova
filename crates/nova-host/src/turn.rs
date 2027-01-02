@@ -8,7 +8,7 @@ use crate::{
     again,
     browser::{self, Goes},
     changes::{self, Diary},
-    counts, decisions, errands, foreign, goals, health, inside,
+    counts, decisions, errands, foreign, fork, goals, health, inside,
     inside::Inside,
     jobs, library, made, memory, own,
     pieces::Pieces,
@@ -2664,6 +2664,7 @@ impl Worker {
             accounts::had(w, self.thing, &pick.agent)?;
             if soon.is_none() {
                 w.prepare_talk(self.thing, &pick.agent, table)?;
+                fork::looks(w, &host, self.thing, &pick.agent)?;
             }
             if !hears_anew {
                 skills::prepare(w, self.thing, &pick.agent, &skills)?;
@@ -2673,7 +2674,7 @@ impl Worker {
             return no("Nova could not read its file.".into());
         };
         // Of a session that Nova did not begin. Nothing of Nova was told there yet, so nothing in it can be outdated.
-        let original = resume.as_deref().and_then(nova_agents::original).map(str::to_owned);
+        let mut original = resume.as_deref().and_then(nova_agents::original).map(str::to_owned);
         if (since || began && !hears_anew) && original.is_none() {
             resume = None;
         }
@@ -2724,6 +2725,7 @@ impl Worker {
             };
             let before = host.who_begins(&agent);
             let (thing, anew, held) = (self.thing, start.resume.is_none(), std::sync::OnceLock::new());
+            let copies = original.clone();
             let first = async {
                 // A newer program may just take the place of this one.
                 let _stays = gate.starts.read().await;
@@ -2750,7 +2752,7 @@ impl Worker {
                     loop {
                         match session.events.recv().await {
                             Some(Event::Ready { resume, model }) => {
-                                if is_original(original.as_deref(), resume.as_deref()) {
+                                if is_original(copies.as_deref(), resume.as_deref()) {
                                     return Err(Why::Failed(nova_agents::no_copy(&name)));
                                 }
                                 return Ok((session, resume, model, opened));
@@ -2876,6 +2878,10 @@ impl Worker {
                 }
                 // It may be the old talk that it cannot open. Nothing was sent yet, so trying without it is safe.
                 Err(_) if resume.is_some() && (self.ahead || self.superseded()) => return Started::Leave,
+                // Of a fork everything that was said is here, and nobody waits for the person to say so.
+                Err(_) if original.is_some() && fork::is_told(&host, self.thing, &pick.agent) => {
+                    (resume, original) = (None, None);
+                }
                 // It is to go on with all that its agent knew. To begin without that is for the person to say.
                 Err(why) if original.is_some() => {
                     self.refused(&pick.agent, None);
@@ -3796,7 +3802,7 @@ impl Worker {
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
             Event::Pays => t.pays = true,
-            Event::Place(_) => {}
+            Event::Place(place) => host.write(Keep::Soon, |w| fork::stands(w, thing, &t.agent, t.run, place))?,
             Event::Used(spans, plan) => {
                 if let Some(live) = &self.live {
                     live.says_used(&host, thing, spans, plan);

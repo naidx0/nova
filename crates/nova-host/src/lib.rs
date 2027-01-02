@@ -1841,10 +1841,14 @@ impl Host {
                     return Ok(vec![]);
                 }
                 if let Some(forked) = forked.take() {
-                    return fork::begins(w, forked?).map(|()| vec![]);
+                    return fork::begins(w, self, forked?).map(|()| vec![]);
                 }
                 tools::relay::refuses(w, &it.act)?;
+                let fresh = fork::chooses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
+                if let Some(fork) = fresh {
+                    fork::says(w, self, fork)?;
+                }
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
                     door::holds_back(w)?;
                 }

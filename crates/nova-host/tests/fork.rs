@@ -73,7 +73,8 @@ async fn it_has_all_that_was_said_and_the_first_one_hears_nothing_of_it() {
     assert!(w.thing(new).forked.as_ref().is_some_and(|it| !it.fresh));
     assert_eq!(w.thing(thing).name, "Shop");
 
-    // And each goes without the other.
+    // And each goes without the other, once its program has its copy.
+    let _p = programs.next().await;
     w.ok(Act::Delete { id: thing }).await;
     w.wait(100).await;
     assert_eq!(read(&w, new)[..3], ["The number is 4711", "I keep that.", "* Forked from Shop"]);
@@ -244,8 +245,8 @@ async fn without_a_place_it_never_knows_what_was_said_in_the_first_one_later() {
         "{}",
         it.about
     );
-    w.until("the line", |w| line(w, later) == "Forked from Shop. a gets a summary.").await;
-    assert!(!left(&w, later).is_empty());
+    let told = |w: &Window| line(w, later) == "Forked from Shop. a gets a summary." && !left(w, later).is_empty();
+    w.until("the line", told).await;
     // Nobody can say any more what was said in it.
     w.ok(Act::Delete { id: thing }).await;
     w.say(last, "go on").await;
