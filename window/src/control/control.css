@@ -411,6 +411,17 @@
 .settings-none { padding: 10px var(--side, 12px); color: var(--words3); }
 .settings-effort { color: var(--words3); }
 .settings-told { padding-top: 8px; padding-bottom: 8px; }
+/* What one pulls is a piece of what opens, over what is dark and light: so one sees there how clear it is. */
+.glass-row { flex: none; display: flex; align-items: center; gap: 10px; }
+/* Soft stripes where the glass is clear, which go over into one grey where it is solid. All of it is the grey of its sheet. */
+.glass-slide { position: relative; width: 148px; height: 32px; border-radius: var(--r-pill); --way-dark: color-mix(in srgb, var(--solid) 96%, white); --way-light: color-mix(in srgb, var(--solid) 60%, white); --way-solid: color-mix(in srgb, var(--solid) 78%, white);
+  background: linear-gradient(to right, transparent, var(--way-solid)), repeating-linear-gradient(115deg, var(--way-dark), var(--way-light) 10px, var(--way-dark) 20px); }
+.glass-way { position: absolute; left: 2px; right: 42px; top: 2px; bottom: 2px; transform: translateX(calc(var(--at) * 100%)); }
+/* Under it lies its way and never a page, so it is clear glass also where a page is open. It is small, and so is its blur: one
+   sees the stripes through it. Light falls on its upper edge and it lies over its way: without that it looks like a hole. */
+.glass-knob.glass-knob { position: absolute; left: 0; top: 0; width: 40px; height: 28px; border-radius: var(--r-pill); box-shadow: 0 1px 5px rgb(0 0 0 / 50%), inset 0 1.5px 2px rgb(255 255 255 / 65%), inset 0 -1px 2px rgb(255 255 255 / 30%); --pop-fill: var(--clear-fill); --pop-filter: blur(2px) nova-glass(); }
+.settings-about.glass-none { display: none; }
+@media (prefers-reduced-transparency: reduce) { .settings-about.glass-none { display: block; } .settings-about.glass-for { display: none; } .glass-knob.glass-knob { --pop-filter: none; } }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
 .programs .settings-line > span:first-child { overflow-wrap: anywhere; }
 .settings-goes { margin: 0; white-space: pre-wrap; }
@@ -460,7 +471,8 @@
   .card-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .set .centre-scroll { margin: 4px -8px 0 -26px; padding: 0 8px 0 26px; }
   /* Under its words, from one edge to the other. */
-  .settings-size { flex: 1 1 100%; justify-content: space-between; }
+  .settings-size, .glass-row { flex: 1 1 100%; justify-content: space-between; }
+  .glass-slide { flex: 1; }
 }
 /* The answers stand under the words, and there is no keyboard. Those under each other keep their numbers, as in the session. */
 @container pane (max-width: 640px) {
