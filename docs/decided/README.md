@@ -3,6 +3,96 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 216. Nova knows what to do when a model fails, when context is full and when the provider changes
+
+**Asked for**, 2 January 2027. Work that stops for reasons nobody explains, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> make sure we have also common ways to fix and identify model failure requests, types of context bloat and when you switch providers with context mismatch, all of the above
+
+**So:** One table of reasons for all agents. For each one there is one short true line, one safe thing that Nova does by itself, once, and one button if that did not help. A session that is too long is made compact or goes on with a summary. An agent that became slow from many compactions starts fresh between two turns, and the session stays the same one. What another provider gets fits into its model.
+
+**Where it stands:** Being built in the cloud since 2 January, [the order](https://github.com/naidx0/nova/issues/757), for the version after 0.0.15
+
+## 215. Where an agent is meant, its logo stands, also in menus
+
+**Not like this**, 2 January 2027. "Send to" with a white hexagon for each agent, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> fix the icon mess after with these new updates please!
+
+**So:** Every menu, list and card that names an agent has the logo of its maker. The hexagon is left for Nova itself. It is the same piece as 178.
+
+**Where it stands:** Joined for 0.0.15, all places looked at once more
+
+## 214. Memory for Nova alone, its three hexagons, and the computer one sits at
+
+**Liked**, 2 January 2027. 198, 199 and 194 as built, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> Memory NovaBot only. Perfect. Three hexagon icon, clean. Computer you sit at and footer: this is more of a functionality thing... It's important we fix that up.
+
+**So:** All three go in as they are. The third one counts as a fault that is mended, not as a look.
+
+**Where it stands:** Built on the Mac, in their last reading, for 0.0.15
+
+## 213. A group that is dragged leaves no empty gap
+
+**Not like this**, 2 January 2027. The head of a group far above the list (192), [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> Empty gap when dragging a group header... Probably maybe there shouldn't be empty gaps.
+
+**So:** The list stays closed while a group is in the hand. Only a thin line says where it will go.
+
+**Where it stands:** On the Mac with 192, for 0.0.15
+
+## 212. The slider for glass is one calm grey, and it is for pop-ups and menus
+
+**Not like this**, 2 January 2027. The slider of 203 with a track in many colors, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> Why is there a rainbow spectrum on glass? Not sure how I feel about that... […] Is it for the pop-ups only? The chat box glass, the chat box is good actually. I don't really want to touch it that much.
+
+**So:** The track goes from clear to solid in the grey of the look. The setting says "Pop-ups and menus". The chat box stays as it is.
+
+**Where it stands:** Built on the Mac, for 0.0.15
+
+## 211. Over the chat box stands no name of a model
+
+**Not like this**, 2 January 2027. A model's name as words in the line of helpers, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> I see [a name], for some reason, is a model name above the chat box. That should never be there […] We need icons first and if you want to expand or hover, replica, whatever, it tells you all the information there.
+
+**So:** The logos stand there, and nothing else. Which model it is and what it does stands under the pointer and in the list that opens. In the box itself one chooses the model as before.
+
+**Where it stands:** On the Mac with the page of helpers, for 0.0.15
+
+## 210. The sign of how a helper stands lies in the corner of its logo
+
+**Decided**, 2 January 2027. Three ways to draw it: in the corner, as an arc around it, or the logo itself moves, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> Alive is horrible. Corner is potential. Arc is a little bit nicer... I'd like for these things to be stacked. I guess corner, if we can maybe... stack behind it, something like that, and stack it appropriately so it's condensed enough in our stacking format... arc looks too good too but it's too much I think.
+
+**So:** In the corner, as 178 was built. Several lie one behind the other, at most three, then a number. Nothing goes around a logo, and no logo moves.
+
+**Where it stands:** Joined for 0.0.15
+
+## 209. The page of helpers is filters and one table, computers first
+
+**Decided**, 2 January 2027. Three ways to lay it out (185), [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> Filters is okay. The table view is fine. Sections, not as much, computers first. Filters is fine and works perfectly good. Icons everywhere. I'm not seeing the tooltip when you hover but I want to see the model name there if possible.
+
+**So:** Filters on top and one table under them, by computer. Each row begins with the logo. The model's name stands under the pointer on every logo and every row. What was done long ago is folded (206).
+
+**Where it stands:** Being built on the Mac, for 0.0.15
+
+## 208. Nova answers as clearly as the best, and what one should look at stands in the answer
+
+**Asked for**, 2 January 2027. Answers of Nova beside those of another one, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8296195670)
+
+> how can we make our bot answer as nice as grokbot, also please show me and tell me all the information and things i should view visually to approve or review because im just seeing infinite links to htmls and so on, we need previews or strong artifact embed links for things im supposed to pay attention to so maybe see how we can bake that in as well
+
+**So:** Nova may use headings, bold words, lists, tables, comparisons and pictures where they help. A page or picture to look at is never a link alone: its picture stands in the answer, and a click opens it beside the session. Links to other sites have the sign of their site. It goes together with 184.
+
+**Where it stands:** Being built on the Mac, for 0.0.15
+
 ## 207. Making an agent's memory compact takes less time and comes less often
 
 **Not like this**, 1 January 2027. Long sessions, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8293976456)
@@ -11,7 +101,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** First it is measured how often it happens and how long it takes, for each agent. Then what fills the context for nothing goes: long output of commands, pages read twice, what Nova itself puts in. It goes on from 187.
 
-**Where it stands:** Looked at on the Mac, for 0.0.15 or the version after it
+**Where it stands:** A session that became slow starts fresh: in the cloud with 216. The line and its words: on the Mac with 187
 
 ## 206. Helpers that were done long ago are not shown, and those that only wait say so once
 
@@ -21,7 +111,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** What works now is shown, with what was done in the last minutes. All before that is one line with a number. Many that wait for the same thing are one line, too. No words lie over a sign, at any width. It goes into the third round of 185.
 
-**Where it stands:** With 185, for 0.0.15
+**Where it stands:** With 209, for 0.0.15
 
 ## 205. A message from another session is seen when it comes, and a click opens it
 
@@ -41,7 +131,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** When rows of the list go to other places nothing of them stays behind, not for one picture. What stands over the box is always of the session under it.
 
-**Where it stands:** Both found. In the list a still picture of a name stayed behind on Windows while its row slid away: mended for 0.0.15. Over the box it said for a moment to whom the session writes: with 182 that line stands still
+**Where it stands:** All three found and mended: a still picture of a name in the list on Windows and the line over the box, both in the base of 0.0.15, and the card beside the list, which goes in with 192
 
 ## 203. How clear the glass is can be chosen
 
@@ -51,7 +141,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Two to begin with, Clear and Tinted, and a slider between them. The one that holds without a choice is a touch less clear than today. In each look the glass is as light as that look.
 
-**Where it stands:** Being built on the Mac, for 0.0.15
+**Where it stands:** Built on the Mac with the slider of 212, for 0.0.15
 
 ## 202. A page that one comes back to goes on at once
 
