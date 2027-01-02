@@ -719,7 +719,7 @@ fn a_session_that_is_gone_begins_no_group() {
             s.window.nova.act(|d| d.delete(all[0]));
         } else {
             two.window.nova.act(|d| d.delete(all[0]));
-            two.run(200.0);
+            two.goes_out();
             s.until("it is gone", |s| s.window.nova.desk.thing(all[0]).is_none());
             s.run(200.0);
             assert!(s.all(NEW).is_empty(), "there is nothing to begin it with");
