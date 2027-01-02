@@ -2249,9 +2249,9 @@ impl Host {
                 tokio::task::spawn_blocking(move || give(host.own_skills(&bring).map(Got::OwnSkills)));
             }
             Get::Inbox(it) => {
-                let turn = host.letter_turn(&it);
+                let turn = host.inbox_turn(&it);
                 self.spawn(async move {
-                    // Until its answer is known the next thing that is done with the same letter waits.
+                    // Until its answer is known the next thing that is done with the same waits.
                     let _next = if let Some((before, next)) = turn {
                         if let Some(before) = before {
                             _ = before.await;

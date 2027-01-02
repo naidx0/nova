@@ -10,7 +10,7 @@ use nova_mcp::{
 };
 use nova_model::{
     Decided, Ms, No, NoCode, Server,
-    brain::{AskBrain, GotBrain},
+    brain::{AskBrain, DoFeed, GotBrain},
     files,
     servers::is_address,
     wrote::{Begins, DoLetter, HEAVY, Heads, Paper, Says, Stage, Wrote, address_of, subject, whom},
@@ -49,7 +49,7 @@ pub struct Letters {
     begun: Mutex<HashMap<Uuid, Wrote>>,
     /// Something is to go, or is not any more.
     held: Notify,
-    /// Of each letter with which something is being done, when the last of it is over.
+    /// Of each letter with which something is being done, when the last of it is over. With no number: of all that came in.
     turns: Mutex<HashMap<Uuid, oneshot::Receiver<()>>>,
 }
 
@@ -539,13 +539,24 @@ impl Host {
         self.waits_now();
     }
 
-    /// What is done with one letter happens in the order in which the person did it: a file before Send goes with it.
-    pub(crate) fn letter_turn(&self, it: &AskBrain) -> Option<Turn> {
-        let AskBrain::Letter(it) = it else { return None };
+    /// What the person does happens in the order in which they did it. With a letter that they write, so that a file before Send
+    /// goes with it, and with what came in: a way back goes out right after the press, and of two presses on a switch the
+    /// last one counts.
+    pub(crate) fn inbox_turn(&self, it: &AskBrain) -> Option<Turn> {
+        let of = match it {
+            AskBrain::Letter(it) => it.id(),
+            AskBrain::Do { .. }
+            | AskBrain::Undo(_)
+            | AskBrain::Back(_)
+            | AskBrain::Worth { .. }
+            // Not one that looks for a folder: on a computer that is away that takes long, and all the others would wait.
+            | AskBrain::Feed { does: DoFeed::On(_) | DoFeed::Agents(_) | DoFeed::Asks(_), .. } => Uuid::nil(),
+            _ => return None,
+        };
         let mut all = crate::lock(&self.letters.turns);
         all.retain(|_, it| matches!(it.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
         let (ends, next) = oneshot::channel();
-        Some((all.insert(it.id(), next), ends))
+        Some((all.insert(of, next), ends))
     }
 
     /// False: nothing was done with it, because the store does not take that it goes.
