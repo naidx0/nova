@@ -342,7 +342,7 @@ impl Page {
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
                         if missions.is_empty() { <p class="helpers-none">"No helpers yet"</p> }
                         for it in missions.iter(), key = it.id.0 {
-                            <section class="helpers-mission" class:opened={opens[&it.id]} data-of={it.id.to_string()}>
+                            <section class="helpers-mission" class:helpers-opened={opens[&it.id]} data-of={it.id.to_string()}>
                                 {|doc: &mut Document, at| head(doc, at, nova, of, it, opens[&it.id])}
                                 {|doc: &mut Document, at| unroll::rolls(doc, at, opens[&it.id], |doc, at| table(doc, at, nova, of, it, mine.and_then(|mine| mine.only.get(&it.id))))}
                             </section>
@@ -451,7 +451,8 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
     // One alone has the way in its own talk.
     let stops: Vec<_> = lines.iter().map(|it| it.to).filter(|it| nova.desk.can_stop(*it)).collect();
     let stop_all = only.map_or("Stop all".into(), |it| format!("Stop all on {it}"));
-    let says_where = !places.is_empty();
+    // Of one that is away one knows where it is, also when nobody wrote down where it ran.
+    let says_where = !places.is_empty() || it.lines.iter().any(|it| it.gone().is_some());
     let pills: Vec<_> = if places.len() > 1 {
         [(None, it.lines.len())].into_iter().chain(places.iter().map(|it| (Some(it.0), it.1))).collect()
     } else {
@@ -485,7 +486,7 @@ fn table(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Mission,
                 if says_where { <span class="helpers-col-on">"Computer"</span> }
                 <span>"Now"</span><span>"Time"</span>
             </div>
-            for one in lines.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={Line::clone(one)}>{|doc: &mut Document, at| line(doc, at, of, one, says_where)}if one.it.starts.is_some() { <div class="helpers-starts">{|doc: &mut Document, at| crew::starts(doc, at, one.to, &one.it, "page")}</div> }</div> }
+            for one in lines.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={(Line::clone(one), says_where)}>{|doc: &mut Document, at| line(doc, at, of, one, says_where)}if one.it.starts.is_some() { <div class="helpers-starts">{|doc: &mut Document, at| crew::starts(doc, at, one.to, &one.it, "page")}</div> }</div> }
             if stops.len() > 1 { <button class="act bare helpers-stop" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>{stop_all}</button> }
         </div>
     )

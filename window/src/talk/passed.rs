@@ -5,7 +5,7 @@ use nova_desk::{Arrived, Passed, RowId, Talk, words};
 use nova_model::ThingId;
 use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
 
-use super::crew::Crew;
+use super::crew::{self, Crew};
 use super::rows::unfold;
 use super::trace;
 use crate::nova::{Nova, now};
@@ -23,7 +23,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Passed, me: Option
         <span class="hop">
             // One that comes in has the sign of who sent it.
             match helper {
-                Some(id) => <span class="hop-who">{|doc: &mut Document, at| signs::helps(doc, at, nova.desk.provider(id), Stands::Named)}</span>,
+                Some(id) => <span class="hop-who">{|doc: &mut Document, at| signs::named(doc, at, nova.desk.provider(id), Stands::Named, &crew::named_of(nova, id))}</span>,
                 None => <span class="hop-who"><i:{if it.answer || comes { Icon::ArrowLeft } else { Icon::ArrowRight }}/></span>,
             }
             <span class="hop-names fades">{between}</span>
@@ -90,7 +90,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk) -> NodeId {
     let agent = nova.desk.provider(it.other);
     ui!(retain doc, at =>
         <span class="hop">
-            <span class="hop-who">{|doc: &mut Document, at| signs::helps(doc, at, agent, Stands::Named)}</span>
+            <span class="hop-who">{|doc: &mut Document, at| signs::named(doc, at, agent, Stands::Named, &crew::named_of(nova, it.other))}</span>
             <span class="hop-names fades">{nova.desk.name_then(it.other, newest.name)}</span>
             <span class="hop-line">
                 for (id, says) in [((newest.id, newest.answer), &*newest.line)], key = id { <span class="hop-says fades" exit={ExitTransition::class("bye")}>{says}</span> }

@@ -231,7 +231,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                 if !crew.is_empty() { <div class="about-crew">
                                     for (id, fares) in crew.iter().copied().take(shown), key = id {
                                         <p>
-                                            {|doc: &mut Document, at| signs::helps(doc, at, nova.desk.provider(id), super::helper(fares, gone.is_some()))}
+                                            {|doc: &mut Document, at| signs::named(doc, at, nova.desk.provider(id), super::helper(fares, gone), &crew::named_of(nova, id))}
                                             {|doc: &mut Document, at| helps(doc, at, nova, id, &it.nick)}
                                         </p>
                                     }

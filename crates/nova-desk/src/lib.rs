@@ -4014,9 +4014,8 @@ impl Desk {
                 .and_then(|it| it.model.as_ref())
                 .or_else(|| picked.and_then(|it| it.model.as_ref()))
                 .map(|id| self.model_called(t.id, id));
-            let model_known = model.is_some();
             it.by = model.into_iter().chain(effort.map(words::effort)).collect::<Vec<_>>().join(" ");
-            it.model = if model_known { it.by.clone() } else { self.runs_as(t.id) };
+            it.model = self.runs_as(t.id);
             it.full = t.fill.as_ref().map(Fill::part);
             // Its call is over: what it had in hand until then is not what came of it.
             if !t.line.is_empty() && (it.took.is_none() || !t.busy()) {

@@ -5,7 +5,7 @@
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
 
-use nova_desk::{Far, Sign, words};
+use nova_desk::{Absent, Far, Sign, words};
 use nova_model::{Fares, ThingId};
 use stencil_math::Affine2;
 use stencil_ui::gfx::{FillRule, Paint, Path, PathBuilder, Vec2};
@@ -34,8 +34,10 @@ pub enum Stands {
     Seen,
     Failed,
     Stopped,
-    /// With its computer, or that does not answer.
+    /// With its computer.
     Asleep,
+    /// Its computer only does not answer. Nobody knows whether that sleeps, so it has no small sign.
+    Silent,
 }
 
 /// The small sign at its foot.
@@ -62,11 +64,17 @@ impl Stands {
             Self::Failed => ("failed", Some(("sign-wrong", Small::Is(Icon::SmallWrong))), "Failed"),
             Self::Stopped => ("stopped", Some(("sign-stopped", Small::Is(Icon::SmallStopped))), "Stopped"),
             Self::Asleep => ("asleep", Some(("sleeps", Small::Is(Icon::Away))), words::COMPUTER_AWAY),
+            Self::Silent => ("asleep", None, words::COMPUTER_SILENT),
         }
     }
 
     pub const fn says(self) -> &'static str {
         self.looks().2
+    }
+
+    /// With its computer, as far as anybody knows.
+    pub fn gone(it: &Absent) -> Self {
+        if it.silent { Self::Silent } else { Self::Asleep }
     }
 }
 

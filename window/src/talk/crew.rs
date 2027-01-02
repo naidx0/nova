@@ -769,6 +769,11 @@ fn named(it: &Helper) -> String {
     marks::listed(&[&it.does, &it.model])
 }
 
+/// The same of one that is known by its id alone.
+pub fn named_of(nova: &Nova, id: ThingId) -> String {
+    marks::listed(&[nova.desk.thing(id).map_or("", |it| &*it.name), &nova.desk.runs_as(id)])
+}
+
 /// One of several in one sign.
 pub fn one(it: &Helper) -> signs::One<'_> {
     signs::One { key: it.key(), agent: &it.agent, stands: stands(it), name: named(it), thing: it.thing }
@@ -780,7 +785,7 @@ fn stands(it: &Helper) -> Stands {
     let stands = match fares {
         _ if it.asks => Stands::Asks,
         _ if it.took.is_some() && it.failed => Stands::Failed,
-        _ if it.away.is_some() && it.took.is_none() => Stands::Asleep,
+        _ if let Some(gone) = it.away.as_ref().filter(|_| it.took.is_none()) => Stands::gone(gone),
         Fares::Waits | Fares::Stopped { failed: false } if it.limit => Stands::Limit,
         // What it changed in its copy waits for the person, and the words beside it say that.
         Fares::Needs if it.took.is_some() => Stands::Done,

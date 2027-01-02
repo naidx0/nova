@@ -9,9 +9,9 @@
 .helpers-list { flex: 1; min-height: 0; padding: 8px 6px; }
 /* What one message sent. Its table stands on a ground of its own, and there is no other edge or ground in it. */
 .helpers-mission { flex: none; margin-bottom: 4px; padding: 0 6px; border-radius: 14px; transition: background-color var(--changes) var(--lands); }
-.helpers-mission.opened { --lifts: var(--kind); --ground: var(--kind); background: var(--kind); }
+.helpers-mission.helpers-opened { --lifts: var(--kind); --ground: var(--kind); background: var(--kind); }
 .helpers-of { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 10px; border-radius: 10px; font: var(--interface); color: var(--words3); text-align: left; }
-.helpers-mission:not(.opened) > .helpers-of:hover { background: var(--soft); --ground: color-mix(in srgb, var(--words) 9%, var(--page)); }
+.helpers-mission:not(.helpers-opened) > .helpers-of:hover { background: var(--soft); --ground: color-mix(in srgb, var(--words) 9%, var(--page)); }
 .helpers-of > .arrow { flex: none; display: grid; transition: transform var(--unrolls) var(--lands); }
 .helpers-of[aria-expanded="true"] > .arrow { transform: rotate(90deg); }
 .helpers-of-name { flex: 1; font: var(--name); color: var(--words); }
@@ -45,6 +45,7 @@
 /* A narrow list has the sign of each computer, and the pills over it say which one that is. */
 @container pane (max-width: 500px) {
   .helpers-table { --line-on: 20px; }
+  .helpers-line, .helpers-cols { gap: 10px; }
   .helpers-on :is(.computer-name, .fades), .helpers-col-on { visibility: hidden; }
 }
 /* What one can do for it comes with the pointer, over the end of the line. */

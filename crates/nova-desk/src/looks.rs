@@ -110,7 +110,14 @@ impl Desk {
 
     /// Its model for who points at it, and the name of its program as long as nobody has said one.
     pub fn runs_as(&self, id: ThingId) -> String {
-        let Some((agent, model)) = self.agent_and_model(id) else { return String::new() };
+        let Some(it) = self.thing(id) else { return String::new() };
+        // Whoever is at it may be another one than who answered last.
+        let other = |who: &&Pick| it.busy() && it.answers.as_ref().is_some_and(|it| it.agent != who.agent);
+        let known = match it.at_it.as_ref().filter(other) {
+            Some(who) => Some((who.agent.clone(), who.model.as_ref().map(|it| self.model_called(id, it)))),
+            None => self.agent_and_model(id),
+        };
+        let Some((agent, model)) = known else { return String::new() };
         model.unwrap_or_else(|| self.agent_called(id, &agent))
     }
 
