@@ -1,6 +1,9 @@
 //! The few words Nova writes itself: names, what is happening, what came of it.
 
-use crate::turn::{LEFT_LONG, LEFT_NOW, WITH_IT};
+use crate::{
+    memory, rooms,
+    turn::{LEFT_LONG, LEFT_NOW, WITH_IT},
+};
 use nova_model::{
     Answer, AskKind, AskState, AtLimit, Body, Call, CallState, Ended, HELPER, Item, Lacks, Mark, Pick, RunId, Said,
     Sent, TRIES, Thing, ThingId, Tool, Who, Why, Work, by_name, first_line, first_name, given_name, own_name,
@@ -10,6 +13,7 @@ use nova_model::{
 pub use nova_model::{NEW, clip};
 use nova_store::{Result, Write};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 /// What is said to an agent that ended in the middle of something.
@@ -246,12 +250,26 @@ const SUMMARY: &str = "summary";
 struct Summary {
     text: String,
     until: u64,
+    /// The sentences that were remembered and that its agent had heard by then: they can stand in it.
+    #[serde(default)]
+    heard: HashSet<Uuid>,
 }
 
 pub fn sums_up(w: &mut Write, thing: ThingId, mut text: String) -> Result<()> {
     both_ends(&mut text, MOST / SUMMED);
     let until = w.last(thing)?;
-    w.keep(SUMMARY, thing.0, Some(&Summary { text, until }))
+    let heard = memory::heard_here(w, thing)?;
+    w.keep(SUMMARY, thing.0, Some(&Summary { text, until, heard }))
+}
+
+/// This sentence is gone, or says something else now.
+pub fn forgets_summaries_with(w: &mut Write, sentence: Uuid) -> Result<()> {
+    for (thing, it) in w.all_kept::<Summary>(SUMMARY)? {
+        if it.heard.contains(&sentence) {
+            forgets_summary(w, ThingId(thing))?;
+        }
+    }
+    Ok(())
 }
 
 /// The person took something back that may stand in it.
@@ -277,8 +295,12 @@ pub fn before_with_tools(w: &Write, thing: ThingId, after: u64, room: usize) -> 
     }
     let (n, next) = (first.n, all.first().map_or(0, |it| it.n + 1));
     let mut began = talk(thing, [first], usize::MAX).says;
-    // Who came into a room later has not heard what went before, and it stands in there.
+    // Who came into a room has not heard all that its agent noted.
     let summary = w.kept::<Summary>(SUMMARY, thing.0)?.filter(|it| after == 0 && it.until > n);
+    let summary = match summary {
+        Some(it) if rooms::table(w, thing)?.is_none() && memory::all_hold(w, &it.heard)? => Some(it),
+        _ => None,
+    };
     if let Some(mut it) = summary {
         both_ends(&mut it.text, room / SUMMED);
         began = format!("{began}\n\n{}", crate::tools::data("what the last agent noted of it", &it.text));

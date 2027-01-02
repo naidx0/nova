@@ -20,7 +20,7 @@ pub enum Reason {
     Newer,
     /// Another account is signed in than the one that this session was with.
     OtherAccount,
-    /// Something in what was said before is not taken: thinking of another one, a result without its call, a picture.
+    /// Something in what was said before is not taken: thinking of another one, a result without its call.
     History,
     /// A picture or a PDF is not taken. Whether it came with the message or lies in what was said before, the engine knows.
     File,
@@ -90,7 +90,7 @@ const SIGNED_OUT: [&str; 19] = [
     "token revoked",
 ];
 
-const HISTORY: [&str; 27] = [
+const HISTORY: [&str; 17] = [
     "tool use concurrency",
     "tool_result",
     "tool_use",
@@ -108,6 +108,9 @@ const HISTORY: [&str; 27] = [
     "encrypted content",
     "encrypted_content",
     "unprocessable by the model",
+];
+
+const FILE: [&str; 8] = [
     "could not process image",
     "image in the conversation",
     "image was too large",
@@ -116,9 +119,10 @@ const HISTORY: [&str; 27] = [
     "pdf too large",
     "pdf is password protected",
     "pdf file was not valid",
-    "input_schema",
-    "invalid schema for function",
 ];
+
+/// How a connected tool is described. It is the same after a fresh start, and the person has to know which one.
+const TOOL: [&str; 2] = ["input_schema", "invalid schema for function"];
 
 const SILENT: [&str; 13] = [
     "mid-response",
@@ -192,6 +196,8 @@ impl Reason {
             _ if is_out(said) || ended(said).is_some() => Self::SignedOut,
             _ if has(&["api key", "api_key", "apikey"]) => Self::Other,
             _ if status == Some(401) || has(&SIGNED_OUT) => Self::SignedOut,
+            None | Some(400 | 422) if has(&TOOL) => Self::Other,
+            None | Some(400 | 422) if has(&FILE) => Self::File,
             None | Some(400 | 422) if has(&HISTORY) => Self::History,
             // Before the connection: what broke off in the middle may have done something already.
             _ if has(&SILENT) && !has(&["error sending request"]) => Self::Silent,
@@ -238,6 +244,7 @@ impl Reason {
         match self {
             Self::TooLong => format!("This session is too long for {label}."),
             Self::History => format!("{label} couldn't read this session's history."),
+            Self::File => format!("{label} couldn't read this file."),
             Self::Silent => "The response broke off.".into(),
             Self::SignedOut => match ended(said) {
                 Some(plan) => format!("{OUT_OF}{}.", crate::service(plan)),
@@ -259,8 +266,11 @@ impl Reason {
 }
 
 /// Whether its program will never make the memory of this session shorter, whatever else is in order.
-pub fn never_shorter(_said: &str) -> bool {
-    false
+pub fn never_shorter(said: &str) -> bool {
+    let low = said.to_lowercase();
+    ["not enough messages to compact", "nothing to compact", "already compacted", "too little in it"]
+        .iter()
+        .any(|it| low.contains(it))
 }
 
 /// The plan whose sign-in is over, as OMP says that. Of a key that one gave it in another way these words are right.
@@ -278,7 +288,7 @@ pub fn plainly(said: &str) -> String {
         let says = whole["error"]["message"].as_str().or(whole["message"].as_str())?;
         Some(format!("{}{says}", &said[..at]))
     });
-    let said = by_name(body.as_deref().unwrap_or(said));
+    let said = by_name(&at_home(body.as_deref().unwrap_or(said)));
     let (mut out, mut before) = (String::with_capacity(said.len()), String::new());
     for word in said.split_inclusive(char::is_whitespace) {
         let bare = word.trim_end();
@@ -300,9 +310,40 @@ pub fn plainly(said: &str) -> String {
     out
 }
 
+const HOMES: [&str; 3] = ["/Users/", "/home/", "\\Users\\"];
+
+/// The folder of a person itself has nothing but their name, and a name can be of two words. What lies in it is called by its
+/// own name afterwards.
+fn at_home(said: &str) -> String {
+    let (mut out, mut rest) = (String::with_capacity(said.len()), said);
+    while let Some((at, home)) = HOMES.iter().filter_map(|it| Some((rest.find(it)?, it.len()))).min() {
+        let (before, after) = (&rest[..at], &rest[at + home..]);
+        let word =
+            |from: &str| from.find(|c: char| c.is_whitespace() || "/\\'\"`<>|&;:,()".contains(c)).unwrap_or(from.len());
+        let (first, mut end) = (word(after), word(after));
+        // The next words belong to it when they begin large.
+        while let Some(more) = after[end..].strip_prefix(' ').filter(|it| it.starts_with(char::is_uppercase)) {
+            end += 1 + word(more);
+        }
+        let inside = after[end..].strip_prefix(['/', '\\']).is_some_and(|it| it.starts_with(char::is_alphanumeric));
+        if inside && end == first {
+            out.push_str(&rest[..at + home + end]);
+        } else {
+            let drive = before.strip_suffix(':').filter(|it| it.ends_with(|c: char| c.is_ascii_alphabetic()));
+            out.push_str(drive.map_or(before, |it| &it[..it.len() - 1]));
+            out.push('~');
+            // A full stop behind it is none of the name.
+            let name = after[..end].trim_end_matches('.');
+            out.push_str(&after[name.len()..end]);
+        }
+        rest = &after[end..];
+    }
+    out + rest
+}
+
 /// A path without the name of whoever's folder it lies in: `~/shop/main.rs`.
 fn homeless(word: &str) -> Option<String> {
-    let (at, home) = ["/Users/", "/home/", "\\Users\\"].iter().find_map(|it| Some((word.find(it)?, it.len())))?;
+    let (at, home) = HOMES.iter().find_map(|it| Some((word.find(it)?, it.len())))?;
     let after = &word[at + home..];
     let end = after.find(['/', '\\']).unwrap_or_else(|| after.trim_end_matches(|c: char| !c.is_alphanumeric()).len());
     // "C:" stands before it on Windows.

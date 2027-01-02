@@ -5,7 +5,7 @@ use super::*;
 use crate::accounts::plain;
 use nova_link::Stream;
 use nova_model::{
-    Body, HostId, Person, PersonId, Who, Work, Workspace,
+    Body, HostId, Person, PersonId, Who, Why, Work, Workspace,
     rooms::{DoRoom, See, SharedIs},
 };
 use rooms::{ANOTHER, Grant};
@@ -18,6 +18,21 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 pub fn forbidden() -> No {
     no(NoCode::Forbidden, "This isn't shared in this session.")
+}
+
+/// Instead of why the account of the owner was refused.
+const NOT_FOR_GUESTS: &str = "The agent couldn't continue.";
+
+/// Who is signed in, and what they pay for.
+fn is_of_the_account(it: &nova_model::Ended) -> bool {
+    use nova_model::Reason;
+    let Why::Failed(words) = &it.why else { return matches!(it.why, Why::Limit { .. }) };
+    let of = |reason| {
+        use Reason::{Limit, NoModel, NoPlan, OtherAccount, SignedOut};
+        [Limit, NoModel, NoPlan, OtherAccount, SignedOut].contains(&reason)
+    };
+    // An engine from before wrote no reason beside it.
+    it.reason.is_some_and(of) || of(Reason::of(None, words)) || words == nova_model::WHICH_ACCOUNT
 }
 
 /// The one who sits at a window that came in by an invitation.
@@ -368,7 +383,10 @@ impl Guest {
                     it.read = None;
                     // They come from what a command printed, with the command.
                     it.numbers.clear();
-                    // Why the account of the owner was refused is theirs.
+                    // What the account of the owner has or lacks is theirs.
+                    if is_of_the_account(it) {
+                        it.why = Why::Failed(NOT_FOR_GUESTS.into());
+                    }
                     it.reason = None;
                     // It names the files of steps from before they came. Each step says for itself what it did.
                     it.plan = None;

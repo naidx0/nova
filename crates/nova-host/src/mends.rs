@@ -1,9 +1,9 @@
 //! A request that its model refused, and what Nova does about it by itself: each thing once for one message, and then it asks.
-//! What it did for that message stays until a turn goes well, so neither a press nor another engine does it twice.
+//! What it did for that message stays until that one goes well, so neither a press nor another engine does it twice.
 
-use crate::{rooms, words, words::GO_ON};
+use crate::{rooms, turn, words, words::GO_ON};
 use nova_agents::Event;
-use nova_model::{Body, Fill, Item, ItemId, Reason, ThingId, Tool};
+use nova_model::{Body, Fill, Item, ItemId, Reason, Sent, ThingId, Tool, Why};
 use nova_store::{Result, Write};
 use serde::{Deserialize, Serialize};
 
@@ -27,12 +27,27 @@ const MENDS: &str = "mends";
 #[derive(Serialize, Deserialize)]
 struct Mended {
     item: ItemId,
+    /// What was done is about the memory of this one.
+    #[serde(default)]
+    agent: String,
     did: Vec<Mend>,
     /// Its agent had done something for it already.
     began: bool,
     /// The memory is still to be made shorter before it goes.
     #[serde(default)]
     due: bool,
+    /// It could not be made shorter, and nobody knows why.
+    #[serde(default)]
+    failed: bool,
+    /// Another message had a turn since. What goes on where that one stopped is not about this.
+    #[serde(default)]
+    passed: bool,
+}
+
+impl Mended {
+    fn is_for(&self, item: &Item) -> bool {
+        self.item == item.id || !self.passed && matches!(&item.body, Body::Said(said) if said.text == GO_ON)
+    }
 }
 
 /// What a turn has done so far. Nova's own tools are in there too, which its rows do not show as calls.
@@ -50,7 +65,11 @@ impl Done {
     pub fn by(event: &Event) -> Self {
         match event {
             Event::Call { call, .. } if matches!(call.tool, Tool::Read | Tool::Search | Tool::Web) => Self::Looked,
-            Event::Call { .. } | Event::Helper { .. } | Event::Ask { .. } | Event::Question { .. } => Self::Changed,
+            Event::Call { .. }
+            | Event::Helper { .. }
+            | Event::Told { .. }
+            | Event::Ask { .. }
+            | Event::Question { .. } => Self::Changed,
             _ => Self::Nothing,
         }
     }
@@ -68,42 +87,118 @@ pub struct Can {
 /// The one thing to do now for the message that this turn was for. None: it is the turn of the person.
 pub fn next(w: &mut Write, item: &Item, done: Done, reason: Reason, can: Can) -> Result<Option<Mend>> {
     let Body::Said(said) = &item.body else { return Ok(None) };
-    let before = w.kept::<Mended>(MENDS, item.thing.0)?.filter(|it| it.item == item.id || said.text == GO_ON);
-    let mut did = before.as_ref().map(|it| it.did.clone()).unwrap_or_default();
+    let before = w.kept::<Mended>(MENDS, item.thing.0)?.filter(|it| it.is_for(item));
+    let agent = said.pick.as_ref().map(|it| it.agent.clone()).unwrap_or_default();
+    let mut did = before.as_ref().filter(|it| it.agent == agent).map(|it| it.did.clone()).unwrap_or_default();
     let began = done > Done::Nothing || before.is_some_and(|it| it.began);
-    // In a room others would be told what one of them has heard, so nothing begins anew there by itself.
-    let anew = || Ok(Some(Mend::Anew).filter(|_| matches!(rooms::table(w, item.thing), Ok(None))));
-    let mend: Result<Option<Mend>> = match reason {
-        Reason::TooLong if can.shorten && !did.contains(&Mend::Shorter) => Ok(Some(Mend::Shorter)),
-        Reason::TooLong | Reason::History => anew(),
-        Reason::Silent if done < Done::Changed => Ok(Some(Mend::Again)),
-        _ => Ok(None),
+    // Behind `/` nothing can tell its agent that it had begun. And another agent that is to go on here has all of it.
+    if began && said.text.starts_with('/') || turn::is_handed_over(w, item.thing)? {
+        return Ok(None);
+    }
+    let mend = match reason {
+        Reason::TooLong if can.shorten && !did.contains(&Mend::Shorter) => Some(Mend::Shorter),
+        Reason::TooLong | Reason::History if can.tell && !is_shared(w, item.thing)? => Some(Mend::Anew),
+        Reason::Silent if done < Done::Changed => Some(Mend::Again),
+        _ => None,
     };
-    let Some(mend) = mend?.filter(|it| !did.contains(it)) else { return Ok(None) };
+    let Some(mend) = mend.filter(|it| !did.contains(it)) else { return Ok(None) };
     did.push(mend);
-    w.keep(MENDS, item.thing.0, Some(&Mended { item: item.id, did, began, due: mend == Mend::Shorter }))?;
+    let due = mend == Mend::Shorter;
+    let it = Mended { item: item.id, agent, did, began, due, failed: false, passed: false };
+    w.keep(MENDS, item.thing.0, Some(&it))?;
     Ok(Some(mend))
 }
 
-/// Whether its memory is to be made shorter before this message goes.
-pub fn is_due(w: &Write, item: &Item) -> Result<bool> {
-    Ok(w.kept::<Mended>(MENDS, item.thing.0)?.is_some_and(|it| it.due && it.item == item.id))
+/// In a room others would be told what one of them has heard, so nothing begins anew there by itself.
+fn is_shared(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(rooms::table(w, thing)?.is_some())
 }
 
-pub fn waits(w: &Write, thing: ThingId) -> Result<bool> {
-    Ok(w.kept::<Mended>(MENDS, thing.0)?.is_some_and(|it| it.due))
+/// A picture or a PDF that the message brings would be refused once more, and one from before goes with the history.
+pub fn of_file(w: &Write, item: Option<ItemId>) -> Result<Reason> {
+    let item = item.map_or(Ok(None), |it| w.item(it))?;
+    let is = |it: &String| nova_changes::is_picture(it) || it.to_lowercase().ends_with(".pdf");
+    let brings = matches!(item.map(|it| it.body), Some(Body::Said(said)) if said.files.iter().any(is));
+    Ok(if brings { Reason::File } else { Reason::History })
 }
 
-/// It is shorter now, or cannot be made so. Then the next thing is to begin anew, and gives whether that is for this message.
-pub fn was_due(w: &mut Write, thing: ThingId, shorter: bool) -> Result<bool> {
-    let Some(mut it) = w.kept::<Mended>(MENDS, thing.0)?.filter(|it| it.due) else { return Ok(false) };
+/// Whether its memory is to be made shorter before this message goes. Another agent has none yet that could be too long.
+pub fn is_due(w: &mut Write, item: &Item, agent: &str) -> Result<bool> {
+    if !w.kept::<Mended>(MENDS, item.thing.0)?.is_some_and(|it| it.due && it.item == item.id) {
+        return Ok(false);
+    }
+    if w.talk(item.thing, agent)?.0.is_some() {
+        return Ok(true);
+    }
+    was_due(w, item.thing, Came::Shorter, false)?;
+    Ok(false)
+}
+
+/// The message that waits until its memory is shorter. One that the person took back waits for nothing.
+pub fn waits(w: &Write, thing: ThingId) -> Result<Option<ItemId>> {
+    let Some(it) = w.kept::<Mended>(MENDS, thing.0)?.filter(|it| it.due) else { return Ok(None) };
+    let waits = |it: &Item| matches!(&it.body, Body::Said(said) if said.sent == Sent::Waiting);
+    Ok(w.item(it.item)?.filter(waits).map(|it| it.id))
+}
+
+/// The message that goes again stands before all others.
+pub fn is_first(w: &Write, thing: ThingId) -> Result<Option<ItemId>> {
+    Ok(w.kept::<Mended>(MENDS, thing.0)?.map(|it| it.item))
+}
+
+/// What came of making it shorter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Came {
+    Shorter,
+    /// Its agent cannot.
+    Never,
+    /// It did not come about, for a reason that is over in a while. It is still to be done.
+    NotNow,
+    /// The same, and nobody knows the reason. The second time in a row its agent cannot.
+    Odd,
+}
+
+impl Came {
+    /// What the end of that turn says of it. `reason`: when its driver knows it.
+    pub fn of(why: &Why, reason: Option<Reason>) -> Self {
+        let words = match why {
+            Why::Done => return Self::Shorter,
+            Why::Failed(words) => words,
+            _ => return Self::NotNow,
+        };
+        match reason.unwrap_or_else(|| Reason::of(None, words)) {
+            Reason::TooLong | Reason::History | Reason::File => Self::Never,
+            Reason::Other if nova_model::never_shorter(words) => Self::Never,
+            Reason::Other => Self::Odd,
+            _ => Self::NotNow,
+        }
+    }
+}
+
+/// Its agent was asked for that. When it cannot, the next thing is to begin anew. `tell`: as in `Can`.
+pub fn was_due(w: &mut Write, thing: ThingId, came: Came, tell: bool) -> Result<Next> {
+    let Some(mut it) = w.kept::<Mended>(MENDS, thing.0)?.filter(|it| it.due) else { return Ok(Next::Goes) };
+    if came == Came::NotNow || came == Came::Odd && !it.failed {
+        it.failed |= came == Came::Odd;
+        w.keep(MENDS, thing.0, Some(&it))?;
+        return Ok(Next::Ends);
+    }
     it.due = false;
-    let anew = !shorter && !it.did.contains(&Mend::Anew) && rooms::table(w, thing)?.is_none();
+    let anew = came != Came::Shorter && tell && !it.did.contains(&Mend::Anew) && !is_shared(w, thing)?;
     if anew {
         it.did.push(Mend::Anew);
     }
     w.keep(MENDS, thing.0, Some(&it))?;
-    Ok(anew)
+    Ok(if anew { Next::Anew } else { Next::Goes })
+}
+
+/// What happens with the message that waited for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    Goes,
+    Anew,
+    /// It ends with that reason, and its memory stays.
+    Ends,
 }
 
 /// It begins without its memory of this session.
@@ -118,13 +213,16 @@ pub fn anew(w: &mut Write, thing: ThingId, agent: &str, label: &str, says: bool)
 }
 
 /// A turn is over. `item`: the message that it was for. `well`: and nothing is left to do for it.
-pub fn over(w: &mut Write, thing: ThingId, _item: Option<ItemId>, well: bool) -> Result<()> {
-    if !well {
-        return Ok(());
-    }
-    match w.kept::<Mended>(MENDS, thing.0)? {
-        Some(_) => w.keep::<Mended>(MENDS, thing.0, None),
-        None => Ok(()),
+pub fn over(w: &mut Write, thing: ThingId, item: Option<ItemId>, well: bool) -> Result<()> {
+    let Some(mut it) = w.kept::<Mended>(MENDS, thing.0)? else { return Ok(()) };
+    let Some(item) = item.map_or(Ok(None), |it| w.item(it))? else { return Ok(()) };
+    match it.is_for(&item) {
+        true if well => w.keep::<Mended>(MENDS, thing.0, None),
+        false if !it.passed => {
+            it.passed = true;
+            w.keep(MENDS, thing.0, Some(&it))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -196,7 +294,7 @@ pub fn fills(w: &mut Write, thing: ThingId, agent: &str, fill: &Fill) -> Result<
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use nova_model::{Kind, Pick, Said, Sent, TAKES_OVER, Thing, Who, WorkspaceId};
+    use nova_model::{Kind, Pick, Said, TAKES_OVER, Thing, Who, WorkspaceId};
     use nova_store::{Keep, Store};
 
     const ALL: Can = Can { shorten: true, tell: true };

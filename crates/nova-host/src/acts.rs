@@ -729,6 +729,7 @@ pub fn perform(
         }
         Act::Forget { id, at } => {
             let there = w.memory(*id)?.is_some();
+            memory::leaves(w, *id)?;
             if there {
                 w.delete_memory_at(*id, *at)?;
             }

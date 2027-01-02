@@ -730,6 +730,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .if-narrow { display: none; }
 @container pane (max-width: 700px) { .if-wide { display: none; } .if-narrow { display: inline; } }
 .goes-on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.talk-row.goes-on { padding-top: 12px; }
 /* Copy and the time reach 9 under the last row. */
 .goes-on.after-told { padding-top: 17px; }
 .goes-on-says { color: var(--words2); }

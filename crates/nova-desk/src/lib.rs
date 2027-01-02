@@ -4893,7 +4893,7 @@ fn plainly(mut down: Down) -> Down {
                 }
             }
         }
-        Down::Items { items, .. } => {
+        Down::Items { items, .. } | Down::Got { got: Ok(Got::Older { items, .. }), .. } => {
             for item in items {
                 if let Body::Ended(nova_model::Ended { why: nova_model::Why::Failed(words), .. }) = &mut item.body {
                     plain(words);

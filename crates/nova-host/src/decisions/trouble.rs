@@ -84,6 +84,7 @@ enum Then {
 /// What a driver says when its program is not there.
 const NOT_HERE: &str = "isn't installed on this computer";
 const OUT: &str = "You're signed out.";
+const RETRY: &str = "Retry";
 
 /// Why a turn ended, and the reason beside it. What a driver says of a request comes with its reason (`known`) and in plain
 /// words. What was said elsewhere, say while its program started, gets both here. Nova's own words stay as they are.
@@ -389,7 +390,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let label = info.as_ref().map_or(it.agent.as_str(), |i| &i.label).to_owned();
         let out = info.as_ref().is_some_and(|i: &AgentInfo| i.signed_in == Some(false));
         let gone = matches!(&it.why, Why::Failed(words) if words.contains(NOT_HERE));
-        let again = (Way::new("Try again", Does::Back), Deed::Resume);
+        let again = (Way::new(RETRY, Does::Back), Deed::Resume);
         let leave = (Way::new(LEAVE, Does::Back), Deed::Nothing);
         let plan = it.plan(&thing).filter(|_| help.no_model);
         let agent_card = |w: &mut Write, plan: Option<&str>, title: &str, then, until, ways| {
@@ -520,20 +521,20 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             ("Nova can't tell if your message arrived", send, Does::Back)
         } else if nova_model::folder_gone(&words).is_some() {
             ("The folder no longer exists", "Choose a folder", Does::Folder)
-        } else if matches!(reason, Reason::TooLong | Reason::History) {
-            (&*said, "Retry", Does::Back)
+        } else if matches!(reason, Reason::TooLong | Reason::History | Reason::File) {
+            (&*said, RETRY, Does::Back)
         } else if reason == Reason::Silent {
             (&*said, "Resume", Does::Back)
         } else if reason == Reason::NoModel {
             ("You don't have access to this model", "Choose another model", Does::Model)
         } else if reason == Reason::Offline {
-            ("No connection", "Try again", Does::Back)
+            ("No connection", if states.contains(&Some(Sent::NotSent)) { send } else { RETRY }, Does::Back)
         } else if states.contains(&Some(Sent::NotSent)) {
             ("Your message wasn't sent", send, Does::Back)
         } else if it.why == Why::CutOff {
             ("This was interrupted", "Go on", Does::Back)
         } else {
-            ("The agent couldn't continue", "Retry", Does::Back)
+            ("The agent couldn't continue", RETRY, Does::Back)
         };
         let words = if title == said { String::new() } else { words };
         let mut card = Decision::new(of_thread(it.thing), SOURCE, title, words, w.now);
@@ -674,6 +675,16 @@ fn with_agent(
     card.holds = true;
     let (choices, deeds) = ways.into_iter().unzip();
     card.choices = choices;
+    // A message that did not go has a button of its own for that, and here it is called the same.
+    let mut unsent = waits.iter().flat_map(|(_, items)| items).peekable();
+    let is = |id: &ItemId| -> Result<bool> {
+        Ok(matches!(w.item(*id)?.map(|it| it.body), Some(Body::Said(said)) if said.sent == Sent::NotSent))
+    };
+    if unsent.peek().is_some() && unsent.map(is).collect::<Result<Vec<_>>>()?.into_iter().all(|it| it) {
+        for way in card.choices.iter_mut().filter(|it| it.label == RETRY) {
+            way.label = nova_model::SEND_IT_AGAIN.into();
+        }
+    }
     w.keep(WAITS, it.thing.0, Some(&Waiting::Card { id }))?;
     put_card(w, card, Behind { deeds, waits, targets, ..Behind::default() })
 }
@@ -911,7 +922,7 @@ pub(super) fn stands(w: &Write, card: &Decision) -> Result<bool> {
     Ok(false)
 }
 
-/// Takes back what "Try again" sent, as long as it waits or is at work, and nothing that was said there since. Gives the
+/// Takes back what "Retry" sent, as long as it waits or is at work, and nothing that was said there since. Gives the
 /// threads where there was something, which stand at the card again.
 pub(super) fn take_back(w: &mut Write, card: &mut Decision, behind: &mut Behind) -> Result<Vec<ThingId>> {
     let mut waits = vec![];

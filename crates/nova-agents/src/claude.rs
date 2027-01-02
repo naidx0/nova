@@ -985,7 +985,7 @@ impl Speak for Speaks {
                 }
                 // The first thing after it, in the place of the person: what all of it came to.
                 if std::mem::take(&mut self.sums) && line["isSynthetic"] == true {
-                    desk.sums_up(&words::whole(&line["message"]["content"]));
+                    desk.sums_up(summed(&words::whole(&line["message"]["content"])));
                 }
                 let result = line["tool_use_result"].take();
                 for block in list(&line["message"]["content"]) {
@@ -1669,6 +1669,17 @@ const TELLS: &str = "SendMessage";
 /// Since 2.1.358 what it says to the person between two steps has the form of a thought, and its line names those that are none.
 fn is_said(line: &Value, at: usize) -> bool {
     list(&line["narration_block_indexes"]).iter().any(|it| it.as_u64() == Some(at as u64))
+}
+
+/// What it noted of the talk, without what it says to itself around that: where its file lies, and how to go on.
+fn summed(words: &str) -> &str {
+    let words = match words.split_once('\n') {
+        Some((first, rest)) if first.starts_with("This session is being continued from a previous") => rest,
+        _ => words,
+    };
+    let ends = ["\nIf you need specific details from before", "\nPlease continue the conversation from where"];
+    let end = ends.iter().filter_map(|it| words.rfind(it)).min().unwrap_or(words.len());
+    words[..end].trim()
 }
 
 /// Told as a plan or a question, or of no interest to the person.
