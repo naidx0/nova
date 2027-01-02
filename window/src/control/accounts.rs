@@ -392,7 +392,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         used_up(d, at, &agent, under.clone()).map(|(_, says, does)| item(Icon::ArrowRight, says, move |n| does(n)));
     // The page is about the agents of this computer. One that is only at another is taken out of Nova from here.
     let last = match local {
-        true => Some(item(Icon::Cell, "Manage agents", super::connected::all_agents)),
+        true => Some(item(Icon::Agents, "Manage agents", super::connected::all_agents)),
         // Of an account there only that one can be meant, and it is removed there.
         false => id.is_empty().then(|| {
             let name = name.to_owned();

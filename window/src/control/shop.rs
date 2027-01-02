@@ -396,7 +396,7 @@ fn to_agents(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
     let just = have.iter().map(|row| connected::line(nova, page, *row)).find(|it| it.just);
     ui!(retain doc, at =>
         <button id="to-agents" class="shop-line" aria-label={marks::listed(&["Agents", says.as_deref().unwrap_or_default()])} on:click={Press::clone(&goes(Side::Agents))}>
-            <i class="shop-sign"><i:{Icon::Cell}/></i><b>"Agents"</b>
+            <i class="shop-sign"><i:{Icon::Agents}/></i><b>"Agents"</b>
             <span class="shop-logos">for (key, it) in logos.iter().copied().enumerate(), key = key { <i:{it}/> }</span>
             if let Some(it) = &just { <span class="shop-end good">{format!("{} connected", it.name)}<i:check/></span> }
             else if let Some(says) = &says { <span class="shop-end digits">{says}</span> }
@@ -490,7 +490,7 @@ fn others(nova: &Nova, page: &Page) -> Vec<Else> {
     let mut all: Vec<Else> = vec![
         ("add-skills", Icon::Skill, "Skill", connect::plugin_folder),
         ("add-mailbox", Icon::Inbox, "Email account", |n| connected::show(n, Step::Mailbox)),
-        ("add-agent", Icon::Cell, "Agent", |n| to(n, Side::Agents)),
+        ("add-agent", Icon::Agents, "Agent", |n| to(n, Side::Agents)),
         ("add-meetings", Icon::Mic, "Meetings folder", came::adds_meetings),
         ("setup-here", Icon::Globe, "Import from a browser", crate::pages::setup),
     ];
@@ -816,11 +816,14 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
         Side::Sites => opened(doc, at, icon(Icon::Globe), ("websites", "Websites", "Websites", ""), &[], |doc, at| {
             signed::rows(doc, at, nova)
         }),
-        Side::Agents => {
-            opened(doc, at, icon(Icon::Cell), ("agents", "Agents", "Agents", ""), &update_all(&nova.desk), |doc, at| {
-                roster::draw(doc, at, nova, page)
-            })
-        }
+        Side::Agents => opened(
+            doc,
+            at,
+            icon(Icon::Agents),
+            ("agents", "Agents", "Agents", ""),
+            &update_all(&nova.desk),
+            |doc, at| roster::draw(doc, at, nova, page),
+        ),
         Side::Computers => opened(
             doc,
             at,

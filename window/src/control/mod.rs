@@ -2327,7 +2327,7 @@ fn sign_of(list: List) -> Icon {
     match list {
         List::SetUp => Icon::Goal,
         List::Appearance => Icon::Half,
-        List::Agents => Icon::Cell,
+        List::Agents => Icon::Agents,
         List::Sessions => Icon::MessageSquare,
         List::Browser => Icon::Globe,
         List::Notifications => Icon::Bell,
