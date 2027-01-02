@@ -344,6 +344,11 @@ place of the 20 s in the table above.
   1,280 bytes loses those, and every word arrives.
 * Who lost an answer on a direct way sets that way aside. Later calls on it are left
   to the relay. Where the relay brings nobody for two seconds, one of them is let in.
+* Most computers have two direct ways or more. Who missed an answer on one calls again,
+  and that call can come first on another one that is as bad. So for five seconds after
+  a loss the calls on all direct ways are left to the relay, those not yet known as bad
+  for 20 s at first. Without that the first call in such a time took 13 s with two ways
+  and 33 s with three, with it 3.2 s.
 * Such a way counts again when a full packet went there and a full one came back, on
   a line that came in or on one that was opened here. The kit looks at that beside the
   line over the relay, at least once a minute. It is never tried in the place of the

@@ -911,21 +911,35 @@ struct Bad {
 }
 
 #[derive(Default)]
-struct Failed(Mutex<VecDeque<Bad>>);
+struct Failed {
+    ways: Mutex<VecDeque<Bad>>,
+    /// When an answer got lost last, or a greeting was not done in time.
+    missed: Mutex<Option<Instant>>,
+}
 
 impl Failed {
     fn ways(&self) -> MutexGuard<'_, VecDeque<Bad>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.ways.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn missed(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.missed.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// An answer got lost there.
     fn mark(&self, way: &TransportAddr) {
+        *self.missed() = Some(Instant::now());
         self.adds(Bad { way: way.clone(), ends: None, since: None });
     }
 
-    /// A greeting there was not done in time. Whoever called can have left in that moment. So the way counts again by itself, each
-    /// time a little later.
+    /// A greeting there was not done in time. Whoever called can have left in that moment. So the way counts again by itself.
     fn doubts(&self, way: &TransportAddr) {
+        *self.missed() = Some(Instant::now());
+        self.for_a_while(way);
+    }
+
+    /// Each time a little later.
+    fn for_a_while(&self, way: &TransportAddr) {
         const LONGEST: Duration = Duration::from_secs(300);
         let before = self.ways().iter().find(|it| it.way == *way).map(|it| it.ends);
         let lasts = match before {
@@ -958,19 +972,24 @@ impl Failed {
     /// brought nobody has only this way, and one of their calls is let in.
     fn leaves_to_relay(&self, way: &TransportAddr) -> bool {
         const BRINGS: Duration = Duration::from_secs(2);
-        let (mut ways, now) = (self.ways(), Instant::now());
-        if way.is_relay() {
+        let is_bad = |it: &Bad| it.way == *way && it.ends.is_none_or(|(end, _)| Instant::now() < end);
+        // Who just missed our answer calls again, and that call can come first on another of their addresses.
+        let missed = self.missed().is_some_and(|at| at.elapsed() < dial::SPARE + BRINGS);
+        if missed && !way.is_relay() && !self.ways().iter().any(is_bad) {
+            self.for_a_while(way);
+        }
+        let mut ways = self.ways();
+        let leaves = ways.iter_mut().find(|it| is_bad(it)).is_some_and(|it| {
+            // So much later it is another call.
+            let began = it.since.filter(|at| at.elapsed() <= 10 * BRINGS).unwrap_or_else(Instant::now);
+            it.since = Some(began);
+            began.elapsed() < BRINGS
+        });
+        if !leaves {
+            // It is taken here, and its copies on other ways come to nobody.
             ways.iter_mut().for_each(|it| it.since = None);
         }
-        let mut bad = ways.iter_mut().filter(|it| it.ends.is_none_or(|(end, _)| now < end));
-        let Some(Bad { since, .. }) = bad.find(|it| it.way == *way) else { return false };
-        let waited = since.map(|at| at.elapsed());
-        if waited.is_some_and(|it| it < BRINGS) {
-            return true;
-        }
-        *since = Some(now);
-        // So much later it is another call.
-        waited.is_none_or(|it| it > 10 * BRINGS)
+        leaves
     }
 }
 
