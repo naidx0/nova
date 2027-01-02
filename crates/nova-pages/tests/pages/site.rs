@@ -731,6 +731,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         ),
         // It says five times a second that it runs.
         "/beats" => page("<h1>Here</h1><script>setInterval(()=>fetch('/beat'),200)</script>"),
+        // It says each press, each tenth time that it draws, and whether it is seen.
+        "/lives" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><div style='height:3000px'>Here</div><script>const says=()=>fetch('/is-'+document.visibilityState);says();document.addEventListener('visibilitychange',says);onscroll=()=>fetch('/rolled');let n=0;const draws=()=>{if(!(++n%10))fetch('/drew');requestAnimationFrame(draws)};draws()</script>"),
         "/picture-late" => page("<h1>Words</h1><img src=/late.svg width=200 height=100 onload=\"document.title='it came'\">"),
         "/late.svg" => {
             std::thread::sleep(Duration::from_millis(500));

@@ -622,6 +622,12 @@ fn front(nova: &Nova) -> Option<ThingId> {
     of(nova, nova.desk.front())
 }
 
+/// Whether the large window shows one.
+pub fn any_in_front(nova: &Nova) -> bool {
+    let is_open = |view| of(nova, view).is_some_and(|it| seen(nova).open.contains_key(&it));
+    !nova.small && nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|p| is_open(p.view)))
+}
+
 /// A page with the sign-ins of agents, and none of the person's.
 fn is_agents(nova: &Nova, thing: ThingId) -> bool {
     address_of(nova, thing).is_some_and(|(_, profile)| profile == Profile::Agents)
