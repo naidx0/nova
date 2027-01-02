@@ -98,7 +98,7 @@ fn an_app_of_my_own_brings_slack_and_i_only_press_create_and_allow() {
     }
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(200.0);
-    for step in ["Sign in to Slack", "press Next, then Create", "Press Allow"] {
+    for step in ["Sign in to Slack", "click Next, then Create", "Click Allow"] {
         assert!(card.contains(step), "{card}");
     }
     says_of(&mut s, page, News::App(APP.into()));

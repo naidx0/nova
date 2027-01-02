@@ -244,7 +244,7 @@ fn a_program_that_opens_no_window_is_said_and_not_opened_again() {
     s.press(".question .pill:nth-child(1)");
     s.until("it opens", |s| s.says(".meant") == "Opening Ledger");
     s.window.nova.my::<Lending>().opening.hurries();
-    s.until("it is said", |s| s.text().contains("Ledger showed no window that Nova can lend."));
+    s.until("it is said", |s| s.text().contains("Ledger has no window Nova can use."));
     s.until("the person chooses", |s| s.says(".meant") == "You choose the window next.");
     s.run(400.0);
     s.press(".question .pill:nth-child(1)");
@@ -303,7 +303,7 @@ fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_ta
     });
     lies_open(&mut s, all);
     borrows(&mut s, "Stock list");
-    assert_eq!(s.says(".question .pill"), "Share window\nLend Shop for this session\nNot now");
+    assert_eq!(s.says(".question .pill"), "Share window\nShare Shop for this session\nNot now");
     s.press(".question .pill:nth-child(2)");
     s.until("it has it", |s| told(s).contains("lends it to you"));
     assert_eq!(names(&s), ["Stock list"]);
@@ -491,7 +491,7 @@ fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
     news(&mut s, News::Small(false));
     news(&mut s, News::Mouse(Some("to press \"Save\"".into())));
     s.until("it asks for the mouse", |s| s.says(".asked").contains("Let Nova use your mouse to press \"Save\"?"));
-    assert!(s.says(".question .why").starts_with("In \"Order form\", on the computer "), "{}", s.says(".question"));
+    assert!(s.says(".question .why").starts_with("In \"Order form\" on "), "{}", s.says(".question"));
     assert_eq!(s.says(".question .pill"), "Allow mouse\nNot now");
     assert_eq!(s.says(".lent-pill"), "Needs your mouseAllow mouse");
     s.until("its row says so", |s| s.all(".session.asks").len() == 1);
@@ -524,9 +524,9 @@ fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
     assert_eq!(s.says(".lent-pill"), "Nova is using this windowTake over");
 
     news(&mut s, News::Held(Holder::Person));
-    assert_eq!(s.says(".lent-pill"), "You have itLet it go on");
+    assert_eq!(s.says(".lent-pill"), "You're in controlHand back");
     news(&mut s, News::YourTurn("Type your name, then I go on.".into()));
-    assert_eq!(s.says(".lent-pill"), "Your turnLet it continue");
+    assert_eq!(s.says(".lent-pill"), "Your turnHand back");
     let _ = did(&mut s);
     s.press(".lent-pill button");
     assert_eq!(did(&mut s), ["give back"]);
@@ -577,7 +577,7 @@ fn a_window_that_i_took_waits_until_i_let_it_go_on() {
         s.window.nova.act(|d| d.stop(thing));
         s.until("it rests", |s| s.window.nova.desk.running().is_empty());
         s.run(100.0);
-        assert_eq!((s.says(".lent-pill"), did(&mut s)), ("You have itLet it go on".into(), vec![]));
+        assert_eq!((s.says(".lent-pill"), did(&mut s)), ("You're in controlHand back".into(), vec![]));
         let answer = if says {
             s.say("say Something else");
             "Something else"
@@ -1468,7 +1468,7 @@ fn cutting_a_refused_look_does_not_stop_the_one_using_the_tab() {
 fn a_tab_of_chrome_goes_to_the_talk_that_is_open() {
     let (mut s, thing) = start();
     let said = tab(&mut s, 1, "Till");
-    assert_eq!(s.says(".tab-line"), "May use TillStop sharing");
+    assert_eq!(s.says(".tab-line"), "Can use TillStop sharing");
     let line = s.one(".tab-line");
     let name = s.window.ui.attr(line, "aria-label").and_then(|it| it.text()).unwrap_or_default().into_owned();
     assert_eq!(name, "Till, a tab of Chrome", "whoever only hears it knows which one");
@@ -1486,7 +1486,7 @@ fn a_tab_of_chrome_goes_to_the_talk_that_is_open() {
     s.say("tool read {\"what\":\"Till\"}");
     // The first ten numbers are not those of a program that an agent runs.
     s.until("its agent works there", |_| said.lock().unwrap().iter().any(|w| w["id"].as_u64() > Some(9)));
-    s.until("the line says so", |s| s.says(".tab-line") == "Works on TillTake over");
+    s.until("the line says so", |s| s.says(".tab-line") == "Using TillTake over");
     assert_eq!(s.text().matches("Take over").count(), 1, "one, and nowhere else");
 
     s.press(".tab-does");
@@ -1494,9 +1494,9 @@ fn a_tab_of_chrome_goes_to_the_talk_that_is_open() {
     // As a page and a window: what I took stays mine after its turn, until I let it go on.
     s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     s.run(100.0);
-    assert_eq!(s.says(".tab-line"), "You have TillLet it go on");
+    assert_eq!(s.says(".tab-line"), "You're using TillHand back");
     s.press(".tab-does");
-    s.until("it is free", |s| s.says(".tab-line") == "May use TillStop sharing");
+    s.until("it is free", |s| s.says(".tab-line") == "Can use TillStop sharing");
 
     // One press ends it here, and Chrome is told.
     s.press(".tab-does");
@@ -1513,7 +1513,7 @@ fn what_only_the_person_can_do_in_a_tab_is_asked_once() {
     chrome(&mut s, 1, News::Held(nova_pages::Holder::Person));
     chrome(&mut s, 1, News::YourTurn { reason: nova_pages::Turn::SignIn, words: "Sign in, then I go on.".into() });
     s.until("the question", |s| s.says(".question").contains("Sign in, then I go on."));
-    s.until("the line gives way", |s| s.says(".tab-line") == "You have Till");
+    s.until("the line gives way", |s| s.says(".tab-line") == "You're using Till");
     s.run(250.0);
     s.press(".question .pill");
     s.until("the agent hears it", |s| s.text().contains(nova_desk::words::GO_ON));
@@ -1566,7 +1566,7 @@ fn what_was_lent_in_a_new_tab_ends_when_that_is_left_unused() {
     s.run(100.0);
     assert_ne!(s.window.nova.here(), Some(thing));
     let said = tab(&mut s, 1, "Till");
-    assert_eq!(s.says(".tab-line"), "May use TillStop sharing", "one sees it before the first word");
+    assert_eq!(s.says(".tab-line"), "Can use TillStop sharing", "one sees it before the first word");
     s.window.nova.act(|d| d.go(View::Thing(thing)));
     s.run(100.0);
     assert!(ended(&said), "an empty tab goes when it is left, and what it had is given back");
@@ -1801,7 +1801,7 @@ fn matching_windows_take_back_the_one_chosen_in_the_sheet() {
     s.press(".lent-pill button");
     assert_eq!(did(&mut s), ["take"]);
     news(&mut s, News::Held(Holder::Person));
-    assert_eq!(s.says(".lent-pill"), "You have itLet it go on");
+    assert_eq!(s.says(".lent-pill"), "You're in controlHand back");
     s.window.nova.act(|d| d.stop(thing));
 }
 

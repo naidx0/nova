@@ -133,7 +133,7 @@ impl Afar {
     }
 
     fn no(&mut self, id: u64, code: NoCode) {
-        self.answers(id, Err(No { code, words: "The no longer picture is.".into() }));
+        self.answers(id, Err(No { code, words: "The picture no longer exists.".into() }));
     }
 
     fn gives(&mut self, id: u64, at: u64, size: u64, bytes: &[u8]) {

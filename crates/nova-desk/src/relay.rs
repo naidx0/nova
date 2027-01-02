@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use crate::{Asked, Desk, Reach, Said, Show, View};
 
 pub const ELSEWHERE: &str = "Continue on another computer";
-pub const START_ELSEWHERE: &str = "Start on another computer";
+pub const START_ELSEWHERE: &str = "Start on\u{2026}";
 /// Before "Start now", where memory is what is missing.
 const MAY_SLOW: &str = "Other apps may slow down";
 /// Another computer gets room, or loses it, and nobody tells of that.

@@ -131,7 +131,7 @@ fn what_is_removed_comes_back_with_undo_and_the_menu_has_all_with_its_key() {
     s.press_with(second, PointerButton::Secondary);
     s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     let all = s.each(".pop:not(.closing) .mi");
-    let names = ["Send now", "Change", "Up", "Merge with previous", "Remove"];
+    let names = ["Send now", "Edit", "Up", "Merge with previous", "Remove"];
     assert!(all.len() == 5 && names.iter().zip(&all).all(|(name, it)| it.trim().starts_with(name)), "{all:?}");
     assert!(all.iter().zip(names).all(|(it, name)| it.trim().len() > name.len()), "each with its key: {all:?}");
     let up = s.all(".pop:not(.closing) .mi")[2];
@@ -638,7 +638,7 @@ fn new_words_that_came_too_late_stand_in_the_list_with_both_ways_out() {
     };
     stands(&mut s);
     let line = s.says(".waits-changed");
-    for says in ["Use the oat milk", "Edited, not sent", "Send", "Remove"] {
+    for says in ["Use the oat milk", "Edited, not sent", "Send", "Discard"] {
         assert!(line.contains(says), "{says}: {line}");
     }
     assert_eq!(lines(&s), ["Use the oat milk", "say One"], "over what waits");

@@ -188,7 +188,7 @@ fn a_file_that_is_gone_when_it_is_let_go_lies_nowhere_and_that_is_said() {
     lets_go(&mut s, to);
     s.run(400.0);
     assert_eq!((files(&s, other).len(), s.all(".carried").len()), (0, 0));
-    assert_eq!(s.window.nova.note(), Some("notes.md is not there any more."));
+    assert_eq!(s.window.nova.note(), Some("notes.md no longer exists."));
 }
 
 /// A session in a folder of its own whose answer made a file, and one before it, "Till on one page".

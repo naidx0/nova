@@ -5158,7 +5158,7 @@ fn pictures_of_inbox_actions() {
         card.rev += 2;
         card.came = match source {
             "github" => "GitHub CLI isn't signed in.",
-            "vercel" => "This no longer project is.",
+            "vercel" => "This project no longer exists.",
             _ => "The service only allows reading.",
         }
         .into();

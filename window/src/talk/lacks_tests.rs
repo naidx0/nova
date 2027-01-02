@@ -120,7 +120,7 @@ fn one_can_leave_the_browser_open_and_say_no_here() {
     s.say(&format!("tool find_tool {{\"words\":\"{}\"}}\nsay So", service.key));
     s.until("the offer", |s| !s.all(".lacks-yes").is_empty() && s.says(".answer").contains("So"));
     press(&mut s, ".lacks-yes");
-    s.until("the browser", |s| went(s) == 1 && s.says(".lacks").contains("Press Allow"));
+    s.until("the browser", |s| went(s) == 1 && s.says(".lacks").contains("Click Allow"));
     press(&mut s, ".lacks-no");
     s.until("it is offered again", |s| !s.all(".lacks-yes").is_empty());
     assert_ne!(s.window.nova.desk.servers()[0].works, Works::Yes);

@@ -500,7 +500,7 @@ mod tests {
         std::fs::write(folder(&s).join("rooms.json"), r#"{"title":"May"}"#).unwrap();
         s.until("its file", |s| asked(s).is_some_and(|it| it.contains("May")));
         let of_ = thing(&s);
-        let button = s.one(".inlay-ways [title='Open beside']");
+        let button = s.one(".inlay-ways [title='Open to the side']");
         s.window.ui.click(button);
         s.until("it stands there", |s| web_of(s).open.values().any(|it| it.whole.is_some()));
         let (it, url) = web_of(&s).open.iter().map(|(it, page)| (*it, page.address.clone())).next().unwrap();

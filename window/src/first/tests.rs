@@ -620,7 +620,7 @@ fn the_first_tab_leads_from_codex_to_omp_and_from_omp_to_codex() {
             omp(Some("19.9.0"), gpt),
             not_here("codex", "Codex"),
             "OMP is ready",
-            "Codex, not installed, works with a ChatGPT plan",
+            "Codex, not installed, uses your ChatGPT plan",
         ),
     ] {
         let mut s = Screen::with(|data| {

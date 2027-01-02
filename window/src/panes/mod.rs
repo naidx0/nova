@@ -753,7 +753,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             .chain(page.map(|it| {
                 pages::was_slow(nova, it).map(|says| item(Icon::Clock, says, move |n| pages::says_why(n, it)))
             }));
-    let (larger, fills) = if full { (Icon::Smaller, "Exit full size") } else { (Icon::Larger, "Expand pane") };
+    let (larger, fills) = if full { (Icon::Smaller, "Exit full size") } else { (Icon::Larger, "Full size") };
     let shared = thing.is_some_and(|it| rooms::of(nova, it).is_some());
     let people = thing.filter(|it| shared || rooms::local_session(nova, *it) && talks(nova, *it));
     // What it is, where it stands, and what ends it: three kinds of things, each by itself.

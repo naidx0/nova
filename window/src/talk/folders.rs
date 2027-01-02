@@ -766,7 +766,7 @@ mod finder_tests {
         assert_eq!(s.says(".models-none"), "No access to Documents.");
         s.takes_all();
         s.does(InputEvent::Text("~/nowhere".into()));
-        s.until("the disk answers", |s| s.says(".models-none") == "Can't find this folder.");
+        s.until("the disk answers", |s| s.says(".models-none") == "This folder doesn't exist.");
     }
 
     /// The hand is on Enter while the first walk through the disk goes on.

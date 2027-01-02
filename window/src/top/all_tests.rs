@@ -114,7 +114,7 @@ fn one_press_sweeps_the_tabs_that_nobody_needs_and_undo_has_them_back() {
     assert!(s.all("#note-undo").is_empty());
     s.press("#closed-tabs");
     s.run(300.0);
-    assert_eq!(s.says("#bring-back"), "Bring 4 back");
+    assert_eq!(s.says("#bring-back"), "Reopen 4");
     s.press("#bring-back");
     s.run(400.0);
     assert_eq!(s.window.nova.desk.tabs().iter().map(|it| it.id).collect::<Vec<_>>(), order);

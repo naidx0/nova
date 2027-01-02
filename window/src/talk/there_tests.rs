@@ -157,7 +157,7 @@ fn a_press_on_a_step_goes_to_the_very_place_or_says_what_to_do() {
     a.press("Bank");
     let (id, get) = a.asks().expect("Studio is asked");
     assert_eq!(get, Get::Show { thing: talk, what: InFront::Page(page) });
-    assert_eq!(a.hears(id, Ok(Got::Shown(None))), "Open on Studio now. Sign in there");
+    assert_eq!(a.hears(id, Ok(Got::Shown(None))), "Opened on Studio. Sign in there");
     assert_eq!(a.s.window.nova.desk.front(), front, "the page of a bank does not open here");
     a.press("Bank");
     let id = a.asks().unwrap().0;
@@ -373,10 +373,10 @@ fn that_the_computer_of_a_helper_is_away_stands_over_the_box_once() {
 /// These helpers of the session stand in line, and the first of them can begin on these computers.
 fn wait(a: &mut There, who: &[ThingId], rev: u64, lacks: Lacks, places: &[(HostId, &str, Option<&str>)]) {
     let talk = a.s.window.nova.desk.thing(a.talk).unwrap().clone();
-    let what = if lacks == Lacks::Memory { "memory" } else { "the processor" };
+    let what = if lacks == Lacks::Memory { "free memory" } else { "the processor" };
     let row = |(n, id): (usize, &ThingId)| {
         let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: None, effort: None }) };
-        let before = if n == 0 { String::new() } else { format!(", {n} before it") };
+        let before = if n == 0 { String::new() } else { format!(", {n} ahead") };
         Row::Thing(Thing {
             rev,
             from: Some(a.talk),
@@ -514,7 +514,7 @@ fn one_that_waits_starts_on_a_computer_with_room() {
     for wide in [400.0, 480.0, 1440.0] {
         a.s.window.ui.set_viewport(wide, 900.0, 1.0);
         a.s.run(400.0);
-        assert_eq!(a.s.each(&format!("{line} .helper-starts button")), ["Start now", "Start on another computer"]);
+        assert_eq!(a.s.each(&format!("{line} .helper-starts button")), ["Start now", "Start on\u{2026}"]);
         let [x, _, w, _] = a.s.rect(a.s.one(".box"));
         for it in a.s.all(&format!("{line} .helper-starts *")) {
             let it = a.s.rect(it);
@@ -563,7 +563,7 @@ fn whoever_waits_says_the_same_in_every_list() {
                 let it = within(a, what)[0];
                 a.s.rect(it)
             };
-            let before = if many == 1 { String::new() } else { format!(", {} before it", many - 1) };
+            let before = if many == 1 { String::new() } else { format!(", {} ahead", many - 1) };
             assert_eq!(text(&a, says), format!("Waiting for free memory{before}"), "{wide} {list}");
             let stood = [at(&mut a, says)[0], at(&mut a, name)[0]];
             a.s.over(last);
@@ -696,7 +696,12 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
     assert_eq!(a.s.each(".leaving-to .room-called"), ["Desk", "Attic", "Barn"]);
     assert_eq!(
         a.s.each(".leaving-to .room-more"),
-        ["Without .env and 3 more", "Includes server.key from its commits", "Codex isn't signed in there", "Away"]
+        [
+            ".env and 3 more won't be moved",
+            "Includes server.key from its commits",
+            "Codex isn't signed in there",
+            "Away"
+        ]
     );
     assert_eq!(a.s.says(".leaving .room-words"), "The plan stays on this computer.");
     assert_eq!(a.s.all(".leaving-to:disabled").len(), 2);

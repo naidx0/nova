@@ -1641,7 +1641,7 @@ mod lent_on_return {
             line.send(nova_link::Out::words(&done).expect("Done"));
             assert_eq!(posted.recv().await, Some(done));
         }
-        n.talks.remove(HERE).expect("Messages").leave();
+        n.talks.remove(HERE).expect("Talk").leave();
         line.end(None);
         n.leave();
         assert!(leaked.is_empty(), "a stale tab Turn crossed Welcome before Seen: {leaked:?}");
@@ -1919,7 +1919,7 @@ mod lent_on_return {
                 [vec![renamed.clone(), owner.clone()], vec![Lent { name: "Paid".into(), ..renamed }, owner.clone()]]
             );
             for road in [ROAD, OTHER] {
-                n.talks.remove(road).expect("Messages").leave();
+                n.talks.remove(road).expect("Talk").leave();
             }
             peer.closed().await;
             office.closed().await;
@@ -1952,7 +1952,7 @@ mod lent_on_return {
                 let seen = fence(&mut n, ROAD, to);
                 n.work();
                 assert_eq!(peer.through(seen).await, queued);
-                n.talks.remove(ROAD).expect("Messages").leave();
+                n.talks.remove(ROAD).expect("Talk").leave();
                 peer.closed().await;
                 n.leave();
             })

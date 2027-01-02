@@ -285,7 +285,7 @@ fn menu(nova: &mut Nova, thing: ThingId, at: Under, link: String, name: Option<S
     let out = link.contains("://") && !link.starts_with("file:") || local(&link).is_some();
     let what = if out { link.clone() } else { words::file_link(&link).0 };
     let file = (!out).then(|| link.clone());
-    let copies = item(Icon::Copy, if out { "Copy the address" } else { "Copy the path" }, move |n| {
+    let copies = item(Icon::Copy, if out { "Copy link" } else { "Copy path" }, move |n| {
         n.tell(format!("Copied {}", words::short_path(&what)));
         n.copy(what.clone());
     });

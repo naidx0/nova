@@ -780,7 +780,7 @@ impl Look<'_, '_> {
                 return Ok(());
             }
             Some((Why::Failed(words), _)) => self.wrong(it, with(words, 200), Some(&behind))?,
-            Some((Why::Limit { .. }, _)) => self.wrong(it, with("The plan's limit is reached.", 200), None)?,
+            Some((Why::Limit { .. }, _)) => self.wrong(it, with("Plan limit reached.", 200), None)?,
             Some((Why::Stopped, _)) | None => self.came(it, Came::Stopped),
             // Its agent may call that done or not. Nothing was, and it does not count for how often it may run.
             Some((Why::Done, _)) if needs => {

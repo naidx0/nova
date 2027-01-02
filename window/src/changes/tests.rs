@@ -1559,7 +1559,7 @@ fn a_pull_request_is_read_where_its_lines_are_and_answered_with_what_the_agent_s
     assert!(s.all(".ch-writes").is_empty());
     does(&mut s, 2, "Resolve");
     s.until("it is settled", |s| quiet(s, thing) && s.all(".ch-page .ch-talk").len() == 2);
-    assert!(s.says(".ch-page .ch-pull").contains("Show 1 settled"));
+    assert!(s.says(".ch-page .ch-pull").contains("Show 1 resolved"));
     // To all.
     does(&mut s, 0, "Reply");
     s.key(Key::Enter, NONE);
@@ -1600,7 +1600,7 @@ fn why_a_check_failed_stands_there_goes_to_the_agent_and_it_runs_again() {
     assert!(s.says(".ch-check").contains("ok 2 price"));
     does(&mut s, "Show less");
     assert!(!s.says(".ch-check").contains("ok 2 price"));
-    does(&mut s, "See it");
+    does(&mut s, "Open");
     assert_eq!(s.window.nova.went, [JOB_PAGE]);
     does(&mut s, "Ask agent to fix");
     let has = |s: &Screen, words: &str| s.all(".bubble").iter().any(|it| s.window.ui.text_content(*it).contains(words));
@@ -2337,7 +2337,7 @@ fn a_folder_without_a_history_gets_one_where_one_would_commit() {
     let (mut s, thing, work) =
         begin_with(Screen::new(), |work| fs::remove_dir_all(work.join(".git")).unwrap(), job, "It is there.");
     s.window.nova.act(|d| d.go(View::Changes(thing)));
-    s.until("why not", |s| s.says(".ch-bar").contains("no history yet"));
+    s.until("why not", |s| s.says(".ch-bar").contains("a Git repository yet"));
     s.shots("changes-no-history", &[(1440.0, 900.0)], 300.0);
     s.window.ui.set_viewport(1100.0, 900.0, 1.0);
     s.run(300.0);
@@ -2348,7 +2348,7 @@ fn a_folder_without_a_history_gets_one_where_one_would_commit() {
         "in the middle of two lines: {y} {h}, {at} {high}"
     );
     s.press(&format!("#changes-start-{thing}"));
-    s.until("it has one", |s| !s.says(".ch-bar").contains("no history yet"));
+    s.until("it has one", |s| !s.says(".ch-bar").contains("a Git repository yet"));
     assert!(work.join(".git").is_dir());
     s.window.ui.set_viewport(1100.0, 300.0, 1.0);
     s.run(200.0);

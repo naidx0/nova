@@ -822,7 +822,7 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
     let (mut first, mut ways) = (vec![], vec![]);
     if there && !stands.bad && !begins(d, at) {
         let name = it.name.clone();
-        first.push(way("usual", "Use for new sessions", move |n| {
+        first.push(way("usual", "Set as default", move |n| {
             links(n, |_, d| {
                 if let Some(h) = here(d) {
                     d.begin_with(h, &name)

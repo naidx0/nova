@@ -57,7 +57,7 @@ fn a_stop_that_arrives_late_leaves_what_began_since_and_says_so() {
     finds(&mut a);
     a.until("the first one hears it", |s| s.window.nova.note().is_some());
     a.run(400.0);
-    assert_eq!(a.says(".note"), "It had stopped. What runs there now continues.");
+    assert_eq!(a.says(".note"), "It had already finished. What's running now continues.");
     a.until("its Stop is there for that one", |s| button(s, it) == Round::Stop);
     notes("late-stop", &a.says(".note"));
     a.still("late-stop");
@@ -107,7 +107,7 @@ fn a_press_that_did_not_go_can_be_done_again() {
     s.run(400.0);
     assert_eq!(
         (s.says(".note span"), s.says("#note-undo")),
-        ("No response: named Kitchen anew".into(), "Do it now".into())
+        ("No response: renamed Kitchen".into(), "Do it now".into())
     );
     s.still("not-sent");
     s.press("#note-undo");

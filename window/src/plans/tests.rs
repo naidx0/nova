@@ -485,7 +485,7 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
     press(&mut shop, "Cancel");
     shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan resets at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
-    press(&mut shop, "Go on at ");
+    press(&mut shop, "Resume at ");
     shop.s.until("it says so", |s| s.says(&under).contains("Resumes automatically at "));
 }
 

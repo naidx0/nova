@@ -986,7 +986,7 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
         let screen = takes(&mut phone, &chat, &name, 0);
         assert_eq!(
             (&screen["model"], &screen["choosing"]["for_new"]),
-            (&chosen, &json!("Use for new sessions on this phone"))
+            (&chosen, &json!("Set as default on this phone"))
         );
         phone.press(json!({"action":"edit","thread":chat,"text":format!("say Hello {label}")}));
         assert_eq!(new(&mut phone).1, own, "{label}: only that chat has the other one");

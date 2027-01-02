@@ -115,7 +115,7 @@ fn one_browser_brings_what_it_has_with_one_press_and_says_what_came() {
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
     assert!(s.says("#set-chrome").contains("2 bookmarks, 1 site"), "{}", s.says("#set-chrome"));
-    assert!(s.says("#set-chrome").contains("sign in again"), "{}", s.says("#set-chrome"));
+    assert!(s.says("#set-chrome").contains("sign in to sites again"), "{}", s.says("#set-chrome"));
     assert!(marked(&s, "https://bread.example/") && marked(&s, "https://bread.example/loaf"));
     assert!(!s.all(".set-up").is_empty(), "it stays open, so that one sees it");
 }
@@ -154,7 +154,7 @@ fn everything_goes_through_all_browsers_that_are_here_and_says_the_sum() {
     // A site that both know is one.
     assert!(s.says("#set-all").contains("2 bookmarks, 2 sites"), "{}", s.says("#set-all"));
     assert!(s.says("#set-edge").contains("1 bookmark, 2 sites"));
-    assert_eq!(s.says(".set-up").matches("sign in again").count(), 1, "once for all of them");
+    assert_eq!(s.says(".set-up").matches("sign in to sites again").count(), 1, "once for all of them");
     assert!(marked(&s, "https://bread.example/") && marked(&s, "https://work.example/"));
     assert!(!marked(&s, "https://old.example/"));
 }
@@ -302,7 +302,7 @@ fn passwords_come_with_one_press_out_of_the_file_that_i_just_saved_and_then_the_
     });
     let all = signed::logins(&mut s.window.nova);
     opened(&mut s);
-    assert!(s.says("#set-passwords").contains("Opens Chrome"));
+    assert!(s.says("#set-passwords").contains("In Chrome"));
     asked(&mut s);
     assert_eq!(seen(&s.window.nova).brings.opened, [("Chrome", "chrome://password-manager/settings")]);
     assert_eq!(s.clipboard().as_deref(), Some("chrome://password-manager/settings"));
@@ -371,7 +371,7 @@ fn nova_looks_into_downloads_only_while_the_line_is_open() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     s.run(300.0);
     opened(&mut s);
-    assert!(s.all("#set-bring").is_empty() && s.says("#set-passwords").contains("Opens Chrome"));
+    assert!(s.all("#set-bring").is_empty() && s.says("#set-passwords").contains("In Chrome"));
 }
 
 /// It gets higher, and what one points at stays where it is.
@@ -480,7 +480,7 @@ fn at_the_next_start_nova_asks_about_the_file_until_i_keep_it() {
     again(&mut s);
     s.until("it asks again", |s| !s.all(".sheet:not(.bye) .yes-in").is_empty());
     s.run(300.0);
-    assert_eq!(s.says("#yes-no"), "Keep it");
+    assert_eq!(s.says("#yes-no"), "Keep");
     s.press("#yes-no");
     s.until("it is forgotten", |_| !note.exists());
     assert!(file.exists());

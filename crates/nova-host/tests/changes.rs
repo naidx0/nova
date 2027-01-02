@@ -931,7 +931,7 @@ async fn a_git_that_never_comes_back_holds_no_turn() {
     // With the end of a turn that was late and changed nothing, so that the look shows all that is in no commit.
     w.until("git is back", |_| keeps(&room.path().join("nova"), "\"ends\":[")).await;
     let look = look(&mut w, thing).await;
-    assert!(look.notes[0].starts_with("Nova could not note how this folder was"), "{:?}", look.notes);
+    assert!(look.notes[0].starts_with("Nova couldn't record this folder"), "{:?}", look.notes);
     assert_eq!(look.files.iter().map(|it| &*it.path).collect::<Vec<_>>(), ["pay.ts"]);
     // The next turn is noted as ever.
     w.say(thing, "edit b.ts two\\n").await;

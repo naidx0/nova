@@ -3376,10 +3376,10 @@ async fn the_file_of_a_drawing_follows_its_name_but_not_under_an_agent() {
     assert!(!read[0].contains("There is no drawing"), "{read:?}");
 
     // Another one has the name.
-    std::fs::write(at("Chosen"), "theirs").unwrap();
-    p.w.ok(rename("Chosen")).await;
-    p.w.until("its name", |w| w.things[&page].name == "Chosen").await;
-    assert_eq!((std::fs::read_to_string(at("Chosen")).unwrap().as_str(), at("Start").exists()), ("theirs", true));
+    std::fs::write(at("Taken"), "theirs").unwrap();
+    p.w.ok(rename("Taken")).await;
+    p.w.until("its name", |w| w.things[&page].name == "Taken").await;
+    assert_eq!((std::fs::read_to_string(at("Taken")).unwrap().as_str(), at("Start").exists()), ("theirs", true));
 }
 
 /// Pressing "Pay" twice would be worse than not knowing.

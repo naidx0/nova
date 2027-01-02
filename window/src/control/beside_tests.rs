@@ -1222,7 +1222,7 @@ fn it_fills_the_room_and_goes_back_to_its_place() {
     let at_its_place = wide(&mut s);
     s.press(&format!("#more-{}", s.window.nova.desk.tab().unwrap().at));
     s.run(300.0);
-    s.choose("Expand pane");
+    s.choose("Full size");
     s.run(600.0);
     for fills in [true, false, true] {
         let now = wide(&mut s);

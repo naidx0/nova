@@ -115,7 +115,7 @@ fn a_refused_one_keeps_what_was_written() {
     s.press("#keep-go");
     s.until("why not", |s| !s.says(".notes").is_empty());
     s.run(200.0);
-    assert_eq!((s.says("#keep-go"), s.window.ui.input_value(s.one("#keep-when"))), ("Keep it".into(), "Every week"));
+    assert_eq!((s.says("#keep-go"), s.window.ui.input_value(s.one("#keep-when"))), ("Save".into(), "Every week"));
     assert!(s.all("#keep-go[disabled]").is_empty(), "one can press again");
 }
 

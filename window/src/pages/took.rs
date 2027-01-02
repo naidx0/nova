@@ -171,9 +171,9 @@ pub mod tests {
         let busy = if cfg!(target_os = "macos") { "This Mac was busy." } else { "This computer was busy." };
         assert_eq!(
             said(load(14_800, 900, 11_200, 0.95)),
-            format!("Took 14.8 s to load. The page's own work took 11.2, Nova 2.7, the net 0.9. {busy}")
+            format!("Took 14.8 s to load. The page itself took 11.2, Nova 2.7, the network 0.9. {busy}")
         );
-        assert_eq!(said(load(600, 550, 0, 0.2)), "Took 0.6 s to load. The net took 0.6.");
+        assert_eq!(said(load(600, 550, 0, 0.2)), "Took 0.6 s to load. The network took 0.6.");
         assert_eq!(Took::new(&load(4_900, 0, 0, 0.0), 0).slow(), None);
         assert_eq!(Took::new(&load(5_000, 0, 0, 0.0), 0).slow().as_deref(), Some("Took 5.0 s to load"));
     }

@@ -290,7 +290,7 @@ fn a_task_that_the_limit_cut_off_goes_on_with_the_other_agent() {
     s.until("the way on", |s| s.each(AFTER) == ["Continue with Codex"]);
     s.press(AFTER);
     s.until("it goes on", |s| speaks(s) == ["GPT-6.2 Sol"]);
-    s.until("the end", |s| s.all(AFTER).is_empty() && !s.says(".pane.on").contains("limit is reached"));
+    s.until("the end", |s| s.all(AFTER).is_empty() && !s.says(".pane.on").contains("limit reached"));
 }
 
 /// The one that is chosen cannot begin: all waits again where it waited, and one line says why.
@@ -469,7 +469,7 @@ fn pictures_of_what_comes_by_itself() {
     let till = "Why does the till charge twice";
     plays(&s, &[(till, "say It sends the sum once more when the line breaks.\nlimit 60")]);
     s.say(till);
-    s.until("its limit", |s| s.says(".pane.on").contains("limit is reached") || !s.all(".pane.on .goes-on").is_empty());
+    s.until("its limit", |s| s.says(".pane.on").contains("limit reached") || !s.all(".pane.on .goes-on").is_empty());
     pictures_of(&mut s, "10-cut-off");
     if s.all("[id^=\"goes-on-each-\"]").is_empty() {
         return;

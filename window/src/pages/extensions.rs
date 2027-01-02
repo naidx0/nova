@@ -373,7 +373,7 @@ fn about(nova: &mut Nova, thing: ThingId, key: &str, at: Under) {
     let (one, other) = (it.key.clone(), it.key.clone());
     let off = is_off(it, here(nova, thing).as_ref());
     let all = [
-        (!off).then(|| item(Icon::Puzzle, "Open", move |n| opens(n, thing, &one))),
+        (!off).then(|| item(Icon::Puzzle, "Open extension", move |n| opens(n, thing, &one))),
         by_site(nova, thing, it, |site| format!("On for {site}")),
         Some(item(Icon::X, "Turn off", move |n| {
             sets(n, &other, false);

@@ -759,7 +759,7 @@ fn a_browser_with_nothing_in_it_is_no_fault() {
     s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     s.press("#card-do");
     s.until("done", |s| !s.all("#card-bookmarks .card-tick").is_empty());
-    assert!(!s.text().contains("could not read"));
+    assert!(!s.text().contains("Couldn't read"));
 }
 
 /// Tens of thousands of pages, and a picture for every letter.

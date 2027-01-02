@@ -293,7 +293,11 @@ fn the_open_place_goes_on_to_the_next_step_and_nothing_above_moves() {
     // The first words of the answer close the last one.
     t.puts(words("It is built."), 0);
     assert!(t.s.all(".told-says").is_empty(), "{}", t.s.text());
-    assert_eq!((t.steps().len(), t.s.each(".told-quiet")), (1, vec!["Built".to_owned()]), "the work stays as it stood");
+    assert_eq!(
+        (t.steps().len(), t.s.each(".told-quiet")),
+        (1, vec!["Built the project".to_owned()]),
+        "the work stays as it stood"
+    );
 }
 
 /// One that somebody opened goes on under them, at its end as in a terminal. Who went up in it stays where they read.

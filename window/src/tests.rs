@@ -1892,9 +1892,10 @@ fn a_stop_is_drawn_from_one_picture_everywhere() {
         .flat_map(|(name, source)| stops_drawn(source).into_iter().map(move |it| (name.as_str(), it)))
         .collect();
     assert!(found.len() >= 7, "they were found: {found:?}");
-    // A page that loads has the cross of every browser: it takes nothing from anybody's work.
+    // A page that loads has the cross of every browser: it takes nothing from anybody's work. Nor does a window that is shared no more.
+    let of_others = ["title=\"Stop\" aria-label=\"Stop\"", "\"Stop sharing {name}\""];
     let others: Vec<_> =
-        found.into_iter().filter(|it| other(it.1) && !it.1.contains("title=\"Stop\" aria-label=\"Stop\"")).collect();
+        found.into_iter().filter(|it| other(it.1) && !of_others.iter().any(|one| it.1.contains(one))).collect();
     assert!(others.is_empty(), "{others:?}");
     let menus: Vec<_> = all.iter().flat_map(|(_, source)| lines_of_menus(source)).filter(|it| it.1 == "STOP").collect();
     assert!(!menus.is_empty() && menus.iter().all(|it| it.0 == "Stop"), "{menus:?}");
@@ -3577,7 +3578,7 @@ fn what_else_a_pane_can_do_is_under_its_three_dots() {
     choose(&mut s, "New session below");
     let [a, b] = [0, 1].map(|i| s.window.ui.rect(s.all(".pane")[i]).raw());
     assert!(b.y > a.y && a.x == b.x, "one over the other: {a:?} {b:?}");
-    choose(&mut s, "Expand pane");
+    choose(&mut s, "Full size");
     assert_eq!(s.all(".pane").len(), 1);
     choose(&mut s, "Exit full size");
     assert_eq!(s.all(".pane").len(), 2);
@@ -3628,7 +3629,7 @@ fn show_from_fill(wide: f32) {
     s.press(".side-turns");
     s.run(400.0);
     assert_eq!(s.all(".tool.on").len(), 1);
-    pane_menu(&mut s, "Expand pane");
+    pane_menu(&mut s, "Full size");
     s.window.ui.set_viewport(wide, 900.0, 1.0);
     s.run(400.0);
     assert!(s.window.nova.large());
@@ -3713,7 +3714,7 @@ fn leaving_fill_from_the_menu_returns_the_keyboard_to_the_talk() {
         assert_eq!(s.window.nova.large(), full);
         assert!(focused(&s));
     }
-    pane_menu(&mut s, "Expand pane");
+    pane_menu(&mut s, "Full size");
     assert!(s.window.nova.large());
     let filled = focused(&s);
     s.still("fill-focus-before");

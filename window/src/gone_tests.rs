@@ -78,8 +78,12 @@ fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep
             let said = |it| Some(ui.attr(it, name)?.text()?.to_string());
             all.extend(s.all(&format!("[{name}]")).into_iter().filter_map(said));
         }
-        lacks.so(place, all.iter().any(|it| it.to_lowercase().contains("Nova isn't responding")), "nobody says it");
-        let no = ["is offline", "Away", "asleep"];
+        lacks.so(
+            place,
+            all.iter().any(|it| it.contains("isn't responding") || it.contains("Not responding")),
+            "nobody says it",
+        );
+        let no = ["is offline", "Offline", "asleep"];
         let wrong: Vec<_> = no.iter().filter(|no| all.iter().any(|it| it.contains(**no))).collect();
         lacks.so(place, wrong.is_empty(), (wrong, &all));
         lacks.so(place, s.all(".gone-mark").is_empty(), "a moon");
@@ -115,14 +119,14 @@ fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep
     s.press(".word-computer");
     s.run(300.0);
     let rows = s.each(".pop:not(.closing) .mi");
-    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Not answering")), rows);
+    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Not responding")), rows);
     looks(&mut lacks, &s, "the menu of computers");
     s.key(stencil_ui::Key::Escape, Default::default());
 
     s.press("#connections");
     s.run(500.0);
     let row = s.each(".shop-yours .shop-line:has(.gone-is)");
-    lacks.so("its row in Connections", row.len() == 1 && row[0].contains("Not answering"), row);
+    lacks.so("its row in Connections", row.len() == 1 && row[0].contains("Not responding"), row);
     looks(&mut lacks, &s, "Connections");
     lacks.end();
 }
@@ -205,7 +209,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     let once = |lacks: &mut Lacks, s: &Screen| {
         lacks.so(
             "one line",
-            s.each(".talk-relay") == ["Studio is awayMessages send when it's back online"],
+            s.each(".talk-relay") == ["Studio is offlineMessages send when it's back online"],
             s.each(".talk-relay"),
         );
         lacks.so("with its sign", s.all(".talk-relay .gone-mark").len() == 1, s.all(".talk-relay .gone-mark"));
@@ -286,7 +290,7 @@ fn a_helper_that_is_looked_at_says_it_once_as_well() {
     s.run(400.0);
     let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
     let (line, foot) = (
-        "Studio is awayMessages send when it's back online",
+        "Studio is offlineMessages send when it's back online",
         "Mac Studio is offline. Messages send when it's back online",
     );
     // No talk of that computer is in sight in the list.
@@ -368,14 +372,14 @@ fn in_the_list_the_computer_of_a_session_is_that_sign() {
         let ends = [works, rests].map(|id| s.says(&part(id, ".end")));
         lacks.so(&format!("{lines:?}: its end says since when"), ends == ["5 min", "40 min"], ends);
         let line = heard(&s, s.one(&format!("#side-{works}")));
-        lacks.so("it is heard once", line.contains(SAYS) && !line.contains("Away"), line);
+        lacks.so("it is heard once", line.contains(SAYS) && !line.contains("Offline"), line);
     }
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(400.0);
     s.over(s.one(&format!("#side-{works}")));
     s.run(700.0);
     let card = s.says("#about");
-    lacks.so("the card of the session", card.contains(SAYS) && card.contains("Away"), card);
+    lacks.so("the card of the session", card.contains(SAYS) && card.contains("Offline"), card);
     lacks.end();
 }
 
@@ -415,7 +419,7 @@ fn the_pages_have_that_sign_too() {
     s.press("#new-tab");
     s.run(500.0);
     let ends = s.each(".goes-when");
-    lacks.so("a new tab", !s.all(".goes-when .gone").is_empty() && !ends.contains(&"Away".into()), ends);
+    lacks.so("a new tab", !s.all(".goes-when .gone").is_empty() && !ends.contains(&"Offline".into()), ends);
     let thing = s.window.nova.desk.front().thing().unwrap();
     let at = s.window.nova.desk.own_computers().iter().find(|it| it.1.road == Some(ROAD)).unwrap().0;
     s.window.nova.act(|d| d.choose_computer(thing, at));
@@ -424,7 +428,7 @@ fn the_pages_have_that_sign_too() {
     s.press(".word-computer");
     s.run(300.0);
     let rows = s.each(".pop:not(.closing) .mi");
-    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Away")), rows);
+    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Offline")), rows);
     s.key(stencil_ui::Key::Escape, Default::default());
 
     s.press("#connections");

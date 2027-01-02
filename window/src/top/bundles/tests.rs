@@ -243,7 +243,7 @@ fn where_there_is_little_room_a_group_is_its_first_letter_and_the_tab_in_front_h
     group(&mut s, "Balance", 6, &["Invoices"]);
     s.window.ui.set_viewport(480.0, 700.0, 1.0);
     s.run(400.0);
-    assert_eq!(s.each(".bundle"), ["L", "M"]);
+    assert_eq!(s.each(".bundle"), ["L", "B"]);
     assert_eq!(s.says(".tab.on .fades"), "News");
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(400.0);

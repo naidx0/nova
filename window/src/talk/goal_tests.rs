@@ -111,7 +111,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     s.until("its end", |s| s.says(".crew-glass").contains("Reached after 2 turns, 480 to 290"));
     // As for other helpers, the copy is named under the pointer and Undo stays after Take over.
     assert!(
-        s.all(".goal-now").is_empty() && s.says(".crew-glass").contains("1 file changedTake overLookThrow away"),
+        s.all(".goal-now").is_empty() && s.says(".crew-glass").contains("1 file changedApplyReviewDiscard"),
         "{}",
         s.says(".crew-glass")
     );
@@ -123,8 +123,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     s.until("it is in the project", |s| there() && s.says(".helper-acts") == "Undo");
     s.press(".helper-acts .act");
     s.until("it is back in the copy", |s| {
-        fs::read_to_string(work.join("speed.txt")).unwrap() == "480\n"
-            && s.says(".helper-acts") == "Take overLookThrow away"
+        fs::read_to_string(work.join("speed.txt")).unwrap() == "480\n" && s.says(".helper-acts") == "ApplyReviewDiscard"
     });
 }
 

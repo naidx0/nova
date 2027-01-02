@@ -743,7 +743,7 @@ fn a_tab_is_moved_by_key_and_is_heard_where_it_stands() {
         assert_eq!(order(&s), now, "{key:?}");
         assert_eq!(s.window.ui.focused(), Some(tab), "it keeps the keyboard");
         let heard = s.says("[role=status].heard");
-        assert!(says.map_or(heard.is_empty(), |it| heard.ends_with(&format!("is tab {it} now"))), "{key:?}: {heard}");
+        assert!(says.map_or(heard.is_empty(), |it| heard.ends_with(&format!("moved to tab {it}"))), "{key:?}: {heard}");
     }
     assert!(stands(&s, was[2], 2));
     // By hand it is said, too.
@@ -752,7 +752,7 @@ fn a_tab_is_moved_by_key_and_is_heard_where_it_stands() {
     s.pulls((all[1][0] + 40.0, y), (all[0][0] + 10.0, y));
     s.run(400.0);
     assert_eq!(order(&s)[0], was[2]);
-    assert!(s.says("[role=status].heard").ends_with("is tab 1 of 4 now"), "{}", s.says("[role=status].heard"));
+    assert!(s.says("[role=status].heard").ends_with("moved to tab 1 of 4"), "{}", s.says("[role=status].heard"));
 }
 
 /// Lifted, put back and lifted again before the first fading would have been over: the second goes its whole way too. The end of
@@ -2622,8 +2622,8 @@ fn the_hint_of_a_tab_says_for_whom_it_waits() {
     s.run(100.0);
     let tab = s.one(".tab.on");
     let says = |what: &str| s.window.ui.attr(tab, what).and_then(|it| it.text()).unwrap_or_default().into_owned();
-    assert!(says("title").contains("\nWaits for npm run build"), "{}", says("title"));
-    assert!(says("aria-label").ends_with(", Waits for npm run build"), "{}", says("aria-label"));
+    assert!(says("title").contains("\nWaiting for npm run build"), "{}", says("title"));
+    assert!(says("aria-label").ends_with(", Waiting for npm run build"), "{}", says("aria-label"));
     assert_eq!(s.window.ui.query_all_in(tab, ".held .ico").unwrap().len(), 1, "and its shape");
     assert!(!s.window.ui.text_content(tab).contains("Waiting"), "no word on it");
 }

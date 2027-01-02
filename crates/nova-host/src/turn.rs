@@ -1231,11 +1231,8 @@ fn falls_back(w: &mut Write, item: ItemId, pick: &Pick, before: Pick, why: &Why)
     said.pick = Some(before.clone());
     w.put_item(item)?;
     if goes_on {
-        let words = if let Why::Failed(words) = why {
-            words::clip(words, RESULT)
-        } else {
-            "The plan's limit is reached.".into()
-        };
+        let words =
+            if let Why::Failed(words) = why { words::clip(words, RESULT) } else { "Plan limit reached.".into() };
         w.add(thing, ItemId::new(), None, Body::Note(words))?;
     }
     w.change_thing(thing, |it| {
@@ -2456,7 +2453,7 @@ impl Worker {
             Why::Done => None,
             Why::Stopped => Some("you stopped it".into()),
             Why::CutOff => Some("the agent closed".into()),
-            Why::Limit { .. } => Some("the plan's limit is reached".into()),
+            Why::Limit { .. } => Some("the plan limit was reached".into()),
             Why::Failed(words) => Some(words::clip(words, RESULT)),
         };
         let _ = self.host.write(Keep::Soon, |w| {

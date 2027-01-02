@@ -1177,7 +1177,7 @@ fn the_file_follows_the_name_that_the_person_gives() {
 
     // Somebody has that name already: theirs stays, and ours too.
     std::fs::write(work.join("Taken.canvas.stx"), "theirs").unwrap();
-    s.window.nova.act(|d| d.rename(thing, "Chosen"));
+    s.window.nova.act(|d| d.rename(thing, "Taken"));
     s.run(300.0);
     draws(&mut s, "Rectangle", (200.0, 460.0), (380.0, 520.0));
     holds(&mut s, &new, 4);
@@ -3296,7 +3296,7 @@ fn an_agent_hears_that_its_drawing_could_not_be_saved_and_why() {
     let id = second.id;
     super::agent::asked(&mut s.window.nova, second);
     s.until("an answer", |s| answer(s, id).is_some());
-    assert!(!answer(&s, id).unwrap().1.contains("could not be saved"));
+    assert!(!answer(&s, id).unwrap().1.contains("Couldn't save"));
     holds(&mut s, &file, 2);
 }
 
@@ -3389,7 +3389,7 @@ fn refused(s: &mut Screen, work: &Path, behind: bool) -> (ThingId, Gone) {
     let gone = Gone::folder(s, thing, work);
     super::agent::asked(&mut s.window.nova, ask);
     s.until("an answer", |s| answer(s, id).is_some());
-    assert!(answer(s, id).unwrap().1.contains("could not be saved"));
+    assert!(answer(s, id).unwrap().1.contains("Couldn't save"));
     (thing, gone)
 }
 
@@ -3553,7 +3553,7 @@ fn what_the_disk_refused_is_there_at_the_next_start_and_goes_on() {
         assert!(copy.exists());
         s.until("it is shown", |s| by_name(&s.window.ui, thing).is_some());
         assert_eq!(count(&s), 2, "{}", s.text());
-        s.until("it is said", |s| s.window.nova.note().is_some_and(|it| it.contains(". Nova keeps trying.")));
+        s.until("it is said", |s| s.window.nova.note().is_some_and(|it| it.contains("Nova keeps trying")));
     }
     for says in &*told.borrow() {
         assert!(
@@ -3973,7 +3973,7 @@ fn both_copies_get_there(refused: bool, joined: bool) {
     let gone = refused.then(|| Gone::file(&file));
     let mut s = s.again();
     if let Some(gone) = gone {
-        s.until("it is refused", |s| s.window.nova.note().is_some_and(|it| it.contains(". Nova keeps trying.")));
+        s.until("it is refused", |s| s.window.nova.note().is_some_and(|it| it.contains("Nova keeps trying")));
         lives(&mut s, 1_000);
         gone.back();
     }

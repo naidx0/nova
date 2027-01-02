@@ -564,7 +564,7 @@ fn the_key_for_sharing_opens_a_sheet_that_says_who_gets_it() {
     }
     two.a.key(Key::Enter, Modifiers::default());
     two.go("it is shared", |two| shared(two) == 1);
-    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
+    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
     two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
     assert_eq!(sheet(&mut two), "", "once is enough");
     assert_eq!((shared(&two), two.a.window.nova.note()), (1, Some("Already shared with Ben")));
@@ -611,7 +611,7 @@ fn the_sign_for_sharing_opens_the_sheet_that_the_key_opens() {
     }
     two.a.key(Key::Enter, Modifiers::default());
     two.go("it is shared", |two| shared(two) == 1);
-    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
+    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
     two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
     assert!(two.a.all(SIGN).is_empty(), "it is in there");
 }
@@ -1325,7 +1325,7 @@ fn from_the_menu_it_asks_before_it_is_shared() {
             two.a.press(answer);
             if there {
                 two.here("its card", |s| card(s, thing).is_some_and(|it| it.open && Some(it.id) != was));
-                assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
+                assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
                 let id = card(&two.a, thing).unwrap().id;
                 two.a.window.nova.act(|d| d.unshare(thing, id));
                 two.here("it is shared no more", |s| card(s, thing).is_some_and(|it| !it.open));

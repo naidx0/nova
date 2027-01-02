@@ -331,7 +331,7 @@ async fn a_computer_that_is_away_is_said_and_nothing_is_lost() {
     let (second, third) = (ThingId::new(), ThingId::new());
     near.does(Act::GoOn { thing: old, new: second, on: Some(desk) }).await;
     let row = until_row(&mut near, second, "it says why", |it| !it.busy()).await;
-    assert_eq!(row.line, "It did not begin on Desk: Desk is away.");
+    assert_eq!(row.line, "Couldn't start on Desk: Desk is offline.");
     assert_eq!((row.relay.done, row.relay.of), (4, 6));
     near.does(Act::GoOn { thing: second, new: third, on: None }).await;
     until_row(&mut near, third, "all are done", |it| !it.busy() && it.relay.done == 6).await;

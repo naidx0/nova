@@ -237,7 +237,7 @@ fn what_gets_another_place_says_where_too() {
     let row = row_of(&s, all[0]);
     let (from, to) = (s.middle(row), s.middle(group));
     s.carries(from, to);
-    assert_eq!(s.says(".gives-to"), "Into Harbour");
+    assert_eq!(s.says(".gives-to"), "Move to Harbour");
     s.key(Key::Escape, Modifiers::default());
 }
 

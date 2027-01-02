@@ -226,7 +226,7 @@ fn one_press_shows_which_pages_and_one_more_what_could_not_be_read() {
     assert!(now.last().unwrap()[1] > was.last().unwrap()[1] + 80.0);
     let highs: Vec<_> = s.all(".read-one").into_iter().map(|it| s.rect(it)[3]).collect();
     assert!(highs.iter().all(|it| *it <= 28.0), "{highs:?}");
-    assert_eq!(s.each(".read-rest"), ["2 could not be read, 2 searches"]);
+    assert_eq!(s.each(".read-rest"), ["Couldn't read 2, 2 searches"]);
     assert!(s.all(".read-no").is_empty());
     s.press(".read-rest");
     s.run(600.0);

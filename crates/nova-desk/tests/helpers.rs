@@ -603,7 +603,7 @@ fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", Some("busy too"))]);
     assert_eq!(one(&app).1, Some(("Start on Desk".into(), Some(desk))), "there is only one with room");
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", None)]);
-    assert_eq!(one(&app).1, Some(("Start on another computer".into(), None)));
+    assert_eq!(one(&app).1, Some(("Start on\u{2026}".into(), None)));
     later(&mut app, &mut hosts, vec![place(desk, "Desk", Some("busy too"))]);
     assert_eq!(one(&app).1, None);
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None)]);

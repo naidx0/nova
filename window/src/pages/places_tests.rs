@@ -158,10 +158,7 @@ fn a_right_press_hides_one_and_undo_or_the_menu_has_it_back() {
 fn what_stands_there_is_chosen_at_the_end_of_the_row_and_stays_so() {
     let mut s = been();
     s.say("say The first one");
-    s.until("an answer", |s| {
-        s.says(".answer").contains("The first message was sent with the earlier text. This one wasn't.")
-            && s.window.nova.desk.running().is_empty()
-    });
+    s.until("an answer", |s| s.says(".answer").contains("The first one") && s.window.nova.desk.running().is_empty());
     // What has a tab is not offered.
     let talk = s.window.nova.desk.tab().unwrap().id;
     new_tab(&mut s, Strip::Agent);

@@ -153,7 +153,7 @@ fn pulls_it_in(s: &mut Screen) {
 fn a_letter_of_another_computer_goes_along_as_soon_as_its_words_are_here() {
     let (mut s, _far) = with_a_far_letter();
     pulls_it_in(&mut s);
-    assert!(!s.says(".pane.on .box").contains("away"), "{}", s.says(".pane.on .box"));
+    assert!(!s.says(".pane.on .box").contains("offline"), "{}", s.says(".pane.on .box"));
     both_looks(&mut s, "pull-far-there", &[(1440.0, 900.0), (480.0, 900.0)]);
     s.say("What does it want?");
     s.run(200.0);

@@ -224,7 +224,7 @@ fn at_its_limit_one_press_gives_the_task_to_another_one() {
     let mut s = two();
     choose(&mut s, "Opus 5.6");
     s.say("full 45\nsay The till charges twice\nlimit 30");
-    let limit = |s: &Screen| s.text().contains("limit is reached");
+    let limit = |s: &Screen| s.text().contains("limit reached");
     s.until("the limit", |s| limit(s) && s.all(".swap > *").is_empty());
     choose(&mut s, "GPT-6.2 Sol");
     assert_eq!((s.says(".swap-now"), s.says(".switch-now")), ("Opus 5.6".into(), "Switch now".into()));

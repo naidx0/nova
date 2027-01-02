@@ -110,7 +110,7 @@ const KINDS: [(&str, &str); 26] = [
     ("row-shared", "Put into the room"),
     ("row-ended", "Line of Nova's own"),
     ("row-speaks", "Who speaks from here"),
-    ("waits-box", "Queued message"),
+    ("waits-box", "Message that waits"),
     ("row-", "Other"),
 ];
 
@@ -523,7 +523,7 @@ fn a_talk_has_one_left_edge_and_three_distances() {
             wrong.push(format!("{what}: begins at {left}, ends at {ends}, {above} under what stands before it"));
         }
         // Only where somebody says something to the agent, and where a turn begins by itself behind the line of an answer.
-        let says = |it: &str| ["Your message", "Message of", "Queued message"].iter().any(|of| it.starts_with(of));
+        let says = |it: &str| ["Your message", "Message of", "Message that"].iter().any(|of| it.starts_with(of));
         let turns = says(what) || last.as_deref().is_some_and(says);
         if !above.is_empty() && !what.starts_with("Under it") && turns != is_one(above, &[24.0]) {
             wrong.push(format!("{what}: {above} under {last:?}"));

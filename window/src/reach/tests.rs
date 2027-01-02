@@ -648,7 +648,7 @@ fn what_it_does_by_itself_has_no_row_at_the_left_whatever_becomes_of_it() {
     let id = makes(&mut s, "Every day at 9 choose Red, Green");
     s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::Now { id }));
     s.until("it calls", |s| s.all("#nova-tile .needs").len() == 1);
-    assert!(s.says("#nova-tile .nova-says").ends_with(" waits for you"), "{}", s.says("#nova-tile .nova-says"));
+    assert!(s.says("#nova-tile .nova-says").ends_with(" is waiting for you"), "{}", s.says("#nova-tile .nova-says"));
     assert_eq!(rows(&s), before);
 }
 
@@ -986,10 +986,10 @@ fn what_one_answer_did_with_routines_is_one_piece_with_one_undo() {
     s.press(".nova-piece .entry");
     s.run(300.0);
     assert_eq!(s.says(".nova-piece .does-what"), NEW);
-    assert_eq!(s.each(".nova-piece .centre-ways .act"), ["Run now", "Change"]);
+    assert_eq!(s.each(".nova-piece .centre-ways .act"), ["Run now", "Edit"]);
     s.press_with(s.one(".nova-piece .entry"), PointerButton::Secondary);
     s.run(200.0);
-    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Run now", "Change"]);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Run now", "Edit"]);
     s.key(Key::Escape, Modifiers::default());
     s.run(200.0);
     // One press turns it on, and then it says when it comes. Its switch stands where that press was.
@@ -1073,7 +1073,10 @@ fn a_routine_reads_pages_as_me_only_where_i_turn_it_on() {
     s.run(300.0);
     let on = |s: &Screen| s.window.nova.desk.routine(id).unwrap().as_you;
     let line = format!("#itself-{id} .does-as-you");
-    assert_eq!(s.says(&line), "On pages as youIt can only read there. Posting, sending and buying is left to you.");
+    assert_eq!(
+        s.says(&line),
+        "Use your sign-ins on websitesIt can only read there. Posting, sending and buying is left to you."
+    );
     assert!(!on(&s), "it is off to begin with");
     for now in [true, false] {
         s.press(&format!("#as-you-{id}"));

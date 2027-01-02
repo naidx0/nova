@@ -214,7 +214,7 @@ fn the_pointer_on_a_number_says_what_it_is_made_of_and_the_next_one_at_once() {
     on(&mut s, "#says-plan-pretend");
     s.run(48.0);
     let plan = s.each(".foot-body:not(.bye) p");
-    assert!(plan[1].starts_with("5 hoursnew in 1 h 4") && plan[1].ends_with("34%") && plan.len() == 2, "{plan:?}");
+    assert!(plan[1].starts_with("5 hoursresets in 1 h 4") && plan[1].ends_with("34%") && plan.len() == 2, "{plan:?}");
     on(&mut s, "#says-disk");
     s.until("its folders", |s| s.says(".foot-body:not(.bye)").contains("Sessions and files"));
     assert!(s.says(".foot-body:not(.bye)").starts_with("Free212 GB of 494 GB"));
@@ -688,7 +688,7 @@ fn the_activity_shows_recent_cpu_and_memory_ranges_without_extra_samples() {
     }
     for (fact, much, peak, ours, gone, beside) in [
         // 1.3 of its own and 4.3 of its web pages, each of which stands rounded in the list below.
-        ("processor", "20% of 8 cores", "75%", "15%", "80% idle", &["Nova and its agents6%", "Highest75%"][..]),
+        ("processor", "20% of 8 cores", "75%", "15%", "80% idle", &["Nova and its agents6%", "Peak75%"][..]),
         // The highest one is read from the line, below.
         ("memory", "8.0 GB of 16 GB", "10 GB", "2.5 GB", "8.0 GB free", &["Nova210 MB", "Web pages640 MB"]),
     ] {
@@ -1217,7 +1217,7 @@ fn the_limits_at_the_foot_have_the_mark_of_the_pace_too() {
     marked(&mut s, "#activity");
     let bar = s.all("#activity .pace")[0];
     let says = s.window.ui.attr(bar, "title").unwrap().text().unwrap().into_owned();
-    assert_eq!(says, "34% used, 50% of the week is over. At this pace it will last.");
+    assert_eq!(says, "34% used, 50% of the week has passed. At this pace it will last.");
 }
 
 /// "When you right-click anywhere in the footer bar, it could open up the actual editing system."
@@ -1638,7 +1638,7 @@ fn what_fills_the_context_opens_over_its_number() {
     s.run(200.0);
     s.press_with(s.one(&format!("#says-context-{thing}")), stencil_ui::PointerButton::Primary);
     s.run(300.0);
-    assert!(s.each(".foot-fills").iter().any(|it| it.starts_with("Shortened5")), "{:?}", s.each(".foot-fills"));
+    assert!(s.each(".foot-fills").iter().any(|it| it.starts_with("Compacted5")), "{:?}", s.each(".foot-fills"));
 }
 
 /// Long names give way, and how full the context is stays. In the foot the memory of the computer goes first.

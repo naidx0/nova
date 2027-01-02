@@ -155,7 +155,7 @@ fn a_step_that_is_over_goes_into_the_line_above_in_one_movement() {
         }
         assert_eq!(
             (t.lines(), t.s.each(".told-quiet")),
-            (vec!["Building".to_owned()], vec!["Read 1 file, ran 2 commands".into()])
+            (vec!["Building the project".to_owned()], vec!["Read 1 file, ran 2 commands".into()])
         );
         let last = way[way.len() - 1];
         assert!((last - was[1]).abs() < 0.6, "{was:?} {way:?}");

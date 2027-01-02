@@ -912,7 +912,7 @@ fn what_was_made_opens_itself_follows_and_closing_it_ends_only_the_look() {
         s.run(300.0);
         takes(&mut s, name);
         std::fs::remove_file(work.join(name)).unwrap();
-        s.until("that it is gone", |s| s.says(".file-not").contains("not there any more"));
+        s.until("that it is gone", |s| s.says(".file-not").contains("no longer exists"));
         takes(&mut s, &format!("gone-{name}"));
         // Its agent is at something new while one closes it.
         s.window.nova.act(|d| d.go(View::Thing(from)));
@@ -1386,7 +1386,7 @@ fn a_file_that_is_not_there_says_so_in_one_line() {
     let (mut s, _) = talk("See [the notes](notes/of/yesterday.md).", &[]);
     s.press(".row-answer a");
     s.run(64.0);
-    assert_eq!(s.says(".note"), "notes/of/yesterday.md is not there");
+    assert_eq!(s.says(".note"), "Can't find notes/of/yesterday.md");
     assert_eq!(s.all(".pane").len(), 1);
 }
 
@@ -1414,7 +1414,7 @@ fn a_report_is_set_for_reading() {
     let text = s.one(".file-column .md");
     let wide = s.rect(text)[2];
     assert!((676.0..=720.0).contains(&wide), "a column to read in, and it is {wide}");
-    button(&mut s, "Expand");
+    button(&mut s, "Full size");
     s.run(200.0);
     assert_eq!(s.all(".file-heading").len(), 7);
     assert_eq!(s.all(".file-column table").len(), 1);
@@ -1432,7 +1432,7 @@ fn a_markdown_file_stands_in_the_middle_of_its_pane_and_begins_with_its_title() 
     let says = format!("---\nname: shop\nowner: Kim\n---\n{REPORT}");
     let (mut s, _) = opened("report.md", says.as_bytes(), ".file-column h1");
     assert!(!s.says(".file-column").contains("owner"), "{}", s.says(".file-column"));
-    button(&mut s, "Expand");
+    button(&mut s, "Full size");
     let mut beside = false;
     for wide in [900.0, 1440.0, 1700.0, 2200.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -1575,7 +1575,7 @@ fn escape_brings_a_large_page_back_too() {
     let (mut s, _) = opened("shop.html", b"Tea", ".file-room .web");
     let escape = nova_pages::Chord { key: 0x1b, ctrl: false, shift: false, alt: false };
     assert!(!crate::pages::ours(escape));
-    button(&mut s, "Expand");
+    button(&mut s, "Full size");
     assert!(crate::pages::ours(escape));
     crate::pages::from_page(&mut s.window.nova, escape);
     s.run(100.0);
@@ -2267,7 +2267,7 @@ fn pictures() {
             s.run(600.0);
             s.picture(&folder.join(format!("{name}-further.png")));
             // Alone and wide its headings stand at the side.
-            button(&mut s, "Expand");
+            button(&mut s, "Full size");
             s.run(400.0);
             s.picture(&folder.join(format!("{name}-large.png")));
             button(&mut s, "Exit full size");

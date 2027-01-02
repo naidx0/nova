@@ -796,7 +796,7 @@ fn stretches(doc: &mut Document, at: NodeId, all: &[Limit]) -> NodeId {
                     {|doc: &mut Document, at| called(doc, at, (if model.is_empty() { &one.name } else { &one.stretch }, ""))}
                     {|doc: &mut Document, at| pace::bar(doc, at, one, "usage-full", true)}
                     <span class="usage-of" title={one.even.as_ref().map_or("Used", |it| &it.says).to_owned()}>{if one.anew { String::new() } else { format!("{}%", one.percent) }}</span>
-                    <span class="usage-until">{if one.anew { "new again" } else { &one.until }}</span>
+                    <span class="usage-until">{if one.anew { "has reset" } else { &one.until }}</span>
                 </div>
             }
             </div> }

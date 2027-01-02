@@ -237,7 +237,7 @@ fn each_sentence_says_where_it_comes_from_and_both_names_lead_there() {
     assert_eq!(from(&s, found), format!("Saved {day} in The till from src/pay.ts, for Shop."));
     assert_eq!(from(&s, lost), format!("You said this {day}. Used 3 hours ago."), "no name, and no word about it");
     let page = s.says(".centre");
-    assert!(!page.to_lowercase().contains("unknown") && !page.contains("is gone"), "{page}");
+    assert!(!page.to_lowercase().contains("unknown") && !page.contains("no longer"), "{page}");
     for (which, to) in [(0, till), (1, receipt)] {
         memory(&mut s);
         reads(&mut s);

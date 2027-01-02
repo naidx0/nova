@@ -15367,7 +15367,7 @@ fn nothing_stays_of_a_computer_that_i_took_away() {
     let steps = nova_desk::steps::Steps::new(desk.later_steps(), |_| nova_desk::steps::How::Open);
     assert!(!steps.is_open(nova_desk::steps::Step::Computer), "taken away is \"Not now\"");
     let kept: Vec<_> = w.app.disk.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
-    assert!(!kept.iter().any(|k| k.contains("Refunds") || k.contains("goes out when")));
+    assert!(!kept.iter().any(|k| k.contains("Refunds") || k.contains("Messages send when")));
     let learned = String::from_utf8_lossy(&w.app.disk["habits"]);
     assert!(learned.contains("stays with this one"), "what was said to the others is still known: {learned}");
 }

@@ -473,11 +473,7 @@ mod tests {
         s.press(".model");
         s.run(400.0);
         let first = s.all(".both .model-row")[0];
-        assert!(
-            s.window.ui.text_content(first).ends_with("Use for new sessions"),
-            "{}",
-            s.window.ui.text_content(first)
-        );
+        assert!(s.window.ui.text_content(first).ends_with("Set as default"), "{}", s.window.ui.text_content(first));
         let name = s.part(first, ".models-name");
         assert!(s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5, "its name is cut");
     }
@@ -687,7 +683,7 @@ mod tests {
         s.press_with(its, PointerButton::Primary);
         s.run(48.0);
         assert_eq!((s.says(".model-row.on .models-name"), s.says(".hard-name")), ("Haiku 5.5".into(), "Low".into()));
-        assert_eq!(s.says(".model-row.on .models-new"), "Use for new sessions", "new chats begin with Opus");
+        assert_eq!(s.says(".model-row.on .models-new"), "Set as default", "new chats begin with Opus");
         let name = s.one(".model-row.on .models-name");
         assert!(
             s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5,

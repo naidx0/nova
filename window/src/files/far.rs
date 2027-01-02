@@ -1388,12 +1388,12 @@ pub mod tests {
         let id = opening(&s);
         let no = No { code: NoCode::Missing, words: "The file no longer exists.".into() };
         hear(&mut s.window.nova, id, Err(no));
-        assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("not there any more")));
+        assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("no longer exists")));
         // Its line only broke: the press is kept for the next one, and nobody is told that it is away.
         s.window.nova.act(|d| d.hear("other", Down::Bye { words: nova_link::COMING.into() }));
         super::super::open(&mut s.window.nova, talk, "late.md", false);
         assert_ne!(opening(&s), id);
-        assert!(!s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("away")));
+        assert!(!s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("offline")));
         s.window.nova.act(|d| d.hear("other", Down::Bye { words: String::new() }));
         super::super::open(&mut s.window.nova, talk, "notes.md", false);
         assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("Studio is offline")));

@@ -698,7 +698,7 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
                 "" => "done",
                 "Failed" => "failed",
                 "Stopped" => "stopped",
-                "Dismissed" => "set aside",
+                "Dismissed" => "dismissed",
                 _ => "working",
             };
             *lines.entry(part.to_owned()).or_insert(0) += 1;
