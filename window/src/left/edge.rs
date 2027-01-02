@@ -84,7 +84,7 @@ pub fn beat(doc: &mut Document, nova: &Nova) -> Option<f64> {
     if nova.clock + 0.001 < due {
         return Some(due);
     }
-    if to.is_none() && (doc.top_layer().is_some() || super::holds_head(nova)) {
+    if to.is_none() && (doc.top_layer().is_some() || super::holds_head(nova) || nova.see::<super::Mine>().naming.is_some()) {
         return Some(nova.clock + LEAVES);
     }
     soon(doc, move |n| *n.my() = Edges { out: to, due: None });

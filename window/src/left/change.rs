@@ -289,6 +289,8 @@ pub fn name(nova: &mut Nova, what: Named) {
     let came = listed && (nova.narrow || nova.slim()) && !nova.is_open(OVER);
     if came {
         super::come(nova);
+    } else if listed && nova.large() {
+        super::edge::comes(nova);
     }
     let mine = nova.my::<Mine>();
     mine.naming = Some(what);
@@ -305,6 +307,8 @@ fn named(nova: &mut Nova, what: &Named, name: &str) {
     mine.naming = None;
     if std::mem::take(&mut mine.came) && nova.is_open(OVER) || nova.is_open(RENAME) {
         nova.shut();
+    } else if nova.large() {
+        super::edge::goes(nova);
     }
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if !name.is_empty() {

@@ -487,4 +487,6 @@ fn heads_at_the_last_valid_millisecond_stay_valid() {
             _ => unreachable!(),
         }
     }
+    let saturated = Sorted { by: SortedBy::Hand, hand: vec!["Print".into()], at: Sorted::LAST, rev: u64::MAX };
+    assert!(saturated.rank().is_none(), "an exhausted revision counts nowhere");
 }

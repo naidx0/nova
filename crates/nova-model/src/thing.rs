@@ -517,7 +517,7 @@ impl Sorted {
     /// Of two the higher one counts, wherever they meet: the later one, and of the same moment always the same one.
     /// Nothing: it counts nowhere.
     pub fn rank(&self) -> Option<(Ms, u64, &[String])> {
-        (self.at < Self::NEVER).then_some((self.at, self.rev, &*self.hand))
+        (self.at < Self::NEVER && self.rev < u64::MAX).then_some((self.at, self.rev, &*self.hand))
     }
 }
 
