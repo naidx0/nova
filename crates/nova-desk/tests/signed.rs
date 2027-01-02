@@ -2,7 +2,7 @@
 //! also on one that is off now.
 #![allow(clippy::unwrap_used)]
 
-use crate::world::{App, Engine, Rng};
+use crate::world::{App, Engine, Rng, road};
 use nova_desk::signed::{How, What, signs};
 use nova_model::{
     health::{Health, Is, Part},
@@ -654,6 +654,82 @@ fn a_sign_out_at_one_computer_counts_where_somebody_is_in_as_well() {
         assert_eq!(said, 1, "{what:?}");
     }
     assert_eq!(it.app.desk.in_too(&site("shop.example"), STUDIO), [MAC], "it was pressed for that one");
+}
+
+/// The accounts of Claude Code on one computer, in order: what the person calls each, and whose it is where its program says
+/// that. Without a name it is called by its number.
+fn has(it: &mut All, at: usize, all: &[(&str, Option<u16>)]) {
+    let id = |n: usize| if n == 0 { String::new() } else { (n + 1).to_string() };
+    let of = |n, name: &str| (id(n), if name.is_empty() { unnamed(&id(n)) } else { name.to_owned() });
+    let named: Vec<_> = all.iter().enumerate().map(|(n, (name, _))| of(n, name)).collect();
+    let in_all: Vec<_> = named.iter().map(|(id, name)| (&**id, &**name, Some(true))).collect();
+    it.all[at].agents = vec![AgentInfo { accounts: accounts(&in_all), ..agent("claude", "Claude Code", Some(true)) }];
+    it.rest();
+}
+
+/// Whose they are stands beside what is used of their plans.
+fn says_whose(it: &mut All, at: usize, all: &[(&str, Option<u16>)]) {
+    let used = |(n, (_, of)): (usize, &(&str, Option<u16>))| health::Used {
+        agent: account_key("claude", &if n == 0 { String::new() } else { (n + 1).to_string() }),
+        of: *of,
+        ..health::Used::default()
+    };
+    it.app.desk.hear(&road(at), Down::Plans(all.iter().enumerate().map(used).collect()));
+}
+
+/// Found by a reader, 2 January: "Sign out" at the only account here signed out of Work and of Home there. Each computer has to
+/// find the account that was meant, and where nobody can say which one that is all of them stay.
+#[test]
+fn a_sign_out_of_one_account_leaves_every_other_one_in() {
+    let (first, second) = ("claude", "claude@2");
+    for (ours, pressed, theirs, out) in [
+        (&[("", None)][..], "", &[("Work", None), ("Home", None)][..], &[][..]),
+        (&[("", None)], "", &[("", None), ("", None)], &[]),
+        (&[("", None)], "", &[("", None)], &[first]),
+        // Who is in there says the same on every computer, whatever they are called.
+        (&[("", Some(7))], "", &[("Work", Some(8)), ("Home", Some(7))], &[second]),
+        (&[("", Some(7))], "", &[("", Some(8))], &[]),
+        (&[("Work", Some(7)), ("Home", Some(8))], "2", &[("Work", Some(8)), ("Home", Some(7))], &[first]),
+        // Else the name that the person gave.
+        (&[("Work", None)], "", &[("Home", None), ("Work", Some(8))], &[second]),
+        (&[("Work", None)], "", &[("Home", None)], &[]),
+        (&[("Work", None)], "", &[("", None)], &[first]),
+        (&[("Work", None), ("Home", None)], "2", &[("", None)], &[]),
+        (&[("", None), ("", None)], "2", &[("", None), ("", None)], &[second]),
+        (&[("Work", None)], "", &[("Work", None), ("Work", None)], &[]),
+    ] {
+        let mut it = All::new(2);
+        has(&mut it, MAC, ours);
+        has(&mut it, STUDIO, theirs);
+        let whose = |it: &mut All| [(MAC, ours), (STUDIO, theirs)].map(|(at, all)| says_whose(it, at, all));
+        whose(&mut it);
+        let (case, what) = (format!("{ours:?} and {theirs:?}"), it.app.desk.account_at(MAC, "claude", pressed));
+        assert_eq!(it.app.desk.in_too(&what, MAC).len(), out.len(), "{case}");
+        it.app.desk.sign_out(&what, &[STUDIO]);
+        it.rest();
+        let said: Vec<_> = it.outs(STUDIO).into_iter().map(|it| it.of).collect();
+        whose(&mut it);
+        assert_eq!(said, out.iter().map(|it| OutOf::Account((*it).into())).collect::<Vec<_>>(), "{case}");
+        assert!(it.app.desk.in_too(&what, MAC).is_empty(), "it was said already: {case}");
+    }
+}
+
+/// It said "on all computers", and on one of them another account stays.
+#[test]
+fn the_question_names_the_computers_where_another_account_stays() {
+    let mut it = All::new(3);
+    has(&mut it, MAC, &[("", None)]);
+    has(&mut it, STUDIO, &[("", None)]);
+    has(&mut it, ATTIC, &[("Work", None), ("Home", None)]);
+    let what = it.app.desk.account_at(MAC, "claude", "");
+    let on = it.app.desk.asks_on(&what, MAC);
+    assert_eq!(it.app.desk.asks_sign_out("Claude Code", &on), "Sign out of Claude Code on Mac and Studio?");
+    // Who is out there already is no reason to name them all.
+    it.all[ATTIC].agents = vec![agent("claude", "Claude Code", Some(false))];
+    it.app.desk.look_again();
+    it.rest();
+    let on = it.app.desk.asks_on(&what, MAC);
+    assert_eq!(it.app.desk.asks_sign_out("Claude Code", &on), "Sign out of Claude Code on all computers?");
 }
 
 /// Of one that never said it, as an older Nova, nobody knows that it is out. A session of somebody else is no computer of theirs.

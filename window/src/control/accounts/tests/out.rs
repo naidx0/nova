@@ -137,6 +137,42 @@ fn one_of_several_accounts_is_signed_out_on_all_computers() {
     }
 }
 
+/// Found by a reader, 2 January: this computer has one account and the other one has two. The press was about one of them at
+/// the most, and both were signed out there.
+#[test]
+fn the_only_account_here_signs_out_of_none_of_two_others_there() {
+    let claude = json!([agent("claude", "Claude Code", json!({}))]).to_string();
+    let before = |data: &Path| {
+        std::fs::create_dir(data.join("accounts")).unwrap();
+        std::fs::write(data.join("agents.json"), &claude).unwrap();
+    };
+    // The desk comes first.
+    let is_desk = std::cell::Cell::new(true);
+    let (mut laptop, desk, _engine) = two(before, |s| {
+        if is_desk.replace(false) {
+            let new = || nova_model::DoAccount::New { agent: "claude".into(), account: "2".into() };
+            let home = s.folder().join("accounts/claude-2");
+            s.window.nova.act(|d| d.do_account(0, new()));
+            s.until("its folder", |_| home.exists());
+            std::fs::write(home.join("in"), "").unwrap();
+            s.window.nova.act(|d| d.do_account(0, new()));
+            s.until("two", |s| s.window.nova.desk.accounts(0, "claude").is_some_and(|it| it.several()));
+        }
+    });
+    laptop.until("both of the desk", |s| {
+        let d = &s.window.nova.desk;
+        d.own_computers().iter().any(|(at, _)| d.accounts(*at, "claude").is_some_and(|it| it.several()))
+    });
+    chooses(&mut laptop, "Sign out");
+    if !laptop.all("#yes").is_empty() {
+        laptop.press("#yes");
+    }
+    laptop.until("its command here", |s| first(s) == ["echo logout"]);
+    rests(&mut laptop);
+    assert_eq!(desk.log().matches("signs out").count(), 0, "{}", desk.log());
+    assert!(desk.folder().join("accounts/claude-2/in").exists());
+}
+
 /// "A computer that is asleep does it as soon as it is there", and until then the row says so.
 #[test]
 fn a_computer_that_is_asleep_signs_out_when_it_wakes_up() {
