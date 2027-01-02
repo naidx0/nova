@@ -639,6 +639,86 @@ async fn an_undo_that_a_start_cannot_end_is_not_given_up() {
     }
 }
 
+/// Two windows look at the same moment. What could not be ended is in the list of each of them, for both only look.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_could_not_be_ended_is_in_the_list_of_each_window() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let Both { mut it, mut near, far: _far, _keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    let skills = home.join(".agents/skills");
+    let id = takes(&mut near, "notes").await;
+    it.ends(0);
+    let mut left = written(&home, id).unwrap();
+    (left["moving"], left["undone"]) = (true.into(), true.into());
+    leaves(&home, id, &left);
+    fs::remove_dir_all(skills.join("notes")).unwrap();
+    fs::set_permissions(&skills, std::os::unix::fs::PermissionsExt::from_mode(0o555)).unwrap();
+    it.starts(0);
+    let (mut near, mut other) = (it.seat(0).await, it.seat(0).await);
+    let mut seen = vec![];
+    for _ in 0..60 {
+        let (one, two) = tokio::join!(swapped(&mut near), swapped(&mut other));
+        seen.extend([one.len(), two.len()]);
+    }
+    fs::set_permissions(&skills, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert!(seen.iter().all(|it| *it == 1), "{seen:?}");
+}
+
+/// The one from before is nowhere any more, and a kill came when the other one had made room for it. While nothing can be
+/// written there that one waits where it lies, also for longer than the thirty days, and then at least that one is here again.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_one_that_made_room_waits_until_it_can_be_here_again() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    for days in [0, 40] {
+        let Both { mut it, mut near, far: _far, _keeps } = both().await;
+        let home = it.folders[0].path().to_owned();
+        let skills = home.join(".agents/skills");
+        let may = |mode| {
+            fs::set_permissions(&skills, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        };
+        let id = takes(&mut near, "notes").await;
+        it.ends(0);
+        let mut left = written(&home, id).unwrap();
+        it.starts(0);
+        near = it.seat(0).await;
+        assert_eq!(back(&mut near, id).await, None);
+        it.ends(0);
+        let mut aside = fs::read_dir(home.join("removed")).unwrap();
+        let aside: Uuid = aside.next().unwrap().unwrap().file_name().to_str().unwrap().parse().unwrap();
+        let then = nova_store::now() - days * 86_400_000;
+        (left["moving"], left["undone"], left["aside"]) = (true.into(), true.into(), aside.to_string().into());
+        left["at"] = then.into();
+        leaves(&home, id, &left);
+        let mut store = nova_store::Store::open(&home.join("nova.db")).unwrap();
+        let ages = |w: &mut nova_store::Write| {
+            let mut one: serde_json::Value = w.kept("skills gone", aside)?.unwrap();
+            one["at"] = then.into();
+            w.keep("skills gone", aside, Some(&one))
+        };
+        store.write(nova_store::Keep::Disk, ages).unwrap();
+        drop(store);
+        fs::remove_dir_all(skills.join("notes")).unwrap();
+        may(0o555);
+        it.starts(0);
+        near = it.seat(0).await;
+        // What is too old is cleared away at the start.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let listed = swapped(&mut near).await.len();
+        let no = undoes(&mut near, vec![id], vec![]).await;
+        may(0o755);
+        let left = swapped(&mut near).await.len();
+        assert!(notes(&home).contains("As it is now"), "{days}: {:?}, {no:?}", notes(&home));
+        assert!(no[0].why.is_some() && !no[0].gone, "{days}: {no:?}");
+        assert_eq!((listed, left), (usize::from(days == 0), 0), "{days}");
+    }
+}
+
 /// Somebody took away the folder with the one from before. What is nowhere any more is offered no more, and what came stays.
 #[tokio::test]
 async fn what_is_nowhere_any_more_is_not_offered_for_ever() {
@@ -689,6 +769,46 @@ async fn a_skill_that_went_aside_without_a_word_of_it_is_here_again() {
     assert!(!notes(&home).is_empty(), "one of the two is here: {why:?}");
     assert_eq!(back(&mut near, id).await, None);
     assert_eq!(files(&skills), before);
+}
+
+/// The person took away what came and added the same once more, with a key of their own. That one did not come from there, so
+/// it stays, and the one from before comes back once its place is free.
+#[tokio::test]
+async fn what_one_added_oneself_since_is_not_what_came() {
+    let Both { it, mut near, far: _far, _keeps: keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    let before = servers(&near);
+    // It came, and the disk took no word of that.
+    denies(&home, "INSERT ON kept WHEN new.kind = 'carries-swapped' AND json_extract(new.json, '$.moving') = 0");
+    let all = looks(&mut near).await;
+    let came = brings(&mut near, says(Stays::There, std::slice::from_ref(the(&all, "shop")))).await;
+    allows(&home);
+    assert!(came[0].why.is_some(), "{came:?}");
+    until(&mut near, "the one that came", |s| servers(s)["shop"].id != before["shop"].id).await;
+    let first = shop(&near).id;
+    near.does(Act::Server(DoServer::Drop { id: first })).await;
+    add(&home, &text(&keeps.0[1], "KEY-of-their-own-s3cret-5555555555")).await.unwrap();
+    until(&mut near, "their own", |s| servers(s)["shop"].id != first).await;
+    let (own, id) = (shop(&near).id, swapped(&mut near).await[0].id);
+    let why = back(&mut near, id).await;
+    assert!(why.as_ref().is_some_and(|it| it.contains("Something new has its name here")), "{why:?}");
+    assert_eq!(shop(&near).id, own);
+    near.does(Act::Server(DoServer::Drop { id: own })).await;
+    assert_eq!(back(&mut near, id).await, None);
+    until(&mut near, "the one from before", |s| servers(s)["shop"].id == before["shop"].id).await;
+
+    // The same of a plugin, which is told apart by its files and not by who added it.
+    let was = plugins(&mut near).await[0].id;
+    let id = takes(&mut near, "tea").await;
+    let first = plugins(&mut near).await[0].id;
+    gets(&mut near, Get::Server(AskServer::RemovePlugin { id: first })).await.unwrap();
+    let own = adds(&mut near, keeps.1[1].path(), "tea").await.id;
+    let why = back(&mut near, id).await;
+    assert!(why.as_ref().is_some_and(|it| it.contains("Something new has its name here")), "{why:?}");
+    assert_eq!(plugins(&mut near).await.iter().map(|it| it.id).collect::<Vec<_>>(), [own]);
+    gets(&mut near, Get::Server(AskServer::RemovePlugin { id: own })).await.unwrap();
+    assert_eq!(back(&mut near, id).await, None);
+    assert_eq!(plugins(&mut near).await.iter().map(|it| it.id).collect::<Vec<_>>(), [was]);
 }
 
 /// The disk takes no word that they went back. All four are as they were, and the next press brings each of them.

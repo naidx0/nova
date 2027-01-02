@@ -14,7 +14,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_link::{Computer, Ear, Line, Out};
 use nova_model::{
-    Ms, No, NoCode,
+    Ms, No, NoCode, ServerId,
     carry::{
         Arrived, AskCarry, Beside, Carried, CarriedFile, Carries, Carry, Coming, FromCarry, GotCarry, Over, Stays,
         Ticked, Undone, Words, pair,
@@ -402,18 +402,19 @@ impl Host {
             Beside::Stays(why) => return Err(failed(why)),
         }
         if it.kind == Carries::Service {
-            return self.lands_service(&it).await.map(Some);
+            return self.lands_service(&it, ServerId::new()).await.map(Some);
         }
         let files = fetches(pipe, one).await?;
         let host = self.clone();
-        swaps::blocking(move || host.lands_files(&it, files)).await
+        swaps::blocking(move || host.lands_files(&it, files, Uuid::new_v4())).await
     }
 
-    fn lands_files(self: &Arc<Self>, it: &Carried, files: Vec<CarriedFile>) -> Came<Option<Uuid>> {
+    /// A plugin is here by this id then.
+    fn lands_files(self: &Arc<Self>, it: &Carried, files: Vec<CarriedFile>, new: Uuid) -> Came<Option<Uuid>> {
         let one = |it: CarriedFile| Some((it.path, STANDARD.decode(it.body).ok()?, it.runs));
         let files = files.into_iter().map(one).collect::<Option<Vec<_>>>().ok_or_else(|| failed(ANOTHER))?;
         match it.kind {
-            Carries::Plugin => self.lands_plugin(it, files).map(Some),
+            Carries::Plugin => self.lands_plugin(it, files, new).map(Some),
             _ => self.lands_skill(it, files).map(|()| None),
         }
     }

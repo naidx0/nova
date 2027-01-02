@@ -209,7 +209,12 @@ impl Host {
     }
 
     /// Looked at once more, as if the person had chosen its folder here, and then all of it at once.
-    pub(crate) fn lands_plugin(self: &Arc<Self>, it: &Carried, all: Vec<(String, Vec<u8>, bool)>) -> Came<Uuid> {
+    pub(crate) fn lands_plugin(
+        self: &Arc<Self>,
+        it: &Carried,
+        all: Vec<(String, Vec<u8>, bool)>,
+        new: Uuid,
+    ) -> Came<Uuid> {
         let mut files = Files::new();
         for (path, body, runs) in all {
             let text = String::from_utf8(body).map_err(|_| failed("It has a file Nova can't read"))?;
@@ -234,7 +239,7 @@ impl Host {
         if view.name != it.key || used.len() != it.does.len() || stamp(&files, &used) != it.stamp {
             return Err(failed(crate::carry::ANOTHER));
         }
-        self.installs(files, view, parts, &chosen)
+        self.installs(files, view, parts, &chosen, new)
     }
 }
 

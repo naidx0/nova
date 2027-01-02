@@ -125,7 +125,7 @@ impl Host {
     }
 
     /// As if the person had added it here, without the keys. Agents only read there until they say more.
-    pub(crate) async fn lands_service(self: &Arc<Self>, it: &Carried) -> Came<Uuid> {
+    pub(crate) async fn lands_service(self: &Arc<Self>, it: &Carried, id: ServerId) -> Came<Uuid> {
         let _one = self.servers.adds.lock().await;
         let [reach] = &it.starts[..] else { return Err(failed(crate::carry::ANOTHER)) };
         let named = !it.key.is_empty() && it.key == paste::slug(&it.key) && it.key != nova_mcp::NOVA;
@@ -133,7 +133,7 @@ impl Host {
         if stamp(it) != it.stamp || !named || !keys || reach.is_own() {
             return Err(failed(crate::carry::ANOTHER));
         }
-        let (id, on) = (ServerId::new(), !it.off);
+        let on = !it.off;
         let saved = self.write(Keep::Disk, |w| {
             if w.servers()?.iter().any(|had| had.name == it.key || had.reach == *reach) {
                 return Ok(false);
