@@ -273,8 +273,9 @@ impl Signed {
     /// What another window saw later than this one. Gives whether that is news. These the person signed out of here.
     fn takes_over(&mut self, all: &[SignedSite], outs: &[&SignOut], now: Ms) -> bool {
         let mut new = false;
-        // A time that is still to come was written down while the clock was wrong.
-        self.all.iter_mut().for_each(|it| it.at = it.at.min(now));
+        // A time that is still to come was written down while the clock was wrong. Nobody knows when it was, and then whoever is in
+        // there has not come later than what the person says.
+        self.all.iter_mut().filter(|it| it.at > now).for_each(|it| it.at = if it.signed { 0 } else { now });
         let mut own: HashMap<String, &mut Site> = self.all.iter_mut().map(|it| (it.site.clone(), it)).collect();
         let mut more = vec![];
         for it in all.iter().filter(|it| it.at <= now) {
