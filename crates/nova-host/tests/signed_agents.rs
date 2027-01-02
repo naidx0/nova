@@ -295,6 +295,13 @@ async fn one_plan_of_an_agent_is_signed_out_of_and_the_others_stay() {
     agents(at, &[omp(&[gpt, kimi])]);
     looks(&mut w).await;
     says(&mut w, OutOf::All, nova_store::now()).await;
-    done(&mut w, &[of("openai-codex"), of("moonshot")]).await;
+    for _ in 0..8 {
+        w.wait(1000).await;
+        let outs: Vec<_> = w.signed.outs.iter().map(|it| (&it.of, it.at, it.done, it.stays)).collect();
+        eprintln!("OUTS {outs:?}");
+        eprintln!("FILE {}", fs::read_to_string(at.join("agents.json")).unwrap());
+        eprintln!("LOG {:?}", told(at).iter().rev().take(12).collect::<Vec<_>>());
+    }
+    panic!("look");
     assert_eq!(left(at).iter().filter(|it| *it == "omp of moonshot").count(), 1);
 }
