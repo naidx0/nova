@@ -569,11 +569,6 @@ impl Host {
         self.sign_ins().into_iter().find(has)
     }
 
-    /// Whether this command signs in to GitHub or any known agent.
-    pub fn is_sign_in(self: &Arc<Self>, command: &str) -> bool {
-        self.control.signs_in(command) || self.whose_sign_in(command).is_some()
-    }
-
     /// That command is over, and whoever is in there now wants to see what is used of their own plan. Only who is known to be the same
     /// as before keeps the rest: the limit, and the programs that began with that account.
     pub fn signed_in(self: &Arc<Self>, command: &str, completed: bool) {
@@ -609,6 +604,10 @@ impl Host {
                 let same = who.zip(was).is_some_and(|(who, was)| was.same(who) == Some(true));
                 if !same {
                     host.another_is_in(core, &key);
+                    // Even without a terminal exit code, a newly signed-in or changed account proves a fresh login.
+                    if who.is_some() {
+                        _ = core.store.write(Keep::Soon, |w| signed::came_in(w, &key));
+                    }
                 }
                 match who {
                     Some(who) => _ = core.plan_is_of(&key, who),

@@ -397,22 +397,10 @@ impl Live {
     }
 }
 
-struct SignMark(PathBuf);
-
-impl Drop for SignMark {
-    fn drop(&mut self) {
-        _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// A command of Nova: `Get::Runs`.
 struct Runs {
     id: Uuid,
     command: String,
-    /// Exact line typed into the shell, which may include an exit-status marker for sign-in commands.
-    sent: String,
-    /// File created only if a wrapped sign-in command exited 0. `None` when the shell was not wrapped.
-    mark: Option<SignMark>,
     /// Who asked, and hears how it goes.
     to: Window,
     /// Since when it waits, or since when it is typed.
@@ -430,42 +418,6 @@ struct Runs {
     is: Does,
     /// What the person typed before it was its turn.
     held: Vec<u8>,
-}
-
-/// Wraps a sign-in command typed into an interactive shell so `mark` is created if and only if the command exits 0.
-fn wrap_sign_in(shell: &Path, command: &str, mark: &Path) -> Option<String> {
-    let stem = shell.file_stem()?.to_str()?.to_ascii_lowercase();
-    let path = mark.to_string_lossy();
-    match stem.as_str() {
-        "sh" | "bash" | "zsh" | "dash" | "ksh" => {
-            let escaped = path.replace('\'', "'\\''");
-            Some(format!("{{ {command}; }} && : > '{escaped}'"))
-        }
-        "fish" => {
-            let escaped = path.replace('\'', "'\\''");
-            Some(format!("begin; {command}; end; and command touch '{escaped}'"))
-        }
-        "csh" | "tcsh" => {
-            let escaped = path.replace('\'', "'\\''");
-            Some(format!("({command}) && touch '{escaped}'"))
-        }
-        "nu" => {
-            let escaped = path.replace('\'', "''");
-            Some(format!("do {{ {command} }}; if $env.LAST_EXIT_CODE == 0 {{ '' | save -f '{escaped}' }}"))
-        }
-        "elvish" => {
-            let escaped = path.replace('\'', "''");
-            Some(format!("try {{ {command}; echo '' > '{escaped}' }} catch {{ }}"))
-        }
-        "cmd" => Some(format!("({command}) && type nul>\"{path}\"")),
-        "powershell" | "pwsh" => {
-            let escaped = path.replace('\'', "''");
-            Some(format!(
-                "$global:LASTEXITCODE=0; {command}; if ($? -and $LASTEXITCODE -eq 0) {{ $null > '{escaped}' }}"
-            ))
-        }
-        _ => None,
-    }
 }
 
 /// When it is looked again where the shell is and what runs in it.
@@ -873,9 +825,7 @@ impl Terminal {
         self.signs |= signs_in(&command);
         let it = Runs {
             id,
-            sent: command.clone(),
             command,
-            mark: None,
             to,
             since: Instant::now(),
             typed: false,
@@ -949,28 +899,12 @@ impl Terminal {
             return self.refuses(nova_model::KEEPS_ACCOUNT);
         }
         // First into the file: an engine that ends now must not type it once more.
-        let sign_in = self.host.upgrade().is_some_and(|host| host.is_sign_in(&it.command));
-        let live_shell = self.live.as_ref().and_then(|live| live.hold.shell_name());
-        let shell_program = front
-            .as_deref()
-            .filter(|name| !name.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| live_shell.map(PathBuf::from))
-            .unwrap_or_else(|| pty::Shell::of(self.program.as_deref(), None).program);
         self.ran = Some(it.id);
         self.save();
         let (Some(it), Some(live)) = (&mut self.runs, &self.live) else { return };
-        if sign_in {
-            let mark = std::env::temp_dir().join(format!("nova-in-{}", it.id.simple()));
-            _ = std::fs::remove_file(&mark);
-            if let Some(wrapped) = wrap_sign_in(&shell_program, &it.command, &mark) {
-                it.sent = wrapped;
-                it.mark = Some(SignMark(mark));
-            }
-        }
         (it.typed, it.since, it.front, it.prompt) = (true, Instant::now(), front, row);
         self.looks.wakes(it.since);
-        live.give([it.sent.as_bytes(), b"\r", &std::mem::take(&mut it.held)].concat());
+        live.give([it.command.as_bytes(), b"\r", &std::mem::take(&mut it.held)].concat());
         self.is(Does::Goes);
     }
 
@@ -1007,7 +941,7 @@ impl Terminal {
             && !prompt
             && if busy { row.ends_with(QUESTION) || row.ends_with('>') } else { !it.ran && row.ends_with(QUESTION) };
         // Its own letters stand there until Enter has come through.
-        let end = it.sent.trim_end();
+        let end = it.command.trim_end();
         let own = !it.ran && !row.is_empty() && (row.ends_with(end) || end.ends_with(&row));
         let over = !busy
             && if it.ran {
@@ -1045,9 +979,9 @@ impl Terminal {
                 && it.typed
                 && let Some(host) = self.host.upgrade()
             {
-                let ok = it.mark.take().map_or(true, |mark| mark.0.exists());
                 host.signed_out(&it.command);
-                host.signed_in(&it.command, ok);
+                // A plain shell prompt returning has no exit code; `told_who` still records a new or changed account.
+                host.signed_in(&it.command, false);
             }
             self.says_how(id, is);
         }
@@ -1059,7 +993,7 @@ impl Terminal {
 
     fn says_how(&self, id: Uuid, is: Does) {
         let Some(it) = self.runs.iter().chain(&self.after).find(|it| it.id == id) else { return };
-        let said = if is == Does::Goes { vec![] } else { self.said(&it.sent, is == Does::Over) };
+        let said = if is == Does::Goes { vec![] } else { self.said(&it.command, is == Does::Over) };
         self.tells(&it.to, id, is, said);
     }
 

@@ -100,11 +100,6 @@ impl Hold {
         called(self.front()?)
     }
 
-    /// What the shell process itself is called now, in case the profile used `exec` to replace it.
-    pub fn shell_name(&self) -> Option<String> {
-        called(self.program)
-    }
-
     /// Where the shell is.
     pub fn folder(&self) -> Option<PathBuf> {
         folder(self.program as u32)

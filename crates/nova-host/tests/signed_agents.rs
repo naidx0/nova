@@ -566,29 +566,25 @@ async fn who_signed_in_at_github_once_more_since_stays_in() {
 }
 
 #[tokio::test]
-async fn signed_typed_sign_in_that_succeeds_stays_in_for_agent_and_github() {
+async fn signed_typed_sign_in_as_another_account_stays_in() {
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
     agents(at, &[with(one("only"), "whose", "ada")]);
-    github(at, "");
-    fs::write(at.join("gh.asked"), "").unwrap();
     let _engine = Engine::start(at);
     let mut w = open(at).await;
     w.send(Up::Get { id: 2, get: Get::Check(health::Part::Agent("only".into())) });
     w.until("the check", |w| w.got.iter().any(|it| matches!(it, Got::Checked(_)))).await;
-    while fs::read_to_string(at.join("gh.asked")).unwrap().is_empty() {
-        w.wait(20).await;
-    }
     w.wait(300).await;
     let said = nova_store::now();
     w.wait(5).await;
+    // Another person signs in via the plain typed terminal; `told_who` sees the new identity and protects it.
+    agents(at, &[with(one("only"), "whose", "grace")]);
     let (mut typed, id) = crate::accounts::begins(at, &mut w, "echo Welcome").await;
     typed.over(id).await;
+    w.wait(300).await;
     says(&mut w, account("only"), said).await;
-    says(&mut w, OutOf::Github, said).await;
-    done(&mut w, &[account("only"), OutOf::Github]).await;
-    assert!(left(at).is_empty(), "successful typed agent sign-in stays in: {:?}", left(at));
-    assert!(did(at).is_empty(), "successful typed GitHub sign-in stays in: {:?}", did(at));
+    done(&mut w, &[account("only")]).await;
+    assert!(left(at).is_empty(), "a different account signed in via typed terminal stays in: {:?}", left(at));
 }
 
 #[tokio::test]
