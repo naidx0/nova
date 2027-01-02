@@ -614,8 +614,9 @@ impl Line {
                 }
                 Some(Next::Words { item, at, mut text, came }) => {
                     // Something behind it: it grows no more.
-                    let whole = late || !self.all.is_empty() || clock - came >= HOLDS;
-                    let long = if late { text.len() } else { due(&text, &mut self.over, whole) };
+                    let more = !self.all.is_empty();
+                    let whole = late || more || clock - came >= HOLDS;
+                    let long = if late { text.len() } else { due(&text, &mut self.over, whole, more) };
                     let rest = text.split_off(long);
                     if long > 0 {
                         now.push(Down::Grow { thing: self.thing, item, at, text });
@@ -647,7 +648,7 @@ fn costs(word: &str) -> f64 {
 
 /// How much of these words can leave for so many letters of the way. Whole words, or one that grows at the end of a line
 /// could jump to the next. The last one may be only a part of one that is still coming: it leaves when its time is up.
-fn due(text: &str, over: &mut f64, whole: bool) -> usize {
+fn due(text: &str, over: &mut f64, whole: bool, more: bool) -> usize {
     let mut long = 0;
     while long < text.len() {
         let Some(end) = first(&text[long..]).map(|it| long + it).or(whole.then_some(text.len())) else { break };
@@ -658,8 +659,10 @@ fn due(text: &str, over: &mut f64, whole: bool) -> usize {
         *over -= costs;
         long = end;
     }
-    // Nothing is saved up for what is not here yet.
-    *over = 0.0;
+    // Nothing is saved up for what is not here yet. What stands behind it is here, and goes on with the rest.
+    if !more {
+        *over = 0.0;
+    }
     long
 }
 
@@ -1265,6 +1268,38 @@ mod tests {
             let first = items(other, vec![item(other, 7, id, body(line))], None);
             assert_eq!(flow.heard(vec![first], 9.0).iter().map(here).collect::<String>(), line);
         }
+    }
+
+    /// An agent that says many short things at once. One of them left with each picture: after 600 in two seconds the talk was eight
+    /// seconds behind, and so was each step between them. It was so since 0.0.8.
+    #[test]
+    fn many_short_notes_at_once_do_not_wait_for_a_picture_each() {
+        let (mut flow, thing) = (Flow::default(), ThingId::new());
+        let says = |text: &str, done| Body::Words { text: text.into(), done };
+        let some = |n, id, body, older| {
+            vec![Down::Items { thing, rev: 9, items: vec![item(thing, n, id, body)], older, anew: false }]
+        };
+        flow.heard(some(1, ItemId::new(), says("Before.", true), Some(false)), 0.5);
+        let (mut told, mut ended, mut latest) = (0_u32, 0_u32, 0.0_f64);
+        for n in 0..1_200 {
+            let past = f64::from(n) / 60.0;
+            let mut now = vec![];
+            while told < 600 && f64::from(told) / 300.0 <= past {
+                let (id, text) = (ItemId::new(), format!("Line {told}."));
+                for done in [false, true] {
+                    now.extend(flow.heard(some(2 + u64::from(told), id, says(&text, done), None), 1.0 + past));
+                }
+                told += 1;
+            }
+            now.extend(flow.step(1.0 + past).into_iter().map(|it| it.1));
+            let over = |it: &&Down| matches!(it, Down::Items { items, .. } if matches!(items[0].body, Body::Words { done: true, .. }));
+            for _ in now.iter().filter(over) {
+                latest = latest.max(past - f64::from(ended) / 300.0);
+                ended += 1;
+            }
+        }
+        assert_eq!(ended, 600, "nothing is missing");
+        assert!(latest < 0.5, "the talk was {latest:.1} s behind");
     }
 
     /// Not every agent sends in pieces. What is whole with its first one is written like the rest: until 0.0.13 it was there at

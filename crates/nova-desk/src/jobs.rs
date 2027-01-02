@@ -78,6 +78,9 @@ impl Desk {
     #[doc(hidden)]
     pub fn pretends_weights(&mut self, all: Vec<Weight>) {
         self.asked.retain(|_, it| !matches!(it, (0, Asked::Holds)));
+        // A list that comes in sight asks at once, and what this computer says then would take the place of these. One question
+        // that never gets its answer stands in the way of the next.
+        self.asked.insert(0, (0, Asked::Holds));
         self.heard_weights(0, all);
     }
 

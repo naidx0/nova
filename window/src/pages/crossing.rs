@@ -181,7 +181,7 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
             Some((Is::Asks(..), _)) => (format!("Approve on {name}"), Some("Cancel"), false),
             Some((Is::Came(0, 0), _)) => ("You already have all passwords".into(), None, true),
             Some((Is::Came(new, lost), _)) => (fitted(*new, *lost), None, true),
-            Some((Is::Wrong(why), _) | (Is::Rests, Some(Err(why)))) => (why.clone(), Some("Try again"), false),
+            Some((Is::Wrong(why), _) | (Is::Rests, Some(Err(why)))) => (why.clone(), Some("Retry"), false),
             Some((Is::Rests, Some(Ok(has)))) => match has.new(&its.settled) {
                 (_, 0) => ("No passwords saved there".into(), None, false),
                 (0, _) => ("No new passwords".into(), None, true),

@@ -590,7 +590,7 @@ fn nothing_in_the_inbox_has_more_than_two_buttons_or_two_that_lead_to_the_same_p
     let dots = format!("Comment on GitHub, {later}, Remove from this list");
     assert_eq!(says(merge), format!("Merge, Ask an agent to check | {dots} | Open"));
     assert_eq!(says(review), format!("Ask an agent to check | {dots} | Open"));
-    assert_eq!(says(stuck), format!("Try again | {later}, Remove from this list | "));
+    assert_eq!(says(stuck), format!("Retry | {later}, Remove from this list | "));
     // An agent gets it as words in a box, and that decides nothing.
     told(&mut w);
     let mut t = Through::default();

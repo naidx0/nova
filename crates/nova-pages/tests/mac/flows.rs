@@ -634,37 +634,32 @@ fn what_the_engine_throws_ends_nothing() {
 }
 
 fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::sync::{Arc, Mutex};
+    use crate::site::{Lines, NOVA, SHUT};
     let (_data, w) = world();
     // The engine ends the program when it wants something of a page that sleeps.
     let slept = w.open_as(Profile::Mine, "/words");
     w.hears(slept, &News::Asleep(true));
     let page = w.open_as(Profile::Mine, "/count");
-    let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let site = format!("http://{}", listens.local_addr().expect("an address"));
-    // Each line, with the first thing that was asked on it.
-    let lines = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
-    let all = lines.clone();
-    std::thread::spawn(move || {
-        for mut stream in listens.incoming().flatten() {
-            let (all, mut first) = (all.clone(), String::new());
-            let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
-            std::thread::spawn(move || {
-                BufReader::new(stream.try_clone().ok()?).read_line(&mut first).ok().filter(|read| *read > 0)?;
-                all.lock().ok()?[which] = Some(first.split(' ').nth(1)?.into());
-                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
-            });
-        }
+    // Once more where only the Nova around the test was on a line by then.
+    let ahead = (0..3).find_map(|_| {
+        let lines = Lines::new();
+        let site = format!("http://127.0.0.1:{}", lines.port);
+        w.pages.near(&site);
+        w.until("a line", || lines.came());
+        w.wait(Duration::from_millis(500));
+        let before = lines.all().len();
+        w.clear();
+        w.pages.go(page, &format!("{site}/there"));
+        w.hears(page, &News::Loaded { ok: true });
+        // Whose line it is shows when something was asked on it, and that can be seen late.
+        w.until("who is on each line", || lines.all()[..before].iter().all(Option::is_some));
+        let mut asked = lines.all();
+        asked.truncate(before);
+        asked.retain(|it| ![Some(NOVA), Some(SHUT)].contains(&it.as_deref()));
+        (!asked.is_empty()).then_some(asked)
     });
-    w.pages.near(&site);
-    w.until("a line", || !lines.lock().expect("the connection list").is_empty());
-    w.wait(Duration::from_millis(500));
-    assert_eq!(*lines.lock().expect("the connection list"), [None], "one line, and nothing is asked on it");
-    w.clear();
-    w.pages.go(page, &format!("{site}/there"));
-    w.hears(page, &News::Loaded { ok: true });
-    assert_eq!(lines.lock().expect("the connection list")[0].as_deref(), Some("/there"), "the page came on it");
+    let there = vec![Some("/there".to_owned())];
+    assert_eq!(ahead, Some(there), "one line, nothing was asked on it before, and the page came on it");
 }
 
 fn a_page_lies_in_the_room_it_is_given_and_grows_with_it() {

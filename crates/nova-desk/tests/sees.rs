@@ -14257,8 +14257,8 @@ fn one_whose_models_did_not_load_says_so_in_a_short_list_and_in_a_long_one() {
         assert!(c.rows().contains(&InList::Provider(its)) && (c.folds() || line == Some(its)), "{many}");
         assert_eq!((&*c.providers[its].says, c.offers(its)), (says, 0));
         let presses = [&c.providers[its].does, &c.providers[its].also].map(|it| it.as_ref().map(|it| it.0));
-        let sign_in = [Some("Sign in"), Some("Try again")];
-        assert_eq!(presses, if signed_in.is_none() { sign_in } else { [Some("Try again"), None] });
+        let sign_in = [Some("Sign in"), Some("Retry")];
+        assert_eq!(presses, if signed_in.is_none() { sign_in } else { [Some("Retry"), None] });
         w.app.desk.find_model("opencode");
         let c = w.app.desk.choosing().unwrap();
         assert_eq!(c.rows(), [InList::Provider(its)], "{many}: what is looked for is that line, and no model");

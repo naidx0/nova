@@ -550,7 +550,9 @@ impl Host {
             | AskBrain::Back(_)
             | AskBrain::Worth { .. }
             // Not one that looks for a folder: on a computer that is away that takes long, and all the others would wait.
-            | AskBrain::Feed { does: DoFeed::On(_) | DoFeed::Agents(_) | DoFeed::Asks(_), .. } => Uuid::nil(),
+            | AskBrain::Feed {
+                does: DoFeed::On(_) | DoFeed::Agents(_) | DoFeed::Asks(_) | DoFeed::Messages, ..
+            } => Uuid::nil(),
             _ => return None,
         };
         let mut all = crate::lock(&self.letters.turns);

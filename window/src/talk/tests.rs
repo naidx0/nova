@@ -10930,7 +10930,7 @@ fn a_request_that_failed_is_one_plain_line_or_mended_with_a_quiet_one() {
     let mut s = Screen::new();
     s.say("full 62\nsay I added the receipt");
     s.until("the first answer", |s| s.all(".answer").len() == 1 && s.window.nova.desk.running().is_empty());
-    s.say("ran make => ok\nrefuse anew prompt is too long\nsay It rounds up now");
+    s.say("refuse anew 400 tool_result without its tool_use\nsay It rounds up now");
     s.until("the second answer", |s| s.all(".answer").len() == 2 && s.window.nova.desk.running().is_empty());
     assert!(s.says(".talk").contains("started fresh with a summary."), "{}", s.says(".talk"));
     assert!(s.all(".goes-on button").is_empty(), "nobody has to help");

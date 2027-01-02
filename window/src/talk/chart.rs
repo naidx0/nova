@@ -1046,8 +1046,9 @@ mod tests {
                 s.until("its dots", |s| !s.all(".chart-dot").is_empty());
                 s.run(400.0);
                 let ([x, y, wide, high], [left, ..]) = (s.rect(s.one(".models")), s.rect(s.one(".pane.on")));
-                // Six providers and what one of them offers are in sight since 28 December. It was 662 by 290.
-                assert!((690.0..=704.0).contains(&wide) && high <= 420.0, "{wide} by {high} at {w}");
+                // Six providers and what one of them offers are in sight since 28 December. It was 662 by 290. The line to the
+                // page for agents stands under them, also where nobody is left to add.
+                assert!((690.0..=704.0).contains(&wide) && high <= 440.0, "{wide} by {high} at {w}");
                 assert!(x >= left && y >= 0.0, "from {x}, and the pane from {left} at {w}");
                 for row in s.all(".model-row") {
                     assert_eq!(s.rect(row)[3], 26.0);

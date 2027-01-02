@@ -429,7 +429,7 @@ async function cannotOpen(others, isCut) {
         }
         if (others?.length && el("invite").hidden) {
             el("error").textContent = "Couldn’t connect to this computer. Try again or choose another one below."
-            connect.textContent = "Try again"
+            connect.textContent = "Retry"
             el("others").append(computers(others, start))
         } else el("error").textContent = "Couldn't connect. Check your passkey and the link, then try again."
     } catch {

@@ -291,7 +291,7 @@ fn missing(nova: &Nova) -> Vec<&'static str> {
 
 fn button(nova: &Nova, step: Step, how: How) -> &'static str {
     match step {
-        Step::Bookmarks if !missing(nova).is_empty() => "Try again",
+        Step::Bookmarks if !missing(nova).is_empty() => "Retry",
         Step::Agent if how == How::Open => "Choose",
         Step::Agent => "Sign in",
         Step::Bookmarks | Step::Passwords => "Import",

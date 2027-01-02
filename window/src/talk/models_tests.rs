@@ -1155,7 +1155,7 @@ fn opencode_says_that_it_has_no_model_yet_and_tries_again_from_the_list() {
         s.run(500.0);
         let it = s.all(".models-provider").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("OpenCode"));
         let it = it.unwrap_or_else(|| panic!("its line: {:?}", s.each(".models .row")));
-        assert_eq!(s.window.ui.text_content(it), "OpenCodehas no models yetTry againSign in", "{wide}");
+        assert_eq!(s.window.ui.text_content(it), "OpenCodehas no models yetRetrySign in", "{wide}");
         s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
         s.run(200.0);
         s.shot(&format!("models-opencode-no-model-{n}"));
@@ -1168,7 +1168,7 @@ fn opencode_says_that_it_has_no_model_yet_and_tries_again_from_the_list() {
     s.press(".model");
     s.run(500.0);
     let presses = s.all(".models-provider .models-does");
-    assert_eq!(presses.iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>(), ["Try again", "Sign in"]);
+    assert_eq!(presses.iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>(), ["Retry", "Sign in"]);
     let again = presses[0];
     s.window.ui.scroll_into_view(again, stencil_ui::ScrollBlock::Center);
     s.run(200.0);
