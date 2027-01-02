@@ -677,7 +677,7 @@ impl Desk {
     }
 
     /// Whom or what it waits for while it does nothing itself.
-    pub(crate) fn waits_on(&self, thing: &Thing) -> String {
+    pub fn waits_on(&self, thing: &Thing) -> String {
         let goes_on = |it: &&Thing| it.from == Some(thing.id) && goes_on(it, self.now);
         let mut helpers = self.rows.kin(thing.id).filter(goes_on);
         match (helpers.next(), helpers.count()) {
