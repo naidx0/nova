@@ -36,7 +36,7 @@ fn names(count: usize) -> Vec<String> {
 
 fn begins(asks: &str, plays: String) -> (Screen, ThingId) {
     let mut s = crate::six::with("claude");
-    let plays = json!({asks: plays, FAILS: "fail The table of taxes is locked", RUNS: "sleep 600000"});
+    let plays = json!({asks: plays, FAILS: "fail The table of taxes is locked", RUNS: "hold printed"});
     std::fs::write(s.folder().join("plays.json"), plays.to_string()).unwrap();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.say(asks);
@@ -100,6 +100,24 @@ fn rests_on(s: &mut Screen, what: &str, ms: f64) {
 fn leaves(s: &mut Screen, ms: f64) {
     s.does(InputEvent::PointerMove { x: 2.0, y: 2.0, pointer: Default::default(), mods: Default::default() });
     s.run(ms);
+}
+
+/// The page of the plan, with all that is done in it.
+fn opens_done(s: &mut Screen, home: ThingId) {
+    s.press(&format!("#doing-{home}"));
+    s.run(600.0);
+    s.press(&format!("#done-{home}"));
+    s.run(600.0);
+}
+
+/// The keyboard goes into the words of this step.
+fn writes_in(s: &mut Screen, home: ThingId, at: usize) -> (StepId, NodeId) {
+    let id = s.window.nova.desk.plan(home).unwrap().steps[at].id;
+    let field = s.one(&format!(".plan .pl-step[data-step=\"{id}\"] .pl-field"));
+    s.window.ui.focus(field);
+    s.run(600.0);
+    assert_eq!(s.window.ui.focused(), Some(field));
+    (id, field)
 }
 
 fn rows(s: &Screen, within: &str) -> Vec<String> {
@@ -183,6 +201,27 @@ fn the_small_list_takes_no_key_and_comes_to_nobody_who_writes_or_scrolls() {
     rests_on(&mut s, &line, 100.0);
     leaves(&mut s, 900.0);
     assert!(s.all(NEAR).is_empty());
+}
+
+/// The pointer came to rest and lies still, and one types on. It waits for that, and is there then.
+#[test]
+fn who_stops_typing_gets_the_small_list_and_it_stays() {
+    let (mut s, home) = own(50, 60);
+    s.press(&format!("#{}", box_id(home)));
+    rests_on(&mut s, &format!("#doing-{home}"), 100.0);
+    for letter in ["a", "b", "c", "d", "e"] {
+        s.types(letter);
+        s.run(100.0);
+    }
+    assert!(s.all(NEAR).is_empty(), "not while one writes");
+    s.until("it comes", |s| !s.all(NEAR).is_empty());
+    for _ in 0..30 {
+        s.run(32.0);
+        assert_eq!(s.all(NEAR).len(), 1, "it stays");
+    }
+    s.types("f");
+    s.run(300.0);
+    assert!(s.all(NEAR).is_empty(), "who writes on is done with it");
 }
 
 #[test]
@@ -325,6 +364,83 @@ fn a_step_is_moved_among_those_that_one_sees() {
     assert!(s.all(".pl-step.open").is_empty(), "to let go is no press");
     super::moved(&mut s.window.nova, home, was[6], false);
     assert_eq!(ids(&s), order([0, 1, 2, 6, 3, 4, 5, 7]), "it is the first that one sees");
+}
+
+/// The step ends while one writes in it and what is done is open. It goes to the others that are done when one leaves it.
+#[test]
+fn a_step_that_ends_under_the_keys_keeps_them() {
+    let (mut s, home) = novas(3, 8);
+    opens_done(&mut s, home);
+    let (id, field) = writes_in(&mut s, home, 4);
+    std::fs::write(s.folder().join("printed"), "").unwrap();
+    s.until("it is done", |s| s.window.nova.desk.plan(home).unwrap().step(id).unwrap().state == State::Done);
+    s.run(600.0);
+    assert_eq!(s.window.ui.focused(), Some(field));
+    assert_eq!(s.all(".plan .rolled .pl-step").len(), 3, "its row stays where it is");
+    s.window.nova.focus_box();
+    s.run(600.0);
+    assert_eq!(s.all(".plan .rolled .pl-step").len(), 4);
+}
+
+/// Its new words are something to tell it, so its place is with what is left, but not while one still writes them.
+#[test]
+fn a_step_that_was_done_keeps_the_keys_while_one_writes_in_it() {
+    let (mut s, home) = novas(3, 8);
+    opens_done(&mut s, home);
+    let (id, field) = writes_in(&mut s, home, 1);
+    assert_eq!(s.all(".plan .rolled .pl-step").len(), 3, "a press into it moves nothing");
+    s.types("Soon ");
+    s.until("they are handed on", |s| s.window.nova.desk.plan(home).unwrap().step(id).unwrap().old.is_some());
+    s.run(600.0);
+    assert_eq!(s.window.ui.focused(), Some(field));
+    assert_eq!(s.all(".plan .rolled .pl-step").len(), 3);
+    s.window.nova.focus_box();
+    s.run(600.0);
+    assert_eq!(s.all(".plan .rolled .pl-step").len(), 2);
+}
+
+/// An agent's list of four, opened. Once `looked` is there it puts one before them, and is no further than it was.
+fn grows(side: bool) -> (Screen, ThingId) {
+    let all = names(4).join(", ");
+    let (mut s, home) = begins(ASKS[0], format!("plan {all}\nhold looked\nplan Look first, {all}\nwait"));
+    s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty());
+    if !side {
+        s.no_side();
+    }
+    s.press(&format!("#doing-{home}"));
+    leaves(&mut s, 600.0);
+    (s, home)
+}
+
+fn has_grown(s: &mut Screen, home: ThingId) {
+    std::fs::write(s.folder().join("looked"), "").unwrap();
+    s.until("one more", |s| s.window.nova.desk.list_of(home).is_some_and(|it| it.steps.len() == 5));
+    s.run(300.0);
+}
+
+#[test]
+fn an_opened_list_shows_at_once_what_the_agent_changed_in_it() {
+    for (side, at) in [(true, ".plan"), (false, ".plan-glass")] {
+        let (mut s, home) = grows(side);
+        assert_eq!(rows(&s, at).len(), 4, "what is done, and three steps");
+        has_grown(&mut s, home);
+        let all = rows(&s, at);
+        assert!(all.len() == 5 && all[1].starts_with("Read how the till"), "{all:?}");
+    }
+}
+
+/// Then no other step stands open in the place of the one that one read.
+#[test]
+fn a_step_that_shows_its_words_is_still_that_one_when_the_list_changes() {
+    let (mut s, home) = grows(true);
+    let (second, whole) = (s.all(".plan .plan-of-list")[1], ".plan .plan-of-list.whole");
+    s.press_with(second, Primary);
+    s.run(300.0);
+    assert!(s.says(whole).ends_with("a second time on the way"), "{}", s.says(whole));
+    has_grown(&mut s, home);
+    s.window.nova.my::<super::Plans>();
+    s.run(100.0);
+    assert!(s.all(whole).is_empty(), "{:?}", s.each(whole));
 }
 
 /// The line with nobody there, the small list, and the opened plan, in each of these looks. A test may take five minutes, so

@@ -346,6 +346,9 @@ fn of_many_steps_what_failed_what_runs_and_what_comes_is_near() {
     (plan.steps[1].state, plan.steps[11].state) = (State::Done, State::Works);
     world.says(plan.clone());
     assert_eq!(near(&world), (vec![3, 4, 6, 7, 11], 6));
+    // Only two that failed have a line where others need the room. What is left here has room, so nothing of it is left out.
+    world.says(Plan { steps: plan.steps[2..9].to_vec(), ..plan.clone() });
+    assert_eq!(near(&world), ((1..7).collect(), 0));
     // A line that says "1 more" would take the room of that one.
     plan.steps.iter_mut().take(8).for_each(|step| step.state = State::Done);
     world.says(plan);
