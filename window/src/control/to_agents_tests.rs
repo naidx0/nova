@@ -1,6 +1,7 @@
 //! The ways that lead to the one page for agents: the list of models, the settings and the plans.
 
-use stencil_ui::{Key, Modifiers};
+use stencil_icons::{IconHandle, IconSet};
+use stencil_ui::{Key, Modifiers, NodeId};
 
 use super::roster_tests::{page, plans, seven};
 use crate::tests::Screen;
@@ -130,6 +131,43 @@ fn the_plans_have_one_way_to_the_page_and_no_list_of_their_own() {
     s.run(300.0);
     s.choose("Manage agents");
     leads(&mut s, "the menu of an account");
+}
+
+/// The filled hexagon is Nova's own agent alone. All agents together have a sign of their own.
+#[test]
+fn all_agents_together_are_no_hexagon() {
+    let sign = |s: &Screen, at: NodeId| {
+        let ui = &s.window.ui;
+        let root = ui.query_all_in(at, ".ico").unwrap().first().copied();
+        let root = root.unwrap_or_else(|| panic!("no sign: {}", ui.text_content(at)));
+        IconHandle { root }.current(ui).expect("a drawing of the set").name()
+    };
+    let mut s = seven();
+    let mut seen = vec![];
+    let mut looks = |s: &Screen, what: &str| seen.push((what.to_owned(), sign(s, s.one(what))));
+
+    page(&mut s);
+    looks(&s, "#open-agents .shop-of .shop-sign");
+    s.home();
+    looks(&s, "#to-agents .shop-sign");
+    s.every();
+    looks(&s, "#add-agent");
+    crate::control::open(&mut s.window.nova, crate::control::List::Appearance);
+    s.run(500.0);
+    looks(&s, "#to-agents-page");
+    s.key(Key::Escape, PLAIN);
+    s.press("#usage");
+    plans(&mut s);
+    s.press("#plan-more-codex");
+    s.run(300.0);
+    let lines = s.all(".pop:not(.closing) [role=\"menuitem\"]");
+    let last = lines.into_iter().find(|it| s.window.ui.text_content(*it).contains("Manage agents")).unwrap();
+    seen.push(("Manage agents".into(), sign(&s, last)));
+
+    for (what, drawn) in seen {
+        assert_eq!(drawn, "agents", "{what}: one sign for all of them, and not the hexagon");
+    }
+    assert_eq!(crate::control::came::picture(nova_model::brain::Kind::Agent).name(), "agents");
 }
 
 #[test]
