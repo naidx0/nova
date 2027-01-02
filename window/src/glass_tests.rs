@@ -1171,7 +1171,8 @@ fn pictures_of_how_the_glass_is_set() {
             s.key(Key::Escape, Modifiers::default());
             s.run(400.0);
         }
-        for tint in ["0", "tinted", "100"] {
+        // Later than those above: the ribbon of the first page that opens is still being made then.
+        for tint in ["0", "clear", "tinted", "100"] {
             s.window.nova.act(|d| _ = d.set("glass", tint));
             s.general();
             s.run(600.0);
