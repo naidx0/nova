@@ -343,4 +343,24 @@ mod tests {
             assert!(listed(words), "{words}");
         }
     }
+
+    /// At the end of a turn sites are asked what they show, and one that takes the call and says nothing holds it up for as long as Nova
+    /// waits for one. Twelve of them hold it up no longer: an agent had opened twelve pages of servers that were not there, and on
+    /// Windows, where nobody at all is only found out by waiting, its turn went on for most of a minute after its last word.
+    #[test]
+    fn many_sites_that_say_nothing_hold_up_the_end_of_a_turn_no_longer_than_one() {
+        let doors: Vec<_> = (0..12).map(|_| std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap()).collect();
+        let urls: Vec<_> =
+            doors.iter().map(|it| format!("http://localhost:{}/", it.local_addr().unwrap().port())).collect();
+        let room = tempfile::tempdir().unwrap();
+        let folder = files::real(room.path()).unwrap();
+        for changed in [false, true] {
+            let told = Told { shown: urls.clone(), changed, ..Told::default() };
+            let begins = std::time::Instant::now();
+            let (made, mut sites, ..) = all(&told, &folder, 0);
+            let it = shown(&told, &made, &mut sites, &folder);
+            assert!(made.is_empty() && sites.is_empty() && it.is_none(), "{made:?} {sites:?} {it:?}");
+            assert!(begins.elapsed() < 4 * SOON, "changed: {changed}, {:?}", begins.elapsed());
+        }
+    }
 }

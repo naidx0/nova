@@ -83,3 +83,28 @@ fn title(page: &str) -> Option<String> {
     let words = words.replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"");
     (!words.is_empty()).then(|| words.chars().take(80).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// Some pages come for as long as somebody reads them. The end of a turn waits for what this says.
+    #[test]
+    fn a_page_that_never_ends_is_read_only_for_a_moment() {
+        let door = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("http://localhost:{}/", door.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            let mut line = door.accept().unwrap().0;
+            _ = line.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n");
+            let ends = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < ends && line.write_all(b"<p>").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let begins = Instant::now();
+        assert_eq!(ask(&url, Duration::from_millis(300)).as_deref(), Some(""), "it is a page, and has no name yet");
+        assert!(begins.elapsed() < Duration::from_secs(4), "{:?}", begins.elapsed());
+    }
+}
