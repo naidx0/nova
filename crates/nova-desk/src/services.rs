@@ -92,6 +92,9 @@ const ALL: &[Service] = &[
     it("google-calendar", "Google Calendar", "Calendar", No(CHECK), "calendar.google.com"),
 ];
 
+/// What one looks for a service by, in this order.
+pub const KINDS: [&str; 5] = ["Work", "Email and meetings", "Design", "Code", "Business"];
+
 /// Those that no list of ours names: they came with a link, one for each place, or are made up for a test or a walk.
 static MORE: RwLock<Vec<&'static Service>> = RwLock::new(vec![]);
 
@@ -166,6 +169,21 @@ fn of(host: &str, site: &str) -> bool {
 }
 
 impl Service {
+    /// Under which of `KINDS` it stands. None is one that no list of ours names.
+    pub fn kind(&self) -> Option<&'static str> {
+        let at = match self.key {
+            "linear" | "notion" | "airtable" | "clickup" | "monday" | "zapier" | "atlassian" | "asana" | "box"
+            | "google-calendar" => 0,
+            "gmail" | "slack" | "granola" | "wispr" => 1,
+            "figma" | "canva" | "webflow" => 2,
+            "github" | "sentry" | "vercel" | "supabase" | "huggingface" | "cloudflare" | "netlify" | "neon"
+            | "context7" | "deepwiki" => 3,
+            "stripe" | "paypal" | "intercom" | "posthog" | "square" | "hubspot" => 4,
+            _ => return None,
+        };
+        Some(KINDS[at])
+    }
+
     /// This page is one of its own.
     pub fn has_page(&self, address: &str) -> bool {
         host(address).is_some_and(|it| of(it, self.site))
@@ -198,7 +216,7 @@ impl Service {
             "webflow" => "your websites",
             _ => return None,
         };
-        self.no().is_none().then(|| format!("Agents could read {what}"))
+        self.no().is_none().then(|| format!("Let agents read {what}"))
     }
 
     /// Nobody of ours looked at it: it came with a link.
@@ -418,6 +436,13 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_of_our_list_has_a_kind() {
+        for it in ALL {
+            assert!(it.kind().is_some(), "{}", it.name);
+        }
+    }
 
     #[test]
     fn a_service_is_found_by_its_name_by_what_it_is_for_and_by_a_link() {

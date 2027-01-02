@@ -103,7 +103,7 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
         |it: &Letter| if it.feed == MAIL { Some(Came::Mail) } else { Some(nova.desk.came().feed(&it.feed)?.kind) };
     let all = |is: Came| letters.iter().all(|it| kind(it) == Some(is));
     if all(Came::Mail) {
-        "letter"
+        "email"
     } else if all(Came::Message) {
         "message"
     } else if all(Came::Meeting) {

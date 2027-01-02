@@ -65,7 +65,8 @@ fn chooses(s: &mut Screen, what: &str) {
 }
 
 fn row(s: &Screen) -> String {
-    s.window.ui.attr(s.one("#program-1"), "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
+    let it = s.all(".shop-line#program-1, #need-program-1, #open-program-1").into_iter().next();
+    it.and_then(|it| Some(s.window.ui.attr(it, "aria-label")?.text()?.into_owned())).unwrap_or_default()
 }
 
 /// While it waits the window looks every few seconds. No test waits for that: when nobody works the time until then passes at

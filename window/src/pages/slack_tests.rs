@@ -47,6 +47,7 @@ fn begins(at: &str) -> (Screen, nova_model::ThingId) {
     super::web(&mut s.window.nova).allows.pretends = Some(100);
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types("Slack");
     s.key(Key::Enter, Modifiers::default());
@@ -139,6 +140,7 @@ fn slack_is_offered_wherever_the_others_are_and_opens_nothing_before_the_yes() {
     // Whoever looks for it by its name is asked first, and no page opens.
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types("Slack");
     s.key(Key::Enter, Modifiers::default());
@@ -157,6 +159,7 @@ fn a_link_to_slack_asks_before_its_page_opens() {
     s.until("the engine", |s| s.window.nova.desk.nova().is_some());
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types("https://team.slack.com/archives/C1");
     s.key(Key::Enter, Modifiers::default());
@@ -404,6 +407,7 @@ fn pictures_of_slack_through_my_own_app() {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         s.press("#settings");
         s.press("#connections");
+        s.every();
         s.press("#connect");
         s.types("Slack");
         s.key(Key::Enter, Modifiers::default());
@@ -442,6 +446,7 @@ fn film_of_the_card_at_slack() {
     s.window.ui.set_viewport(1100.0, 700.0, 1.5);
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types("Slack");
     s.key(Key::Enter, Modifiers::default());

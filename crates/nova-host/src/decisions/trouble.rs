@@ -514,7 +514,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let (title, main, does) = if let Some(old) = &old {
             (&**old, "Choose another model", Does::Model)
         } else if nova_model::no_plan(&words) {
-            ("This account's plan doesn't include it", "Another plan", Does::Model)
+            ("This account's plan doesn't include it", "Choose another plan", Does::Model)
         } else if states.contains(&Some(Sent::Unsure)) {
             ("Nova can't tell if your message arrived", send, Does::Back)
         } else if nova_model::folder_gone(&words).is_some() {

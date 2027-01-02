@@ -75,13 +75,7 @@ pub(super) fn opened(s: &mut Screen) {
         s.press("#connections");
         s.run(400.0);
     }
-    // Where the two halves stand in turn, this is in the one to add from.
     s.every();
-    let it = s.one("#setup-here");
-    if s.rect(it)[2] == 0.0 {
-        s.press("#half-overview");
-        s.run(400.0);
-    }
     let it = s.one("#setup-here");
     s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Nearest);
     s.run(64.0);
@@ -165,7 +159,7 @@ fn a_browser_that_gives_nothing_says_so_in_its_line_and_one_can_try_again() {
     std::fs::write(folder_of(&home, "Chrome").join("Default/Bookmarks"), "not one of these").unwrap();
     opened(&mut s);
     s.press("#set-chrome");
-    s.until("it says so", |s| s.says("#set-chrome").contains("could not read"));
+    s.until("it says so", |s| s.says("#set-chrome").contains("Couldn't read"));
     browser(&home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
     std::fs::write(folder_of(&home, "Chrome").join("Default/History"), "not one of these").unwrap();
     s.press("#set-chrome");

@@ -1830,7 +1830,7 @@ fn a_folder_of_meetings_is_added_at_the_plug() {
     s.press("#connections");
     s.run(300.0);
     s.every();
-    assert_eq!(s.says("#add-meetings"), "Folder of meeting notes");
+    assert_eq!(s.says("#add-meetings"), "Meetings folder");
     assert_eq!(s.all("#add-messages").len(), usize::from(cfg!(target_os = "macos")));
     #[cfg(target_os = "macos")]
     {
@@ -2210,6 +2210,7 @@ fn pictures_of_slack() {
     crate::control::tests::connected(&mut s);
     s.run(800.0);
     s.still_at("slack-connections", 1440.0, 900.0);
+    s.every();
     s.press("#connect");
     s.types("Slack");
     s.run(800.0);
