@@ -516,7 +516,7 @@ fn glass_lets_a_little_less_through_and_less_with_each_step_to_tinted() {
         let way = |s: &mut Screen| {
             s.run(100.0);
             let all = through(s, "glass", &papers);
-            all[1].0[1].saturating_sub(all[0].0[1])
+            u16::from(all[1].0[1].saturating_sub(all[0].0[1]))
         };
         let first = way(&mut s);
         if !(was * 6 / 10..=was * 9 / 10).contains(&first) {
