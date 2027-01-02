@@ -872,7 +872,7 @@ impl Speaks {
     fn anew(&mut self) {
         self.turns += 1;
         (self.ours, self.over, self.before) = (None, None, None);
-        self.was = self.memory().map(|it| it.0).or(self.was);
+        self.was = self.memory().map(|it| it.0);
         self.now = Value::Null;
         self.said.clear();
         // What runs behind prints on, whatever is asked next.
@@ -1975,5 +1975,26 @@ mod failed_lists {
         );
         assert!(!desk.told().iter().any(|e| matches!(e, Event::Call { call, .. } if call.exit_unknown)));
         assert!(agent.background.is_empty());
+    }
+
+    #[test]
+    fn a_turn_without_token_usage_clears_the_previous_compaction_baseline() {
+        let (mut agent, mut desk) = (Speaks::default(), Desk::default());
+        agent.hear(
+            json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"last": {"totalTokens": 105}, "modelContextWindow": 1000}}}),
+            &mut desk,
+        );
+        // Intervening turn supplies no token usage update.
+        agent.anew();
+        // Next turn compacts and reports 40.
+        agent.shorten(&mut desk);
+        agent.hear(json!({"method": "item/started", "params": {"item": {"type": "contextCompaction"}}}), &mut desk);
+        agent.hear(
+            json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"last": {"totalTokens": 40}, "modelContextWindow": 1000}}}),
+            &mut desk,
+        );
+        agent.hear(json!({"method": "item/completed", "params": {"item": {"type": "contextCompaction"}}}), &mut desk);
+        let got = desk.told().iter().find_map(|e| if let Event::Shortened(it) = e { Some((it.was, it.now)) } else { None });
+        assert_eq!(got, Some((None, Some(40))));
     }
 }

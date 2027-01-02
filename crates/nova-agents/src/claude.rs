@@ -1107,7 +1107,11 @@ impl Speaks {
             if let Some(fill) = fill(&response["response"]) {
                 if measures == Some(0) {
                     match &mut desk.compacted {
-                        Some(it) => it.now = Some(fill.used),
+                        Some(it) => {
+                            if it.was.is_none_or(|was| fill.used < was) {
+                                it.now = Some(fill.used);
+                            }
+                        }
                         None => desk.measured(fill.used),
                     }
                 }

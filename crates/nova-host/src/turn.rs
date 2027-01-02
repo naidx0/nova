@@ -155,6 +155,8 @@ pub struct Worker {
     stood: bool,
     /// Its memory was compacted there, and how small it got its program did not say yet.
     compacted: Option<ItemId>,
+    /// Whether the stored fill reflects a reading received since the last compaction.
+    fill_fresh: bool,
     /// What was done for the answer to the question that it is at.
     work: sources::Work,
 }
@@ -1488,15 +1490,15 @@ fn runs_as(live: Option<&Live>, agent: &str) -> Pick {
 }
 
 /// Where that stands if its size is still to come. Nova does that by itself all the time, and says nothing of it.
-fn shortened(host: &Arc<Host>, thing: ThingId, mut it: Compacted) -> Result<Option<ItemId>> {
+fn shortened(host: &Arc<Host>, thing: ThingId, mut it: Compacted, fresh: bool) -> Result<Option<ItemId>> {
     host.passes.forgets(thing);
     host.write(Keep::Soon, |w| {
         tools::says_again(w, thing)?;
         w.change_thing(thing, |row| {
             if let Some(fill) = &mut row.fill {
                 fill.shortened += 1;
-                // Its program may have said the new size already.
-                it.was = it.was.or(Some(fill.used).filter(|was| it.now.is_none_or(|now| now < *was)));
+                // Its program may have said the new size already. Only a fresh reading may become `was`.
+                it.was = it.was.or(fresh.then_some(fill.used).filter(|was| it.now.is_none_or(|now| now < *was)));
             }
         })?;
         memory::forgot(w, thing)?;
@@ -1561,6 +1563,7 @@ impl Worker {
                 over: false,
                 stood: false,
                 compacted: None,
+                fill_fresh: true,
                 work: sources::Work::default(),
             },
         )
@@ -1697,6 +1700,7 @@ impl Worker {
 
     /// The same for somebody who waits until it is gone: see `Session::ends`.
     fn lets_go(&mut self) -> Option<Session> {
+        self.compacted = None;
         let gone = self.live.take()?;
         let _ = self.keeps_timers();
         // What it left running has a line of its own, unless there is more to say.
@@ -2351,8 +2355,14 @@ impl Worker {
                     }
                     Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
                     Some(Event::Used(spans, plan)) => live.says_used(&host, self.thing, spans, plan),
-                    Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
-                    Some(Event::Shortened(it)) => self.compacted = shortened(&host, self.thing, it).unwrap_or_default(),
+                    Some(Event::Fill(fill)) => {
+                        self.fill_fresh = true;
+                        drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill)));
+                    }
+                    Some(Event::Shortened(it)) => {
+                        let fresh = std::mem::replace(&mut self.fill_fresh, false);
+                        self.compacted = shortened(&host, self.thing, it, fresh).unwrap_or_default();
+                    }
                     Some(Event::Measured(used)) => {
                         drop(host.write(Keep::Soon, |w| got_small(w, self.compacted.take(), used)))
                     }
@@ -3830,7 +3840,10 @@ impl Worker {
                 host.hears_who(thing, &t.agent, signed_in, models, selected.as_deref(), opened)
             }
             Event::Efforts { model, efforts } => host.hears_efforts(&t.agent, &model, efforts),
-            Event::Fill(fill) => host.write(Keep::Soon, |w| fills(w, thing, fill))?,
+            Event::Fill(fill) => {
+                self.fill_fresh = true;
+                host.write(Keep::Soon, |w| fills(w, thing, fill))?;
+            }
             Event::Forbidden(is) => {
                 let agent = is.then(|| of_account(&t.agent).0.to_owned());
                 host.write(Keep::Soon, |w| w.change_thing(thing, |it| it.forbidden = agent))?;
@@ -3841,7 +3854,10 @@ impl Worker {
                 host.write(Keep::Soon, |w| t.mark(w, thing, Work::Think, Some(line.into())))?;
             }
             Event::Shortens(_) => {}
-            Event::Shortened(it) => self.compacted = shortened(&host, thing, it)?,
+            Event::Shortened(it) => {
+                let fresh = std::mem::replace(&mut self.fill_fresh, false);
+                self.compacted = shortened(&host, thing, it, fresh)?;
+            }
             Event::Measured(used) => host.write(Keep::Soon, |w| got_small(w, self.compacted.take(), used))?,
             Event::Named(name) => self.called(&name)?,
             Event::Note(words) => {
