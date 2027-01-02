@@ -2370,6 +2370,32 @@ mod tests {
         assert_eq!(tiny.0.lock().unwrap().len(), 1);
     }
 
+    /// A file is older than what the person saved last, and the code can still bring that.
+    #[test]
+    fn what_a_code_may_still_open_is_not_replaced_by_a_file() {
+        for reset in [true, false] {
+            let (tiny, sites) = (Arc::new(Tiny::default()), sites());
+            let new = |words: &str| Secret::new(words.into());
+            let all = Logins::new(tiny.clone());
+            THREE.iter().for_each(|it| all.keep(it.0, it.1, new(it.2)).unwrap());
+            opens(&all, b"signed by one", &sites).unwrap();
+            let code = all.new_code().unwrap();
+            all.code_is_saved(code.words()).unwrap();
+            closes();
+            let all = apart(tiny.clone());
+            if reset {
+                assert_eq!(opens(&all, b"signed by two", &sites), Ok(Opened::Reset));
+            } else {
+                all.locks(Some(false));
+            }
+            let one = |name: &str| Login { origin: THREE[0].0.into(), name: name.into(), secret: new("an-older-one") };
+            let came = all.keep_all(vec![one("ada"), one("new")], false).unwrap();
+            assert_eq!(came.new, [(THREE[0].0.to_owned(), "new".to_owned())]);
+            assert_eq!(all.recovers(code.words()), Ok(true));
+            assert_eq!(all.secret(THREE[0].0, "ada"), Ok(Some(new("tiger-1"))), "{reset}");
+        }
+    }
+
     /// Nobody could open it again.
     #[test]
     fn nothing_new_is_sealed_for_a_lock_whose_key_is_gone() {

@@ -437,6 +437,26 @@ fn the_line_says_what_came_and_what_did_not() {
     assert!(some.contains("1 site. Some sites may ask you to sign in again"), "{some}");
 }
 
+/// Hello was reset, and the recovery code was not entered yet. What it opens stays, and the line says why it did not come.
+#[test]
+fn a_password_that_my_recovery_code_opens_does_not_come_from_a_browser() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    let all = signed::logins(&mut s.window.nova);
+    all.keep(DOOR, "ada", Secret::new("newer-word".into())).unwrap();
+    all.opens(b"signed by one", &[DOOR.into()]).unwrap();
+    all.code_is_saved(&all.new_code().unwrap().into_words()).unwrap();
+    nova_pages::closes();
+    has(&mut s, &["c.example"], &[(DOOR, "ada"), (DOOR, "bob")]);
+    opened(&mut s);
+    asked(&mut s);
+    let another = Hello::Signed(zeroize::Zeroizing::new(b"signed by two".to_vec()));
+    super::tests::hello(&mut s, [another]);
+    s.press("#set-signs");
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    let says = s.says("#set-passwords");
+    assert!(says.contains("1 site, 1 password. 1 password you saved before needs your recovery code"), "{says}");
+}
+
 /// The question of the system still stands there, and the answer to it comes when nobody wants it any more.
 #[test]
 fn what_i_close_while_the_system_asks_brings_nothing() {
