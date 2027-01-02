@@ -277,8 +277,8 @@ fn group_says_what_belongs_together() {
     assert_eq!(menu(&mut s, "#made-group"), ["Session", "Project", "Kind", "None"]);
     assert_eq!(names(&s), ["Shop", "Letters", "The till"]);
     takes(&mut s, "#made-group", "Kind");
-    assert_eq!(names(&s), ["Document", "Picture", "Table"]);
-    click(&mut s, "Picture");
+    assert_eq!(names(&s), ["Document", "Image", "Table"]);
+    click(&mut s, "Image");
     assert_eq!(names(&s)[..3], ["front 1.svg", "front 4.svg", "front 7.svg"]);
     assert_eq!(s.each(".piece-from")[..3], ["Shop", "Letters", "The till"], "there each says from where it is");
     takes(&mut s, "#made-group", "Project");
@@ -298,7 +298,7 @@ fn group_says_what_belongs_together() {
     let mut s = s.again();
     super::super::alt(&mut s, '4');
     library(&mut s, &all, 9);
-    assert_eq!(names(&s), ["Document", "Picture", "Table"]);
+    assert_eq!(names(&s), ["Document", "Image", "Table"]);
 }
 
 /// By their names stacks stand among the cards by what one reads under them.
@@ -325,7 +325,7 @@ fn in_a_narrow_window_it_is_in_the_one_menu() {
     s.run(200.0);
     takes(&mut s, "#made-filters", "Group by");
     picks(&mut s, "Kind");
-    assert_eq!(names(&s), ["Document", "Picture", "Table"]);
+    assert_eq!(names(&s), ["Document", "Image", "Table"]);
 }
 
 /// While one searches every result is a card, and nothing offers to group them.
@@ -350,7 +350,7 @@ fn while_one_searches_there_are_no_stacks() {
 fn what_a_menu_leaves_is_stacked_too() {
     let (mut s, _) = talk();
     three(&mut s);
-    takes(&mut s, "#made-kind", "Picture");
+    takes(&mut s, "#made-kind", "Image");
     assert_eq!(names(&s), ["Shop", "front 13.svg"]);
     assert_eq!(s.each(".piece-from"), ["4 items", "The till"]);
 }

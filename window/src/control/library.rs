@@ -494,7 +494,7 @@ fn belongs(d: &Desk, it: &Piece, within: MadeIn) -> u64 {
     within.hash(&mut hash);
     match within {
         MadeIn::Session => it.thing.hash(&mut hash),
-        MadeIn::Project => project(d, it).hash(&mut hash),
+        MadeIn::Project => project(d, it).unwrap_or(words::NO_PROJECT).hash(&mut hash),
         MadeIn::Kind => name(it).1.hash(&mut hash),
         MadeIn::None => it.id.hash(&mut hash),
     }
@@ -504,10 +504,15 @@ fn belongs(d: &Desk, it: &Piece, within: MadeIn) -> u64 {
 /// What a stack is called that has this one in it.
 fn called(d: &Desk, it: &Piece, within: MadeIn) -> String {
     match within {
-        MadeIn::Project => project(d, it).unwrap_or("No project").into(),
+        MadeIn::Project => reads(project(d, it).unwrap_or(words::NO_PROJECT)).into(),
         MadeIn::Kind => name(it).1.into(),
         _ => it.from.clone(),
     }
+}
+
+/// A project as a person reads it. Who works in none is at home, as in the list.
+fn reads(name: &str) -> &str {
+    if name == words::NO_PROJECT { words::FIRST_SPACE } else { name }
 }
 
 /// "3 new from Studio"
@@ -539,7 +544,7 @@ fn lines(seen: &Seen, chosen: &Chosen, menu: usize) -> Vec<MenuItem> {
     let all = choice("All", now.is_none(), move |n| turns(n, menu, None));
     let one = |(name, many): &(String, usize)| {
         let to = name.clone();
-        choice(name, Some(name) == now, move |n| turns(n, menu, Some(to.clone()))).sub(many.to_string())
+        choice(reads(name), Some(name) == now, move |n| turns(n, menu, Some(to.clone()))).sub(many.to_string())
     };
     std::iter::once(all).chain(seen.many[menu].iter().map(one)).collect()
 }
@@ -605,14 +610,14 @@ fn filters(nova: &mut Nova) {
 fn bar(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, seen: &Seen) -> NodeId {
     let mine = &page.library;
     let there: Vec<_> = (0..MENUS.len()).filter(|n| !seen.many[*n].is_empty()).collect();
-    let chosen: Vec<_> = mine.chosen.iter().flatten().map(String::as_str).collect();
+    let chosen: Vec<_> = mine.chosen.iter().flatten().map(|it| reads(it)).collect();
     let chosen = (!chosen.is_empty()).then(|| chosen.join(", "));
     let by = SORTS.iter().find(|it| it.0 == nova.desk.made_by()).map_or("", |it| it.1);
     ui!(retain doc, at =>
         <div class="bar-top library-bar glass"><div class="bar-in">
             <div class="bar-ways library-ways">
                 for n in there, key = MENUS[n].0 {
-                    <div>{|doc: &mut Document, at| drop_down(doc, at, MENUS[n].0, MENUS[n].1, mine.chosen[n].as_deref(), move |it| menu(it, n))}</div>
+                    <div>{|doc: &mut Document, at| drop_down(doc, at, MENUS[n].0, MENUS[n].1, mine.chosen[n].as_deref().map(reads), move |it| menu(it, n))}</div>
                 }
                 <div>{|doc: &mut Document, at| drop_down(doc, at, SORT, by, None, sort)}</div>
                 if !mine.searches() { <div>{|doc: &mut Document, at| drop_down(doc, at, GROUP, "Group", None, group)}</div> }
