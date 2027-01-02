@@ -787,7 +787,7 @@ fn stands(it: &Helper) -> Stands {
     let stands = match fares {
         _ if it.asks => Stands::Asks,
         _ if it.took.is_some() && it.failed => Stands::Failed,
-        _ if it.away.is_some() && it.took.is_none() => Stands::Asleep,
+        _ if let Some(from) = it.away.as_ref().filter(|_| it.took.is_none()) => Stands::gone(from),
         Fares::Waits | Fares::Stopped { failed: false } if it.limit => Stands::Limit,
         // What it changed in its copy waits for the person, and the words beside it say that.
         Fares::Needs if it.took.is_some() => Stands::Done,

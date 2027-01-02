@@ -1623,7 +1623,7 @@ fn each_way_to_stand_has_a_small_sign_and_words() {
         let small: Vec<_> = doc.query_all_in(it, ".who-mark > *").unwrap().into_iter().map(icon).collect();
         match stands {
             Stands::Named => assert!(small.is_empty() && stands.says().is_empty()),
-            Stands::Rests => assert!(small.is_empty() && !stands.says().is_empty()),
+            Stands::Rests | Stands::Silent => assert!(small.is_empty() && !stands.says().is_empty()),
             _ => {
                 assert_eq!(small.len(), 1, "{stands:?}");
                 let title = doc.attr(it, "title").and_then(|it| Some(it.text()?.into_owned()));
@@ -1632,11 +1632,11 @@ fn each_way_to_stand_has_a_small_sign_and_words() {
             }
         }
     }
-    assert_eq!(all.len(), EACH.len() - 2, "{all:?}");
+    assert_eq!(all.len(), EACH.len() - 3, "{all:?}");
 }
 
 /// Every way in which one that helps can stand.
-pub const EACH: [Stands; 11] = [
+pub const EACH: [Stands; 12] = [
     Stands::Named,
     Stands::Works,
     Stands::Rests,
@@ -1648,6 +1648,7 @@ pub const EACH: [Stands; 11] = [
     Stands::Failed,
     Stands::Stopped,
     Stands::Asleep,
+    Stands::Silent,
 ];
 
 /// What one sees change is the mark that comes, once, and nobody sees that of one that comes with it.
