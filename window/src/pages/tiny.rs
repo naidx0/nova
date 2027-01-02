@@ -1716,6 +1716,8 @@ pub(super) mod tests {
             });
             s.run(300.0);
             assert_eq!((alive(&s), s.all(".inlay-hole").len(), s.all(".inlay-lives").len()), (vec![11], 1, 1));
+            let high = s.rect(s.one(".inlay"))[3];
+            assert_eq!((high, s.all(".inlay-none").len()), (140.0, 0), "nor is it said that it cannot be shown");
         }
     }
 
