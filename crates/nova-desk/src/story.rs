@@ -346,7 +346,7 @@ pub(crate) fn came_of(steps: &[&Item], wrong: &HashSet<ItemId>) -> (bool, String
     }
     let seen = steps.iter().filter(|i| has_picture(i)).count();
     if seen > 0 {
-        return (false, words::many(seen, "picture", "pictures"), None);
+        return (false, words::many(seen, "image", "images"), None);
     }
     let reads = steps.iter().filter(|i| !failed(i)).filter_map(|i| call(i));
     let read = reads

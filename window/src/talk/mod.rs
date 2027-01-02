@@ -188,8 +188,6 @@ const OVER: f64 = 1.0;
 /// So long one that is done keeps its line, and not more often than that do lines change.
 const STAYS: f64 = 2.0;
 const GIVES: f64 = 1.0;
-/// Who has no more than this under them is at the end.
-const AT_END: f32 = 2.0;
 /// The pill of what is kept in sight, with the 8 of air under it.
 const FLOATS: f32 = 36.0;
 /// This far from the end a button leads there.
@@ -537,7 +535,7 @@ impl Talk {
                 <div ref={&mut scroll} class="talk-scroll scrolls" role="log" aria-label="Session"
                     on:scroll={move |doc: &mut Document, ev: &mut Event| {
                         let (y, most) = (doc.node(ev.current).scroll.y, doc.max_scroll(ev.current).y);
-                        let (was, ends) = (seen.y.get(), most - seen.room.get() - y <= AT_END);
+                        let (was, ends) = (seen.y.get(), most - seen.room.get() - y < 2.0);
                         // Something above grew in the moment of a wheel: what the person did is told right after this.
                         if !ev.anchored || y > was {
                             seen.y.set(y);
@@ -1777,8 +1775,8 @@ impl Area for Talk {
         self.eye.shuts.set(nova.clock < self.shuts || self.keeps_up.is_some());
         let left = doc.max_scroll(self.scroll).y - self.eye.room.get() - doc.node(self.scroll).scroll.y;
         // The free room is taken, and the end is out of sight again.
-        self.keeps_up = self.keeps_up.filter(|_| left <= AT_END);
-        if !self.eye.follows.get() && self.back_to.is_none() && self.keeps_up.is_none() && stays && left <= AT_END {
+        self.keeps_up = self.keeps_up.filter(|_| left < 2.0);
+        if !self.eye.follows.get() && self.back_to.is_none() && self.keeps_up.is_none() && stays && left < 2.0 {
             // While something folds or is shut the talk can get shorter than its page by itself. Who reads further up is no reader of its end for
             // that, or all would come down to where that was.
             let turned = self.eye.turned.get().is_some_and(|it| doc.now - it < SOON * 1_000.0);
@@ -1790,7 +1788,7 @@ impl Area for Talk {
                 doc.wake_at(doc.now + waits * 1_000.0);
             }
         }
-        self.apart = !self.eye.follows.get() && (self.apart || left > AT_END);
+        self.apart = !self.eye.follows.get() && (self.apart || left >= 2.0);
         // A press on "To the end" goes there without an event, and the desk would lead one back to where one read before.
         let (thing, follows) = (self.thing, self.eye.follows.get());
         if self.eye.told.replace(Some(follows)) != Some(follows) {

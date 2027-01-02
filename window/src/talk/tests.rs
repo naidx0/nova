@@ -3325,6 +3325,9 @@ fn thoughts_stand_whole_between_the_steps_where_they_were_thought() {
     // The last three steps stand there. With the fourth comes the line that counts, and it has all of them where they were thought.
     assert_eq!(s.each(":is(.told-thinks, .told-what)"), ["Read a.rs", "Read c.rs", "Read b.rs"]);
     hears(&mut s, turn().into_iter().take(6).chain([call("d.rs"), words("It is the reader.")]));
+    // It has its place when the first of them has stood for a second.
+    crate::nova::WALL.set(Some(crate::nova::now() + 2_000));
+    s.run(300.0);
     s.press(".told-quiet");
     s.run(400.0);
     assert_eq!(
