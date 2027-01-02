@@ -182,25 +182,31 @@ async fn nothing_begins_fresh_by_itself_while_something_runs_behind() {
     assert_eq!(it.why, says);
     w.ok(w.press(it.id, 1)).await;
     w.until("the answer", |w| w.words(thing).contains(&"Two") && !w.busy(thing)).await;
-    assert_eq!((w.notes(thing), times(folder.path(), "start ")), (vec![FRESH], 2));
+    assert_eq!(times(folder.path(), "start "), 2);
+    assert_eq!(w.notes(thing)[0], FRESH, "and the talk says that the other stopped");
 }
 
 /// It waits for its plan, and the person put one for another agent before it. That one goes.
 #[tokio::test]
 async fn what_waits_for_its_plan_holds_up_nobody_who_can_go() {
     let (folder, _host, mut w, thing) = two().await;
+    let file = folder.path().join("receipt.png");
+    fs::write(&file, "no picture").unwrap();
+    let (other, mut act) = desk::say(thing, "refuse again 400 Could not process image\nsay Three");
+    if let Act::Say { files, .. } = &mut act {
+        files.push(file.to_string_lossy().into());
+    }
+    w.ok(act).await;
+    w.until("it came back", |w| w.sent(other) == Some(Sent::NotSent) && !w.busy(thing)).await;
     fs::write(folder.path().join("shortens-not"), "limit 60").unwrap();
     let first = w.say(thing, "refuse shorter prompt is too long\nsay Two").await;
     w.until("it waits for its plan", |w| w.thing(thing).waits_for_plan()).await;
-    let (other, mut act) = desk::say(thing, "say Three");
-    if let Act::Say { pick, .. } = &mut act {
-        *pick = Some(made());
-    }
-    w.ok(act).await;
+    w.ok(Act::SendAgainWith { item: other, pick: made() }).await;
     w.ok(Act::Waiting { thing, does: DoWaiting::Order { items: vec![other, first] } }).await;
     w.until("the other answer", |w| w.words(thing) == ["One", "Three"]).await;
     w.wait(500).await;
     assert_eq!((w.sent(first), times(folder.path(), "say shorten")), (Some(Sent::Waiting), 1), "it still waits");
+    assert!(w.thing(thing).waits_for_plan());
 }
 
 /// While one makes room, the person gives the message to another. That one begins with it at once.
@@ -503,10 +509,10 @@ async fn while_every_third_request_is_refused_all_is_answered_once_and_no_step_i
         }
         refused += 1;
         match luck(4) {
-            0 => "refuse shorter prompt is too long\n".into(),
-            1 => "refuse anew prompt is too long\n".into(),
-            2 => "refuse anew 400 tool_result without its tool_use\n".into(),
+            0 => "full 62\nrefuse shorter prompt is too long\n".into(),
+            1 => "full 62\nrefuse shorter maximum context length\n".into(),
             // Only what changed nothing goes again after these, so they stand before the step.
+            2 => "first refuse anew 400 tool_result without its tool_use\n".into(),
             _ => format!("first refuse again stream disconnected before completion {key}\n"),
         }
     };
@@ -530,7 +536,15 @@ async fn while_every_third_request_is_refused_all_is_answered_once_and_no_step_i
     }
     let words = |w: &Window| w.things.values().flat_map(|it| w.words(it.id)).map(str::to_owned).collect::<Vec<_>>();
     let done = |w: &Window| words(w).iter().filter(|it| it.starts_with("Done ")).count();
-    w.until("all answers", |w| done(w) >= MANY * threads.len() && threads.iter().all(|it| !w.busy(*it))).await;
+    // What runs behind for an agent keeps its memory, and the message comes back. The person lets it begin anew.
+    let over = |w: &Window| done(w) >= MANY * threads.len() && threads.iter().all(|it| !w.busy(*it));
+    loop {
+        w.until("all answers, or it asks", |w| over(w) || !open(w).is_empty()).await;
+        let Some((id, offers)) = open(&w).first().map(|it| (it.id, labels(it).join(", "))) else { break };
+        assert_eq!(offers, "Send it again, Start fresh, Leave it", "seed {seed}");
+        w.ok(w.press(id, 1)).await;
+        w.until("it goes", |w| open(w).iter().all(|it| it.id != id)).await;
+    }
     assert!(refused > 9, "seed {seed}: only {refused} were refused");
     for (at, thing) in threads.iter().enumerate() {
         for n in 0..MANY {
@@ -633,6 +647,35 @@ async fn a_guest_reads_one_neutral_line_when_the_account_is_the_reason() {
     }
     assert_eq!(owner.says(thing, "@agent\nfail It broke in the middle").await, Outcome::Ok);
     ada.until("the last one", |s| s.all().contains("It broke in the middle")).await;
+}
+
+/// Until when it waits, and what keeps its agent from making room, is the owner's.
+#[tokio::test]
+async fn a_guest_hears_only_that_it_waits_or_that_it_could_not() {
+    use nova_model::rooms::{May, See};
+    let (house, mut owner) = house::House::new().await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Write, See::All, "Ada").await;
+    let notes = |s: &house::Seat| -> Vec<String> {
+        s.items().into_iter().filter_map(|it| if let Body::Note(it) = it.body { Some(it) } else { None }).collect()
+    };
+    assert_eq!(owner.says(thing, "@agent\nfull 62\nsay One").await, Outcome::Ok);
+    ada.until_said("One").await;
+    owner.until_over().await;
+    fs::write(house.folder.path().join("shortens-not"), "You're signed out. Run /login").unwrap();
+    owner.does(Act::Shorten { thing }).await;
+    owner.until("why not", |s| notes(s).iter().any(|it| it.contains("signed out"))).await;
+    ada.until("that it could not", |s| !notes(s).is_empty()).await;
+    assert_eq!(notes(&ada), ["Couldn't compact memory."]);
+    assert_eq!(owner.says(thing, "@agent\nlimit 60").await, Outcome::Ok);
+    let limit = |s: &house::Seat| {
+        let of = |it: &Row| matches!(it, Row::Thing(it) if it.id == thing && it.limit.is_some());
+        s.heard.iter().any(|it| matches!(it, Down::Rows { rows, .. } if rows.iter().any(of)))
+    };
+    owner.until("its limit", limit).await;
+    assert_eq!(owner.says(thing, "say The end").await, Outcome::Ok);
+    ada.until("what came after it", |s| s.all().contains("say The end")).await;
+    assert!(!limit(&ada), "the hour is the owner's");
 }
 
 /// The one in the message would be refused anew too, so only the person can help. One from before goes with the history.

@@ -2246,6 +2246,19 @@ fn what_an_older_engine_wrote_is_drawn_without_addresses_in_older_pages_too() {
     assert!(sees.contains("401 for *** at ***") && !sees.contains("example.com"), "{sees}");
 }
 
+/// The same for a line of Nova's that ends with what a program said.
+#[test]
+fn what_an_older_engine_noted_is_drawn_without_addresses() {
+    let mut w = Works::new();
+    for begins in ["Couldn't compact memory: ", "Codex couldn't start. "] {
+        w.add(Body::Note(format!("{begins}401 for ann@example.com at https://api.example.com/v1")));
+    }
+    w.add(Body::Note("Ann wrote to ann@example.com".into()));
+    let sees = format!("{:?}", w.0.rows(w.1));
+    assert_eq!(sees.matches("401 for *** at ***").count(), 2, "{sees}");
+    assert!(sees.contains("Ann wrote to ann@example.com"), "what the person wrote or reads stays: {sees}");
+}
+
 /// A helper failed, and so did the tests: its message stands in its row, and the step that failed has its red line beside it.
 #[test]
 fn what_a_helper_that_failed_says_stands_beside_the_step_that_failed() {

@@ -36,6 +36,8 @@ struct Claude {
     dollars: f64,
     /// In its memory. An old one does not say so.
     used: u64,
+    /// Its plan is at its end when it compacts.
+    no_plan: bool,
     old: bool,
     /// It does not say how small its memory got.
     silent_size: bool,
@@ -170,6 +172,7 @@ fn main() {
         dollars,
         used: 0,
         old: start == "old",
+        no_plan: start == "no plan",
         silent_size: start == "unsized",
         offers: false,
         no: 0,
@@ -755,6 +758,16 @@ impl Fake for Claude {
     fn shortens(&mut self) {
         let little = self.used == 0;
         self.began();
+        // It asks its model for the summary, so its plan can be at its end. It calls that no error.
+        if self.no_plan {
+            send(
+                json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1_800_000_000}}),
+            );
+            self.running = false;
+            let says = "You've hit your session limit \u{b7} resets 3:45pm";
+            return send(json!({"type": "result", "subtype": "success", "is_error": false, "result": says,
+                "terminal_reason": "completed", "total_cost_usd": self.dollars, "usage": {}, "user_message_uuids": [self.prompt]}));
+        }
         if !little {
             self.boundary("manual");
         }

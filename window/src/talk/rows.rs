@@ -2401,9 +2401,10 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         _ => None,
     };
     let has_it = !ways.is_empty() && (0..nova.desk.rows(thing)).rev().find_map(said) == Some(true);
-    let same = [words::of_choice(words::SEND_IT_AGAIN), "Retry"];
-    let same = if has_it { &same[..] } else { &same[..1] };
-    let ways: Vec<_> = ways.into_iter().filter(|it| !same.contains(&&*it.words)).collect();
+    let same = |it: &nova_desk::Button| {
+        it.words == words::of_choice(words::SEND_IT_AGAIN) || has_it && nova.desk.sends_again(it)
+    };
+    let ways: Vec<_> = ways.into_iter().filter(|it| !same(it)).collect();
     // It goes on by itself at that hour. Another agent or account could still go on at once.
     let later = if helps.is_none() && !early { nova.desk.goes_on_then(thing) } else { None };
     let past = (helps.is_some() || later.is_some()).then(|| control::accounts::Past::of(nova, thing)).flatten();

@@ -275,6 +275,11 @@ impl Desk {
         }
     }
 
+    /// Whether this answer of a session's card does no more than let its message go again, whatever a version called it.
+    pub fn sends_again(&self, button: &Button) -> bool {
+        [words::of_choice(words::SEND_IT_AGAIN), "Retry"].contains(&&*button.words)
+    }
+
     /// What a line offers at its end: the likely answer, and to put it away. What cannot be taken back is not among
     /// them: that wants to be read first.
     pub fn short<'a>(&self, card: &'a Card) -> Vec<&'a Button> {

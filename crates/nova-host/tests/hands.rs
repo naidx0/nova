@@ -205,22 +205,29 @@ async fn what_an_agent_noted_goes_with_a_sentence_that_it_heard_there() {
     let (folder, _host, mut w) = desk().await;
     let id = remember(&mut w).await;
     let thing = long(&mut w).await;
-    had_heard(folder.path(), "told", thing, id);
-    w.say(thing, "full 62\nshorten The boss wants it to round to five\nsay Shorter").await;
-    w.ended(thing, 62).await;
+    // It came with a message: what it is asked after the first time is made of the summary that has it.
+    had_heard(folder.path(), "told_since", thing, id);
     let noted = || {
         let mut store = nova_store::Store::open(&folder.path().join("nova.db")).unwrap();
-        store.write(nova_store::Keep::Soon, |w| w.kept::<serde_json::Value>("summary", thing.0)).unwrap().0
+        let it = store.write(nova_store::Keep::Soon, |w| w.kept::<serde_json::Value>("summary", thing.0)).unwrap().0;
+        it.map(|it| it["text"].as_str().unwrap().to_owned()).unwrap_or_default()
     };
-    assert!(noted().is_some());
+    for (n, says) in ["The boss wants it to round to five", "It rounds to five"].into_iter().enumerate() {
+        w.say(thing, &format!("full 62\nshorten {says}\nsay Shorter")).await;
+        w.ended(thing, 62 + n).await;
+        assert_eq!(noted(), says);
+    }
     w.ok(Act::Forget { id, at: None }).await;
-    assert!(noted().is_none(), "no word of it stays");
+    assert_eq!(noted(), "", "no word of it stays");
+    // Its program may know it still, and say it again.
+    w.say(thing, "full 62\nshorten It still rounds to five\nsay Shorter").await;
+    w.ended(thing, 64).await;
     for n in 0..20 {
         w.say(thing, &format!("say More {n} {}", "word ".repeat(800))).await;
-        w.ended(thing, 63 + n).await;
+        w.ended(thing, 65 + n).await;
     }
     say_as(&mut w, thing, "say I go on", made("fine")).await;
-    w.ended(thing, 83).await;
+    w.ended(thing, 85).await;
     let (about, missed) = heard(folder.path());
     assert!(!(about + &missed).contains("what the last agent noted"));
 }

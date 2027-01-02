@@ -3407,6 +3407,16 @@ async fn a_grok_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     assert_eq!(lines.last().unwrap(), "ended Done");
 }
 
+/// Then it waits for the hour like any other turn. Claude Code calls that end no error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_at_its_limit_while_it_compacts_says_until_when() {
+    let mut talk = of(FAKES[0], Rights::All, "no plan").await;
+    talk.say("hello").await;
+    talk.turn().await;
+    talk.shorten().await;
+    assert_eq!(talk.turn().await.last().unwrap(), "ended Limit { until: Some(1800000000000) }");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
     every!(talk {
