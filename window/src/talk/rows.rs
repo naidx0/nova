@@ -842,7 +842,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         let [over, below, own] = shown.beat.map(|it| format!("{it}px"));
         doc.style(node).var("--above", &over).var("--below", &below).var("--own", &own);
         if shown.least == 0 && old.is_some_and(|it| it.least > 0) && next(nova, around, i).is_some() {
-            leaves_free(doc, node, (thing, row.id), nova.larger());
+            leaves_free(doc, node, (thing, row.id), nova.larger(), shown.beat[1]);
         } else {
             doc.style(node).var("--part", &format!("{}px", shown.least));
         }
@@ -1174,10 +1174,10 @@ const NEXT_PICTURE: f64 = 1.0;
 /// free (`goes_up`), and in the next picture neither has anything of it. Nothing moves for that.
 struct Free(ThingId, RowId, f32);
 
-fn leaves_free(doc: &mut Document, node: NodeId, (thing, id): (ThingId, RowId), larger: f32) {
+fn leaves_free(doc: &mut Document, node: NodeId, (thing, id): (ThingId, RowId), larger: f32, below: i32) {
     let inside = doc.children(node).iter().map(|it| doc.rect_now(*it).raw()).map(|it| it.y + it.h).fold(0.0, f32::max);
     let row = doc.rect_now(node).raw();
-    let free = if inside > 0.0 { ((row.y + row.h - inside) / larger).max(0.0) } else { 0.0 };
+    let free = if inside > 0.0 { ((row.y + row.h - inside) / larger - below as f32).max(0.0) } else { 0.0 };
     let root = doc.root();
     doc.set_state(root, Free(thing, id, free));
     doc.style(node).var("--part", "0px").var("--free", &format!("{free}px"));
@@ -1248,7 +1248,7 @@ pub fn room(nova: &Nova, around: &Around, i: usize) -> f32 {
     // What comes under the line that had it goes into what is free there: `goes_up`.
     let over = || i.checked_sub(1).and_then(|i| nova.desk.row(around.thing, i));
     let had = nova.see::<Rooms>().1.get().filter(|it| it.0 == around.thing);
-    let had = had.filter(|it| matches!(over(), Some(Row { id, is: Is::Live { it: step, .. }, .. }) if id == it.1 && step.last.is_empty()));
+    let had = had.filter(|it| matches!(over(), Some(Row { id, is: Is::Live { it: step, .. }, .. }) if id == it.1 && step.last.is_empty() && step.open.is_none()));
     let free = least(self::least(nova, around, i)) - had.map_or(0.0, |it| least(it.2));
     nova.desk.row(around.thing, i).map_or(0.0, |row| beat(nova, around, i, &row)[..2].iter().sum::<i32>() as f32 + free)
 }

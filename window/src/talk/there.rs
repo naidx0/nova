@@ -74,9 +74,13 @@ pub fn of(nova: &Nova, thing: ThingId, it: &Line) -> Option<Leads> {
     (it.tool == Some(&Tool::Read) && bare).then(|| Leads::File(it.whole.to_owned()))
 }
 
-/// The same of a step in the words that it had while it went on. While it does, a press on what it read opens that under it.
+/// The same of a step in the words that it had while it went on. While it does, a press on what it read opens that under it, and the next
+/// press shuts that, also when the turn is over by then.
 pub fn of_step(nova: &Nova, thing: ThingId, it: &nova_desk::Now, reads: &[nova_desk::Shot]) -> Option<Leads> {
     use nova_desk::WayTo;
+    if it.open.is_some() {
+        return None;
+    }
     if let Some(to) = it.leads.clone() {
         return Some(match to {
             WayTo::To(to, Some(shapes)) => Leads::Drawn(to, shapes),
