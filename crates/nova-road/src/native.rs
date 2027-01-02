@@ -455,7 +455,16 @@ impl Device {
             let ready = stands(&relay.get());
             let mut stood = (online || ready).then_some(ready);
             let back = tokio::sync::watch::Sender::new(());
+            let mut next = VecDeque::new();
             loop {
+                while waiting.len() < 16
+                    && let Some(incoming) = next.pop_front()
+                {
+                    let (device, queue, mut back) = (device.clone(), queue.clone(), back.subscribe());
+                    waiting.spawn(timeout(dial::JOIN_LIMIT, async move {
+                        device.receives(incoming, &queue, &mut back).await
+                    }));
+                }
                 tokio::select! {
                     Ok(all) = relay.updated() => {
                         let now = stands(&all);
@@ -484,42 +493,48 @@ impl Device {
                             known.spawn(async move { device.more(peer, queue).await });
                         }
                     }
-                    incoming=device.endpoint.accept(), if waiting.len()<16=>{
+                    incoming=device.endpoint.accept(), if next.len()<16=>{
                         let Some(incoming)=incoming else{break};
+                        // At once, also when there is no place: what the relay brings of this call until then would go with it.
                         if device.failed.leaves_to_relay(&incoming.remote_addr().into()){
                             incoming.ignore();
-                            continue;
+                        } else {
+                            next.push_back(incoming);
                         }
-                        let (device,queue)=(device.clone(),queue.clone());
-                        // The relay sends everything over the usual line once that is back, and the kit takes nothing from
-                        // another line before the greeting is done. To let go of it tells who calls at once.
-                        let mut back=back.subscribe();
-                        let beside=matches!(incoming.remote_addr(),IncomingAddr::Relay{url,..} if url.query().is_some());
-                        waiting.spawn(timeout(dial::JOIN_LIMIT,async move{
-                            let peer=tokio::select!{
-                                peer=timeout(ASKS,device.greets(incoming))=>peer.ok()??,
-                                Ok(())=back.changed(),if beside=>return None,
-                            };
-                            device.access.meets(&peer);
-                            // To drop the line without a no lets the other side try again.
-                            let stream=match device.accept(peer.clone()).await? {
-                                Ok(stream)=>stream,
-                                Err(error)=>{
-                                    if peer.close_reason().is_none() {
-                                        let spent=Unpaired::of(&error)==Some(Unpaired::Spent);
-                                        peer.close(1u32.into(),if spent {wire::SPENT} else {b""});
-                                    }
-                                    return None;
-                                }
-                            };
-                            queue.send(stream).await.ok()?;
-                            (peer.alpn()==ALPN).then_some(peer)
-                        }));
                     }
                 }
             }
         });
         Door { task, ready }
+    }
+
+    async fn receives(
+        &self,
+        incoming: Incoming,
+        queue: &mpsc::Sender<Checked>,
+        back: &mut tokio::sync::watch::Receiver<()>,
+    ) -> Option<Connection> {
+        // The relay sends everything over the usual line once that is back, and the kit takes nothing from another line before the
+        // greeting is done. To let go of it tells who calls at once.
+        let beside = matches!(incoming.remote_addr(), IncomingAddr::Relay { url, .. } if url.query().is_some());
+        let peer = tokio::select! {
+            peer = timeout(ASKS, self.greets(incoming)) => peer.ok()??,
+            Ok(()) = back.changed(), if beside => return None,
+        };
+        self.access.meets(&peer);
+        // To drop the line without a no lets the other side try again.
+        let stream = match self.accept(peer.clone()).await? {
+            Ok(stream) => stream,
+            Err(error) => {
+                if peer.close_reason().is_none() {
+                    let spent = Unpaired::of(&error) == Some(Unpaired::Spent);
+                    peer.close(1u32.into(), if spent { wire::SPENT } else { b"" });
+                }
+                return None;
+            }
+        };
+        queue.send(stream).await.ok()?;
+        (peer.alpn() == ALPN).then_some(peer)
     }
 
     /// Who calls on a direct way and hears nothing of the answer calls again, and that call has to come over the relay. A slow
