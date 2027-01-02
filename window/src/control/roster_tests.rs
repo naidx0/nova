@@ -252,15 +252,45 @@ fn whoever_is_signed_out_can_be_removed_here_too() {
 fn the_folder_of_an_account_and_of_an_agent_opens_from_here() {
     let mut s = ready();
     press(&mut s, "Claude Code");
-    let open = part(&s, "Claude Code");
-    let studio =
-        s.all(&format!("{open} .seat")).into_iter().find(|it| s.window.ui.text_content(*it).contains("Studio"));
-    let dots = s.part(studio.unwrap(), "[data-does=dots]");
-    s.press_with(dots, stencil_ui::PointerButton::Primary);
+    dots_of(&mut s, "Claude Code", "Studio");
     s.choose("Show in folder");
-    let at = s.folder().join("accounts/claude-2");
-    let at: std::path::PathBuf = at.components().collect();
-    assert_eq!(s.window.nova.went, [format!("show {}", at.display())]);
+    let shows =
+        |at: std::path::PathBuf| [format!("show {}", at.components().collect::<std::path::PathBuf>().display())];
+    assert_eq!(s.window.nova.went, shows(s.folder().join("accounts/claude-2")));
+    s.window.nova.went.clear();
+    // One that has one sign-in keeps what it knows where its program does.
+    let mut all = s.window.nova.desk.agents_at(0).unwrap().to_vec();
+    all.iter_mut().find(|it| it.name == "antigravity").unwrap().kept = "/made-up/antigravity".into();
+    crate::usage::tests::said_agents(&mut s, all);
+    press(&mut s, "Antigravity");
+    let open = part(&s, "Antigravity");
+    s.press(&format!("{open} [data-does=more]"));
+    s.choose("Show in folder");
+    assert_eq!(s.window.nova.went, shows("/made-up/antigravity".into()));
+}
+
+/// The dots of this account of an agent whose part is open.
+fn dots_of(s: &mut Screen, agent: &str, name: &str) {
+    let seats = s.all(&format!("{} .seat", part(s, agent)));
+    let it = seats.into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).unwrap();
+    let dots = s.part(it, "[data-does=dots]");
+    s.press_with(dots, stencil_ui::PointerButton::Primary);
+    s.run(300.0);
+}
+
+#[test]
+fn an_account_gets_another_name_from_here() {
+    let mut s = ready();
+    press(&mut s, "Claude Code");
+    dots_of(&mut s, "Claude Code", "Studio");
+    s.choose("Rename");
+    s.run(400.0);
+    assert_eq!(s.all("#account-name").len(), 1, "one writes at once");
+    s.key(Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
+    s.types("Lessons");
+    s.key(Key::Enter, Modifiers::default());
+    let open = part(&s, "Claude Code");
+    s.until("its new name", |s| s.says(&open).contains("Lessons") && !s.says(&open).contains("Studio"));
 }
 
 /// A sign-in can be worth nothing while its program still says that somebody is in.
@@ -268,13 +298,8 @@ fn the_folder_of_an_account_and_of_an_agent_opens_from_here() {
 fn all_that_one_does_with_an_account_is_behind_its_dots() {
     let mut s = ready();
     press(&mut s, "Claude Code");
-    let open = part(&s, "Claude Code");
     let offers = |s: &mut Screen, name: &str| {
-        let seats = s.all(&format!("{open} .seat"));
-        let it = seats.into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).unwrap();
-        let dots = s.part(it, "[data-does=dots]");
-        s.press_with(dots, stencil_ui::PointerButton::Primary);
-        s.run(300.0);
+        dots_of(s, "Claude Code", name);
         let all = s.each(".pop:not(.closing) [role=\"menuitem\"]");
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);

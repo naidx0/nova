@@ -900,7 +900,7 @@ fn agents(s: &mut Screen, besides: &[&str], uses: &str, is_in: bool) {
     said_agents(s, agents);
 }
 
-fn said_agents(s: &mut Screen, agents: Vec<nova_model::AgentInfo>) {
+pub fn said_agents(s: &mut Screen, agents: Vec<nova_model::AgentInfo>) {
     use nova_desk::Out;
     use nova_model::{Get, Got, Up};
     let desk = &mut s.window.nova.desk;
