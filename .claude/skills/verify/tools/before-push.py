@@ -90,7 +90,8 @@ def the_message(change):
     known = {}
     for job in jobs:
         on, part = job["name"].split()[:2]
-        if part not in ("engine", "window"): continue
+        # A measure: it names a commit and no tests.
+        if part == "start": continue
         if (on, part) not in known: known[on, part] = there.tests(ROOT, part, on)
         said = re.sub(r"^\((.*)\) - test\(/\(.*\)\$/\)$", r"\1", job["only"])
         try: found = there.chosen(job["only"], known[on, part], there.programs(ROOT, part))

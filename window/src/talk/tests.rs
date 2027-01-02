@@ -4947,9 +4947,7 @@ fn a_long_answer_shows_its_order_and_what_is_still_to_do() {
     assert_eq!((seen(&s), s.rect(code)[3]), (1.0, line));
     // It may lie on a long command, so it has a ground of its own.
     let look = &s.window.ui.node(s.one(".answer .code-copy")).style().computed;
-    // On Windows each ground lets 1 of 255 through, so that all letters are grey: `letters.rs`.
-    let full = if cfg!(windows) { 0.997 } else { 1.0 };
-    assert_eq!(look.color(stencil_ui::css::Property::BackgroundColor).a(), full, "one reads the command through it");
+    assert_eq!(look.color(stencil_ui::css::Property::BackgroundColor).a(), 1.0, "one reads the command through it");
 }
 
 /// Agents write most of their headings as a line in bold. Such a line stands with what is under it and apart from what is over
