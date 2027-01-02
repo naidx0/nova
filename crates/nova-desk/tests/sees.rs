@@ -20190,3 +20190,43 @@ fn where_one_sits_phone_web_uses_the_active_host_after_an_away_host() {
         assert_eq!(d.road_of(new), Some("web"));
     }
 }
+
+#[test]
+fn where_one_sits_giving_a_page_defers_a_workspace_until_sending_even_while_away() {
+    for away in [false, true] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        for space in w.all[1].spaces() {
+            w.all[1].file.rows.remove(&space.0);
+        }
+        let (nova, page) = (w.all[1].make_nova(), ThingId(w.all[1].id()));
+        let site = Kind::Page { url: "https://example.org".into(), profile: Profile::Mine };
+        let now = w.all[1].now;
+        w.all[1].put(Thing::new(page, WorkspaceId(nova.0), site, "Example".into(), now));
+        w.app = App::here(2, 1);
+        w.rest();
+        if away {
+            w.away(1);
+        }
+        let d = &mut w.app.desk;
+        let place = d.place_to_give(page, None);
+        let new = d.new_tab(Strip::Agent);
+        d.begins_at(new, place);
+        assert_eq!(d.host_for(new), 1, "away: {away}");
+        assert_eq!(d.project_of(new), None, "no workspace before sending");
+        assert!(d.chip_of(new, page).is_some());
+    }
+}
+
+#[test]
+fn where_one_sits_an_unrelated_new_tab_of_another_kind_stays_local() {
+    for first in [Strip::Agent, Strip::Browser] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        w.rest();
+        let project = w.all[1].spaces()[0];
+        let d = &mut w.app.desk;
+        let draft = d.new_tab(first);
+        d.choose_project(draft, project);
+        let next = d.new_tab(if first == Strip::Agent { Strip::Browser } else { Strip::Agent });
+        assert_eq!(d.host_for(next), 0);
+    }
+}
