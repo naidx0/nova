@@ -106,7 +106,7 @@
   /* How much of what opens and of a pill is tint, from 0% to 100%: the person sets it (`glass` of the desk), and this is "Clear".
      At 0% it has the fill `--clearest`, which makes it lighter than every ground of its look and lets no more white through than
      grey words on it can take. Each look has its own, for the grounds of Dusk are lighter. */
-  --tint: 10%; --clearest: rgb(120 120 120 / 14%); --tinted: color-mix(in srgb, var(--raised) 98%, white);
+  --tint: 5%; --clearest: rgb(120 120 120 / 14%); --tinted: color-mix(in srgb, var(--raised) 98%, white);
   --clear-fill: color-mix(in srgb, var(--tinted) var(--tint), var(--clearest)); --clear-filter: blur(8px) nova-glass(); --clear-over: rgb(255 255 255 / 8%); --clear-held: rgb(255 255 255 / 12%);
   --opens-fill: var(--clear-fill); --opens-filter: var(--clear-filter); --opens-over: var(--clear-over); --opens-held: var(--clear-held);
   --deep-fill: color-mix(in srgb, var(--solid) 88%, transparent); --deep-filter: blur(calc(49px + 50px * var(--deep-colour))) saturate(1.6) brightness(var(--deep-colour)); --deep-over: rgb(255 255 255 / 8%); --deep-held: rgb(255 255 255 / 14%);

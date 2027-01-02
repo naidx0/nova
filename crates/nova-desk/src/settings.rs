@@ -45,7 +45,7 @@ pub fn ways(now: Option<Rights>) -> impl Iterator<Item = &'static May> {
 pub const SEARCH: &str = "search-with";
 pub const GLASS: &str = "glass";
 /// The two that have a name, and how much tint each has, in percent. The first is so where nobody chose.
-const GLASSES: [(&str, &str, u16); 2] = [("clear", "Clear", 10), ("tinted", "Tinted", 70)];
+const GLASSES: [(&str, &str, u16); 2] = [("clear", "Clear", 5), ("tinted", "Tinted", 70)];
 
 /// `40`, `40%` or `40% tinted`, as an agent, a hand or another computer says it.
 pub(crate) fn tint(says: &str) -> Option<u16> {
