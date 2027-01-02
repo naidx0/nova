@@ -610,11 +610,12 @@ async fn an_undo_that_a_start_cannot_end_is_not_given_up() {
     let may = |mode| {
         fs::set_permissions(&skills, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
     };
-    for by in ["a start", "a press"] {
+    // The first was cut off on its way here, and the press says all the same which of the two the person wants.
+    for (by, undone) in [("a press", false), ("a start", true), ("a press", true)] {
         let id = takes(&mut near, "notes").await;
         it.ends(0);
         let mut left = written(&home, id).unwrap();
-        (left["moving"], left["undone"]) = (true.into(), true.into());
+        (left["moving"], left["undone"]) = (true.into(), undone.into());
         leaves(&home, id, &left);
         fs::remove_dir_all(skills.join("notes")).unwrap();
         may(0o555);
@@ -634,7 +635,32 @@ async fn an_undo_that_a_start_cannot_end_is_not_given_up() {
         assert!(notes(&home).contains("As I like it"), "{by}: {}", notes(&home));
         assert!(no[0].why.is_some() && !no[0].gone && listed == 1, "{by}: {listed}, {no:?}");
         assert!(swapped(&mut near).await.is_empty());
-        assert!(the(&looks(&mut near).await, "notes").decided);
+        assert!(the(&looks(&mut near).await, "notes").decided, "{by}");
+    }
+}
+
+/// Somebody took away the folder with the one from before. What is nowhere any more is offered no more, and what came stays.
+#[tokio::test]
+async fn what_is_nowhere_any_more_is_not_offered_for_ever() {
+    for cut_off in [false, true] {
+        let Both { mut it, mut near, far: _far, _keeps } = both().await;
+        let home = it.folders[0].path().to_owned();
+        let id = takes(&mut near, "notes").await;
+        fs::remove_dir_all(home.join("removed").join(id.to_string())).unwrap();
+        if cut_off {
+            it.ends(0);
+            let mut left = written(&home, id).unwrap();
+            left["moving"] = true.into();
+            leaves(&home, id, &left);
+            fs::remove_dir_all(home.join(".agents/skills/notes")).unwrap();
+            it.starts(0);
+            near = it.seat(0).await;
+        } else {
+            let no = undoes(&mut near, vec![id], vec![]).await;
+            assert!(no[0].gone && no[0].why.is_some(), "{no:?}");
+            assert!(notes(&home).contains("As it is now"), "{}", notes(&home));
+        }
+        assert!(swapped(&mut near).await.is_empty(), "{cut_off}");
     }
 }
 
