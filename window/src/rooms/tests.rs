@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use iroh::address_lookup::memory::MemoryLookup;
 use nova_desk::{Is, words};
 use nova_model::rooms::{Share, Shared};
-use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton};
+use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use super::*;
 use crate::control::came::tests::{boat, opens, row_of};
@@ -206,6 +206,37 @@ fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
     two.go("its agent has that too", |t| {
         t.a.log().lines().any(|it| it.contains("The blue one") && !it.contains("choice"))
     });
+}
+
+/// Who puts a question aside does it for their own window alone. It stands at the others as it was, and opened
+/// again it has what it had, whatever this guest may do.
+#[test]
+fn a_question_is_put_aside_in_ones_own_window_alone() {
+    for may in ["#may-ask", "#may-write"] {
+        let mut two = Two::new();
+        two.comes(&[may], "Visitor");
+        escape(&mut two.a);
+        let thing = two.thing;
+        two.a.say("@agent choose Which paper? White, Cream");
+        two.here("the question at its owner", |s| s.all(".question .pill").len() == 2);
+        two.there("and at the guest", |s| s.text().contains("Which paper?"));
+        two.b.run(600.0);
+        let is = |s: &Screen| {
+            let can = |it: &NodeId| s.window.ui.attr(*it, "disabled").is_none();
+            (s.says(".question"), s.all(".question .pill").iter().filter(|it| can(it)).count())
+        };
+        let had = is(&two.b);
+        assert!(had.0.contains("Which paper?"), "{may}: {}", two.b.text());
+        two.b.press("[data-does=minimize]");
+        two.b.run(400.0);
+        assert_eq!(two.b.says(".aside-line"), "Which paper?");
+        two.a.run(400.0);
+        assert!(two.a.all(".aside-line").is_empty() && two.a.all(".question .pill").len() == 2);
+        assert_eq!(two.a.window.nova.desk.questions(thing).len(), 1);
+        two.b.press(".aside-line");
+        two.b.run(600.0);
+        assert_eq!(is(&two.b), had);
+    }
 }
 
 #[test]
@@ -564,7 +595,7 @@ fn the_key_for_sharing_opens_a_sheet_that_says_who_gets_it() {
     }
     two.a.key(Key::Enter, Modifiers::default());
     two.go("it is shared", |two| shared(two) == 1);
-    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
     two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
     assert_eq!(sheet(&mut two), "", "once is enough");
     assert_eq!((shared(&two), two.a.window.nova.note()), (1, Some("Already shared with Ben")));
@@ -611,7 +642,7 @@ fn the_sign_for_sharing_opens_the_sheet_that_the_key_opens() {
     }
     two.a.key(Key::Enter, Modifiers::default());
     two.go("it is shared", |two| shared(two) == 1);
-    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
     two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
     assert!(two.a.all(SIGN).is_empty(), "it is in there");
 }
@@ -1327,7 +1358,7 @@ fn from_the_menu_it_asks_before_it_is_shared() {
             two.a.press(answer);
             if there {
                 two.here("its card", |s| card(s, thing).is_some_and(|it| it.open && Some(it.id) != was));
-                assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+                assert_eq!(two.a.window.nova.note(), Some("Shared with Ben"));
                 let id = card(&two.a, thing).unwrap().id;
                 two.a.window.nova.act(|d| d.unshare(thing, id));
                 two.here("it is shared no more", |s| card(s, thing).is_some_and(|it| !it.open));

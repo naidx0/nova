@@ -590,21 +590,25 @@ pub mod tests {
         s.window.ui.scroll_into_view(s.one("#take-off"), stencil_ui::ScrollBlock::Center);
         s.run(500.0);
         s.press("#take-off");
-        s.until("what goes", |s| s.says(".settings-goes").starts_with("Your work stays ("));
+        s.until("what goes", |s| s.says(".settings-goes").starts_with("Your data is kept ("));
         s.run(500.0);
         assert_eq!(s.says("#takes-off"), "Uninstall Nova", "off, until somebody wants it");
         let (page, last) = (s.rect(s.one(".set-page")), s.rect(s.one("#takes-off")));
         assert!(last[1] + last[3] <= page[1] + page[3], "whoever presses sees what goes: {last:?} in {page:?}");
         let warns = "This can't be undone";
         assert!(!s.says(".set-page").contains(warns));
-        for (says, work) in [("Uninstall and delete my data", "goes"), ("Uninstall Nova", "stays")] {
+        for (says, work) in [("Uninstall and delete my data", "deleted"), ("Uninstall Nova", "kept")] {
             s.press("#take-work");
             s.run(200.0);
             assert_eq!(s.says("#takes-off"), says);
-            assert!(s.says(".settings-goes").contains(&format!("Your work {work} (")), "{}", s.says(".settings-goes"));
+            assert!(
+                s.says(".settings-goes").contains(&format!("Your data is {work} (")),
+                "{}",
+                s.says(".settings-goes")
+            );
             assert_eq!(
                 s.says(".set-page").contains(warns),
-                work == "goes",
+                work == "deleted",
                 "what is lost stands there when it would be"
             );
             let (page, last) = (s.rect(s.one(".set-page")), s.rect(s.one("#takes-off")));

@@ -3169,6 +3169,164 @@ fn who_splits_the_view_is_offered_the_open_tabs() {
     WALL.set(None);
 }
 
+/// 755, 193: a card of four questions, put aside with two of them answered, and opened again. Then leave for a step, one
+/// question, and a plan.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_waits_is_put_aside() {
+    const WISH: &str = "Make the page for the spring market. We sell honey and candles there.";
+    const AND: &str = "Put it online.";
+    // The Nova before had this only at a card, and there it was an answer.
+    let aside = |s: &mut Screen| {
+        for what in ["[data-does=minimize]", "[data-does=not-now]"] {
+            if let Some(it) = s.all(what).first().copied() {
+                s.press_with(it, stencil_ui::PointerButton::Primary);
+                return s.run(600.0);
+            }
+        }
+    };
+    each(
+        "755-aside",
+        || starts(|_| ()),
+        |it| {
+            let does = "say I have the photos and the prices. Four things are open before I begin.\n\
+                    also Which days is the market? Saturday and Sunday, Only Saturday\n\
+                    also What stands at the top? The honey, The candles, A photo of the stall\n\
+                    also How many jars can one order at most? 6, 12, 24\n\
+                    free Where do they pay? At the stall, On the page";
+            plays(it.s.folder(), &[(WISH, does)]);
+            it.s.asks_first();
+            it.s.say(WISH);
+            it.s.until("four questions", |s| s.window.nova.desk.questions(s.window.nova.here().unwrap()).len() == 4);
+            it.s.run(600.0);
+            it.shot("1-open");
+            for moment in ["2-one-answered", "2-two-answered"] {
+                let pick = it.s.all(".ask-body.is-open .ask-one")[0];
+                it.s.press_with(pick, stencil_ui::PointerButton::Primary);
+                it.s.run(500.0);
+                it.shot(moment);
+            }
+            aside(&mut it.s);
+            it.shot("3-aside");
+            if let Some(line) = it.s.all(".aside-line").first().copied() {
+                it.s.press_with(line, stencil_ui::PointerButton::Primary);
+            }
+            it.shot("4-again");
+        },
+    );
+    let steps = ["Write the prices", "Make the page", "Put it online"].map(|it| json!({"words": it}));
+    let plan = format!("tool plan {}", json!({"title": "The page for the market", "steps": steps}));
+    for (entry, does) in [
+        ("755-leave", "say The page is ready. Now I copy it to the server.\nask scp -r page shop:/srv/www"),
+        ("755-one", "say The page is ready.\nfree Which photo stands at the top? The honey, The candles, The stall"),
+        ("755-plan", &format!("say I would do it in three steps.\n{plan}")),
+    ] {
+        each(
+            entry,
+            || starts(|_| ()),
+            |it| {
+                plays(it.s.folder(), &[(AND, does)]);
+                it.s.asks_first();
+                it.s.say(AND);
+                it.s.until("it asks", |s| !s.all(".question, .plan-comes").is_empty());
+                it.s.run(600.0);
+                it.shot("1-open");
+                aside(&mut it.s);
+                it.shot("2-aside");
+            },
+        );
+    }
+}
+
+/// 755, 195: the list of the helpers is open over a small page that is alive, then a question comes, and then that waits below
+/// the list. The page is made of an answer, black on white, and laid into the hole in the picture as the system does.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_opens_over_a_small_page() {
+    use stencil_ui::color::Rgba8;
+    const WISH: &str = "Plan three days in Oslo and show me the trip as a small page.";
+    const HIGH: u32 = 420;
+    let does = "help a asks Explore | Hotels near the harbor | Find three with a pool.\nhelp a behind\n\
+                help b asks Explore | Ferries on Sunday | Read the timetable.\nhelp b behind\n\
+                say Here is the trip so far.\\n\\n```page\\ntitle Three days in Oslo\\n<body><p>Oslo</p>\\n```\n\
+                hold\nchoose Which hotel should I hold? Harbor House, The Old Mill";
+    let about = "say ## Three days in Oslo\\n\\nFriday: the harbor and the opera.\\n\\nSaturday: the ferry to the islands.\\n\\n\
+                 Sunday: the sculpture park.\\n\\n### What it costs\\n\\n- Two nights: 310\\n- Ferry for two: 24\\n- Museum: 36\\n\\n\
+                 The train leaves on Friday at nine.";
+    each(
+        "755-over-page",
+        || starts(|_| ()),
+        |it| {
+            plays(it.s.folder(), &[(WISH, does)]);
+            it.s.asks_first();
+            it.s.say(WISH);
+            it.s.until("its page", |s| !s.all(".inlay").is_empty() && !s.all(".crew-switch").is_empty());
+            it.s.run(600.0);
+            let wide = (it.s.rect(it.s.one(".inlay"))[2] * 2.0) as u32;
+            let mut from = starts(|_| ());
+            from.window.ui.set_viewport(it.wide, 900.0, 2.0);
+            from.say(about);
+            from.until("the page", |s| s.says(".answer").contains("at nine"));
+            from.over_nothing();
+            from.run(900.0);
+            let ([x, y, ..], image) = (from.rect(from.one(".answer")), from.image());
+            let dot = |n: u32| {
+                let (left, down) = (n % wide, n / wide);
+                if left < 48 || down < 32 || left > wide - 48 {
+                    return Rgba8([255; 4]);
+                }
+                let [r, g, b, _] = image.pixel((x * 2.0) as u32 + left - 48, (y * 2.0) as u32 + down - 32).0;
+                Rgba8([255 - r, 255 - g, 255 - b, 255])
+            };
+            let page: Vec<Rgba8> = (0..wide * HIGH * 2).map(dot).collect();
+            // The engine makes its picture in the corner of a larger one.
+            let all = nova_pages::SMALL_OUT_OF_SIGHT.0 as u32 * 2;
+            let corner = |n: u32| (n % all < wide).then(|| page[(n / all * wide + n % all) as usize]);
+            let sheet: Vec<_> = (0..all * HIGH * 2).map(|n| corner(n).unwrap_or(Rgba8([255; 4]))).collect();
+            let mut bytes = vec![];
+            stencil_image::encode_png(all, HIGH * 2, &sheet, &mut bytes).unwrap();
+            super::tiny::tests::looks_like(&mut it.s, [wide as f32 / 2.0, HIGH as f32], &bytes);
+            it.s.wheel(".talk-scroll", 1e6);
+            it.s.run(600.0);
+            super::tiny::tests::goes_up(&mut it.s, 160.0);
+            it.s.press(".crew-switch");
+            super::tiny::tests::comes_alive(&mut it.s, HIGH as f64);
+            over_page(it, "1-list", &page, wide);
+            std::fs::write(it.s.folder().join("go"), "").unwrap();
+            it.s.until("it asks", |s| !s.all(".question").is_empty());
+            over_page(it, "2-question", &page, wide);
+            // The Nova before had no such line.
+            if it.press(&["[data-does=minimize]"]) {
+                // The list was open when the question came, so it is there again.
+                over_page(it, "3-list-over-line", &page, wide);
+            }
+        },
+    );
+}
+
+/// What the system shows: the window, and in its hole the page below it, that is so wide.
+fn over_page(it: &mut Look, moment: &str, page: &[stencil_ui::color::Rgba8], wide: u32) {
+    it.s.run(700.0);
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    let [left, top, w, h] = it.s.rect(it.s.one(".inlay-hole")).map(|it| (it * 2.0).round() as i32);
+    let mut shown = it.s.image();
+    for (n, dot) in shown.pixels.iter_mut().enumerate() {
+        let (x, y) = ((n as u32 % shown.width) as i32 - left, (n as u32 / shown.width) as i32 - top);
+        if x < 0 || y < 0 || x >= w.min(wide as i32) || y >= h {
+            continue;
+        }
+        let [r, g, b, there] = dot.0;
+        let below = page.get((y as u32 * wide + x as u32) as usize).map_or([255; 4], |it| it.0);
+        let mix = |over: u8, n: usize| {
+            ((u32::from(over) * u32::from(there) + u32::from(below[n]) * (255 - u32::from(there))) / 255) as u8
+        };
+        *dot = stencil_ui::color::Rgba8([mix(r, 0), mix(g, 1), mix(b, 2), 255]);
+    }
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(format!("{}-{moment}-{}-{}.png", it.entry, it.look, it.wide));
+    stencil_image::write_png(&file, shown.width, shown.height, &shown.pixels).unwrap();
+}
+
 /// What Nova did for somebody, as one sees it after a press on "Done in …" under its last words (181).
 #[test]
 #[ignore = "pictures for the owner"]
@@ -3357,7 +3515,7 @@ fn what_a_press_opens() {
         it.s.choose("Sign out");
         it.shot("3-sign-out-1-asks");
         it.escape();
-        assert!(it.press(&["#half-overview", "#overview"]));
+        it.s.every();
         it.to(&["#connect-linear"]);
         assert!(it.press(&["#connect-linear"]));
         it.shot("4-connect");

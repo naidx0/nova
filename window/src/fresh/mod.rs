@@ -427,7 +427,7 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                 if ideas::there(nova, thing) { {|doc: &mut Document, at| ideas::draw(doc, at)} }
                 if pages::has_sessions(nova) { {|doc: &mut Document, at| going::draw(doc, at, nova, thing)} }
                 if !lately.is_empty() {
-                    <div class="lasts" role="group" aria-label="Recent"
+                    <div class="lasts lately" role="group" aria-label="Recent"
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, true))}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, false))}>
                         <h3 class="head">"Recent"</h3>

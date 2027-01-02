@@ -1,10 +1,10 @@
 # Nova without a window
 
-For a Linux server, or a spare computer that stays on, with an x86 or an arm processor of 64 bits. The agents work there, and you sit at Nova on your own Mac or Windows computer: you start sessions, watch them live, answer what they ask and get the work back. They go on while your own computer sleeps.
+For a Linux server, or a spare computer that stays on, with a 64-bit x86 or ARM processor. The agents run there, and you use Nova on your own Mac or Windows computer: you start sessions, watch them live, answer their questions and get the results. They keep working while your own computer sleeps.
 
-## Put it there
+## Install it
 
-As an ordinary user of that computer, never as root:
+As a regular user on that computer, never as root:
 
 ```sh
 curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install-server.sh | sh
@@ -16,11 +16,11 @@ Then connect it:
 nova pair
 ```
 
-It shows a link and a six-digit code. In Nova on your own computer, open Connections, click "Add computer", then "I have a code", and enter both. They work once, for ten minutes, and for three tries. After that, choose this computer when you start a session.
+It shows a link and a six-digit code. In Nova on your own computer, open Connections, click "Add a computer", then "I have a code", and enter both. They work once, for ten minutes, with up to three attempts. After that, choose this computer when you start a session.
 
-If the shell does not find `nova`, the line before said the whole way to it.
+If the shell can't find `nova`, use the full path that the installer printed.
 
-An agent needs its own program and its own sign-in on that computer, as it does without Nova.
+Each agent needs its own app and its own sign-in on that computer, as it does without Nova.
 
 ## The commands
 
@@ -37,20 +37,20 @@ An agent needs its own program and its own sign-in on that computer, as it does 
 
 ## What to know
 
-**Questions wait.** What an agent asks goes to your own computers. When nobody answers, it waits. Nothing on the server ever says yes for you.
+**Questions wait.** An agent's questions appear on your own computers. If nobody answers, it waits. Nothing on the server ever says yes for you.
 
-**A newer Nova** comes by itself. You can also bring it from your own computer: Settings, This Nova. That names what still works on the server and cuts nothing off unless you press "Finish now".
+**Updates install automatically.** You can also update the server from your own computer: Settings, General, Computers. Nova shows what is still running on the server and interrupts nothing unless you click "Update now".
 
-**No port is open.** The server calls out to a relay, and so does your computer. What goes between them is encrypted from one to the other, so the relay cannot read it. No firewall has to change. The server needs to reach the internet by HTTPS.
+**No open ports.** The server connects out to a relay, and so does your computer. Traffic between them is end-to-end encrypted, so the relay can't read it. You don't need to change your firewall. The server needs HTTPS access to the internet.
 
-**The keys** by which computers know each other lie in the key store of the system when that user has one. Most servers have none. Then they lie in a file that only this user can read, and Nova says so. When there is a key store and it is shut, Nova does not start: open it, or choose the file with `nova start --keys-in-file`. From an open key store the keys go along into the file, and your computers stay connected. From a shut one they cannot, and your computers have to be connected again. After a start of the computer Nova waits until somebody opens the key store.
+**The keys** your computers identify each other with are stored in the system's credential store if that user has one. Most servers don't. Then they are stored in a file that only this user can read, and Nova tells you so. If there is a credential store and it is locked, Nova doesn't start: unlock it, or use the file with `nova start --keys-in-file`. If the credential store is unlocked, the keys move to the file and your computers stay connected. If it is locked they can't, and you have to connect your computers again. After a restart of the computer, Nova waits until the credential store is unlocked.
 
-**Whoever is paired can do there what that user can.** Make a user for Nova that has only what the agents need. If one of your computers is lost, say `nova forget` on the server. That ends its connection at once.
+**Anyone who is paired can do what that user can do there.** Create a user for Nova that only has access to what the agents need. If you lose one of your computers, run `nova forget` on the server. That ends its connection immediately.
 
-**Starting with the computer** needs systemd. `nova start` sets up a service of that user, without a password. Where that does not work, it says so, and you start it after each start of the computer yourself. Until then a second, small Nova stays beside it there and begins it again when it ends by itself. When another program has a service of the name nova there, Nova leaves it alone.
+**Starting with the computer** needs systemd. `nova start` sets up a service for that user, without a password. If that doesn't work, Nova tells you, and you have to start it yourself after each restart of the computer. Until then, a second small Nova process restarts it if it stops unexpectedly. If another program already has a service called nova, Nova leaves it alone.
 
-**A newer Nova** is taken only when it is signed with our key. It waits until no session works. When it does not run, or dies early three times, the one before comes back.
+**An update** is only installed if it is signed with our key. It waits until no session is running. If the new version doesn't start, or crashes early three times, the previous version is restored.
 
-**When the power goes or Nova breaks down in the middle of work** and it is there again within an hour, each session goes on by itself, once. Its agent hears that it was cut off and which step had no answer yet, and looks what is done before it does that again, so nothing is done twice. What stood at a question to you stands there again and waits for your answer, and with several questions for all of them. A Stop ends all of that for good. When it takes longer than an hour, or Nova ends again in the same turn, the session says that it was cut off and rests, and its helpers rest with it. What you had written behind that turn still goes by itself. Only a message of which nobody knows whether it arrived asks you before it goes again. What you end yourself, with `nova stop` or a restart of the computer, is cut off the same way and rests.
+**If the power fails or Nova crashes while agents are working** and it is back within an hour, each session continues automatically, once. Its agent is told that it was interrupted and which step had no result yet, and checks what is already done before it repeats anything, so nothing is done twice. A question that was waiting for you is asked again, and if there were several, all of them are. If you click Stop, none of this continues. If it takes longer than an hour, or Nova stops again in the same turn, the session says that it was interrupted and waits for you, and so do its helpers. Messages you had queued are still sent automatically. Only if it isn't clear whether a message arrived does Nova ask you before sending it again. If you stop Nova yourself, with `nova stop` or by restarting the computer, sessions are interrupted in the same way and wait for you.
 
-**What it takes.** The program is one file of 26 MB. At rest it has about 23 MB of memory, and as much with 200 sessions. The agents take what they take.
+**What it uses.** The program is one 26 MB file. When idle it uses about 23 MB of memory, even with 200 sessions. The agents need their own memory on top.

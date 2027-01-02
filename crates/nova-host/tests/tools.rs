@@ -2970,11 +2970,24 @@ async fn show_without_anything_says_what_else_an_answer_can_hold() {
     for fence in ["numbers", "steps", "colors", "choice", "ask", "compare", "pictures", "page", "mermaid"] {
         assert!(said[0].contains(&format!("```{fence}\n")), "{fence}: {}", said[0]);
     }
-    for when in ["is a sentence", "compare", "decide", "only they know", "find out"] {
+    // Nobody says "Not now" to it any more: the form waits, and its agent does not.
+    for when in ["is a sentence", "compare", "decide", "only they know", "find out", "As long as nobody answers"] {
         assert!(said[0].contains(when), "it is told when: {when}: {}", said[0]);
     }
     let said = p.does(one, &tool("show", json!({"title": "Orders"}))).await;
     assert!(said[0].contains("at least two columns"), "{said:?}");
+}
+
+/// A form can be put aside, and then nobody tells its agent so. It hears with the form what it goes on with until somebody answers.
+#[tokio::test]
+async fn who_shows_a_form_hears_that_its_guesses_hold_until_it_is_answered() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let form = json!({"as": "form", "title": "Before I begin", "rows": [["Until when?", "a day, *2027-03-20", ""]]});
+    let said = p.does(one, &tool("show", form)).await;
+    // First comes the form, as it stands in the answer, then what its agent is told.
+    assert!(said.last().is_some_and(|it| it.contains("as long as nobody answers")), "{said:?}");
 }
 
 /// Two makers' agents showed charts each time and never a choice or a form: the first words named a place for numbers and none

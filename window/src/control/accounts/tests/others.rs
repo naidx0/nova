@@ -49,9 +49,12 @@ fn used(s: &mut Screen, model: &str, does: &str) {
     s.press("#new-tab");
     s.run(200.0);
     let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| d.choose_model(thing));
+    // On a busy machine an agent says its models later, and the open list takes them in.
+    let at = |s: &Screen| s.window.nova.desk.choosing()?.all.iter().position(|it| it.name == model);
+    s.until("its model is in the list", |s| at(s).is_some());
+    let at = at(s).unwrap();
     s.window.nova.act(|d| {
-        d.choose_model(thing);
-        let at = d.choosing().unwrap().all.iter().position(|it| it.name == model).unwrap();
         d.take_model(at);
         d.close_models();
     });
@@ -201,7 +204,7 @@ fn with_several_other_agents_the_menu_has_those_that_can_go_on() {
     used(&mut s, "GPT-6.2 Sol", "used 300 38 108\nsay Good");
     used(&mut s, "Gemini 4 Neon", "used 300 100 108\nsay Good");
     waits(&mut s);
-    assert_eq!(s.each(WAY), ["Continue with another agent"]);
+    assert_eq!(s.each(WAY), ["Switch agent"]);
     s.press(WAY);
     s.run(400.0);
     assert_eq!(s.each(".agent-one b"), ["Codex", "OMP", "Devin", "OpenCode"], "one is used up and one is signed out");

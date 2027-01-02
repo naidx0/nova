@@ -127,6 +127,20 @@ fn with_an_agent() -> Screen {
     Screen::with(|data| std::fs::write(data.join("agents.json"), all.to_string()).unwrap())
 }
 
+/// The head of a page in Connections stays at its top, and nobody presses what lies behind that.
+fn out_from_the_head(s: &mut Screen, node: NodeId) {
+    let head = s.one(".shop-open > .shop-of");
+    let (end, y) = (s.rect(head)[1] + s.rect(head)[3], s.rect(node)[1]);
+    if y < end {
+        let ui = &mut s.window.ui;
+        let all: Vec<_> = ui.ancestors(node).collect();
+        let scroll = all.into_iter().find(|it| ui.max_scroll(*it).y > 0.0).expect("the page rolls");
+        let to = ui.node(scroll).scroll.y - (end - y);
+        ui.scroll_to(scroll, 0.0, to, stencil_ui::ScrollBehavior::Instant);
+        s.run(100.0);
+    }
+}
+
 /// "Desk sign out is popping up in the middle of the whole screen."
 #[test]
 fn to_sign_out_is_asked_at_the_row_and_says_of_what_and_where() {
@@ -159,6 +173,7 @@ fn a_service_is_asked_about_at_its_button_also_far_down_the_page() {
             let button = s.one("#connect-linear");
             s.window.ui.scroll_into_view(button, to);
             s.run(400.0);
+            out_from_the_head(&mut s, button);
             let was = presses(&mut s, "#connect-linear");
             s.run(300.0);
             assert_eq!(s.says(".yes-title"), "Connect Linear?");
@@ -301,6 +316,8 @@ fn a_question_outlives_what_it_stood_at() {
         assert!(x >= 0.0 && y >= 0.0 && x + w <= wide && y + h <= high, "{x} {y} {w} {h} in {wide} {high}");
     }
     let site = Orchard::open();
+    nova_desk::services::pretend("Linear", &site.link());
+    // Among the last of them, so that there is room for a smaller window over it.
     nova_desk::services::pretend("Stripe", &site.link());
     let mut s = Screen::new();
     sized(&mut s, (480.0, 800.0));

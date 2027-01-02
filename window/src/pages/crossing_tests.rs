@@ -1290,7 +1290,7 @@ fn pictures_of_passwords_that_could_not_be_read() {
         s.window.nova.act(|d| _ = d.set("frame", "night"));
         s.run(600.0);
     }
-    both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("couldn't be loaded"));
+    both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("Couldn't read the passwords"));
     b.shots("unread-1-none-of-them", &SIZES, 400.0);
     b.window.ui.set_viewport(1440.0, 900.0, 2.0);
     b.run(300.0);

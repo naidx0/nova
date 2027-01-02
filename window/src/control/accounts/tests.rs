@@ -73,8 +73,8 @@ fn another_account_signs_in_beside_the_first_and_one_press_changes_which_one_is_
     // What comes along is said where the pointer rests and not under the button.
     const NEW: &str = ".roster-part [data-does=\"new-account\"]";
     let title = s.window.ui.attr(s.one(NEW), "title").unwrap().text().unwrap().into_owned();
-    assert!(title.contains("Your instructions are kept. MCP servers of"), "{title}");
-    assert!(!s.says(".roster-part").contains("Your instructions are kept"), "{}", s.says(".roster-part"));
+    assert!(title.contains("Your instructions carry over. MCP servers set up in"), "{title}");
+    assert!(!s.says(".roster-part").contains("Your instructions carry over"), "{}", s.says(".roster-part"));
     s.shots("accounts-one", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
 
     s.press(NEW);

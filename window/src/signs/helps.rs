@@ -5,7 +5,7 @@
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
 
-use nova_desk::{Far, Sign, words};
+use nova_desk::{Absent, Far, Sign, words};
 use nova_model::{Fares, ThingId};
 use stencil_math::Affine2;
 use stencil_ui::gfx::{FillRule, Paint, Path, PathBuilder, Vec2};
@@ -34,8 +34,10 @@ pub enum Stands {
     Seen,
     Failed,
     Stopped,
-    /// With its computer, or that does not answer.
+    /// With its computer.
     Asleep,
+    /// Its computer does not answer. It may be awake, so it has no moon.
+    Silent,
 }
 
 /// The small sign at its foot.
@@ -62,6 +64,7 @@ impl Stands {
             Self::Failed => ("failed", Some(("sign-wrong", Small::Is(Icon::SmallWrong))), "Failed"),
             Self::Stopped => ("stopped", Some(("sign-stopped", Small::Is(Icon::SmallStopped))), "Stopped"),
             Self::Asleep => ("asleep", Some(("sleeps", Small::Is(Icon::Away))), words::COMPUTER_AWAY),
+            Self::Silent => ("silent", None, words::COMPUTER_SILENT),
         }
     }
 
@@ -85,6 +88,11 @@ impl From<Fares> for Stands {
 }
 
 impl Stands {
+    /// Nothing comes from its computer, so nobody knows whether it still works.
+    pub fn gone(from: &Absent) -> Self {
+        if from.silent { Self::Silent } else { Self::Asleep }
+    }
+
     /// As far as it is new to the person: a list of ten that are over is not ten green marks.
     pub fn told(self, new: bool) -> Self {
         match self {

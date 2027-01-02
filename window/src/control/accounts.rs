@@ -93,7 +93,7 @@ impl Past {
         match self.only() {
             Some(it) => format!("{GO_ON} {}", it.name),
             None if self.accounts.is_some() => SWITCH.into(),
-            None => format!("{GO_ON} another agent"),
+            None => "Switch agent".into(),
         }
     }
 
@@ -342,7 +342,7 @@ fn signs_out(command: String) -> MenuItem {
 
 /// What a new account has from the first moment, and what not.
 pub(super) fn comes_along(label: &str) -> String {
-    format!("Your instructions are kept. MCP servers of {label} are not")
+    format!("Your instructions carry over. MCP servers set up in {label} don't.")
 }
 
 /// Which agent goes on when its plan is used up, as far as another one can.
