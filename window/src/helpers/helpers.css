@@ -23,9 +23,9 @@
 .act.bare.helpers-only[aria-pressed="true"] { background: var(--soft-on); color: var(--words); }
 .helpers-many { opacity: .7; }
 /* Each column begins at one place in all lines. How wide a name and a computer are is counted in `how::wide`. */
-.helpers-line, .helpers-cols { display: grid; align-items: center; gap: 12px; width: 100%; padding: 0 10px; font: var(--interface); color: var(--words3); text-align: left;
+.helpers-line, .helpers-cols { display: grid; align-items: center; gap: var(--line-gap); width: 100%; padding: 0 10px; font: var(--interface); color: var(--words3); text-align: left;
   grid-template-columns: 20px var(--line-name) minmax(0, 1fr) 62px; }
-.helpers-table { --line-name: clamp(56px, var(--names) * .01em + 6px, 40%); --line-on: calc(max(var(--nicks) * .01em, 62px) + 26px); }
+.helpers-table { --line-gap: 12px; --line-name: clamp(56px, var(--names) * .01em + 6px, 40%); --line-on: calc(max(var(--nicks) * .01em, 62px) + 26px); }
 .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) var(--line-on) minmax(0, 1fr) 62px; }
 .helpers-cols { height: 28px; }
 .helpers-cols > span { min-width: 0; overflow: hidden; font: var(--second); white-space: nowrap; }
@@ -45,15 +45,14 @@
 .helpers-line.broke .helpers-word { color: var(--stopped); }
 /* A narrow list has the sign of each computer, and the pills over it say which one that is. */
 @container pane (max-width: 500px) {
-  .helpers-table { --line-on: 20px; }
-  .helpers-line, .helpers-cols { gap: 10px; }
+  .helpers-table { --line-on: 20px; --line-gap: 10px; }
   .helpers-on :is(.computer-name, .fades), .helpers-col-on { visibility: hidden; }
 }
 /* What one can do for it comes with the pointer, over the end of the line. */
 .helpers-starts { position: absolute; display: flex; align-items: center; top: 0; right: 0; height: 38px; padding: 0 10px 0 24px; border-radius: 10px; background: linear-gradient(var(--soft), var(--soft)), var(--kind); opacity: 0; pointer-events: none; }
 .helpers-row:hover > .helpers-starts, .helpers-starts:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 @container pane (max-width: 640px) { .helpers-row:has(.helpers-starts):hover .helpers-waits { visibility: hidden; } }
-.act.bare.helpers-stop { width: max-content; margin: 4px 0 0 32px; }
+.act.bare.helpers-stop { width: max-content; margin: 4px 0 0 calc(20px + var(--line-gap)); }
 .helpers-none { margin: 0; padding: 8px 10px; font: var(--interface); color: var(--words3); }
 .helpers-passed { flex: 0 1 auto; font: var(--second); color: var(--words3); }
 
