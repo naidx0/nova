@@ -125,7 +125,7 @@ fn an_account_is_renamed_and_one_that_is_signed_out_can_be_removed() {
     connected(&mut s);
     s.press("#seat-pretend-2");
     let offers = s.each("[role=\"menuitem\"]");
-    assert!(offers.contains(&"Sign out".to_owned()) && !offers.iter().any(|it| it.starts_with("Remove")), "{offers:?}");
+    assert_eq!(offers[offers.len() - 2..], ["Sign out", "Remove account"], "also while somebody is signed in");
     s.shot("accounts-more");
     s.choose("Rename");
     s.takes_all();
@@ -151,7 +151,7 @@ fn an_account_is_renamed_and_one_that_is_signed_out_can_be_removed() {
     s.choose("Remove account");
     s.run(300.0);
     assert_eq!(seats(&s).0, ["Account 1", "Work"]);
-    s.choose("Remove Work");
+    s.choose("Remove WorkIts folder stays on this computer");
     s.until("it is gone", |s| seats(s).0 == ["Account 1"]);
     assert!(home(&s, "2").exists(), "what lies in its folder is the person's");
 }

@@ -10,6 +10,11 @@ use crate::control::connected;
 
 /// All seven: one has two accounts, one uses the plans of two others, one is signed out and one is not here.
 fn seven() -> Screen {
+    seven_where("")
+}
+
+/// `stuck`: why the newer one of Codex did not come.
+fn seven_where(stuck: &str) -> Screen {
     let one = |name: &str, label: &str, models: &[&str], more: Value| {
         let models: Vec<_> = models.iter().map(|it| json!({"name": it, "efforts": ["low", "high"]})).collect();
         let mut it = json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models,
@@ -22,7 +27,7 @@ fn seven() -> Screen {
         json!({"signed_in": null, "works_without_sign_in": true, "says_who": false, "can": {"signs_out": false}});
     let all = json!([
         one("claude", "Claude Code", &["Opus 5.6", "Sonnet 5.6"], json!({"accounts": true})),
-        one("codex", "Codex", &["GPT-6.2 Sol"], json!({"accounts": true, "newer": "1.1.0"})),
+        one("codex", "Codex", &["GPT-6.2 Sol"], json!({"accounts": true, "newer": "1.1.0", "stuck": stuck})),
         one("antigravity", "Antigravity", &["Gemini 4 Neon"], json!({})),
         one("grok", "Grok Build", &[], json!({"signed_in": false})),
         one("omp", "OMP", &plans, json!({"can": {"holds_auto": false, "signs_out": false}})),
@@ -81,8 +86,8 @@ fn used(s: &mut Screen) {
     s.run(300.0);
 }
 
-/// Another computer, where two of them are older than they could be.
-fn beside(s: &mut Screen) {
+/// Another computer, where two of them are older than they could be. `out`: and there Claude Code was taken out of Nova.
+fn beside(s: &mut Screen, out: bool) {
     use nova_desk::Out;
     use nova_model::{AgentInfo, Get, Got, Up};
     let now = s.window.nova.desk.now();
@@ -96,7 +101,8 @@ fn beside(s: &mut Screen) {
     let one = |(name, label, version, newer): (&str, &str, &str, &str)| AgentInfo {
         name: name.into(),
         label: label.into(),
-        version: Some(version.into()),
+        version: Some(version.into()).filter(|_| !(out && name == "claude")),
+        out: out && name == "claude",
         signed_in: Some(true),
         newer: newer.into(),
         ..AgentInfo::default()
@@ -168,7 +174,7 @@ fn one_page_for_agents() {
     });
     let two = || {
         let mut s = seven();
-        beside(&mut s);
+        beside(&mut s, false);
         s
     };
     each_of(&["night"], "201-agents", two, |it| {
@@ -178,5 +184,28 @@ fn one_page_for_agents() {
         it.shot("5-updates");
         opens(it, "Codex");
         it.shot("6-updates-of-one");
+    });
+    let odd = || {
+        let mut s = seven_where("The update couldn't be downloaded. Nova tries again in an hour.");
+        beside(&mut s, true);
+        s.window.nova.act(|d| d.let_agents(0, nova_model::Rights::Asks));
+        s.window.nova.act(|d| _ = d.let_agent("antigravity", Some(nova_model::Rights::All)));
+        s.run(300.0);
+        s
+    };
+    each_of(&["night"], "201-agents", odd, |it| {
+        page(it);
+        it.press(&["#half-yours"]);
+        aside(it);
+        it.shot("7-failed-and-bypass");
+        if !it.s.all(".may-differs").is_empty() {
+            it.to(&[".may-differs"]);
+            aside(it);
+            it.shot("7-failed-and-bypass-below");
+        }
+        opens(it, "Codex");
+        it.shot("8-failed-open");
+        opens(it, "Claude Code");
+        it.shot("9-removed-on-another");
     });
 }

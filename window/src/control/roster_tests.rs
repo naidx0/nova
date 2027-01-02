@@ -278,17 +278,35 @@ fn the_folder_of_an_account_and_of_an_agent_opens_from_here() {
     assert_eq!(s.window.nova.went, shows("/made-up/antigravity".into()));
 }
 
-/// The engine says this of one of them from now on.
-fn changes(s: &mut Screen, agent: &str, does: impl Fn(&mut AgentInfo)) {
+/// The engine says this of one of them from now on, also when it is asked again.
+fn changes(s: &mut Screen, agent: &str, more: &[(&str, &str)]) {
+    let file = s.folder().join("agents.json");
+    let mut told: Vec<Value> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let it = told.iter_mut().find(|it| it["name"] == agent).unwrap();
+    more.iter().for_each(|(key, says)| it[*key] = json!(says));
+    std::fs::write(&file, json!(told).to_string()).unwrap();
     let mut all = s.window.nova.desk.agents_at(0).unwrap().to_vec();
-    does(all.iter_mut().find(|it| it.name == agent).unwrap());
+    let it = all.iter_mut().find(|it| it.name == agent).unwrap();
+    for (key, says) in more {
+        *(if *key == "stuck" { &mut it.stuck } else { &mut it.newer }) = (*says).into();
+    }
     crate::usage::tests::said_agents(s, all);
+}
+
+/// As who goes by keys presses it.
+fn by_key(s: &mut Screen, what: &str) {
+    let it = s.one(what);
+    s.window.ui.focus(it);
+    s.run(50.0);
+    s.key(Key::Enter, Modifiers::default());
 }
 
 /// What the part of this one says of each computer. It is open from then on.
 fn computers(s: &mut Screen, label: &str) -> Vec<String> {
-    press(s, label);
     let open = part(s, label);
+    if s.all(&open).is_empty() {
+        press(s, label);
+    }
     s.each(&format!("{open} :is([aria-label=\"Computers\"], [aria-label=\"Version\"]) .seat"))
 }
 
@@ -337,7 +355,7 @@ fn all_that_one_does_with_an_account_is_behind_its_dots() {
         s.run(300.0);
         all
     };
-    assert_eq!(offers(&mut s, "Studio"), ["Rename", "Show in folder", "Sign in again", "Sign out"]);
+    assert_eq!(offers(&mut s, "Studio"), ["Rename", "Show in folder", "Sign in again", "Sign out", "Remove account"]);
     assert_eq!(offers(&mut s, "Old"), ["Rename", "Show in folder", "Remove account"], "its row has \"Sign in\"");
 }
 
@@ -521,7 +539,8 @@ fn old_numbers_are_asked_again_and_say_from_when_they_are() {
         s.window.nova.desk.hear(HERE, Down::Plans(all));
         s.run(300.0);
     };
-    old(&mut s, 12 * 60_000);
+    // The window asked when it began. Twelve minutes later what it heard is old.
+    crate::nova::WALL.set(Some(crate::nova::now() + 12 * 60_000));
     asked(&mut s);
     page(&mut s);
     assert_eq!(asked(&mut s), 1, "they were old");
@@ -542,6 +561,7 @@ fn old_numbers_are_asked_again_and_say_from_when_they_are() {
     press(&mut s, "Claude Code");
     old(&mut s, 26 * 3_600_000);
     assert_eq!(end(&s, "Claude Code"), "", "what was so yesterday is no number for today");
+    crate::nova::WALL.set(None);
 }
 
 /// What may do more than the others is seen without a press.
@@ -584,7 +604,7 @@ fn an_account_that_is_not_in_use_can_be_removed_and_says_what_stays() {
 #[test]
 fn an_agent_that_is_signed_out_can_be_updated_with_one_computer_too() {
     let mut s = ready();
-    changes(&mut s, "grok", |it| it.newer = "1.1.0".into());
+    changes(&mut s, "grok", &[("newer", "1.1.0")]);
     assert_eq!(end(&s, "Grok Build"), "Sign in");
     let all = computers(&mut s, "Grok Build");
     assert!(all.len() == 1 && all[0].contains("1.1.0 available"), "{all:?}");
@@ -601,7 +621,7 @@ fn an_update_that_waits_or_failed_is_seen_in_the_row() {
     let waits = "Version 1.1.0 installs when no session is using this one.";
     let mut s = ready();
     let whose = |s: &Screen| s.says(&format!("#{} .roster-whose", row(s, "Codex")));
-    changes(&mut s, "codex", |it| it.stuck = waits.into());
+    changes(&mut s, "codex", &[("stuck", waits)]);
     assert_eq!((whose(&s), end(&s, "Codex").contains("Check again")), ("Updates when idle".into(), false));
     let all = computers(&mut s, "Codex");
     assert!(all[0].contains("Updates when idle"), "{all:?}");
@@ -609,14 +629,14 @@ fn an_update_that_waits_or_failed_is_seen_in_the_row() {
     assert!(says.contains(waits) && !says.contains("Check again") && !says.contains("Retry"), "{says}");
     press(&mut s, "Codex");
 
-    changes(&mut s, "codex", |it| it.stuck = FAILED.into());
+    changes(&mut s, "codex", &[("stuck", FAILED)]);
     assert_eq!((whose(&s), end(&s, "Codex")), ("Update failed".into(), "Retry".into()));
     renewed(&mut s, "codex");
     s.press(&format!("#does-{}", row(&s, "Codex")));
     s.run(200.0);
     assert_eq!(renewed(&mut s, "codex"), 1);
 
-    changes(&mut s, "codex", |it| (it.stuck, it.newer) = Default::default());
+    changes(&mut s, "codex", &[("stuck", ""), ("newer", "")]);
     let failed = AgentInfo { stuck: FAILED.into(), ..there("codex", "Codex", Some("0.9.0"), "1.1.0") };
     beside_with(&mut s, "desk", "Desk", Some(vec![failed]));
     assert_eq!((whose(&s), end(&s, "Codex")), ("Update failed".into(), "Retry".into()), "on another one too");
@@ -669,11 +689,6 @@ fn a_computer_says_removed_checking_or_that_it_is_away_and_not_that_nothing_is_i
 #[test]
 fn the_keys_stay_at_the_row_when_what_was_pressed_goes() {
     let mut s = ready();
-    let by_key = |s: &mut Screen, what: &str| {
-        let it = s.one(what);
-        s.window.ui.focus(it);
-        s.key(Key::Enter, Modifiers::default());
-    };
     let at = |s: &Screen| {
         let it = s.window.ui.focused()?;
         Some(s.window.ui.attr(it, "id")?.text()?.into_owned())
@@ -685,6 +700,7 @@ fn the_keys_stay_at_the_row_when_what_was_pressed_goes() {
     assert_eq!(at(&s), Some(claude.clone()), "after Use");
     let remove = s.one(&format!("{open} [data-does=remove]"));
     s.window.ui.focus(remove);
+    s.run(50.0);
     s.key(Key::Escape, Modifiers::default());
     s.run(600.0);
     assert!(s.all(".roster-part").is_empty());
@@ -710,7 +726,7 @@ fn add_agent_is_there_however_one_came_and_back_leads_there() {
     assert_eq!(s.says(".shop h2"), "Connections");
     s.press("#shop-add");
     s.run(300.0);
-    s.press("#add-agent");
+    by_key(&mut s, "#add-agent");
     s.run(500.0);
     s.one("#open-agents");
     s.press("#shop-shut");

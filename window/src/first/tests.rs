@@ -934,6 +934,9 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     std::fs::write(&go, "").unwrap();
     hears(&mut s, "Couldn't install Codex. The disk is full. Free up space");
     s.press("#connections");
+    // Back to what one could add, from where one came, and then to the list.
+    s.press("#shop-shut");
+    s.run(300.0);
     s.press("#shop-shut");
     s.until("why, in its row", |s| row(s).contains("The disk is full"));
     assert!(s.act_says(&format!("#{id}")).contains("Install"), "one can try it again: {}", s.says(".shop"));
