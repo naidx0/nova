@@ -226,6 +226,7 @@ fn line(nova: &Nova) -> Option<(String, Vec<Way>)> {
 /// They are told what is left without it.
 fn has_none(nova: &mut Nova) {
     web(nova).locks.without = true;
+    logins(nova).has_no_code();
 }
 
 fn is_open(nova: &Nova) -> bool {
@@ -287,6 +288,7 @@ fn removes(nova: &mut Nova) {
         title: format!("Remove {}?", many(if is_gone(nova) { counts.locked } else { counts.stuck })),
         line: "They can't be opened, and you can't undo this.".into(),
         yes: "Remove",
+        grave: true,
         // Somebody may have set it up again since this was asked.
         does: Box::new(move |n, yes| {
             holds(n, move |n, there| {

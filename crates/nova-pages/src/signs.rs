@@ -133,6 +133,8 @@ pub struct Took {
     pub lost: usize,
     /// So many were kept here before, and nobody can say now whether they open.
     pub unsure: usize,
+    /// Kept here before, and a recovery code may open them. They stay.
+    pub coded: Vec<(String, String)>,
 }
 
 /// The recovery code of the vault.
@@ -175,6 +177,8 @@ struct Both {
     deaf: AtomicBool,
     /// Typed at a site while the vault was closed, where that name has one already, and sealed like it.
     lately: Mutex<Vec<(String, String, Vec<u8>)>>,
+    /// The person said that they do not have the recovery code.
+    no_code: AtomicBool,
 }
 
 const THERE: u8 = 0;
@@ -395,6 +399,7 @@ impl Logins {
             key: AtomicU8::new(THERE),
             deaf: AtomicBool::new(false),
             lately: Mutex::default(),
+            no_code: AtomicBool::new(false),
         }))
     }
 
@@ -802,7 +807,7 @@ impl Logins {
     }
 
     /// Those of another browser or another computer, in one go. What is kept here already is newer than a file that somebody
-    /// saved once, so it stays, but for one that nothing opens any more. `sealed`: none of them may lie open here. An error: none
+    /// saved once, so it stays, but for one that nothing opens any more, no recovery code either. `sealed`: none of them may lie open here. An error: none
     /// of them is kept.
     pub fn keep_all(&self, new: Vec<Login>, sealed: bool) -> Result<Took, String> {
         let _one = held(&WRITES);
@@ -811,6 +816,7 @@ impl Logins {
             return Err(ONLY_LOCKED.into());
         }
         let gone = self.0.key.load(Ordering::SeqCst) == GONE;
+        let coded = !self.0.no_code.load(Ordering::SeqCst) && self.waits_for_code();
         let (mut each, mut took) = (std::collections::BTreeMap::<String, (Site, bool)>::new(), Took::default());
         for Login { origin, name, secret } in new {
             let all = match each.entry(origin.clone()) {
@@ -825,6 +831,7 @@ impl Logins {
             match opens {
                 Some(Some(true)) => took.here.push((origin, name)),
                 Some(None) => took.unsure += 1,
+                Some(Some(false)) if coded => took.coded.push((origin, name)),
                 Some(Some(false)) | None => {
                     let kept = Self::kept(lock, &origin, &name, secret)?;
                     if all.0.entries.is_empty() {
@@ -984,6 +991,11 @@ impl Logins {
         self.vaults().is_ok_and(|all| all.iter().skip(first).flatten().any(|it| it.code().is_some()))
     }
 
+    /// The person does not have that code, so what it would open makes room for what comes.
+    pub fn has_no_code(&self) {
+        self.0.no_code.store(true, Ordering::SeqCst);
+    }
+
     /// A new recovery code, for the person alone: nothing of it stays here. It opens the vault from now on, and the one that is
     /// saved does so until this one is. The vault has to be open.
     pub fn new_code(&self) -> Result<Secret, String> {
@@ -1001,6 +1013,7 @@ impl Logins {
     pub fn code_is_saved(&self, code: &str) -> Result<(), String> {
         let _one = held(&WRITES);
         let with = vault::reads_code(code).ok_or(NO_ANSWER)?;
+        self.0.no_code.store(false, Ordering::SeqCst);
         let mut vault = self.first_vault().ok_or(NO_ANSWER)?;
         if !vault.code_is_saved(&with) {
             // Others were made and saved since it was shown.
@@ -2426,6 +2439,7 @@ mod tests {
             key: Default::default(),
             deaf: Default::default(),
             lately: Mutex::default(),
+            no_code: AtomicBool::new(false),
         }))
     }
 

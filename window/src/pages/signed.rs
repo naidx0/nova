@@ -1179,6 +1179,7 @@ fn asks_anyway(nova: &mut Nova, thing: ThingId, name: &str, to: &str) {
         title: format!("This form goes to {}.", said_site(to)),
         line: "Fill in anyway? Nova doesn't send it.".into(),
         yes: "Fill in",
+        grave: true,
         does: Box::new(move |n, yes| {
             if at == door_of(n, thing) {
                 fills_in(n, thing, &name);

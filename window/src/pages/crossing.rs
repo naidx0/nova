@@ -314,17 +314,18 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
         Err(no) => Err(no.words),
     };
     let is = match came {
-        Ok((mut names, nova_pages::Took { new, here, lost, .. })) => {
+        Ok((mut names, nova_pages::Took { new, here, lost, coded, .. })) => {
             // Of those that were here an import can have left them out of the list, when it was cut.
             signed::doors(nova, &[new.clone(), here].concat());
             brings::done(nova);
             // What had no room is not here, and is still to come.
             let keys = signed::logins(nova);
+            names.retain(|it| !coded.contains(it));
             names.retain(|(door, name)| lost == 0 || keys.names(door).is_ok_and(|all| all.contains(name)));
             if let Some(me) = nova.see::<Crossing>().me.clone() {
                 settles(nova, names.iter().map(|(door, name)| mark(&me, door, name)));
             }
-            Is::Came(new.len(), lost)
+            Is::Came(new.len(), lost + coded.len())
         }
         Err(why) => Is::Wrong(why),
     };

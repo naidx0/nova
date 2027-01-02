@@ -155,14 +155,24 @@ pub(super) fn fitted(new: usize, lost: usize) -> String {
     if lost == 0 { new } else { format!("{new}, {lost} couldn't be saved") }
 }
 
+/// What was not replaced, because a recovery code may open it.
+pub(super) fn coded_says(many: usize) -> String {
+    let need = if many == 1 { "needs" } else { "need" };
+    format!("{} you saved before {need} your recovery code", count(many, "passwords"))
+}
+
 /// The key store has only so much room for one site, and of some that were here before nobody knows whether they open. What
 /// is not here for sure is still where it came from. Gives whether there is any.
 pub(super) fn not_all(nova: &mut Nova, took: &nova_pages::Took) -> bool {
-    let (lost, unsure) = (count(took.lost, "passwords"), count(took.unsure, "passwords"));
-    let why = match (took.lost, took.unsure) {
-        (0, 0) => return false,
-        (0, _) => format!("{unsure} you saved before can't be checked now"),
-        _ => format!("{lost} couldn't be saved"),
+    let says = |many: usize| count(many, "passwords");
+    let why = match (took.lost, took.coded.len(), took.unsure) {
+        (0, 0, 0) => return false,
+        (0, 0, unsure) => format!("{} you saved before can't be checked now", says(unsure)),
+        (0, coded, _) => {
+            nova.tell(format!("{}. Enter it, then import the file again.", coded_says(coded)));
+            return true;
+        }
+        (lost, ..) => format!("{} couldn't be saved", says(lost)),
     };
     nova.tell(format!("{why}. Keep the file, and import it again later."));
     true
