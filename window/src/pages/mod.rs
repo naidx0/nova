@@ -61,6 +61,9 @@ mod hits;
 mod icon;
 mod known;
 mod loads;
+mod locks;
+#[cfg(test)]
+mod locks_tests;
 pub mod makes;
 mod names;
 mod near;
@@ -212,6 +215,7 @@ pub struct Web {
     loads: took::Loads,
     zooms: zooms::Zooms,
     signed: signed::Signed,
+    locks: locks::Locks,
     /// The mailbox for which the person makes a password now.
     makes: Option<makes::Makes>,
     /// The app that the person makes for themselves at Slack.
@@ -861,6 +865,7 @@ pub fn in_front(nova: &mut Nova, on: bool) {
     web.pages.iter().for_each(|pages| pages.in_front(on));
     if on {
         crate::fresh::going::anew(nova);
+        locks::in_front(nova);
     }
 }
 

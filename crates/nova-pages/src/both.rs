@@ -97,6 +97,8 @@ pub enum Timer {
     Limit,
     /// Whether the site took a sign-in.
     Taken,
+    /// How far a sign-in is that Nova makes.
+    Enters,
     /// What the page fetched since it last said that it did.
     Fetched,
     /// Whether what it loads is whole.
@@ -1032,9 +1034,18 @@ impl Inner {
             self.window_has_keyboard();
         }
         if !self.leaves(&page) {
-            [Timer::Rest, Timer::LongRest, Timer::Gone, Timer::Away, Timer::Taken, Timer::Fetched, Timer::Whole]
-                .into_iter()
-                .for_each(|what| self.stop_timer(id, what));
+            [
+                Timer::Rest,
+                Timer::LongRest,
+                Timer::Gone,
+                Timer::Away,
+                Timer::Taken,
+                Timer::Enters,
+                Timer::Fetched,
+                Timer::Whole,
+            ]
+            .into_iter()
+            .for_each(|what| self.stop_timer(id, what));
             self.pages.borrow_mut().retain(|p| p.id != id);
             page.shut();
         }
@@ -1146,6 +1157,7 @@ impl Inner {
             }
             Timer::Limit => self.finish(&page, End::TimeOver),
             Timer::Taken => page.stayed_away(),
+            Timer::Enters => page.enters_still(),
             Timer::Fetched => page.fetched(),
             Timer::Whole => page.load_looks(),
             #[cfg(target_os = "macos")]

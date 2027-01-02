@@ -177,7 +177,7 @@ fn comes(nova: &mut Nova, from: &'static str, it: SignIns) {
     if it.logins.is_empty() {
         return goes_in(nova, from, it);
     }
-    signed::seals(nova, move |n, opened| match opened {
+    signed::seals(nova, false, move |n, opened| match opened {
         Ok(()) if is_off(n) => {}
         Ok(()) => goes_in(n, from, it),
         Err(why) => ends(n, Is::Wrong(why)),
@@ -213,12 +213,15 @@ fn goes_in(nova: &mut Nova, from: &'static str, it: SignIns) {
 
 /// `left`: so many did not open.
 fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, left: usize) {
-    // A Mac has one file for all, so there none is left out.
-    let kept = if logins.is_empty() { Ok((vec![], 0)) } else { signed::logins(nova).keep_all(logins) };
-    let (new, lost) = kept.map_or_else(|why| (vec![], Some(why)), |(new, _)| (new, None));
-    if !new.is_empty() {
-        signed::doors(nova, &new);
+    if logins.is_empty() {
+        return all_came(nova, from, took, Ok(nova_pages::Took::default()), left);
     }
+    signed::takes_in(nova, logins, move |n, kept| all_came(n, from, took, kept, left));
+}
+
+fn all_came(nova: &mut Nova, from: &'static str, took: Took, kept: Result<nova_pages::Took, String>, left: usize) {
+    // A Mac has one file for all, so there none is left out.
+    let (new, lost, coded) = kept.map_or_else(|why| (vec![], Some(why), 0), |it| (it.new, None, it.coded.len()));
     let passwords = new.len();
     // Of the others nothing says whether one is signed in there. They came all the same.
     let (signs, others): (Vec<_>, Vec<_>) = took.sites.into_iter().partition(|it| !it.marks.is_empty());
@@ -256,6 +259,7 @@ fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, lef
         _ => {
             let why = match (lost, took.kept.is_empty()) {
                 (Some(why), _) => why,
+                (None, _) if coded > 0 => format!("{}. Enter it first.", brings::coded_says(coded)),
                 (None, true) => format!("No sign-ins found in {from}."),
                 (None, false) => "You're already signed in here.".into(),
             };
@@ -267,6 +271,7 @@ fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, lef
     // Google ties a sign-in to the browser in which it was made.
     let more = match lost {
         Some(why) => format!(". Passwords weren't imported: {why}"),
+        None if coded > 0 => format!(". {}", brings::coded_says(coded)),
         None if left + took.missing > 0 => ". Some sites may ask you to sign in again".into(),
         None if sites.iter().any(|it| it == "google.com") => ". Google may ask you to sign in again".into(),
         None => String::new(),

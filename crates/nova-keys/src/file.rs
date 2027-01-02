@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -47,6 +48,27 @@ impl Drop for All {
     }
 }
 
+impl All {
+    /// What lay there before is wiped.
+    fn takes(&mut self, of: &str, it: Option<String>) -> bool {
+        let before = match it {
+            Some(it) => self.0.insert(of.into(), it),
+            None => self.0.remove(of),
+        };
+        before.map(|mut it| it.zeroize()).is_some()
+    }
+
+    /// Made long enough at once: what grows is copied, and nobody wipes the place where it lay before. Nothing in a secret has
+    /// to be written in another way here, for it is base64.
+    fn bytes(&self) -> Option<Zeroizing<Vec<u8>>> {
+        let most = self.0.iter().map(|(of, it)| of.len() * 6 + it.len() + 6).sum::<usize>() + 2;
+        let mut bytes = Zeroizing::new(Vec::with_capacity(most));
+        serde_json::to_writer(&mut *bytes, self).ok()?;
+        debug_assert!(bytes.len() <= most);
+        Some(bytes)
+    }
+}
+
 impl SystemKeys {
     /// `name`: of ours is what stands between its points, as in `nova.sites.v1`.
     pub fn new(name: &str, folder: &Path) -> Self {
@@ -63,12 +85,18 @@ impl SystemKeys {
             Err(why) if why.kind() == ErrorKind::NotFound => return self.sweeps(since),
             bytes => bytes.map_err(|_| NO_ANSWER)?,
         };
-        if let Some(all) = Self::opens(since, &bytes) {
-            return Ok(all);
+        // Once can be chance: then the chip only had something else to do.
+        for n in 0..3 {
+            std::thread::sleep(Duration::from_millis(150) * n);
+            if let Some(all) = Self::opens(since, &bytes) {
+                return Ok(all);
+            }
         }
         // Of another Mac, when this chip does its work for a new one. It is put aside, for that Mac can still open it.
-        Chip::makes(false).ok_or(NO_ANSWER)?;
-        std::fs::rename(&self.file, self.file.with_extension("other")).map_err(|_| NO_ANSWER)?;
+        Chip::makes(false).and_then(|it| Chip::load(&it, None)?.says()).ok_or(NO_ANSWER)?;
+        let mut names = (1..).map(|n| if n == 1 { "other".into() } else { format!("other-{n}") });
+        let aside = names.find_map(|it| Some(self.file.with_extension(it)).filter(|it| !it.exists()));
+        std::fs::rename(&self.file, aside.ok_or(NO_ANSWER)?).map_err(|_| NO_ANSWER)?;
         Ok(All::default())
     }
 
@@ -111,10 +139,7 @@ impl SystemKeys {
         of: &str,
         it: Option<Zeroizing<Vec<u8>>>,
     ) -> Result<(), String> {
-        match &it {
-            Some(bytes) => all.0.insert(of.into(), BASE64.encode(bytes)),
-            None => all.0.remove(of),
-        };
+        all.takes(of, it.as_ref().map(|it| BASE64.encode(it)));
         self.put(since, all).ok_or(NO_ANSWER)?;
         if it.is_some() {
             older::forget(&self.name, of);
@@ -149,8 +174,7 @@ impl SystemKeys {
             since.key = Some((from, its));
         }
         let (from, its) = since.key.as_ref()?;
-        let words = Zeroizing::new(serde_json::to_vec(all).ok()?);
-        let sealed = its.lock().seal(&words, OF)?;
+        let sealed = its.lock().seal(&all.bytes()?, OF)?;
         let bytes = serde_json::to_vec(&(BASE64.encode(from), BASE64.encode(sealed))).ok()?;
         // Whole or not at all, whatever happens to Nova meanwhile.
         let new = self.file.with_extension("new");
@@ -179,14 +203,16 @@ impl Keys for SystemKeys {
     fn write_all(&self, new: &[(String, Zeroizing<Vec<u8>>)]) -> Result<Vec<usize>, String> {
         let mut since = self.since();
         let mut all = self.all(&mut since)?;
-        all.0.extend(new.iter().map(|(of, bytes)| (of.clone(), BASE64.encode(bytes))));
+        for (of, bytes) in new {
+            all.takes(of, Some(BASE64.encode(bytes)));
+        }
         self.put(&mut since, &all).map(|()| vec![]).ok_or_else(|| NO_ROOM.into())
     }
 
     fn remove(&self, of: &str) -> Result<(), String> {
         let mut since = self.since();
         let mut all = self.all(&mut since)?;
-        if all.0.remove(of).is_none() { Ok(()) } else { self.put(&mut since, &all).ok_or_else(|| NO_ANSWER.into()) }
+        if !all.takes(of, None) { Ok(()) } else { self.put(&mut since, &all).ok_or_else(|| NO_ANSWER.into()) }
     }
 }
 
@@ -221,7 +247,13 @@ mod tests {
         assert_eq!(std::fs::read_to_string(data.path().join("test.other")).unwrap(), other);
         keys.write("https://a.example", b"anew").unwrap();
         assert_eq!(read("https://a.example"), Some(b"anew".to_vec()));
+        // It happens once more, and the first one is not written over.
+        std::fs::write(&file, "nothing").unwrap();
+        assert_eq!(read("https://a.example"), None);
+        let aside = |it: &str| std::fs::read_to_string(data.path().join(it)).unwrap();
+        assert_eq!((aside("test.other"), aside("test.other-2")), (other, "nothing".into()));
     }
+
     #[test]
     fn one_that_the_keychain_did_not_hand_over_says_so_until_it_is_there_anew() {
         let data = tempfile::tempdir().unwrap();

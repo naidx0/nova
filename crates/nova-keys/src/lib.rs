@@ -22,7 +22,7 @@ pub use chip::Chip;
 pub use file::SystemKeys;
 #[cfg(target_os = "linux")]
 pub use linux::{Lies, SystemKeys, Went};
-pub use seal::{Key, Lock};
+pub use seal::{Key, Lock, by_chance, unwraps, wraps};
 #[cfg(windows)]
 pub use store::SystemKeys;
 #[cfg(target_os = "macos")]
@@ -56,7 +56,11 @@ pub const OLDER: &str =
     "An older version of Nova saved this in your Mac's keychain, which will ask you once before opening it.";
 
 /// Where secrets lie. An error is one sentence for the person and holds nothing of them.
-pub trait Keys {
+pub trait Keys: Send + Sync {
+    /// So many bytes fit into one entry.
+    fn room(&self) -> usize {
+        usize::MAX
+    }
     fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String>;
     /// All of them at once, where that is one file and not many. Gives those that had no room, by their place in `all`: the
