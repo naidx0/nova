@@ -580,7 +580,7 @@ fn what_cannot_be_opened_has_no_button_for_it() {
     );
     let other = far.id;
     const ROAD: &str = "ssh:desktop";
-    let comes = |s: &mut Screen| {
+    let comes = |s: &mut Screen, nova: ThingId| {
         let rows = vec![nova_model::Row::Workspace(space.clone()), nova_model::Row::Thing(far.clone())];
         let host = nova_model::Host {
             id: nova_model::HostId(uuid::Uuid::from_u128(7)),
@@ -592,13 +592,13 @@ fn what_cannot_be_opened_has_no_button_for_it() {
         };
         s.window.nova.act(|d| {
             d.link(ROAD);
-            let (start, nova) = (nova_model::StartId::new(), ThingId::new());
+            let start = nova_model::StartId::new();
             d.hear(ROAD, Down::Welcome { protocol: nova_model::PROTOCOL, host, start, nova });
             d.hear(ROAD, Down::Rows { rev: 1, rows, anew: true });
         });
         s.run(300.0);
     };
-    comes(&mut s);
+    comes(&mut s, ThingId::new());
     hears_in(&mut s, here, [words("I wait."), from(other, "Those of June."), from(ThingId::new(), "Those of May.")]);
     for n in 0..s.all(".row-hops .work-line").len() {
         let line = s.all(".row-hops .work-line")[n];
@@ -616,6 +616,19 @@ fn what_cannot_be_opened_has_no_button_for_it() {
     s.run(300.0);
     assert!(s.says(".row-hops").contains("Those of June."), "it is still open");
     assert_eq!(ways(&s), 0, "{}", s.says(".row-hops"));
+    // The same session in the room of somebody else: who is a guest there reads the message, and goes nowhere.
+    comes(&mut s, ThingId(uuid::Uuid::nil()));
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(other)));
+    s.run(300.0);
+    assert!(s.window.nova.desk.is_guest(other));
+    let item = |n, body| Item { id: ItemId::new(), thing: other, n, rev: 9, at: 0, run: None, stands: None, body };
+    let items = vec![item(1, words("I wait.")), item(2, from(here, "Those of July."))];
+    let down = Down::Items { thing: other, rev: 9, items, older: Some(false), anew: true };
+    s.window.nova.act(|d| d.hear(ROAD, down));
+    s.run(300.0);
+    s.press(".row-hops .work-line");
+    s.run(600.0);
+    assert_eq!((s.all(".hop-one").len(), ways(&s)), (1, 0), "{}", s.says(".row-hops"));
 }
 
 /// What was sent says to whom and how it stands, and what comes back stands under it, in one line until one opens it.

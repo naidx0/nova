@@ -1439,7 +1439,7 @@ impl Chat {
             }
         }
         open.iter().for_each(|id| _ = self.unfolded.remove(id));
-        let step = matches!(id.part, Part::Live | Part::Item);
+        let step = matches!(id.part, Part::Live | Part::Item) && !self.talks.has(n);
         if step && !open.is_empty() {
             self.shut_at.insert(n);
         } else {
@@ -2116,7 +2116,9 @@ impl Chat {
         if self.nova {
             return None;
         }
-        let is = |n: &&u64| self.talks.has(**n) || self.at(**n).is_some_and(|i| starts(i) || self.is_letter(i));
+        let is = |n: &&u64| {
+            self.talks.has(**n) || self.at(**n).is_some_and(|i| starts(i) || self.is_letter(i)) || self.parts_talks(**n)
+        };
         let (first, last) = if whole {
             (self.from(), self.end().checked_sub(1)?)
         } else {
@@ -2147,6 +2149,25 @@ impl Chat {
         let other =
             rows.filter(|(_, all)| all.iter().any(|it| it.1.iter().any(|it| is(&it.0)))).map(|it| *it.0).collect();
         Some((first, last, other))
+    }
+
+    /// What was nothing but a step until now parts the steps at `n`, and a message behind it is still counted in a row before that.
+    /// An answer stays where it is.
+    fn parts_talks(&self, n: u64) -> bool {
+        if self.at(n).is_none_or(|i| self.goes_along(i)) {
+            return false;
+        }
+        let behind = (n + 1..self.end()).map_while(|n| self.at(n)).take_while(|i| self.goes_along(i));
+        let came = |i: &&Item| matches!(&i.body, Body::Said(said) if said.answers.is_empty());
+        behind.filter(came).any(|i| self.talks.told.get(&i.n).is_some_and(|at| at.is_some_and(|at| at < n)))
+    }
+
+    /// From `first` to `last`, with the messages that are in there or have their rows there, and the places of those rows.
+    fn with_talks(&self, first: u64, last: u64) -> (u64, u64) {
+        let from = self.slots.partition_point(|it| it.n < first);
+        let stood = self.slots[from..].iter().take_while(|it| it.n <= last).filter_map(|it| self.of(it)).map(|i| i.n);
+        let all = self.talks.rows.range(first..=last).map(|it| *it.0).chain(stood.filter(|n| self.talks.has(*n)));
+        all.fold((first, last), |(first, last), n| (first.min(self.talk_place(n)), last.max(n)))
     }
 
     /// Where the row of the messages that begin at `n` stands: before the work that they came into, open or put away.
@@ -2630,7 +2651,15 @@ impl Chat {
         let first = from.map_or_else(|| self.reach(first).0, |it| it.0);
         let last = to.map_or_else(|| self.reach(last).1, |it| it.1.max(last));
         // What it said before it began says what came of all that stands under it.
-        let (first, last) = self.under_head(first, last);
+        let (mut first, mut last) = self.under_head(first, last);
+        // A message stands before the work that it came into. Where that begins at another place now, its row goes there.
+        loop {
+            let (begins, ends) = self.with_talks(first, last);
+            if (begins, ends) == (first, last) {
+                break;
+            }
+            (first, last) = self.under_head(begins, ends);
+        }
 
         let from = self.slots.partition_point(|s| s.n < first);
         let to = self.slots.partition_point(|s| s.n <= last);

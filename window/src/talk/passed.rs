@@ -48,6 +48,23 @@ pub fn cancel(doc: &mut Document, at: NodeId, it: &Passed) -> NodeId {
 /// So long ago at most a message came just now.
 const JUST: i64 = 3_000;
 
+/// So many of each were there when somebody opened it.
+#[derive(Default)]
+struct Had(Option<Vec<(ThingId, usize)>>);
+
+/// The newest first, because the line over it says that one. What comes while somebody reads there goes under all of it, and moves
+/// nothing. An answer stays under what it answers.
+fn in_order<'a>(had: &[(ThingId, usize)], of: &'a Talk<'a>) -> impl Iterator<Item = &'a (Passed<'a>, &'a str)> {
+    let old = had.iter().find(|it| it.0 == of.other).map_or(0, |it| it.1).min(of.all.len());
+    let (old, new) = of.all.split_at(if of.asked.is_none() { old } else { 0 });
+    old.iter().rev().chain(new)
+}
+
+/// Whether the one who looks can go to that session: it is there, and its computer answers. Who is a guest has only this one.
+pub fn leads(nova: &Nova, thing: ThingId, other: ThingId) -> bool {
+    !nova.desk.is_guest(thing) && nova.desk.thing(other).is_some() && nova.desk.absent_from(other).is_none()
+}
+
 /// What this talk and others said to each other here, a line for each of those. A press shows all of it in its place, and another
 /// one shuts it. What came back to what was sent stands under that.
 pub fn draw(
@@ -59,6 +76,10 @@ pub fn draw(
     open: bool,
 ) -> NodeId {
     let alone = all.iter().map(|it| it.many).sum::<usize>() == 1;
+    let had = doc.state::<Had>(node).and_then(|it| it.0.clone()).filter(|_| open);
+    let had = had.or_else(|| open.then(|| all.iter().map(|it| (it.other, it.all.len())).collect()));
+    doc.set_state(node, Had(had.clone()));
+    let had = had.unwrap_or_default();
     ui!(retain doc, node =>
         <div class="work hops" class:just={all.iter().any(|it| now() - it.newest.at < JUST)}>
             for it in all, key = it.other.0 {
@@ -82,7 +103,7 @@ pub fn draw(
                 </div>
             }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="gave hop-whole"><div class="gave-out scrolls">
-                for (it, whole, several) in all.iter().flat_map(|of| of.all.iter().map(move |it| (&it.0, whole(nova, it), of.late.len() > 1))), key = (it.id, it.answer) {
+                for (it, whole, several) in all.iter().flat_map(|of| in_order(&had, of).map(move |it| (&it.0, whole(nova, it), of.late.len() > 1))), key = (it.id, it.answer) {
                     <div class="hop-one">
                         // One alone has its name and its hour in the line over it.
                         if !alone { <p class="hop-by"><span class="fades">{if it.from == thing { "This session" } else { nova.desk.name_then(it.from, it.name) }}</span>{|doc: &mut Document, at| hour(doc, at, it.at)}if several && it.cancels() { {|doc: &mut Document, at| cancel(doc, at, it)} }</p> }
@@ -90,7 +111,7 @@ pub fn draw(
                     </div>
                 }
             </div><div class="hop-ways">
-                for (other, place) in all.iter().map(|it| (it.other, it.place())), key = other.0 {
+                for (other, place) in all.iter().filter(|it| leads(nova, thing, it.other)).map(|it| (it.other, it.place())), key = other.0 {
                     <button class="act bare hop-there" data-tab-thing={other.to_string()} on:click={move |doc: &mut Document, _: &mut Event| press::open(doc, move |n| n.act_then_type(|d| d.go_to_talk(place)))}>{there(nova, other, all.len())}</button>
                 }
                 <button class="act bare hop-every" on:click={press(move |n| n.act(|d| d.follow_all(thing)))}>{nova.desk.follows(thing)}</button>

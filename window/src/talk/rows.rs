@@ -815,7 +815,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         lists: pages.is_some_and(|it| it.2),
         changed: if let Is::Work(it) = &row.is { changed(nova, thing, row.id, it) } else { None },
         worked,
-        passed: if let Is::Passed { all, .. } = &row.is { names(nova, all) } else { 0 },
+        passed: if let Is::Passed { all, .. } = &row.is { names(nova, thing, all) } else { 0 },
         leads: if let Is::Said(it) = &row.is { super::names::lead(nova, thing, it.files) } else { 0 },
         made: if let Is::Made(it) = &row.is { crate::files::looks(nova, thing, row.id.item, it) } else { 0 },
     };
@@ -2046,11 +2046,12 @@ fn brings(nova: &Nova, it: &Line) -> Option<(ThingId, uuid::Uuid, &'static str)>
 }
 
 /// Another number whenever a line between agents looks different by something that is not in this talk.
-fn names(nova: &Nova, all: &[Talk]) -> u64 {
+fn names(nova: &Nova, thing: ThingId, all: &[Talk]) -> u64 {
     let mut hash = DefaultHasher::new();
     for it in all {
         nova.desk.name_then(it.other, it.newest.name).hash(&mut hash);
         super::passed::stands(nova, it).hash(&mut hash);
+        super::passed::leads(nova, thing, it.other).hash(&mut hash);
         // All of what was sent can be read where the other talk has come.
         it.all.iter().for_each(|it| nova.desk.heard_there(&it.0).is_some().hash(&mut hash));
     }
