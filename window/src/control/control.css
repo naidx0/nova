@@ -431,7 +431,8 @@
 /* Where it has no room beside the words it stands under them, over the buttons of the lines. */
 .update-over > #update-all { margin-left: auto; }
 .update-others { margin-bottom: 4px; }
-.update-one { flex-wrap: nowrap; }
+/* Its sign hangs left of the edge where all words of the page begin. */
+.update-one { flex-wrap: nowrap; margin-left: -30px; }
 .update-sign { flex: none; color: var(--words2); }
 .settings-line > .update-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .update-this { margin-left: 10px; font: var(--interface); color: var(--words3); }
