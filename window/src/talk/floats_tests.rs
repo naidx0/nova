@@ -941,7 +941,10 @@ fn no_bar_stands_beside_what_comes_out_of_the_box() {
         let mut s = Screen::new();
         s.asks_first();
         send(&mut s, what.clone());
-        s.until("it", |s| !s.all(if open.is_empty() { panel } else { open }).is_empty());
+        // The place of a question is there without one too.
+        s.until("it", |s| {
+            !s.all(if open.is_empty() { ".question-place .question, .over-card" } else { open }).is_empty()
+        });
         s.run(600.0);
         s.no_side();
         if !open.is_empty() {

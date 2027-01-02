@@ -42,6 +42,12 @@ fn waits(steps: &str) -> Screen {
     s.asks_first();
     s.say("Labels");
     stands(&mut s);
+    if steps.contains("tool plan ") {
+        // It stands there before its agent is done, and then what that said on the way folds.
+        let it = thing(&s);
+        s.until("its agent is done", |s| !matches!(mark(s, it), Mark::Working { .. }));
+        s.run(600.0);
+    }
     s
 }
 
