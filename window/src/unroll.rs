@@ -100,7 +100,7 @@ mod tests {
             1,
             "at once: only the lines in sight are built, and `glide` does not know such a list yet",
         ),
-        ("files/card.rs", 3, "the talk: Talk::unfolds"),
+        ("files/card.rs", 5, "the talk: Talk::unfolds"),
         ("float/picks.rs", 1, "rolls"),
         ("foot/mod.rs", 1, "a sheet"),
         ("foot/sheet.rs", 1, "rolls"),

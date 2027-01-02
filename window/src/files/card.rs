@@ -284,7 +284,7 @@ pub fn asking(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, item:
     ui!(retain doc, at =>
         <div class="made-all asking" role="group" aria-label="What waits for your answer">
             for it in &all[..shown], key = it.thing {
-                <button class="made-go made-one result" title={it.asks} on:click={goes(it.thing)}>
+                <button class="made-go made-one result" title={it.asks} on:click={{ let to = it.thing; press::opens(move |n| n.act_then_type(|d| d.go(View::Thing(to)))) }}>
                     <span class="result-line">
                         {|doc: &mut Document, at| signs::helps(doc, at, nova.desk.provider(it.thing), Stands::Named)}
                         <b class="made-name fades">{it.name}</b>
@@ -296,10 +296,6 @@ pub fn asking(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, item:
             if more > 0 { <button class="act bare made-more result-more" aria-expanded="false" on:click={move |doc: &mut Document, ev: &mut Event| turn(doc, ev, thing, item)}>{format!("{more} more")}</button> }
         </div>
     )
-}
-
-fn goes(to: ThingId) -> press::Press {
-    press::opens(move |n| n.act_then_type(|d| d.go(View::Thing(to))))
 }
 
 /// Whether there can be a picture of it at all, as far as one knows before somebody tries.
