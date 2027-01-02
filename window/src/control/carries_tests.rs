@@ -476,6 +476,45 @@ fn whoever_chooses_sees_both_sides_and_takes_the_other_one() {
     a.run(16.0);
 }
 
+/// What does not have room in the sheet is said to be too long, and not to be without words.
+#[test]
+fn a_file_that_is_too_long_for_the_sheet_says_so() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    for (s, word) in [(&a, "there"), (&b, "here")] {
+        let tea = s.window.nova.data.join(".agents/skills/tea");
+        std::fs::write(tea.join("a.md"), (0..450).map(|n| format!("{word} {n}\n")).collect::<String>()).unwrap();
+        std::fs::write(tea.join("z.md"), word).unwrap();
+    }
+    visits(&mut b, "1 only on Studio, 3 different");
+    b.press("#over-choose-0");
+    b.run(500.0);
+    b.press("#side-0-1-see");
+    b.until("the files", |s| s.says(".differs-words").contains("z.md"));
+    let says = b.says(".differs-words");
+    assert!(says.ends_with("z.mdToo long to show here") && !says.contains("has no words"), "{says}");
+    assert!(says.contains("The rest is too long to show here"), "{says}");
+    a.run(16.0);
+}
+
+/// The line on the first page is news for a day. On the page of this computer it goes back for as long as it can.
+#[test]
+fn what_another_computer_changed_goes_back_from_the_page_of_this_one() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = both_have(&book);
+    visits(&mut b, "1 only on Studio, 3 different");
+    b.press("#over-0");
+    b.until("all of it", |s| line(s).0.contains("soup went there"));
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed().is_empty());
+    a.press("#connections");
+    a.press("#this-computer");
+    a.run(600.0);
+    assert_eq!(a.says("#open-this-computer .whole-line"), "Laptop changed soup");
+    a.press("#kept-0");
+    a.until("its own soup", |s| words(s, "soup").contains("for two"));
+    a.until("nothing more to go back", |s| s.all("#kept-0").is_empty());
+}
+
 /// Whoever presses and goes on with something else reads what came of it when they come back, and after that no more.
 #[test]
 fn what_came_while_one_was_elsewhere_is_said_when_one_comes_back() {

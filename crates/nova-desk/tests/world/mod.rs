@@ -165,6 +165,8 @@ pub struct Engine {
     /// What another computer put in the place of something here, and what stands in two skills.
     pub carry_swaps: Vec<carry::Swapped>,
     pub carry_words: Vec<carry::Words>,
+    /// Why nothing goes back now.
+    pub carry_stuck: Option<String>,
     /// Skills that the person changed since they came.
     pub skills_changed: Vec<String>,
 }
@@ -250,6 +252,7 @@ impl Engine {
             carry_waits: vec![],
             carry_swaps: vec![],
             carry_words: vec![],
+            carry_stuck: None,
             skills_changed: vec![],
             given: HashMap::new(),
             full: false,
@@ -687,6 +690,7 @@ impl Engine {
                             let one = |id: &Uuid| {
                                 let away = self.carry_waits.iter().any(|_| there.contains(id));
                                 let why = away.then(|| "The other computer is away.".into());
+                                let why = why.or(self.carry_stuck.clone());
                                 carry::Undone { id: *id, why, waits: away }
                             };
                             Ok(carry::GotCarry::Undone(here.iter().chain(there).map(one).collect()))

@@ -60,6 +60,8 @@ struct Wire {
     no_done: AtomicBool,
     /// After so many more things with their files the second one is away. Zero: it stays.
     files_left: AtomicUsize,
+    /// What the second one says once it has put something in its place is lost, and it is away then.
+    put_lost: AtomicBool,
     /// A third computer, set up from a copy of the second one, so it says that it is that one.
     twin: Mutex<Option<serde_json::Value>>,
     /// What went to it after its first words.
@@ -159,6 +161,10 @@ impl Road for Way2 {
                         }
                         wire.heard.lock().unwrap().extend_from_slice(&body);
                         if yours.load(SeqCst) {
+                            break;
+                        }
+                        if body.starts_with(b"{\"Ok\":{\"put\"") && wire.put_lost.swap(false, SeqCst) {
+                            wire.cut();
                             break;
                         }
                         if wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
@@ -422,6 +428,7 @@ impl Two {
             knows_no: Mutex::default(),
             no_done: AtomicBool::new(false),
             files_left: AtomicUsize::new(0),
+            put_lost: AtomicBool::new(false),
             twin: Mutex::default(),
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),

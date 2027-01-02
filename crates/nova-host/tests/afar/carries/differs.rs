@@ -296,3 +296,125 @@ async fn a_kill_in_the_middle_loses_neither_of_the_two() {
         assert!(notes(&home).contains("As I like it"));
     }
 }
+
+/// What is written down of one that took a place, as a kill would leave it.
+fn leaves(home: &Path, id: Uuid, it: &serde_json::Value) {
+    let mut store = nova_store::Store::open(&home.join("nova.db")).unwrap();
+    store.write(nova_store::Keep::Disk, |w| w.keep("carries-swapped", id, Some(it))).unwrap();
+}
+
+fn written(home: &Path, id: Uuid) -> Option<serde_json::Value> {
+    let mut store = nova_store::Store::open(&home.join("nova.db")).unwrap();
+    store.write(nova_store::Keep::Soon, |w| w.kept("carries-swapped", id)).unwrap().0
+}
+
+/// A kill while one takes it back. Before the first step all is as it was and one can press again. After that the one from
+/// before is here, and nothing of it is left to do.
+#[tokio::test]
+async fn a_kill_in_the_middle_of_an_undo_leaves_the_way_back() {
+    let Both { mut it, mut near, far: _far, _keeps } = both().await;
+    let home = it.folders[0].path().to_owned();
+    for step in ["before", "between", "after"] {
+        let all = looks(&mut near).await;
+        let one = std::slice::from_ref(the(&all, "notes"));
+        let id = swaps(&brings(&mut near, says(Stays::There, one)).await)[0];
+        it.ends(0);
+        let mut left = written(&home, id).unwrap();
+        (left["moving"], left["undone"]) = (true.into(), true.into());
+        if step == "between" {
+            fs::remove_dir_all(home.join(".agents/skills/notes")).unwrap();
+        } else if step == "after" {
+            it.starts(0);
+            near = it.seat(0).await;
+            assert!(undoes(&mut near, vec![id], vec![]).await[0].why.is_none());
+            it.ends(0);
+        }
+        leaves(&home, id, &left);
+        it.starts(0);
+        near = it.seat(0).await;
+        assert_eq!(swapped(&mut near).await.len(), usize::from(step == "before"), "{step}");
+        let back = undoes(&mut near, vec![id], vec![]).await;
+        assert!(back[0].why.is_none() && notes(&home).contains("As I like it"), "{step}: {back:?}");
+        assert!(the(&looks(&mut near).await, "notes").decided);
+        it.ends(0);
+        assert_eq!(written(&home, id), None, "{step}");
+        it.starts(0);
+        near = it.seat(0).await;
+    }
+}
+
+/// It went there, and only the answer was lost. Whoever asks once more hears by what it goes back, and nothing is done twice.
+#[tokio::test]
+async fn what_went_there_goes_back_although_the_answer_was_lost() {
+    let Both { it, mut near, mut far, _keeps } = both().await;
+    let there = it.folders[1].path().to_owned();
+    let all = looks(&mut near).await;
+    let mut ids = vec![];
+    for one in says(Stays::Here, &all) {
+        it.wire.put_lost.store(true, SeqCst);
+        let came = brings(&mut near, vec![one.clone()]).await;
+        assert!(came[0].waits && came[0].swap.is_none(), "{came:?}");
+        it.wire.mend();
+        let came = brings(&mut near, vec![one.clone()]).await;
+        assert!(came[0].why.is_none() && came[0].swap.is_some(), "{came:?}");
+        ids.extend(came[0].swap);
+    }
+    let mut known: Vec<_> = swapped(&mut far).await.into_iter().map(|it| it.id).collect();
+    known.sort_unstable();
+    ids.sort_unstable();
+    assert_eq!(ids, known);
+    assert!(notes(&there).contains("As I like it"));
+    assert!(undoes(&mut near, vec![], ids).await.iter().all(|it| it.why.is_none()));
+    assert!(notes(&there).contains("As it is now"));
+
+    // The same of what came here.
+    let all = looks(&mut near).await;
+    let one = says(Stays::There, std::slice::from_ref(the(&all, "notes")));
+    let first = swaps(&brings(&mut near, one.clone()).await);
+    let came = brings(&mut near, one).await;
+    assert!(came[0].why.is_none(), "{came:?}");
+    assert_eq!(swaps(&came), first);
+}
+
+/// What the person switched off since is another one than what came, so it stays, and the one from before is not started.
+#[tokio::test]
+async fn what_one_switched_off_since_it_came_stays_off() {
+    let Both { it: _it, mut near, far: _far, _keeps } = both().await;
+    let all = looks(&mut near).await;
+    let before = servers(&near);
+    let two: Vec<_> = all.iter().filter(|it| ["shop", "tea"].contains(&&*it.it.key)).cloned().collect();
+    let came = brings(&mut near, says(Stays::There, &two)).await;
+    for one in &came {
+        let (key, id) = (&*one.key, one.swap.unwrap());
+        until(&mut near, "the new one", |s| servers(s)[key].id != before[key].id).await;
+        let new = servers(&near)[key].id;
+        near.does(Act::Server(DoServer::Switch { id: new, on: false })).await;
+        let back = undoes(&mut near, vec![id], vec![]).await;
+        assert_eq!(back[0].why, Some(format!("{key} stays, for you changed it here since.")));
+        let now = servers(&near)[key].clone();
+        assert!(now.id == new && !now.on, "{now:?}");
+        // As it came it can go.
+        near.does(Act::Server(DoServer::Switch { id: new, on: true })).await;
+        assert_eq!(undoes(&mut near, vec![id], vec![]).await[0].why, None);
+        until(&mut near, "the one from before", |s| servers(s)[key].id == before[key].id).await;
+    }
+}
+
+/// Of two long files not all lines have room. What has none says so, and is no file without words.
+#[tokio::test]
+async fn a_file_for_which_there_is_no_room_says_so() {
+    let Both { it, mut near, far: _far, _keeps } = both().await;
+    for (at, word) in [(0, "here"), (1, "there")] {
+        let notes = it.folders[at].path().join(".agents/skills/notes");
+        let long: String = (0..450).map(|n| format!("{word} {n}\n")).collect();
+        fs::write(notes.join("a.md"), long).unwrap();
+        fs::write(notes.join("z.md"), word).unwrap();
+    }
+    let all = looks(&mut near).await;
+    let one = says(Stays::There, std::slice::from_ref(the(&all, "notes"))).remove(0);
+    let Ok(GotCarry::Words(all)) = asks_for(&mut near, AskCarry::Words { road: ROAD.into(), one }).await else {
+        panic!("no words")
+    };
+    let said: Vec<_> = all.iter().map(|it| (&*it.path, it.lines.is_empty(), json!(it)["cut"] == true)).collect();
+    assert_eq!(said, [("SKILL.md", false, false), ("a.md", false, true), ("z.md", true, true)]);
+}

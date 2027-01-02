@@ -1104,3 +1104,50 @@ fn what_another_computer_changed_here_is_said_and_goes_back_from_here() {
             .any(|it| matches!(it, AskCarry::Undo { here, there, .. } if here.len() == 3 && there.is_empty()))
     );
 }
+
+/// A file is open in another program, or the person changed it since. Nothing went, so the way back stays.
+#[test]
+fn what_could_not_go_back_can_be_tried_again() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    two.looks(vec![twice(carried(Carries::Skill, "tea"), now, [Some(72), Some(0)])]);
+    two.brings();
+    two.rest();
+    let road = two.app.road(1);
+    two.all[MAC].carry_stuck = Some("tea stays, for you changed it here since.".into());
+    two.app.notes.clear();
+    two.app.desk.carry_back(&road, &[]);
+    two.rest();
+    assert_eq!(two.app.notes, ["tea stays, for you changed it here since."]);
+    assert_eq!(two.app.desk.carried(&road), Some(1));
+    two.app.close_and_open(&mut two.all);
+    two.rest();
+    two.all[MAC].carry_stuck = None;
+    two.app.notes.clear();
+    two.app.desk.carry_back(&road, &[]);
+    two.rest();
+    assert_eq!(two.app.notes, ["tea is as before."]);
+    assert_eq!(two.app.desk.carried(&road), None);
+}
+
+/// Whoever opens the second one before the first has answered reads both, and when the engine is lost both say so.
+#[test]
+fn the_words_of_two_skills_come_for_both() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    let both = ["soup", "tea"].map(|key| twice(carried(Carries::Skill, key), now, [Some(72), Some(0)]));
+    two.looks(both.to_vec());
+    let road = two.app.road(1);
+    let ticks: Vec<_> = two.now().lines().iter().map(|it| it.tick()).collect();
+    for lost in [false, true] {
+        ticks.iter().for_each(|it| two.app.desk.carry_compares(&road, it.clone()));
+        if lost {
+            two.new_engine()
+        } else {
+            two.rest()
+        }
+        let got: Vec<_> = std::iter::from_fn(|| two.app.desk.carry_compared()).collect();
+        assert_eq!(got.iter().map(|it| it.0.clone()).collect::<Vec<_>>(), ticks);
+        assert!(got.iter().all(|it| it.1.is_err() == lost), "{got:?}");
+    }
+}
