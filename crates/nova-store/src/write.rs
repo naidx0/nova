@@ -348,6 +348,12 @@ impl Write<'_> {
         Ok(id)
     }
 
+    /// The same with one that stands so in another thread: it keeps its id, its place and its turn.
+    pub fn copy_old(&mut self, to: Coming, item: Item) -> Result<()> {
+        let key = to.0 * PLACES + item.n as i64;
+        self.save(key, &Item { rev: self.news.rev, ..item })
+    }
+
     /// This thread is there, new and empty, and gets all of it at once.
     pub fn take_old(&mut self, from: Coming, thing: ThingId) -> Result<()> {
         let (Some(new), Some(it)) = (key(&self.db, thing.0)?, self.thing(thing)?) else { return missing() };

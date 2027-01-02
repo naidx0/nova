@@ -1,0 +1,242 @@
+//! Another session begins with all that was said in one. Nothing ties the two together from then on.
+
+use crate::{
+    Host, bring, foreign, health, rooms, sources,
+    tools::{self, afar, moves, refuse},
+    turn, uses, words,
+};
+use nova_model::{
+    AskState, Body, CallState, Forked, Item, ItemId, Kind, NoCode, Rev, RunId, Said, Sent, Thing, ThingId, Who,
+    tools::NAMED,
+};
+use nova_store::{Coming, Keep, Result, Write};
+use std::{collections::HashSet, sync::Arc};
+
+/// So many items are read or written before others have their turn.
+const PART: u64 = 200;
+/// So many letters of them are written at once.
+const LETTERS: usize = 256 << 10;
+
+const GONE: &str = "This is not there any more.";
+const NOTHING: &str = "It has no finished answer yet.";
+
+/// What was said in one, as it lies there for the other before that is there.
+pub struct Laid {
+    pub at: Coming,
+    id: ThingId,
+    from: ThingId,
+    /// The place of the last of it.
+    last: u64,
+    /// The first one was at work.
+    works: bool,
+    /// The messages among it whose words are not the person's, though they stand in their name.
+    wrote: Vec<ItemId>,
+    /// What the person named in it.
+    named: Vec<String>,
+}
+
+/// Nobody has said anything in it since it began.
+pub fn is_fresh(it: &Thing) -> bool {
+    it.forked.as_ref().is_some_and(|it| it.fresh)
+}
+
+fn can_fork(w: &Write, nova: ThingId, it: &Thing) -> Result<()> {
+    if !matches!(it.kind, Kind::Thread { pick: Some(_) }) || it.id == nova {
+        return refuse(NoCode::Invalid, "Only a session with an agent can be forked.");
+    }
+    if it.inside {
+        return refuse(
+            NoCode::Invalid,
+            "This helper works within another agent's program. Fork the one that asked it.",
+        );
+    }
+    if afar::is_far(w, it.id)? || it.cloud || it.elsewhere.as_ref().is_some_and(|it| it.is_shut()) {
+        return refuse(NoCode::Invalid, "It works at another computer. Fork it there.");
+    }
+    if turn::first(w, it.id)?.is_none() {
+        return refuse(NoCode::Late, NOTHING);
+    }
+    Ok(())
+}
+
+/// Where its last turn ended.
+fn last_end(w: &Write, thing: ThingId) -> Result<Option<u64>> {
+    let mut before = w.last(thing)? + 1;
+    while before > 1 {
+        let all = w.newest_before(thing, before.saturating_sub(PART + 1), before, PART as u32)?;
+        if let Some(it) = all.iter().find(|it| matches!(it.body, Body::Ended(_))) {
+            return Ok(Some(it.n));
+        }
+        before = before.saturating_sub(PART).max(1);
+    }
+    Ok(None)
+}
+
+/// What waits, what is asked and what the turn that runs has read stays with the first one.
+fn comes_along(it: &Item, now: Option<RunId>) -> bool {
+    let waits = match &it.body {
+        Body::Said(said) => !matches!(said.sent, Sent::Taken | Sent::Unsure),
+        Body::Ask(ask) => ask.state == AskState::Open,
+        Body::Shared(_) => true,
+        _ => false,
+    };
+    !waits && (now.is_none() || it.run != now)
+}
+
+/// The same for the other one. What was used counts once, and nothing of it goes on there.
+fn copied(mut it: Item, own: &HashSet<uuid::Uuid>, which: (ThingId, ThingId)) -> Result<Item> {
+    // The files stay where they are, also those whose names have one of these ids in them.
+    let (mut files, mut picture) = (vec![], None);
+    match &mut it.body {
+        Body::Said(said) => files = std::mem::take(&mut said.files),
+        Body::Call(call) => picture = call.picture.take(),
+        Body::Did(did) => picture = did.picture.take(),
+        _ => {}
+    }
+    let text = serde_json::to_string(&it).map_err(std::io::Error::from)?;
+    let mut it: Item = serde_json::from_str(&moves::renamed(&text, own, which)).map_err(std::io::Error::from)?;
+    match &mut it.body {
+        Body::Said(said) => said.files = files,
+        Body::Call(call) => {
+            call.picture = picture;
+            if call.state == CallState::Running {
+                call.state = CallState::CutOff;
+            }
+            call.behind = false;
+        }
+        Body::Did(did) => did.picture = picture,
+        Body::Words { done, .. } => *done = true,
+        Body::Ended(ended) => (ended.spent, ended.offers) = (None, None),
+        _ => {}
+    }
+    Ok(it)
+}
+
+impl Host {
+    /// Writes it down part by part, where nobody sees it yet. Before the lock: it takes as long as the talk is long.
+    pub fn lays_fork(self: &Arc<Self>, id: ThingId, from: ThingId) -> Result<Laid> {
+        let (until, now) = self.write(Keep::Soon, |w| {
+            let Some(row) = w.thing(from)? else { return refuse(NoCode::Missing, GONE) };
+            can_fork(w, self.nova, &row)?;
+            if w.row(id.0)?.is_some() {
+                return refuse(NoCode::Clash, "This is already there.");
+            }
+            let now = w.turn(from)?.map(|it| it.run);
+            let until = if now.is_some() || row.busy() { last_end(w, from)? } else { Some(w.last(from)?) };
+            let Some(until) = until else { return refuse(NoCode::Late, NOTHING) };
+            Ok((until, (now, row.busy())))
+        })?;
+        let (now, works) = now;
+        let mut all = vec![];
+        let mut after = 0;
+        while after < until {
+            let to = (after + PART).min(until);
+            let mut part = self.write(Keep::Soon, |w| w.newest_before(from, after, to + 1, PART as u32))?;
+            part.reverse();
+            all.extend(part);
+            after = to;
+        }
+        let wrote = self.write(Keep::Soon, |w| {
+            let theirs = |it: &Item| foreign::is_wrote(w, from, it.id);
+            let all = all.iter().filter(|it| matches!(it.body, Body::Said(_)));
+            all.filter_map(|it| theirs(it).map(|is| is.then_some(it.id.0)).transpose()).collect::<Result<HashSet<_>>>()
+        })?;
+        let mut own: HashSet<_> = all.iter().map(|it| it.id.0).collect();
+        own.extend(all.iter().filter_map(|it| it.run).map(|it| it.0));
+        all.retain(|it| comes_along(it, now));
+        // Without those that stay they stand closer together.
+        let places: Vec<u64> = all.iter().map(|it| it.n).collect();
+        let place = |n: u64| places.partition_point(|it| *it <= n) as u64;
+        let mut laid = Laid {
+            at: self.write(Keep::Soon, |w| w.begin_old())?,
+            id,
+            from,
+            last: all.len() as u64,
+            works,
+            wrote: vec![],
+            named: vec![],
+        };
+        let done = (|| {
+            let mut all = all.into_iter().peekable();
+            while all.peek().is_some() {
+                let (mut part, mut letters) = (vec![], 0);
+                while letters < LETTERS
+                    && (part.len() as u64) < PART
+                    && let Some(it) = all.next()
+                {
+                    let theirs = wrote.contains(&it.id.0);
+                    let mut it = copied(it, &own, (from, id))?;
+                    (it.thing, it.n, it.stands, it.rev) = (id, place(it.n), it.stands.map(place), Rev::default());
+                    match &it.body {
+                        Body::Said(Said { text, by, files, .. }) => {
+                            letters += text.len();
+                            if *by == Who::Me {
+                                laid.named.extend(files.iter().filter(|it| it.starts_with(NAMED)).cloned());
+                            }
+                            laid.wrote.extend(theirs.then_some(it.id));
+                        }
+                        Body::Words { text, .. } => letters += text.len(),
+                        Body::Call(call) => letters += call.out.len(),
+                        _ => {}
+                    }
+                    part.push(it);
+                }
+                let at = laid.at;
+                self.write(Keep::Soon, move |w| part.into_iter().try_for_each(|it| w.copy_old(at, it)))?;
+                // The lock goes to whoever asks first, and that may be this again.
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Ok(())
+        })();
+        match done {
+            Ok(()) => Ok(laid),
+            Err(e) => {
+                drop(bring::Lies(self.clone(), laid.at));
+                Err(e)
+            }
+        }
+    }
+}
+
+/// All of it at once, or nothing.
+pub fn begins(w: &mut Write, it: Laid) -> Result<()> {
+    let Laid { at, id, from, last, works, wrote, named } = it;
+    let Some(row) = w.thing(from)? else { return refuse(NoCode::Missing, GONE) };
+    if w.row(id.0)?.is_some() {
+        return refuse(NoCode::Clash, "This is already there.");
+    }
+    let name = words::clip(&format!("Fork of {}", row.name), 160);
+    w.put_thing(Thing {
+        group: row.group.clone(),
+        forked: Some(Box::new(Forked { from, n: last + 1, fresh: true, left: String::new() })),
+        ..Thing::new(id, row.workspace, row.kind.clone(), name, w.now)
+    })?;
+    w.take_old(at, id)?;
+    uses::used_now(w, id)?;
+    // No more than there, and what was chosen for it stays chosen.
+    let may = health::rights_of(w, from)?;
+    if health::here(w, from)?.is_some() || may > health::rights_of(w, id)? {
+        health::let_here(w, id, Some(may))?;
+    }
+    if let Some(what) = foreign::first(w, from)? {
+        foreign::comes(w, id, &what)?;
+    }
+    if !wrote.is_empty() {
+        foreign::came_over(w, id, &wrote)?;
+    }
+    let read = sources::kept(w, from)?;
+    sources::puts(w, id, read)?;
+    tools::names_it(w, id, &named)?;
+    w.add(id, ItemId::new(), None, Body::Note(line(&row.name, works)))?;
+    Ok(())
+}
+
+/// What stands between what was said there and what is said here.
+fn line(name: &str, works: bool) -> String {
+    let name = rooms::bare(name);
+    if works {
+        format!("Forked from {name}. It was at work, so this has everything up to its last finished answer.")
+    } else {
+        format!("Forked from {name}")
+    }
+}

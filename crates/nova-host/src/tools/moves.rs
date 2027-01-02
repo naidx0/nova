@@ -225,7 +225,7 @@ fn rests(w: &Write, thing: ThingId, now: bool) -> Result<bool> {
 }
 
 /// Each id that this session has for itself is another one there, always the same for the same one. In the order of time.
-fn renamed(text: &str, own: &HashSet<Uuid>, (old, new): (ThingId, ThingId)) -> String {
+pub fn renamed(text: &str, own: &HashSet<Uuid>, (old, new): (ThingId, ThingId)) -> String {
     let turned = |id: Uuid| {
         if id == old.0 {
             return Some(new.0);

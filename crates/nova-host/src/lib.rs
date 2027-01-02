@@ -28,6 +28,7 @@ mod drafts;
 mod errands;
 mod follows;
 mod foreign;
+mod fork;
 mod given;
 mod goals;
 mod guest;
@@ -1633,6 +1634,11 @@ impl Host {
                 let (host, line) = (self.clone(), line.clone());
                 spawn_blocking(move || say_done(&line, it.id, host.act(&it, here, None)));
             }
+            // So is a long talk.
+            Up::Do(it) if matches!(it.act, Act::Fork { .. }) => {
+                let (host, line) = (self.clone(), line.clone());
+                spawn_blocking(move || say_done(&line, it.id, host.act(&it, true, None)));
+            }
             Up::Do(it) => {
                 let from_afar = self.core().windows.get(&id).is_some_and(|w| w.device.is_some());
                 if from_afar
@@ -1774,9 +1780,14 @@ impl Host {
             Act::Bring { .. } if there && guest.is_none() => Some(self.read_old(&it.act)),
             _ => None,
         };
+        let mut forked = match it.act {
+            Act::Fork { id, from } if guest.is_none() => Some(self.lays_fork(id, from)),
+            _ => None,
+        };
         // Goes after the lock, however this ends.
-        let _lies = match &read {
-            Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
+        let _lies = match (&read, &forked) {
+            (Some(Ok(bring::Old::Lies { at, .. })), _) => Some(bring::Lies(self.clone(), *at)),
+            (_, Some(Ok(it))) => Some(bring::Lies(self.clone(), it.at)),
             _ => None,
         };
         let (mut begins, mut opened) = (false, None);
@@ -1828,6 +1839,9 @@ impl Host {
                     let Some(read) = read.take() else { return tools::refuse(NoCode::Forbidden, bring::ELSEWHERE) };
                     bring::comes(w, &it.act, read?)?;
                     return Ok(vec![]);
+                }
+                if let Some(forked) = forked.take() {
+                    return fork::begins(w, forked?).map(|()| vec![]);
                 }
                 tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
@@ -2508,7 +2522,8 @@ impl Host {
     async fn those_before_are_gone(self: &Arc<Self>) {
         let ends = async || {
             let file = self.folder.join(LEFT);
-            let left = fs::read(&file).ok().and_then(|it| serde_json::from_slice::<(PathBuf, Vec<(u32, i64)>)>(&it).ok());
+            let left =
+                fs::read(&file).ok().and_then(|it| serde_json::from_slice::<(PathBuf, Vec<(u32, i64)>)>(&it).ok());
             if let Some((_, left)) = left.filter(|it| it.0 == self.folder && !it.1.is_empty()) {
                 _ = tokio::task::spawn_blocking(move || nova_agents::runs::end_those(&left)).await;
                 _ = fs::remove_file(file);

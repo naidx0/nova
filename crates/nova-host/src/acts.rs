@@ -1,7 +1,7 @@
 //! What each act changes. All of it happens in one transaction with the act's own id, so it happens once.
 
 use crate::{
-    accounts, again, bring, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans,
+    accounts, again, bring, copies, decisions, drafts, errands, foreign, fork, goals, health, jobs, memory, own, plans,
     rooms, routines, servers,
     tools::{self, refuse},
     turn::{self, Order},
@@ -887,8 +887,11 @@ pub fn say_to(
         Kind::Room => (None, Sent::Taken),
         _ => return refuse(NoCode::Invalid, "Nobody reads messages here."),
     };
-    if to.name == words::NEW {
+    if to.name == words::NEW || fork::is_fresh(&to) && !w.renamed(thing)? {
         to.called_after(text, files);
+    }
+    if let Some(it) = &mut to.forked {
+        it.fresh = false;
     }
     to.settled = false;
     to.touched = w.now;

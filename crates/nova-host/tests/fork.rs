@@ -109,6 +109,10 @@ async fn while_it_works_each_fork_has_all_up_to_its_last_finished_turn() {
     let Tell::Say { key, text, .. } = p.hear().await else { panic!("what waited is not said") };
     assert_eq!(text, "third");
     p.tell(Event::Began(Some(key.clone()))).await;
+    // It waited there when that turn ended, so it stands before its end.
+    let new = fork(&mut w, thing).await;
+    assert_eq!(read(&w, new), ["first", "One.", "second", "Half of two.", line]);
+    assert!(w.all(new).map(|it| it.n).eq(1..=7), "and nothing is missing between them");
     p.end(key, Why::Done).await;
     w.ended(thing, 3).await;
     assert!(w.words(thing).contains(&"Half of two."));
