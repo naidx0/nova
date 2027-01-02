@@ -16,7 +16,9 @@
 //! stop),
 //! `deaf` (does not hear stop), `misses` (words into its turn come too late, and it says so a moment after the end), `between` (words into its turn are read only before its next step), `hush` (first: never says that it began), `twice` (says that it began, what it ran and that it ended twice),
 //! `weak <model> <words>` (says them, but not with that model: then it says that it could not),
-//! `fail <words>`, `die`, `wake <ms>` (begins again by itself right after the end, for so long),
+//! `fail <words>`, `refuse <shorter, anew, again, ever> <words>` (its request fails with them until its memory was made shorter, until
+//! it began without one, until it was asked once more, or each time; without words it stands still instead. What stood before that in the
+//! message it does not do again when it is told to go on), `die`, `wake <ms>` (begins again by itself right after the end, for so long),
 //! `clock <minutes>` (the engine's clock stands so far ahead of the real one, or behind it),
 //! `help <name> <step>` (a helper within its program, told as Claude Code tells of one: `asks <kind> | <description> | <order>`,
 //! `behind`, `run`, `ran`, `read`, `say`, and at the end `done` or `fail` with what it reports),
@@ -81,6 +83,7 @@ use crate::{
     errands::{AT, NOBODY, WRITTEN},
     goals::{TURN, WISH},
     memory::MAY_MATTER,
+    mends::BEGAN,
     plans::{STANDS, STEP},
     rooms::SINCE,
     routines::{CUT_OFF, RUN},
@@ -93,7 +96,7 @@ use crate::{
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
 use nova_model::health::Span;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Rights,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Reason, Rights,
     Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
 };
 use serde_json::{Value, json};
@@ -504,6 +507,9 @@ impl Pretend {
                         asked: HashMap::new(),
                         offers: start.offers,
                         model: model.into(),
+                        label: label.into(),
+                        knows: start.resume.is_some(),
+                        long: true,
                         deaf: false,
                         misses: false,
                         missed: vec![],
@@ -961,6 +967,11 @@ struct Talk {
     /// Its helpers, by the names that the script gives them.
     asked: HashMap<String, Call>,
     model: String,
+    /// As the person knows it.
+    label: String,
+    /// It was told of something before this message, and its memory was not made shorter since.
+    knows: bool,
+    long: bool,
     offers: bool,
     deaf: bool,
     misses: bool,
@@ -1165,8 +1176,15 @@ impl Talk {
             } else if !me.is_empty() {
                 self.log.note(&began);
             }
+            // It remembers what it did, or reads it in what it was told.
+            if let Some(more) = text.strip_prefix(BEGAN) {
+                let from = more.find("\nrefuse ").map_or(more, |at| &more[at..]);
+                text = from.trim_start().into();
+            }
             let times = if text.contains("twice") { 2 } else { 1 };
-            let why = match self.play(&key, &text).await {
+            let came = self.play(&key, &text).await;
+            self.knows = true;
+            let why = match came {
                 Ok(()) => Why::Done,
                 Err(End::Ended(why)) => why,
                 Err(End::Died) => return,
@@ -1200,6 +1218,18 @@ impl Talk {
                 return;
             }
         }
+    }
+
+    /// As the drivers say it of the real ones.
+    async fn fails(&mut self, words: &str) -> End {
+        let words = words.replace("\\n", "\n");
+        let reason = Reason::of(None, &words);
+        if reason != Reason::Other
+            && let Err(end) = self.tell(Event::Refused(reason)).await
+        {
+            return end;
+        }
+        End::Ended(Why::Failed(reason.says(&self.label, &words)))
     }
 
     /// A turn nobody asked for, however long it takes.
@@ -1491,6 +1521,7 @@ impl Talk {
                     }
                     self.tell(Event::Shortens(false)).await?;
                     self.used = (self.used / 10).max(LEAST);
+                    self.long = false;
                     if rest == "unseen" {
                         self.used *= 10;
                         self.tell(Event::Summed("Made up".into())).await?;
@@ -1499,7 +1530,24 @@ impl Talk {
                     }
                     self.fill().await?;
                 }
-                "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
+                "fail" => return Err(self.fails(rest).await),
+                "refuse" => {
+                    let (until, words) = rest.split_once(' ').unwrap_or((rest, ""));
+                    let line = format!("refused {rest}");
+                    let passes = match until {
+                        "shorter" => !self.long,
+                        "anew" => !self.knows,
+                        "again" => self.log.read().lines().any(|it| it == line),
+                        _ => false,
+                    };
+                    if !passes {
+                        self.log.note(&line);
+                        if words.is_empty() {
+                            self.rest(None).await?;
+                        }
+                        return Err(self.fails(words).await);
+                    }
+                }
                 "limit" | "costs" => {
                     // One that is about money has an hour too.
                     if step.eq_ignore_ascii_case("costs") {

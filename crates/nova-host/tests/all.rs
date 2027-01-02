@@ -60,6 +60,7 @@ mod logs;
 mod loops;
 mod meetings;
 mod memory;
+mod mends;
 mod models;
 mod newest;
 mod now;
