@@ -722,6 +722,10 @@ impl Fake for Claude {
             End::Failed(words) => {
                 json!({"is_error": true, "result": words, "api_error_status": 500, "terminal_reason": "api_error"})
             }
+            End::NoAnswer(mut says) => {
+                (says["is_error"], says["terminal_reason"]) = (true.into(), "api_error".into());
+                says
+            }
             End::Limit => {
                 let (kind, says) = reached();
                 let mut info = json!({"status": "rejected", "resetsAt": 1_800_000_000});
