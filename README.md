@@ -8,3 +8,12 @@ Made with `talk::film_tests::film_of_chapters` in both (620 by 860, look "black"
 - `python3 moves.py <film.jsonl> [from ms] [to ms]`: what moves from picture to picture.
 
 A film of your own: from the folder `window`, `NOVA_PICTURES=<folder> CARGO_MANIFEST_DIR=$PWD <program> --exact talk::film_tests::film_of_chapters --include-ignored --nocapture`.
+
+## Part 5 as it is now
+
+`before/` is the code that this part began at (`d82b8dca1`), `after/` is `naid/watch-it-work`. Both are the test
+`films_of_what_one_watches`, 860 by 620, two dots to a point, looks "black" and "night".
+
+- `chapters-*`: the turn that is measured. `forty-*`: one with forty steps.
+- `*-opened.png`: the same turn opened after it is over. `*-opened-part.png`: and its second part as well.
+- Made with `NOVA_PICTURES=<folder>` and `--include-ignored`, counted with `reads.py`.
