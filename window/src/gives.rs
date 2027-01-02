@@ -101,7 +101,7 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
         |it: &Letter| if it.feed == MAIL { Some(Came::Mail) } else { Some(nova.desk.came().feed(&it.feed)?.kind) };
     let all = |is: Came| letters.iter().all(|it| kind(it) == Some(is));
     if all(Came::Mail) {
-        "letter"
+        "email"
     } else if all(Came::Message) {
         "message"
     } else if all(Came::Meeting) {
@@ -764,7 +764,7 @@ pub fn asks(nova: &mut Nova, thing: ThingId, name: String, yes: impl Fn(&mut Nov
 fn shares(nova: &mut Nova, hold: Hold, room: ThingId) {
     let Some(names) = rooms::goes_in(nova, hold, room) else { return nova.tell(GONE) };
     rooms::onto_box(nova, hold, room);
-    nova.tell(format!("Shared with {names}."));
+    nova.tell(format!("Shared with {names}"));
 }
 
 /// For these, and for nothing else that lies there.

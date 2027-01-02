@@ -185,12 +185,12 @@ fn three_letters_in_the_hand_are_one_pile_with_its_number() {
     let (row, line) = (row_of(&s, "Who opens on Monday"), s.one(".session .what"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
-    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "3 letters");
+    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "3 emails");
     assert_eq!(s.says(".gives-to"), format!("Send to {}", name_of(&s, thing)));
     lets_go(&mut s, to);
     assert_eq!(s.window.nova.desk.paper(thing).files.len(), 3);
     let sign = s.one(".session .unsent");
-    assert_eq!(s.window.ui.attr(sign, "title").unwrap().text().unwrap(), "3 unsent letters");
+    assert_eq!(s.window.ui.attr(sign, "title").unwrap().text().unwrap(), "3 unsent emails");
 }
 
 fn ticks(s: &mut Screen, titles: &[&str]) {

@@ -165,7 +165,7 @@ fn a_browser_that_gives_nothing_says_so_in_its_line_and_one_can_try_again() {
     std::fs::write(folder_of(&home, "Chrome").join("Default/Bookmarks"), "not one of these").unwrap();
     opened(&mut s);
     s.press("#set-chrome");
-    s.until("it says so", |s| s.says("#set-chrome").contains("could not read"));
+    s.until("it says so", |s| s.says("#set-chrome").contains("Couldn't read"));
     browser(&home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
     std::fs::write(folder_of(&home, "Chrome").join("Default/History"), "not one of these").unwrap();
     s.press("#set-chrome");

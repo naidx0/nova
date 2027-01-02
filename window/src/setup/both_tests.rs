@@ -329,7 +329,7 @@ fn each_computer_says_its_version_and_the_newest_is_said_once() {
     presses(&mut s, "#update-all");
     mini.hears();
     mini.says(HowNew::Getting { version: "9.0.0".into(), percent: 40 });
-    s.until("how it stands", |s| lines(s).contains(&"Mac miniGetting 9.0, 40%".to_owned()));
+    s.until("how it stands", |s| lines(s).contains(&"Mac miniDownloading 9.0, 40%".to_owned()));
     assert_eq!(have(&s)[0], "0.0.1");
 }
 

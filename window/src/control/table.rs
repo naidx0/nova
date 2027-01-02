@@ -841,7 +841,7 @@ pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
                 }
                 let mut says = says.chars();
                 let first = says.next().into_iter().flat_map(char::to_lowercase).collect::<String>();
-                let many = words::many(all.len(), "letter", "letters");
+                let many = words::many(all.len(), "email", "emails");
                 let says = format!("{many} {first}{}", says.as_str());
                 (all, says)
             }

@@ -228,6 +228,7 @@ pub fn of_choice(label: &str) -> &str {
         LEAVE_IT => "Dismiss",
         "All right" => "OK",
         "Look at it" => OPEN,
+        "Another plan" => "Choose another plan",
         "Keep it" => "Keep",
         "Go on" => "Resume",
         "Take over" => "Apply",

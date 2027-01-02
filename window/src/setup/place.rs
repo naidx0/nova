@@ -601,7 +601,11 @@ pub mod tests {
             s.press("#take-work");
             s.run(200.0);
             assert_eq!(s.says("#takes-off"), says);
-            assert!(s.says(".settings-goes").contains(&format!("Your data is {work} (")), "{}", s.says(".settings-goes"));
+            assert!(
+                s.says(".settings-goes").contains(&format!("Your data is {work} (")),
+                "{}",
+                s.says(".settings-goes")
+            );
             assert_eq!(
                 s.says(".set-page").contains(warns),
                 work == "deleted",

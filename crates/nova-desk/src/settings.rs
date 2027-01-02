@@ -209,8 +209,8 @@ impl Setting {
             PAGES => "where agents work",
             OPENS => "what agents open",
             "brings" => "sign-ins from other browsers",
-            _ if self.head == UNDER_BOX => "the line below the message box",
-            _ if self.head == AT_FOOT => "the status bar",
+            _ if self.head == UNDER_BOX => "message box",
+            _ if self.head == AT_FOOT => "status bar",
             _ => "typing help",
         }
     }
@@ -304,7 +304,7 @@ impl Desk {
         let now = LINES.iter().find(|it| it.0 == self.lines()).map_or("", |it| it.1);
         let way = self.searches().1;
         let mut all = vec![
-            one("size", "Appearance", "Interface size in percent", "", Way::Several, sizes, self.size().to_string()),
+            one("size", "Appearance", "Interface size (%)", "", Way::Several, sizes, self.size().to_string()),
             one(
                 "frame",
                 "Appearance",

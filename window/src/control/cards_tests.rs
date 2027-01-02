@@ -729,7 +729,7 @@ fn bookmarks_are_done_when_all_of_them_came() {
     s.run(600.0);
     assert!(s.all("#card-bookmarks .card-tick").is_empty());
     assert_eq!(s.says(".card-wide .card-head"), "Import bookmarks and history", "{}", s.says(".cards"));
-    assert!(s.says(".card-wide .card-rows").contains("could not read any bookmarks of Edge"));
+    assert!(s.says(".card-wide .card-rows").contains("Couldn't read any bookmarks from Edge"));
     assert_eq!(
         (s.says("#card-do"), s.all(".card-wide .card-tick").len()),
         ("Try again".into(), 1),
