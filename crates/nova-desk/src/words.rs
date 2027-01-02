@@ -2996,4 +2996,21 @@ mod tests {
         assert_eq!(columns("| *.rs |"), columns("| x.rs |"));
         assert!(columns("| * Advice |")[0][0][0] > columns("| Advice |")[0][0][0]);
     }
+    #[test]
+    fn words_table_unmatched_code_does_not_hide_a_literal_star() {
+        for cell in ["* Check `*.rs", "* Check ``*.rs`", "* Check `*args"] {
+            let text = format!("| {cell} |\n");
+            assert_eq!(starred(&text), text);
+        }
+    }
+
+    #[test]
+    fn words_table_fenced_examples_in_lists_stay_literal() {
+        for prefix in ["10. Example:\n\n", "- a\n  - b\n"] {
+            let code = format!("{prefix}    ````markdown\n    ```\n    | * Advice | b |\n    ````\n");
+            assert_eq!(starred(&code), code);
+            assert!(columns(&code).is_empty());
+            assert_eq!(columns(&format!("{code}| real | table |\n")).len(), 1);
+        }
+    }
 }

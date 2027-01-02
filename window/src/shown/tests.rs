@@ -1758,7 +1758,7 @@ fn table_prose_records_keep_advice_without_grid_tracks() {
     assert_eq!(s.all(".answer .md-recs").len(), 1);
     assert_eq!(s.all(".answer dd.advice > em").len(), 1);
     assert!(s.all(".answer .tbl.even").is_empty(), "records own their column sizes");
-    assert!(s.says(".answer dd.advice").contains(&long));
+    assert!(s.says(".answer dd.advice").contains(long.trim()));
     s.in_all_looks("table-prose-advice");
 }
 
@@ -1799,4 +1799,15 @@ fn table_sort_survives_stacking_and_return_to_wide() {
     assert!(s.window.ui.has_class(table, "broad"));
     assert_eq!(first(&s), ["B", "C", "A"]);
     s.shot("table-sort-wide");
+}
+
+#[test]
+fn table_advice_survives_copy_markers_and_another_pass() {
+    let mut s = answer("Advice:\n\n| Name | Begin |\n|---|---|\n| Jam | * Today |\n");
+    assert_eq!(s.all(".answer td.advice").len(), 1);
+    super::parts_cells(&mut s.window.ui);
+    assert_eq!(s.all(".answer td.advice > .cell-parts").len(), 1);
+    let root = s.window.ui.root();
+    super::tables(&mut s.window.ui, root);
+    assert_eq!(s.all(".answer td.advice > em").len(), 1);
 }
