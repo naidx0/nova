@@ -537,12 +537,13 @@ fn style(doc: &Document, at: NodeId) -> String {
 
 /// The still picture, or the word that there is none.
 fn shows(doc: &mut Document, nova: &Nova, at: NodeId, key: Key, look: &Look) {
+    // One that is alive says itself how high it is, also when no picture came of it in another look.
     if !doc.has_class(at, "inlay-lives") {
         doc.style(at).var("--high", look.high.clamp(24.0, MOST_HIGH));
+        // All of a longer one is where it stands large.
+        doc.toggle_class(at, "inlay-long", look.high >= MOST_HIGH);
+        doc.toggle_class(at, "inlay-none", look.picture.is_none());
     }
-    // All of a longer one is where it stands large.
-    doc.toggle_class(at, "inlay-long", look.high >= MOST_HIGH);
-    doc.toggle_class(at, "inlay-none", look.picture.is_none());
     let Some(button) = crate::press::drawn_in(doc, at, ".inlay-use") else { return };
     let Some(picture) = &look.picture else { return };
     let comes = doc.state::<Comes>(at).is_some();
@@ -1237,14 +1238,20 @@ fn looks(nova: &mut Nova, id: PageId) {
     });
 }
 
+/// One that only sits for a picture has none. The same page can be alive in it meanwhile, and that one stays.
+fn has_place(nova: &Nova, id: PageId) -> bool {
+    seen(nova).tiny.lives.iter().any(|it| it.id == id)
+}
+
 /// It gives its place back, and its last picture is made out of sight.
 fn ends(nova: &mut Nova, id: PageId) {
     let Some(runs) = web(nova).tiny.of(id).filter(|it| !it.ends) else { return };
     runs.ends = true;
     let page = runs.is.page;
     after(nova, GOES, move |n| ended(n, id, None));
+    let has_place = has_place(nova, id);
     nova.later(move |doc, _| {
-        place(doc, page).into_iter().for_each(|at| leaves(doc, at));
+        place(doc, page).filter(|_| has_place).into_iter().for_each(|at| leaves(doc, at));
         hand(doc, move |n| {
             let post = n.post();
             does(n, "look", |pages| pages.still(id, move |bytes| post.send(move |n| ended(n, id, bytes))));
@@ -1261,10 +1268,11 @@ fn ended(nova: &mut Nova, id: PageId, bytes: Option<Vec<u8>>) {
 
 /// It came to nothing, or does not answer.
 fn fails(nova: &mut Nova, id: PageId) {
+    let has_place = has_place(nova, id);
     let tiny = &mut web(nova).tiny;
     let Some(page) = tiny.of(id).map(|it| it.is.page) else { return };
     tiny.failed.insert(page);
-    nova.later(move |doc, _| place(doc, page).into_iter().for_each(|at| leaves(doc, at)));
+    nova.later(move |doc, _| place(doc, page).filter(|_| has_place).into_iter().for_each(|at| leaves(doc, at)));
     came(nova, id, None);
 }
 
@@ -1412,11 +1420,14 @@ pub(super) mod tests {
                 "page"
             }
         }
-        // No engine makes the pictures here, so on a slow machine they have failed by now, and then a pointer alone wakes none.
-        web(&mut s.window.nova).tiny.failed.clear();
         let [x, y, ..] = s.rect(s.one(".inlay-use"));
         let y = y.max(s.rect(s.one(".talk-scroll"))[1] + 60.0);
         let (pointer, mods) = Default::default();
+        // The pointer may lie there since the wheel was turned. No engine answers here, so on a slow machine the page that it woke then
+        // has failed by now, and only one that comes anew wakes it once more.
+        s.does(stencil_ui::InputEvent::PointerMove { x: 1.0, y: 1.0, pointer, mods });
+        s.run(200.0);
+        web(&mut s.window.nova).tiny.failed.clear();
         s.does(stencil_ui::InputEvent::PointerMove { x: x + 20.0, y: y + 20.0, pointer, mods });
         s.run(200.0);
         // Another look gave it another one.
