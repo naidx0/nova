@@ -1117,6 +1117,11 @@ fn a_star_in_a_table_is_a_look_and_no_letter() {
             ["Begin", "Team now, code at the venue", "Jan 4, finish the sketch", "Today", "Skip"],
             "{talk}"
         );
+        // The arrow that sorts stands behind a word. Under it, it pushed the one starred head a line above all others.
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(500.0);
+        let heads: Vec<_> = s.all(".answer th").into_iter().map(|it| s.rect(it)[3]).collect();
+        assert!(heads.iter().all(|it| (it - heads[0]).abs() < 0.6), "{talk}: {heads:?}");
         // A bold word is none, an example stays as it is written, and what has a word and a link in it is one piece.
         let other = "| What | *Take |\n|---|---|\n| **Total** | 5* |\n| `*.rs` | *[This one](https://sea.example/build) **now** |\n\n```\n| *a | b |\n```";
         hears(&mut s, [mine("And?"), words(other), end()]);
