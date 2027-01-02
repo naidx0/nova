@@ -566,6 +566,48 @@ fn words_are_read_over_white_however_the_glass_is_set() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A page of the web is no part of the picture that the kit blurs, so there what opens has more of its own. It goes by how the
+/// glass is set all the same, from there to solid, and is never darker than what it lies on beside the page.
+#[test]
+fn beside_a_web_page_the_glass_is_as_it_was_set_too() {
+    const GROUNDS: [&str; 5] = ["--navigation", "--page", "--window", "--kind", "--raised"];
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let (root, body) = (s.window.ui.root(), s.window.ui.body());
+    let (mut wrong, mut said) = (vec![], String::new());
+    for (system, look) in ["windows", "mac"].into_iter().flat_map(|it| nova_desk::Ground::ALL.map(|look| (it, look))) {
+        s.window.ui.toggle_class(root, "clear", system == "mac");
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(400.0);
+        let style = &s.window.ui.node(s.one(".window")).style().computed;
+        let grounds = GROUNDS.map(|it| style.var_color(it).unwrap().to_rgba8().rgb().0[1]);
+        let papers = grounds.map(|it| format!("rgb({it} {it} {it})"));
+        let all = TINTS.map(|tint| {
+            assert!(s.window.nova.act(|d| d.set("glass", tint)), "the glass cannot be {tint}");
+            s.run(100.0);
+            // As `Watch` says it when a page is in the tab.
+            s.window.ui.toggle_class(body, "over-web", true);
+            s.run(100.0);
+            let own = s.window.ui.node(body).style().computed.var_color("--opens-fill").unwrap().a();
+            for ((name, ground), is) in GROUNDS.into_iter().zip(grounds).zip(through(&mut s, "glass", &papers)) {
+                said.push_str(&format!("{system}, {look:?}, {tint}, {own:.3}, {name}: {ground} is {}\n", is.0[1]));
+                if is.0[1] < ground {
+                    wrong.push(format!("{system}, {look:?}, {tint}: over {name}, {ground}, it is {}", is.0[1]));
+                }
+            }
+            let ends = through(&mut s, "glass", &["black".into(), "white".into()]);
+            (own, ends[1].0[1].saturating_sub(ends[0].0[1]))
+        });
+        let less = all.windows(2).all(|it| it[0].0 < it[1].0 && it[0].1 > it[1].1);
+        if !less || all[0].0 < 0.69 || all[4].0 < 0.999 || all[4].1 > 1 {
+            wrong.push(format!("{system}, {look:?}: of its own, and what comes through: {all:?}"));
+        }
+        s.window.nova.act(|d| _ = d.set("glass", "Clear"));
+    }
+    crate::tests::notes("beside-web", &said);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What one allows is read before all else: nothing of the talk shows through the ground of a question, one or several.
 #[test]
 fn a_question_at_the_box_has_the_ground_of_a_question_and_not_that_of_a_menu() {

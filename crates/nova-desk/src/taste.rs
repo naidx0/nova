@@ -524,6 +524,12 @@ mod tests {
         assert_eq!((now(&desk), &*set.was), ("60% tinted".into(), "clear"));
         assert!(desk.set("glass", &set.was) && now(&desk) == "clear");
         assert!(desk.set("glass", &set.now) && now(&desk) == "60% tinted");
+        // It hears that there is more than the two with a name: where it asks for all, and when it said what there is not.
+        let all = desk.sets(None, None).unwrap().text;
+        let line = all.lines().find(|it| it.starts_with("glass: ")).unwrap();
+        assert_eq!(line, "glass: Glass = 60% tinted (Clear, Tinted, or 0% to 100% tinted)");
+        let wrong = desk.sets(Some("glass"), Some("foggy")).err().unwrap();
+        assert_eq!(wrong, "It can be: Clear, Tinted, or 0% to 100% tinted.");
     }
 
     #[test]

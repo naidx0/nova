@@ -302,7 +302,8 @@ fn one_chooses_how_clear_the_glass_is_and_it_stays_so() {
     // By hand, and neither of the two is lit between them.
     let slide = s.one("#glass-slide");
     let [x, y, w, h] = s.rect(slide);
-    let at = |part: f32| (x + w * part, y + h / 2.0);
+    // The middle of what one pulls goes from 22 behind its one end to 22 before the other.
+    let at = |part: f32| (x + 22.0 + (w - 44.0) * part, y + h / 2.0);
     s.carries(at(0.7), at(0.4));
     assert_eq!(now(&s).as_deref(), Some("40% tinted"), "while it is in the hand");
     assert!((clear + 0.1..tinted).contains(&own(&s)), "{}", own(&s));
@@ -344,6 +345,67 @@ fn one_chooses_how_clear_the_glass_is_and_it_stays_so() {
         assert!(all.iter().all(|it| it[0] >= 0.0 && it[0] + it[2] <= wide && it[2] > 40.0), "{wide}: {all:?}");
         assert!(all.windows(2).all(|it| it[0][0] + it[0][2] <= it[1][0]), "{wide}, one row: {all:?}");
     }
+}
+
+/// Whoever takes the piece of glass has changed nothing yet, wherever on it they took it, and it stays under the hand. However
+/// large everything is.
+#[test]
+fn a_press_on_the_piece_of_glass_changes_nothing_and_it_stays_under_the_hand() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    s.window.ui.set_viewport(1440.0, 1000.0, 1.0);
+    let now = |s: &Screen| s.window.nova.desk.setting("glass").map(|it| it.now).unwrap();
+    for size in ["100", "150"] {
+        s.window.nova.act(|d| _ = d.set("size", size));
+        s.run(400.0);
+        for to in ["clear", "tinted", "0% tinted", "100% tinted", "33% tinted"] {
+            for part in [0.5, 0.15, 0.85] {
+                s.window.nova.act(|d| _ = d.set("glass", to));
+                s.run(100.0);
+                let knob = s.one(".glass-knob");
+                let [x, y, w, h] = s.rect(knob);
+                let at = (x + w * part, y + h / 2.0);
+                s.pulls(at, at);
+                assert_eq!(now(&s), to, "{size}, pressed at {part}");
+            }
+        }
+        // It goes as far as the hand does.
+        s.window.nova.act(|d| _ = d.set("glass", "clear"));
+        s.run(100.0);
+        let knob = s.one(".glass-knob");
+        let [x, y, w, h] = s.rect(knob);
+        let from = (x + w * 0.8, y + h / 2.0);
+        s.carries(from, (from.0 + w, from.1));
+        let went = s.rect(knob)[0] - x;
+        assert!((went - w).abs() < 1.5, "{size}: the hand went {w}, and it {went}");
+        s.pulls(from, from);
+        // Beside it, its middle comes to the hand, and at both ends of the way there is nothing further.
+        let slide = s.one("#glass-slide");
+        let [x, y, w, h] = s.rect(slide);
+        for (part, to) in [(0.99, "100% tinted"), (0.01, "0% tinted"), (0.5, "50% tinted")] {
+            let at = (x + w * part, y + h / 2.0);
+            s.pulls(at, at);
+            assert_eq!(now(&s), to, "{size}, pressed at {part} of the way");
+        }
+    }
+}
+
+/// Under the piece of glass lie the colours of its way, and never a page. So it shows how the glass is set also while one is open.
+#[test]
+fn the_piece_of_glass_shows_how_it_is_set_also_beside_a_web_page() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let body = s.window.ui.body();
+    let mut own = |to: &str, web: bool| {
+        s.window.nova.act(|d| _ = d.set("glass", to));
+        s.run(100.0);
+        s.window.ui.toggle_class(body, "over-web", web);
+        s.run(100.0);
+        let knob = s.one(".glass-knob");
+        s.window.ui.node(knob).style().computed.color(stencil_ui::css::Property::BackgroundColor).a()
+    };
+    let all = ["0", "clear", "50", "tinted", "100"].map(|to| (own(to, false), own(to, true)));
+    assert!(all.iter().all(|it| it.0 == it.1) && all.windows(2).all(|it| it[0].1 < it[1].1), "{all:?}");
 }
 
 /// What is newest, then each computer, this one first, and the way to add one. Then what is about this one alone, and what takes
