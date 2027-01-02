@@ -2142,6 +2142,40 @@ pub fn numbers(text: &str) -> Cow<'_, str> {
     if kept == 0 { Cow::Borrowed(text) } else { Cow::Owned(made + &text[kept..]) }
 }
 
+/// A star before the words of a cell says that they are advice or a guess, as in a choice. Nobody closes it, so Markdown would
+/// show it as a letter: closed, those words are one piece with a look of its own.
+pub fn starred(text: &str) -> Cow<'_, str> {
+    if !text.contains('*') || !text.contains('|') {
+        return text.into();
+    }
+    let closes = |cell: &str| {
+        let rest = cell.trim().strip_prefix('*')?.trim_start();
+        let bold = rest.starts_with('*') && !rest.starts_with("**");
+        (!rest.is_empty() && !bold && !rest.replace("**", "").contains('*')).then(|| format!(" *{rest}* "))
+    };
+    let (mut out, mut code) = (String::with_capacity(text.len() + 8), false);
+    for line in text.split_inclusive('\n') {
+        let row = line.trim_start();
+        code ^= row.starts_with("```") || row.starts_with("~~~");
+        if code || !row.starts_with('|') {
+            out += line;
+            continue;
+        }
+        let bare = line.trim_end_matches(['\r', '\n']);
+        let mut from = 0;
+        for end in bare.match_indices('|').map(|it| it.0).chain([bare.len()]) {
+            if end < bare.len() && bare[..end].ends_with('\\') {
+                continue;
+            }
+            let cell = &bare[from..end];
+            out += closes(cell).as_deref().unwrap_or(cell);
+            out += if end < bare.len() { "|" } else { &line[end..] };
+            from = (end + 1).min(bare.len());
+        }
+    }
+    if out == text { text.into() } else { out.into() }
+}
+
 fn closed(text: &str, heads: bool) -> Cow<'_, str> {
     let (mut code, mut fence) = (false, 0);
     // Marks do not reach from one line of a list to the next.
@@ -2278,6 +2312,8 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
                     open.push((sign, long, at));
                 }
             }
+            // No mark reaches from one cell of a table to the next.
+            b'|' if text[from..].trim_start().starts_with('|') => open.clear(),
             b'[' if next == end => end = at,
             b'[' if letter(next) || signs[next] == b'`' => open.push((sign, 1, at)),
             b']' => {

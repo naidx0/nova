@@ -118,5 +118,28 @@ pub fn comes_back(
 
 /// Looks over the tables that were drawn anew.
 pub fn tables(doc: &mut Document, root: NodeId) {
+    for table in doc.query_all_in(root, ".tbl:not(:has(.md-recs))").unwrap_or_default() {
+        cells(doc, table);
+    }
     doc.query_all_in(root, ".tbl").unwrap_or_default().into_iter().for_each(|it| sort::table(doc, it));
+}
+
+/// What a sheet cannot see of a cell: what its column is called, and that all of it is advice or a guess.
+fn cells(doc: &mut Document, table: NodeId) {
+    let heads = doc.query_all_in(table, "thead th").unwrap_or_default();
+    let names: Vec<_> = heads.iter().map(|it| doc.text_content(*it).trim().to_owned()).collect();
+    let rows = doc.query_all_in(table, "tbody > tr").unwrap_or_default();
+    let rows: Vec<_> = rows.into_iter().map(|it| doc.children(it).to_vec()).collect();
+    for (cell, name) in rows.iter().flat_map(|it| it.iter().zip(&names).skip(1)) {
+        if doc.attr(*cell, "data-head").is_none() {
+            doc.set_attr(*cell, "data-head", name.clone());
+        }
+    }
+    for cell in heads.into_iter().chain(rows.into_iter().flatten()) {
+        if let [one] = doc.children(cell)[..]
+            && doc.node(one).tag() == Some(Tag::Em)
+        {
+            doc.add_class(cell, "advice");
+        }
+    }
 }
