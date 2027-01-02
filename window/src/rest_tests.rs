@@ -154,7 +154,7 @@ fn tabs(s: &mut Screen, from: usize, many: usize, turns: usize) -> Vec<ThingId> 
                 s.does(InputEvent::Text(asks(talk, n)));
                 s.for_an_agent();
                 s.key(Key::Enter, Modifiers::default());
-                s.until("a turn is over", |s| {
+                s.until_written("a turn is over", |s| {
                     s.window.nova.desk.running().is_empty() && s.says(".answer").contains(&format!("Part {talk}-{n}. "))
                 });
             }

@@ -2094,6 +2094,8 @@ pub fn on_its_way_with(text: &str, heads: bool) -> (usize, Cow<'_, str>) {
     let mut cards = 0_usize;
     // How far in the words of the last thing of a list stand, and whether code is over that stands in none.
     let (mut inside, mut apart, mut over) = (0, false, false);
+    // What a heading heads stays with it: how far the two stand apart goes by both.
+    let mut headed = false;
     for line in text.split_inclusive('\n') {
         let words = line.trim();
         let far = line.len() - line.trim_start_matches(' ').len();
@@ -2119,9 +2121,11 @@ pub fn on_its_way_with(text: &str, heads: bool) -> (usize, Cow<'_, str>) {
         if words.starts_with("```") {
             if code { over = apart } else { apart = far < inside.max(1) }
         }
-        if gap && !code && cards == 0 && !words.is_empty() && !line.starts_with([' ', '\t']) && !goes_on(words) {
+        let free = gap && !headed && !code && cards == 0;
+        if free && !words.is_empty() && !line.starts_with([' ', '\t']) && !goes_on(words) {
             from = at
         }
+        headed = if words.is_empty() { headed } else { !code && heads_on(words) };
         code ^= words.starts_with("```");
         if words.starts_with(":::") && !code {
             cards = if words.ends_with(':') { cards.saturating_sub(1) } else { cards + 1 };
@@ -2566,6 +2570,12 @@ fn finish(mut text: String, open: &[(u8, usize, usize)]) -> String {
         }
     }
     text
+}
+
+/// A line that heads what follows: "# Tea", "**Tea**", or the one under a title.
+fn heads_on(line: &str) -> bool {
+    let bold = line.strip_prefix("**").and_then(|it| it.strip_suffix("**"));
+    line.starts_with('#') || bold.is_some_and(|it| !it.contains("**")) || line.bytes().all(|b| b"=-".contains(&b))
 }
 
 /// A line that belongs to the words before it.

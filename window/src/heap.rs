@@ -217,6 +217,42 @@ fn the_words_that_the_box_offers_are_read_where_they_lie() {
     assert!(more < 300_000, "{more} bytes of words");
 }
 
+/// Code that is being written is coloured anew with each word that comes. The kit wrote down each of these times and struck
+/// out none: 784 bytes, up to thirty times a second, until Nova was closed.
+#[test]
+fn code_that_is_being_written_leaves_nothing_behind() {
+    let mut s = crate::shown::tests::answer("Good");
+    let row = s.one(".row-answer");
+    // `waits`: the next word comes when this one has its colours. Else it comes before, and nobody wants those of this one.
+    let mut writes = |times: usize, waits: bool| {
+        let at = s.window.ui.create(Tag::Div);
+        s.window.ui.append(row, at);
+        for n in 0..times {
+            // The same two each time, for what is set in letters is kept as well.
+            let code = format!("```rust\n{} sum = total(&basket);\n", ["let", "pub"][n % 2]);
+            crate::talk::rows::say(&mut s.window.ui, at, &code, Some(""));
+            // It goes as far as the scene, for the kit lets go of nothing that it has yet to draw.
+            s.frame();
+            s.scene();
+            if waits {
+                s.until("it has its colours", |s| !s.all(".row-answer .tk-keyword").is_empty());
+            }
+        }
+        s.window.ui.remove(at);
+        s.run(300.0);
+        s.scene();
+        holds()
+    };
+    let before = writes(50, true);
+    let left = writes(800, true).saturating_sub(before);
+    assert!(left < 300_000, "{left} bytes of code that got its colours 800 times and is gone");
+    writes(1_500, false);
+    // Of those one can still be at work, and the window does not wait for it.
+    std::thread::sleep(Duration::from_millis(2_100));
+    let left = writes(2, true).saturating_sub(before);
+    assert!(left < 300_000, "{left} bytes of code that 1,500 times got none and is gone");
+}
+
 /// The kit kept the last 32 that were drawn, also of talks that were closed long ago, until Nova was closed: 8 MB after a day.
 #[test]
 fn diagrams_that_nobody_sees_go() {

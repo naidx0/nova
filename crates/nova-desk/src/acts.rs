@@ -2121,6 +2121,11 @@ impl Desk {
         self.hand_over(h);
     }
 
+    /// The thread in which the person did this, while it is on its way.
+    pub fn acts_in(&self, id: ActId) -> Option<ThingId> {
+        self.acts.get(&id).copied().map(ThingId)
+    }
+
     pub(crate) fn done(&mut self, h: usize, id: ActId, outcome: Outcome) {
         let Some(about) = self.acts.get(&id).copied() else { return };
         // When it was refused the one that waits stands there as before, with what one can do for it.
