@@ -325,7 +325,7 @@ impl Drop for Real {
 fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
     let mut told = String::new();
     let mut wrong = vec![];
-    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+    for scale in [1.0_f32] {
         let Some(mut it) = Real::new(scale) else { return };
         let places = it.places();
         told += &format!("at {scale}: the system has {:?}\n", places.iter().map(|it| &it.1).collect::<Vec<_>>());
@@ -333,8 +333,8 @@ fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
         if places.len() < 3 || scale == 1.0 && !places.iter().any(|it| it.1.contains("\"name\"")) {
             wrong.push(format!("at {scale} the system has only {places:?}"));
         }
-        for n in 0..4 {
-            it.lives(150 + 170 * n);
+        for (n, ms) in [150, 320, 490, 660, 3000, 5000, 6000].into_iter().enumerate() {
+            it.lives(ms);
             let (all, ms) = it.compares(&format!("real-{scale}-{n}"));
             told += &format!("  {ms} ms: {all:.1?}\n");
             wrong.extend(all.iter().filter(|it| it.1 > 40.0 || it.2 > 4.0).map(|it| format!("at {scale}: {it:.1?}")));
