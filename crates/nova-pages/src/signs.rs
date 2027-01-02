@@ -34,6 +34,44 @@ impl Secret {
         &self.0
     }
 
+    /// As a site can write it, in its page or in an address. Whoever reads one of them knows it. Of a short one only itself
+    /// and what an address makes of it: the rest stands by chance in the words of any page.
+    pub(crate) fn forms(&self) -> Vec<String> {
+        const LEAST: usize = 6;
+        let words = self.words();
+        let in_address = |lower: bool| -> String {
+            words
+                .bytes()
+                .map(|b| match b {
+                    b if b.is_ascii_alphanumeric() || b"-_.~!*'()".contains(&b) => (b as char).to_string(),
+                    b if lower => format!("%{b:02x}"),
+                    b => format!("%{b:02X}"),
+                })
+                .collect()
+        };
+        let mut all = vec![words.to_owned(), in_address(false), in_address(true)];
+        if words.chars().count() >= LEAST {
+            let html = words.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            all.extend([html.replace('"', "&quot;").replace('\'', "&#39;"), html]);
+            all.push(words.chars().rev().collect());
+            let hex: String = words.bytes().map(|b| format!("{b:02x}")).collect();
+            all.extend([hex.to_uppercase(), hex]);
+            let whole = BASE64.encode(words);
+            all.extend([whole.replace('+', "-").replace('/', "_"), whole]);
+            // Behind other words it begins at any of three places, and only what is its own there is always the same.
+            for before in 0..3 {
+                let bytes = [&b"\0\0"[..before], words.as_bytes()].concat();
+                let whole = BASE64.encode(&bytes);
+                let (from, to) = ([0, 2, 3][before], bytes.len() * 4 / 3);
+                let its = whole[from..to].to_owned();
+                all.extend([its.replace('+', "-").replace('/', "_"), its]);
+            }
+        }
+        all.sort();
+        all.dedup();
+        all
+    }
+
     /// As the last thing that is given to what begins like this. Written down once, in a place that is overwritten.
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     pub(crate) fn goes_into(&self, begins: &str) -> Zeroizing<String> {
@@ -1251,6 +1289,8 @@ pub enum Stop {
     More,
     /// It asks at another address, and nothing is kept for that one.
     Elsewhere(String),
+    /// The page went to another address before anything began there.
+    Moved(String),
     /// Its form would send it to another address. Nothing stands there.
     Goes(String),
     /// It is written there, and what the button does, or whether it does anything, nobody but the person can say.
@@ -1274,6 +1314,7 @@ impl std::fmt::Display for Stop {
             Self::More => f.write_str("This form asks for more than a name and a password. Fill in the rest yourself."),
             Self::Goes(_) => f.write_str("This form goes to another address, so nothing was filled in."),
             Self::Elsewhere(at) => write!(f, "The site asks at another address, {at}. Nothing was filled in there."),
+            Self::Moved(at) => write!(f, "The page is at another address now, {at}. Nothing was filled in there."),
             Self::Press => f.write_str("Filled in. Press Sign in yourself."),
             Self::Robot => f.write_str("The site wants to check that you're not a robot. Finish it yourself."),
             Self::Silent => f.write_str("The site hasn't answered yet. Check the page."),
@@ -1294,11 +1335,44 @@ pub struct Trying {
     pub turn: u64,
     /// What was sent last: the password, or only the name. None: nothing yet.
     pub sent: Option<bool>,
+    /// The agent that has the page, where it is for one.
+    pub by: Option<Uuid>,
+    /// Where its page was. It goes back there when nobody was signed in, for the address after that can hold the name.
+    pub from: String,
+    /// The page begins anew for it, and no form stands there yet.
+    pub waits: bool,
     /// Another document is there since then.
     pub changed: bool,
     pub began: Instant,
     pub step: Instant,
     pub done: Box<dyn FnOnce(Result<SignedIn, Stop>)>,
+}
+
+impl Trying {
+    pub fn new(
+        origin: String,
+        name: &str,
+        secret: Secret,
+        by: Option<Uuid>,
+        done: impl FnOnce(Result<SignedIn, Stop>) + 'static,
+    ) -> Self {
+        let now = Instant::now();
+        let waits = by.is_some();
+        Self {
+            origin,
+            name: name.into(),
+            secret,
+            turn: 0,
+            sent: None,
+            by,
+            from: String::new(),
+            waits,
+            changed: false,
+            began: now,
+            step: now,
+            done: Box::new(done),
+        }
+    }
 }
 
 /// What a page knows of signing in there.

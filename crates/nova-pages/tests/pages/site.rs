@@ -628,6 +628,12 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // Behind it a second step: one that says what it is, and one of which only the name says it.
         "/coded" => page(&format!("<form method=post action={}><label>Name <input name=user></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>", if query == "plain" { "/kode-plain" } else { "/kode" })),
         "/kode-plain" => page("<h1>Fast da</h1><form><label>Ziffern <input name=otp></label><button>Weiter</button></form>"),
+        // It says the password back in every way that a careless one could, or only letter by letter.
+        "/parrot-door" => page(&format!("<form method=post action=/parrot?{query}><label>Name <input name=user></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>")),
+        "/parrot" => (format!("Set-Cookie: sid=parrot{query}; Path=/; HttpOnly\r\n"), page(&format!("<h1>Welcome</h1><div id=all></div><script>const p='{}',apart='{query}'=='apart',hex=[...p].map(c=>c.charCodeAt(0).toString(16)).join('');
+            const ways=[[...p].map(c=>'<span>'+c+'</span>').join(''),[...p].map(c=>'<i>'+c+'</i>').join(' '),[...p].map(c=>'<b style=display:block>'+c+'</b>').join('')];
+            if(!apart)ways.push(p,btoa(p),btoa('ada:'+p),[...p].reverse().join(''),hex,hex.toUpperCase(),'<button title=\"'+p+'\">Hint</button>','<input value=\"'+p+'\">','<a href=\"/one?p='+p+'\">On</a>');
+            all.innerHTML=ways.map(w=>'<p>'+w+'</p>').join('')</script>", field(body, "pass"))).1),
         // The name here, and the password at another address.
         "/door-of-two" => page("<form method=post action=/over><label>Name <input name=user autocomplete=username></label><button>Next</button></form>"),
         "/over" => (format!("Location: http://localhost:{port}/door\r\n"), String::new()),
@@ -685,10 +691,19 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
                 "robot" => ("onsubmit=\"event.preventDefault();who.hidden=false\"", "<button>Sign in</button><iframe id=who hidden width=300 height=300 src='/hcaptcha.com'></iframe>"),
                 "wrong" => ("onsubmit=\"event.preventDefault();p.setAttribute('aria-invalid','true')\"", "<button>Sign in</button>"),
                 "words" => ("onsubmit=\"event.preventDefault();out.textContent='We do not know you.'\"", "<button>Sign in</button><p id=out></p>"),
+                "hides" => ("onsubmit=\"event.preventDefault();this.hidden=true;fetch('/shop-in')\"", "<button>Sign in</button>"),
                 _ => ("onsubmit='event.preventDefault()'", "<button>Sign in</button>"),
             };
             page(&format!("<form {form}><label>Name <input name=user></label><label>Password <input id=p name=pass type=password></label>{last}</form><script>setInterval(()=>{{if(window.p)document.title='letters '+p.value.length}},100)</script>"))
         }
+        // One joins in two steps. The first is only hidden, and the last one sends all of it.
+        "/joins" => page("<form method=post action=/took onsubmit=\"if(two.hidden){event.preventDefault();one.hidden=true;two.hidden=false;town.focus();fetch('/shop-in')}\"><div id=one><label>Name <input name=user autofocus onfocus=\"document.title='name'\"></label><label>Password <input name=pass type=password></label></div><div id=two hidden><label>Town <input id=town name=town onfocus=\"document.title='town'\"></label></div><button>Next</button></form>"),
+        // After a no it has the name in its address and in its field.
+        "/tells-name" => page(&format!("<form method=post action=/tells-name-no><label>Name <input name=user value='{}'></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>", field(query, "user"))),
+        "/tells-name-no" => (format!("Location: /tells-name?user={}\r\n", field(body, "user")), String::new()),
+        // No form for who is known.
+        "/asks-once" if cookie.contains("sid=") => ("Cache-Control: no-store\r\n".into(), page("<h1>Welcome</h1>").1),
+        "/asks-once" => ("Cache-Control: no-store\r\n".into(), page("<form method=post action=/enter><label>Name <input name=user></label><label>Password <input name=pass type=password></label><button>Sign in</button></form>").1),
         // Its button sends it to another site than the form itself says, and is off until something is written.
         "/forms-elsewhere" => page(&format!("<form method=post action=/took><label>Name <input name=user></label><label>Password <input name=pass type=password oninput='b.disabled=false'></label><button id=b disabled formaction='http://localhost:{port}/took'>Sign in</button></form>")),
         // The name alone, and for who is not known the same once more.

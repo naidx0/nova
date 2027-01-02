@@ -20,8 +20,8 @@ use nova_model::{
     Act, Along, Answer, Answered, Ask, AskId, AskKind, AskState, Body, CallState, CallerId, Choice, Copied, Copying,
     Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, HostId, How, Item, ItemId, Kind, Lies, Made,
     Mark, Memory, ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Ran, Rights, Routine,
-    RoutineId, Row, Said, Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants,
-    Way, What, Who, Why, Work, Workspace, WorkspaceId, does,
+    RoutineId, Row, Said, Sending, Sent, ServerId, SignsIn, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want,
+    Wants, Way, What, Who, Why, Work, Workspace, WorkspaceId, does,
     files::{self, FileKind, file_url},
     given_name, place_of,
     plugs::{self, sets},
@@ -53,6 +53,7 @@ pub mod meant;
 pub mod moves;
 pub mod relay;
 mod repo;
+mod signs_in;
 
 /// Ten rounds there and back without a person.
 const HOPS: u32 = 20;
@@ -2076,9 +2077,25 @@ impl Host {
         Ok((self.says_how(thing, proof, words)?, done.pictures))
     }
 
-    /// Lets the window that has this page do something there. Where the person is signed in they are asked first, and
-    /// what was not begun is begun then.
+    /// Lets the window that has this page do something there. A program that wants to be signed in has ended with that.
     async fn on_page(
+        self: &Arc<Self>,
+        thing: ThingId,
+        proof: &str,
+        ids: (Uuid, Uuid),
+        page: &Thing,
+        want: PageWant,
+    ) -> Result<PageAnswer> {
+        let mut done = self.on_page_as(thing, proof, ids, page, want).await?;
+        match done.wants_in.take() {
+            Some(wants) => self.signs_in_there(thing, proof, ids, page, wants, done.text).await,
+            None => Ok(done),
+        }
+    }
+
+    /// The same, as whom it may be there: where the person is signed in they are asked first, and what was not begun is begun
+    /// then.
+    async fn on_page_as(
         self: &Arc<Self>,
         thing: ThingId,
         proof: &str,
@@ -2096,7 +2113,7 @@ impl Host {
                 self.its_files(thing, &path)?;
             }
         }
-        let done = self.in_page(thing, proof, ids, page, want.clone()).await;
+        let done = self.in_page(thing, proof, ids, page, (want.clone(), None)).await;
         // Of a run each counts, also one that went wrong: nobody knows how far it came.
         self.write(Keep::Soon, |w| routines::reads(w, thing, &page.name))?;
         let mut done = done?;
@@ -2116,7 +2133,7 @@ impl Host {
                 return Ok(PageAnswer { text: format!("{}\n{THEIRS}", done.text), signed: None, ..done });
             }
             free.push(site);
-            done = self.in_page(thing, proof, ids, page, want.clone()).await?;
+            done = self.in_page(thing, proof, ids, page, (want.clone(), None)).await?;
         }
         // An older window does not know what is free, so there the person is asked.
         let Some(site) = done.signed.clone() else { return Ok(done) };
@@ -2131,7 +2148,7 @@ impl Host {
             }
         };
         if done.text.is_empty() {
-            return self.in_page(thing, proof, ids, page, want).await;
+            return self.in_page(thing, proof, ids, page, (want, None)).await;
         }
         let words = match may {
             SiteMay::No => {
@@ -2250,7 +2267,7 @@ impl Host {
         proof: &str,
         (id, call): (Uuid, Uuid),
         page: &Thing,
-        want: PageWant,
+        (want, signs_in): (PageWant, Option<SignsIn>),
     ) -> Result<PageAnswer> {
         self.core().ends_free();
         // Its words are theirs to give, and with `@` they gave them.
@@ -2355,6 +2372,7 @@ impl Host {
                 given: given.clone().unwrap_or_default(),
                 person,
                 alone: alone.clone(),
+                signs_in: signs_in.clone(),
             };
             crate::say(&w.line, &Down::Page(ask));
             Some(Ok((*window, w.line.clone(), answer)))
@@ -4322,6 +4340,7 @@ pub fn answered(
             asked = crate::again::asked(&asked, target);
             says.into()
         }
+        _ if ask.wants == Wants::SignsIn => signs_in::answered(w, id, answer)?,
         (Answer::Words(words), _) => words.trim().to_owned(),
         (Answer::Picked(picked), AskKind::Choice { options, .. }) => {
             let label = |at: &u32| options.get(*at as usize).map(|o| o.label.clone());
@@ -5842,6 +5861,8 @@ pub fn asked(ask: &Ask) -> String {
     match (&ask.state, &ask.kind) {
         (AskState::Open, _) => "no answer yet".into(),
         (AskState::Over, _) => "no answer counts any more".into(),
+        // Where several can sign in an answer is a name.
+        (AskState::Answered(_), _) if ask.wants == Wants::SignsIn => "answered".into(),
         (AskState::Answered(Answer::Words(words)), _) => format!("answer: {words}"),
         (AskState::Answered(Answer::Picked(picked)), AskKind::Choice { options, .. }) => {
             let all: Vec<_> =

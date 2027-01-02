@@ -652,7 +652,7 @@ pub fn perform(
                 _ => answer,
             };
             // It moves the owner's own mouse, or says what they did themselves.
-            if asked.needs.is_some() && by != Who::Me {
+            if (asked.needs.is_some() || asked.wants == nova_model::Wants::SignsIn) && by != Who::Me {
                 return refuse(NoCode::Forbidden, "Only the person at this computer can answer that.");
             }
             asked.state = AskState::Answered(answer.clone());

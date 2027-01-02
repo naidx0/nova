@@ -23,7 +23,7 @@ use crate::signs::Signing;
 use crate::starts::{self, How};
 use crate::{
     Answer, Ask, Download, End, Holder, Lacks, News, OUT_OF_SIGHT, PageId, Part, Place, Profile, SMALL_OUT_OF_SIGHT,
-    Stands, Start, Told, Turn, Uuid, Want, eyes, parts, program,
+    Stands, Start, Stop, Told, Turn, Uuid, Want, eyes, origin_of, parts, program,
 };
 
 pub type Done = Box<dyn FnOnce(Answer)>;
@@ -748,6 +748,9 @@ impl Inner {
     pub fn add(self: &Rc<Self>, profile: Profile, address: Option<String>) -> Rc<Page> {
         let id = PageId(NEXT.replace(NEXT.get() + 1));
         let page = Rc::new(Page::new(id, profile, address, Rc::downgrade(self), self.jobs.clone()));
+        if profile != Profile::Mine {
+            page.hides_kept();
+        }
         self.pages.borrow_mut().push(page.clone());
         ALL.with_borrow_mut(|all| all.push(Rc::downgrade(&page)));
         page
@@ -831,7 +834,12 @@ impl Inner {
         if page.busy() {
             return done(refuse(End::Failed, "A program is still running on this page."));
         }
+        // Where the person signs in themselves and an agent comes, that ends with it.
+        if page.signing.borrow().trying.as_ref().is_some_and(|it| it.by.is_some()) {
+            return done(refuse(End::Failed, "Nova signs in on this page now. Wait until you hear what came of it."));
+        }
         page.by.set(Some(ask.by));
+        page.hides_kept();
         let looks = matches!(ask.want, Want::Look { .. });
         if self.makes(&page.at()) {
             return done(refuse(End::Maker, crate::signs::MAKER_IS_THEIRS));
@@ -978,6 +986,11 @@ impl Inner {
                     self.elsewhere(&page, address);
                 }
             }
+            Job::SignIn { page, run } => {
+                if let Some(page) = self.live(page, run) {
+                    self.finish(&page, End::SignIn);
+                }
+            }
             Job::YourTurn { page, run, reason, words } => {
                 if let Some(page) = self.live(page, run) {
                     self.your_turn(&page, reason, words);
@@ -1027,6 +1040,11 @@ impl Inner {
     pub fn close(self: &Rc<Self>, id: PageId) {
         let Some(page) = self.page(id) else { return };
         page.shared.note(Board::unwatched);
+        // Whoever waits for a sign-in there hears it now.
+        let tried = page.signing.borrow_mut().trying.take();
+        if let Some(it) = tried {
+            (it.done)(Err(Stop::Closed));
+        }
         self.finish(&page, End::Gone);
         self.tells_opener(&page);
         if self.keyboard.get() == Some(id) {
@@ -1476,6 +1494,11 @@ impl Page {
             board.whose = whose;
             board.clean(&address)
         });
+        if origin_of(&address) != self.address.borrow().as_deref().and_then(origin_of)
+            && (self.profile != Profile::Mine || self.lent())
+        {
+            self.hides_kept();
+        }
         // Windows has no word for an address as long as that of a small page. It goes nowhere else, so it stays one.
         let before = self.address.borrow().clone();
         let known = address.is_empty() && self.is_small()

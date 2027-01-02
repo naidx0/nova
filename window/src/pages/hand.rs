@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use nova_desk::words;
-use nova_model::{Mark, Ms, PageAnswer, PageAsk, PageWant, ThingId, Up, WENT_ON, Yours, place_of};
+use nova_model::{Mark, Ms, PageAnswer, PageAsk, PageWant, SignsIn, ThingId, Up, WENT_ON, Yours, place_of};
 use nova_pages::{Answer, Ask, End, Holder, Pages, Want, site_of};
 use stencil_ui::{Document, NodeId, ui};
 use uuid::Uuid;
@@ -20,6 +20,8 @@ const USES: &str = "Nova is using this page";
 /// The same where it is signed in as the person.
 const AS_YOU: &str = "Nova is using this page with your account";
 const TAKE: &str = "Take over";
+/// In place of the number of a program: Nova signs in there, and none runs.
+const SIGNS_IN: u64 = 0;
 /// Said of a page that the person took.
 const YOURS: &str = "You're in control. The agent is paused.";
 
@@ -61,7 +63,7 @@ fn works(nova: &Nova, thread: ThingId) -> bool {
 /// An agent wants something of a page. Only of one that is an agent's, whatever the engine thinks. One of the person it may
 /// read where it was when they named it, and it does not keep it.
 pub fn asked(nova: &mut Nova, ask: PageAsk) {
-    let PageAsk { id, page, by, limit, want, given, person, alone } = ask;
+    let PageAsk { id, page, by, limit, want, given, person, alone, signs_in: signs } = ask;
     let person = person || alone.as_ref().is_some_and(|it| it.person);
     signed::follows(nova);
     #[cfg(test)]
@@ -69,6 +71,22 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
         && seen(nova).doors.contains(&site)
     {
         use nova_pages::Agents;
+        let signs_in = match &want {
+            PageWant::Run { program, .. } if program.contains("signIn()") => {
+                let wants_in = signed::wants_in(nova, page).ok();
+                Some(PageAnswer { text: "Stopped here to sign in.".into(), wants_in, ..Default::default() })
+            }
+            _ if signs.is_some() && seen(nova).signed.hello_stands.is_some() => {
+                return signed::says_where(nova, page);
+            }
+            _ if signs.is_some() => {
+                Some(PageAnswer { ok: true, text: "You are signed in.".into(), signed_in: true, ..Default::default() })
+            }
+            _ => None,
+        };
+        if let Some(answer) = signs_in {
+            return nova.ask(page, Up::Paged { id, answer });
+        }
         let may = person.then(|| signed::may_be(nova, by, &site));
         let text = match may {
             Some(Agents::May) => "2 loaves for you",
@@ -98,14 +116,26 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
     if at.is_some() && !is_given(nova, page, &given) {
         return nova.ask(page, Up::Paged { id, answer: went_on() });
     }
+    if is_agents(nova, page) {
+        seen(nova).with(page, |pages, at| pages.person(at, by.0, person));
+    }
+    if let Some(SignsIn { origin, name, always }) = signs {
+        let Some(at) = at else { return super::not_here(nova, page, id) };
+        web(nova).asked.insert(id, (at, SIGNS_IN));
+        return signed::signs_in_for(nova, signed::For { page, by, ask: id, limit }, (&origin, name), always);
+    }
+    // One is on its way there, and this program hears how it ends.
+    if let Some(at) = at
+        && signed::signs_in_still(nova, signed::For { page, by, ask: id, limit })
+    {
+        web(nova).asked.insert(id, (at, SIGNS_IN));
+        return signed::says_how(nova, page);
+    }
     let Some((pages, at)) = seen(nova).pages.clone().zip(at) else { return super::not_here(nova, page, id) };
     let want = match want {
         PageWant::Look => Want::Look { all: false, picture: true },
         PageWant::Run { program, folder } => Want::Run { program, folder: Some(folder.into()) },
     };
-    if is_agents(nova, page) {
-        pages.person(at, by.0, person);
-    }
     let post = nova.post();
     let ask = Ask { by: by.0, want, limit: Duration::from_millis(limit.into()), alone };
     let run = pages.ask_run(at, ask, move |answer| {
@@ -119,7 +149,13 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
                 }
             }
             // They may have gone on while it was read.
-            let answer = if is_given(n, page, &given) { said(n, page, answer) } else { went_on() };
+            let wants = (answer.end == End::SignIn).then(|| signed::wants_in(n, page));
+            let mut answer = if is_given(n, page, &given) { said(n, page, answer) } else { went_on() };
+            match wants {
+                Some(Ok(wants)) => answer.wants_in = Some(wants),
+                Some(Err(why)) => answer.text = format!("{}\n{why}", answer.text).trim().into(),
+                None => {}
+            }
             n.ask(page, Up::Paged { id, answer });
         });
     });
@@ -155,6 +191,10 @@ pub(super) fn said(nova: &Nova, page: ThingId, it: Answer) -> PageAnswer {
         seen: it.seen,
         sign_in: it.sign_in,
         signed,
+        wants_in: None,
+        signed_in: false,
+        signs_in_still: false,
+        tells: None,
         left: it.left,
         extended,
         set: None,
@@ -165,10 +205,14 @@ pub(super) fn said(nova: &Nova, page: ThingId, it: Answer) -> PageAnswer {
 
 /// Whoever asked does not wait any more.
 pub fn cut(nova: &mut Nova, id: Uuid) {
-    if let Some(&(at, run)) = seen(nova).asked.get(&id)
-        && let Some(pages) = &seen(nova).pages
-    {
-        pages.cut_run(at, run);
+    let Some(&(at, run)) = seen(nova).asked.get(&id) else { return };
+    // A late yes at Hello finds nothing to go on with.
+    if run == SIGNS_IN {
+        web(nova).asked.remove(&id);
+        signed::signs_in_no_more(nova, id);
+    }
+    if let Some(pages) = &seen(nova).pages {
+        if run == SIGNS_IN { pages.signs_in_no_more(at) } else { pages.cut_run(at, run) }
     }
 }
 
@@ -240,6 +284,7 @@ pub(super) fn waits(page: &super::Page) -> bool {
 
 /// Nobody has it: an agent may work there.
 fn free(nova: &mut Nova, thing: ThingId) {
+    signed::was_heard(nova, thing);
     seen(nova).with(thing, Pages::give_back);
     page_mut(nova, thing).into_iter().for_each(|p| p.hand = None);
 }

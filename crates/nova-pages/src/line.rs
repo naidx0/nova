@@ -4,6 +4,7 @@
 //! the board says something; the window's thread, or the person's key, writes on it and rings.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -46,6 +47,11 @@ pub enum Job {
     Elsewhere {
         page: PageId,
         address: String,
+    },
+    /// The program ends, and whoever asked for it signs in there or not.
+    SignIn {
+        page: PageId,
+        run: u64,
     },
     YourTurn {
         page: PageId,
@@ -348,8 +354,89 @@ impl Board {
                 text = text.replace(secret.as_str(), "(hidden)");
             }
         }
-        text
+        let (letters, mut all) = (text.char_indices().collect::<Vec<_>>(), vec![]);
+        self.secrets.iter().for_each(|it| all.extend(spread(&letters, it)));
+        all.sort_by_key(|it| (it.start, std::cmp::Reverse(it.end)));
+        let (mut out, mut kept) = (String::new(), 0);
+        for it in all {
+            let (from, to) = (letters[it.start].0, letters.get(it.end).map_or(text.len(), |it| it.0));
+            if from >= kept {
+                out.push_str(&text[kept..from]);
+                out.push_str("(hidden)");
+            }
+            kept = kept.max(to);
+        }
+        out + &text[kept..]
     }
+
+    /// The same for many at once. A site can put each letter of a secret into a part of its own, and then each of them is one.
+    pub fn clean_all(&self, all: &[String]) -> Vec<String> {
+        let mut out: Vec<_> = all.iter().map(|it| self.clean(it)).collect();
+        let (mut letters, mut of) = (vec![], vec![]);
+        for (n, it) in all.iter().enumerate() {
+            letters.extend(it.chars().chain(['\n']).map(|letter| (n, letter)));
+            of.resize(letters.len(), n);
+        }
+        for it in self.secrets.iter().flat_map(|it| spread(&letters, it)) {
+            let (first, last) = (of[it.start], of[it.end - 1]);
+            if first < last {
+                out[first..=last].iter_mut().for_each(|it| *it = "(hidden)".into());
+            }
+        }
+        out
+    }
+
+    /// The names and values in a look, each of which stands in quotes, as `clean_all`.
+    pub fn clean_look(&self, text: &str) -> String {
+        let parts: Vec<_> = text.split('"').map(str::to_owned).collect();
+        // A name can have quotes of its own, so both halves of what they part count.
+        let halves = [0, 1].map(|half| {
+            let some: Vec<_> = parts.iter().skip(half).step_by(2).cloned().collect();
+            self.clean_all(&some)
+        });
+        let one = |n: usize, was: &String| {
+            let is = &halves[n % 2][n / 2];
+            if is == "(hidden)" { is.clone() } else { was.clone() }
+        };
+        self.clean(&parts.iter().enumerate().map(|(n, it)| one(n, it)).collect::<Vec<_>>().join("\""))
+    }
+}
+
+/// Where the letters of a secret stand apart: each in a box of its own, with a line or a dash in between, and in capitals or
+/// not.
+fn spread(all: &[(usize, char)], secret: &str) -> Vec<Range<usize>> {
+    /// A shorter one stands by chance in the words of any page.
+    const LEAST: usize = 6;
+    const BETWEEN: usize = 6;
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let secret: Vec<_> = secret.chars().collect();
+    if secret.len() < LEAST {
+        return vec![];
+    }
+    let end_of = |from: usize| {
+        let (mut at, mut apart) = (from, 0);
+        for &letter in &secret {
+            while !same(all.get(at)?.1, letter) {
+                if all[at].1.is_alphanumeric() || apart == BETWEEN {
+                    return None;
+                }
+                (at, apart) = (at + 1, apart + 1);
+            }
+            (at, apart) = (at + 1, 0);
+        }
+        Some(at)
+    };
+    let (mut out, mut at) = (vec![], 0);
+    while at < all.len() {
+        match if same(all[at].1, secret[0]) { end_of(at) } else { None } {
+            Some(end) => {
+                out.push(at..end);
+                at = end;
+            }
+            None => at += 1,
+        }
+    }
+    out
 }
 
 pub struct Shared {
@@ -589,6 +676,76 @@ mod tests {
         board.writes = vec!["l".into()];
         assert_eq!(board.clean("https://careless.example/in?p=tiger-4711"), "https://careless.example/in?p=(hidden)");
         assert_eq!(board.document, 1);
+    }
+
+    /// What a careless site makes of a password is as good as the password.
+    #[test]
+    fn a_password_is_hidden_however_a_site_writes_it() {
+        let mut board = Board::default();
+        let secret = crate::Secret::new("tiger&4711?".into());
+        secret.forms().into_iter().for_each(|it| board.hides(it));
+        for (is, says) in [
+            ("It is tiger&4711?.", "It is (hidden)."),
+            ("in?p=tiger%264711%3F", "in?p=(hidden)"),
+            ("in?p=tiger%264711%3f", "in?p=(hidden)"),
+            ("<b>tiger&amp;4711?</b>", "<b>(hidden)</b>"),
+            ("?1174&regit", "(hidden)"),
+            ("dGlnZXImNDcxMT8=", "(hidden)"),
+            ("746967657226343731313f", "(hidden)"),
+            ("746967657226343731313F", "(hidden)"),
+            ("t i g e r & 4 7 1 1 ?", "(hidden)"),
+            ("t\ni\ng\ne\nr\n&\n4\n7\n1\n1\n? and more", "(hidden) and more"),
+            ("\"t\", \"i\", \"g\", \"e\", \"r\", \"&\", \"4\", \"7\", \"1\", \"1\", \"?\"", "\"(hidden)\""),
+            ("TIGER&4711?", "(hidden)"),
+            ("Your word: T I G E R & 4 7 1 1 ?!", "Your word: (hidden)!"),
+            ("tiger-tiger & 4712", "tiger-tiger & 4712"),
+            ("the tiger and 4711", "the tiger and 4711"),
+        ] {
+            assert_eq!(board.clean(is), says, "{is}");
+        }
+        // Behind a name, as programs send it.
+        use base64::Engine as _;
+        for name in ["ada", "adam", "ada@x"] {
+            let sent = base64::engine::general_purpose::STANDARD.encode(format!("{name}:tiger&4711?"));
+            let is = board.clean(&sent);
+            let left = is.replace("(hidden)", "");
+            assert!(is.contains("(hidden)") && left.len() <= sent.len() - 12, "{sent}: {is}");
+        }
+    }
+
+    /// Each letter in a part of its own, and somebody asks for all of them.
+    #[test]
+    fn the_letters_of_a_password_are_hidden_in_a_list_too() {
+        let mut board = Board::default();
+        crate::Secret::new("tiger&4711?".into()).forms().into_iter().for_each(|it| board.hides(it));
+        let all = |it: &[&str]| it.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+        let hidden = |n: usize| vec!["(hidden)"; n];
+        let letters = ["Hello", "t", "i", "G", "e", "r", "&", "4", "7", "1", "1", "?", "Bye"];
+        assert_eq!(board.clean_all(&all(&letters)), [vec!["Hello"], hidden(11), vec!["Bye"]].concat());
+        assert_eq!(board.clean_all(&all(&["tig", "", "er&", " 4711? "])), hidden(4));
+        for stays in [&["the tiger", "and 4711"][..], &["t", "i", "g"], &[]] {
+            assert_eq!(board.clean_all(&all(stays)), stays);
+        }
+        assert_eq!(board.clean_all(&all(&["It is tiger&4711?", "a"])), ["It is (hidden)", "a"]);
+        let look: String =
+            "tiger&4711?".chars().enumerate().map(|(n, it)| format!("[{n}] button \"{it}\"\n")).collect();
+        let look = board.clean_look(&format!("\"Shop\" https://shop.example/\n{look}[12] button \"Buy\"\n"));
+        assert_eq!(look.matches("button \"(hidden)\"").count(), 11, "{look}");
+        assert!(
+            look.contains("\"Shop\" https://shop.example/\n[0]") && look.ends_with("[12] button \"Buy\"\n"),
+            "{look}"
+        );
+    }
+
+    /// A short one stands by chance in many a word.
+    #[test]
+    fn a_short_password_hides_nothing_but_itself() {
+        let mut board = Board::default();
+        crate::Secret::new("1234".into()).forms().into_iter().for_each(|it| board.hides(it));
+        for it in ["4321", "31323334", "1 2 3 4"] {
+            assert_eq!(board.clean(it), it);
+        }
+        assert_eq!(board.clean("1234"), "(hidden)");
     }
 
     /// A quick agent asked the frames of the page before, and its step hung until its time was up.

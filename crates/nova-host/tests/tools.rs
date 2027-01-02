@@ -2347,6 +2347,160 @@ async fn an_agent_has_the_persons_sign_in_when_they_say_so() {
     assert_eq!((p.w.pages.len(), &p.w.may[1].2), (3, &SiteMay::No));
 }
 
+const SHOP: &str = "https://shop.example";
+
+fn wants_in(names: &[&str], free: bool) -> PageAnswer {
+    let names = names.iter().map(|it| it.to_string()).collect();
+    PageAnswer {
+        text: "Stopped here to sign in.".into(),
+        wants_in: Some(WantsIn { origin: SHOP.into(), names, free }),
+        ..Default::default()
+    }
+}
+
+/// An agent that stands at the door of a shop, with the page that it opened there.
+async fn at_the_door(p: &mut Place) -> (ThingId, String) {
+    p.w.ok(Act::Rights(Rights::Asks)).await;
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    p.does(one, &tool("open", json!({"what": format!("{SHOP}/in")}))).await;
+    let page = p.w.things.values().find(|t| matches!(t.kind, Kind::Page { .. })).unwrap().id;
+    p.w.send(Up::Pages(vec![page]));
+    (one, tool("run", json!({"page": short(page.0), "program": "signIn()"})))
+}
+
+/// The person is asked once for each site. Then the window signs in while no program runs, and the agent hears what came of it:
+/// not who signed in, and that is all there is to hear.
+#[tokio::test]
+async fn an_agent_is_signed_in_when_the_person_says_so_and_hears_no_name() {
+    let mut p = Place::new();
+    let (one, run) = at_the_door(&mut p).await;
+    p.w.say(one, &run).await;
+    p.w.until("the program", |w| w.pages.len() == 1).await;
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: wants_in(&["ada@shop.example"], false) });
+    p.w.until("the question", |w| w.asks(one).len() == 1).await;
+    let ask = p.w.asks(one)[0].clone();
+    let AskKind::Choice { options, many: false, free: false } = &ask.kind else { panic!("{ask:?}") };
+    let labels: Vec<_> = options.iter().map(|it| &*it.label).collect();
+    assert_eq!(labels, ["Once", "Always here", "No"]);
+    assert!(ask.text.starts_with("Sign in to shop.example for ") && ask.text.ends_with('?'), "{}", ask.text);
+    assert_eq!(ask.why, "As ada@shop.example. It never sees the password.");
+    assert_eq!(p.w.pages.len(), 1, "nothing is done before the yes");
+
+    p.w.ok(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![0]) }).await;
+    p.w.until("the window signs in", |w| w.pages.len() == 2).await;
+    let signs_in = SignsIn { origin: SHOP.into(), name: "ada@shop.example".into(), always: false };
+    assert_eq!(p.w.pages[1].signs_in, Some(signs_in));
+    let good = PageAnswer { ok: true, signed_in: true, text: "You are signed in.".into(), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: good });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 2).await;
+    let said = p.w.words(one).last().unwrap().to_string();
+    assert!(said.contains("Stopped here to sign in.") && said.contains("You are signed in."), "{said}");
+    assert!(!said.contains("ada"), "{said}");
+    // Others can read this talk, now or later.
+    assert_eq!(p.w.notes(one), ["Signed in to shop.example."]);
+
+    // A yes for once is used up.
+    p.w.say(one, &run).await;
+    p.w.until("the program", |w| w.pages.len() == 3).await;
+    p.w.send(Up::Paged { id: p.w.pages[2].id, answer: wants_in(&["ada@shop.example"], false) });
+    p.w.until("the question", |w| w.asks(one).len() == 2).await;
+    let ask = p.w.asks(one)[1].id;
+    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![2]) }).await;
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 3).await;
+    assert!(p.w.words(one).last().unwrap().contains("The person said no"));
+    assert_eq!(p.w.pages.len(), 3);
+}
+
+/// The answer comes when nobody waits any more. It counts for the next try, once, and a no counts until they say something new.
+#[tokio::test]
+async fn a_yes_to_signing_in_counts_later_and_a_no_is_not_asked_again() {
+    let mut p = Place::by(Engine::quick);
+    let (one, run) = at_the_door(&mut p).await;
+    let twice = format!("{run}\n{run}");
+    p.w.say(one, &twice).await;
+    for n in 0..2 {
+        p.w.until("the program", |w| w.pages.len() == n + 1).await;
+        p.w.send(Up::Paged { id: p.w.pages[n].id, answer: wants_in(&["ada", "bob"], false) });
+    }
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 2).await;
+    assert!(p.w.words(one).iter().filter(|it| it.contains("has not answered yet")).count() == 2);
+    assert_eq!(p.w.asks(one).len(), 1, "nobody is asked twice");
+    let ask = p.w.asks(one)[0].id;
+    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![1]) }).await;
+    p.w.until("the answer as a message, and its turn", |w| w.ends(one).len() == 3).await;
+    let told = p.said(one).last().unwrap().1.clone();
+    assert!(told.contains("My answer: Yes") && !told.contains("bob"), "{told}");
+    p.w.say(one, &run).await;
+    p.w.until("the program", |w| w.pages.len() == 3).await;
+    p.w.send(Up::Paged { id: p.w.pages[2].id, answer: wants_in(&["ada", "bob"], false) });
+    p.w.until("the window signs in", |w| w.pages.len() == 4).await;
+    assert!(matches!(&p.w.pages[3].signs_in, Some(it) if it.name == "bob"), "{:?}", p.w.pages[3].signs_in);
+    p.w.send(Up::Paged { id: p.w.pages[3].id, answer: PageAnswer { ok: true, signed_in: true, ..Default::default() } });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 4).await;
+
+    p.w.say(one, &twice).await;
+    p.w.until("the program", |w| w.pages.len() == 5).await;
+    p.w.send(Up::Paged { id: p.w.pages[4].id, answer: wants_in(&["ada"], false) });
+    p.w.until("the question", |w| w.asks(one).len() == 2).await;
+    let ask = p.w.asks(one)[1].id;
+    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![2]) }).await;
+    p.w.until("the program again", |w| w.pages.len() == 6).await;
+    p.w.send(Up::Paged { id: p.w.pages[5].id, answer: wants_in(&["ada"], false) });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 5).await;
+    assert_eq!((p.w.asks(one).len(), p.w.pages.len()), (2, 6));
+    assert!(p.w.words(one).last().unwrap().contains("The person said no"));
+    p.w.say(one, &run).await;
+    p.w.until("the program", |w| w.pages.len() == 7).await;
+    p.w.send(Up::Paged { id: p.w.pages[6].id, answer: wants_in(&["ada"], false) });
+    p.w.until("the question", |w| w.asks(one).len() == 3).await;
+}
+
+/// "Always here" goes along to the window, which then says by itself that nobody has to be asked. Of several that sign in there
+/// the person picks one.
+#[tokio::test]
+async fn always_here_asks_no_more_and_of_several_the_person_picks() {
+    let mut p = Place::new();
+    let (one, run) = at_the_door(&mut p).await;
+    p.w.say(one, &run).await;
+    p.w.until("the program", |w| w.pages.len() == 1).await;
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: wants_in(&["ada"], false) });
+    p.w.until("the question", |w| w.asks(one).len() == 1).await;
+    let ask = p.w.asks(one)[0].id;
+    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![1]) }).await;
+    p.w.until("the window signs in", |w| w.pages.len() == 2).await;
+    let always = |w: &Window, at: usize| matches!(&w.pages[at].signs_in, Some(it) if it.always && it.name == "ada");
+    assert!(always(&p.w, 1), "{:?}", p.w.pages[1].signs_in);
+    let no = PageAnswer { text: "The site said no to the sign-in.".into(), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: no });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 2).await;
+    assert!(p.w.words(one).last().unwrap().contains("The site said no"));
+    assert!(p.w.notes(one).is_empty());
+
+    p.w.say(one, &run).await;
+    p.w.until("the program", |w| w.pages.len() == 3).await;
+    p.w.send(Up::Paged { id: p.w.pages[2].id, answer: wants_in(&["ada"], true) });
+    p.w.until("the window signs in", |w| w.pages.len() == 4).await;
+    // The window knows that already. Said once more it would undo what they took back meanwhile.
+    let signs_in = SignsIn { origin: SHOP.into(), name: "ada".into(), always: false };
+    assert_eq!((p.w.pages[3].signs_in.clone(), p.w.asks(one).len()), (Some(signs_in), 1));
+    p.w.send(Up::Paged { id: p.w.pages[3].id, answer: PageAnswer { ok: true, signed_in: true, ..Default::default() } });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 3).await;
+
+    p.w.say(one, &run).await;
+    p.w.until("the program", |w| w.pages.len() == 5).await;
+    p.w.send(Up::Paged { id: p.w.pages[4].id, answer: wants_in(&["ada", "bob"], true) });
+    p.w.until("the question", |w| w.asks(one).len() == 2).await;
+    let ask = p.w.asks(one)[1].clone();
+    let AskKind::Choice { options, .. } = &ask.kind else { panic!("{ask:?}") };
+    assert_eq!(options.iter().map(|it| &*it.label).collect::<Vec<_>>(), ["ada", "bob", "No"]);
+    assert_eq!(ask.why, "It never sees the password.");
+    p.w.ok(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![1]) }).await;
+    p.w.until("the window signs in", |w| w.pages.len() == 6).await;
+    let signs_in = SignsIn { origin: SHOP.into(), name: "bob".into(), always: false };
+    assert_eq!(p.w.pages[5].signs_in, Some(signs_in));
+}
+
 /// What gives a right or lets a program run is pressed by the person, whatever a rule or something remembered says.
 #[tokio::test]
 async fn no_rule_gives_a_sign_in_or_lets_a_program_run() {
@@ -3101,7 +3255,10 @@ async fn the_canvas_is_the_drawing_that_the_person_has_open() {
         p.w.say(one, &steps_on("canvas")).await;
         p.w.until("the steps", |w| w.pages.len() > before).await;
         assert_eq!(p.w.pages[before].page, page);
-        p.w.send(Up::Paged { id: p.w.pages[before].id, answer: PageAnswer { ok: true, ..Default::default() } });
+        p.w.send(Up::Paged {
+            id: p.w.pages[before].id,
+            answer: PageAnswer { ok: true, signed_in: true, ..Default::default() },
+        });
         p.w.until("the end of the turn", |w| !w.busy(one)).await;
         // It is closed since. Who drew on it goes on there.
         p.w.send(Up::Keeps(vec![]));
@@ -3185,7 +3342,7 @@ async fn the_steps_in_the_message_draw_with_the_first_call() {
     assert!(whole.len() < 600, "{} bytes", whole.len());
     p.w.say(one, &tool("draw", json!({"page": "Shop.canvas.stx", "steps": steps}))).await;
     p.w.until("the steps", |w| w.pages.len() == 1).await;
-    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: PageAnswer { ok: true, ..Default::default() } });
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: PageAnswer { ok: true, signed_in: true, ..Default::default() } });
     p.w.until("the end of the turn", |w| !w.busy(one)).await;
     let said = p.w.words(one).join("\n");
     assert!(said.contains("\"frame\"") && said.contains("propose"), "the rest comes with the answer: {said}");
@@ -3223,7 +3380,7 @@ async fn a_new_drawing_lies_in_the_folder_of_its_session() {
     p.w.say(one, &inner("shop/Plan.canvas.stx")).await;
     p.w.until("the steps", |w| w.pages.len() == 1).await;
     assert!(all.join("shop/Plan.canvas.stx").exists());
-    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: PageAnswer { ok: true, ..Default::default() } });
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: PageAnswer { ok: true, signed_in: true, ..Default::default() } });
     p.w.until("the end of the turn", |w| !w.busy(one)).await;
 }
 
@@ -3289,7 +3446,7 @@ async fn a_drawing_on_which_nothing_came_goes_with_the_turn() {
     p.w.say(two, &format!("{}\n{}", tool("open", json!({"what": "Blank.canvas.stx"})), steps_on("canvas"))).await;
     p.w.until("the steps", |w| w.pages.len() == 2).await;
     std::fs::write(shop.join("Blank.canvas.stx"), DRAWN).unwrap();
-    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: PageAnswer { ok: true, ..Default::default() } });
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: PageAnswer { ok: true, signed_in: true, ..Default::default() } });
     p.w.until("the end of the turn", |w| !w.busy(two)).await;
     let three = p.thread(space, "Third").await;
     p.does(three, &tool("open", json!({"what": "Empty.canvas.stx"}))).await;
@@ -3315,7 +3472,7 @@ async fn the_window_that_shows_the_session_is_asked_to_draw() {
     other.until("what there is", |w| w.things.contains_key(&one)).await;
     p.w.say(one, &steps_on("canvas")).await;
     p.w.until("the steps", |w| w.pages.len() == 1).await;
-    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: PageAnswer { ok: true, ..Default::default() } });
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: PageAnswer { ok: true, signed_in: true, ..Default::default() } });
     p.w.until("the end of the turn", |w| !w.busy(one)).await;
     assert!(other.pages.is_empty());
 }
@@ -3334,7 +3491,7 @@ async fn an_agent_whose_drawing_takes_long_can_send_the_same_again() {
     };
     assert_eq!(program(&p, 0)["again"], json!(null));
     assert_eq!(program(&p, 1)["again"], json!(p.w.pages[0].id));
-    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: PageAnswer { ok: true, ..Default::default() } });
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: PageAnswer { ok: true, signed_in: true, ..Default::default() } });
     p.w.until("the end of the turn", |w| !w.busy(one)).await;
     assert!(p.w.words(one)[0].contains("not drawn twice"), "{:?}", p.w.words(one));
     let no = |i: &Item| if let Body::Did(d) = &i.body { d.no.clone() } else { None };
@@ -4532,6 +4689,88 @@ async fn a_helper_keeps_the_nearest_effort_only_where_the_model_has_it() {
 async fn a_helper_recognises_the_full_name_of_its_parents_model() {
     // The effort is known from the parent even when the list does not repeat it.
     helpers_on(json!([{"name":"opus","is":"claude-opus-5-6"}]), &[("claude-opus-5-6", Some("medium"))]).await;
+}
+
+/// An older window reads past the sign-in and only looks at the page. That is no sign-in, and nobody reads that it was one.
+#[tokio::test]
+async fn an_older_window_signs_nobody_in_and_the_agent_hears_why() {
+    let mut p = Place::new();
+    let (one, run) = at_the_door(&mut p).await;
+    p.w.say(one, &run).await;
+    p.w.until("the program", |w| w.pages.len() == 1).await;
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: wants_in(&["ada"], true) });
+    p.w.until("the window is asked", |w| w.pages.len() == 2).await;
+    assert_eq!(p.w.pages[1].want, PageWant::Look, "what an older one does with it harms nobody");
+    let looked = PageAnswer { ok: true, text: "# A shop".into(), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: looked });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 2).await;
+    let said = p.w.words(one).last().unwrap().to_string();
+    assert!(said.contains("You aren't signed in: the window with this page is an older Nova"), "{said}");
+    assert!(p.w.notes(one).is_empty());
+}
+
+/// The passwords are locked there, and the yes came from somewhere else perhaps. The talk says where somebody has to go, and
+/// the same line says later what came of it. The agent that can wait no longer hears that it goes on.
+#[tokio::test]
+async fn while_the_passwords_are_locked_the_talk_says_where_they_are_opened() {
+    let mut p = Place::new();
+    let (one, run) = at_the_door(&mut p).await;
+    for (came, says) in [(true, "Signed in to shop.example."), (false, "Not signed in to shop.example.")] {
+        let (pages, asks, ends) = (p.w.pages.len(), p.w.asks(one).len(), p.w.ends(one).len());
+        p.w.say(one, &run).await;
+        p.w.until("the program", |w| w.pages.len() == pages + 1).await;
+        p.w.send(Up::Paged { id: p.w.pages[pages].id, answer: wants_in(&["ada"], false) });
+        p.w.until("the question", |w| w.asks(one).len() == asks + 1).await;
+        let ask = p.w.asks(one)[asks].id;
+        p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
+        p.w.until("the window signs in", |w| w.pages.len() == pages + 2).await;
+        let page = p.w.pages[pages + 1].page;
+        let tells = |opens: Option<&str>, signed_in| {
+            let tells = OnItsWay { page, opens: opens.map(Into::into), signed_in };
+            Up::Paged { id: uuid::Uuid::new_v4(), answer: PageAnswer { tells: Some(tells), ..Default::default() } }
+        };
+        let waits = "Waiting for Windows Hello on Desk.";
+        p.w.send(tells(Some("Windows Hello on Desk"), false));
+        p.w.until("where to go", |w| w.notes(one).last() == Some(&waits)).await;
+        let still = PageAnswer { text: "Look again shortly.".into(), signs_in_still: true, ..Default::default() };
+        p.w.send(Up::Paged { id: p.w.pages[pages + 1].id, answer: still });
+        p.w.until("the end of the turn", |w| w.ends(one).len() == ends + 1).await;
+        assert!(p.w.words(one).last().unwrap().contains("Look again shortly."));
+        assert_eq!(p.w.notes(one).last(), Some(&waits));
+        p.w.send(tells(None, came));
+        p.w.until("what came of it", |w| w.notes(one).last() == Some(&says)).await;
+        // Said twice it says nothing more.
+        p.w.send(tells(None, !came));
+        p.w.wait(50).await;
+        assert_eq!(p.w.notes(one).last(), Some(&says));
+    }
+    assert_eq!(p.w.notes(one).len(), 2, "one line each");
+}
+
+/// What they typed in place of an answer came a moment before the no, and that no holds. What they write later ends it.
+#[tokio::test]
+async fn a_no_to_a_sign_in_holds_until_the_person_writes_something_new() {
+    let mut p = Place::by(Engine::quick);
+    let (one, run) = at_the_door(&mut p).await;
+    let goes = async |p: &mut Place, said: bool| {
+        let (pages, ends) = (p.w.pages.len(), p.w.ends(one).len());
+        if said {
+            p.w.say(one, &run).await;
+        }
+        p.w.until("the program", |w| w.pages.len() == pages + 1).await;
+        p.w.send(Up::Paged { id: p.w.pages[pages].id, answer: wants_in(&["ada"], false) });
+        p.w.until("the end of the turn", |w| w.ends(one).len() == ends + 1).await;
+    };
+    goes(&mut p, true).await;
+    let ask = p.w.asks(one)[0].id;
+    // The words make its agent try once more while the question still stands there.
+    p.w.say(one, &run).await;
+    p.w.ok(Act::Answer { ask, answer: Answer::Deny }).await;
+    goes(&mut p, false).await;
+    assert_eq!(p.w.asks(one).len(), 1);
+    assert!(p.w.words(one).iter().any(|it| it.contains("The person said no")), "{:?}", p.w.words(one));
+    goes(&mut p, true).await;
+    assert_eq!(p.w.asks(one).len(), 2);
 }
 
 /// A fork has of it what the first one has at the press: a page where it was given, and nothing that the person took back.

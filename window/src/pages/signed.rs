@@ -6,19 +6,22 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nova_desk::{DOORS, SignIns, Strip, View, signed::What};
-use nova_model::{Kind, Ms, OutOf, Profile, SignOut, SignedSite, SiteMay, ThingId};
+use nova_model::{
+    Kind, Mark, Ms, OnItsWay, OutOf, PageAnswer, Profile, SignOut, SignedSite, SiteMay, ThingId, Up, WantsIn,
+};
 use nova_pages::{
-    Agents, Code, Form, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, SignedIn, Start, Stop, hello, scheme,
-    site_of,
+    Agents, Code, Form, HELLO, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, SignedIn, Start, Stop, hello,
+    scheme, site_of,
 };
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
+use uuid::Uuid;
 
 use super::{brings, fills, known, locks, names, page, page_mut, seen, web, wishes};
 use crate::control::out::{self, Out};
 use crate::control::{Entry, can, switch};
 use crate::float::Under;
-use crate::nova::{Nova, now};
+use crate::nova::{HERE, Nova, now};
 use crate::press::press;
 use crate::start::Icon;
 
@@ -87,6 +90,9 @@ pub struct Site {
     /// The person wants to be out there, and does not hear of it until they sign in again.
     #[serde(default)]
     quiet: bool,
+    /// Where the person lets agents sign in without a question, and as whom: "Always here".
+    #[serde(default)]
+    always_as: Vec<(String, String)>,
     /// Since when they are signed in, or out. An earlier Nova did not say.
     #[serde(default)]
     at: Ms,
@@ -162,6 +168,8 @@ pub struct Signed {
     names: HashMap<String, Result<Vec<String>, String>>,
     /// What the person let a site do, until Nova is closed, and whether it still may.
     may: Vec<(String, May, bool)>,
+    /// Where the last sign-in for an agent came to nothing. "Always here" asks there, until one came to something.
+    failed: BTreeSet<String>,
     /// The agents that may go to a site as the person this time.
     once: Vec<(ThingId, String)>,
     /// Those that may because agents may do all, by the road to their computer.
@@ -177,6 +185,10 @@ pub struct Signed {
     anew: Option<(String, String)>,
     /// Windows Hello has its question on the screen.
     hello_asks: bool,
+    /// What else goes on once it is answered.
+    after_hello: Vec<Box<dyn FnOnce(&mut Nova, Result<(), String>) + Send>>,
+    /// The sign-ins for agents that are on their way, by their pages.
+    tries: HashMap<ThingId, Trying>,
     has_hello: Has,
     /// What came out when it was asked last.
     opened: Opened,
@@ -287,6 +299,11 @@ impl Signed {
         self.all.iter_mut().find(|it| it.site == site)
     }
 
+    /// "Always here" was for the password that went.
+    fn asks_again(&mut self, door: &str) {
+        self.all.iter_mut().for_each(|it| it.always_as.retain(|its| its.0 != door));
+    }
+
     /// The key store says whether something is kept there. Where nothing is left the door goes, also from what this window knows
     /// of the site. One that cannot be read stays. Gives whether one went.
     fn settles(&mut self, all: &Logins, doors: impl IntoIterator<Item = String>) -> bool {
@@ -294,6 +311,7 @@ impl Signed {
         for door in doors {
             // What comes in now is on the list before it is there.
             if self.comes == 0 && all.names(&door).is_ok_and(|names| names.is_empty()) {
+                self.asks_again(&door);
                 self.all.iter_mut().for_each(|it| it.doors.retain(|its| *its != door));
                 went |= self.kept.remove(&door);
             } else {
@@ -514,6 +532,12 @@ pub(super) fn says_hello(
     then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static,
 ) {
     web(nova).signed.hello_asks = true;
+    let then = move |n: &mut Nova, done: Result<(), String>| {
+        then(n, done.clone());
+        for it in std::mem::take(&mut web(n).signed.after_hello) {
+            it(n, done.clone());
+        }
+    };
     if nova.note().is_some_and(|it| it == NOT_FILLED || it == NOT_KEPT) {
         nova.untell();
     }
@@ -698,11 +722,20 @@ pub fn follows(nova: &mut Nova) {
     }
     let now = (nova.desk.sign_ins(), nova.desk.signed().clone());
     let signed = &mut web(nova).signed;
+    // "Always here" went with what they said of the site, in whichever window they took it back.
+    let before = signed.uses.iter().flat_map(|it| &it.1);
+    let back: Vec<_> = before.filter(|it| *it.1 && now.1.get(it.0) != Some(&true)).map(|it| it.0.clone()).collect();
+    let back: Vec<_> = signed.all.iter_mut().filter(|it| !it.always_as.is_empty() && back.contains(&it.site)).collect();
+    let less = !back.is_empty();
+    back.into_iter().for_each(|it| it.always_as.clear());
     // What they let an agent do since then stays.
     if now.0 == SignIns::Never && !same.is_some_and(|it| it.0) {
         signed.once.clear();
     }
     signed.uses = Some(now);
+    if less {
+        keeps_sites(nova);
+    }
     tells(nova);
 }
 
@@ -779,6 +812,8 @@ pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<Str
     }
     (it.address, it.marks, it.signed, it.at) = (plain(address), marks, true, now());
     (it.quiet, it.clears) = (false, false);
+    web(nova).signed.failed.retain(|at| site_of(at) != site_of(address));
+    let it = &mut web(nova).signed.all[at];
     it.doors.extend(door.filter(|door| !it.doors.contains(door)));
     changed(nova);
 }
@@ -1089,6 +1124,10 @@ pub(super) fn free_now(nova: &Nova) -> Vec<(uuid::Uuid, String)> {
 
 pub fn let_agents(nova: &mut Nova, site: &str, on: bool) {
     web(nova).signed.once.retain(|(_, at)| on || at != site);
+    if !on {
+        web(nova).signed.all.iter_mut().filter(|it| it.site == site).for_each(|it| it.always_as.clear());
+        keeps_sites(nova);
+    }
     nova.act(|d| d.say_signed(site, Some(on)));
     follows(nova);
 }
@@ -1276,6 +1315,287 @@ fn enters(
         pages.sign_in(id, name, move |came| post.send(move |n: &mut Nova| then(n, came)));
     });
     hush(nova, thing);
+}
+
+// For an agent.
+
+const CLOSED: &str = "The person doesn't let agents sign in there. Continue without it.";
+const NOT_KEPT_THERE: &str = "Nova has no sign-in for this very address. If the work needs one, the person signs in here \
+                              themself: yourTurn(\"why\").";
+const STILL: &str = "The person said yes, and first has to open their passwords. You are still being signed in. Look at this \
+                     page again shortly.";
+const THEIRS_NOW: &str =
+    "The person takes over here. End your turn: you hear when they give the page back. Then look again.";
+
+/// Its program stopped at a form. What the person is asked, or why they are not.
+pub(super) fn wants_in(nova: &mut Nova, thing: ThingId) -> Result<WantsIn, &'static str> {
+    let address = page(nova, thing).map(|it| it.address.clone()).unwrap_or_default();
+    let Some((origin, site)) = nova_pages::origin_of(&address).zip(site_of(&address)) else {
+        return Err(NOT_KEPT_THERE);
+    };
+    if agents_at(nova, &site) == Agents::Never || !fills::may(nova, &address) {
+        return Err(CLOSED);
+    }
+    let names = logins(nova).names(&origin).unwrap_or_default();
+    if names.is_empty() {
+        return Err(NOT_KEPT_THERE);
+    }
+    let all = &seen(nova).signed;
+    let free = names.len() == 1
+        && agents_at(nova, &site) == Agents::May
+        && all.all.iter().any(|it| {
+            it.site == site && !it.quiet && it.always_as.iter().any(|(at, as_whom)| *at == origin && *as_whom == names[0])
+        })
+        && !all.failed.contains(&origin)
+        // Hello would ask somebody who may not sit there.
+        && all.logins.as_ref().is_some_and(Logins::is_open);
+    Ok(WantsIn { origin, names, free })
+}
+
+/// Who wants to be signed in where: the question of the engine, and how long it waits for an answer, in milliseconds.
+#[derive(Clone, Copy)]
+pub(super) struct For {
+    pub page: ThingId,
+    pub by: ThingId,
+    pub ask: Uuid,
+    pub limit: u32,
+}
+
+/// A sign-in for an agent that is on its way. The person can need longer for Hello than an agent can wait.
+pub(super) struct Trying {
+    of: Uuid,
+    by: ThingId,
+    waits: Option<Uuid>,
+    /// It ended, and its agent has not heard that yet.
+    heard: Option<PageAnswer>,
+}
+
+/// The person said yes, and no program runs on that page.
+pub(super) fn signs_in_for(nova: &mut Nova, who: For, (origin, name): (&str, String), always: bool) {
+    let For { page: thing, by, ask: of, .. } = who;
+    web(nova).signed.tries.insert(thing, Trying { of, by, waits: None, heard: None });
+    waits_for_it(nova, who);
+    let Some(site) = site_of(origin) else { return ends(nova, thing, of, hears(&Err(Stop::Closed))) };
+    let origin = origin.to_owned();
+    let goes = move |n: &mut Nova, opened: Result<(), String>| {
+        if !goes_on(n, thing, of) {
+            return ends(n, thing, of, hears(&Err(Stop::Closed)));
+        }
+        if let Err(why) = opened {
+            n.tell(why);
+            return ends(n, thing, of, hears(&Err(Stop::Closed)));
+        }
+        let door = (origin.clone(), name.clone());
+        enters_for(n, thing, by, &door, move |n, came| {
+            came_for(n, (thing, by), &site, &origin, &name, always, &came);
+            ends(n, thing, of, hears(&came));
+        });
+    };
+    let all = logins(nova);
+    if all.is_open() || seen(nova).signed.nothing_seals() && !all.can_seal() {
+        return goes(nova, Ok(()));
+    }
+    // Whoever said yes may sit elsewhere, and hears where somebody has to go.
+    says_where(nova, thing);
+    if seen(nova).signed.hello_asks {
+        // It has its question on the screen already, and one yes is enough.
+        web(nova).signed.after_hello.push(Box::new(goes));
+    } else {
+        says_hello(nova, NOT_FILLED, false, goes);
+    }
+}
+
+/// Its passwords are locked, and the talk says at which computer they are opened.
+pub(super) fn says_where(nova: &mut Nova, page: ThingId) {
+    let all = nova.desk.computers();
+    let Some(here) = all.into_iter().find(|it| it.road == Some(HERE)).map(|it| it.name.to_owned()) else { return };
+    let tells = Some(OnItsWay { page, opens: Some(format!("{HELLO} on {here}")), signed_in: false });
+    nova.ask(page, Up::Paged { id: Uuid::new_v4(), answer: PageAnswer { tells, ..Default::default() } });
+}
+
+/// So long as this one can. Then it hears that it goes on.
+fn waits_for_it(nova: &mut Nova, who: For) {
+    let For { page, ask, limit, .. } = who;
+    web(nova).signed.tries.get_mut(&page).into_iter().for_each(|it| it.waits = Some(ask));
+    let post = nova.post();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(limit.into()));
+        post.send(move |n: &mut Nova| {
+            if let Some(it) = web(n).signed.tries.get_mut(&page).filter(|it| it.waits == Some(ask)) {
+                it.waits = None;
+                web(n).asked.remove(&ask);
+                let answer = PageAnswer { text: STILL.into(), signs_in_still: true, ..Default::default() };
+                n.ask(page, Up::Paged { id: ask, answer });
+            }
+        });
+    });
+}
+
+/// Whether its agent still wants it. Who can wait no longer wants it all the same, but for one that the person stopped.
+fn goes_on(nova: &Nova, page: ThingId, of: Uuid) -> bool {
+    let Some(it) = seen(nova).signed.tries.get(&page).filter(|it| it.of == of) else { return false };
+    it.waits.is_some() || nova.desk.thing(it.by).is_some_and(|it| it.mark != Mark::Stopped)
+}
+
+/// It is over. Where nobody waits now the talk hears it, and its agent when it looks again.
+fn ends(nova: &mut Nova, page: ThingId, of: Uuid, answer: PageAnswer) {
+    let Some(it) = web(nova).signed.tries.get_mut(&page).filter(|it| it.of == of) else { return };
+    let waited = it.waits.take();
+    it.heard = Some(answer);
+    match waited {
+        Some(ask) => says(nova, page, ask),
+        None => tells_end(nova, page),
+    }
+}
+
+fn says(nova: &mut Nova, page: ThingId, ask: Uuid) {
+    let Some(answer) = web(nova).signed.tries.remove(&page).and_then(|it| it.heard) else { return };
+    if web(nova).asked.remove(&ask).is_some() {
+        nova.ask(page, Up::Paged { id: ask, answer });
+    }
+}
+
+fn tells_end(nova: &mut Nova, page: ThingId) {
+    let heard = seen(nova).signed.tries.get(&page).and_then(|it| it.heard.as_ref());
+    let signed_in = heard.is_some_and(|it| it.signed_in);
+    let tells = Some(OnItsWay { page, opens: None, signed_in });
+    nova.ask(page, Up::Paged { id: Uuid::new_v4(), answer: PageAnswer { tells, ..Default::default() } });
+}
+
+/// The next program of the same agent on that page waits for the same sign-in. False: there is none.
+pub(super) fn signs_in_still(nova: &mut Nova, who: For) -> bool {
+    let is = seen(nova).signed.tries.get(&who.page).is_some_and(|it| it.by == who.by);
+    if is {
+        waits_for_it(nova, who);
+    }
+    is
+}
+
+/// It can be over already.
+pub(super) fn says_how(nova: &mut Nova, page: ThingId) {
+    let it = seen(nova).signed.tries.get(&page).filter(|it| it.heard.is_some());
+    if let Some(ask) = it.and_then(|it| it.waits) {
+        says(nova, page, ask);
+    }
+}
+
+/// The person stopped the agent that waits for it.
+pub(super) fn signs_in_no_more(nova: &mut Nova, ask: Uuid) {
+    web(nova).signed.tries.retain(|_, it| it.waits != Some(ask));
+}
+
+/// Its agent is done there, or the person was there since then: what came of it is old by now.
+pub(super) fn was_heard(nova: &mut Nova, page: ThingId) {
+    web(nova).signed.tries.retain(|at, it| *at != page || it.heard.is_none());
+}
+
+fn enters_for(
+    nova: &mut Nova,
+    thing: ThingId,
+    by: ThingId,
+    (origin, name): &(String, String),
+    then: impl FnOnce(&mut Nova, Result<SignedIn, Stop>) + Send + 'static,
+) {
+    #[cfg(test)]
+    {
+        web(nova).did(thing, format_args!("fill {name} at {origin} for {by:?}"));
+        if let Some(came) = web(nova).signed.came.pop_front() {
+            return then(nova, came);
+        }
+    }
+    if seen(nova).id(thing).is_none() {
+        return then(nova, Err(Stop::Closed));
+    }
+    let post = nova.post();
+    seen(nova).with(thing, |pages, id| {
+        pages.sign_in_for(id, by.0, origin, name, move |came| post.send(move |n: &mut Nova| then(n, came)));
+    });
+}
+
+fn came_for(
+    nova: &mut Nova,
+    (thing, by): (ThingId, ThingId),
+    site: &str,
+    origin: &str,
+    name: &str,
+    always: bool,
+    came: &Result<SignedIn, Stop>,
+) {
+    // Only what was filled in and sent shows that they meant it for this one.
+    let always = always && matches!(came, Ok(SignedIn::In | SignedIn::Sent | SignedIn::Code | SignedIn::Unknown));
+    if always {
+        always_at(nova, site, (origin, name));
+    }
+    let always = always || agents_at(nova, site) == Agents::May;
+    match came {
+        Ok(SignedIn::In) => {
+            web(nova).signed.failed.remove(origin);
+            // The site kept nothing that Nova knows for a sign-in, and yet it took one.
+            if !seen(nova).signed.all.iter().any(|it| it.site == site && it.signed) {
+                self::came(nova, origin, Some(origin.into()), vec![]);
+            }
+            if !always {
+                said(nova, by, site, SiteMay::Once);
+            }
+            return;
+        }
+        // It counts as signed in by now, and the person looks at it before this agent does.
+        Ok(SignedIn::Sent) if !always => said(nova, by, site, SiteMay::Once),
+        Ok(SignedIn::Code) | Err(Stop::Robot | Stop::More | Stop::Elsewhere(_) | Stop::Goes(_) | Stop::Press) => {
+            if let Some(page) = page_mut(nova, thing).filter(|_| !always) {
+                page.agreed = Some((by, site.to_owned()));
+            }
+        }
+        Ok(SignedIn::Refused | SignedIn::Unknown) => {
+            says_came(nova, thing, known::site(origin), name, came.clone());
+        }
+        // Nothing was tried there.
+        Err(Stop::Moved(_)) => return,
+        Ok(SignedIn::Sent) | Err(_) => {}
+    }
+    web(nova).signed.failed.insert(origin.into());
+}
+
+/// "Always here" is for this very address and this name, and for every agent.
+fn always_at(nova: &mut Nova, site: &str, (origin, name): (&str, &str)) {
+    let all = &mut web(nova).signed.all;
+    if !all.iter().any(|it| it.site == site) {
+        all.push(Site { site: site.into(), address: origin.into(), ..Site::default() });
+    }
+    sets(nova, site, |it| {
+        it.always_as.retain(|it| it.0 != origin);
+        it.always_as.push((origin.into(), name.into()));
+    });
+    let_agents(nova, site, true);
+}
+
+/// One of three things, or why it did not come so far. No name is in it, and no address but that of the page.
+fn hears(came: &Result<SignedIn, Stop>) -> PageAnswer {
+    let text = match came {
+        Ok(SignedIn::In) => {
+            "You are signed in, with the person's own sign-in. Change and send only what they asked for. Look at the page \
+             first."
+                .into()
+        }
+        Ok(SignedIn::Refused | SignedIn::Unknown) => {
+            "The site said no to the sign-in. Nova won't try it again, and you don't either. If the work needs \
+             it, hand the person this page once: yourTurn(\"why\")."
+                .into()
+        }
+        Ok(SignedIn::Code) => format!("A code is needed. {THEIRS_NOW}"),
+        Ok(SignedIn::Sent) => format!("It was sent, but Nova can't tell whether the site took it. {THEIRS_NOW}"),
+        Err(Stop::Robot | Stop::More | Stop::Elsewhere(_) | Stop::Goes(_) | Stop::Press) => {
+            format!("You aren't signed in yet: the site wants something that only the person can do. {THEIRS_NOW}")
+        }
+        Err(Stop::Moved(_)) => "You aren't signed in: the page is at another address now. Look at the page again.".into(),
+        Err(Stop::NoForm) => "You aren't signed in: the form is gone. Look at the page again.".into(),
+        Err(Stop::Silent) => "You aren't signed in: the site didn't respond.".into(),
+        Err(Stop::Missing | Stop::Locked(_) | Stop::Closed) => {
+            "You aren't signed in. Continue without it, and say at the end what it was for.".into()
+        }
+    };
+    let signed_in = *came == Ok(SignedIn::In);
+    PageAnswer { ok: signed_in, text, signed_in, ..Default::default() }
 }
 
 /// What the person reads of it, at the page where they pressed.
@@ -1535,8 +1855,14 @@ pub(super) fn forget(nova: &mut Nova, door: &str, name: &str) {
         return nova.tell(why);
     }
     let signed = &mut web(nova).signed;
+    signed.asks_again(door);
     signed.settles(&all, [door.to_owned()]);
     signed.names.insert(door.into(), all.names(door));
+    // What agents may there was for this one, too, and so every window hears it.
+    if let Some(site) = site_of(door).filter(|site| nova.desk.signed().get(site) == Some(&true)) {
+        nova.act(|d| d.say_signed(&site, None));
+        follows(nova);
+    }
     changed(nova);
     locks::recounts(nova);
 }
@@ -1582,6 +1908,7 @@ fn sign_out(nova: &mut Nova, sites: &[String]) {
     for it in web(nova).signed.all.iter_mut().filter(|it| sites.contains(&it.site)) {
         (it.signed, it.agents, it.quiet, it.at) = (false, false, true, now());
         (it.clears, it.asks) = (true, 0.0);
+        it.always_as.clear();
     }
     changed(nova);
     clears(nova);

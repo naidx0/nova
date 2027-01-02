@@ -613,10 +613,10 @@ fn question(q: &Question<'_>) -> Value {
     };
     let why = match () {
         () if q.sessions && q.open => IN_THE_WINDOW,
-        () if q.needs => q.why,
+        () if q.needs || q.signs_in => q.why,
         () => "",
     };
-    // The question alone. Its reason only where that says in which window and on which computer.
+    // The question alone. Its reason only where that says in which window and on which computer, or as whom.
     json!({"ask":q.id, "text":q.text, "why":why, "choices":choices, "notes":notes, "many":q.many,
         "always":q.always, "own":if q.free { words::OWN_WORDS } else { words::INSTEAD },
         "wants":q.wants.as_ref().map(|line| line.whole), "note":q.answer})
@@ -1241,6 +1241,7 @@ mod tests {
             free: false,
             needs: false,
             sessions: false,
+            signs_in: false,
             window: None,
             would: None,
             open: true,
@@ -1250,6 +1251,35 @@ mod tests {
         });
         assert!(choices.iter().all(|c| card.to_string().contains(&c.note)), "{:?}", card["choices"]);
         assert_eq!(card["notes"], json!(["Closes at five", "Closes at six"]));
+    }
+
+    /// A yes on the phone signs in too, so it says as whom there as in the window.
+    #[test]
+    fn a_sign_in_for_an_agent_says_as_whom_on_the_phone() {
+        let choices = nova_model::SIGN_IN_MAY.map(|it| nova_model::Choice { label: it.into(), note: String::new() });
+        let why = nova_model::sign_in_as(&["ada@shop.example".into()]);
+        let card = question(&Question {
+            id: AskId::new(),
+            text: "Sign in to shop.example for Claude Code?",
+            why: &why,
+            wants: None,
+            allows: false,
+            always: None,
+            choices: &choices,
+            many: false,
+            free: false,
+            needs: false,
+            sessions: false,
+            signs_in: true,
+            window: None,
+            would: None,
+            open: true,
+            answer: None,
+            yours: None,
+            note: None,
+        });
+        assert_eq!(card["why"], "As ada@shop.example. It never sees the password.");
+        assert_eq!(card["choices"], json!(["Once", "Always here", "No"]));
     }
 
     #[test]

@@ -43,6 +43,7 @@ const WENT: u64 = 1;
 const TREE: u64 = 2;
 const TITLE: u64 = 3;
 
+const NOT_HERE: &str = "Nova signs in only in its own browser. In this tab the person does it: yourTurn(\"why\").";
 const OVER: &str = "The person does not lend this tab any more.";
 
 type Done = Box<dyn FnOnce(Answer) + Send>;
@@ -319,6 +320,10 @@ impl Inner {
             }
             Job::YourTurn { run, reason, words, .. } if lives(run) => {
                 self.hold(Holder::Person, Some((run, News::YourTurn { reason, words })));
+            }
+            Job::SignIn { run, .. } if lives(run) => {
+                self.shared.note(|board| board.say(NOT_HERE.into()));
+                self.finish(Some(run), End::Failed);
             }
             Job::Over { run, end, .. } => {
                 self.finish(Some(run), end);

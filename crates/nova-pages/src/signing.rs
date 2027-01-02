@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::both::{Page, Timer, all_pages};
+use super::enters::given_no_more;
 use super::{Inner, Pages};
 use crate::line::Job;
 use crate::signs::{Agents, Sent, has_marks, list_of, signed_in};
@@ -160,6 +161,7 @@ impl Pages {
         let its = |page: &&Rc<Page>| {
             page.uses() == Profile::Mine && site_of(&page.at()).is_some_and(|site| sites.contains(&site))
         };
+        all.iter().for_each(|(address, _)| given_no_more(address));
         all_pages().iter().filter(its).for_each(|page| page.signed_out());
         #[cfg(target_os = "macos")]
         for (address, gone) in all {
@@ -405,7 +407,7 @@ impl Page {
         });
     }
 
-    fn moves(&self, address: &str) {
+    pub fn moves(&self, address: &str) {
         self.sets_out();
         if let Some(inner) = self.up.upgrade() {
             inner.jobs.push(Job::Elsewhere { page: self.id, address: address.into() });
@@ -438,7 +440,7 @@ impl Page {
     }
 
     pub fn hides(&self, secret: &Secret) {
-        self.shared.note(|board| board.hides(secret.words().to_owned()));
+        self.shared.note(|board| secret.forms().into_iter().for_each(|it| board.hides(it)));
     }
 
     /// The page fetched something by itself, and with that a site can make a sign-in.

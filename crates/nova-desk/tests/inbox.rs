@@ -336,6 +336,23 @@ fn the_words_of_a_button_work_when_they_are_typed() {
     }
 }
 
+/// A no to a sign-in holds until they write something new, and these words are the no itself. So they go before it.
+#[test]
+fn what_is_typed_in_place_of_a_sign_in_goes_before_the_no() {
+    let mut w = World::new();
+    let space = w.all[0].space("Shop");
+    let thread = w.all[0].thread(space, "Refunds");
+    let options = nova_model::SIGN_IN_MAY.map(|it| nova_model::Choice { label: it.into(), note: String::new() }).into();
+    let ask = w.asks(thread, AskKind::Choice { options, many: false, free: false }, |it| {
+        it.wants = nova_model::Wants::SignsIn;
+    });
+    w.app.desk.answer_in_words(thread, ask, "Take the list that I sent you");
+    w.rest();
+    let acts = w.app.ups.iter().filter_map(|up| if let Up::Do(it) = up { Some(&it.act) } else { None });
+    let all: Vec<_> = acts.filter(|it| matches!(it, Act::Say { .. } | Act::Answer { .. })).collect();
+    assert!(matches!(all[..], [Act::Say { .. }, Act::Answer { answer: Answer::Deny, .. }]), "{all:?}");
+}
+
 /// Who writes yes means yes. It was sent as a no, with "yes" behind it as a message. Whatever says more than that is what to do
 /// instead, and nothing but its own words lets it run for good.
 #[test]

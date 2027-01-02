@@ -11,7 +11,7 @@ use crate::reads::reads;
 use crate::{Answer, Ask, End, Want};
 
 const HELPERS: &str = "goto back look press drag hover type key choose waitFor read readAll scroll upload picture \
-                       answer yourTurn pause log";
+                       answer signIn yourTurn pause log";
 
 /// Does what an agent wants, on a thread of its own. The board and a last job say how it ended. False: there is no thread.
 pub fn start(shared: Arc<Shared>, run: u64, ask: Ask) -> bool {
@@ -124,6 +124,7 @@ fn why(end: End) -> Option<&'static str> {
             "Stopped here: the person was asked to go on. End your turn: you hear when they give the page back. Then look again."
         }
         End::Signed => "Stopped here: the person is signed in at this site, and is asked whether you may use that.",
+        End::SignIn => "Stopped here to sign in.",
         End::Left => {
             "Stopped before a step that goes further than reading: nobody sits here. It was not done, and Nova \
              tells the person so by itself. Look for no other way to it, and go on with the rest."
