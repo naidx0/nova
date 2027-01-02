@@ -842,7 +842,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         let [over, below, own] = shown.beat.map(|it| format!("{it}px"));
         doc.style(node).var("--above", &over).var("--below", &below).var("--own", &own);
         if shown.least == 0 && old.is_some_and(|it| it.least > 0) && next(nova, around, i).is_some() {
-            waits(doc, node, (thing, row.id));
+            leaves_free(doc, node, (thing, row.id), nova.larger());
         } else {
             doc.style(node).var("--part", &format!("{}px", shown.least));
         }
@@ -853,7 +853,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     if let Some(over) =
         i.checked_sub(1).filter(|_| old.is_none_or(|it| it.id != row.id)).and_then(|i| nova.desk.row(thing, i))
     {
-        goes_up(doc, node, (thing, over.id), nova.larger());
+        goes_up(doc, node, (thing, over.id));
     }
     doc.toggle_class(node, "row-told", shown.told.is_some());
     doc.toggle_class(node, "row-whole", whole);
@@ -1168,36 +1168,32 @@ fn most() -> f32 {
 /// A time that is over in the next picture and not in this one.
 const NEXT_PICTURE: f64 = 1.0;
 
-/// The line that had the room of its part until now. It keeps that for this picture, because the list knows from the picture before how high
-/// a row is: one that gets lower in the same picture in which another comes would count as it was, what is free under the talk would be
-/// taken for that and given back, and the page would come down. So the new one goes into what is free in this one (`goes_up`), and in the
-/// next picture both stand in their own room. Nothing moves for that.
-struct Waits(ThingId, RowId, NodeId);
+/// The line that had the room of its part until now, and how much of that was free. It keeps that under it for this picture, because the list
+/// knows from the picture before how high a row is: one that gets lower in the same picture in which another comes would count as it was,
+/// what is free under the talk would be taken for that and given back, and the page would come down. So the new one goes up into what is
+/// free (`goes_up`), and in the next picture neither has anything of it. Nothing moves for that.
+struct Free(ThingId, RowId, f32);
 
-fn waits(doc: &mut Document, node: NodeId, (thing, id): (ThingId, RowId)) {
+fn leaves_free(doc: &mut Document, node: NodeId, (thing, id): (ThingId, RowId), larger: f32) {
+    let inside = doc.children(node).iter().map(|it| doc.rect_now(*it).raw()).map(|it| it.y + it.h).fold(0.0, f32::max);
+    let row = doc.rect_now(node).raw();
+    let free = if inside > 0.0 { ((row.y + row.h - inside) / larger).max(0.0) } else { 0.0 };
     let root = doc.root();
-    doc.set_state(root, Waits(thing, id, node));
+    doc.set_state(root, Free(thing, id, free));
+    doc.style(node).var("--part", "0px").var("--free", &format!("{free}px"));
     doc.after_for(node, NEXT_PICTURE, move |doc| {
-        doc.take_state::<Waits>(root);
-        // Unless it has that room again.
-        if doc.state::<Shown>(node).is_some_and(|it| it.least == 0) {
-            doc.style(node).var("--part", "0px");
-        }
+        doc.take_state::<Free>(root);
+        doc.style(node).var("--free", "0px");
     });
 }
 
 /// A line that came just now, and `over` is the one over it.
-fn goes_up(doc: &mut Document, node: NodeId, (thing, over): (ThingId, RowId), larger: f32) {
-    let was =
-        doc.state::<Waits>(doc.root()).filter(|it| it.0 == thing && it.1 == over && doc.contains(it.2)).map(|it| it.2);
-    let Some(was) = was else { return };
-    let inside = doc.children(was).iter().map(|it| doc.rect_now(*it).raw()).map(|it| it.y + it.h).fold(0.0, f32::max);
-    let row = doc.rect_now(was).raw();
-    let free = (row.y + row.h - inside) / larger;
-    if inside > 0.0 && free > 0.5 {
-        doc.style(node).var("--goes-up", &format!("{free}px"));
-        doc.after_for(node, NEXT_PICTURE, move |doc| _ = doc.style(node).var("--goes-up", "0px"));
-    }
+fn goes_up(doc: &mut Document, node: NodeId, (thing, over): (ThingId, RowId)) {
+    let Some(free) = doc.state::<Free>(doc.root()).filter(|it| it.0 == thing && it.1 == over).map(|it| it.2) else {
+        return;
+    };
+    doc.style(node).var("--goes-up", &format!("{free}px"));
+    doc.after_for(node, NEXT_PICTURE, move |doc| _ = doc.style(node).var("--goes-up", "0px"));
 }
 
 /// So high the last line of the part that goes on is at least. When a part folds the next one has its room from its first step on. So

@@ -22,7 +22,7 @@
 /* All of a talk is its words, not the room beside them. */
 .talk-scroll.all-taken.all-taken { background-image: none; }
 .all-taken .talk-row { background: var(--soft); }
-.talk-row { display: flow-root; position: relative; min-height: var(--part, 0px); max-width: calc(var(--words-wide) + 56px); margin: calc(-1 * var(--goes-up, 0px)) auto 0; padding: var(--above, 0px) 28px calc(var(--below, 0px) + var(--stays, 0px)); }
+.talk-row { display: flow-root; position: relative; min-height: var(--part, 0px); max-width: calc(var(--words-wide) + 56px); margin: calc(-1 * var(--goes-up, 0px)) auto var(--free, 0px); padding: var(--above, 0px) 28px calc(var(--below, 0px) + var(--stays, 0px)); }
 .goes-on { display: flex; gap: 6px; }
 .talk-end { position: relative; padding-bottom: calc(var(--air, 90px) + var(--room, 0px)); }
 .away { display: none; }
@@ -624,7 +624,7 @@
 .read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
 .row-lists .told { --told: auto; opacity: 1; }
 /* It lies in the room under its answer, and has the same under itself: opened it moves nothing over it. */
-.read-all { max-height: 360px; margin: 8px -12px calc(21px - var(--lifts, 0px)); padding: 0 12px; }
+.read-all { max-height: 360px; margin: 9px -12px calc(20px - var(--lifts, 0px)); padding: 0 12px; }
 .row-stays + .row-read, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest) + .row-read { --lifts: 22px; }
 :is(.row-stays, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest)) + .row-read > * { position: relative; top: -22px; }
 .act.bare.read-line { display: flex; align-items: center; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: 24px; padding: 0; font: var(--work); color: var(--words2); text-align: left; }
