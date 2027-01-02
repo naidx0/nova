@@ -20,6 +20,8 @@ use crate::{clock, glide, marks, moving, rove, signs};
 
 pub mod how;
 #[cfg(test)]
+mod missions_tests;
+#[cfg(test)]
 mod tests;
 
 pub const SHEET: Sheet = sheet!("helpers.css");
