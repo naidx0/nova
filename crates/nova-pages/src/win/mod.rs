@@ -162,7 +162,7 @@ struct Inner {
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
     /// The sites that the person signed out of while there was no page to do it with.
-    leaves: RefCell<Vec<String>>,
+    leaves: RefCell<Vec<(String, page::Gone)>>,
     memory: Cell<fn() -> crate::Memory>,
     /// So long out of sight a tab of the person stays loaded.
     alone: Cell<std::time::Duration>,
@@ -484,13 +484,20 @@ thread_local! {
 }
 
 impl Inner {
-    /// Takes away everything that the site of this address keeps for the person. The engine does it only through a page:
+    /// Takes away everything that the sites of these addresses keep for the person. The engine does it only through a page:
     /// false when there is none, and then the next one does it first.
-    pub fn forgets(&self, address: &str) -> bool {
+    pub fn forgets_all(&self, all: Vec<(String, page::Gone)>) -> bool {
         let page = self.mine();
         match &page {
-            Some(page) => page.forgets(address),
-            None => self.leaves.borrow_mut().push(address.into()),
+            Some(page) => page.forgets_all(all),
+            None => {
+                let mut leaves = self.leaves.borrow_mut();
+                for (address, gone) in all {
+                    // Asked once more, it is still done once.
+                    leaves.retain(|it| it.0 != address);
+                    leaves.push((address, gone));
+                }
+            }
         }
         page.is_some()
     }

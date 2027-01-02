@@ -21,6 +21,8 @@ pub use wire::ALPN;
 #[cfg(not(target_arch = "wasm32"))]
 mod access;
 #[cfg(not(target_arch = "wasm32"))]
+mod log;
+#[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use access::{DEVICE_CODE, Invitation, Invited, Path, ROOM_CODE};

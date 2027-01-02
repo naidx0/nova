@@ -130,7 +130,7 @@ fn remote_model_the_desktop_answers_after_a_steer_switch_stop_and_restart() {
     // What signs in, signs out or removes runs at that computer and not here.
     // To ask it again does nothing to a sign-in, and that computer answers.
     // Out of Nova it goes everywhere at once, so that can be said here.
-    assert_eq!(s.each("[role=\"menuitem\"]"), ["Look again", "Switch account", "Remove"]);
+    assert_eq!(s.each("[role=\"menuitem\"]"), ["Check again", "Switch account", "Remove"]);
     s.choose("Switch account");
     let sizes = [(900.0, 700.0), (1440.0, 900.0)];
     s.shots("remote-accounts", &sizes, 400.0);

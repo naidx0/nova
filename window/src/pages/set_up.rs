@@ -867,7 +867,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Browser, together: bool
         Is::Rests => End::Says("Bookmarks and sites".into()),
         Is::Reads => End::Works("Importing"),
         Is::Came(many) => End::Tick(many.says(), more_of(nova, many).filter(|_| many.missed || !together)),
-        Is::Wrong(why) => End::More(vec![why.clone()], "Try again"),
+        Is::Wrong(why) => End::More(vec![why.clone()], "Retry"),
     };
     let id = format!("set-{}", name.to_lowercase());
     row(doc, at, &id, |doc, at| sign(doc, at, it), name, end, move |n| takes(n, name))
@@ -892,7 +892,7 @@ fn passwords(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         Keys::Came(0, _) => End::Tick("You already have them".into(), None),
         Keys::Came(many, Some(from)) => End::Tick(format!("{}from {from}", count(*many, "")), None),
         Keys::Came(many, None) => End::Tick(count(*many, "passwords"), None),
-        Keys::Wrong(why) => End::More(vec![why.clone()], "Try again"),
+        Keys::Wrong(why) => End::More(vec![why.clone()], "Retry"),
         _ => End::Says(from.map_or_else(|| "From a file".into(), |it| format!("In {it}"))),
     };
     let left = seen(nova).brings.left.as_ref().filter(|_| matches!(all.keys, Keys::Came(..)));

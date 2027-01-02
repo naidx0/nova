@@ -13,8 +13,9 @@ use crate::{
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
     Act, ActId, AskId, AskMoments, BatchId, Browser, CallerId, DecisionId, Do, DoAccount, DoBatch, DoControl, DoDoor,
-    DoDraft, DoWaiting, DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer,
-    PersonId, RoutineId, RuleId, RunId, ServerId, Soon, Sorted, SortedBy, ThingId, Up, Use, Want, Yours,
+    DoDraft, DoWaiting, DraftId, Get, HostId, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode,
+    OutOf, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, SignOut, Soon, Sorted, SortedBy, ThingId, Up, Use,
+    Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -276,6 +277,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Stop => desk.stop(thread()),
         // No session sent it, so nobody goes on with its work.
         GoOn => return send(act(Act::GoOn { thing: work.thread, new: ThingId::new(), on: None }), invalid),
+        // There is no such session, and that one was forked from nothing.
+        Fork => return send(act(Act::Fork { id: ThingId::new(), from: gone }), missing),
+        InCopy => return send(act(Act::InCopy { thing: work.thread, on: false }), invalid),
         // It goes nowhere, so there is nothing to call back.
         GoElsewhere => {
             return send(act(Act::GoElsewhere { thing: work.thread, new: ThingId::new(), on: None }), late);
@@ -349,6 +353,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Know => {
             let it = Memory::new(MemoryId::new(), "The shop is shut on Mondays".into(), None, None, 1);
             return send(act(Act::Know(Box::new(it))), None);
+        }
+        // What the person signed out of on a computer that is off.
+        SignOuts => {
+            let it = SignOut { of: OutOf::All, on: HostId::new(), at: 1, stays: false, done: false };
+            return send(act(Act::SignOuts(vec![it])), None);
         }
         Unknown => return send(act(Act::Unknown(json!({"future_change":{}}))), invalid),
         GetOlder => return send(get(Get::Older { thing, before: 20, count: 5, light: false }), None),
@@ -531,6 +540,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         // So does this one. What a computer has is asked by its own window alone.
         GetCarry => return send(get(Get::Carry(nova_model::carry::AskCarry::Has(Vec::new()))), ended),
+        GetSigned => return send(get(Get::Signed(Vec::new())), ended),
         GetPasswords => {
             let it = nova_model::passwords::AskPasswords::Count { road: "nobody".into() };
             return send(get(Get::Passwords(it)), ended);

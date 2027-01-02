@@ -127,7 +127,7 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
             "Launch page",
             "Tests failed",
             "2 of 48, both about the opening hours",
-            "Try again*, Open, Later"
+            "Retry*, Open, Later"
         )
     );
     // It goes on only when somebody says so, and that is why it can be answered.

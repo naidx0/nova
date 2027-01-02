@@ -441,7 +441,7 @@ def goes(p):
     def broken():
         n.presses("#broken"); must(until(lambda: "stopped" in n.text(".page-load"), 8), lambda: f"it says {n.text('.page-load *')[:300]}")
         must(not (folder / "film.zip").exists(), "half a film lies in the folder")
-        must("Try again" in n.text(".page-load button"), "there is no way to get it again")
+        must("Retry" in n.text(".page-load button"), "there is no way to get it again")
     p.does("a file that breaks off", broken)
     def film():
         n.opens(p.at + "/film"); before = n.log().count("FILLS"); n.presses("#fill")

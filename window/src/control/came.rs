@@ -146,7 +146,7 @@ pub fn picture(kind: Kind) -> Icon {
         Kind::Mail => Icon::Inbox,
         Kind::Message => Icon::MessageSquare,
         Kind::Meeting => Icon::Mic,
-        Kind::Agent => Icon::Cell,
+        Kind::Agent => Icon::Agents,
         Kind::Service => Icon::Plug,
     }
 }

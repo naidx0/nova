@@ -445,7 +445,7 @@ impl Desk {
         };
         let press = next.as_ref().map_or("Choose another", |it| match it.here {
             true if it.asks_what() => "Choose",
-            true if it.only_retry() => "Try again",
+            true if it.only_retry() => "Retry",
             true => "Sign in",
             false => "Install",
         });

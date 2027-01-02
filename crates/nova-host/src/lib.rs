@@ -28,6 +28,7 @@ mod drafts;
 mod errands;
 mod follows;
 mod foreign;
+mod fork;
 mod given;
 mod goals;
 mod guest;
@@ -41,10 +42,12 @@ mod leave;
 mod left;
 mod library;
 pub mod load;
+mod log;
 mod logs;
 mod loops;
 mod made;
 mod memory;
+mod mends;
 mod newest;
 mod opened;
 mod own;
@@ -65,6 +68,7 @@ mod running;
 mod said;
 mod servers;
 mod show;
+mod signed;
 pub mod site;
 mod skills;
 mod sources;
@@ -187,6 +191,8 @@ pub struct Limits {
     pub stop: Duration,
     /// To say nothing in the middle of a turn, while no call runs and no question waits.
     pub quiet: Duration,
+    /// The same while it makes its memory shorter: then all of a long session is read and summed up at once.
+    pub shortens: Duration,
     /// To say no word and begin nothing in a turn that nobody asked for, while a message waits.
     pub nobody: Duration,
     /// So many programs stay without work, ready for the next message.
@@ -293,6 +299,7 @@ impl Default for Limits {
             start: Duration::from_secs(120),
             stop: Duration::from_secs(10),
             quiet: Duration::from_secs(15 * 60),
+            shortens: Duration::from_secs(30 * 60),
             nobody: Duration::from_secs(60),
             // The made-up days in `tests/alive.rs` count it: the fewest that find nine of ten that five find.
             ready: 4,
@@ -484,6 +491,8 @@ struct Host {
     brought: door::Brought,
     /// A window shows how busy this computer is.
     looked_at: Notify,
+    /// The person signed out of something.
+    leaving: Notify,
     takes: takes::Seen,
     holding: left::Holding,
     /// Nova is at something, so a thread that rests may matter to that.
@@ -795,6 +804,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         door: watch::Sender::new(is_open),
         brought: door::Brought::default(),
         looked_at: Notify::new(),
+        leaving: Notify::new(),
         takes: takes::Seen::default(),
         holding: left::Holding::default(),
         servers: servers::Servers::new(keys, limits.servers),
@@ -854,6 +864,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
+    running.spawn(loops::keeps(host.clone(), "signing out", signed::leaves));
     running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
     running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
     running.spawn(loops::keeps(host.clone(), "skills put aside", skills::gone::keep));
@@ -864,24 +875,38 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     // An accept can already have taken a connection when another door or a worker wakes up.
     let (give, mut windows) = mpsc::channel(8);
     if let Some(mut other) = other {
+        other.logs_to(Arc::new(log::says));
         let give = give.clone();
         running.spawn(async move {
-            while let Ok(stream) = other.admit().await {
-                if give.send((stream, false)).await.is_err() {
-                    break;
+            let why = loop {
+                match other.admit().await {
+                    Ok(stream) => {
+                        if give.send((stream, false)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(why) => break why,
                 }
-            }
+            };
+            log::says(&format!("Other computers can't connect until Nova restarts: {why}."));
         });
     }
     running.spawn(async move {
+        let mut well = true;
         loop {
             match door.admit().await {
                 Ok(stream) => {
+                    well = true;
                     if give.send((stream, true)).await.is_err() {
                         break;
                     }
                 }
-                Err(_) => sleep(Duration::from_millis(100)).await,
+                Err(why) => {
+                    if std::mem::take(&mut well) {
+                        log::says(&format!("Nova's windows can't connect right now: {why}."));
+                    }
+                    sleep(Duration::from_millis(100)).await;
+                }
             }
         }
     });
@@ -1048,7 +1073,15 @@ async fn clear_away(host: Arc<Host>) {
             // Whoever reads there is through with it soon.
             Ok(true) if read => sleep(Duration::from_secs(1)).await,
             Ok(true) => sleep(began.elapsed().max(Duration::from_millis(2))).await,
-            Ok(false) => host.deleted.notified().await,
+            Ok(false) => {
+                let own = host.clone();
+                let clears = move || {
+                    let there = |it| own.write(Keep::Soon, |w| w.thing(it)).map_or(true, |it| it.is_some());
+                    tools::long::clear(&own.folder, there);
+                };
+                let _ = spawn_blocking(clears).await;
+                host.deleted.notified().await;
+            }
             // A full disk, say. It is only about space, so it can wait.
             Err(_) => sleep(Duration::from_secs(60)).await,
         }
@@ -1560,6 +1593,7 @@ impl Host {
                     say(line, &Down::Plans(core.plans.clone()));
                     say(line, &Down::Jobs(jobs));
                     say(line, &Down::Waits(waits.clone()));
+                    say(line, &Down::Signed(core.store.write(Keep::Soon, |w| signed::kept(w))?.0));
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
                     say(line, &Down::Door(core.the_door()?));
@@ -1645,6 +1679,16 @@ impl Host {
                 let here = self.core().windows.get(&id).is_some_and(here);
                 let (host, line) = (self.clone(), line.clone());
                 spawn_blocking(move || say_done(&line, it.id, host.act(&it, here, None)));
+            }
+            // So is a long talk.
+            Up::Do(it) if matches!(it.act, Act::Fork { .. }) => {
+                let (host, line) = (self.clone(), line.clone());
+                spawn_blocking(move || say_done(&line, it.id, host.act(&it, true, None)));
+            }
+            // What lies in a copy is counted first. Whatever this window says next comes after it.
+            Up::Do(it) if matches!(it.act, Act::InCopy { on: false, .. } | Act::Move { .. }) => {
+                let (host, line) = (self.clone(), line.clone());
+                _ = spawn_blocking(move || say_done(&line, it.id, host.act(&it, true, None))).await;
             }
             Up::Do(it) => {
                 let from_afar = self.core().windows.get(&id).is_some_and(|w| w.device.is_some());
@@ -1787,12 +1831,23 @@ impl Host {
             Act::Bring { .. } if there && guest.is_none() => Some(self.read_old(&it.act)),
             _ => None,
         };
-        // Goes after the lock, however this ends.
-        let _lies = match &read {
-            Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
+        let mut forked = match it.act {
+            Act::Fork { id, from } if guest.is_none() => Some(self.lays_fork(id, from)),
             _ => None,
         };
-        let (mut begins, mut opened) = (false, None);
+        let holds = match it.act {
+            Act::InCopy { thing, on: false } | Act::Move { id: thing, .. } if guest.is_none() => {
+                self.holds_changes(thing)
+            }
+            _ => false,
+        };
+        // Goes after the lock, however this ends.
+        let _lies = match (&read, &forked) {
+            (Some(Ok(bring::Old::Lies { at, .. })), _) => Some(bring::Lies(self.clone(), *at)),
+            (_, Some(Ok(it))) => Some(bring::Lies(self.clone(), it.at)),
+            _ => None,
+        };
+        let (mut begins, mut opened, mut signed) = (false, None, None);
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1842,12 +1897,30 @@ impl Host {
                     bring::comes(w, &it.act, read?)?;
                     return Ok(vec![]);
                 }
+                if let Act::SignOuts(all) = &it.act {
+                    signed = signed::outs(w, self, all)?;
+                    return Ok(vec![]);
+                }
+                if let Some(forked) = forked.take() {
+                    return fork::begins(w, self, forked?).map(|()| vec![]);
+                }
                 tools::relay::refuses(w, &it.act)?;
+                if let Act::InCopy { thing, on } = it.act {
+                    return fork::works(w, self, thing, on, holds).map(|()| vec![]);
+                }
+                let fresh = fork::chooses(w, &it.act)?;
+                let moved = match it.act {
+                    Act::Move { id, workspace } => copies::moves(w, self, id, workspace, holds)?.then_some(id),
+                    _ => None,
+                };
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
+                if let Some(fork) = fresh {
+                    fork::says(w, self, fork)?;
+                }
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
                     door::holds_back(w)?;
                 }
-                Ok(Vec::from_iter(then))
+                Ok(then.into_iter().chain(moved.map(|it| (it, Order::Leave))).collect())
             }
         }) {
             Ok((outcome, done)) => {
@@ -1864,6 +1937,10 @@ impl Host {
                     if let Act::Rights(_) = it.act {
                         core.say_rights();
                     }
+                    if let Some(signed) = signed {
+                        core.say_signed(signed);
+                        self.leaving.notify_one();
+                    }
                     // A workspace without a session has no room whose change would say it.
                     if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::End { .. })) {
                         guest::look_again(&mut core);
@@ -1878,6 +1955,21 @@ impl Host {
                         Act::KeepJob { job, .. } => self.keeps_job(job),
                         Act::Settle { .. } | Act::With { .. } | Act::Batch { .. } => self.look_at_jobs(),
                         Act::Tidy { .. } => self.unused.chosen.notify_one(),
+                        // Now, and not with its first message: the project goes on meanwhile. Whatever fails here is tried
+                        // again with that, and said then.
+                        Act::Fork { id: thing, .. } | Act::InCopy { thing, on: true } => {
+                            let host = self.clone();
+                            spawn_blocking(move || host.makes_copy(thing));
+                        }
+                        Act::InCopy { on: false, .. } => self.sees_to_copies(&core),
+                        // That of the old project goes. The new one of a fork that has not begun is made now.
+                        Act::Move { id: thing, .. } => {
+                            self.sees_to_copies(&core);
+                            let host = self.clone();
+                            spawn_blocking(
+                                move || if host.is_new_fork(thing) { host.makes_copy(thing) } else { Ok(()) },
+                            );
+                        }
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act
@@ -2096,6 +2188,13 @@ impl Host {
                 }
                 self.spawn(async move { give(host.asked_to_carry(ask).await.map(Got::Carry)) });
             }
+            Get::Signed(all) => {
+                // The browser that it is about is only in those.
+                if !self.core().windows.get(&window).is_some_and(Window::is_here) {
+                    return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
+                }
+                give(self.says_signed(all).map(|()| Got::Signed));
+            }
             Get::Passwords(ask) => {
                 // The yes to it is worth something only from who sits here.
                 if !self.core().windows.get(&window).is_some_and(Window::is_here) {
@@ -2150,9 +2249,9 @@ impl Host {
                 tokio::task::spawn_blocking(move || give(host.own_skills(&bring).map(Got::OwnSkills)));
             }
             Get::Inbox(it) => {
-                let turn = host.letter_turn(&it);
+                let turn = host.inbox_turn(&it);
                 self.spawn(async move {
-                    // Until its answer is known the next thing that is done with the same letter waits.
+                    // Until its answer is known the next thing that is done with the same waits.
                     let _next = if let Some((before, next)) = turn {
                         if let Some(before) = before {
                             _ = before.await;
@@ -2414,11 +2513,25 @@ impl Host {
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().changes(name) == programs {
-            if info.signed_in == Some(false) {
+            if let Some(is) = info.signed_in {
                 let key = self.key_in_use(name);
-                self.core().plan_of_nobody(&key);
+                let _ = self.write(Keep::Soon, |w| signed::is_in(w, &key, is));
+                if !is {
+                    self.core().plan_of_nobody(&key);
+                }
             }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
+            if !silent && agent.help().no_model {
+                let mut core = self.core();
+                let news = core.store.write(Keep::Soon, |w| {
+                    signed::plans_in(w, &info)?;
+                    signed::outs(w, self, &[])
+                });
+                if let Ok((Some(news), _)) = news {
+                    core.say_signed(news);
+                    self.leaving.notify_one();
+                }
+            }
             if silent || !info.says_who && info.signed_in == Some(false) {
                 lock(&self.mute).insert(name.into());
             }
@@ -2570,6 +2683,7 @@ impl Host {
             self.order(&mut core, thing, order);
         }
         self.sees_to_copies(&core);
+        self.makes_missing_copies();
         Ok(())
     }
 

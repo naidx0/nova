@@ -160,7 +160,7 @@ pub fn chosen(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
     row::chosen(doc, at, page.picked.len(), 0, acts, press(|n| change(n, |page, _| page.picked.clear())))
 }
 
-const AGAIN: &str = "Try again";
+const AGAIN: &str = "Retry";
 
 fn failed(d: &Desk, id: ThingId) -> bool {
     d.helper(id).is_some_and(|it| it.failed)

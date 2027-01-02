@@ -3,6 +3,7 @@ use crate::{
     access::{ACTIVE, Access, Change, Live},
     dial::{self, parse},
     exchange::{Handle, Unpaired, Verifier, binding, refused},
+    log::Log,
     wire::{self, ALPN, CONTINUE, OPEN, PAIR, READY, RESUME, SINGLE, gone},
 };
 use iroh::{
@@ -44,6 +45,8 @@ const BRINGS: Duration = Duration::from_secs(2);
 const AGAIN: Duration = Duration::from_millis(900);
 /// After so long a silence it is another call. One of those packets can get lost.
 const ANOTHER: Duration = Duration::from_millis(3500);
+
+const REFUSED: &str = "its request was refused";
 /// How long until a relay that is gone is asked again: each second for two minutes, then less and less.
 fn again(gone: Duration) -> Duration {
     Duration::from_secs(match gone.as_secs() {
@@ -273,8 +276,14 @@ impl Device {
         Ok(Road { device: self.clone(), host, first: Arc::default() })
     }
 
+    /// What becomes of its lines is told there from now on, in words that name nobody.
+    pub fn logs_to(&self, to: nova_link::Says) {
+        self.access.log.to(to);
+    }
+
     fn checked(&self, live: Arc<Live>, from: RecvStream, to: SendStream) -> Checked {
-        let progress = (!self.relays.is_empty()).then(|| Progress::new(live.peer.clone(), self.failed.clone()));
+        let progress = (!self.relays.is_empty())
+            .then(|| Progress::new(live.peer.clone(), self.failed.clone(), self.access.log.clone()));
         Checked { live, from, to, progress }
     }
 
@@ -538,6 +547,7 @@ impl Device {
             Err(error) => {
                 if peer.close_reason().is_none() {
                     let spent = Unpaired::of(&error) == Some(Unpaired::Spent);
+                    self.access.log.because(&peer, REFUSED);
                     peer.close(1u32.into(), if spent { wire::SPENT } else { b"" });
                 }
                 return None;
@@ -601,6 +611,7 @@ impl Device {
     fn lets_in(&self, peer: &Connection) -> io::Result<Arc<Live>> {
         self.access.attach(peer.clone(), true).inspect_err(|error| {
             if error.kind() == io::ErrorKind::PermissionDenied {
+                self.access.log.because(peer, "that computer has no access here");
                 peer.close(wire::NO_ENTRY.into(), b"");
             }
         })
@@ -610,6 +621,7 @@ impl Device {
     async fn more(&self, peer: Connection, queue: mpsc::Sender<Checked>) {
         while let Ok((to, mut from)) = peer.accept_bi().await {
             if !matches!(timeout(Duration::from_secs(10), from.read_u8()).await, Ok(Ok(OPEN))) {
+                self.access.log.because(&peer, REFUSED);
                 peer.close(1u32.into(), b"");
                 return;
             }
@@ -876,7 +888,7 @@ impl Drop for Progress {
     }
 }
 impl Progress {
-    fn new(peer: Connection, failed: Arc<Failed>) -> Self {
+    fn new(peer: Connection, failed: Arc<Failed>, log: Arc<Log>) -> Self {
         let written = Arc::new(tokio::sync::Notify::new());
         let signal = written.clone();
         let worker = tokio::spawn(async move {
@@ -903,7 +915,7 @@ impl Progress {
                     match &now.1 {
                         Some((way, _)) if frames >= 3 && lost >= 3 => {
                             failed.mark(way, peer.remote_id());
-                            peer.close(0u32.into(), b"");
+                            log.ends(&peer, "large packets got lost on the direct way");
                             return;
                         }
                         // Far away too few packets go in two seconds to tell. They count together with the next ones.

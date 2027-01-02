@@ -8,6 +8,7 @@ use nova_model::{Down, Row, Server};
 use serde_json::json;
 
 use super::places_tests::{joins, no};
+use super::roster_tests::with_agents;
 use super::tests::{connected, tells};
 use crate::devices::tests::{TurnsOff, screen_and_engine, screen_with};
 use crate::tests::Screen;
@@ -99,7 +100,7 @@ pub fn plenty() -> (Screen, Screen, TurnsOff) {
     b.press("#new-tab");
     b.run(300.0);
     b.press("#connections");
-    b.until("what the Desk has", |s| s.text().contains("OMP"));
+    b.until("what the Desk has", |s| with_agents(s).contains("OMP"));
     b.until("GitHub", |s| s.text().contains("GitHub"));
     b.over_nothing();
     b.run(1_500.0);
@@ -144,11 +145,13 @@ fn all_that_one_has_is_one_list_and_each_thing_stands_there_once() {
         s.run(600.0);
         let heads = heads(&mut s);
         let names: Vec<_> = heads.iter().map(|it| &*it.0).collect();
-        assert_eq!(names, ["Needs you", "Services", "Agents", "Computers", "Suggested"], "{wide}");
+        assert_eq!(names, ["Needs you", "Services", "Computers", "Suggested"], "{wide}");
+        // All agents are the one line that comes before what has a head.
+        let agents = s.rect(s.one("#to-agents"))[1];
+        assert!(heads[0].1 < agents && agents < heads[1].1, "{wide}: {agents} {heads:?}");
         assert!(heads.windows(2).all(|it| it[0].1 < it[1].1), "{wide}: {heads:?}");
         let all = s.each(".shop-side b");
-        for name in ["Linear", "Antigravity", "Grok Build", "Notion", "GitHub", "Claude Code", "OMP", "Skills", "Desk"]
-        {
+        for name in ["Linear", "Antigravity", "Grok Build", "Notion", "GitHub", "Agents", "Skills", "Desk"] {
             assert_eq!(all.iter().filter(|it| *it == name).count(), 1, "{wide}: {name} in {all:?}");
         }
         assert_eq!(s.each(".shop-needs b"), ["Linear", "Antigravity", "Grok Build"], "{wide}");

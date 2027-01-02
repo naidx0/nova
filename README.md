@@ -57,7 +57,7 @@ Open **Connections** and choose **Set up**. When you first start Nova, you can a
 - **A canvas** on which you and an agent draw together.
 - **An inbox** for email, messages, tickets and questions from your agents.
 - **Routines** that run automatically at the times you set. If you let one read pages with your sign-ins, it can only read. If Nova can't read a link in an email, you only see its address.
-- **Other apps on your computer** can start sessions if you allow it: an editor, a script or a shortcut. Turn it on in Settings, General, Agents, More, where you also see what each one did last. Run the program with `new --help` to see how.
+- **Other apps on your computer** can start sessions if you allow it: an editor, a script or a shortcut. Turn it on in Settings, General, Sessions, More, where you also see what each one did last. Run the program with `new --help` to see how.
 - **Your limits and usage** for each plan, and your other computers and your phone.
 - **Keep working when you reach a plan limit.** Switch to another account or another agent in one click, or automatically if you turn that on.
 

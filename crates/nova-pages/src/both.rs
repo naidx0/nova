@@ -1270,7 +1270,7 @@ pub struct Page {
     last: RefCell<Option<(String, Vec<u8>, Instant)>>,
     /// How often that was asked for.
     #[cfg(windows)]
-    looks: Cell<u32>,
+    pub looks: Cell<u32>,
     /// Whether that was asked for since it woke.
     #[cfg(target_os = "macos")]
     looked: Cell<bool>,

@@ -130,6 +130,17 @@ impl Agent for Codex {
         })
     }
 
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async {
+            let Some(program) = self.asked() else { return false };
+            program.says(&["logout"], &env::temp_dir()).await.is_ok()
+        })
+    }
+
+    fn forks(&self) -> bool {
+        true
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
             // Its protocol has a plan, but 0.179.0 gives no model the tool for it. One that comes is passed on.
@@ -329,11 +340,15 @@ impl Agent for Codex {
             if let Some(resume) = &start.resume {
                 open["threadId"] = words::original(resume).unwrap_or(resume).into();
                 open["excludeTurns"] = true.into();
+                if let Some(turn) = words::place(resume) {
+                    open["lastTurnId"] = turn.into();
+                }
             }
             let speak = Speaks {
                 open,
                 resumed: start.resume.is_some(),
                 original: start.resume.as_deref().and_then(words::original).map(Into::into),
+                copies: start.resume.clone().filter(|it| words::original(it).is_some()),
                 rights: start.rights,
                 keeps,
                 ..Speaks::default()
@@ -401,13 +416,20 @@ fn tells_all() -> Option<String> {
     Some(words)
 }
 
+/// Since then it copies a session up to a turn. An older one passes over that, and copies all there is:
+/// https://github.com/openai/codex/blob/rust-v0.143.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
+const COPIES_TO: (u32, u32) = (0, 143);
+
+/// As it says it with its first answer.
+fn version(agent: &str) -> Option<(u32, u32)> {
+    let mut numbers = agent.split(['/', ' ']).nth(1)?.split(['.', '-']).map(|it| it.parse().ok());
+    Some((numbers.next()??, numbers.next()??))
+}
+
 /// It asks nobody before what it does itself, and says what a server of its wants to ask: may it use this program, may it go to
 /// this site. Known since 0.115.0. An older one gets `on-request`, and what it asks beyond that has the same answer from here.
 fn asks_for_others(agent: &str) -> Option<Value> {
-    let version = agent.split(['/', ' ']).nth(1)?;
-    let mut numbers = version.split(['.', '-']).map(|it| it.parse::<u32>().ok());
-    let known = (numbers.next()??, numbers.next()??) >= (0, 115);
-    known.then(|| {
+    (version(agent)? >= (0, 115)).then(|| {
         json!({"granular": {"sandbox_approval": false, "rules": false, "skill_approval": false,
             "request_permissions": false, "mcp_elicitations": true}})
     })
@@ -528,6 +550,15 @@ fn retires(model: &Value) -> Option<Retires> {
     })
 }
 
+/// Its name for an error, and what the server answered: `"badRequest"`, `{"httpConnectionFailed": {"httpStatusCode": 503}}`.
+fn kind_of(error: &Value) -> (&str, Option<u64>) {
+    let kind = &error["codexErrorInfo"];
+    match kind.as_object().and_then(|it| it.iter().next()) {
+        Some((name, more)) => (name, more["httpStatusCode"].as_u64()),
+        None => (text(kind), None),
+    }
+}
+
 /// What we asked for and wait to hear about.
 enum Sent {
     Hello,
@@ -596,6 +627,8 @@ struct Speaks {
     resumed: bool,
     /// The session that it is to copy.
     original: Option<String>,
+    /// The same as it was told to this driver, with the place.
+    copies: Option<String>,
     /// The person chose `Auto` and it is not there: that is to be said, and the thread that is open still has to be told.
     no_auto: bool,
     asks_anew: bool,
@@ -969,6 +1002,12 @@ impl Speaks {
         let failed = line["error"]["message"].as_str();
         let result = &line["result"];
         match (sent, failed) {
+            (Sent::Hello, None)
+                if !self.open["lastTurnId"].is_null()
+                    && version(text(&result["userAgent"])).is_some_and(|it| it < COPIES_TO) =>
+            {
+                desk.gone(Why::Failed(words::not_copied(LABEL, "a newer version can.")));
+            }
             (Sent::Hello, None) => {
                 desk.send(json!({"jsonrpc": "2.0", "method": "initialized"}));
                 if self.keeps.is_some() {
@@ -1037,8 +1076,10 @@ impl Speaks {
                 let holds = result["sandbox"]["type"].as_str().filter(|_| free);
                 self.forbidden = holds.map(|it| it != "dangerFullAccess" || result["approvalPolicy"] == ASKS_FIRST);
                 // A copy in which nothing was said yet may not be kept, so it has its name with its first turn.
-                let copies = self.original.as_deref().map(words::copy_of);
-                desk.ready(copies.or_else(|| self.resumed.then(|| self.thread.clone())), self.model.clone());
+                desk.ready(
+                    self.copies.clone().or_else(|| self.resumed.then(|| self.thread.clone())),
+                    self.model.clone(),
+                );
             }
             (Sent::Thread, Some(error)) if self.resumed && error.contains("no rollout") => {
                 desk.gone(Why::Failed(format!("{LABEL} no longer has this session. Start a new one.")));
@@ -1048,6 +1089,9 @@ impl Speaks {
                     && let Some(open) = trusts_nobody(self.open.take()) =>
             {
                 self.opens(open, desk);
+            }
+            (Sent::Thread, Some(error)) if self.original.is_some() => {
+                desk.gone(Why::Failed(words::not_copied(LABEL, &error)));
             }
             (Sent::Hello | Sent::Config | Sent::Thread, Some(error)) => {
                 desk.gone(Why::Failed(words::no_start(LABEL, &error)));
@@ -1348,9 +1392,9 @@ impl Speaks {
             "item/started" if params["item"]["type"] == "reasoning" => desk.thinks(),
             "error" if params["willRetry"] == true => {
                 // "Reconnecting... 2/5". The kind of the error is the same one for nearly all of them.
-                let (error, kind) = (&params["error"], &params["error"]["codexErrorInfo"]);
-                let status = kind.as_object().and_then(|it| it.values().find_map(|it| it["httpStatusCode"].as_u64()));
-                let said = format!("{} {}", text(kind), text(&error["additionalDetails"]));
+                let error = &params["error"];
+                let (kind, status) = kind_of(error);
+                let said = format!("{kind} {}", text(&error["additionalDetails"]));
                 let nth = text(&error["message"]).rsplit(' ').next().and_then(|it| it.split_once('/'));
                 let nth = nth.and_then(|(nth, of)| Some((nth.parse().ok()?, of.parse().ok()?)));
                 desk.again(words::no_answer(status, &said), None, nth);
@@ -1686,7 +1730,10 @@ impl Speaks {
                 desk.pays(self.credits || !crate::limits::is_everyday(text(&error["message"])));
                 Why::Limit { until: self.limit }
             }
-            _ => Why::Failed(text(&error["message"]).into()),
+            _ => {
+                let (kind, status) = kind_of(error);
+                desk.refuses(status, kind, text(&error["message"]))
+            }
         };
         // It counts over the whole talk, and may say the same count twice.
         let spent = self.before.take().map(|before| {
@@ -1708,6 +1755,7 @@ impl Speaks {
         self.steers.drain(..).for_each(|key| desk.steered(&key, why == Why::Done));
         self.leaves(matches!(why, Why::Done), desk);
         self.pids.clear();
+        desk.place(text(&turn["id"]));
         if self.ours.as_deref() == Some(text(&turn["id"])) {
             desk.ended(spent, why);
         } else {

@@ -1579,3 +1579,25 @@ async fn the_letters_of_a_guest_start_no_agent() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 }
+
+/// The others were asked into that one talk. What its owner goes on with by themselves is theirs, and no guest makes one.
+#[tokio::test]
+async fn nobody_is_in_the_fork_of_a_shared_session() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Write, See::All, "Ada").await;
+    assert_eq!(owner.says(thing, "@agent\nsay for the owner").await, Outcome::Ok);
+    ada.until_said("for the owner").await;
+    owner.until_over().await;
+    let id = ThingId::new();
+    let no = ada.act(Act::Fork { id, from: thing }).await;
+    assert!(matches!(no, Outcome::No(_)), "{no:?}");
+    owner.does(Act::Fork { id, from: thing }).await;
+    owner.until("the fork", |s| s.all().contains(&id.to_string())).await;
+    assert_eq!(owner.says(id, "say mine alone").await, Outcome::Ok);
+    assert_eq!(ada.says(thing, "I am still here").await, Outcome::Ok);
+    ada.until_said("I am still here").await;
+    assert!(!ada.all().contains(&id.to_string()) && !ada.all().contains("mine alone"));
+    let room = RoomId::of(id).0.to_string();
+    assert!(!owner.all().contains(&room), "it is no room");
+}

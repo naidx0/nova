@@ -770,6 +770,9 @@ pub struct Ended {
     /// Nothing: none was, the folder is watched by nobody, or an engine from before 0.0.12 ended it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<Ms>,
+    /// Why the request failed that ended it, when that is known. An engine or window from before passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<crate::Reason>,
     /// Whether Nova knows all that its commands changed. `false`: another agent worked in the same folder, or git did not say
     /// it. Nothing: none ran, or an engine from before asked nobody.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -875,6 +878,9 @@ pub struct Parts {
     pub files: Option<u64>,
     /// Its tools and rules: all that it is told before anybody says something.
     pub tools: u64,
+    /// So much of that is rules, when its program says them apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<u64>,
 }
 
 /// What a turn used. What is not known is `None`, never zero.

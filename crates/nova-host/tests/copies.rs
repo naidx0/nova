@@ -880,3 +880,213 @@ async fn gate_a_worktree_that_goes_later_says_so_to_whoever_writes_there() {
     };
     assert_eq!(again(&shop.w), Some(Sent::Waiting), "the words are lost");
 }
+
+impl Shop {
+    /// Another session with all that was said in this one, once its folder lies there.
+    async fn forks(&mut self, from: ThingId, in_copy: bool) -> ThingId {
+        let id = ThingId::new();
+        self.w.ok(Act::Fork { id, from }).await;
+        self.w.look_at(id).await;
+        if in_copy {
+            self.w.until("its copy", |w| w.thing(id).copy.as_ref().is_some_and(|it| it.there())).await;
+        }
+        id
+    }
+
+    fn line(&self, of: ThingId) -> &str {
+        self.w.notes(of).into_iter().find(|it| it.starts_with("Forked")).unwrap()
+    }
+}
+
+/// Two sessions in one folder would write over each other. What is in no commit comes along, and it is the project as it was
+/// when the person pressed.
+#[tokio::test]
+async fn a_fork_works_in_a_copy_of_the_project_as_it_lay_there_at_the_press() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    let new = shop.forks(shop.home, true).await;
+    assert!(!shop.line(new).contains("folder"), "{}", shop.line(new));
+    fs::write(shop.at("half.md"), "another thought\n").unwrap();
+    // Nothing changed in it yet, and nobody looked: it stays all the same, also after an answer without a change.
+    shop.w.wait(500).await;
+    shop.w.say(new, "say Good").await;
+    shop.w.ended(new, 2).await;
+    shop.w.wait(500).await;
+    assert_eq!(fs::read_to_string(shop.copy(new).join("half.md")).unwrap(), "a thought\n");
+    shop.w.say(new, "edit pay.ts charge(cart.total) => stripe(cart)").await;
+    shop.w.ended(new, 3).await;
+    assert_eq!(fs::read_to_string(shop.copy(new).join("pay.ts")).unwrap(), charges("stripe(cart)"));
+    assert_eq!(shop.pay(), PAY, "the first one sees nothing of it");
+    shop.w.until("what it changed", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.changed == 1)).await;
+    // The person wants it in the project.
+    shop.w.ok(Act::Copy { thing: new, take: true }).await;
+    shop.w.until("it is there", |w| w.thing(new).copy.as_ref().is_some_and(|it| !it.there())).await;
+    assert_eq!(shop.pay(), charges("stripe(cart)"));
+    assert_eq!(fs::read_to_string(shop.at("half.md")).unwrap(), "another thought\n");
+}
+
+#[tokio::test]
+async fn until_its_first_message_a_fork_can_work_in_the_same_folder_instead() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    let new = shop.forks(shop.home, true).await;
+    shop.w.ok(Act::InCopy { thing: new, on: false }).await;
+    let at = shop.copy(new);
+    shop.w.until("the same folder", |w| w.thing(new).copy.is_none() && !at.exists()).await;
+    assert!(shop.line(new).starts_with("Forked from Home, in the same folder"), "{}", shop.line(new));
+    // And back again.
+    shop.w.ok(Act::InCopy { thing: new, on: true }).await;
+    shop.w.until("its copy", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.there())).await;
+    assert!(!shop.line(new).contains("folder"), "{}", shop.line(new));
+    shop.w.ok(Act::InCopy { thing: new, on: false }).await;
+    shop.w.say(new, "edit pay.ts charge(cart.total) => stripe(cart)").await;
+    shop.w.ended(new, 2).await;
+    assert_eq!(shop.pay(), charges("stripe(cart)"));
+    assert_eq!(shop.w.no(Act::InCopy { thing: new, on: true }).await, NoCode::Late);
+    assert_eq!(shop.w.no(Act::InCopy { thing: shop.home, on: true }).await, NoCode::Invalid, "it is no fork");
+}
+
+#[tokio::test]
+async fn without_git_or_without_room_a_fork_works_in_the_same_folder_and_says_so() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    fs::rename(shop.at(".git"), shop.room.path().join("away")).unwrap();
+    let new = shop.forks(shop.home, false).await;
+    assert!(shop.w.thing(new).copy.is_none());
+    assert!(shop.line(new).starts_with("Forked from Home, in the same folder"), "{}", shop.line(new));
+    let left = |shop: &Shop, id| shop.w.thing(id).forked.as_ref().unwrap().left.clone();
+    assert!(left(&shop, new).contains("needs Git and a first commit"), "{}", left(&shop, new));
+    let no = shop.w.act(Act::InCopy { thing: new, on: true }).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words.contains("needs Git")), "{no:?}");
+    fs::rename(shop.room.path().join("away"), shop.at(".git")).unwrap();
+    fs::write(shop.room.path().join("nova/tight"), "").unwrap();
+    shop.kill().await;
+    let new = shop.forks(shop.home, false).await;
+    assert!(
+        shop.w.thing(new).copy.is_none() && left(&shop, new).contains("Not enough disk space"),
+        "{}",
+        left(&shop, new)
+    );
+}
+
+/// What the first one changed in its own copy is in no project yet. The fork has it, and brings it there by itself.
+#[tokio::test]
+async fn a_fork_of_one_in_a_copy_begins_with_what_that_one_changed() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, &helper("One", "edit pay.ts charge(cart.total) => stripe(cart)")).await;
+    let one = shop.named("One").await;
+    shop.w.ended(one, 1).await;
+    let new = shop.forks(one, true).await;
+    assert_eq!(fs::read_to_string(shop.copy(new).join("pay.ts")).unwrap(), charges("stripe(cart)"));
+    let it = shop.w.thing(new);
+    assert!(it.from.is_none() && it.batch.is_none(), "it helps nobody");
+    assert_eq!(it.copy.as_ref().unwrap().changed, 1, "that is in no project yet, and it says so");
+    shop.w.ok(Act::Delete { id: one }).await;
+    let gone = shop.copy(one);
+    shop.w.until("the first copy goes", |_| !gone.exists()).await;
+    shop.w.say(new, "edit half.md a second thought").await;
+    shop.w.ended(new, 2).await;
+    shop.w.until("what it changed", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.changed == 2)).await;
+    shop.w.ok(Act::Copy { thing: new, take: true }).await;
+    shop.w.until("it is there", |w| w.thing(new).copy.as_ref().is_some_and(|it| !it.there())).await;
+    assert_eq!(shop.pay(), charges("stripe(cart)"));
+}
+
+/// The copy is made from the press on, and who is quick chooses while that goes on. What they chose counts.
+#[tokio::test]
+async fn who_chooses_the_same_folder_while_the_copy_is_made_gets_it() {
+    let mut shop = Shop::open().await;
+    (0..3_000).for_each(|n| fs::write(shop.at(&format!("{n}.md")), "more\n").unwrap());
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    let new = shop.forks(shop.home, false).await;
+    // It is on its way.
+    let at = shop.copy(new);
+    shop.w.until("it is being made", |_| at.exists()).await;
+    shop.w.ok(Act::InCopy { thing: new, on: false }).await;
+    shop.w.until("it goes", |_| !at.exists()).await;
+    shop.w.wait(300).await;
+    assert!(shop.w.thing(new).copy.is_none() && !at.exists());
+    assert!(shop.line(new).contains("in the same folder"), "{}", shop.line(new));
+}
+
+/// The project is not where the first one works when that has a copy. And what lies in this one alone is not thrown away.
+#[tokio::test]
+async fn the_same_folder_is_a_choice_only_where_the_first_one_works_in_it_and_nothing_gets_lost() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, &helper("One", "edit pay.ts charge(cart.total) => stripe(cart)")).await;
+    let one = shop.named("One").await;
+    shop.w.ended(one, 1).await;
+    shop.w.ended(shop.home, 2).await;
+    let new = shop.forks(one, true).await;
+    assert!(shop.w.thing(new).forked.as_ref().unwrap().apart);
+    assert_eq!(shop.w.no(Act::InCopy { thing: new, on: false }).await, NoCode::Invalid);
+    let too = shop.forks(new, true).await;
+    assert!(shop.w.thing(too).forked.as_ref().unwrap().apart, "of one that has said nothing itself");
+    let other = shop.forks(shop.home, true).await;
+    assert!(!shop.w.thing(other).forked.as_ref().unwrap().apart);
+    fs::write(shop.copy(other).join("mine.md"), "by hand\n").unwrap();
+    assert_eq!(shop.w.no(Act::InCopy { thing: other, on: false }).await, NoCode::Late);
+    shop.w.wait(300).await;
+    assert_eq!(fs::read_to_string(shop.copy(other).join("mine.md")).unwrap(), "by hand\n");
+    fs::remove_file(shop.copy(other).join("mine.md")).unwrap();
+    shop.w.ok(Act::InCopy { thing: other, on: false }).await;
+}
+
+/// Else what it changed of the one would be applied to the other.
+#[tokio::test]
+async fn a_session_goes_into_another_project_only_with_an_empty_copy_and_gets_a_new_one_there() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    let new = shop.forks(shop.home, true).await;
+    let (till, at) = (WorkspaceId::new(), shop.room.path().join("till"));
+    fs::create_dir(&at).unwrap();
+    let own = ["-c", "user.name=Kim", "-c", "user.email=kim@example.com"];
+    fs::write(at.join("till.ts"), "open()\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-qm", "First"]] {
+        assert!(Command::new("git").args(own).args(args).current_dir(&at).status().unwrap().success());
+    }
+    let folder = Some(at.display().to_string());
+    shop.w.ok(Act::MakeWorkspace { id: till, name: "Till".into(), folder }).await;
+    shop.w.say(new, "edit pay.ts charge(cart.total) => stripe(cart)").await;
+    shop.w.ended(new, 2).await;
+    shop.w.until("what it changed", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.changed == 1)).await;
+    let no = shop.w.act(Act::Move { id: new, workspace: till }).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == "Apply or discard its changes first."), "{no:?}");
+    shop.w.ok(Act::Copy { thing: new, take: true }).await;
+    shop.w.until("it is applied", |w| w.thing(new).copy.as_ref().is_some_and(|it| !it.there())).await;
+    shop.w.ok(Act::Move { id: new, workspace: till }).await;
+    assert!(shop.w.thing(new).copy.as_ref().unwrap().taken.is_none(), "nothing there can be undone here");
+    shop.w.say(new, "edit till.ts open() => shut()").await;
+    shop.w.ended(new, 3).await;
+    assert_eq!(fs::read_to_string(shop.copy(new).join("till.ts")).unwrap(), "shut()\n");
+    shop.w.until("what it changed", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.changed == 1)).await;
+    shop.w.ok(Act::Copy { thing: new, take: true }).await;
+    shop.w.until("it is applied", |w| w.thing(new).copy.as_ref().is_some_and(|it| !it.there())).await;
+    assert_eq!(fs::read_to_string(at.join("till.ts")).unwrap(), "shut()\n");
+    // One that changed nothing takes nothing of the other project along.
+    let idle = shop.forks(shop.home, true).await;
+    shop.w.ok(Act::Move { id: idle, workspace: till }).await;
+    let its = shop.copy(idle);
+    shop.w.until("its copy is of that one", |_| its.join("till.ts").exists() && !its.join("pay.ts").exists()).await;
+}
+
+/// Its copy is that of the moment at which the person pressed, or as near to it as can be.
+#[tokio::test]
+async fn a_copy_that_was_not_made_when_nova_ended_is_made_at_the_next_start() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, "say I know it").await;
+    shop.w.ended(shop.home, 1).await;
+    fs::write(shop.room.path().join("nova/holds"), "a copy").unwrap();
+    let new = shop.forks(shop.home, false).await;
+    shop.w.wait(200).await;
+    assert!(!shop.copy(new).exists());
+    shop.kill().await;
+    fs::remove_file(shop.room.path().join("nova/holds")).unwrap();
+    shop.w.until("its copy", |w| w.thing(new).copy.as_ref().is_some_and(|it| it.there())).await;
+    assert_eq!(fs::read_to_string(shop.copy(new).join("half.md")).unwrap(), "a thought\n");
+}

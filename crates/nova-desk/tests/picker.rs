@@ -474,7 +474,7 @@ fn no_agent_that_works_has_a_press_in_the_list() {
     assert_eq!(presses, []);
 }
 
-/// Those under "Add an agent", with what is in the way and what the press on it says.
+/// Those under "Add or manage agents", with what is in the way and what the press on it says.
 fn others(d: &Desk) -> Vec<(String, String, &'static str)> {
     let c = d.choosing().unwrap();
     let one = |it| match it {
@@ -557,7 +557,8 @@ fn only_what_one_is_signed_in_to_stands_in_the_list_and_add_has_the_others() {
     w.all[0].agents = seven();
     w.app.desk.look_again();
     w.rest();
-    assert_ne!(w.app.desk.choosing().unwrap().rows().last(), Some(&InList::Add), "nothing is left to add");
+    let c = w.app.desk.choosing().unwrap();
+    assert!(c.rows().last() == Some(&InList::Add) && c.others.is_empty(), "the way to all of them stays");
 }
 
 #[test]
@@ -630,4 +631,44 @@ fn a_computer_whose_nova_was_updated_is_asked_for_its_agents_anew() {
     w.all[0].restart();
     w.rest();
     assert_eq!((name(&mut w), asked(&w)), ("Opus 5.6".into(), before + 1));
+}
+
+/// One press brings what is newer on every computer of the person. One that is away, one where something is in the way and
+/// one that is on its way already are not asked.
+#[test]
+fn what_is_newer_is_found_on_every_computer_and_asked_only_where_a_press_brings_it() {
+    let mut w = World::new(5);
+    let newer = |mut it: AgentInfo| {
+        it.newer = "1.1.0".into();
+        it
+    };
+    w.all.iter_mut().for_each(|it| it.agents = seven());
+    for at in [0, 1, 2, 3] {
+        w.all[at].agents[1] = newer(w.all[at].agents[1].clone());
+    }
+    w.all[1].agents[0] = newer(w.all[1].agents[0].clone());
+    w.all[2].agents[1].stuck = "Update it in its own app".into();
+    w.app.desk.look_again();
+    w.rest();
+    w.away(3);
+    assert_eq!(w.app.desk.updates_of("codex"), [0, 1]);
+    assert_eq!(w.app.desk.updates_of("claude"), [1]);
+    assert!(w.app.desk.updates_of("grok").is_empty());
+    assert_eq!(w.app.desk.updates(), ["claude", "codex"]);
+
+    w.app.ups.clear();
+    w.app.desk.renew_everywhere("codex");
+    w.rest();
+    let asked = w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Renew(it), .. } if it == "codex"));
+    assert_eq!(asked.count(), 2);
+    let on_its_way = Renewal {
+        agent: "codex".into(),
+        version: "1.0.0".into(),
+        newer: "1.1.0".into(),
+        renewing: true,
+        ..Renewal::default()
+    };
+    w.app.desk.hear(&crate::world::road(0), Down::Renewal(on_its_way));
+    w.away(3);
+    assert_eq!(w.app.desk.updates_of("codex"), [1]);
 }

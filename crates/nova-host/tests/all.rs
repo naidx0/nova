@@ -42,8 +42,10 @@ mod ended;
 mod ended_read;
 mod errands;
 mod fits;
+mod fork;
 mod goals;
 mod halts;
+mod hands;
 mod health;
 mod held;
 mod helpers;
@@ -60,6 +62,7 @@ mod logs;
 mod loops;
 mod meetings;
 mod memory;
+mod mends;
 mod models;
 mod newest;
 mod now;
@@ -81,6 +84,8 @@ mod routines;
 mod routines_storm;
 mod said;
 mod servers;
+mod signed;
+mod signed_agents;
 mod skills;
 mod skills_gone;
 mod skills_own;
@@ -104,6 +109,7 @@ mod waiting;
 mod whereabouts;
 mod windows;
 mod works;
+mod worn;
 
 #[test]
 fn every_file_is_in_it() {

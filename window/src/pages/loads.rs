@@ -160,10 +160,10 @@ fn ways(doc: &mut Document, at: NodeId, thing: ThingId, load: &Load, alone: bool
                 <button class="act page-way" data-does="stop" on:click={press(move |n| stop(n, thing))}>"Stop"</button>
             }
             if alone && load.state == Download::Stopped {
-                <button class="act page-way" data-does="again" on:click={press(move |n| seen(n).with(thing, Pages::reload))}>"Try again"</button>
+                <button class="act page-way" data-does="again" on:click={press(move |n| seen(n).with(thing, Pages::reload))}>"Retry"</button>
             }
             if !alone && load.state == Download::Stopped {
-                <button class="act page-way" data-does="again" on:click={press(move |n| again(n, thing))}>"Try again"</button>
+                <button class="act page-way" data-does="again" on:click={press(move |n| again(n, thing))}>"Retry"</button>
             }
             if !alone { <button class="icon" title="Close" aria-label="Close" on:click={press(move |n| _ = done(n, thing))}><i:x/></button> }
         </span>

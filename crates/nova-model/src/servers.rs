@@ -206,6 +206,8 @@ pub const WANTS_KEY: &str = "The API key is missing or wasn't accepted.";
 pub const NO_SIGN_IN: &str = "It doesn't support sign-in from Nova. Add an API key.";
 pub const NO_REGISTER: &str = "It doesn't allow sign-in from Nova. Add an API key.";
 pub const NO_KEY: &str = "is no longer saved on this computer. Add it again.";
+/// The same of a mailbox.
+pub const NO_PASSWORD: &str = "The password is no longer saved. Enter it again.";
 pub const NO_PROGRAM: [&str; 2] = ["Program not found: ", "."];
 /// The same from hosts that are older.
 const KEY_BEFORE: [&str; 3] = [
@@ -214,11 +216,17 @@ const KEY_BEFORE: [&str; 3] = [
     "It does not let Nova sign you in, so it needs a key.",
 ];
 const NO_KEY_BEFORE: &str = "is not in the key store of this computer any more. Add it again.";
+const NO_PASSWORD_BEFORE: &str = "Nova has no password for it any more.";
 const NO_PROGRAM_BEFORE: [&str; 2] = ["There is no program ", " here."];
 
 /// A key that is not there, or one that is not taken. To try once more with the same one gives the same answer.
 pub fn lacks_key(why: &str) -> bool {
     why == WANTS_KEY || why == KEY_BEFORE[0] || why.ends_with(NO_KEY) || why.ends_with(NO_KEY_BEFORE)
+}
+
+/// The password of a mailbox is not there.
+pub fn lacks_password(why: &str) -> bool {
+    [NO_PASSWORD, NO_PASSWORD_BEFORE].contains(&why)
 }
 
 /// Only another key helps, also where there is no way to sign in.

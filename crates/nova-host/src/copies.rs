@@ -3,7 +3,7 @@
 //! dies: the next look goes on from there.
 
 use crate::{
-    Host, acts, decisions, foreign, health, plans,
+    Host, acts, decisions, foreign, fork, health, plans,
     tools::{folder_of, refuse},
     turn::Order,
 };
@@ -28,14 +28,17 @@ pub const CLASH: &str = "Others changed the same lines, so your changes aren't i
 pub fn is_due(thing: &Thing, copy: &Copied) -> bool {
     match copy.is {
         Copying::ToCome => false,
-        Copying::There => !thing.busy() && copy.counted != rests(thing),
+        // Until its first message nothing can have changed there, and it has to lie there for that.
+        Copying::There => !thing.busy() && copy.counted != rests(thing) && !fork::is_fresh(thing),
         Copying::Goes(_) | Copying::Returns | Copying::Taken | Copying::Thrown => true,
     }
 }
 
-/// Since when it rests. As long as something it started still runs that is another time, so all is counted again after it.
+/// Since when it rests. As long as something it started still runs that is another time, so all is counted again after it. So is
+/// that of a fork that was put away.
 fn rests(thing: &Thing) -> Ms {
-    if thing.background.is_some() || thing.waits() { -thing.touched } else { thing.touched }
+    let since = thing.touched + Ms::from(thing.forked.is_some() && thing.settled);
+    if thing.background.is_some() || thing.waits() { -since } else { since }
 }
 
 pub fn stirs(news: &News) -> bool {
@@ -76,6 +79,20 @@ pub fn wants(w: &mut Write, thing: ThingId, who: Option<Who>) -> Result<()> {
     w.put_thing(it)
 }
 
+/// It goes into another project. Its copy is one of the old project, so that has to be empty, and the next one is of the new one.
+/// True: its program stood in the old one.
+pub fn moves(w: &mut Write, host: &Host, thing: ThingId, to: WorkspaceId, holds: bool) -> Result<bool> {
+    let Some(mut it) = w.thing(thing)?.filter(|it| it.workspace != to) else { return Ok(false) };
+    let Some(copy) = &it.copy else { return Ok(false) };
+    let there = copy.there();
+    if holds || copy.moves() || copy.waits() || there && it.busy() {
+        return refuse(NoCode::Late, "Apply or discard its changes first.");
+    }
+    it.copy = if host.no_copy(w, to)?.is_some() { None } else { Some(host.copied(w, thing, to)?) };
+    w.put_thing(it)?;
+    Ok(there)
+}
+
 /// What an agent hears of its copy when it begins.
 pub fn about(it: &Copied) -> String {
     let env = if it.no_env {
@@ -113,27 +130,60 @@ impl Host {
         Ok(Copied { folder: folder.display().to_string(), ..Copied::default() }.into())
     }
 
+    /// Whether something lies in its copy that is not in the project, also what nobody has counted yet.
+    pub fn holds_changes(self: &Arc<Self>, thing: ThingId) -> bool {
+        let _one = crate::lock(&self.copying);
+        let there = |it: &Thing| it.copy.as_ref().is_some_and(|copy| copy.there());
+        let it = self.write(Keep::Soon, |w| Ok(w.thing(thing)?.is_some_and(|it| there(&it))));
+        let at = self.copy_at(&thing.to_string());
+        it.unwrap_or(true) && self.changes.shelf.changed(&at).map_or(at.exists(), |it| it.0 > 0 || !it.1.is_empty())
+    }
+
     /// Right before an agent starts in one.
     pub fn makes_copy(self: &Arc<Self>, thing: ThingId) -> Result<()> {
         let _one = crate::lock(&self.copying);
         // What it changed before may still be on its way into the project.
         self.sees_to(thing)?;
         let Some(it) = self.write(Keep::Soon, |w| w.thing(thing))? else { return refuse(NoCode::Missing, GONE) };
-        let Some(copy) = it.copy.filter(|copy| !copy.there()) else { return Ok(()) };
+        let Some(copy) = it.copy.clone().filter(|copy| !copy.there()) else { return Ok(()) };
         // Many may have been ordered while there was room, and what is built in each takes as much as in the project.
         if health::free(&self.folder).is_ok_and(|free| free < self.limits.room) {
             return refuse(NoCode::Failed, TIGHT);
         }
-        let project = self.write(Keep::Soon, |w| folder_of(self, w, it.workspace))?;
-        self.changes.shelf.copy(&project, &self.copy_at(&thing.to_string()))?;
+        let at = self.copy_at(&thing.to_string());
+        let (project, first) =
+            self.write(Keep::Soon, |w| Ok((folder_of(self, w, it.workspace)?, fork::begins_in(w, &it)?)))?;
+        match first {
+            Some(first) => self.changes.shelf.copy_too(&self.copy_at(&first.to_string()), &at)?,
+            None => self.changes.shelf.copy(&project, &at)?,
+        }
+        // What the first one changed is in no project yet, and from here on it lies in this copy too.
+        let (changed, left) = if first.is_some() { self.changes.shelf.changed(&at)? } else { Default::default() };
         let has = |folder: &Path| folder.join(".env").exists();
         let copy = Copied {
             no_env: has(&project) && !has(Path::new(&copy.folder)),
             folder: copy.folder,
             is: Copying::There,
+            changed: changed as u32,
+            left,
             ..Copied::default()
         };
-        self.write(Keep::Disk, |w| w.change_thing(thing, |it| it.copy = Some(copy.into())))
+        // Meanwhile the person can have chosen that it works in the project itself. Then what lies there goes at the next look.
+        self.write(Keep::Disk, |w| {
+            w.change_thing(thing, |it| it.copy = it.copy.take().filter(|it| !it.there()).map(|_| copy.into()))
+        })
+    }
+
+    /// Nova ended between the press and the copy of a fork: it is made now and not with the first message.
+    pub fn makes_missing_copies(self: &Arc<Self>) {
+        let host = self.clone();
+        spawn_blocking(move || {
+            let all = host.write(Keep::Soon, |w| w.copied()).unwrap_or_default();
+            let misses =
+                |it: &&Thing| fork::is_fresh(it) && it.copy.as_ref().is_some_and(|copy| copy.is == Copying::ToCome);
+            // What fails is tried again with the first message, and said then.
+            all.iter().filter(misses).for_each(|it| _ = host.makes_copy(it.id));
+        });
     }
 
     /// Does what the rows want, and clears away what no row knows.
@@ -197,7 +247,9 @@ impl Host {
                 }
                 copy.taken = copy.taken.filter(|_| count == 0);
                 copy.left = left;
-                Ok(clash.is_empty() && count == 0 && copy.left.is_empty() && it.background.is_none())
+                // A fork keeps what it began with, also when it changed nothing of it yet.
+                let goes = took || it.forked.is_none() || it.settled;
+                Ok(goes && clash.is_empty() && count == 0 && copy.left.is_empty() && it.background.is_none())
             })
         };
         (copy.counted, copy.size) = (if returns { 0 } else { rests(&it) }, size(&at));

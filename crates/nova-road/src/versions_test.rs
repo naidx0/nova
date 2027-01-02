@@ -319,7 +319,9 @@ fn relayed(at: &Device, of: &Device) -> Option<bool> {
 #[tokio::test]
 async fn a_way_that_lost_an_answer_is_taken_again_after_something_large_came_through() {
     let (_relay, host, window) = two_and_a_relay().await;
-    let mut door = host.door();
+    let (mut door, log) = (host.door(), Arc::<Mutex<String>>::default());
+    let to = log.clone();
+    host.logs_to(Arc::new(move |words| *to.lock().unwrap() += &format!("{words}\n")));
     let offer = host.invite().await.expect("offer");
     let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
     let way = TransportAddr::Ip(window.sockets()[0]);
@@ -335,6 +337,8 @@ async fn a_way_that_lost_an_answer_is_taken_again_after_something_large_came_thr
     assert_eq!(first, Some(true), "answered on the way that lost an answer");
     until(|| relayed(&host, &window) == Some(false), "nobody took the direct way again").await;
     until(|| host.failed.ways().is_empty(), "a call may not come there again").await;
+    let again = "Connection from computer 1 is up, over the relay.\nConnection from computer 1 now goes direct.\n";
+    until(|| log.lock().unwrap().ends_with(again), "the log does not say so").await;
     tokio::join!(host.close(), window.close());
 }
 

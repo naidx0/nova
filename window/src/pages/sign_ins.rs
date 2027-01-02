@@ -350,7 +350,7 @@ pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> Option<NodeId
             Is::Opens => End::Works("Waiting for macOS"),
             Is::Comes => End::Works("Importing"),
             Is::Came(says) => End::Tick(String::new(), Some(says.clone())),
-            Is::Wrong(why) => End::More(vec![why.clone()], "Try again"),
+            Is::Wrong(why) => End::More(vec![why.clone()], "Retry"),
         },
         _ => return None,
     };

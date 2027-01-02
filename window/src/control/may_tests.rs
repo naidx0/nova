@@ -120,14 +120,14 @@ fn one_press_counts_for_all_six_from_their_next_words_on() {
 fn who_lets_agents_only_read_sees_that_until_they_choose_another() {
     let mut s = screen();
     s.window.nova.act(|d| d.let_agents(0, Rights::Reads));
-    begins(&mut s, "claude");
+    let id = begins(&mut s, "claude");
     hello(&mut s);
     opens(&mut s);
     assert_eq!(s.all(".may-one").len(), 4);
     assert!(s.says(".may-one.on").starts_with("Read-only"));
     s.press("#agents-may-asks");
     s.until("it is gone", |s| s.all(".may-one").len() == 3);
-    s.key(Key::Escape, Modifiers::default());
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(id)));
     s.run(300.0);
     here(&mut s);
     assert!(!s.says(MENU).contains("Read-only"), "{}", s.says(MENU));
@@ -276,17 +276,11 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
     };
     for (n, (agent, label, auto)) in SIX.into_iter().enumerate() {
         // The Undo of the one before lies outside of the settings, and a press there closes them.
-        super::open(&mut s.window.nova, super::List::Connected);
-        s.run(400.0);
-        s.home();
+        super::roster_tests::page(&mut s);
         let at = row(&s, label);
-        if s.all(&format!("#more-program-{at}")).is_empty() {
-            s.opens(&format!("#program-{at}"));
-            s.run(400.0);
-        }
-        s.press(&format!("#more-program-{at}"));
-        s.run(300.0);
-        s.choose("Permissions: default");
+        s.opens(&format!("#program-{at}"));
+        s.run(400.0);
+        s.press(&format!("#may-program-{at}"));
         s.run(400.0);
         let all = lines(&s);
         assert_eq!(all.len(), if auto { 4 } else { 3 }, "{all:?}");

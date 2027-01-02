@@ -93,6 +93,8 @@ pub struct Engine {
     pub starts: Vec<(ThingId, Option<HostId>)>,
     /// Which one goes on elsewhere, as which one, and where. No computer: it stays after all.
     pub left: Vec<(ThingId, ThingId, Option<HostId>)>,
+    /// Nobody gets a fork here.
+    pub no_fork: bool,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -171,6 +173,12 @@ pub struct Engine {
     pub carry_gone: bool,
     /// Skills that the person changed since they came.
     pub skills_changed: Vec<String>,
+    /// Where one is signed in there, and out of what. None: it is from before one could ask for that.
+    pub signed: Option<Signed>,
+    /// How often somebody told it what one signs out of.
+    pub outs_heard: usize,
+    /// What it names by itself as soon as it hears that one signs out of everything there.
+    pub names_all: Vec<SignOut>,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -257,6 +265,9 @@ impl Engine {
             carry_stuck: None,
             carry_gone: false,
             skills_changed: vec![],
+            signed: None,
+            outs_heard: 0,
+            names_all: vec![],
             given: HashMap::new(),
             full: false,
             batched: vec![],
@@ -276,6 +287,7 @@ impl Engine {
             asked_places: 0,
             starts: vec![],
             left: vec![],
+            no_fork: false,
             came: vec![],
             came_did: vec![],
             came_said: vec![],
@@ -423,6 +435,12 @@ impl Engine {
                 line.down.push_back(Down::Rows { rev, rows: rows.clone(), anew: false });
             }
         }
+    }
+
+    /// Everybody who watches hears where one is signed in there.
+    pub fn says_signed(&mut self) {
+        let Some(it) = &self.signed else { return };
+        self.lines.values_mut().filter(|it| it.watches).for_each(|line| line.down.push_back(Down::Signed(it.clone())));
     }
 
     pub fn space(&mut self, name: &str) -> WorkspaceId {
@@ -613,6 +631,7 @@ impl Engine {
                     line.down.push_back(Down::Rows { rev, rows: rows.into_iter().map(|(_, r)| r).collect(), anew });
                     anew = false;
                 }
+                line.down.extend(self.signed.clone().map(Down::Signed));
             }
             Up::Open { thing, since: asked, last } => {
                 let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
@@ -818,7 +837,11 @@ impl Engine {
                         let is = |it: &&brain::Talk| match look.which {
                             // What was sent stays there when it is cleared.
                             brain::Which::Open if look.way == Some(brain::MailWay::Sent) => it.mine,
-                            brain::Which::Open => matches!(it.stand, brain::Stand::New | brain::Stand::Seen),
+                            brain::Which::Open => {
+                                let all = !look.worth || !look.words.trim().is_empty();
+                                matches!(it.stand, brain::Stand::New | brain::Stand::Seen)
+                                    && (all || it.worth || it.waits)
+                            }
                             brain::Which::Later => it.stand == brain::Stand::Later,
                             brain::Which::Done => it.stand == brain::Stand::Done,
                         };
@@ -978,6 +1001,11 @@ impl Engine {
                             let all: Vec<_> = self.came.iter().filter(|it| it.waits).cloned().collect();
                             stirs = Some(Down::Waits(all));
                         }
+                        if let brain::AskBrain::Worth { talk, worth, .. } = it {
+                            for it in self.came.iter_mut().filter(|it| it.id == talk) {
+                                (it.worth, it.waits) = (worth, it.waits && worth);
+                            }
+                        }
                         Got::Inbox(match it {
                             brain::AskBrain::Do { .. } => brain::GotBrain::Did(self.came_did.len() as i64),
                             brain::AskBrain::Talk(id) | brain::AskBrain::Whole(id) => {
@@ -1014,6 +1042,7 @@ impl Engine {
                     | Get::Join { .. }
                     | Get::Online
                     | Get::Carry(_)
+                    | Get::Signed(_)
                     | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),
                 };
@@ -1177,6 +1206,19 @@ impl Engine {
                 self.starts.push((thing, at.map(|it| it.on)));
                 Outcome::Ok
             }
+            Act::Fork { id, from } => match thing(&self.file, from) {
+                Some(_) if self.no_fork => {
+                    let words = "This session has no finished answer yet.".into();
+                    Outcome::No(No { code: NoCode::Late, words })
+                }
+                Some(it) => {
+                    self.put(it.fork(id, 1, self.now));
+                    self.add(id, Body::Note(format!("Forked from {}", it.name)));
+                    Outcome::Ok
+                }
+                None => no(NoCode::Missing),
+            },
+            Act::InCopy { thing, on } => self.with(thing, |it| it.copy = on.then(Box::default)),
             Act::GoElsewhere { thing, new, on } => {
                 self.left.push((thing, new, on));
                 Outcome::Ok
@@ -1429,6 +1471,19 @@ impl Engine {
             Act::Recall(it) => {
                 self.write(vec![Fact::Memory(*it)], vec![]);
                 Outcome::Ok
+            }
+            Act::SignOuts(new) => {
+                self.outs_heard += 1;
+                match &mut self.signed {
+                    None => no(NoCode::Invalid),
+                    Some(it) => {
+                        let all = new.iter().any(|it| it.of == OutOf::All && it.on == self.me.id);
+                        let names = if all { std::mem::take(&mut self.names_all) } else { vec![] };
+                        it.outs = SignOut::last(it.outs.drain(..).chain(new).chain(names));
+                        self.says_signed();
+                        Outcome::Ok
+                    }
+                }
             }
             Act::Know(_) if self.old => no(NoCode::Invalid),
             Act::Know(it) => {
@@ -1896,6 +1951,7 @@ impl Link {
             | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
+            | Down::Signed(_)
             | Down::Renewal(_)
             | Down::ComesNewest
             | Down::Swaps

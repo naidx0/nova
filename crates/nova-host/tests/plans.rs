@@ -776,7 +776,7 @@ async fn what_the_card_of_its_thread_sets_going_the_step_goes_on_with() {
     shop.w.until("a card", |w| w.decisions.iter().any(|it| it.state == Decided::Open)).await;
     std::fs::remove_file(shop.at().join("signed-out")).unwrap();
     let card = shop.w.decisions.iter().find(|it| it.state == Decided::Open).unwrap().clone();
-    let again = card.choices.iter().position(|way| way.label == "Try again").unwrap() as u32;
+    let again = card.choices.iter().position(|way| way.label == "Send it again").unwrap() as u32;
     shop.w.ok(card.press(again).unwrap()).await;
     shop.over().await;
     assert_eq!((&*shop.step(0).came, shop.began(0)), ("Paid", 1));

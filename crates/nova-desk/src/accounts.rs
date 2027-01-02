@@ -235,13 +235,15 @@ impl Desk {
 
     /// Whoever was in there is so no more, whatever was heard of it. Nobody knows who is, until its program says it.
     pub fn has_gone(&mut self, h: usize, agent: &str) {
-        let info = self.hosts[h].agents.iter_mut().find(|it| it.name == agent);
-        info.into_iter().for_each(|it| it.signed_in = None);
+        if let Some(it) = self.hosts[h].agents.iter_mut().find(|it| it.name == agent) {
+            it.signed_in = None;
+            it.accounts.iter_mut().flat_map(|it| &mut it.all).for_each(|it| it.signed_in = None);
+        }
         self.another_is_in(h, agent);
     }
 
     /// What was asked before it is about the one before, and so is a check.
-    fn another_is_in(&mut self, h: usize, agent: &str) {
+    pub(crate) fn another_is_in(&mut self, h: usize, agent: &str) {
         self.asked.retain(|_, (at, asked)| *at != h || !matches!(asked, Asked::Agents));
         self.hosts[h].health.remove(&nova_model::health::Part::Agent(agent.into()));
         // All are looked at anew, and so each has its time again before nobody asks for it any more.

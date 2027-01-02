@@ -4,9 +4,10 @@ use super::*;
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 
+/// At its last step. What is said into the turn is read before the next one, so never.
 fn helpers() -> Screen {
-    let mut s = talk(&format!("{}run npm test\nwait", many(3).1));
-    s.until("its switch", |s| !s.all(".crew-switch").is_empty());
+    let mut s = talk(&format!("between\n{}run npm test\nwait", many(3).1));
+    s.until("its last step", |s| runs(s, 1, "Run tests") && !s.all(".crew-switch").is_empty());
     s.run(400.0);
     s
 }
@@ -76,16 +77,18 @@ fn escape_takes_no_message_back() {
     s.run(50.0);
     s.types("And then the letter");
     s.key(Key::Enter, Modifiers { primary: true, ..PLAIN });
-    s.run(1500.0);
-    let stood = s.each(".waits-line");
-    assert!(!stood.is_empty(), "{}", s.text());
+    let both = |s: &Screen| {
+        [":not(.waits-queued)", ".waits-queued"].map(|it| s.all(&format!(".waits-line{it}")).len()) == [1, 1]
+    };
+    s.until("one is on its way and one waits", both);
+    s.run(400.0);
     s.press(".crew-switch");
     s.over_nothing();
     s.until("it is open", is_open);
     s.key(Key::Escape, PLAIN);
     s.run(400.0);
     assert!(!is_open(&s) && !asks_stop(&s) && works(&s));
-    assert_eq!(s.each(".waits-line").len(), stood.len());
+    assert!(both(&s), "{}", s.text());
 }
 
 /// While one writes in a message that waits, Escape is for that one.

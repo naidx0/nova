@@ -73,7 +73,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     // It waits for a yes, so it stands there at once, and no line pretends to put it away.
     super::open(&mut s.window.nova, super::List::Appearance);
     s.run(300.0);
-    super::open(&mut s.window.nova, super::List::Agents);
+    super::open(&mut s.window.nova, super::List::Sessions);
     s.run(600.0);
     assert!(!s.says("#settings-more").contains("other programs"), "{}", s.says(".settings-page"));
     let says = s.says(".program-asks");

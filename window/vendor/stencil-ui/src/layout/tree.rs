@@ -564,6 +564,10 @@ pub(super) struct Tree<'a> {
 	/// While emitting: whether the subtree being written holds out-of-flow
 	/// boxes ([`BoxData::escapes`]).
 	pub escapes: bool,
+	/// Nova: while emitting, the first pass whose output may not be written
+	/// yet: this one, but for the boxes that [`place_layer_anchors`] writes
+	/// once for all passes of a flush.
+	since:       u64,
 	/// Block whose direct children land at uniform slot offsets, and its content
 	/// top.
 	rows:        Option<(NodeId, f32)>,
@@ -571,7 +575,8 @@ pub(super) struct Tree<'a> {
 
 impl<'a> Tree<'a> {
 	fn new(doc: &'a mut Document) -> Self {
-		Self { doc, escapes: false, rows: None }
+		let since = doc.layout.pass;
+		Self { doc, escapes: false, since, rows: None }
 	}
 
 	/// Unrounded layout of `id`.
@@ -1723,7 +1728,7 @@ impl<'a> Tree<'a> {
 			trace.emitted.push(n);
 		}
 		let data = &self.doc.nodes[n].layout.data;
-		if had_box && data.inner != self.doc.layout.pass && !data.escapes {
+		if had_box && data.inner < self.since && !data.escapes {
 			return;
 		}
 		let outer = std::mem::take(&mut self.escapes);
@@ -1754,9 +1759,8 @@ impl<'a> Tree<'a> {
 		// Nothing inside `n` was restyled, rebuilt or marked for layout this
 		// pass, and it had a box: its inline content stands as last emitted.
 		let settled = {
-			let pass = self.doc.layout.pass;
 			let data = &self.doc.nodes[n].layout.data;
-			had_box && data.built != pass && data.stamp != pass
+			had_box && data.built < self.since && data.stamp < self.since
 		};
 		let mut ifc_index = 0;
 		let count = self.doc.nodes[n].layout.data.children.len();
@@ -1817,7 +1821,7 @@ impl<'a> Tree<'a> {
 		// The children without boxes change only with `n`'s rebuild (a child
 		// list change, or a child or one past `display: contents`
 		// re-converted): else they stand as `n`'s last emission marked them.
-		if !had_box || self.doc.nodes[n].layout.data.built == self.doc.layout.pass {
+		if !had_box || self.doc.nodes[n].layout.data.built >= self.since {
 			self.hide_unboxed(n, n);
 		}
 		let escapes = std::mem::replace(&mut self.escapes, outer);
@@ -1833,14 +1837,14 @@ impl<'a> Tree<'a> {
 	/// items, whose output reads more than that. Its parent then skips it,
 	/// so moving one child of a box does not emit every sibling again.
 	fn stands(&self, c: NodeId, parent: NodeId) -> bool {
-		let pass = self.doc.layout.pass;
+		let since = self.since;
 		let l = &self.doc.nodes[c].layout;
 		let d = &l.data;
 		l.has_box
 			&& l.parent == Some(parent)
-			&& d.written != pass
-			&& d.inner != pass
-			&& d.stamp != pass
+			&& d.written < since
+			&& d.inner < since
+			&& d.stamp < since
 			&& !d.escapes
 			&& d.kind != Kind::Input
 			&& !self.doc.virtuals.contains_key(&c)
@@ -3668,6 +3672,12 @@ pub(crate) fn place_layer_anchors(doc: &mut Document) {
 	let mut notices = smallvec::SmallVec::<
 		[(NodeId, AnchorGeometry, fn(&mut Document, NodeId, AnchorGeometry)); 4],
 	>::new();
+	// Nova: a flush can take several passes, and [`Tree::emit_box`] leaves these
+	// boxes out of each. What an earlier one laid out in them is written here
+	// too: a row that came into the list of a sheet had no place, for as long
+	// as nothing else in that list changed.
+	let since = doc.layout.pass.min(doc.layout.placed + 1);
+	doc.layout.placed = doc.layout.pass;
 	if doc.layers.anchors.is_empty() {
 		return;
 	}
@@ -3676,6 +3686,7 @@ pub(crate) fn place_layer_anchors(doc: &mut Document) {
 	let root = doc.root();
 	let bounds = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, viewport);
 	let mut tree = Tree::new(doc);
+	tree.since = since;
 	for i in 0..tree.doc.layers.anchors.len() {
 		let (node, spec, sizing) = tree.doc.layers.anchors[i];
 		if !tree.doc.is_attached(node)

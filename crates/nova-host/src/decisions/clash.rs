@@ -55,6 +55,7 @@ pub fn knows(w: &mut Write, mut it: Memory) -> Result<()> {
     }
     let id = it.id;
     if it.gone() {
+        memory::leaves(w, id)?;
         w.unsays_memory(id)?;
     }
     back(w, &it, id)?;

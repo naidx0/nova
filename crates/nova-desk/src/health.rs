@@ -381,17 +381,26 @@ impl Desk {
     }
 
     /// The person does not want this one any more, on any computer of their own. One that is away hears of it when it is back.
-    pub fn take_out(&mut self, agent: &str) {
-        for h in self.own_with(agent) {
+    /// Where it was not out before, for the way back.
+    pub fn take_out(&mut self, agent: &str) -> Vec<usize> {
+        let all = self.own_with(agent);
+        let was = all.iter().copied().filter(|h| !self.is_out(*h, agent)).collect();
+        for h in all {
             self.choose_program(h, agent, Some(""));
         }
+        was
     }
 
     /// And wants it again, wherever it was taken out. Another program that they showed on one of them stays.
     pub fn take_in(&mut self, agent: &str) {
-        for h in self.own_with(agent) {
-            if self.is_out(h, agent) {
-                self.choose_program(h, agent, None);
+        self.take_in_at(&self.own_with(agent), agent);
+    }
+
+    /// The same on these alone.
+    pub fn take_in_at(&mut self, all: &[usize], agent: &str) {
+        for h in all {
+            if self.is_out(*h, agent) {
+                self.choose_program(*h, agent, None);
             }
         }
     }
