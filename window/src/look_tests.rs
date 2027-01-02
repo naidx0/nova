@@ -389,7 +389,7 @@ pub(super) fn six() -> Value {
         let models: Vec<_> =
             models.iter().map(|it| json!({"name": it, "efforts": ["low", "medium", "high", "xhigh"]})).collect();
         json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models,
-            "accounts": matches!(name, "claude" | "codex")})
+            "forks": matches!(name, "claude" | "codex" | "omp"), "accounts": matches!(name, "claude" | "codex")})
     };
     all.map(one).into()
 }
@@ -3535,9 +3535,10 @@ fn a_session_that_is_forked() {
         it.s.until("the other one", |s| s.window.nova.here().is_some_and(|it| it != first));
         let new = it.s.window.nova.here().unwrap();
         it.s.until("its line", |s| !s.all(".forked-from").is_empty());
+        assert_eq!(it.s.says(".forked-from"), "Forked from The total on the receipt", "it keeps all of it");
         it.shot("4-forked");
         if it.tells(&[".forked-from"]) {
-            it.shot("5-what-was-left-out");
+            it.shot("5-under-the-pointer");
         }
         it.leaves();
         it.listed("6-list");
@@ -3580,6 +3581,7 @@ fn a_session_that_is_forked() {
         it.s.say("/fork");
         it.s.until("a third one", |s| s.window.nova.here().is_some_and(|it| it != first && it != new));
         it.s.until("its line", |s| s.says(".forked-from").contains("while it was working"));
+        assert!(!it.s.says(".forked-from").contains("summary"), "its copy goes up to the last finished turn");
         it.shot("12-while-it-worked");
     });
 }

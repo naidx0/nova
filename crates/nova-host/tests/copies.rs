@@ -965,7 +965,11 @@ async fn without_git_or_without_room_a_fork_works_in_the_same_folder_and_says_so
     fs::write(shop.room.path().join("nova/tight"), "").unwrap();
     shop.kill().await;
     let new = shop.forks(shop.home, false).await;
-    assert!(shop.w.thing(new).copy.is_none() && left(&shop, new).contains("Not enough disk space"), "{}", left(&shop, new));
+    assert!(
+        shop.w.thing(new).copy.is_none() && left(&shop, new).contains("Not enough disk space"),
+        "{}",
+        left(&shop, new)
+    );
 }
 
 /// What the first one changed in its own copy is in no project yet. The fork has it, and brings it there by itself.
