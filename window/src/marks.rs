@@ -128,8 +128,8 @@ pub fn computer(it: computer::Kind) -> Icon {
     }
 }
 
-/// The mark of who makes an agent. The mark says which one it is, so nobody else gets one. It has the ink of the words that it
-/// stands beside, at every place.
+/// The mark of who makes an agent. The mark says which one it is, so nobody else gets one. Where it stands for one that helps it
+/// has the colour of its maker (`colour`), and else the ink of the words beside it.
 pub fn maker(agent: &str) -> Option<Icon> {
     Some(match agent {
         "claude" => Icon::Claude,
@@ -164,7 +164,43 @@ pub fn agent(agent: &str) -> Icon {
     maker(agent).unwrap_or(own)
 }
 
-/// The ink of its line in a chart, the one place where a colour tells makers apart.
+/// Whether who helps has the colour of its maker, at work and when it is done. With `false` all of them have one ink.
+const IN_THEIR_COLOURS: bool = true;
+
+/// The colour of one that helps, in every place.
+pub fn colour(agent: &str) -> &'static str {
+    match maker(agent) {
+        Some(_) if !IN_THEIR_COLOURS => "color: var(--words)",
+        _ => ink(agent),
+    }
+}
+
+/// The same drawing with a line round its shape, for what lies over another one: in the colour of the ground it parts them.
+pub fn edge(it: Icon) -> Option<Icon> {
+    Some(match it {
+        Icon::Claude => Icon::ClaudeEdge,
+        Icon::Codex => Icon::CodexEdge,
+        Icon::Gemini => Icon::GeminiEdge,
+        Icon::Antigravity => Icon::AntigravityEdge,
+        Icon::Grok => Icon::GrokEdge,
+        Icon::Cursor => Icon::CursorEdge,
+        Icon::Opencode => Icon::OpencodeEdge,
+        Icon::Omp => Icon::OmpEdge,
+        Icon::Devin => Icon::DevinEdge,
+        Icon::ServiceGithub => Icon::ServiceGithubEdge,
+        Icon::MessageSquare => Icon::MessageSquareEdge,
+        Icon::SmallAsks => Icon::SmallAsksEdge,
+        Icon::SmallDone => Icon::SmallDoneEdge,
+        Icon::SmallWrong => Icon::SmallWrongEdge,
+        Icon::SmallWaits => Icon::SmallWaitsEdge,
+        Icon::SmallLimit => Icon::SmallLimitEdge,
+        Icon::SmallStopped => Icon::SmallStoppedEdge,
+        Icon::Away => Icon::AwayEdge,
+        _ => return None,
+    })
+}
+
+/// The ink of whoever makes it, for its line in a chart and for one that helps.
 pub fn ink(agent: &str) -> &'static str {
     match agent {
         "claude" => "color: var(--claude)",

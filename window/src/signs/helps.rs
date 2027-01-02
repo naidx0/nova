@@ -1,19 +1,28 @@
-//! Who helps, wherever it stands: the icon of whoever makes the agent that it runs in. At work it is as bright as the words beside
-//! it, and dimmed while it has nothing in hand. Once something happened, a small mark at its foot says what.
+//! Who helps, wherever it stands: the icon of whoever makes the agent that it runs in, in the colour of that one and with nothing
+//! round it. A small sign at its foot says how it stands. Of several one lies over the other, and an edge along its own shape, in
+//! the colour of the row, parts the two.
 
-use nova_desk::{Far, Sign};
-use nova_model::Fares;
-use stencil_ui::{Document, NodeId, ui};
+use std::f32::consts::TAU;
+use std::sync::LazyLock;
 
+use nova_desk::{Far, Sign, words};
+use nova_model::{Fares, ThingId};
+use stencil_math::Affine2;
+use stencil_ui::gfx::{FillRule, Paint, Path, PathBuilder, Vec2};
+use stencil_ui::{Document, ExitTransition, NodeId, PaintCx, Painted, css::Property, ui};
+
+use super::cells::{EARLY, LAP, next};
+use super::{small, under};
 use crate::marks;
 use crate::start::Icon;
 
 /// How one that helps stands, as far as its sign says that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stands {
-    /// Also where only its name is said.
+    /// Only its name is said, or its step is still to come.
+    Named,
     Works,
-    /// Nothing was heard of it for a while, its computer is away, or its step is still to come.
+    /// Nothing was heard of it for a while.
     Rests,
     /// For a command, for room or for its own helpers.
     Waits,
@@ -25,22 +34,39 @@ pub enum Stands {
     Seen,
     Failed,
     Stopped,
+    /// With its computer, or that does not answer.
+    Asleep,
+}
+
+/// The small sign at its foot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Small {
+    /// An arc that goes round.
+    Runs,
+    Is(Icon),
 }
 
 impl Stands {
-    /// Its class, and the class of the mark with that.
-    fn looks(self) -> (&'static str, Option<(&'static str, Icon)>) {
+    /// All that is different from one to the next: its class, the small sign with the class of that, and the words for it. Those
+    /// stand under the pointer, and whoever hears a pile hears them.
+    const fn looks(self) -> (&'static str, Option<(&'static str, Small)>, &'static str) {
         match self {
-            Self::Works => ("works", None),
-            Self::Rests => ("rests", None),
-            Self::Waits => ("rests waits", Some(("held", Icon::Waits))),
-            Self::Limit => ("rests limit", Some(("held", Icon::Limit))),
-            Self::Asks => ("asks", Some(("needs", Icon::Asks))),
-            Self::Done => ("done", Some(("sign-done", Icon::Done))),
-            Self::Seen => ("rests seen", Some(("held", Icon::Done))),
-            Self::Failed => ("failed", Some(("sign-wrong", Icon::Wrong))),
-            Self::Stopped => ("rests stopped", Some(("sign-stopped", Icon::Stopped))),
+            Self::Named => ("who-named", None, ""),
+            Self::Works => ("works", Some(("runs", Small::Runs)), words::AT_WORK),
+            Self::Rests => ("rests", None, "Quiet"),
+            Self::Waits => ("waits", Some(("held", Small::Is(Icon::SmallWaits))), "Waits"),
+            Self::Limit => ("limit", Some(("held", Small::Is(Icon::SmallLimit))), "At its limit"),
+            Self::Asks => ("asks", Some(("needs", Small::Is(Icon::SmallAsks))), "Needs you"),
+            Self::Done => ("done", Some(("sign-done", Small::Is(Icon::SmallDone))), "Done, new"),
+            Self::Seen => ("seen", Some(("sign-seen", Small::Is(Icon::SmallDone))), "Done"),
+            Self::Failed => ("failed", Some(("sign-wrong", Small::Is(Icon::SmallWrong))), "Failed"),
+            Self::Stopped => ("stopped", Some(("sign-stopped", Small::Is(Icon::SmallStopped))), "Stopped"),
+            Self::Asleep => ("asleep", Some(("sleeps", Small::Is(Icon::Away))), "Its computer is away"),
         }
+    }
+
+    pub const fn says(self) -> &'static str {
+        self.looks().2
     }
 }
 
@@ -72,7 +98,7 @@ impl Stands {
 impl From<Far> for Stands {
     fn from(it: Far) -> Self {
         match it {
-            Far::ToCome => Self::Rests,
+            Far::ToCome => Self::Named,
             Far::Works => Self::Works,
             Far::Waits => Self::Asks,
             Far::Done => Self::Done,
@@ -91,7 +117,7 @@ impl From<Sign> for Stands {
             Sign::Stopped => Self::Failed,
             Sign::Waits => Self::Waits,
             Sign::Limit => Self::Limit,
-            Sign::None | Sign::Seen => Self::Rests,
+            Sign::None | Sign::Seen => Self::Named,
         }
     }
 }
@@ -103,26 +129,128 @@ struct Stood(Stands, bool);
 /// session. Nobody hears it: who it is and how it stands say the words beside it.
 pub fn helps(doc: &mut Document, at: NodeId, agent: &str, stands: impl Into<Stands>) -> NodeId {
     let stands = stands.into();
-    let (class, mark) = stands.looks();
+    sign(doc, at, agent, stands, Some(stands.says()).filter(|it| !it.is_empty()), false)
+}
+
+/// `over`: it lies over another one, so its shape has an edge, and that of its small sign too.
+fn sign(doc: &mut Document, at: NodeId, agent: &str, stands: Stands, title: Option<&str>, over: bool) -> NodeId {
+    let ((class, small, _), is) = (stands.looks(), marks::agent(agent));
+    let edge = |it| marks::edge(it).filter(|_| over);
     let node = ui!(retain doc, at =>
-        <i class={format!("who {class}")} data-agent={agent.to_owned()} aria-hidden="true">
-            <i:{marks::agent(agent)} class="who-is"/>
-            if let Some((class, mark)) = mark { <i:{mark} class={format!("who-mark {class}")}/> }
+        <i class={format!("who {class}")} data-agent={agent.to_owned()} title={title.map(str::to_owned)} aria-hidden="true">
+            if let Some(edge) = edge(is) { <i:{edge} class="who-edge"/> }
+            <i:{is} class="who-is" style={marks::colour(agent)}/>
+            if let Some((class, small)) = small {
+                <span class={format!("who-mark {class}")}>
+                    if let Small::Is(icon) = small {
+                        if let Some(edge) = edge(icon) { <i:{edge} class="who-edge"/> }
+                        <i:{icon} class="who-sign"/>
+                    } else { {|doc: &mut Document, at| runs(doc, at)} }
+                </span>
+            }
         </i>
     );
     // Nobody sees that of one that comes with it.
     let turned = doc
         .take_state::<Stood>(node)
-        .is_some_and(|Stood(was, turned)| turned || was.looks().1.map(|it| it.1) != mark.map(|it| it.1));
+        .is_some_and(|Stood(was, turned)| turned || was.looks().1.map(|it| it.1) != small.map(|it| it.1));
     doc.toggle_class(node, "who-turned", turned);
     doc.set_state(node, Stood(stands, turned));
     node
 }
 
-/// One of several, each with a ground of its own, so that one can lie over the other. The first is on top: whoever needs the
-/// person stands there, and the mark at its foot is never covered.
-pub fn piled(n: usize) -> String {
-    format!("--n: {n}; z-index: {}", 9usize.saturating_sub(n))
+/// At the foot of one at work: three quarters of a ring that go round. The sign of a session, with its corners and its cell, looks like a
+/// hexagon there, and nothing else. All have one clock, so many cost the pictures of one, and those are few. With less motion it
+/// stays and gets brighter and darker, as every other sign does.
+pub struct Runs;
+
+/// Milliseconds that one picture of it stays at least.
+const STAYS: f64 = 1000.0 / 12.0;
+
+/// The ring round 0, in the width of its place.
+static RING: LazyLock<Option<Path>> = LazyLock::new(|| {
+    const LAST: usize = 36;
+    let at = |n: usize, far: f32| Vec2::from_angle(n as f32 / LAST as f32 * 0.75 * TAU) * far;
+    let edge: Vec<_> = (0..=LAST).map(|n| at(n, 0.46)).chain((0..=LAST).rev().map(|n| at(n, 0.28))).collect();
+    let mut path = PathBuilder::with_capacity(edge.len());
+    path.push_polyline(&edge, true);
+    path.finish()
+});
+
+impl Painted for Runs {
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        if !cx.in_view(cx.content) {
+            return;
+        }
+        let (calm, held, place) = (cx.doc.reduced_motion, under::holds(cx), cx.content.raw());
+        let breath = if calm { small::breathes(cx, held) } else { 1.0 };
+        let t = if calm { 0.0 } else { (held.unwrap_or(crate::pace::clock(cx.doc)) + EARLY) / 1000.0 };
+        let turn = (t.rem_euclid(LAP) / LAP) as f32 * TAU;
+        let middle = Vec2::new(place.x + place.w / 2.0, place.y + place.h / 2.0);
+        let to = Affine2::from_scale_angle_translation(Vec2::splat(place.w), turn, middle);
+        if let Some(ring) = &*RING {
+            let ink = cx.style.color(Property::Color).with_alpha(breath as f32);
+            cx.scene.fill_path(ring, FillRule::NonZero, to, &Paint::Solid(ink));
+        }
+        if !calm && !cx.doc.occluded() && held.is_none() {
+            let signs = crate::pace::signs(cx.doc);
+            cx.request_frame_at(next(t, signs / 1000.0, (STAYS / signs - 1e-3).ceil().max(1.0)) * 1000.0 - EARLY);
+        }
+    }
+}
+
+fn runs(doc: &mut Document, at: NodeId) -> NodeId {
+    let node = ui!(retain doc, at => <i class="glyph" aria-hidden="true"></i>);
+    if doc.painted::<Runs>(node).is_none() {
+        doc.set_painted(node, Runs);
+    }
+    node
+}
+
+/// So many stand beside each other at most. Of more there are two, and the number of the others.
+pub const MOST: usize = 3;
+
+/// How many of so many one sees, and how many more there are.
+pub fn split(all: usize) -> (usize, usize) {
+    let seen = if all > MOST { MOST - 1 } else { all };
+    (seen, all - seen)
+}
+
+/// One of several who help.
+pub struct One<'a> {
+    pub key: String,
+    /// The program that it runs in.
+    pub agent: &'a str,
+    pub stands: Stands,
+    /// What stands under the pointer before how it stands.
+    pub name: String,
+    pub thing: Option<ThingId>,
+}
+
+/// Where they stand, by the classes there: of all, of their signs, of each and of the number.
+pub type Place = [&'static str; 4];
+/// In the row of a session.
+pub const ROW: Place = ["crew", "", "crew-one", "crew-more"];
+/// Over the box.
+pub const BOX: Place = ["", "stack-signs", "waits-one", "stack-more"];
+/// In the head of a job in a talk that is folded.
+pub const HEAD: Place = ["", "job-pile", "", ""];
+
+/// All who help in one sign, for one, two, three and more of them. Each lies over the next, a third of which it covers, with an edge
+/// along its own shape. The first is on top: whoever needs the person stands there, and the sign at its foot is never covered.
+/// `more`: those that are not among `seen`, see `split`.
+pub fn together(doc: &mut Document, at: NodeId, [all, signs, one, number]: Place, seen: &[One], more: usize) -> NodeId {
+    let (many, over) = (seen.len(), seen.len() > 1);
+    ui!(retain doc, at =>
+        <span class={format!("together {all}")}>
+            <span class={format!("pile {signs}")} style={format!("--of: {many}")}>
+                for (n, it) in seen.iter().enumerate(), key = it.key.clone() {
+                    <span class={format!("pile-one {one}")} style={format!("--n: {n}; z-index: {}", 9usize.saturating_sub(n))} title={marks::listed(&[&it.name, it.stands.says()])} data-tab-thing={it.thing.map(|id| id.to_string())} exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| sign(doc, at, it.agent, it.stands, None, over)}</span>
+                }
+            </span>
+            if more > 0 { <span class={format!("pile-more digits {number}")}>{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
+        </span>
+    )
 }
 
 /// A step that nobody has yet, in a list that an agent keeps for itself: an open cell.

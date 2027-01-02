@@ -57,12 +57,24 @@ i svg {display:block;width:100%;height:100%}
 .stopped {width:15px;height:15px;mask-image:url(icons/x.svg);color:var(--alert)}
 /* The signs of the window. Solid: it is the person's turn. Open: it is not. */
 :is(.cell,.computer-is):empty {width:14px;height:14px;background:currentColor;mask:center/contain no-repeat}
-.who {position:relative;width:14px;height:14px}
-.who svg {stroke:none}
-.who:has(.cell) svg {opacity:.78;clip-path:polygon(0 0,100% 0,100% 52%,76% 50%,58% 62%,55% 80%,62% 100%,0 100%)}
-.who.rests svg {opacity:.5}
-.who>.cell:empty {position:absolute;right:-3px;bottom:-2px;width:9px;height:9px}
-.who.rests>.cell.done {color:var(--quiet)}
+.who {position:relative;width:14px;height:14px;color:var(--quiet)}
+.who[data-agent] {color:var(--ink)}
+.who[data-agent=claude] {color:#d97757}
+.who[data-agent=codex] {color:#c4cede}
+.who:is([data-agent=antigravity],[data-agent=gemini]) {color:#5c8cff}
+.who[data-agent=grok] {color:#d6d6d6}
+.who[data-agent] svg {stroke:none}
+.who:has(.foot,canvas) svg {clip-path:polygon(0 0,100% 0,100% 57%,87.5% 54.5%,71% 59%,59% 71%,54.5% 87.5%,57% 100%,0 100%)}
+.who>:is(.foot,canvas) {position:absolute;right:-3px;bottom:-3px;width:8px;height:8px}
+.foot {background:currentColor;mask:center/contain no-repeat;color:var(--quiet)}
+.foot.asks {mask-image:url(icons/small-asks.svg);color:var(--call)}
+.foot.done {mask-image:url(icons/small-done.svg);color:var(--good)}
+.foot.seen {color:var(--quiet)}
+.foot.wrong {mask-image:url(icons/small-wrong.svg);color:var(--alert)}
+.foot.stopped {mask-image:url(icons/small-stopped.svg)}
+.foot.limit {mask-image:url(icons/small-limit.svg)}
+.foot.waits {mask-image:url(icons/small-waits.svg)}
+.foot.asleep {mask-image:url(icons/away.svg)}
 .cell.asks {mask-image:url(icons/cell-asks.svg);color:var(--call)}
 .cell.done {mask-image:url(icons/cell-done.svg);color:var(--good)}
 .cell.error {mask-image:url(icons/cell-error.svg);color:var(--alert)}

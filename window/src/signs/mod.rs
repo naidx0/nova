@@ -13,7 +13,7 @@ mod players;
 mod small;
 mod still;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 pub mod under;
 
 use stencil_ui::{Document, ExitTransition, NodeId, color::Rgba, ui};
@@ -25,7 +25,7 @@ use crate::start::Icon;
 pub use cells::Cells;
 use cells::{Arc, Hexagon};
 pub use face::{Face, Form, Mood};
-pub use helps::{Stands, helps, nobody, piled};
+pub use helps::{BOX, HEAD, MOST, One, ROW, Stands, helps, nobody, split, together};
 use nova_desk::{Absent, Shape, Sign, words};
 use small::Dots;
 
@@ -62,6 +62,7 @@ pub fn at_work(doc: &Document) -> bool {
         doc.painted::<Dots>(it).is_some()
             || doc.painted::<Arc>(it).is_some_and(|it| !it.still)
             || doc.painted::<Hexagon>(it).is_some()
+            || doc.painted::<helps::Runs>(it).is_some()
             || doc.painted::<Cells>(it).is_some_and(|it| !it.still)
             || doc.painted::<Face>(it).is_some_and(|it| it.at_work())
     };

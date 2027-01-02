@@ -994,7 +994,7 @@ pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, feed: &str, about: &str
     if let Some(About::Need(need)) = nova_desk::went::about_of(about)
         && let Some(agent) = crate::control::inbox::asker(nova, At::Need(need))
     {
-        return signs::helps(doc, at, agent, signs::Stands::Works);
+        return signs::helps(doc, at, agent, signs::Stands::Named);
     }
     if feed.is_empty() {
         return ui!(retain doc, at => <span class="logo"><i:{Icon::Cell}/></span>);

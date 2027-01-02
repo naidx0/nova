@@ -101,7 +101,7 @@ pub fn signed(doc: &mut Document, at: NodeId) {
     if let Some(agent) = agent(doc, at) {
         doc.add_class(at, "helper-named");
         doc.set_attr(at, "title", "Go to its page");
-        let sign = crate::signs::helps(doc, at, &agent, crate::signs::Stands::Works);
+        let sign = crate::signs::helps(doc, at, &agent, crate::signs::Stands::Named);
         doc.insert_before(at, sign, first);
     }
     if to == COMES {

@@ -23,7 +23,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Passed, me: Option
         <span class="hop">
             // One that comes in has the sign of who sent it.
             match helper {
-                Some(id) => <span class="hop-who">{|doc: &mut Document, at| signs::helps(doc, at, nova.desk.provider(id), Stands::Works)}</span>,
+                Some(id) => <span class="hop-who">{|doc: &mut Document, at| signs::helps(doc, at, nova.desk.provider(id), Stands::Named)}</span>,
                 None => <span class="hop-who"><i:{if it.answer || comes { Icon::ArrowLeft } else { Icon::ArrowRight }}/></span>,
             }
             <span class="hop-names fades">{between}</span>
@@ -90,7 +90,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Talk) -> NodeId {
     let agent = nova.desk.provider(it.other);
     ui!(retain doc, at =>
         <span class="hop">
-            <span class="hop-who">{|doc: &mut Document, at| signs::helps(doc, at, agent, Stands::Works)}</span>
+            <span class="hop-who">{|doc: &mut Document, at| signs::helps(doc, at, agent, Stands::Named)}</span>
             <span class="hop-names fades">{nova.desk.name_then(it.other, newest.name)}</span>
             <span class="hop-line">
                 for (id, says) in [((newest.id, newest.answer), &*newest.line)], key = id { <span class="hop-says fades" exit={ExitTransition::class("bye")}>{says}</span> }
@@ -112,6 +112,14 @@ const PIECE: &str = "blocks";
 
 pub fn chosen_blocks(kept: &[(String, Vec<u8>)]) -> Vec<(nova_model::ItemId, bool)> {
     kept.iter().find(|it| it.0 == PIECE).and_then(|it| serde_json::from_slice(&it.1).ok()).unwrap_or_default()
+}
+
+/// Who stands in the head of a job that is folded: its words say how they stand.
+fn heads(agents: &[String]) -> Vec<signs::One<'_>> {
+    fn one(agent: &str) -> signs::One<'_> {
+        signs::One { key: agent.to_owned(), agent, stands: Stands::Named, name: String::new(), thing: None }
+    }
+    agents.iter().map(|it| one(it)).collect()
 }
 
 /// Those who help: a head and a line for each while they work, and the head alone when all are done. One alone is its line.
@@ -175,9 +183,7 @@ pub fn job(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId,
                     soon(doc, |n| n.keep(PIECE, serde_json::to_vec(n.desk.chosen_blocks()).ok()));
                 }}>
                     if !open {
-                        <span class="job-pile" class:piled={signs.len() > 1} aria-hidden="true">
-                            for (n, agent) in signs.iter().enumerate(), key = n { <span class="pile-one" style={signs::piled(n)}>{|doc: &mut Document, at| signs::helps(doc, at, agent, Stands::Rests)}</span> }
-                        </span>
+                        <span class="job-who" aria-hidden="true">{|doc: &mut Document, at| signs::together(doc, at, signs::HEAD, &heads(&signs), 0)}</span>
                     }
                     <span class="job-name digits fades">{&it.name}</span>
                     if let Some(asks) = &asks { <span class="job-asks digits">{asks}</span> }

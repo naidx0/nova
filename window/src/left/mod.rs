@@ -69,10 +69,6 @@ const MOST: usize = 40;
 const FEW: usize = 5;
 const MORE: usize = 10;
 
-/// So many of those who help have their sign in a row and over the box. With more of them it is one less, and how many more
-/// there are (decided 118).
-pub const SIGNS: usize = 3;
-
 /// Narrower than this the list has the class `slender`.
 pub const SLENDER: f32 = 232.0;
 
@@ -901,24 +897,24 @@ fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
     clock::tells(doc, at, then, move |ms| words::by_itself(then, then + ms, ahead))
 }
 
-/// One who helps, and how that goes. `away`: with the computer of the session, so nobody knows whether they still work.
-fn helper(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, fares: Fares, away: bool) -> NodeId {
+/// How one who helps stands. `away`: with the computer of the session, so nobody knows whether it still works.
+fn helper(fares: Fares, away: bool) -> Stands {
     let over = matches!(fares, Fares::Needs | Fares::Stopped { .. });
-    signs::helps(doc, at, nova.desk.provider(id), if away && !over { Stands::Rests } else { fares.into() })
+    if away && !over { Stands::Asleep } else { fares.into() }
 }
 
-/// Those who help, beside each other. They stand still: the one light is that in the name of the session.
+/// Those who help, one over the other.
 fn crew(doc: &mut Document, at: NodeId, nova: &Nova, all: &[(ThingId, Fares)], away: bool) -> NodeId {
-    let many = if all.len() > SIGNS { SIGNS - 1 } else { all.len() };
-    let more = all.len() - many;
-    ui!(retain doc, at =>
-        <span class="crew digits" class:piled={many > 1}>
-            for (n, (id, fares)) in all.iter().copied().take(many).enumerate(), key = id {
-                <span class="crew-one pile-one" style={signs::piled(n)}>{|doc: &mut Document, at| helper(doc, at, nova, id, fares, away)}</span>
-            }
-            if more > 0 { <span class="crew-more">{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
-        </span>
-    )
+    let (many, more) = signs::split(all.len());
+    let one = |&(id, fares): &(ThingId, Fares)| signs::One {
+        key: id.to_string(),
+        agent: nova.desk.provider(id),
+        stands: helper(fares, away),
+        name: nova.desk.thing(id).map_or_else(String::new, |it| it.name.clone()),
+        thing: None,
+    };
+    let seen: Vec<_> = all.iter().take(many).map(one).collect();
+    signs::together(doc, at, signs::ROW, &seen, more)
 }
 
 /// A session: at the left how it stands, then what it is about, and at the end the time. With two lines the project and the

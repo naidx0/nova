@@ -14,15 +14,17 @@ export function button(label, tap, cls = "") {
     item.onclick = tap
     return item
 }
-/** The sign of one that helps, the same as in the window: the icon of whoever makes its agent. What rests is dimmed, and a small
-    mark at its foot says what happened. */
+/** The sign of one that helps, the same as in the window: the icon of whoever makes its agent in the colour of that one, and at its
+    foot a small sign that says how it stands. */
+const STANDS = {asks:"asks", fresh:"done", seen:"done seen", stopped:"wrong", halted:"stopped", limit:"limit", waits:"waits", asleep:"asleep"}
 export function who(agent, state) {
-    const rests = ["waits", "halted", "seen"].includes(state), item = node("i", rests ? "who rests" : "who")
+    const item = node("i", "who"), known = Object.hasOwn(MAKERS, agent)
     item.ariaHidden = "true"
+    if (known) item.dataset.agent = agent
     // Only the drawings shipped with Nova, as below.
-    item.innerHTML = Object.hasOwn(MAKERS, agent) ? MAKERS[agent] : MAKERS[""]
-    const mark = state === "seen" ? "done" : SIGNS[state]
-    if (mark) item.append(node("i", "cell " + mark))
+    item.innerHTML = known ? MAKERS[agent] : MAKERS[""]
+    if (state === "working") item.append(logo(8, "ring"))
+    else if (Object.hasOwn(STANDS, state)) item.append(node("i", "foot " + STANDS[state]))
     return item
 }
 export function icon(name, cls = name) {

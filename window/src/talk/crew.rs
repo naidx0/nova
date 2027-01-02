@@ -12,7 +12,6 @@ use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
 
 use crate::float::Under;
-use crate::left::SIGNS;
 use crate::news::News;
 use crate::nova::{Nova, now};
 use crate::press::{Press, focus, hand, item, opens, press, soon, taken};
@@ -515,22 +514,27 @@ fn stack_of(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Helper], coun
     seen.sort_by_key(|it| (!it.asks, it.since, it.thing));
     // A tick that goes in a moment makes no number.
     let works = seen.iter().filter(|it| it.took.is_none()).count();
-    let signs = if works > SIGNS { SIGNS - 1 } else { SIGNS };
-    let more = seen.iter().skip(signs).filter(|it| it.took.is_none()).count();
-    seen.truncate(signs);
+    let most = if works > signs::MOST { signs::split(works).0 } else { signs::MOST };
+    let more = seen.iter().skip(most).filter(|it| it.took.is_none()).count();
+    seen.truncate(most);
     // Whoever needs the person is what the line is about then.
     let calls = all.iter().any(|it| it.asks || it.failed);
     let by =
         all.iter().filter(|_| !calls).filter(|it| !it.by.is_empty() && named(it).is_some()).max_by_key(|it| it.since);
     let next = all.iter().filter_map(|it| ticks(it).or_else(|| named(it))).reduce(f64::min);
+    let ones: Vec<_> = seen
+        .into_iter()
+        .map(|it| signs::One {
+            key: it.key(),
+            agent: &it.agent,
+            stands: stands(it),
+            name: marks::listed(&[&it.does, &it.by]),
+            thing: it.thing,
+        })
+        .collect();
     let node = ui!(retain doc, at =>
         <span class="helper-stack">
-            <span class="stack-signs" class:piled={seen.len() > 1} style={format!("--of: {}", seen.len())}>
-                for (n, it) in seen.into_iter().enumerate(), key = it.key() {
-                    <span class="waits-one pile-one" style={signs::piled(n)} title={(!it.by.is_empty()).then(|| marks::listed(&[&it.does, &it.by]))} data-tab-thing={it.thing.map(|id| id.to_string())} exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| sign(doc, at, it)}</span>
-                }
-            </span>
-            if counts && more > 0 { <span class="stack-more digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
+            {|doc: &mut Document, at| signs::together(doc, at, signs::BOX, &ones, if counts { more } else { 0 })}
             if let Some(it) = by { <span class="stack-by" exit={ExitTransition::class("bye")}>{&it.by}</span> }
         </span>
     );
@@ -774,17 +778,22 @@ pub fn over(doc: &mut Document, at: NodeId, failed: bool, stopped: bool) -> Node
 
 /// The icon of its provider, and how it stands. What its call says goes before what its own row does.
 pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
+    signs::helps(doc, at, &it.agent, stands(it))
+}
+
+/// How it stands, for its sign.
+fn stands(it: &Helper) -> Stands {
     let fares = it.fares(now());
     let stands = match fares {
         _ if it.asks => Stands::Asks,
         _ if it.took.is_some() && it.failed => Stands::Failed,
-        _ if it.away.is_some() && it.took.is_none() => Stands::Rests,
+        _ if it.away.is_some() && it.took.is_none() => Stands::Asleep,
         Fares::Waits | Fares::Stopped { failed: false } if it.limit => Stands::Limit,
         // What it changed in its copy waits for the person, and the words beside it say that.
         Fares::Needs if it.took.is_some() => Stands::Done,
         _ => fares.into(),
     };
-    signs::helps(doc, at, &it.agent, stands.told(it.fresh))
+    stands.told(it.fresh)
 }
 
 pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
@@ -865,22 +874,13 @@ struct Cell {
     to: Option<ThingId>,
     says: String,
     agent: String,
-    fares: Fares,
+    stands: Stands,
 }
 
 impl Cell {
     fn of(it: &Helper) -> Self {
         let says = marks::listed(&[&it.does, &does(it, None)]);
-        Self { to: it.thing, says, agent: it.agent.clone(), fares: it.fares(now()) }
-    }
-
-    fn sign(&self) -> (Icon, &'static str) {
-        match self.fares {
-            Fares::Needs => (Icon::Asks, "needs"),
-            Fares::Stopped { failed: true } => (Icon::Wrong, "sign-wrong"),
-            Fares::Done => (Icon::Done, "sign-done"),
-            _ => (marks::agent(&self.agent), "who-is"),
-        }
+        Self { to: it.thing, says, agent: it.agent.clone(), stands: stands(it) }
     }
 }
 
@@ -891,17 +891,12 @@ fn comb(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Cell]) -> NodeId 
     ui!(retain doc, at =>
         <div class="comb" style:--columns={all.len().div_ceil(ROWS)} role="group" aria-label="All of them"
             on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".comb-one", [&[Key::Left, Key::Up], &[Key::Right, Key::Down]])}>
-            for (i, (it, (sign, class))) in all.iter().map(|it| (it, it.sign())).enumerate(), key = i {
-                <button class="comb-one" class:rests={rests(it.fares)} style={format!("--column: {}; --row: {}", (i / ROWS) as f32 + if i % ROWS == 1 { 0.5 } else { 0.0 }, i % ROWS)}
-                    title={it.says.clone()} aria-label={it.says.clone()} disabled={it.to.is_none()} on:click={opens({ let to = it.to; move |n| if let Some(to) = to { helpers::shows(n, thing, to) } })}><i:{sign} class={class}/></button>
+            for (i, it) in all.iter().enumerate(), key = i {
+                <button class="comb-one" style={format!("--column: {}; --row: {}", (i / ROWS) as f32 + if i % ROWS == 1 { 0.5 } else { 0.0 }, i % ROWS)}
+                    title={it.says.clone()} aria-label={it.says.clone()} disabled={it.to.is_none()} on:click={opens({ let to = it.to; move |n| if let Some(to) = to { helpers::shows(n, thing, to) } })}>{|doc: &mut Document, at| signs::helps(doc, at, &it.agent, it.stands)}</button>
             }
         </div>
     )
-}
-
-/// It is not at work now: it waits, nothing was heard of it, or somebody stopped it.
-fn rests(it: Fares) -> bool {
-    matches!(it, Fares::Quiet | Fares::Waits | Fares::Aside | Fares::Stopped { failed: false })
 }
 
 /// How one that helps is ended alone.

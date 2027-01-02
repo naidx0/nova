@@ -128,22 +128,25 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* An unbroken command must shrink inside the row before it can wrap. The full command stays in the steps. */
 .tooltip::part(label) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .tooltip.rows::part(label) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-/* Who helps: the icon of whoever makes its agent, bright while it is at work and dimmed while it has nothing in hand. A small mark
-   at its foot says what happened. The icon is cut there, so both are clear on every ground, whatever is said there of its icons. */
+/* Who helps: the icon of whoever makes its agent, in the colour of that one, which `marks::colour` says. A small sign at its foot
+   says how it stands. The icon is cut there, so both are clear on every ground, whatever is said there of its icons. */
 .who { position: relative; display: block; width: 16px; height: 16px; }
-.who > .ico { position: absolute; margin: 0 !important; }
-.who > .who-is { color: var(--words); inset: 0; width: 100% !important; height: 100% !important; }
-.who > .who-is:has(+ .who-mark) { opacity: 0.78; clip-path: polygon(0 0, 100% 0, 100% 52%, 76% 50%, 58% 62%, 55% 80%, 62% 100%, 0 100%); }
-.who.rests > .who-is { opacity: 0.5; }
-.who > .who-mark { right: -3px; bottom: -2px; width: 62% !important; height: 62% !important; }
-.who > .who-mark.held { color: var(--words3); }
-.who-turned > .who-mark { animation: turns-to var(--turns) var(--lands); }
-/* Several of them, one over the other as faces are. A ground in the colour of the row and a thin line part them, for these fine
-   drawings alone are one blot. */
-.pile-one { flex: none; position: relative; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; }
+.who .ico { position: absolute; margin: 0 !important; }
+.who :is(.who-is, .who-sign) { inset: 0; width: 100% !important; height: 100% !important; }
+.who > .who-is:has(+ .who-mark) { clip-path: polygon(0 0, 100% 0, 100% 57%, 87.5% 54.5%, 71% 59%, 59% 71%, 54.5% 87.5%, 57% 100%, 0 100%); }
+.who > .who-mark { position: absolute; right: -2px; bottom: -2px; width: 50%; height: 50%; }
+.who-mark > * { position: absolute; inset: 0; width: 100% !important; height: 100% !important; }
+.who-mark:is(.held, .sign-seen, .sleeps) { color: var(--words3); }
+.who-mark.runs > .glyph { color: var(--words2); }
+.who-turned > .who-mark:not(.runs) { animation: turns-to var(--turns) var(--lands); }
+@media (prefers-reduced-motion: reduce) { .who-turned > .who-mark { animation: none !important; } }
+/* Several of them, one over the other as faces are. Each has an edge in the colour of the row along its own shape. */
+.together, .pile { flex: none; display: flex; align-items: center; }
+.pile-one { flex: none; position: relative; width: 14px; height: 14px; }
+.pile-one + .pile-one { margin-left: -2px; }
 .pile-one > .who { width: 14px; height: 14px; }
-.piled > .pile-one { background: var(--ground, var(--page)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ground, var(--page)) 82%, #fff); }
-@media (prefers-reduced-motion: reduce) { .who-turned > .who-mark { animation: none; } }
+.who .who-edge { inset: -25%; width: 150% !important; height: 150% !important; color: var(--ground, var(--page)) !important; }
+.pile-one:not(:last-child) .runs::before { content: ""; position: absolute; inset: -1px; border-radius: 50%; background: var(--ground, var(--page)); }
 .nobody { display: block; width: 16px; height: 16px; }
 .nobody svg { display: block; width: 100%; height: 100%; }
 .helper-ground { fill: none; stroke: var(--words); stroke-width: 1.6; stroke-linejoin: round; }

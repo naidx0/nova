@@ -90,7 +90,7 @@
 .line.bye .session { background: none; }
 .line.holds.bye { height: 0; padding-top: 0; overflow: visible; }
 
-.session { position: relative; height: var(--high); border-radius: var(--r-row); }
+.session { position: relative; height: var(--high); border-radius: var(--r-row); --ground: var(--lifts); }
 .session:hover { background: var(--raised); --ground: var(--raised); }
 .session.on { background: var(--chosen); --ground: var(--chosen); }
 .what { display: flex; flex-direction: column; justify-content: center; gap: 5px; width: 100%; height: 100%; padding: 0 12px 0 28px; border-radius: var(--r-row); }
@@ -202,7 +202,6 @@
 .unsent .ico { width: 14px; height: 14px; color: var(--row-works); }
 /* Who helps. Its ground is that of the row. */
 .crew { flex: none; display: flex; align-items: center; height: 14px; margin-right: -2px; transition: opacity var(--row) var(--lands); }
-.crew-one + .crew-one { margin-left: -6px; }
 .crew-more { margin-left: 5px; }
 .wants { color: var(--words); }
 .asks .wants { color: var(--ask-words); }

@@ -1204,7 +1204,7 @@ fn sign(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, talk: Option<&One>)
     if let Some(it) = talk {
         // What one of its own sessions wrote.
         if let Some(id) = it.thing.filter(|id| it.kind == Kind::Agent && nova.desk.nova() != Some(*id)) {
-            return signs::helps(doc, at, nova.desk.provider(id), signs::Stands::Works);
+            return signs::helps(doc, at, nova.desk.provider(id), signs::Stands::Named);
         }
         let name = nova.desk.came().feed(&it.feed).map_or("", |it| &it.name);
         return came::logo(doc, at, &it.feed, it.kind, name);
@@ -1221,7 +1221,7 @@ fn sign(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, talk: Option<&One>)
         _ => match is {
             // That it asks says the head for all of them, and what else came of it the mark at its foot.
             Is::Asks(asked) if let Some(agent) = inbox::asker(nova, asked) => {
-                let stands = inbox::went(nova, asked).map_or(signs::Stands::Works, Into::into);
+                let stands = inbox::went(nova, asked).map_or(signs::Stands::Named, Into::into);
                 signs::helps(doc, at, agent, stands)
             }
             // What failed is red here, too. That it asks says the head for all of them.
