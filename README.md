@@ -51,9 +51,9 @@ Open **Connections** and choose **Set up**. When you first start Nova, you can a
 
 ## What is in it
 
-- **Every agent in one place.** Sessions with seven agents, tabs and split view, and helpers that work for a session and report back.
+- **Every agent in one place.** Sessions with seven agents, tabs and split view, and helpers that work for a session and report back. Fork a session to try something else from the same point.
 - **You decide what they can do.** Ask before commands, Auto, or Bypass: for all of them, or for a single session. In Auto each agent decides what it asks about, so start with the first. What you allowed in an agent's own settings still runs without asking.
-- **A browser that you share with them.** You sign in to a site once and stay signed in. An agent asks before it uses that.
+- **A browser that you share with them.** You sign in to a site once and stay signed in. An agent asks before it uses that. It can also ask you to sign in with a password you saved, and it never sees that password.
 - **A canvas** on which you and an agent draw together.
 - **An inbox** for email, messages, tickets and questions from your agents.
 - **Routines** that run automatically at the times you set. If you let one read pages with your sign-ins, it can only read. If Nova can't read a link in an email, you only see its address.
