@@ -23,7 +23,7 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, atomic::Ordering},
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
@@ -526,13 +526,16 @@ impl Device {
         if self.relays.is_empty() {
             return incoming.await.ok();
         }
-        let way = TransportAddr::from(incoming.remote_addr());
+        let (way, began) = (TransportAddr::from(incoming.remote_addr()), SystemTime::now());
         let mut greeting = std::pin::pin!(incoming.into_future());
         let peer = tokio::select! {
             biased;
             peer = &mut greeting => peer,
             () = tokio::time::sleep(HEARD), if !way.is_relay() => {
-                self.failed.doubts(&way);
+                // When this computer slept in between, that says nothing of the way.
+                if began.elapsed().is_ok_and(|it| it < 6 * HEARD) {
+                    self.failed.doubts(&way);
+                }
                 greeting.await
             }
         };
@@ -878,47 +881,75 @@ impl Progress {
     }
 }
 
-/// The direct ways on which our answers got lost, until something large comes through there. A call can still reach us first on
-/// such a way, and answered there it would hang. With each: since when a call is left to the relay.
+/// A direct way on which calls are left to the relay for now. A call can still reach us first there, and answered there it would
+/// hang.
+struct Bad {
+    way: TransportAddr,
+    /// When it counts again by itself, and how long that is this time. Where an answer got lost it has to work first.
+    ends: Option<(Instant, Duration)>,
+    /// Since when a call there is left to the relay.
+    since: Option<Instant>,
+}
+
 #[derive(Default)]
-struct Failed(Mutex<VecDeque<(TransportAddr, Option<Instant>)>>);
+struct Failed(Mutex<VecDeque<Bad>>);
+
 impl Failed {
-    fn ways(&self) -> MutexGuard<'_, VecDeque<(TransportAddr, Option<Instant>)>> {
+    fn ways(&self) -> MutexGuard<'_, VecDeque<Bad>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// An answer got lost there.
     fn mark(&self, way: &TransportAddr) {
-        let mut ways = self.ways();
-        ways.retain(|(it, _)| it != way);
-        if ways.len() >= 64 {
-            ways.pop_front();
-        }
-        ways.push_back((way.clone(), None));
+        self.adds(Bad { way: way.clone(), ends: None, since: None });
     }
 
-    /// A greeting there was not done in time.
+    /// A greeting there was not done in time. Whoever called can have left in that moment. So the way counts again by itself, each
+    /// time a little later.
     fn doubts(&self, way: &TransportAddr) {
-        self.mark(way);
+        const LONGEST: Duration = Duration::from_secs(300);
+        let before = self.ways().iter().find(|it| it.way == *way).map(|it| it.ends);
+        let lasts = match before {
+            Some(None) => return,
+            Some(Some((end, lasted))) if end.elapsed() < LONGEST => (2 * lasted).min(LONGEST),
+            _ => Duration::from_secs(20),
+        };
+        self.adds(Bad { way: way.clone(), ends: Some((Instant::now() + lasts, lasts)), since: None });
+    }
+
+    fn adds(&self, bad: Bad) {
+        let mut ways = self.ways();
+        ways.retain(|it| it.way != bad.way);
+        if ways.len() >= 64 {
+            // What got lost says more than a greeting that was not done.
+            match ways.iter().position(|it| it.ends.is_some()) {
+                Some(at) => drop(ways.remove(at)),
+                None if bad.ends.is_some() => return,
+                None => drop(ways.pop_front()),
+            }
+        }
+        ways.push_back(bad);
     }
 
     fn works(&self, way: &TransportAddr) {
-        self.ways().retain(|(it, _)| it != way);
+        self.ways().retain(|it| it.way != *way);
     }
 
     /// The same call comes over the relay as well, a moment later. Who still calls here after two seconds in which the relay
     /// brought nobody has only this way, and one of their calls is let in.
     fn leaves_to_relay(&self, way: &TransportAddr) -> bool {
         const BRINGS: Duration = Duration::from_secs(2);
-        let mut ways = self.ways();
+        let (mut ways, now) = (self.ways(), Instant::now());
         if way.is_relay() {
-            ways.iter_mut().for_each(|(_, since)| *since = None);
+            ways.iter_mut().for_each(|it| it.since = None);
         }
-        let Some((_, since)) = ways.iter_mut().find(|(it, _)| it == way) else { return false };
+        let mut bad = ways.iter_mut().filter(|it| it.ends.is_none_or(|(end, _)| now < end));
+        let Some(Bad { since, .. }) = bad.find(|it| it.way == *way) else { return false };
         let waited = since.map(|at| at.elapsed());
         if waited.is_some_and(|it| it < BRINGS) {
             return true;
         }
-        *since = Some(Instant::now());
+        *since = Some(now);
         // So much later it is another call.
         waited.is_none_or(|it| it > 10 * BRINGS)
     }

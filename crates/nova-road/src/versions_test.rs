@@ -146,6 +146,7 @@ async fn an_address_of_its_own_is_no_proof_that_the_net_works() {
 async fn a_greeting_that_hung_sets_its_way_aside_for_a_while_only() {
     let way = |port| TransportAddr::Ip(SocketAddr::from(([192, 168, 1, 7], port)));
     let (slow, bad) = (way(4000), way(4001));
+    let relay = TransportAddr::Relay("https://relay.example".parse().expect("a relay"));
     let failed = Failed::default();
     let after = |s| tokio::time::sleep(Duration::from_secs(s));
     failed.mark(&bad);
@@ -157,6 +158,7 @@ async fn a_greeting_that_hung_sets_its_way_aside_for_a_while_only() {
             assert!(failed.leaves_to_relay(&slow), "{round}: not for {lasts} s");
             after(1).await;
             assert!(!failed.leaves_to_relay(&slow), "{round}: for longer than {lasts} s");
+            assert!(!failed.leaves_to_relay(&relay));
             assert!(failed.leaves_to_relay(&bad), "there an answer got lost");
         }
         failed.works(&slow);
