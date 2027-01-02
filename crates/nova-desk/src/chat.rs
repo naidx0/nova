@@ -2388,19 +2388,21 @@ impl Chat {
                 let first = i.run.and_then(|_| after().find(|it| it.run == i.run));
                 let begins = first.map(|it| it.n);
                 let not_sent = matches!(&i.body, Body::Said(it) if it.sent == Sent::NotSent);
+                // A try of its own that was refused. What was done in it stays below the message that asked for it.
+                let tried = |end: &Item| matches!(&end.body, Body::Ended(it) if it.goes_on == Some(i.id) && it.reason.is_some());
                 // Where it was read. A message that came meanwhile stands behind it.
                 let read = |place: u64| {
                     let works = |n: &u64| self.at(*n).is_some_and(|it| !matches!(it.body, Body::Said(_)));
                     (i.n + 1..=place.min(self.end())).rev().find(works)
                 };
                 let behind = match i.run {
-                    _ if waits(i) => wait.then_some(u64::MAX),
+                    _ if waits(i) && !after().any(tried) => wait.then_some(u64::MAX),
                     _ if i.stands.is_some() => i.stands.and_then(read),
                     // It began nothing, so it stays before what was written behind it.
                     _ if not_sent && first.is_some_and(is_end) => None,
                     Some(_) => {
-                        let end =
-                            after().take_while(|it| it.run != i.run).filter(|it| is_end(it)).last().map(|it| it.n);
+                        let end = after().take_while(|it| it.run != i.run).filter(|it| is_end(it) && !tried(it)).last();
+                        let end = end.map(|it| it.n);
                         end.filter(|end| end + 1 == self.end() || begins.is_some())
                     }
                     None => None,
