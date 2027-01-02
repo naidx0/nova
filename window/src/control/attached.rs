@@ -87,7 +87,7 @@ pub fn turn(nova: &mut Nova) {
             post.send(move |n: &mut Nova| n.tell(format!("{why}{words}")));
         });
     } else {
-        nova.tell(format!("It lies on the other computer, in {}", short_path(&path)));
+        nova.tell(format!("It's on the other computer, in {}", short_path(&path)));
     }
 }
 

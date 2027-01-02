@@ -1718,7 +1718,7 @@ fn checks_that_end_show_by_themselves_and_a_silence_takes_nothing_away() {
     change(&s, "\"data\":{}", "\"data\":{},\"does\":\"out\"");
     s.jump(21.0);
     s.until("why not", |s| {
-        s.says(".ch-page .ch-pull").contains("May be out of date. The program gh is not signed in.")
+        s.says(".ch-page .ch-pull").contains("May be out of date. GitHub CLI (gh) isn't signed in.")
     });
     assert!(s.says(".ch-page .ch-pull").contains("Pay once") && s.all(".ch-page .ch-talk").len() == 3);
 }

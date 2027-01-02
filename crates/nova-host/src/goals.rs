@@ -10,7 +10,7 @@ use crate::{
 use nova_model::{
     AskId, Body, Call, CallState, Copied, Copying, Goal, ItemId, Kind, Mark, Ms, NoCode, Said, Stage, Thing, ThingId,
     Tool, Want, Who, Work, files,
-    goals::{Aim, BEGIN, GOAL},
+    goals::{Aim, BEGIN, BEGIN_BEFORE, GOAL},
     health::Span,
 };
 use nova_store::{Keep, Result, Write};
@@ -25,6 +25,9 @@ const BEHIND: &str = "goal";
 const LATER: &str = "Not now";
 const BACK: &str = "Undo that turn";
 const COUNTS: &str = "Keep the new check";
+/// The same two in a question that a Nova before 0.0.15 asked and nobody has answered yet.
+const BACK_BEFORE: &str = "Take that turn back";
+const COUNTS_BEFORE: &str = "It still counts";
 const MORE: &str = "20 more turns";
 const HERE: &str = "Stop here";
 /// How an agent hears of one, and of each turn. The pretend agent knows both.
@@ -130,9 +133,9 @@ pub fn answered(w: &mut Write, thing: ThingId, ask: ItemId, words: &str, by: &Wh
     goal.is = if began.is_some() { Stage::Works } else { Stage::Wished };
     let mut behind = began.unwrap_or_default();
     match words {
-        BEGIN => goal.is = Stage::Works,
-        BACK => (behind.undo, behind.again) = (true, true),
-        COUNTS => (behind.base, behind.best) = (None, None),
+        BEGIN | BEGIN_BEFORE | "begin" => goal.is = Stage::Works,
+        BACK | BACK_BEFORE => (behind.undo, behind.again) = (true, true),
+        COUNTS | COUNTS_BEFORE => (behind.base, behind.best) = (None, None),
         MORE => (goal.turns, goal.share, behind.again) = (goal.turn + 20, behind.used + 10, true),
         LATER | HERE => goal.is = Stage::Stopped,
         _ => {

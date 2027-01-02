@@ -297,6 +297,10 @@ impl Desk {
             all.unwrap_or_else(|| self.own_computers().into_iter().filter_map(known).collect())
         };
         all.retain(|it| Some(it.host) != on);
+        // The engine says it with the word that engines of every age know.
+        for why in all.iter_mut().filter_map(|it| it.why.as_mut()).filter(|it| *it == "away") {
+            *why = "offline".into();
+        }
         all
     }
 

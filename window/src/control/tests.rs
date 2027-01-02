@@ -3934,7 +3934,7 @@ fn an_agent_changes_a_setting_and_one_press_takes_it_back() {
     s.run(100.0);
     let set = |what: &str, to: &str| format!(r#"tool settings {{"what": "{what}", "to": "{to}"}}"#);
     s.say("tool settings {}");
-    s.until("all there is", |s| s.says(".row-answer").contains("size: Interface size in percent = 100 (80, 90"));
+    s.until("all there is", |s| s.says(".row-answer").contains("size: Interface size (%) = 100 (80, 90"));
     assert!(s.says(".row-answer").contains("agents-may: Agent permissions = Bypass"), "{}", s.says(".row-answer"));
     let thing = s.window.nova.here().unwrap();
     let rests = |s: &mut Screen| s.until("it rests", |s| !s.window.nova.desk.paper(thing).works);

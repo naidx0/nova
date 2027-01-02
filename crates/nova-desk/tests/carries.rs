@@ -330,7 +330,7 @@ fn what_lets_agents_do_more_comes_only_when_it_is_picked() {
     let now = |two: &Two, key: &str| two.app.desk.setting(key).unwrap().now;
     assert_eq!(now(&two, "visits"), "off");
     two.looks(more().into_iter().chain([missing(setting("size", "125"))]).collect());
-    assert_eq!(two.line(), bring("Interface size in percent"));
+    assert_eq!(two.line(), bring("Interface size (%)"));
     two.brings();
     assert_eq!((now(&two, "size"), now(&two, "visits")), ("125".into(), "off".into()));
     two.looks(more());
