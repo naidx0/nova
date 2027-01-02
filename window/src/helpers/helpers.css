@@ -52,7 +52,8 @@
   .helpers-line, .helpers-cols, .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) minmax(56px, 1fr) 62px; }
   .says-where :is(.helpers-cols, .helpers-line) { grid-template-columns: 20px var(--line-name) var(--line-on) minmax(56px, 1fr) 62px; }
   .helpers-cols > :nth-last-child(2) { display: none; }
-  .helpers-line { grid-template-rows: 18px 18px; row-gap: 0; }
+  .helpers-row { contain-intrinsic-height: 52px; }
+  .helpers-line { height: 52px; padding: 7px 10px; grid-template-rows: 18px 18px; row-gap: 2px; }
   .helpers-line > .helper-sign { grid-column: 1; grid-row: 1 / 3; }
   .helpers-line > .helpers-name { grid-column: 2; grid-row: 1; }
   .helpers-line > .helpers-model { grid-column: 3; grid-row: 1; }
@@ -69,7 +70,10 @@
 /* What one can do for it comes with the pointer, over the end of the line. */
 .helpers-starts { position: absolute; display: flex; align-items: center; top: 0; right: 0; height: 38px; padding: 0 10px 0 24px; border-radius: 10px; background: linear-gradient(var(--soft), var(--soft)), var(--kind); opacity: 0; pointer-events: none; }
 .helpers-row:hover > .helpers-starts, .helpers-starts:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
-@container pane (max-width: 640px) { .helpers-row:has(.helpers-starts):hover .helpers-waits { visibility: hidden; } }
+@container pane (max-width: 640px) {
+  .helpers-starts { height: 52px; }
+  .helpers-row:has(.helpers-starts):hover .helpers-waits { visibility: hidden; }
+}
 .act.bare.helpers-stop { width: max-content; margin: 4px 0 0 calc(20px + var(--line-gap)); }
 .helpers-none { margin: 0; padding: 8px 10px; font: var(--interface); color: var(--words3); }
 .helpers-passed { flex: 0 1 auto; font: var(--second); color: var(--words3); }

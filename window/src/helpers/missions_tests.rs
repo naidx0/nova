@@ -384,7 +384,9 @@ fn no_word_lies_over_a_sign_in_any_look() {
                     "{at} {says}: computer and Now stay separate: {on:?}, {below:?}"
                 );
                 assert!(word[1] <= time[0] && time[1] <= end[0] + end[2], "{at} {says}: {word:?}, then {time:?}");
-                assert_eq!(end[3], 38.0, "{at}: all are as high");
+                let pane_wide = s.rect(s.window.ui.closest(line, ".inside").unwrap())[2];
+                let want_high = if pane_wide <= 640.0 { 52.0 } else { 38.0 };
+                assert_eq!(end[3], want_high, "{at}: all are as high");
             }
             for pile in s.all(".helpers-of .pile") {
                 let head = s.window.ui.closest(pile, ".helpers-of").unwrap();
@@ -818,9 +820,10 @@ fn polish_rows_fit_on_both_sides_of_the_narrow_breakpoint() {
             let name = s.part(line, ".helpers-name");
             let now = s.rect(s.part(line, ".helpers-word"));
             let time = s.rect(s.part(line, ".helper-time"));
+            let want_high = if wide <= 640.0 { 52.0 } else { 38.0 };
             assert!(
-                now[2] > 60.0 && time[0] + time[2] <= row[0] + row[2] + 0.6,
-                "{wide}: Now {now:?}, Time {time:?}, row {row:?}"
+                (row[3] - want_high).abs() < 0.6 && now[2] > 60.0 && time[0] + time[2] <= row[0] + row[2] + 0.6,
+                "{wide}: row {row:?} (want h={want_high}), Now {now:?}, Time {time:?}"
             );
             assert!(!super::tests::cut(&mut s, name), "{wide}: the name stays whole");
         }
