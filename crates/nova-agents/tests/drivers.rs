@@ -3371,7 +3371,8 @@ async fn a_claude_that_does_not_say_how_small_its_memory_got_is_asked() {
     talk.holds(105).await;
     talk.shorten().await;
     let mut now = None;
-    while now.is_none() {
+    // The measurement may follow the turn's spending and end.
+    loop {
         match talk.next().await.unwrap() {
             Event::Shortened(it) => now = Some(it.now),
             Event::Ended(..) => break,
