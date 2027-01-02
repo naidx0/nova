@@ -125,9 +125,10 @@ fn act_kind(act: &Act) -> usize {
         Act::GoElsewhere { .. } => 77,
         Act::Bring { .. } => 78,
         Act::Fork { .. } => 80,
+        Act::InCopy { .. } => 81,
     }
 }
-const ACTS: usize = 81;
+const ACTS: usize = 82;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -256,6 +257,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         70 => Act::GoOn { thing, new: ThingId::new(), on: None },
         77 => Act::GoElsewhere { thing, new: ThingId::new(), on: Some(HostId(id)) },
         80 => Act::Fork { id: ThingId::new(), from: thing },
+        81 => Act::InCopy { thing, on: luck.to(2) == 0 },
         75 => {
             let at = StartAt { new: ThingId::new(), on: HostId(id) };
             Act::StartNow { thing, at: (luck.to(2) == 0).then_some(at) }

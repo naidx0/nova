@@ -246,6 +246,11 @@ pub enum Act {
         id: ThingId,
         from: ThingId,
     },
+    /// A fork in which nothing was said yet works in a copy of its project, or in the project itself.
+    InCopy {
+        thing: ThingId,
+        on: bool,
+    },
     /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.
     Batch {
         batch: crate::BatchId,
