@@ -111,6 +111,22 @@ fn what_is_said_in_a_fork_waits_until_that_is_there() {
     assert!(went(&it, |act| matches!(act, Act::Say { .. })));
 }
 
+/// Asked for before it is there its computer has nothing of it, and then tells only what is new: the line stood alone at the
+/// box, the talk came in over it, and now and then it all stayed down there.
+#[test]
+fn a_fork_is_opened_once_it_is_there() {
+    let mut it = Shop::new();
+    let new = it.app.desk.fork(it.first).unwrap();
+    it.app.act(&mut it.hosts);
+    let opens = |it: &Shop| {
+        it.app.ups.iter().filter(|up| matches!(up, nova_model::Up::Open { thing, .. } if *thing == new)).count()
+    };
+    assert_eq!(opens(&it), 0, "it is not there yet");
+    it.settle();
+    assert_eq!(opens(&it), 1);
+    assert!(it.app.desk.rows(new) > 0 && it.app.desk.around(new).loaded);
+}
+
 /// Who pressed it in the list stays in no empty tab, and hears why.
 #[test]
 fn a_fork_that_its_computer_refuses_leaves_no_tab() {
