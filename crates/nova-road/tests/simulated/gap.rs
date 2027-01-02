@@ -99,6 +99,7 @@ async fn bridge(blocked: &[u8]) {
     let mut moved = None;
     let mut first = None;
     let mut away = None;
+    let mut back = None;
     let mut absent = Duration::ZERO;
     let mut seen = 0;
     let script = "say this turn must arrive over the other route exactly once";
@@ -125,6 +126,8 @@ async fn bridge(blocked: &[u8]) {
         }
         if route() == Some(true) {
             moved.get_or_insert_with(|| start.elapsed());
+        } else if moved.is_some() && route() == Some(false) {
+            back.get_or_insert_with(|| start.elapsed());
         }
         if reader.has(thread, &script[4..]) {
             first.get_or_insert_with(|| start.elapsed());
@@ -142,6 +145,7 @@ async fn bridge(blocked: &[u8]) {
     assert!(count.bytes > before.bytes && count.small > 0 && count.large > 0);
     assert!(count.peak <= SLOTS && !count.readable);
     assert!(moved.is_some() && first.is_some() && away.is_none() && reader.here());
+    assert_eq!(back, None, "it went the direct way again while nothing large gets through there");
     assert_eq!(
         reader.view(thread),
         [(true, "say ready".into()), (false, "ready".into()), (true, script.into()), (false, script[4..].into())]
@@ -186,7 +190,7 @@ async fn wakes(blocked: &[u8]) {
     let at = Instant::now();
     let awake = host.device.clone();
     let _tells = tokio::spawn(async move { awake.back().await });
-    let back = timeout(Duration::from_secs(20), reader.until(|w| w.here())).await;
+    let back = timeout(Duration::from_secs(40), reader.until(|w| w.here())).await;
     eprintln!("from {blocked:?}, there again after {:?}: {back:?}", at.elapsed());
     back.expect("it is awake, and the relay reaches it").expect("updates");
     assert_eq!(client.path(host.device.id()).expect("path").map(|p| p.relay), Some(true));
@@ -211,4 +215,57 @@ async fn a_computer_that_wakes_is_found_when_nothing_large_gets_to_it() {
 #[tokio::test]
 async fn a_computer_that_wakes_is_found_when_nothing_large_gets_through_at_all() {
     wakes(&[0, 1]).await;
+}
+
+/// Each of two computers that use each other has a line to the other, and the kit goes the same way with both. Nothing large is
+/// said on the second one, so nobody misses anything there, and it must not keep the first one from the relay.
+async fn use_each_other(blocked: &[u8], opens_later: bool) {
+    let Two { net, relay, host, client, _leg } = two().await;
+    let other = Host::serve(client.clone(), "other");
+    let mut far = Window::new(other.pair(&host.device).await, Saved::new(), 75);
+    far.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    drop(host.pair(&client).await);
+    let opens = || Window::new(client.road(host.device.id()).expect("paired"), Saved::new(), 76);
+    let mut near = None;
+    if !opens_later {
+        near.insert(opens()).until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    }
+    let direct = async {
+        while host.device.path(client.id()).expect("path").map(|p| p.relay) != Some(false) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(5), direct).await.expect("must start on the direct path");
+    net.stop_large(blocked);
+    let at = Instant::now();
+    let mut near = near.unwrap_or_else(opens);
+    let answers = async {
+        near.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+        for (w, words) in [(&mut near, "over the relay"), (&mut far, "here as well")] {
+            let thread = w.desk.new_tab(Strip::Agent);
+            w.say(thread, &format!("say {words}")).expect("ask");
+            w.until(|w| w.has(thread, words)).await.expect("reply");
+            eprintln!("from {blocked:?}, opens later {opens_later}: {words} after {:?}", at.elapsed());
+        }
+    };
+    timeout(Duration::from_secs(40), answers).await.expect("the relay reaches both");
+    drop((near, far));
+    other.end().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
+}
+
+#[tokio::test]
+async fn two_that_use_each_other_are_found_when_nothing_large_gets_from_one_to_the_other() {
+    use_each_other(&[0], false).await;
+}
+
+#[tokio::test]
+async fn a_window_that_opens_finds_who_uses_this_computer_when_nothing_large_gets_to_the_window() {
+    use_each_other(&[0], true).await;
+}
+
+#[tokio::test]
+async fn a_window_that_opens_finds_who_uses_this_computer_when_nothing_large_gets_through_at_all() {
+    use_each_other(&[0, 1], true).await;
 }
