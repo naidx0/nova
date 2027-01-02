@@ -66,13 +66,14 @@ const TOO_LONG: [&str; 25] = [
     "conversation is too long",
 ];
 
-const SIGNED_OUT: [&str; 18] = [
+const SIGNED_OUT: [&str; 19] = [
     "grok login",
     "agy login",
     "devin auth login",
     "login expired",
     "not logged in",
     "not signed in",
+    "isn't signed in",
     "sign in again",
     "authentication required",
     "authentication_error",
@@ -87,7 +88,7 @@ const SIGNED_OUT: [&str; 18] = [
     "token revoked",
 ];
 
-const HISTORY: [&str; 25] = [
+const HISTORY: [&str; 27] = [
     "tool use concurrency",
     "tool_result",
     "tool_use",
@@ -110,7 +111,9 @@ const HISTORY: [&str; 25] = [
     "image was too large",
     "unsupported image",
     "not support image",
-    "pdf",
+    "pdf too large",
+    "pdf is password protected",
+    "pdf file was not valid",
     "input_schema",
     "invalid schema for function",
 ];
@@ -126,15 +129,24 @@ const SILENT: [&str; 13] = [
     "stream was malformed",
     "idle timeout",
     "idle_timeout",
-    "stalled",
+    " stalled",
     "stream disconnected",
     "responsestreamdisconnected",
 ];
 
+// What Nova itself says of these. Before 0.0.15 three of them were other words, and those still stand in stores and come from
+// older computers.
 const NO_MODEL: &str = "Your plan doesn't include this model, or it's no longer available.";
+const NO_MODEL_OLD: &str = "Your plan does not open this model, or it is gone.";
 const OFFLINE: &str = "No connection to the model. Is this computer online?";
 const OUT: &str = "You're signed out.";
 const OUT_OF: &str = "You're signed out of ";
+
+/// Whether one of these two was said.
+fn is_out(words: &str) -> bool {
+    let words = words.replacen("You are", "You're", 1);
+    words == OUT || words.starts_with(OUT_OF)
+}
 
 /// The number of a server where it only stands in words: "503 service unavailable", "API error (status 429 ..".
 fn answered(said: &str) -> Option<u64> {
@@ -167,13 +179,15 @@ impl Reason {
             _ if has(&["requires a newer version", "not supported in this version", "to the latest version"]) => {
                 Self::Newer
             }
-            _ if has(&["issue with the selected model", "model is not supported when using"]) || said == NO_MODEL => {
+            _ if has(&["issue with the selected model", "model is not supported when using"])
+                || [NO_MODEL, NO_MODEL_OLD].contains(&said) =>
+            {
                 Self::NoModel
             }
             _ if decisions::no_plan(said) => Self::NoPlan,
             _ if has(&["run /login", "claude auth login"]) => Self::SignedOut,
             // A key that somebody gave it in another way is no sign-in: what is said of it is right as it is.
-            _ if said.starts_with(OUT_OF) || ended(said).is_some() => Self::SignedOut,
+            _ if is_out(said) || ended(said).is_some() => Self::SignedOut,
             _ if has(&["api key", "api_key", "apikey"]) => Self::Other,
             _ if status == Some(401) || has(&SIGNED_OUT) => Self::SignedOut,
             None | Some(400 | 422) if has(&HISTORY) => Self::History,
@@ -225,9 +239,9 @@ impl Reason {
             Self::Silent => "The response broke off.".into(),
             Self::SignedOut => match ended(said) {
                 Some(plan) => format!("{OUT_OF}{}.", crate::service(plan)),
-                None if said.starts_with(OUT_OF) => said.into(),
+                None if is_out(said) => said.into(),
                 // Whether somebody was signed in before it does not say.
-                None if has(&["run /login", "auth login", "not logged in", "not signed in"])
+                None if has(&["run /login", "auth login", "not logged in", "not signed in", "isn't signed in"])
                     && !has(&["expired", "revoked"]) =>
                 {
                     OUT.into()
@@ -318,6 +332,7 @@ mod tests {
             (Some(401), "", Reason::SignedOut),
             (None, "Invalid API key \u{b7} Please run /login", Reason::SignedOut),
             (Some(401), "Incorrect API key provided", Reason::Other),
+            (None, "Grok Build isn't signed in. Sign in with its own app, then try again.", Reason::SignedOut),
             (Some(403), "Forbidden", Reason::Other),
             (None, "No API key found for my-own.\n\nUse /login, set an API key", Reason::Other),
             (None, "No API key found for anthropic.\n\nUse /login", Reason::SignedOut),

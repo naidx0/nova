@@ -368,6 +368,8 @@ impl Guest {
                     it.read = None;
                     // They come from what a command printed, with the command.
                     it.numbers.clear();
+                    // Why the account of the owner was refused is theirs.
+                    it.reason = None;
                     // It names the files of steps from before they came. Each step says for itself what it did.
                     it.plan = None;
                 }
