@@ -343,7 +343,8 @@ place of the 20 s in the table above.
   Packets with which the kit only tries a larger size do not count: a VPN that takes
   1,280 bytes loses those, and every word arrives.
 * Who lost an answer on a direct way sets that way aside. Later calls on it are left
-  to the relay. Where the relay brings nobody for two seconds, one of them is let in.
+  to the relay. Where the relay does not bring that computer for two seconds, one of
+  them is let in. Others who come meanwhile do not make those two seconds begin anew.
 * Most computers have two direct ways or more. Who missed an answer on one calls again,
   and that call can come first on another one that is as bad. So for five seconds after
   a loss the calls on all direct ways are left to the relay, those not yet known as bad
