@@ -195,7 +195,7 @@
 .answer .md .stacks table:not(.md-recs) tr { grid-template-columns: minmax(0, 1fr); padding: 9px 0; }
 .answer .md .stacks table:not(.md-recs) tr:first-child { padding-top: 0; }
 .answer .md .stacks table:not(.md-recs) td { display: flow-root; padding: 2px 0 2px 124px; text-align: left !important; }
-.answer .md .stacks table:not(.md-recs) td:first-child { padding-left: 0; font-weight: 500; }
+.answer .md .stacks table:not(.md-recs) td:first-child { padding-left: 0; font-weight: var(--found); }
 .answer .md .stacks td[data-head]::before { content: attr(data-head); float: left; width: 112px; margin-left: -124px; font: var(--second); line-height: 22px; color: var(--words3); }
 /* Advice or a guess: the colour that a choice has for it, and no star. */
 .answer .md .advice > em { display: block; padding-left: 13px; font-style: normal; color: var(--words); }
