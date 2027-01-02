@@ -314,7 +314,10 @@ fn the_small_list_of_a_plan_of_novas_says_what_failed_and_who_helps() {
     for sign in ["failed", "works"] {
         assert_eq!(s.all(&format!("{NEAR} .helper-is.{sign}")).len(), 1, "{sign}");
     }
-    assert_eq!(s.all(&format!("{NEAR} .plan-by")).len(), 2, "who does it, where that is somebody else");
+    // The logo that says how far it is says who does it too. It stands once in a row.
+    let signs = s.all(&format!("{NEAR} .plan-of-list .ico"));
+    let again: Vec<_> = signs.iter().filter(|&&it| s.window.ui.closest(it, ".plan-tick").is_none()).collect();
+    assert!(again.is_empty(), "{} more at the end of a row", again.len());
 }
 
 /// The page of a plan of Nova's has the same order, and says each thing once.
