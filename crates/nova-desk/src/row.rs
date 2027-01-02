@@ -744,6 +744,7 @@ impl Chat {
                 Is::Rest { steps: *steps, kinds: self.signs(kinds, wall), reads, about, open: *open }
             }
             Some(Made::Live(it)) => Is::Live { it, reads: shot(item).into_iter().collect() },
+            Some(Made::Shows(ended)) => Is::Made(ended),
             Some(Made::Saw(all)) => Is::Saw(all.iter().filter_map(|n| seen(self.at(*n)?)).collect()),
             Some(Made::Files(files, _)) => Is::Files(files),
             Some(Made::Job { away, open, .. }) => Is::Job { away: *away, open: *open },

@@ -36,6 +36,7 @@ fn did(what: What, thing: ThingId, name: &str) -> Body {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     })
 }
 

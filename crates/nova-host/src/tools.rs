@@ -3031,12 +3031,7 @@ impl Host {
                 drop(passes);
                 w.put_thing(it.clone())?;
                 self.uses(w, needed, thing, &mut it)?;
-                put_did(
-                    w,
-                    &me,
-                    ItemId::new(),
-                    Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
-                )?;
+                put_did(w, &me, ItemId::new(), opens(&it, !reads && !behind))?;
                 let gone = self.makes_room(w, needed, thing, it.id)?;
                 return Ok((it, true, gone));
             }
@@ -3053,12 +3048,7 @@ impl Host {
             };
             w.put_thing(it.clone())?;
             self.uses(w, needed, thing, &mut it)?;
-            put_did(
-                w,
-                &me,
-                ItemId::new(),
-                Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
-            )?;
+            put_did(w, &me, ItemId::new(), opens(&it, !reads && !behind))?;
             if wake {
                 crate::commands::begin(w, thing, id, turn, true)?;
             }
@@ -3880,6 +3870,12 @@ pub fn did_set(w: &mut Write, me: &Me, what: What, thing: Option<ThingId>, name:
     put_did(w, me, ItemId::new(), Did { set, ..step(what, thing, words::line(name)) })
 }
 
+/// It opened this, for the person or to work on it.
+pub fn opens(it: &Thing, shown: bool) -> Did {
+    let url = if shown { crate::made::address(&it.kind) } else { None };
+    Did { shown, url, ..step(What::Opened, Some(it.id), words::line(&it.name)) }
+}
+
 /// One that went well, and shows and changed nothing.
 pub fn step(what: What, thing: Option<ThingId>, name: String) -> Did {
     Did {
@@ -3895,6 +3891,7 @@ pub fn step(what: What, thing: Option<ThingId>, name: String) -> Did {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     }
 }
 

@@ -810,7 +810,10 @@ fn a_row_says_which_computer_has_still_to_sign_out() {
     it.goes_off(ATTIC);
     it.app.desk.sign_out(&shop, &[ATTIC]);
     it.rest();
-    assert_eq!(it.app.desk.says_later(&shop).as_deref(), Some("Signs out on Studio and Attic when they're back online"));
+    assert_eq!(
+        it.app.desk.says_later(&shop).as_deref(),
+        Some("Signs out on Studio and Attic when they're back online")
+    );
     it.comes_on(STUDIO);
     let says = it.app.desk.says_later(&shop);
     assert_eq!(says.as_deref(), Some("Signs out on Attic when it's back online, on Studio"));

@@ -289,7 +289,10 @@ fn the_way_to_the_end_and_what_is_kept_leave_the_figures_free() {
     let (mut s, _) = shop();
     s.say(&turn(12, &format!("A second tap is ignored now: {}.", named(4))));
     rests(&mut s, "A second tap");
-    s.until("the row", |s| !s.all(".made-one").is_empty());
+    s.until("the row", |s| !s.all(".made-more").is_empty());
+    // A result has its pin behind the right click, and the others have theirs beside them.
+    s.press(".made-more");
+    s.run(200.0);
     let keeps = s.all(".made-keeps")[1];
     press(&mut s, keeps);
     crate::talk::tests::later(&mut s);

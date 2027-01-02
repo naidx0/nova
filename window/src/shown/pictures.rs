@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use nova_desk::words::{file_link, shot};
-use nova_desk::{RowId, View, Weight};
+use nova_desk::{Part, RowId, View, Weight};
 
-use nova_model::ThingId;
+use nova_model::{ItemId, ThingId};
 use stencil_ui::gfx::Rect;
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ui};
 
@@ -71,9 +71,17 @@ pub struct Wants {
     pub dots: [u32; 2],
     /// It lies on another computer, and this answer names it: a later one can mean what was written there since.
     far: Option<(ThingId, RowId)>,
+    /// It is the result of a turn, and this is the place in its card.
+    card: Option<String>,
 }
 
 impl Wants {
+    /// What an agent on another computer made, for its card.
+    pub fn of_card(talk: ThingId, item: ItemId, path: &str, dots: [u32; 2], card: String) -> Self {
+        let row = RowId { item, part: Part::Made };
+        Self { path: path.into(), dots, far: Some((talk, row)), card: Some(card) }
+    }
+
     /// The session whose computer has it.
     pub fn talk(&self) -> ThingId {
         self.far.map_or(ThingId(Default::default()), |it| it.0)
@@ -167,9 +175,9 @@ pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, (thing, id): (ThingI
         let room = if doc.closest(shot, ".part-row").is_some() { IN_A_ROW } else { OF_TWO };
         let dots = room.map(|it| (it * files::fine(nova)) as u32);
         let wants = if nova.desk.is_here(thing) {
-            files::find(nova, thing, &name).map(|path| Wants { path, dots, far: None })
+            files::find(nova, thing, &name).map(|path| Wants { path, dots, far: None, card: None })
         } else {
-            Some(Wants { path: file_link(&name).0.into(), dots, far: Some((thing, id)) })
+            Some(Wants { path: file_link(&name).0.into(), dots, far: Some((thing, id)), card: None })
         };
         match wants.as_ref().map(|it| nova.see::<Shots>().0.get(it, nova.clock)) {
             None => fills(doc, shot, &Is::Gone),
@@ -278,6 +286,9 @@ pub fn is_there(nova: &mut Nova, wants: Wants, bytes: Vec<u8>) {
     let post = nova.post();
     std::thread::spawn(move || {
         let seen = kind(&bytes).and_then(|end| Seen::of(&bytes, end, u32::MAX).ok());
+        if let Some(card) = wants.card {
+            return post.send(move |n| files::came_from_afar(n, card, seen));
+        }
         let is = match seen {
             Some(it) => Is::There(Box::new(it.fitting(wants.dots.map(|it| it as f32)))),
             None => Is::Not("Can't read this image"),
@@ -288,16 +299,26 @@ pub fn is_there(nova: &mut Nova, wants: Wants, bytes: Vec<u8>) {
 
 /// Its own computer says so.
 pub fn is_gone(nova: &mut Nova, wants: Wants) {
-    came(nova, wants, Is::Gone);
+    is(nova, wants, Is::Gone);
 }
 
 pub fn is_not(nova: &mut Nova, wants: Wants, why: &'static str) {
-    came(nova, wants, Is::Not(why));
+    is(nova, wants, Is::Not(why));
+}
+
+fn is(nova: &mut Nova, wants: Wants, is: Is) {
+    match wants.card {
+        Some(card) => files::came_from_afar(nova, card, None),
+        None => came(nova, wants, is),
+    }
 }
 
 /// It did not come, and is asked for again when somebody sees its place.
 pub fn not_yet(nova: &mut Nova, wants: &Wants) {
-    nova.my::<Shots>().0.forget(wants);
+    match &wants.card {
+        Some(card) => files::not_yet_from_afar(nova, card),
+        None => _ = nova.my::<Shots>().0.forget(wants),
+    }
 }
 
 /// What it is by its first bytes, as the end of a name would say it. Nothing: it is no picture.

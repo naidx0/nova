@@ -819,8 +819,12 @@ async fn the_main_agent_is_always_there_and_stays() {
     w.ok(Act::Tidy { id, tidy: tidy(0, 6) }).await;
     assert_eq!(w.thing(nova).tidy, Some(tidy(0, 6)));
     // The order of what it knows, the same way.
-    let sorted =
-        |hand: &[&str], at| Sorted { by: SortedBy::Hand, hand: hand.iter().map(|it| (*it).into()).collect(), at, rev: 0 };
+    let sorted = |hand: &[&str], at| Sorted {
+        by: SortedBy::Hand,
+        hand: hand.iter().map(|it| (*it).into()).collect(),
+        at,
+        rev: 0,
+    };
     assert_eq!(w.no(Act::Panels { id: other, panels: sorted(&["shop"], 5) }).await, NoCode::Invalid);
     assert_eq!(w.no(Act::Panels { id, panels: sorted(&["x".repeat(2_000).as_str()], 5) }).await, NoCode::Invalid);
     for at in [5, 4] {

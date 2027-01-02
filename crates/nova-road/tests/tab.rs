@@ -1215,6 +1215,26 @@ async fn what_came_out_of_a_turn_is_live_once_on_the_phone_too() {
     );
 }
 
+/// What a turn was for is known to the phone, and only that of what it made.
+#[tokio::test]
+async fn the_result_of_a_turn_is_told_apart_on_the_phone_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 47);
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = tab::view(&win.desk)["current"].clone();
+    let text = "quiet notes.md # Tea\nquiet tea.html <h1>Tea</h1>\nsay The page is tea.html, and notes.md says why.";
+    win.press(json!({"action":"edit","thread":thread,"text":text}));
+    win.press(json!({"action":"send","thread":thread}));
+    win.until("what it made", |v| v["rows"].as_array().unwrap().iter().any(|it| it["made"].is_array())).await;
+    let screen = win.screen();
+    let made = screen["rows"].as_array().unwrap().iter().find(|it| it["made"].is_array()).unwrap()["made"].clone();
+    let main = |it: &Value| (it["name"].clone(), it["main"].clone());
+    let all: Vec<_> = made.as_array().unwrap().iter().map(main).collect();
+    assert_eq!(all, [(json!("tea.html"), json!(true)), (json!("notes.md"), json!(false))]);
+}
+
 /// A picture of more than a megabyte is a few kilobytes in the talk.
 #[tokio::test]
 async fn what_was_made_comes_small_and_one_after_the_other() {
@@ -1820,6 +1840,7 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: What::Looked,
             thing: None,
             name: name.into(),
@@ -1864,7 +1885,10 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     println!("ROWS {}", json!(rows));
     let step = rows.iter().find(|it| it["thing"] == "Build the project").unwrap();
     assert_eq!((&step["result"], &step["wrong"]), (&json!("exit 1"), &json!(true)));
-    assert_eq!(step["last"], "> build\nsrc/pay.ts:41:9 error TS2345: a word is no number\nFound 1 error.\nnpm ERR! code 1");
+    assert_eq!(
+        step["last"],
+        "> build\nsrc/pay.ts:41:9 error TS2345: a word is no number\nFound 1 error.\nnpm ERR! code 1"
+    );
     let made = rows.iter().find(|it| it["made"].is_array()).unwrap()["made"].as_array().unwrap();
     let is = |name: &str, n: u32| json!({"name":name, "kind":"Picture", "file":format!("/seen/{n}.png")});
     assert_eq!(made[..], [is("The list of the day", 2), is("The till, 50 s", 3), is("Charged twice", 4)]);
@@ -2063,6 +2087,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
         what: What::Asked,
         thing: Some(till),
         name: "Reads the till".into(),
@@ -2140,6 +2165,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: What::Helper,
             thing: Some(ThingId::new()),
             name: name.into(),
@@ -3083,6 +3109,7 @@ async fn the_phone_has_one_clock_for_a_turn_and_knows_a_finger_from_who_reads_fu
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
         no: None,
         picture: None,
         set: None,
@@ -3103,9 +3130,7 @@ async fn the_phone_has_one_clock_for_a_turn_and_knows_a_finger_from_who_reads_fu
     tab::reads(&mut phone.desk, thing, false, false, None);
     let now = phone.screen()["now"].clone();
     assert_eq!((&now[0], &now[1]), (&json!(10_000), &json!("Thinking")), "since the turn began");
-    let runs = |state| {
-        Body::Call(Call { tool: Tool::Run, target: "npm test".into(), state, ..Call::default() })
-    };
+    let runs = |state| Body::Call(Call { tool: Tool::Run, target: "npm test".into(), state, ..Call::default() });
     all[2] = runs(CallState::Running);
     hears(&mut phone, &all, true);
     let says = |phone: &mut Window, above, held| {
@@ -3121,12 +3146,14 @@ async fn the_phone_has_one_clock_for_a_turn_and_knows_a_finger_from_who_reads_fu
     tab::reads(&mut phone.desk, thing, false, false, None);
     let rests = phone.screen()["over"][0].as_f64();
     tab::reads(&mut phone.desk, thing, false, false, rests);
-    let fold = phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["fold"].is_string()).unwrap()["id"].clone();
+    let fold =
+        phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["fold"].is_string()).unwrap()["id"].clone();
     phone.press(json!({"action":"unfold","thread":thing,"row":fold}));
     let head = phone.screen()["rows"].as_array().unwrap().iter().find(|it| it["head"] == true).unwrap()["id"].clone();
     phone.press(json!({"action":"unfold","thread":thing,"row":head}));
     let rows = phone.screen()["rows"].clone();
-    let step = rows.as_array().unwrap().iter().find(|it| it["thing"].as_str().is_some_and(|it| it.contains("Receipts")));
+    let step =
+        rows.as_array().unwrap().iter().find(|it| it["thing"].as_str().is_some_and(|it| it.contains("Receipts")));
     assert_eq!(step.unwrap_or_else(|| panic!("{rows}"))["thread"], json!(other), "{rows}");
 }
 

@@ -1265,6 +1265,7 @@ fn the_line_over_the_box_says_no_step_that_stands_in_the_talk() {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     }));
     assert_eq!(now(&w), "Sending a message");
     w.0.app.desk.hand_at(thing, Hand::Away);
@@ -1483,6 +1484,7 @@ fn a_look_for_what_is_not_there_is_no_failure() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: None,
             name: "98516e".into(),
@@ -1586,6 +1588,7 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: tools::What::Asked,
             thing: Some(b),
             name: "Prices".into(),
@@ -1718,6 +1721,7 @@ fn an_answer_ends_its_question_and_stands_whole_and_what_waits_can_be_cancelled_
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: Some(thing),
             name: "Till".into(),
@@ -2451,6 +2455,7 @@ fn several_that_help_are_one_block_in_the_talk() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: tools::What::Helper,
             thing: Some(who[n]),
             name: "Then".into(),
@@ -2610,6 +2615,7 @@ fn a_block_counts_and_opens_only_what_was_said_with_those_in_it() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: tools::What::Helper,
             thing: Some(it),
             name: "Then".into(),
@@ -2798,6 +2804,7 @@ fn an_opened_turn_shows_what_counts_of_a_tool() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: tools::What::Looked,
             thing: None,
             name: name.into(),
@@ -3026,6 +3033,7 @@ fn what_was_decided_stands_between_the_chapters() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: tools::What::Helper,
             thing: Some(who[n]),
             name: "Then".into(),
@@ -3468,6 +3476,7 @@ fn what_an_agent_looked_at_is_behind_it_once_it_goes_on() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: tools::What::Looked,
             thing: None,
             name: "The till".into(),
@@ -3517,6 +3526,7 @@ fn a_look_whose_picture_is_still_to_come_has_its_place() {
                 sorted: None,
                 leads: None,
                 shown: false,
+                url: None,
                 what: tools::What::Looked,
                 thing: None,
                 name: "The till".into(),
@@ -3624,6 +3634,7 @@ fn a_turn_has_one_line_for_all_that_was_done_in_it() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: None,
             name: name.into(),
@@ -3731,6 +3742,7 @@ fn what_an_agent_opened_is_one_line_with_the_names_and_says_what_did_not_open() 
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing,
             name,
@@ -3827,6 +3839,7 @@ fn what_was_drawn_is_told_and_not_the_lines_of_its_file() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: None,
             name,
@@ -3897,6 +3910,7 @@ fn a_line_that_can_bring_something_back_stays_in_sight() {
             sign_in: None,
             leads: None,
             shown: false,
+            url: None,
             drew: Some(drew),
             sorted: None,
             what: tools::What::Drew,
@@ -3933,6 +3947,7 @@ fn a_line_of_pages_that_did_not_open_says_so() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: None,
             name: name.into(),
@@ -3971,6 +3986,7 @@ fn what_is_done_again_stands_in_each_place_where_it_was_done() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what: tools::What::Ran,
             thing: None,
             name: name.into(),
@@ -4408,6 +4424,7 @@ fn only_work_has_a_sign_at_its_end() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
         })
     };
     assert_eq!(ends(vec![helper(1), words()], Why::Done), (Some("Done".into()), None), "one helper");
@@ -4917,6 +4934,133 @@ fn one_server_is_one_thing_and_what_runs_stands_before_what_one_reads() {
     ended.made = made;
     let all = w.app.desk.made(t, item, &ended);
     assert_eq!(all.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["Training", "shop.png", "report.md", "song.mp3"]);
+}
+
+/// One thing of a turn is what the person is to look at, and it stands first. Most often there is none.
+/// What an agent shows stands there as soon as it does, the last of it alone. At the end it is what came out of the turn.
+#[test]
+fn what_is_shown_while_it_works_is_there_at_once_and_at_the_end_once() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Report");
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    let run = Some(RunId(w.all[0].id()));
+    let did = |url: Option<&str>, name: &str| {
+        Body::Did(tools::Did {
+            what: tools::What::Opened,
+            thing: None,
+            name: name.into(),
+            no: None,
+            picture: None,
+            sign_in: None,
+            set: None,
+            drew: None,
+            said: None,
+            sorted: None,
+            leads: None,
+            shown: url.is_some(),
+            url: url.map(str::to_owned),
+        })
+    };
+    let words = |it: &str| Body::Words { text: it.into(), done: true };
+    let add = |w: &mut World, body: Body| {
+        let it = w.all[0].item(t, run, body);
+        let id = it.id;
+        w.all[0].write(vec![], vec![it]);
+        w.rest();
+        id
+    };
+    // Where each stands, by its item, and what it is called there.
+    let all = |w: &World| -> Vec<(ItemId, String, bool)> {
+        let all = w
+            .app
+            .desk
+            .talk(t)
+            .filter_map(|it| if let Is::Made(ended) = it.is { Some((it.id.item, ended)) } else { None });
+        all.flat_map(|(id, it)| w.app.desk.made(t, id, it).into_iter().map(move |it| (id, it.name, it.main))).collect()
+    };
+    add(&mut w, words("I build the page."));
+    add(&mut w, did(None, "draft.html"));
+    assert!(all(&w).is_empty(), "what it works on is nobody's to look at");
+    let site = add(&mut w, did(Some("http://localhost:3000/"), "Bakery"));
+    assert_eq!(all(&w), [(site, "Bakery".into(), true)]);
+    add(&mut w, words("Now the prices."));
+    let rows = |w: &World| w.app.desk.talk(t).map(|it| it.id.item).collect::<Vec<_>>();
+    assert!(rows(&w).iter().position(|it| *it == site) < rows(&w).len().checked_sub(1), "the words come under it");
+    let file = add(&mut w, did(Some("file:///shop/prices.html"), "prices.html"));
+    assert_eq!(all(&w), [(file, "prices.html".into(), true)], "only the last of them");
+    add(&mut w, words("All of it is in prices.html."));
+    assert_eq!(all(&w).len(), 1);
+    let made = vec!["file:///shop/prices.html".to_owned()];
+    let end =
+        add(&mut w, Body::Ended(Ended { why: Why::Done, shown: made.first().cloned(), made, ..Ended::default() }));
+    assert_eq!(all(&w), [(end, "prices.html".into(), true)]);
+    // And all of it is the same for a window that comes only now.
+    assert_eq!(w.app.desk.talk(t).filter(|it| matches!(it.is, Is::Made(_))).count(), 1);
+}
+
+#[test]
+fn of_all_that_came_out_one_is_the_result_or_none() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Report");
+    let run = Some(RunId(w.all[0].id()));
+    let mut result = |words: &str, made: &[&str], shown: Option<&str>| {
+        let url = |it: &str| if it.contains("://") { it.to_owned() } else { format!("file:///shop/{it}") };
+        let made = made.iter().map(|it| url(it)).collect();
+        let ended = Ended { why: Why::Done, made, shown: shown.map(url), ..Ended::default() };
+        let mut item = ItemId(w.all[0].id());
+        for body in [Body::Words { text: words.into(), done: true }, Body::Ended(ended.clone())] {
+            let it = w.all[0].item(t, run, body);
+            item = it.id;
+            w.all[0].write(vec![], vec![it]);
+            w.rest();
+        }
+        let all = w.app.desk.made(t, item, &ended);
+        assert!(all.iter().skip(1).all(|it| !it.main), "one, and the first: {all:?}");
+        all.first().filter(|it| it.main).map(|it| it.url.rsplit('/').next().unwrap().to_owned())
+    };
+    let some = |it: &str| Some(it.to_owned());
+    // What it showed on purpose, whatever that is.
+    assert_eq!(result("See a1.html.", &["log.txt", "a1.html"], Some("log.txt")), some("log.txt"));
+    assert_eq!(result("See a2.html.", &["a2.html"], Some("old.txt")), some("old.txt"), "older than this turn");
+    // What one only reads or hears is none by itself.
+    assert_eq!(result("See b.md, b.csv and b.mp3.", &["b.md", "b.csv", "b.mp3"], None), None);
+    assert_eq!(result("Done.", &[], None), None);
+    // What runs or is a page goes before paper, and that before a drawing, a film and a picture.
+    let all = ["c.md", "c.png", "c.mp4", "c.stx", "c.pdf", "c.html"];
+    for n in (2..=all.len()).rev() {
+        assert_eq!(result("All of it.", &all[..n], None), some(all[n - 1]));
+    }
+    assert_eq!(result("It runs.", &["d.html", "http://localhost:3000/"], None), some("d.html"), "named first");
+    // Of two pages the first, and of pictures the last: one says what was before and then what is now.
+    assert_eq!(result("e1.html and e2.html.", &["e1.html", "e2.html"], None), some("e1.html"));
+    assert_eq!(result("before.png, after.png.", &["before.png", "after.png"], None), some("after.png"));
+    // A picture that stands in the words is not there once more.
+    assert_eq!(result("So it looks:\n\n![The shop](out/f.png)", &["out/f.png"], None), None);
+    assert_eq!(result("![It](<out/my g.png>) and g2.png", &["out/my%20g.png", "g2.png"], None), some("g2.png"));
+    // A later turn made it again, and there it is the live one.
+    assert_eq!(result("h.html", &["h.html"], None), some("h.html"));
+    let first = w.app.desk.talk(t).filter(|it| matches!(it.is, Is::Made(it) if it.made[0].ends_with("h.html"))).count();
+    assert_eq!(first, 1);
+}
+
+/// What the last words name only in a list of many files is a name among the others, and no card (#755, number 184).
+#[test]
+fn what_stands_only_in_a_list_of_many_is_no_result() {
+    let w = World::new(1);
+    let url = |it: &str| format!("file:///shop/{it}");
+    let made = ["index.html", "shop.png", "plan.pdf"].map(url).to_vec();
+    let first = |listed: &[&str], shown: Option<&str>| {
+        let listed = listed.iter().map(|it| url(it)).collect();
+        let ended = Ended { made: made.clone(), listed, shown: shown.map(url), ..Ended::default() };
+        let all = w.app.desk.made(ThingId::new(), ItemId::new(), &ended);
+        assert_eq!(all.len(), 3, "each of them can be opened");
+        all.iter().find(|it| it.main).map(|it| it.url.rsplit('/').next().unwrap().to_owned())
+    };
+    assert_eq!(first(&[], None).as_deref(), Some("index.html"));
+    assert_eq!(first(&["index.html"], None).as_deref(), Some("plan.pdf"), "a sentence names this one");
+    assert_eq!(first(&["index.html", "shop.png", "plan.pdf"], None), None);
+    assert_eq!(first(&["index.html"], Some("index.html")).as_deref(), Some("index.html"), "it showed it");
 }
 
 /// Two folders have a file of the same name, and what was only looked at has no lines.
@@ -9106,6 +9250,7 @@ fn a_helper_that_one_goes_on_without_is_no_failure_anywhere() {
                 sorted: None,
                 leads: None,
                 shown: false,
+                url: None,
                 what: tools::What::Helper,
                 thing: Some(it),
                 name: "One".into(),
@@ -9300,6 +9445,7 @@ fn those_who_help_stand_open_while_they_work_and_fold_when_all_are_done() {
                 sorted,
                 leads: None,
                 shown: false,
+                url: None,
                 what,
                 thing: Some(it),
                 name: "Then".into(),
@@ -9436,6 +9582,7 @@ fn one_block(many: usize) -> (World, ThingId, Vec<ThingId>) {
             sorted,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: Some(*it),
             name: "Then".into(),
@@ -9528,6 +9675,7 @@ fn only_the_line_of_the_helper_who_asks_needs_the_person() {
             sorted,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: Some(it),
             name: "Then".into(),
@@ -13326,6 +13474,7 @@ fn a_line_about_another_thread_goes_there() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: Some(t),
             name,
@@ -13451,6 +13600,7 @@ fn in_novas_talk_the_steps_stand_behind_one_line_and_what_it_does_now_is_said_in
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: None,
             name: name.into(),
@@ -17764,6 +17914,7 @@ fn looks_with_pictures_fold_into_one_row_newest_first() {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
             what,
             thing: Some(ThingId(page)),
             name: name.into(),

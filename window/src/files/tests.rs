@@ -17,16 +17,16 @@ use crate::tests::Screen;
 const REPORT: &str = "# The shop in winter\n\nWhat sold, and what did not.\n\n![How it went](chart.svg)\n\n## Numbers\n\n\
     | Month | Sold |\n|---|---|\n| October | 41 |\n| November | 58 |\n\n## Tea\n\nTea sold best. See [the numbers](sales.csv) and [Tea](#tea).\n\n\
     ```rust\nfn main() {\n    println!(\"tea\");\n}\n```\n\n## Cups\n\nCups did not.\n\n## Snow\n\nIt fell twice.\n\n## Doors\n\nThey stuck.\n\n## Next\n\nMore tea.\n";
-const CHART: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160"><rect width="480" height="160" rx="12" fill="#242424"/><path d="M24 120 L150 84 L280 96 L456 32" fill="none" stroke="#f5f5f5" stroke-width="4"/></svg>"##;
+pub(super) const CHART: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160"><rect width="480" height="160" rx="12" fill="#242424"/><path d="M24 120 L150 84 L280 96 L456 32" fill="none" stroke="#f5f5f5" stroke-width="4"/></svg>"##;
 const CUBE: &str = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\n\
     f 4 3 2 1\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n";
 
 /// A window with a talk in a project, whose agent said this about files that lie there.
-fn talk(says: &str, files: &[(&str, &[u8])]) -> (Screen, PathBuf) {
+pub(super) fn talk(says: &str, files: &[(&str, &[u8])]) -> (Screen, PathBuf) {
     talk_in(Screen::new(), says, files)
 }
 
-fn talk_in(mut s: Screen, says: &str, files: &[(&str, &[u8])]) -> (Screen, PathBuf) {
+pub(super) fn talk_in(mut s: Screen, says: &str, files: &[(&str, &[u8])]) -> (Screen, PathBuf) {
     let work = s.folder().join("shop");
     std::fs::create_dir_all(&work).unwrap();
     let work = nova_model::files::real(work).unwrap();
@@ -93,7 +93,7 @@ fn file(s: &Screen) -> ThingId {
     *s.window.nova.see::<Files>().open.keys().next().expect("a file is open")
 }
 
-/// How wide the small picture on its card is: that of a model is 264.
+/// How wide the small picture on its card is: that of a model is as wide as a result for a fine screen, 1360.
 fn wide(s: &Screen) -> Option<f32> {
     s.window
         .nova
@@ -434,17 +434,17 @@ fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
         d.choose_project(thing, project);
     });
     s.run(48.0);
-    s.say("edit notes.md # Mine\\n\nquiet chart.svg <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 480 160\"><rect width=\"480\" height=\"160\" fill=\"red\"/></svg>\nsay The chart is in chart.svg.");
+    s.say("edit notes.md # Mine\\n\nquiet sales.csv month,tea\nsay The numbers are in sales.csv.");
     s.until("the card", |s| !s.all(".made-one").is_empty());
     assert_eq!(s.all(".made-one").len(), 1, "{}", s.text());
-    assert_eq!(s.says(".made-name"), "chart.svg");
-    s.until("what it is and how large", |s| s.each(FACTS)[..].starts_with(&["Image".into(), "480 by 160".into()]));
+    assert_eq!(s.says(".made-name"), "sales.csv");
+    s.until("what it is and how large", |s| s.each(FACTS)[..].starts_with(&["Table".into(), "9 bytes".into()]));
     let (card, answer) = (s.one(".made"), s.one(".row-answer .answer p"));
     let (card, answer) = (s.rect(card), s.rect(answer));
     assert!(card[1] >= answer[1] + answer[3], "under the words");
     let told = s.one(".told");
     assert!(s.rect(told)[1] >= card[1] + card[3], "when and how long is the last of it");
-    s.until("its small picture", |s| !s.all(".made-shot").is_empty());
+    s.until("its small picture", |s| !s.all(".made-small > *").is_empty());
     let small = s.one(".made-small");
     assert_eq!(s.rect(small)[2..], [56.0, 36.0]);
     assert_eq!(card[3], 44.0, "one line, and it had that height before the picture came");
@@ -466,7 +466,7 @@ fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
     s.shot("made-signs");
     // A press opens it beside the talk, and one more goes there.
     s.press(".made-go");
-    s.until("the file", |s| !s.all(".file-stage").is_empty());
+    s.until("the file", |s| !s.all(".file-table-head .file-cell").is_empty());
     assert_eq!(s.all(".pane").len(), 2);
     s.press(".made-go");
     s.run(100.0);
@@ -474,12 +474,12 @@ fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
 }
 
 /// A server with a page, until it is told to end.
-struct Served {
-    port: u16,
+pub(super) struct Served {
+    pub(super) port: u16,
     ends: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-fn serves() -> Served {
+pub(super) fn serves() -> Served {
     serves_at(0)
 }
 
@@ -508,7 +508,7 @@ fn serves_at(port: u16) -> Served {
 
 impl Served {
     /// Nobody listens there any more when this is over.
-    fn end(&self) {
+    pub(super) fn end(&self) {
         self.ends.store(true, std::sync::atomic::Ordering::SeqCst);
         _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
         while std::net::TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
@@ -525,7 +525,7 @@ fn a_site_that_an_agent_serves_here_opens_beside_the_talk_with_one_press() {
     s.say(&format!("ran npm start => Listening on {}\nsay The shop runs at `{place}`.", site.port));
     s.until("the card", |s| !s.all(".made-one").is_empty() && !s.all(".told-end").is_empty());
     s.run(400.0);
-    assert_eq!((s.says(".made-name"), s.says(".made-kind")), ("Training".into(), place));
+    assert_eq!((s.says(".made-name"), s.says(".made-kind")), ("Training".into(), "Page".into()));
     let pages = |s: &Screen| s.window.nova.desk.things().filter(|it| matches!(it.kind, Kind::Page { .. })).count();
     s.press(".row-answer code");
     s.run(300.0);
@@ -550,12 +550,12 @@ fn five_addresses_of_one_server_are_one_line_that_says_when_nobody_answers_and_i
     s.run(100.0);
     assert_eq!(
         (s.all(".made-one").len(), s.says(".made-name"), s.says(".made-kind")),
-        (1, "Training".into(), format!("localhost:{at}"))
+        (1, "Training".into(), "Page".into())
     );
     assert!(s.all(".made-small > *").is_empty(), "no empty picture");
     site.end();
     s.until("that it stopped", |s| s.says(".made-kind") == "Stopped");
-    let (row, panes) = (s.one(".made"), s.all(".pane").len());
+    let (row, panes) = (s.one(".result"), s.all(".pane").len());
     assert_eq!(s.rect(row)[3], 44.0);
     s.press(".made-go");
     s.run(300.0);
@@ -577,7 +577,7 @@ fn parts(n: usize, end: &str) -> (Screen, PathBuf) {
 #[test]
 fn seven_things_are_two_previews_until_the_rest_are_requested() {
     // Keep a large batch compact until the reader opens it.
-    let (mut s, _) = parts(7, "svg");
+    let (mut s, _) = parts(7, "md");
     for wide in [1440.0, 640.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(200.0);
@@ -604,8 +604,8 @@ fn seven_things_are_two_previews_until_the_rest_are_requested() {
 #[test]
 fn a_batch_of_files_has_one_count_and_all_its_links_on_demand() {
     let files = [
-        ("tea.svg", CHART.as_bytes()),
-        ("milk.svg", CHART.as_bytes()),
+        ("tea.md", REPORT.as_bytes()),
+        ("milk.md", REPORT.as_bytes()),
         ("recipe.md", REPORT.as_bytes()),
         ("stock.csv", b"a,b\n1,2\n".as_slice()),
         ("bell.wav", b"RIFF".as_slice()),
@@ -618,25 +618,28 @@ fn a_batch_of_files_has_one_count_and_all_its_links_on_demand() {
     assert!(s.sees(NAMES).is_empty());
     s.press(".made-more");
     s.run(200.0);
-    assert_eq!(s.each(".made-name"), ["tea.svg", "milk.svg", "recipe.md", "stock.csv"]);
+    assert_eq!(s.each(".made-name"), ["tea.md", "milk.md", "recipe.md", "stock.csv"]);
     assert_eq!(s.sees(NAMES), ["bell.wav"]);
     assert!(s.sees(".made-more").is_empty());
     s.shot("files-expanded");
 }
 
-/// A page and a model stood there with a sign each, and the two pictures were behind "2 more".
+/// A page and a model stood there with a sign each, and the two pictures were behind "2 more". Now the page is the result, and of
+/// the rest a picture is the first.
 #[test]
 fn pictures_have_the_previews_before_anything_else() {
     let files = [("shop.html", b"".as_slice()), ("cube.obj", CUBE.as_bytes()), ("tea.svg", CHART.as_bytes())];
     let (mut s, _) = talk(&files.iter().map(|it| format!("[{0}]({0})", it.0)).collect::<Vec<_>>().join(" "), &files);
-    s.until("the previews", |s| s.all(".made-one").len() == 2);
-    assert_eq!(s.each(".made-name"), ["tea.svg", "shop.html"]);
+    s.until("the result", |s| s.says(".result .made-name") == "shop.html");
+    s.press(".made-more");
+    s.until("the previews", |s| s.all(".made .made-one").len() == 2);
+    assert_eq!(s.each(".made .made-name"), ["tea.svg", "cube.obj"]);
 }
 
 /// At the end of a talk that has more than the window shows, what one reads stays where it is.
 #[test]
 fn a_batch_opens_and_folds_and_the_words_over_it_stay() {
-    let names: Vec<_> = (1..=7).map(|n| format!("p{n}.svg")).chain((1..=5).map(|n| format!("n{n}.wav"))).collect();
+    let names: Vec<_> = (1..=7).map(|n| format!("p{n}.md")).chain((1..=5).map(|n| format!("n{n}.wav"))).collect();
     let files: Vec<_> = names.iter().map(|it| (&**it, CHART.as_bytes())).collect();
     let says = names.iter().map(|it| format!("[{it}]({it})")).collect::<Vec<_>>().join(" ");
     let mut s = Screen::new();
@@ -828,7 +831,8 @@ fn what_is_made_again_is_a_quiet_name_where_it_stood_and_leads_to_the_same() {
         s.until("both rows", |s| s.all(".row-made").len() == 2 && s.all(".made-old").len() == 1);
         s.run(200.0);
         assert_eq!((s.all(".made-one").len(), s.says(".made-old")), (1, name.to_owned()));
-        assert_eq!(s.each(FACTS).last().unwrap(), "1 change");
+        // A result says what it is and no more.
+        assert_eq!(s.each(FACTS).last().unwrap(), if name == "report.md" { "1 change" } else { "Image" });
         let old = s.all(".made-names")[0];
         assert_eq!(s.rect(old)[3], 28.0, "one line");
         s.press(".made-old");
@@ -863,17 +867,21 @@ fn a_file_that_is_gone_says_so_and_is_back_when_it_is_back() {
 fn the_small_picture_follows_when_the_file_is_written_again() {
     let sized = |wide: u32| CHART.replace("0 0 480 160", &format!("0 0 {wide} 160"));
     let (mut s, work) = talk(
-        "I made [tea.svg](tea.svg) and [cups.svg](cups.svg).",
-        &[("tea.svg", CHART.as_bytes()), ("cups.svg", CHART.as_bytes())],
+        "I made [tea.svg](tea.svg), [cups.svg](cups.svg) and [the shop](shop.html).",
+        &[("tea.svg", CHART.as_bytes()), ("cups.svg", CHART.as_bytes()), ("shop.html", b"<h1>Tea</h1>")],
     );
-    s.until("both pictures", |s| s.all(".made-shot").len() == 2 && s.each(".made-kind") == ["Image480 by 160"; 2]);
+    s.until("the rest", |s| !s.all(".made-more").is_empty());
+    s.press(".made-more");
+    s.until("both pictures", |s| {
+        s.all(".made-shot").len() == 2 && s.each(".made .made-kind") == ["Image480 by 160"; 2]
+    });
     let row = s.one(".made");
     let was = s.rect(row);
     s.run(300.0);
     writes(&work.join("tea.svg"), &sized(300));
     writes(&work.join("cups.svg"), &sized(200));
     s.until("both as they are now", |s| {
-        s.all(".made-shot").len() == 2 && s.each(".made-kind") == ["Image300 by 160", "Image200 by 160"]
+        s.all(".made-shot").len() == 2 && s.each(".made .made-kind") == ["Image300 by 160", "Image200 by 160"]
     });
     assert_eq!(s.rect(row), was, "nothing moves");
 }
@@ -993,10 +1001,12 @@ fn a_site_beside_the_talk_says_when_its_server_is_gone_and_comes_back_with_it() 
 #[test]
 fn a_paper_says_its_pages_and_a_picture_its_size() {
     let paper = b"%PDF-1.4\n1 0 obj << /Type /Pages /Count 2 >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page/Parent 1 0 R>> endobj";
-    for (name, bytes, says) in [("chart.svg", CHART.as_bytes(), "480 by 160"), ("paper.pdf", &paper[..], "2 pages")] {
-        let (mut s, _) = talk(&format!("I made [{name}]({name})."), &[(name, bytes)]);
-        s.until(says, |s| s.each(FACTS).last().is_some_and(|it| it == says));
-    }
+    // Beside the one result, which says what it is and no size.
+    let files = [("shop.html", b"<h1>Tea</h1>".as_slice()), ("chart.svg", CHART.as_bytes()), ("paper.pdf", &paper[..])];
+    let (mut s, _) = talk(&files.iter().map(|it| format!("[{0}]({0})", it.0)).collect::<Vec<_>>().join(" "), &files);
+    s.until("the rest", |s| !s.all(".made-more").is_empty());
+    s.press(".made-more");
+    s.until("both sizes", |s| s.each(FACTS) == ["Page", "Image", "480 by 160", "PDF", "2 pages"]);
 }
 
 /// The disk has it, so nothing is made a second time, and a file written again is another one.
@@ -2147,7 +2157,7 @@ fn while_blender_works_one_sees_the_picture_in_its_file_and_reads_why() {
     s.until("on the card too", |s| wide(s) == Some(16.0));
     std::fs::write(go, "").unwrap();
     s.until("the model", |s| !s.all(".file-solid .file-tools").is_empty());
-    s.until("the model on the card", |s| wide(s) == Some(264.0));
+    s.until("the model on the card", |s| wide(s) == Some(1_360.0));
 }
 
 #[cfg(unix)]
@@ -2259,7 +2269,7 @@ fn pictures() {
         s.picture(&folder.join(format!("{name}.png")));
         if name.ends_with(".blend") && s.window.nova.see::<Files>().blender.find().is_some() {
             s.until("the model that Blender makes", |s| !s.all(".file-solid .file-tools").is_empty());
-            s.until("the model on the card", |s| wide(s) == Some(264.0));
+            s.until("the model on the card", |s| wide(s) == Some(1_360.0));
             s.run(1_200.0);
             s.picture(&folder.join(format!("{name}-turns.png")));
         }

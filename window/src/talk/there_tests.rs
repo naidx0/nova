@@ -37,6 +37,7 @@ fn did(what: What, name: &str, thing: Option<ThingId>) -> Did {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     }
 }
 

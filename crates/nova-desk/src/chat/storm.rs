@@ -79,6 +79,7 @@ fn did(l: &mut Luck, nova: bool) -> Body {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     };
     let sending = |l: &mut Luck| Sending { id: ItemId(id(70_000 + l.to(9_999))), line: "Do it".into(), waits: true };
     match l.to(if nova { 12 } else { 11 }) {
@@ -91,7 +92,13 @@ fn did(l: &mut Luck, nova: bool) -> Body {
                 Some(Set { key: String::new(), was: String::new(), now: "x".into(), asks: false, name: String::new() }),
             )
         }
-        7 => it.what = What::Opened,
+        7 => {
+            (it.what, it.shown, it.url) = (
+                What::Opened,
+                true,
+                [None, Some("file:///a.html".into()), Some("http://localhost:3000/".into())][l.to(3) as usize].clone(),
+            )
+        }
         8 => it.no = Some("No".into()),
         9 => (it.what, it.said) = (What::Asked, Some(sending(l))),
         10 => (it.what, it.shown) = (What::Showed, l.to(2) == 0),

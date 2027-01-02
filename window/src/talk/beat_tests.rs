@@ -244,6 +244,7 @@ fn looked(name: &str, picture: String) -> Body {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     })
 }
 

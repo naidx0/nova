@@ -27,7 +27,7 @@ use crate::over::rights;
 use crate::press::{self, hand, open, press};
 use crate::signs::Stands;
 use crate::start::Icon;
-use crate::{all, changes, clock, control, marks, reach, rooms, shown, signs};
+use crate::{all, changes, clock, control, files, marks, reach, rooms, shown, signs};
 
 /// What all rows of a talk have around them.
 pub struct Around {
@@ -762,10 +762,10 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         there: sees::there(nova, thing, &row.is),
         messenger: around.messenger,
         unnamed: if around.messenger && kind(&row.is) == "row-answer" {
-            let all = nova.desk.unnamed(thing, i);
+            let (all, asking) = (nova.desk.unnamed(thing, i), nova.desk.asking(thing, i));
             let mut hash = DefaultHasher::new();
-            all.hash(&mut hash);
-            if all.is_empty() { 0 } else { hash.finish() | 1 }
+            (&all, &asking, files::stands_open(nova, row.id.item)).hash(&mut hash);
+            if all.is_empty() && asking.is_empty() { 0 } else { hash.finish() | 1 }
         } else {
             0
         },
@@ -1020,7 +1020,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let all = sources::list(read);
             all.iter().map(|it| it.address.to_owned()).chain(sources::rest(read)).collect::<Vec<_>>().join("\n")
         }
-        Is::Made(it) => it.made.iter().map(|it| plugs::called(it)).collect::<Vec<_>>().join("\n"),
+        Is::Made(it) => it.came().map(plugs::called).collect::<Vec<_>>().join("\n"),
         Is::Files(_) if let Some(it) = nova.desk.proof_at(thing, row.id) => super::proof::says(it),
         Is::Files(all) => {
             all.iter().map(|it| some(&[plugs::called(&it.path), &changed_lines(it)])).collect::<Vec<_>>().join("\n")
@@ -1330,7 +1330,9 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
     let read = sees::read_here(nova, thing, &row.is);
     match row.is {
         Is::Words { text, live } => {
-            let unnamed = if shown.unnamed > 0 { unnamed(nova, thing, id) } else { vec![] };
+            let (mut unnamed, asking) = if shown.unnamed > 0 { unnamed(nova, thing, id) } else { (vec![], vec![]) };
+            // Who asks has a line with that.
+            unnamed.retain(|it| asking.iter().all(|other| other.thing != it.0));
             _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| {
                 let waits = live.then(|| nova.flow.waits(id.item));
                 let text = if live { Cow::Borrowed(text) } else { pictures(nova, thing, text) };
@@ -1342,6 +1344,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                     ui!(retain doc, at => <div class="bubbles">
                         <div class="bubble">{|doc: &mut Document, at| say(doc, at, text, waits)}</div>
                         for (to, name, agent) in unnamed, key = to { <div class="unnamed">{|doc: &mut Document, at| session(doc, at, to, name, agent)}</div> }
+                        if !asking.is_empty() { <div class="asks-here">{|doc: &mut Document, at| files::asking(doc, at, nova, thing, id.item, &asking)}</div> }
                     </div>)
                 } else {
                     say(doc, at, text, waits)
@@ -2391,9 +2394,13 @@ fn session(doc: &mut Document, node: NodeId, to: ThingId, name: &str, agent: &st
     )
 }
 
-fn unnamed(nova: &Nova, thing: ThingId, id: RowId) -> Vec<(ThingId, &str, &str)> {
-    let Some(row) = nova.desk.row_ids(thing).position(|it| it.0 == id) else { return vec![] };
-    nova.desk.unnamed(thing, row).into_iter().map(|(it, name)| (it, name, nova.desk.provider(it))).collect()
+type Tells<'a> = (Vec<(ThingId, &'a str, &'a str)>, Vec<nova_desk::Asking<'a>>);
+
+/// Whom these words of Nova tell of without a name, and who of all of them waits for the person.
+fn unnamed(nova: &Nova, thing: ThingId, id: RowId) -> Tells<'_> {
+    let Some(row) = nova.desk.row_ids(thing).position(|it| it.0 == id) else { return (vec![], vec![]) };
+    let all = nova.desk.unnamed(thing, row).into_iter().map(|(it, name)| (it, name, nova.desk.provider(it)));
+    (all.collect(), nova.desk.asking(thing, row))
 }
 
 /// What became of a line of a change.

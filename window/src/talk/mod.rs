@@ -267,7 +267,7 @@ fn guess(nova: &Nova, around: &rows::Around, i: usize) -> f32 {
                 line
             }
         }
-        Is::Made(ended) => crate::files::row_height(ended),
+        Is::Made(ended) => crate::files::row_height(nova, around.thing(), row.id.item, ended),
         Is::Saw(_) => 64.0,
         Is::Shared(_) => 56.0,
         Is::Ask(_) => 30.0,
@@ -1648,6 +1648,7 @@ impl Area for Talk {
         }
         sees::asks(doc, nova, self.thing, self.scroll);
         crate::shown::pictures::come(doc, nova, self.thing, self.scroll);
+        crate::files::stand(doc, nova, self.thing, self.scroll);
         crate::fresh::runs::fit_all(doc);
         if doc.has_class(self.at, "fresh") {
             crate::fresh::fit(doc, self.dock, nova, self.thing, &mut self.new);

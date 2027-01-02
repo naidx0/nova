@@ -414,6 +414,23 @@ p+.shots {margin-top:8px}
 .made .one {flex:1;min-width:0;gap:12px;min-height:44px}
 .made i {flex:none;color:var(--quiet)}
 .made .old {flex:0 1 auto;min-width:0;gap:8px;min-height:44px;font-weight:400;color:var(--quiet)}
+/* The result of a turn, as wide as its words: what it looks like, soft at its lower end, and one line. */
+.made.main,.waits-here {display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.waits-here {margin-top:10px}
+.waits-here>.more {padding:0 8px;font:var(--name);font-weight:400}
+.result {display:block;width:100%;min-width:0;padding:0;border-radius:14px;overflow:hidden;background:var(--raised);text-align:left;color:inherit}
+.result:active:enabled {background:var(--press)}
+.result>.look {position:relative;display:grid;place-items:center;width:100%;height:auto;aspect-ratio:17/9;max-height:320px;overflow:hidden;color:var(--hint)}
+.result>.look>svg {width:24px;height:24px}
+.result>.look>:is(img,.site) {position:absolute;inset:0;width:100%;height:100%;border:0;transform:none;pointer-events:none;object-fit:cover;object-position:top;mask-image:linear-gradient(#000 70%,transparent)}
+.result>.look>.site {background:#fff}
+.result>.look>.whole {padding:12px;object-fit:scale-down;object-position:center;mask-image:none}
+.result>.look>.drawing {object-fit:contain}
+.result>.says {display:flex;align-items:center;gap:8px;width:100%;min-height:52px;padding:0 8px 0 14px;font:var(--name)}
+.result>.says>:first-child {flex:none}
+.result b {flex:0 1 auto;min-width:0;font-weight:500}
+.result small {flex:1 1 0;min-width:0;font:var(--goes);color:var(--quiet)}
+.result .opens {flex:none;padding:0 14px;border-radius:18px;line-height:36px;background:var(--ink);color:var(--page)}
 /* Two beside each other, and all of them in a sheet. */
 .made.many .one {position:relative;flex-direction:column;align-items:stretch;gap:6px;max-width:140px}
 .made.many .one>i {display:grid;place-items:center;width:auto;height:76px;border-radius:12px;background:var(--raised)}

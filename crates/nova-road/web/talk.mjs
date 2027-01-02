@@ -377,6 +377,8 @@ function peek() {
 }
 function first(tile) {
     const it = firsts.get(tile.place)
+    // The card of a result has no place for what cannot be seen.
+    if (tile.matches(".look") && (!it || it.says)) return tile.remove()
     if (!it) return
     if (it.says) {
         tile.textContent = it.says
@@ -387,6 +389,7 @@ function first(tile) {
     firsts.set(tile.place, it)
     const item = it.page != null ? site("", it.page) : Object.assign(node("img"), {src:it.src, alt:""})
     if (it.drawing) item.className = "drawing"
+    if (it.whole) item.classList.add("whole")
     tile.replaceChildren(item)
     tile.parentElement.classList.add("seen")
 }
@@ -411,7 +414,7 @@ export async function came(all = []) {
             // The talk may have changed, even gone away and come back, while the picture opened.
             if (!good || asked !== pending || !asked.has(at)) URL.revokeObjectURL(image.src)
             if (asked !== pending) return
-            if (good) look = {src:image.src, drawing:!!drawing}
+            if (good) look = {src:image.src, drawing:!!drawing, whole:!!drawing || image.naturalWidth < 450 || image.naturalWidth > image.naturalHeight * 2.2}
             else if (room) look = {says:"Can't show this as an image"}
         }
         if (!asked.delete(at)) continue
@@ -438,7 +441,47 @@ function thing(it, looks, press, view) {
     if (looks !== "old") item.append(node("small", "clip", it.path || it.fact))
     return item
 }
+/** What a turn was for, or who waits for an answer: what it looks like, and under that its name, what it is and one way to it. */
+function result(name, kind, sign, opens) {
+    const item = button("", opens, "result"), says = node("span", "says")
+    says.append(sign, node("b", "clip", name), node("small", "clip", kind), ...opens ? [node("span", "opens", "Open")] : [])
+    item.disabled = !opens
+    item.append(says)
+    return item
+}
+function main(row, it, press, view) {
+    const opens = it.url ? () => window.open(it.url, "_blank", "noreferrer") : view.owner && it.file && (() => { lower(); look("look", it.name, {thread:view.current, file:it.file}, press) })
+    const card = result(it.name, it.kind, icon(it.kind === "Page" ? "page" : "files"), opens || null)
+    if (!it.url && view.owner && has.test(it.file)) {
+        const tile = icon(it.kind === "Page" ? "page" : "files", "look"), pixels = /\.(png|jpe?g|gif|webp|bmp)$/i.test(it.file)
+        tile.inert = true
+        tile.place = place(view.current, row.id, it.file, ...pixels ? [[1080, 1620]] : [])
+        card.prepend(tile)
+        if (firsts.has(tile.place)) first(tile)
+        else sight.observe(tile)
+    }
+    return card
+}
+/** Under the words of Nova: each session that they name and that only the person can let go on. */
+function waiting(row, press) {
+    const all = node("div", "waits-here"), whole = opened.has(row.id), more = row.waits.length - 3
+    all.append(...row.waits.slice(0, whole ? undefined : 3).map(it => result(it.name, it.asks, sign("asks"), () => press("open", {thread:it.thread}))))
+    if (more > 0 && !whole) all.append(button(more + " more", () => {
+        opened.add(row.id)
+        all.replaceWith(waiting(row, press))
+    }, "more"))
+    return all
+}
 function made(row, press, view) {
+    const its = row.made.find(it => it.main)
+    if (its) {
+        const all = node("div", "made main"), one = (it, looks) => thing(it, looks, press, view)
+        const others = row.made.filter(it => it !== its), files = changed(row.files).filter(file => !row.made.some(it => !it.old && it.file && short(it.file) === file.name))
+        const rest = [...others.filter(it => !it.old), ...files, ...others.filter(it => it.old)]
+        all.append(main(row, its, press, view))
+        if (rest.length) all.append(button(rest.length + " more", () => sheet("Files", ...rest.map(it => one(it, "row"))), "more"))
+        return all
+    }
     const all = node("div", "made"), live = row.made.filter(it => !it.old), one = (it, looks) => thing(it, looks, press, view)
     const files = changed(row.files).filter(file => !live.some(it => it.file && short(it.file) === file.name))
     const things = [...live, ...files], names = things.length ? things : row.made
@@ -477,7 +520,14 @@ function files(row, press, view) {
 function draw(row, old, view, press, open) {
     const thread = view.current
     if (row.html) {
+        const was = old?.querySelector(":scope>.waits-here"), key = JSON.stringify(row.waits)
+        was?.remove()
         const item = answer(row, old)
+        if (row.waits?.length) {
+            const all = was?.key === key ? was : waiting(row, press)
+            all.key = key
+            item.append(all)
+        }
         if (view.owner) shots(item, thread, row.id)
         // A file that it names opens here, for whom the computer belongs to.
         if (view.owner) item.onclick = ({target}) => {

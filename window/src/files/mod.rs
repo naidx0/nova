@@ -12,6 +12,8 @@ mod fits;
 pub mod kept;
 mod picture;
 pub mod read;
+#[cfg(test)]
+mod result_tests;
 mod rows;
 mod shots;
 pub(crate) mod small;
@@ -44,7 +46,10 @@ use crate::start::Icon;
 use crate::{pages, panes};
 use read::{Reader, Reading, Stamps};
 
-pub use card::{arrived, card, changed, has_small, is_due, lets_go, looks, row_height, sized, small_in, words_in};
+pub use card::{
+    arrived, asking, came_from_afar, card, changed, has_small, is_due, lets_go, looks, not_yet_from_afar, row_height,
+    sized, small_in, stand, stands_open, words_in,
+};
 pub use picture::{Near, Stage};
 pub use read::{Drawn, Got, Seen, Tiny};
 #[cfg(test)]
@@ -190,7 +195,9 @@ fn got(nova: &Nova, thing: ThingId) -> Option<&Got> {
         let path =
             path(nova, thing).filter(|it| nova.desk.is_here(thing) && kind(nova, thing, it) == FileKind::Picture)?;
         let its = |url: &str| files::file_path(url).is_some_and(|it| path == Path::new(&it));
-        mine.asked.borrow().iter().find_map(|(id, url)| its(url).then(|| mine.small.get(id, nova.clock)).flatten())
+        let all = mine.asked.borrow();
+        let mut whole = all.iter().filter(|(id, url)| !card::is_part(id) && its(url));
+        whole.find_map(|(id, _)| mine.small.get(id, nova.clock))
     })
 }
 

@@ -19,6 +19,16 @@ struct Waits(std::collections::VecDeque<(String, Then)>);
 /// A page that is not there by then has no picture, and keeps no other one waiting.
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(12);
 
+/// Whether an engine could draw one. It is asked before a place is made for its picture.
+pub fn can(nova: &Nova) -> bool {
+    let web = super::seen(nova);
+    #[cfg(test)]
+    if !web.small.is_empty() {
+        return true;
+    }
+    web.pages.is_some() || nova.window.is_some() && web.trouble.is_none()
+}
+
 /// Nothing where there is no engine.
 pub fn small(nova: &mut Nova, address: &str, then: impl FnOnce(&mut Nova, Option<PremulBitmap>) + 'static) {
     if web(nova).small.len() >= MOST {
@@ -99,6 +109,13 @@ pub fn fills(nova: &mut Nova) {
 pub fn shows(nova: &mut Nova, dots: PremulBitmap) {
     let (_, then) = nova.my::<Waits>().0.pop_front().unwrap();
     then(nova, Some(dots));
+}
+
+/// The next one that waits comes to nothing.
+#[cfg(test)]
+pub fn fails(nova: &mut Nova) {
+    let (_, then) = nova.my::<Waits>().0.pop_front().unwrap();
+    then(nova, None);
 }
 
 #[cfg(test)]

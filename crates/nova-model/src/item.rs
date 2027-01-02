@@ -1,3 +1,4 @@
+use crate::files::{self, FileKind};
 use crate::rooms::{Chosen, moves};
 use crate::{
     AskId, Did, ItemId, Ms, Needs, Pick, Rev, RunId, ThingId, Would,
@@ -747,6 +748,14 @@ pub struct Ended {
     /// More about each site among these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sites: Vec<Site>,
+    /// Those of `made` that its last words name only in a list of four or more, so none of them is the result. An older window passes
+    /// over it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listed: Vec<String>,
+    /// The last file or site of this computer that the agent opened for the person. It can be none of `made`: an older one, or one
+    /// that lies elsewhere. Nothing: it opened none, or an engine from before 0.0.15 ended it. An older window passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
     /// It was ended for this message, which is for somebody else. Nothing went wrong, and nobody stopped the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goes_on: Option<ItemId>,
@@ -783,6 +792,39 @@ pub struct Ended {
     /// What the same command measured before the first change and after the last one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub numbers: Vec<crate::proof::Measured>,
+}
+
+/// Of what a turn made and nobody showed: what goes before what, when one is to look at it. Nothing of what one reads or hears.
+fn looks(url: &str) -> Option<u8> {
+    match files::file_path(url).map(|it| FileKind::of(&it)) {
+        None | Some(FileKind::Page) => Some(0),
+        Some(FileKind::Pdf) => Some(1),
+        Some(FileKind::Plug(_)) => Some(2),
+        Some(FileKind::Video) => Some(3),
+        Some(FileKind::Picture) => Some(4),
+        Some(FileKind::Solid | FileKind::Blender) => Some(5),
+        Some(FileKind::Markdown | FileKind::Table | FileKind::Sound | FileKind::Text) => None,
+    }
+}
+
+impl Ended {
+    /// What its person is to look at: what the agent showed, whatever that is. Else the first page that it names, and so on. Of
+    /// pictures the last one, for one says what was before and then what is now. Nothing of a list of many. `seen`: this one was
+    /// seen elsewhere.
+    pub fn result(&self, seen: impl Fn(&str) -> bool) -> Option<&str> {
+        if let Some(it) = self.shown.as_deref() {
+            return Some(it).filter(|it| !seen(it));
+        }
+        let all = self.came().enumerate().filter(|(_, it)| !seen(it) && self.listed.iter().all(|listed| listed != it));
+        let all = all.filter_map(|(n, it)| Some((looks(it)?, n, it)));
+        all.min_by_key(|(looks, n, _)| (*looks, if *looks == 4 { usize::MAX - n } else { *n })).map(|it| it.2)
+    }
+
+    /// What the agent showed, and all else that came out of it.
+    pub fn came(&self) -> impl Iterator<Item = &str> {
+        let alone = self.shown.iter().filter(|it| !self.made.contains(it));
+        alone.chain(&self.made).map(|it| &**it)
+    }
 }
 
 /// What a plan came to whose last step is done, told once under that step.

@@ -108,6 +108,7 @@ fn put_on(it: ThingId, name: &str) -> Body {
         sorted: None,
         leads: None,
         shown: false,
+        url: None,
     })
 }
 

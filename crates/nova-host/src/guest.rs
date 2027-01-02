@@ -383,6 +383,10 @@ impl Guest {
                     it.read = None;
                     // They come from what a command printed, with the command.
                     it.numbers.clear();
+                    // What the owner was shown can be any file of theirs, and any site that runs.
+                    let made = &it.made;
+                    it.shown.take_if(|it| !made.contains(it));
+                    it.sites.retain(|site| made.iter().any(|it| nova_model::files::door(it) == Some(site.port)));
                     // What the account of the owner has or lacks is theirs.
                     if is_of_the_account(it) {
                         it.why = Why::Failed(NOT_FOR_GUESTS.into());
@@ -646,7 +650,9 @@ mod tests {
             seen: None,
             numbers: vec![],
             made: vec![],
+            listed: vec![],
             sites: vec![],
+            shown: None,
             goes_on: None,
             steered: None,
             pays: false,
@@ -679,6 +685,26 @@ mod tests {
         let (_, items) = guest(thing, 1).items(vec![item(Body::Ended(ended)), item(words)]);
         assert!(!serde_json::to_string(&items).unwrap().contains("ours.example"));
         assert!(matches!(&items[1].body, Body::Words { text, .. } if text == "It costs 4 euros."), "{items:?}");
+    }
+
+    /// What the owner was shown can lie anywhere on their disk. A guest hears of it when the turn made it.
+    #[test]
+    fn a_guest_hears_of_what_was_shown_only_when_it_came_out_of_the_work() {
+        use nova_model::{Ended, Site};
+        let thing = ThingId::new();
+        let shown = |it: &str| {
+            let sites = [3000, 9000].map(|port| Site { port, name: format!("Site {port}") }).to_vec();
+            let made = vec!["file:///shop/a.html".into(), "http://localhost:3000/".into()];
+            let body = Body::Ended(Ended { made, sites, shown: Some(it.into()), ..Ended::default() });
+            let item = Item { id: ItemId::new(), thing, n: 4, rev: 1, at: 0, run: None, stands: None, body };
+            let Body::Ended(it) = guest(thing, 1).items(vec![item]).1.remove(0).body else { panic!("no end") };
+            (it.shown, it.made.len(), it.sites.iter().map(|it| it.port).collect::<Vec<_>>())
+        };
+        let made = "file:///shop/a.html";
+        assert_eq!(shown(made), (Some(made.into()), 2, vec![3000]));
+        for own in ["file:///private/taxes.pdf", "http://localhost:9000/"] {
+            assert_eq!(shown(own), (None, 2, vec![3000]), "{own}");
+        }
     }
 
     /// A guest sees no command, so they see none of its numbers either.

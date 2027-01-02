@@ -603,6 +603,9 @@ pub struct Did {
     /// It opened this for the person, and not to work on it: Nova's own talk tells them too. An older engine does not say it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shown: bool,
+    /// Of that the address, when it is a file or a site of its computer: what a turn can be for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// So many talks of the Inbox at once, under one number.

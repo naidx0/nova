@@ -187,6 +187,8 @@ use uuid::Uuid;
 /// The road to the computer that the person sits at.
 pub const HERE: &str = "here";
 const PAGE: u32 = 100;
+/// So many that wait for the person stand under an answer of Nova with what they ask. Of the others it says how many.
+pub const ASKING: usize = 3;
 /// So many rows back a list is looked for that stands at the side of its talk.
 const LIST_BACK: usize = 2_000;
 /// How many a page has on the way to something far back. An engine never gives more at once, whatever its version.
@@ -345,6 +347,14 @@ pub enum Over {
     Nothing,
     Find,
     Settings,
+}
+
+/// A session that only the person can let go on, as it stands under the words of Nova that tell of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Asking<'a> {
+    pub thing: ThingId,
+    pub name: &'a str,
+    pub asks: &'a str,
 }
 
 /// The box of a thread.
@@ -4078,6 +4088,22 @@ impl Desk {
         all.into_iter().filter_map(|it| self.thing(it)).map(|it| (it.id, &*it.name)).collect()
     }
 
+    /// What only the person can let go on, of the sessions that the newest words of Nova name or stand over.
+    pub fn asking(&self, thing: ThingId, row: usize) -> Vec<Asking<'_>> {
+        let Some((chat, n)) = self.chat(thing).and_then(|c| Some((c, c.slot_item(row)?.1.n))) else {
+            return vec![];
+        };
+        let mut all: Vec<&Thing> = vec![];
+        let named = chat.links_last(n).into_iter().flatten().filter_map(|it| self.named_by(thing, it));
+        let all_of_them = named.chain(chat.unnamed(n).into_iter().filter(|_| chat.links_last(n).is_some()));
+        for it in all_of_them.filter_map(|id| self.thing(id)) {
+            if it.mark == Mark::Asks && it.is_thread() && all.iter().all(|other| other.id != it.id) {
+                all.push(it);
+            }
+        }
+        all.into_iter().map(|it| Asking { thing: it.id, name: &it.name, asks: &it.line }).collect()
+    }
+
     fn helper_name(&self, thing: ThingId, id: &str) -> Option<(String, String)> {
         let it = self
             .rows
@@ -4220,7 +4246,7 @@ impl Desk {
         let Some(Body::Ended(ended)) = self.chat(thing).and_then(|it| it.item(end)).map(|it| &it.body) else {
             return vec![];
         };
-        ended.made.iter().filter_map(|it| nova_model::files::file_path(it)).collect()
+        ended.came().filter_map(nova_model::files::file_path).collect()
     }
 
     /// The whole answer that ends with this item, as its agent wrote it.
@@ -4380,7 +4406,9 @@ impl Desk {
         Some(match line {
             // Of these nothing stands in the talk.
             line if line == words::LOOKS && [words::WAITS, words::THINKING].contains(&&*words) => (since, line),
-            line if line == words::THINKING && (words == words::WAITS || nova && words::says_nothing(&words)) => (since, line),
+            line if line == words::THINKING && (words == words::WAITS || nova && words::says_nothing(&words)) => {
+                (since, line)
+            }
             // What its last step was for stays between two of them, and not once it is known that it thinks.
             line if line == words::THINKING && !chat.has_in_hand() => (since, line),
             // The last step has ended, and what that was for says nothing of it.
@@ -4434,7 +4462,9 @@ impl Desk {
 
     fn waits_for_all(&self, thing: ThingId, chat: &Chat) -> Vec<Helper> {
         let rests = self.around(thing).now.is_none() && chat.sent().is_none();
-        if chat.now().map_or(!rests, |(_, says)| !chat.only_asks() && (![words::WAITS, words::AT_WORK_BEFORE].contains(&&*says) || chat.goes_on())) {
+        if chat.now().map_or(!rests, |(_, says)| {
+            !chat.only_asks() && (![words::WAITS, words::AT_WORK_BEFORE].contains(&&*says) || chat.goes_on())
+        }) {
             return vec![];
         }
         let mut all = self.helping(thing);

@@ -194,6 +194,65 @@ test("returning during decode keeps the rest of the old batch out of the new tal
     assert.deepEqual([result, seen], [[false, [2, 2]], ["New", false]])
 })
 
+/** One turn with these things, as the engine says them. */
+const turn = (page, made, more = {}) => page.evaluate(async ([made, more]) => {
+    const {talk} = await import("./talk.mjs")
+    window.pressed = []
+    const rows = [{id:"w-1", by:"agent", html:["<p>The shop is ready.</p>"], ...more.words}, ...made.length ? [{id:"m-1", made}] : []]
+    talk({current:"t", reach:"Here", rows, owner:more.owner ?? true}, {}, (...it) => { pressed.push(it); return true }, null, true)
+    await new Promise(resolve => setTimeout(resolve, 60))
+}, [made, more])
+const shop = {name:"shop.html", kind:"Page", file:"/shop/shop.html", main:true}
+const others = ["notes.md", "prices.csv", "old.png"].map(name => ({name, kind:"File", file:"/shop/" + name}))
+const result = page => page.evaluate(() => {
+    const card = document.querySelector(".result"), tile = card?.querySelector("i.look"), at = it => it && (({x, y, width, height}) => [x, y, width, height].map(Math.round))(it.getBoundingClientRect())
+    return {many:document.querySelectorAll(".result").length, says:card?.innerText.split("\n").filter(Boolean), card:at(card), tile:at(tile),
+        seen:!!tile?.querySelector("img,iframe"), rows:document.querySelectorAll(".made .one, .made .old").length, more:document.querySelector(".made .more")?.textContent ?? null}
+})
+
+test("the result of a turn is one card as wide as the words, and its place is there before its picture", async t => {
+    const page = await phone(t)
+    await turn(page, [shop, ...others])
+    const before = await result(page), words = await page.evaluate(() => document.querySelector(".answer").getBoundingClientRect().width)
+    assert.deepEqual([before.many, before.says, before.rows, before.more], [1, ["shop.html", "Page", "Open"], 0, "3 more"])
+    assert.ok(Math.abs(before.card[2] - words) < 2 && before.tile[3] > 140 && before.tile[3] <= 320, JSON.stringify(before))
+    assert.equal(before.seen, false)
+    await page.evaluate(() => hear(requests[0], () => ({page:"<body style='margin:0;background:#f4e9d8'><h1 style='padding:24px'>Bread and rolls</h1><p style='padding:0 24px'>Fresh at seven, every day.</p></body>"})))
+    await page.waitForTimeout(100)
+    const after = await result(page)
+    assert.deepEqual([after.seen, after.card, after.tile], [true, before.card, before.tile])
+    if (process.env.NOVA_PICTURES) await page.screenshot({path:join(process.env.NOVA_PICTURES, "result.png")})
+    await page.locator(".result").tap()
+    assert.deepEqual(await page.evaluate(() => pressed.map(it => [it[0], it[1].file])), [["look", "/shop/shop.html"]])
+})
+
+test("a result without a picture is its line, and who may not open it gets no Open", async t => {
+    const page = await phone(t)
+    await turn(page, [shop])
+    await page.evaluate(() => hear(requests[0]))
+    await page.waitForTimeout(50)
+    const none = await result(page)
+    assert.deepEqual([none.tile ?? null, none.says, none.more], [null, ["shop.html", "Page", "Open"], null])
+    await turn(page, [{...shop, name:"plan.pdf", kind:"PDF", file:"/shop/plan.pdf"}])
+    assert.equal((await result(page)).tile ?? null, null)
+    await turn(page, [shop], {owner:false})
+    const guest = await result(page)
+    assert.deepEqual([guest.tile ?? null, guest.says], [null, ["shop.html", "Page"]])
+})
+
+test("who waits for a yes stands under what Nova says, three of them and then how many more", async t => {
+    const page = await phone(t)
+    const waits = ["Newsletter", "Opening hours", "Prices", "Old photos"].map((name, i) => ({thread:"s" + i, name, asks:"May I send " + i + "?"}))
+    await turn(page, [], {words:{waits}})
+    const says = () => page.evaluate(() => [...document.querySelectorAll(".result")].map(it => it.innerText.split("\n").filter(Boolean)))
+    assert.deepEqual(await says(), waits.slice(0, 3).map(it => [it.name, it.asks, "Open"]))
+    if (process.env.NOVA_PICTURES) await page.screenshot({path:join(process.env.NOVA_PICTURES, "asks.png")})
+    await page.locator(".waits-here .more").tap()
+    assert.equal((await says()).length, 4)
+    await page.locator(".result").nth(1).tap()
+    assert.deepEqual(await page.evaluate(() => pressed), [["open", {thread:"s1"}]])
+})
+
 /** As the engine makes them out of the words of an agent. */
 const shot = (file, says) => `<span class="shot" role="button" aria-label="Open ${says}" data-file="${file}"><i></i><small>${says}</small></span>`
 const answers = (page, reach = "Here", changed = true) => page.evaluate(async ([html, reach, changed]) => {

@@ -79,6 +79,7 @@ impl World {
             sorted: None,
             leads: None,
             shown: false,
+            url: None,
         }));
         id
     }
@@ -329,6 +330,49 @@ fn what_is_done_is_new_until_the_person_has_seen_it() {
     let later = w.all[0].now + 60_000;
     w.app.desk.time(later);
     assert!(!fresh(&w));
+}
+
+/// What Nova tells of and only the person can let go on stands under its words, each with what it asks.
+#[test]
+fn what_waits_for_a_yes_stands_under_the_newest_words_that_name_it() {
+    let mut w = World::new();
+    let all: Vec<_> = ["Hotel", "Tax letter", "Prices", "Website"]
+        .map(|name| (w.puts(What::Helper, name), name))
+        .into_iter()
+        .map(|((id, asked), name)| (id, asked, name))
+        .collect();
+    w.says("Four are on it.");
+    w.ends();
+    let links = |n: usize| -> String {
+        let link = |it: &(ThingId, ItemId, &str)| format!("[{}](nova:{})", it.2, nova_model::tools::short(it.0.0));
+        all[..n].iter().map(link).collect::<Vec<_>>().join(", ")
+    };
+    // Under which words, and what each asks.
+    let asks = |w: &World| {
+        let d = &w.app.desk;
+        let words = |at: &usize| matches!(d.row(w.nova, *at).unwrap().is, Is::Words { .. });
+        let all = (0..d.rows(w.nova)).filter(words).enumerate();
+        all.flat_map(|(n, at)| d.asking(w.nova, at).into_iter().map(move |it| (n, format!("{}: {}", it.name, it.asks))))
+            .collect::<Vec<_>>()
+    };
+    let says = links(1);
+    w.says(&format!("{says} is at it."));
+    w.ends();
+    assert!(asks(&w).is_empty(), "it waits for nobody");
+    for (id, _, name) in &all {
+        w.all[0].change(*id, |it| (it.mark, it.line) = (Mark::Asks, format!("Send {name}?")));
+    }
+    w.rest();
+    assert_eq!(asks(&w), [(1, "Hotel: Send Hotel?".into())], "as soon as it asks");
+    let says = links(4);
+    w.says(&format!("Yours to say: {says}."));
+    w.ends();
+    let each = |n: usize| all[n..].iter().map(|it| (2, format!("{0}: Send {0}?", it.2))).collect::<Vec<_>>();
+    assert_eq!(asks(&w), each(0), "only under the newest");
+    // The person said yes, so it is no question any more.
+    w.all[0].change(all[0].0, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    assert_eq!(asks(&w), each(1));
 }
 
 #[test]
