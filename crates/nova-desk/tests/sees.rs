@@ -876,8 +876,8 @@ fn only_what_runs_or_failed_has_lines_under_it() {
     w.ends(&run, CallState::Done);
     assert_eq!(open(&w), []);
     w.ends(&run, CallState::Failed);
-    let why = tests(&["3", "4", "5", "6", "7"]);
-    assert_eq!(open(&w), [why.clone()], "its last five lines");
+    let why = tests(&["4", "5", "6", "7"]);
+    assert_eq!(open(&w), [why.clone()], "its last lines, as many as a phone gets");
     says(&mut w, Tool::Read, "a.ts", "All of a.ts", CallState::Done);
     says(&mut w, Tool::Write, "a.ts", "@@ 1\n one\n+two\n-three", CallState::Done);
     assert_eq!(open(&w), [why], "and it stays as long as its line is in sight");
@@ -14745,7 +14745,7 @@ fn what_stands_under_the_newest_step_is_the_same_after_a_rest() {
         (done(Tool::Run, "npm test", ""), 0),
         (done(Tool::Search, "sum_of", "src/pay.rs:"), 0),
         (done(Tool::Write, "src/order.rs", "+"), 0),
-        (Call { result: "exit 1".into(), state: CallState::Failed, ..done(Tool::Run, "npm run build", "") }, 5),
+        (Call { result: "exit 1".into(), state: CallState::Failed, ..done(Tool::Run, "npm run build", "") }, 4),
     ] {
         let (mut w, t, other) = talk_that_changes(last);
         let shows = |w: &World| {

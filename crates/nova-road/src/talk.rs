@@ -179,7 +179,9 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let out = open.map(|it| &it.out[it.out.ceil_char_boundary(it.out.len().saturating_sub(OUT))..]);
             json!({"verb":it.who, "thing":it.words(), "lines":it.changes.map(|it| (it.added, it.removed)),
                 "result":if it.wrong.is_empty() { &it.came } else { &it.wrong }, "wrong":it.broken, "open":open.is_some(),
-                "whole":open.map(|it| &it.whole).filter(|whole| !whole.is_empty()), "out":out, "changed":it.changes.is_some()})
+                "whole":open.map(|it| &it.whole).filter(|whole| !whole.is_empty()), "out":out, "changed":it.changes.is_some(),
+                // Why it failed, until one sees all of it.
+                "last":Some(it.last.join("\n")).filter(|last| !last.is_empty() && open.is_none())})
         }
         // Of those who helped it says how many failed.
         Is::Rest { about, open, .. } => {

@@ -313,8 +313,8 @@ pub(crate) fn is_a_name(command: &str) -> bool {
         && command.chars().count() <= NAMED
 }
 
-/// So many lines of what a step said that failed stand under it.
-const LINES: usize = 5;
+/// So many lines of what a step said that failed stand under it. An engine sends a phone as many (`Item::cut`), and it says the same there.
+const LINES: usize = 4;
 
 /// Of a command its newest line, and of one that failed the last of them from the first on that is not well, for they say why. They
 /// stand there without a press, so they hold no key.
@@ -552,7 +552,11 @@ mod tests {
         assert_eq!(of(Tool::Run, CallState::Running, out), ["  expected 10.00, got 9.99"]);
         assert_eq!(of(Tool::Run, CallState::Failed, out), ["not ok 3 - ends", "  expected 10.00, got 9.99"]);
         assert_eq!(of(Tool::Run, CallState::Failed, "ok 1\nok 2"), ["ok 1", "ok 2"], "better than nothing");
-        assert_eq!(of(Tool::Run, CallState::Failed, "1\n2\n3\n4\n5\n6"), ["2", "3", "4", "5", "6"]);
+        assert_eq!(
+            of(Tool::Run, CallState::Failed, "1\n2\n3\n4\n5\n6"),
+            ["3", "4", "5", "6"],
+            "as many as a phone gets"
+        );
         assert!(of(Tool::Run, CallState::Done, out).is_empty(), "what came of it stands at the right");
         assert!(of(Tool::Read, CallState::Running, out).is_empty(), "what was read is for the agent");
     }
