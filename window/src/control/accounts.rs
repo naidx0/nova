@@ -308,6 +308,11 @@ pub(super) fn of_one(nova: &mut Nova, at: usize, agent: String, it: &Row, under:
     let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
     let folder = info.and_then(|info| folder(nova, info, &it.is.id));
     all.extend(folder.map(|it| item(Icon::Folder, "Show in folder", move |n| n.file(it.clone(), true))));
+    // A sign-in can be worth nothing while its program still says that somebody is in.
+    if it.is.signed_in != Some(false) && !it.is.sign_in.is_empty() {
+        let (agent, is) = (agent.clone(), it.is.clone());
+        all.push(item(Icon::ArrowRight, "Sign in again", move |n| signs_in(n, at, &agent, &is)));
+    }
     all.extend(leaves(at, agent, it, under.clone()));
     nova.menu(Under::Node(under), "More", all);
 }
