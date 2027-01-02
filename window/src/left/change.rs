@@ -356,5 +356,6 @@ impl Area for Deletes {
                 </div>
             </div>
         );
+        crate::float::safe(doc, self.at, "#delete-no");
     }
 }

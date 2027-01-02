@@ -45,7 +45,7 @@ const LEAST: f32 = 32.0;
 /// So near to the left edge of a window without the list one asks for that.
 const EDGE_OF_ALL: f32 = 12.0;
 const LATELY: usize = 8;
-const ASKS: &str = "Who can see this";
+pub const ASKS: &str = "Who can see this";
 const HOLD_STILL: &str = "Hold to see your sessions";
 const ELSEWHERE: &str = "On another computer";
 pub const GONE: &str = "That session no longer exists.";
@@ -607,7 +607,8 @@ pub fn lets_go(nova: &mut Nova, given: &Rc<Given>, to: To, plate: Vec2) -> bool 
         return false;
     }
     nova.my::<Plate>().0 = Some(plate).filter(|it| *it != Vec2::ZERO);
-    lands(nova, given, to);
+    // What is asked then belongs to where it was let go, and not to where it was taken.
+    nova.as_pressed(None, |n| lands(n, given, to));
     nova.my::<Plate>().0 = None;
     true
 }
@@ -752,10 +753,14 @@ pub fn holds(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
     true
 }
 
-/// Who sees this, read before it is so. `yes` comes only with the answer.
+/// Who sees this, read before it is so. `yes` comes only with the answer. It stands at what was pressed, and without a press at
+/// the box of that talk, or at its row where one does not see the talk.
 pub fn asks(nova: &mut Nova, thing: ThingId, name: String, yes: impl Fn(&mut Nova) + 'static) {
     let yes: Rc<dyn Fn(&mut Nova)> = Rc::new(yes);
-    nova.sheet(Under::Window, ASKS, move |_, at, nova| {
+    let seen = nova.desk.tab().is_some_and(|tab| tab.views().contains(&View::Thing(thing)));
+    let there = if seen { format!("paper-{thing}") } else { left::line_of(nova, thing) };
+    let under = nova.by().map_or(Under::Node(there), Under::Pressed);
+    nova.sheet(under, ASKS, move |_, at, nova| {
         let of = others(nova, thing);
         Box::new(Asks { at, name: name.clone(), thing, of, yes: Rc::clone(&yes) })
     });
@@ -843,6 +848,7 @@ impl Area for Asks {
                 </div>
             </div>
         );
+        crate::float::safe(doc, self.at, "#gives-no");
     }
 }
 

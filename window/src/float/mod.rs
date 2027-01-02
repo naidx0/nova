@@ -25,6 +25,9 @@ use crate::nova::Nova;
 use crate::press::{hand, press, rests, soon, taken};
 use crate::start::Icon;
 
+#[cfg(test)]
+pub mod at_press_tests;
+pub mod by;
 mod picks;
 #[cfg(test)]
 pub mod tests;
@@ -32,6 +35,7 @@ pub mod tests;
 pub mod tidied_tests;
 mod yes;
 
+use by::By;
 pub use picks::{Group, Pick, Picks, Ticks};
 pub use yes::{Ask, Writes, Yes};
 
@@ -72,6 +76,8 @@ pub enum Under {
     Point(f32, f32),
     /// The window: high up in the middle.
     Window,
+    /// Under what was pressed and its line, or above it, whatever that is.
+    Pressed(By),
     /// Where, its own look says, by the name of what opens it.
     Face(&'static str),
     /// Above this place, so wide, and both end at the same right edge. The second one is what was pressed. A menu is as wide
@@ -98,7 +104,15 @@ impl Under {
             | Self::Above { pressed: id, .. }
             | Self::Box(_, id) => Some(id),
             Self::Face(id) => Some(id),
-            Self::Point(..) | Self::Window => None,
+            Self::Point(..) | Self::Window | Self::Pressed(_) => None,
+        }
+    }
+
+    /// The same, as it is drawn now.
+    fn node(&self, doc: &mut Document) -> Option<NodeId> {
+        match self {
+            Self::Pressed(by) => by.stands(doc),
+            _ => doc.get_element_by_id(self.pressed()?),
         }
     }
 }
@@ -167,7 +181,7 @@ impl Nova {
             if it.label == whole { it } else { it.title(whole) }
         };
         let items: Vec<_> = items.into_iter().map(fits).collect();
-        let last = Rc::clone(&self.my::<Last>().0);
+        let (last, by) = (Rc::clone(&self.my::<Last>().0), self.by());
         self.later(move |doc, nova| {
             // The kit leaves what opened a menu to close it.
             if let Some((_, menu, _)) = last.take().filter(|(at, menu, _)| *at == under && menu.is_open(doc)) {
@@ -188,8 +202,10 @@ impl Nova {
                     let at = doc.rect(node).raw();
                     (menu.open_below(doc, node), middle(doc, node), (at.x, at.y - 4.0 * nova.larger()))
                 }
-                Under::Window | Under::Face(_) => return,
+                Under::Window | Under::Face(_) | Under::Pressed(_) => return,
             };
+            let at = under.pressed().and_then(|id| doc.get_element_by_id(id));
+            by::menu(doc, at, by);
             // It is laid out here, and drawn smaller than it is while it comes.
             doc.rect(menu.root);
             let (is, size) = (doc.offset_in(menu.root, doc.root()), doc.box_size(menu.root));
@@ -229,11 +245,22 @@ impl Nova {
         name: &'static str,
         make: impl Fn(&mut Document, NodeId, &Self) -> Box<dyn Area> + 'static,
     ) {
+        // A narrow window has the list in a sheet, which makes way with all that is in it.
+        let goes = name != crate::left::OVER && self.is_open(crate::left::OVER) && self.by().is_some();
+        let under = match under {
+            Under::Node(_) | Under::Below(_) | Under::Beside(_) if goes => self.at_press(),
+            under => under,
+        };
         let again = self.is_open_at(name, &under);
         if self.desk.over() != Over::Nothing {
             self.act(|d| d.run(Command::Escape));
         }
         self.my::<Mine>().0 = (!again).then(|| Open { name, under, make: Rc::new(make) });
+    }
+
+    /// Where what this press opens belongs. What nobody pressed for stands in the middle.
+    pub fn at_press(&self) -> Under {
+        self.by().map_or(Under::Window, Under::Pressed)
     }
 
     /// A small sheet over whatever is open, the settings above all, which stay. The same press again closes it.
@@ -286,6 +313,11 @@ impl Nova {
         self.desk.over() == Over::Nothing && self.see::<Mine>().0.is_none() && self.see::<Top>().0.is_none()
     }
 
+    /// A small sheet is open over whatever lies there.
+    pub fn is_over_all(&self) -> bool {
+        self.see::<Top>().0.is_some()
+    }
+
     /// The sheet that is open stands in the view of this box.
     pub fn is_open_in_box(&self, thing: ThingId) -> bool {
         self.see::<Mine>().0.as_ref().is_some_and(|open| matches!(open.under, Under::Box(of, _) if of == thing))
@@ -314,6 +346,20 @@ const OPENS: &str = "[aria-haspopup], [aria-expanded]";
 /// A menu of the kit that waits: its fading had begun with the press, so it is held over that.
 struct Waits(Vec<AnimId>);
 
+/// The same press again closes what opened at it, and the second one of a double click does nothing: whoever asks there is not
+/// asked once more.
+fn again(doc: &mut Document, ev: &mut Event) {
+    for it in doc.query_all(".sheet.at-press:not(.bye)").unwrap_or_default() {
+        let Some((by, top)) = by::of_sheet(doc, it) else { continue };
+        if by.stands(doc).is_some_and(|at| doc.inclusive_ancestors(ev.target).any(|it| it == at)) {
+            if ev.clicks < 2 {
+                hand(doc, if top { Nova::shut_over } else { Nova::shut });
+            }
+            return taken(ev);
+        }
+    }
+}
+
 /// Pressed while something is open, what opens another thing goes over to it. The open one closes with the press, and the new
 /// one comes when the finger is lifted: between the two nothing was there, and that was a flash.
 pub fn listen(doc: &mut Document) {
@@ -331,6 +377,7 @@ pub fn listen(doc: &mut Document) {
             doc.set_state(root, Waits(all));
         }
     });
+    doc.on_capture_event(root, EventKind::Click, again);
     doc.on_capture_event(root, EventKind::PointerUp, |doc, _| {
         if doc.has_class(doc.root(), "goes-over") {
             // The new one is there with the next picture.
@@ -373,6 +420,8 @@ pub struct Float {
     top: Option<(Open, NodeId, Box<dyn Area>)>,
     /// It opened beside something.
     hung: bool,
+    /// How the two stand where something was pressed.
+    stands: [by::Stands; 2],
     /// What was pressed for it, until it stands somewhere: it grows from there.
     from: Option<NodeId>,
     /// Where a note stands: the pane it is over, how high it is, how far down, and how far beside the middle.
@@ -409,7 +458,7 @@ fn grows(doc: &mut Document, nova: &Nova, it: NodeId, (x, y): (f32, f32)) {
 fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacement, AnchorSizing)> {
     let (larger, pressed) = (nova.larger(), under.pressed().and_then(|id| doc.get_element_by_id(id)));
     let anchor = match under {
-        Under::Face(_) | Under::Window | Under::Box(..) => return None,
+        Under::Face(_) | Under::Window | Under::Box(..) | Under::Pressed(_) => return None,
         Under::Point(x, y) => Anchor::Point(Vec2::new(*x, *y)),
         Under::Above { place, wide, .. } if let Some(node) = doc.get_element_by_id(place) => {
             let at = doc.rect(node).raw();
@@ -490,13 +539,63 @@ fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacem
     ))
 }
 
+/// The same for what stands at what was pressed, which has to know how large it is.
+fn at(
+    doc: &mut Document,
+    nova: &Nova,
+    under: &Under,
+    sheet: NodeId,
+    stands: &mut by::Stands,
+) -> Option<(AnchorPlacement, AnchorSizing)> {
+    match under {
+        Under::Pressed(by) => stands.place(doc, nova, sheet, by),
+        _ => place(doc, nova, under),
+    }
+}
+
+/// There, or in the middle of the window.
+fn stands(doc: &mut Document, open: &Open, node: NodeId, at: Option<(AnchorPlacement, AnchorSizing)>) {
+    if matches!(open.under, Under::Pressed(_)) {
+        doc.toggle_class(node, "at-press", at.is_some());
+        doc.toggle_class(node, middle_of(open.name), at.is_none());
+    }
+    let (place, sizing) = at.map_or((None, AnchorSizing::Fit), |(place, sizing)| (Some(place), sizing));
+    doc.set_layer_anchor_sizing(node, place, sizing);
+}
+
+/// How it stands in the middle of the window.
+fn middle_of(name: &str) -> &'static str {
+    match name {
+        yes::NAME => "yes-mid",
+        crate::talk::projects::NAME => "folders-high",
+        _ => "high",
+    }
+}
+
+/// What was pressed is out of sight, and it stays all the same: only who scrolls that away closes it, and a question stays also
+/// when that is gone.
+fn outlives(doc: &mut Document, open: &Open, node: NodeId, its: &mut by::Stands) -> bool {
+    let Under::Pressed(by) = &open.under else { return false };
+    match its.lost(doc, by) {
+        by::Lost::Settled => true,
+        by::Lost::Resized => {
+            stands(doc, open, node, None);
+            true
+        }
+        by::Lost::Gone => open.name == yes::NAME,
+        by::Lost::Scrolled => false,
+    }
+}
+
 impl Float {
     /// The window, a pane or a box got another size. A sheet goes along with what it belongs to and closes with it. A menu
     /// closes, as every menu of a system does.
     fn goes_along(&mut self, doc: &mut Document, nova: &Nova) {
+        let [low, high] = &mut self.stands;
         if let Some((open, node, _)) = &self.sheet {
-            match place(doc, nova, &open.under) {
-                Some((place, sizing)) => doc.set_layer_anchor_sizing(*node, Some(place), sizing),
+            match at(doc, nova, &open.under, *node, low) {
+                Some(it) => stands(doc, open, *node, Some(it)),
+                None if self.hung && outlives(doc, open, *node, low) => {}
                 None if self.hung
                     && !(matches!(open.under, Under::Box(..))
                         && doc.is_attached(*node)
@@ -513,9 +612,11 @@ impl Float {
             }
         }
         if let Some((open, node, _)) = &self.top {
-            match place(doc, nova, &open.under) {
-                Some((place, sizing)) => doc.set_layer_anchor_sizing(*node, Some(place), sizing),
-                None if open.under == Under::Window => {}
+            match at(doc, nova, &open.under, *node, high) {
+                Some(it) => stands(doc, open, *node, Some(it)),
+                None if open.under == Under::Window || outlives(doc, open, *node, high) => {}
+                // What was said yes to goes on, and how it ends is read where it was asked.
+                None if open.name == yes::NAME && yes::stays(nova) => {}
                 None => hand(doc, Nova::shut_over),
             }
         }
@@ -528,7 +629,17 @@ impl Float {
     }
 
     pub fn new(window: NodeId) -> Self {
-        Self { window, sheet: None, top: None, hung: false, from: None, noted: None, round: false, went: None }
+        Self {
+            window,
+            sheet: None,
+            top: None,
+            hung: false,
+            stands: Default::default(),
+            from: None,
+            noted: None,
+            round: false,
+            went: None,
+        }
     }
 
     /// Over the foot of the window, under the pane that it is about or that is in front, where nothing is read. When the foot is full there, over that
@@ -624,7 +735,7 @@ impl Float {
         doc.toggle_class(node, "foot-holds", open.name == crate::foot::ACTIVITY);
         doc.set_attr(node, "role", "dialog");
         doc.set_attr(node, "aria-label", open.name);
-        let invoker = open.under.pressed().and_then(|id| doc.get_element_by_id(id));
+        let invoker = open.under.node(doc);
         // A layer is laid out where it hangs, so this one is as wide as the view and stands on the line.
         let view =
             invoker.filter(|_| matches!(open.under, Under::Box(..))).and_then(|it| doc.closest(it, ".box-above"));
@@ -632,27 +743,32 @@ impl Float {
         doc.append(view.unwrap_or(self.window), node);
         doc.toggle_class(node, "over-sheet", view.is_some());
         doc.show_top_layer(node, LayerTier::Popover, InputTrap::None);
+        let by = if let Under::Pressed(by) = &open.under { Some(by.clone()) } else { None };
+        by::sheet(doc, node, (invoker, by.clone()), top);
         let place = place(doc, nova, &open.under);
+        let pressed = by.is_some() && invoker.is_some();
+        self.stands[usize::from(top)] = by::Stands::default();
         if !top {
-            self.hung = place.is_some() || view.is_some();
+            self.hung = place.is_some() || view.is_some() || pressed;
         }
         if let Some((place, sizing)) = place {
             doc.set_layer_anchor_sizing(node, Some(place), sizing);
         } else if let Under::Face(name) = open.under {
             doc.add_class(node, &format!("from-{name}"));
             doc.add_class(node, "deep");
+        } else if pressed {
+            // `goes_along` gives it its place before it is seen.
+            doc.add_class(node, "at-press");
         } else if view.is_none() {
-            let class = match open.name {
-                yes::NAME => "yes-mid",
-                crate::talk::projects::NAME => "folders-high",
-                _ => "high",
-            };
-            doc.add_class(node, class);
+            doc.add_class(node, middle_of(open.name));
         }
         doc.set_layer_light_dismiss(node, invoker);
         // Who came by key to what opened it is there again after Escape. A press beside it goes to the box, as ever.
         let from = doc.focused().filter(|it| doc.matches(*it, ":focus-visible:not(input):not(textarea)"));
         doc.on_layer_dismiss_with_reason(node, move |doc, why| {
+            if why == DismissReason::Light && top {
+                hand(doc, yes::beside);
+            }
             hand(doc, if top { Nova::shut_over } else { Nova::shut });
             if why == DismissReason::Request
                 && let Some(from) = from
@@ -673,6 +789,15 @@ impl Float {
         rests(doc);
         self.from = invoker.filter(|_| !matches!(open.under, Under::Face(_) | Under::Box(..)));
         *(if top { &mut self.top } else { &mut self.sheet }) = Some((open, node, inside));
+    }
+}
+
+/// Yes deletes for good or hands something out: the keyboard is at the no, so that a quick Enter does neither.
+pub fn safe(doc: &mut Document, at: NodeId, no: &str) {
+    let has = doc.focused().is_some_and(|it| doc.inclusive_ancestors(it).any(|it| it == at));
+    if !has {
+        let node = doc.query_all_in(at, no).ok().and_then(|it| it.first().copied());
+        node.into_iter().for_each(|it| doc.focus(it));
     }
 }
 

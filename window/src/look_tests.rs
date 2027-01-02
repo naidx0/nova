@@ -3317,3 +3317,46 @@ fn who_worked_for_nova() {
         it.shot("2-both-are-done");
     });
 }
+
+/// 755: what a press opens. Before, all of these stood in the middle of the window.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_a_press_opens() {
+    let makes = || {
+        let mut s = starts(|data| {
+            letters(data);
+            let mut all = six();
+            let it = all.as_array_mut().unwrap().iter_mut().find(|it| it["name"] == "antigravity").unwrap();
+            (it["sign_in"], it["says_who"]) = ("echo login".into(), false.into());
+            agents(data, &all);
+        });
+        talks(&mut s);
+        s
+    };
+    each_of(&["black", "night"], "755", makes, |it| {
+        for (name, says) in [("1-folder", "Open folder"), ("2-import", crate::left::bring::NAME)] {
+            it.list(true);
+            assert!(it.press(&["#list-more"]));
+            it.s.choose(says);
+            it.shot(name);
+            it.escape();
+            it.escape();
+        }
+        it.opens(List::Connected);
+        let row =
+            it.s.all(".shop-line").into_iter().find(|row| it.s.window.ui.text_content(*row).contains("Antigravity"));
+        let row = it.s.window.ui.attr(row.expect("its row"), "id").and_then(|it| it.text()).unwrap().into_owned();
+        it.s.opens(&format!("#{row}"));
+        it.s.run(500.0);
+        assert!(it.press(&[&format!("#open-{row} [data-does=\"more\"]")]), "{}", it.s.says(".set, .pane.on"));
+        it.shot("3-sign-out-0-menu");
+        it.s.choose("Sign out");
+        it.shot("3-sign-out-1-asks");
+        it.escape();
+        assert!(it.press(&["#half-overview", "#overview"]));
+        it.to(&["#connect-linear"]);
+        assert!(it.press(&["#connect-linear"]));
+        it.shot("4-connect");
+        it.escape();
+    });
+}

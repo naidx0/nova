@@ -71,6 +71,9 @@ fn may(nova: &mut Nova, at: usize, agent: &str) -> bool {
 }
 
 fn leaves(nova: &mut Nova, at: usize, agent: &str, then: Then) {
+    // What is said then belongs to the same press.
+    let by = nova.by();
+    let then: Then = Box::new(move |nova, how| nova.as_pressed(by, |nova| then(nova, how)));
     match nova.act(|d| d.signs_out(at, agent)) {
         Some(id) => nova.my::<Changes>().waits.push((id, then)),
         None => then(nova, Err(NOBODY.into())),
@@ -129,6 +132,8 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     };
     let Some(label) = info(nova, at, &agent).map(|it| it.label.clone()) else { return };
     let sign = marks::agent(&agent);
+    let all = nova.desk.own_computers();
+    let on = all.iter().find(|it| it.0 == at).map_or(String::new(), |it| format!(" on {}", it.1.name));
     let does = move |nova: &mut Nova, yes: Yes| {
         let name = agent.clone();
         let then = move |nova: &mut Nova, how: Result<(), String>| match how {
@@ -144,7 +149,7 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     };
     let ask = Ask {
         sign,
-        title: format!("Sign out of {label}?"),
+        title: format!("Sign out of {label}{on}?"),
         line: format!("This also signs out {reaches}"),
         yes: "Sign out",
         does: Box::new(does),
