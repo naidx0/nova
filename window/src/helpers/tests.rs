@@ -533,6 +533,7 @@ fn under_the_pointer_each_run_is_one_short_line() {
                 (ran.lies, ran.rights) = (Some(nova_model::Lies::Project), Some(nova_model::Rights::Asks));
                 ran.pick.effort = Some("high".into());
             }
+            it.answers = it.ran.last().map(|it| it.pick.clone());
             it.ran[many - 1].folder = format!("/nova/copies/{}", it.id);
             it.ran[many - 1].lies = Some(nova_model::Lies::Copy);
             it.ran[many - 1].rights = Some(nova_model::Rights::Reads);
