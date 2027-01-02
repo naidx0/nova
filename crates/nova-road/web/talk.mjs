@@ -511,14 +511,26 @@ function draw(row, old, view, press, open) {
     return "text" in row ? said(row, press, thread) : node("p", "note", row.note)
 }
 
-/** What an agent asks, over the box, and how many more it asks after that. */
-export function question(row, more, press) {
-    const item = node("div", "question"), all = node("div", "answers"), head = node("h3"), ticks = new Set()
+/** What was put aside, as one line over the box: what it is about and how far one got. A press brings all of it back. */
+export function aside(asks, press) {
+    const [one] = asks, ticks = asks.length === 1 && one.ticks?.length, says = asks.length > 1 ? asks.length + " questions" : one.text
+    const item = button("", () => press("aside", {asks:asks.map(row => row.ask), aside:false}), "aside")
+    item.ariaExpanded = "false"
+    item.append(sign("asks"), node("span", "clip", says + (asks.length === 1 && one.wants ? " " + one.wants : "")), node("small", "", ticks ? ticks + " picked" : ""))
+    return item
+}
+
+/** What an agent asks, over the box, and how many more it asks after that. All of them are put aside together. */
+export function question(row, asks, press) {
+    const more = asks.length - 1
+    const item = node("div", "question"), all = node("div", "answers"), head = node("h3"), ticks = new Set(row.ticks)
+    const less = button("", () => press("aside", {asks:[row, ...asks.filter(it => it !== row)].map(it => it.ask), aside:true, ...row.many ? {ticks:[...ticks]} : {}}), "minimize")
+    less.ariaLabel = less.title = "Minimize"
     if (row.choices.length !== 2 || row.many || row.notes.some(Boolean)) all.classList.add("tall")
-    head.append(sign("asks"), node("span", "", row.text), node("small", "", more ? more + " more" : ""))
+    head.append(sign("asks"), node("span", "", row.text), node("small", "", more ? more + " more" : ""), less)
     item.append(head, node("p", "why", row.why), node("pre", "", row.wants || ""))
     const give = button("Answer", () => press("picks", {ask:row.ask, picks:[...ticks].sort((a, b) => a - b)}), "main")
-    give.hidden = true
+    give.hidden = !ticks.size
     all.append(...row.choices.map((label, index) => {
         const answer = button(label, () => {
             if (!row.many) return press("choose", {ask:row.ask, index})
@@ -528,7 +540,7 @@ export function question(row, more, press) {
         }, index || all.classList.contains("tall") ? "plain" : "main")
         if (row.many) {
             answer.setAttribute("role", "checkbox")
-            answer.ariaChecked = "false"
+            answer.ariaChecked = String(ticks.has(index))
         }
         answer.append(node("small", "", row.notes[index]))
         return answer
@@ -728,7 +740,7 @@ export function talk(view, thread, press, open, changed) {
     // What was pressed is held before all else as long as it is in sight. It can be made anew, so it is found by its name.
     const seen = stay ? [] : [...history.children].filter(item => item.key && item.offsetTop + item.offsetHeight > history.scrollTop && item.offsetTop < history.scrollTop + history.clientHeight)
     const line = seen.find(item => item.key === pressed?.key) ?? seen[0], held = line?.key, top = line?.getBoundingClientRect().top
-    const asks = view.rows.filter(row => row.choices?.length), ask = asks[0]
+    const asks = view.rows.filter(row => row.choices?.length), ask = asks.find(row => !row.aside)
     const rows = [], all = view.rows.filter(row => !row.choices?.length)
     const last = all.findLast(row => row.follows)
     for (let [n, row] of all.entries()) {
@@ -776,10 +788,10 @@ export function talk(view, thread, press, open, changed) {
         return item
     }]] : [])
     keep(el("tray"), ask ? [["ask", [ask, asks.length, view.reach], () => {
-        const item = question(ask, asks.length - 1, press)
-        if (view.reach !== "Here") item.querySelectorAll("button").forEach(button => button.disabled = true)
+        const item = question(ask, asks, press)
+        if (view.reach !== "Here") item.querySelectorAll("button:not(.minimize)").forEach(button => button.disabled = true)
         return item
-    }]] : [])
+    }]] : asks.length ? [["aside", asks, () => aside(asks, press)]] : [])
     const found = seek && [...history.children].find(item => item.key?.startsWith(seek))
     if (found) {
         seek = undefined

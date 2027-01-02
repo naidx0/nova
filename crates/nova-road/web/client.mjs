@@ -93,9 +93,10 @@ function stop(words) {
 }
 
 let box, asked, own
-/** The question that own words answer now. What was begun before it came is a message, as in the window. */
+/** The question that own words answer now. What was begun before it came is a message, as in the window, and so is all that
+    one writes while it is put aside. */
 function answers() {
-    const ask = current?.rows.find(row => row.choices?.length)?.ask, empty = !draft.value.trim()
+    const ask = current?.rows.find(row => row.choices?.length && !row.aside)?.ask, empty = !draft.value.trim()
     own = empty || ask === asked && own
     asked = ask
     return own ? ask : undefined

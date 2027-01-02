@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{Desk, Is, Line, Row, RowId, View, sources, words};
+use nova_desk::{AtBox, Desk, Is, Line, Row, RowId, View, sources, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -84,7 +84,13 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Ask(q) if q.open && (allowed != May::Ask || q.wants.is_some() && desk.nova().is_none()) => {
             json!({"note":"Waiting for the owner"})
         }
-        Is::Ask(q) if q.open => super::question(&q),
+        Is::Ask(q) if q.open => {
+            let mut card = super::question(&q);
+            // It was put aside here and waits as a line, and so much is ticked in it. No computer is told of either.
+            card["aside"] = desk.is_put_aside(thread, AtBox::Asks(q.id)).into();
+            card["ticks"] = desk.ticked(thread, q.id).into();
+            card
+        }
         Is::Ask(q) => {
             json!({"asked":q.text, "wants":q.wants.as_ref().map(|it| &it.thing), "answer":q.answer.as_ref().or(q.yours.as_ref()), "note":q.note})
         }

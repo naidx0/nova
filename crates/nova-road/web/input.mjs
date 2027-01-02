@@ -37,7 +37,7 @@ export class Input {
     }
     press(action, extra = {}) {
         if (this.locked || (this.answering && ["choose", "picks"].includes(action))) return false
-        const here = ["send", "steer", "stop", "choose", "picks", "older"].includes(action)
+        const here = ["send", "steer", "stop", "choose", "picks", "aside", "older"].includes(action)
         const message = here ? {action, thread:this.thread, ...extra} : {action, ...extra}
         // What goes out is what stood there when it was pressed.
         if (action === "send" || action === "steer") message.text = this.text
