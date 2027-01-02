@@ -92,8 +92,8 @@ pub const OVER: &str = "Sessions";
 pub struct Left {
     at: NodeId,
     over: bool,
-    /// How high the card was laid out.
-    card: f32,
+    /// Where the card was laid out.
+    card: card::Stood,
     /// The page in front.
     front: Option<TabId>,
     /// The one that was in front when this was last laid out, how high the pages were, and whether its line was in sight.
@@ -127,7 +127,7 @@ impl Left {
         Self {
             at,
             over,
-            card: 0.0,
+            card: card::Stood::default(),
             front: None,
             lay: (None, 0.0, false),
             lines: None,
