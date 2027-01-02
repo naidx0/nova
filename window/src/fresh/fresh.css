@@ -96,7 +96,7 @@
 .all-sessions { display: flex; width: max-content; margin: 4px auto 0; color: var(--words3); }
 .all-sessions:hover { color: var(--words); }
 /* What one goes on with is quieter than what waits. */
-.lasts[aria-label="Go on with"] { --goes-rests: var(--words2); }
+.lasts.lately { --goes-rests: var(--words2); }
 /* The open tabs over the box of a half. Of many the rest rolls. */
 .open-here { padding: 0 0 16px; }
 .open-here-head { display: flex; align-items: center; }

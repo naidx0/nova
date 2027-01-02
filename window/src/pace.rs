@@ -358,7 +358,8 @@ impl Rate {
     /// it looks whether that is still so. Behind others every picture asks: it may be the first that is seen again.
     ///
     /// Once nothing moves, what is new is drawn although nobody sees it. So it is right whenever the others go away, and
-    /// nothing has to look for that.
+    /// nothing has to look for that. But for a web page: that sleeps by then, and stood still in front of the person until a hand
+    /// came.
     pub fn hidden(&mut self, ui: &mut Document, works: impl FnOnce() -> bool) -> bool {
         let looks = self.looked.is_none_or(|at| ui.now - at >= LOOKS);
         if looks || self.behind {

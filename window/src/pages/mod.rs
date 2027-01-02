@@ -61,6 +61,9 @@ mod hits;
 mod icon;
 mod known;
 mod loads;
+mod locks;
+#[cfg(test)]
+mod locks_tests;
 pub mod makes;
 mod names;
 mod near;
@@ -212,6 +215,7 @@ pub struct Web {
     loads: took::Loads,
     zooms: zooms::Zooms,
     signed: signed::Signed,
+    locks: locks::Locks,
     /// The mailbox for which the person makes a password now.
     makes: Option<makes::Makes>,
     /// The app that the person makes for themselves at Slack.
@@ -601,8 +605,9 @@ impl Area for Watch {
         None
     }
 
-    #[cfg(windows)]
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        tiny::fit(doc, nova);
+        #[cfg(windows)]
         glass::fit(doc, nova);
     }
 }
@@ -615,6 +620,12 @@ pub fn begins(nova: &Nova, thing: ThingId) -> bool {
 /// The page the person has in front of them.
 fn front(nova: &Nova) -> Option<ThingId> {
     of(nova, nova.desk.front())
+}
+
+/// Whether the large window shows one.
+pub fn any_in_front(nova: &Nova) -> bool {
+    let is_open = |view| of(nova, view).is_some_and(|it| seen(nova).open.contains_key(&it));
+    !nova.small && nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|p| is_open(p.view)))
 }
 
 /// A page with the sign-ins of agents, and none of the person's.
@@ -854,6 +865,7 @@ pub fn in_front(nova: &mut Nova, on: bool) {
     web.pages.iter().for_each(|pages| pages.in_front(on));
     if on {
         crate::fresh::going::anew(nova);
+        locks::in_front(nova);
     }
 }
 

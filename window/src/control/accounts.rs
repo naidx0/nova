@@ -93,7 +93,7 @@ impl Past {
         match self.only() {
             Some(it) => format!("{GO_ON} {}", it.name),
             None if self.accounts.is_some() => SWITCH.into(),
-            None => format!("{GO_ON} another agent"),
+            None => "Switch agent".into(),
         }
     }
 
@@ -511,7 +511,7 @@ impl Area for Glass {
         let title = if local { label.clone() } else { format!("{label} on {}", d.nick(at)) };
         let next = d.accounts(at, &self.agent).filter(|_| local && !away).map(|it| it.next.clone());
         let names = &nova.see::<Names>().0;
-        let comes = format!("Your instructions are kept. MCP servers of {label} are not");
+        let comes = format!("Your instructions carry over. MCP servers set up in {label} don't");
         ui!(retain doc, self.node =>
             <div class="accounts">
                 <p class="head accounts-of">{title.clone()}</p>

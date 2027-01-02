@@ -3296,7 +3296,7 @@ fn an_agent_hears_that_its_drawing_could_not_be_saved_and_why() {
     let id = second.id;
     super::agent::asked(&mut s.window.nova, second);
     s.until("an answer", |s| answer(s, id).is_some());
-    assert!(!answer(&s, id).unwrap().1.contains("Couldn't save"));
+    assert!(!answer(&s, id).unwrap().1.contains("could not be saved"));
     holds(&mut s, &file, 2);
 }
 
@@ -3389,7 +3389,7 @@ fn refused(s: &mut Screen, work: &Path, behind: bool) -> (ThingId, Gone) {
     let gone = Gone::folder(s, thing, work);
     super::agent::asked(&mut s.window.nova, ask);
     s.until("an answer", |s| answer(s, id).is_some());
-    assert!(answer(s, id).unwrap().1.contains("Couldn't save"));
+    assert!(answer(s, id).unwrap().1.contains("could not be saved"));
     (thing, gone)
 }
 

@@ -228,8 +228,10 @@ impl Copy {
         let seen = TerminalUp::Seen { n: frame.n };
         let before = self.now.as_ref().map(|now| (now.run, now.top));
         if frame.anew {
-            self.rows.clear();
-            self.found = None;
+            // What was history has the same numbers and words still, so whoever comes back to it reads on.
+            let same = self.now.as_ref().filter(|now| now.era == frame.era).map(|now| now.top);
+            self.rows.retain(|n, _| same.is_some_and(|top| *n < top));
+            self.found.take_if(|_| same.is_none());
             self.asked = None;
         } else if let Some((_, top)) = before
             && top < frame.from

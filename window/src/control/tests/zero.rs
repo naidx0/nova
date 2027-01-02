@@ -419,7 +419,7 @@ fn walk_from_nothing_to_the_six() {
         tells(data, "agents.json", &six);
     });
     let mut w = Walk::new("six", s);
-    w.s.until("they were looked for", |s| rows(s).iter().any(|it| it.starts_with("Claude Code, not on")));
+    w.s.until("they were looked for", |s| rows(s).iter().any(|it| it.starts_with("Claude Code, not installed")));
     for name in ["Claude Code", "Codex", "Antigravity", "Grok Build", "OMP", "Devin"] {
         let row = w.s.all(".row-of").into_iter().find(|it| {
             let label = w.s.window.ui.attr(*it, "aria-label").and_then(|it| Some(it.text()?.into_owned()));

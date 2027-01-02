@@ -325,6 +325,36 @@ fn the_line_above_the_box_says_the_title_until_start_and_then_the_step_that_need
     assert!(world.app.desk.doing(world.home).is_none(), "nothing to say, nothing there");
 }
 
+/// The small list over the line has seven lines, one of them for all that is done and one for how many more there are.
+#[test]
+fn of_many_steps_what_failed_what_runs_and_what_comes_is_near() {
+    let names: Vec<String> = (0..14).map(|at| format!("Look at till {at}")).collect();
+    let mut world = World::new(&names.iter().map(|it| &**it).collect::<Vec<_>>());
+    let mut plan = world.kept();
+    plan.steps.iter_mut().for_each(|step| step.due = true);
+    world.says(plan.clone());
+    let near = |world: &World| world.app.desk.doing(world.home).unwrap().near(7);
+    assert_eq!(near(&world), (vec![0, 1, 2, 3, 4, 5], 8), "nothing is done, so six steps have a line");
+    (plan.steps[0].state, plan.steps[2].state) = (State::Done, State::Done);
+    plan.steps[1].state = State::Works;
+    world.says(plan.clone());
+    assert_eq!((near(&world), world.app.desk.doing(world.home).unwrap().done()), ((vec![1, 3, 4, 5, 6], 7), 2));
+    // Of those that failed two, and the one that runs is there wherever it stands.
+    for at in [3, 4, 5] {
+        plan.steps[at].state = State::Stopped("It is locked".into());
+    }
+    (plan.steps[1].state, plan.steps[11].state) = (State::Done, State::Works);
+    world.says(plan.clone());
+    assert_eq!(near(&world), (vec![3, 4, 6, 7, 11], 6));
+    // Only two that failed have a line where others need the room. What is left here has room, so nothing of it is left out.
+    world.says(Plan { steps: plan.steps[2..9].to_vec(), ..plan.clone() });
+    assert_eq!(near(&world), ((1..7).collect(), 0));
+    // A line that says "1 more" would take the room of that one.
+    plan.steps.iter_mut().take(8).for_each(|step| step.state = State::Done);
+    world.says(plan);
+    assert_eq!(near(&world), ((8..14).collect(), 0));
+}
+
 /// "Even though that one is done it is just like a plan": over the box stands only what goes on (125).
 #[test]
 fn a_plan_that_rests_says_how_much_is_left_and_not_the_name_of_a_step() {
@@ -510,10 +540,10 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     };
     assert_eq!(lines(&world, 0), ("Sunday 10 to 16".into(), vec![]));
     let (says, acts) = lines(&world, 1);
-    assert!(says.starts_with("Plan resets at "), "{says}");
+    assert!(says.starts_with("Limit resets at "), "{says}");
     assert!(acts.is_empty(), "it would only meet the limit again: {acts:?}");
     let doing = world.app.desk.doing(home).unwrap();
-    assert!(doing.heard().ends_with("waiting for the plan to reset"), "{}", doing.heard());
+    assert!(doing.heard().ends_with("waiting for the plan limit to reset"), "{}", doing.heard());
 
     world.all[0].change(home, |it| it.limit = limit(now - 1));
     world.rest();
@@ -528,7 +558,59 @@ fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
     world.all[0].change(home, waits);
     world.rest();
     assert_eq!(lines(&world, 0), ("Sunday 10 to 16".into(), vec![]));
-    assert!(lines(&world, 1).0.starts_with("Plan resets at "));
+    assert!(lines(&world, 1).0.starts_with("Limit resets at "));
+}
+
+/// With the next message it was only a line over the box. Put aside it waits there, and opened again it is whole.
+#[test]
+fn a_plan_that_was_put_aside_waits_behind_the_next_message_too() {
+    for aside in [false, true] {
+        let mut world = World::new(&["List the prices", "Link the list"]);
+        let home = world.home;
+        let did = Body::Did(tools::Did {
+            sign_in: None,
+            drew: None,
+            sorted: None,
+            leads: None,
+            shown: false,
+            what: tools::What::Plan,
+            thing: Some(home),
+            name: "Prices".into(),
+            no: None,
+            picture: None,
+            set: None,
+            said: None,
+        });
+        world.all[0].add(home, did);
+        world.rest();
+        let plan = AtBox::Plan(world.plan().version());
+        let says = |world: &mut World, text: &str| {
+            world.app.desk.typed(home, text);
+            world.app.desk.send(home, None);
+            world.act();
+            world.rest();
+        };
+        let is = |world: &World| {
+            let desk = &world.app.desk;
+            (desk.plan_comes(home).is_some(), desk.is_put_aside(home, AtBox::Plan(world.plan().version())))
+        };
+        world.app.desk.puts_aside(home, &[plan], aside);
+        says(&mut world, "And the prices?");
+        assert_eq!(is(&world), (aside, aside));
+        world.app.desk.puts_aside(home, &[plan], false);
+        assert_eq!(is(&world), (aside, false), "opened it stands there whole");
+        says(&mut world, "Never mind.");
+        assert_eq!(is(&world), (false, false), "{aside}: who writes on past an open one is done with it");
+        world.app.desk.puts_aside(home, &[plan], true);
+        for (settled, there) in [(true, false), (false, true)] {
+            world.app.desk.settle(home, settled);
+            world.act();
+            world.rest();
+            assert_eq!(is(&world).0, there, "settled: {settled}");
+        }
+        world.writes(0, "List all prices");
+        assert!(!is(&world).1, "what is written in it makes it another one, and nobody has seen that");
+    }
 }
 
 /// It stood beside the talk by itself and over the box as well. Now it is at the box, once, as the last word of its agent,

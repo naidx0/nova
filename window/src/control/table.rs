@@ -841,7 +841,7 @@ pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
                 }
                 let mut says = says.chars();
                 let first = says.next().into_iter().flat_map(char::to_lowercase).collect::<String>();
-                let many = words::many(all.len(), "letter", "letters");
+                let many = words::many(all.len(), "email", "emails");
                 let says = format!("{many} {first}{}", says.as_str());
                 (all, says)
             }
@@ -1173,7 +1173,7 @@ fn offer(doc: &mut Document, host: NodeId, it: &'static services::Service) -> No
     } else {
         (format!("connect-{}", it.key), it.name, Kind::Service)
     };
-    let what = if mail { "Gmail, iCloud, Outlook and any other mailbox" } else { it.what };
+    let what = if mail { "Gmail, iCloud, Outlook and others" } else { it.what };
     ui!(retain doc, host => <div class="mail-row mail-offer"><button id={id} class="row mail-to" aria-label={format!("{CONNECT} {name}")} on:click={press(move |n| if mail { connected::show(n, Step::Mailbox) } else { connect::go(n, it) })}>
         <span class="mail-sign">{|doc: &mut Document, at| came::logo(doc, at, it.key, kind, "")}</span>
         <span class="mail-by-whom"><span class="mail-who fades">{name}</span></span>

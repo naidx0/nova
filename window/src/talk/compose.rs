@@ -8,6 +8,7 @@ use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, PointerButton, ui};
 use stencil_window::system::OpenDialog;
 
+use super::aside;
 use super::ask::{self, Asked};
 use super::crew::{self, Crew};
 use super::{given, goal, going::Going, helps, left, names, prints, sees, swap, voice, waits};
@@ -17,7 +18,8 @@ use crate::keys::here;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
 use crate::panes::OVER;
-use crate::press::{drawn, drawn_in, focus, hand, in_a_tab, in_box, item, open, opens, press};
+use crate::plans::near;
+use crate::press::{drawn, drawn_in, focus, hand, in_a_tab, in_box, item, open, opens, press, soon};
 use crate::signs;
 use crate::signs::boxed::Of;
 use crate::start::Icon;
@@ -139,11 +141,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
         if new && !page && !asked.open() && first.is_none() { <div>{|doc: &mut Document, at| fresh::half::draw(doc, at, nova, thing)}</div> }
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
-        <div ref={&mut place} class:over-box={!said}>
+        <div ref={&mut place} id={super::place_id(thing)} class:over-box={!said}>
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.card(doc, at)}
         </div>
-        <div id={format!("paper-{thing}")} class="box glass" class:box-left={nova.desk.hides_box(thing)} class:box-asks={(asked.is_one() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
+        <div id={format!("paper-{thing}")} class="box glass" class:box-left={nova.desk.hides_box(thing)} class:box-asks={(asked.is_one() || asked.is_aside() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
             if !doc.has_class(root, "by-key") { focus(doc, &box_id(thing)); }
@@ -216,7 +218,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         // A question over an empty field: its answers are next.
                         let stands = doc.state::<Answers>(ev.current).and_then(|it| it.stands);
                         let empty = doc.input_value(ev.current).is_empty();
-                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && (shown::card::enter(doc, ev.current) || focus(doc, &plans::start_id(thing))) || helps::take(doc, ev.current, thing) {
+                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && (shown::card::enter(doc, ev.current) || focus(doc, &plans::start_id(thing)) || focus(doc, &aside::line_id(thing))) || helps::take(doc, ev.current, thing) {
                             ev.prevent();
                         } else if new && !page && !empty {
                             // Nothing is offered behind the caret, so it turns between the web and an agent.
@@ -492,8 +494,12 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         || nova.desk.no_plan_at(thing).is_some()
         || nova.desk.thing(thing).is_some_and(|it| it.waits);
     let card = asked.card_is_next().is_some();
-    let wants =
-        asks || card || stands || nova.desk.waits_for(thing).is_some() || !nova.desk.said_waiting(thing).is_empty();
+    let wants = asks
+        || card
+        || asked.is_aside()
+        || stands
+        || nova.desk.waits_for(thing).is_some()
+        || !nova.desk.said_waiting(thing).is_empty();
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let plan = nova.desk.waits_for_plan(thing).filter(|_| now.is_some());
@@ -507,7 +513,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let goal = nova.desk.thing(thing).and_then(|it| it.goal.as_ref()).filter(|it| !it.over());
     // Of a goal that goes on the list of its agent is only a part.
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
-    let offer = nova.desk.plan(thing).filter(|it| it.waits() && !nova.desk.is_left(thing));
+    // A plan that was put aside has its line under this one.
+    let aside = plans::aside(nova, thing).is_some();
+    let doing = doing.filter(|it| !(it.page && aside));
+    let offer = nova.desk.plan(thing).filter(|it| it.waits() && !nova.desk.is_left(thing) && !aside);
     // At the side it is all there, and only the person starts it.
     let doing = doing
         .filter(|it| !plans::says(nova, thing, it.page) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
@@ -548,12 +557,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let starts = nova.desk.starts_now(thing).and_then(|_| nova.desk.helper(thing));
     // Nobody works meanwhile, so it stands still with the sign that it has in every list.
     let room = nova.desk.thing(thing).is_some_and(|it| it.waits && it.lacks.is_some());
-    let there = leads.is_some()
-        || away.as_ref().map_or(now.is_some(), |it| it.engine)
-        || doing.is_some()
-        || goal.is_some()
-        || crew.is_some()
-        || !going.is_empty();
+    let does = away.as_ref().map_or(now.is_some(), |it| it.engine);
+    let there = leads.is_some() || does || doing.is_some() || goal.is_some() || crew.is_some() || !going.is_empty();
     // What asks stands under the Inbox, and says enough of its own.
     let there = if asks { nova.desk.asks_stop(thing) } else { there };
     let watched = crew.as_ref().filter(|_| crew::shown(nova, thing) && !inbox);
@@ -566,14 +571,19 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // At Nova nothing may stand there but the signs, and then the talk goes on beside them.
     let bare =
         nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none();
+    let near = doing.as_ref().filter(|_| !inbox && near::is_there(nova, thing));
     let mut shining = None;
     // Keep the keyboard with the switch when it moves between the line and the sign.
     let held = doc.focused().filter(|it| doc.get_element_by_id(&crew::switch(thing)) == Some(*it));
     let row = ui!(retain doc, at =>
-        <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, Some(false))}>
+        <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| {
+                crew::pointed(doc, ev, thing, Some(false));
+                soon(doc, move |n| near::out(n, thing));
+            }} on:pointermove={move |doc: &mut Document, ev: &mut Event| near::moves(doc, ev, thing)} on:wheel={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| near::hush(n, thing))}>
+            if let Some(it) = near { {|doc: &mut Document, at| near::draw(doc, at, nova, thing, it, does)} }
             if !wants { {|doc: &mut Document, at| left::draw(doc, at, nova, thing)} }
             if there || inbox {
-                <div class="over-view glass" class:over-alone={!there} class:over-wide={inbox} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
+                <div class="over-view glass" class:over-alone={!there} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
                     <div class="over-in">
                         for it in watched.into_iter(), key = 0 { <div class="over-crew" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| it.glass(doc, at, nova, thing)}</div> }
                         // The right button is for its lines. Else the box asks too, at the same place, and that closes their menu.
@@ -634,7 +644,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             move |n| plans::show(n, thing, line.clone())
                         })}>
                             if let Some((agent, stands)) = who { <span>{|doc: &mut Document, at| signs::helps(doc, at, agent, stands)}</span> }
-                            {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
+                            {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{near::says(nova, thing, it)}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {
                             <button id={format!("remove-plan-{thing}")} class="icon small step-gone" title="Remove the plan" aria-label="Remove the plan"
@@ -712,8 +722,8 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     <button class="act bare" on:click={press({ let item = *item; move |n| n.act_then_type(|d| if let Some(from) = from { d.take_back(from, item) }) })}>{words::TAKE_BACK}</button></div>
             }
         </div>
-        <div ref={&mut place} class="over-box">{|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}{|doc: &mut Document, at| asked.card(doc, at)}</div>
-        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.is_one()}>
+        <div ref={&mut place} id={super::place_id(thing)} class="over-box">{|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}{|doc: &mut Document, at| asked.card(doc, at)}</div>
+        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.is_one() || asked.is_aside()}>
             <div ref={&mut places.edge} class="edge-place"></div>
             <div class="writes">
                 <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {}", words::ADD_TO_IT)} aria-label={called} disabled={from.is_none()}

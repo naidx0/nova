@@ -1,8 +1,11 @@
 //! The page of a plan. One writes in it as in any page: a press into a sentence changes it, Enter makes a step, an empty
 //! one goes away. What was written goes to the desk when its place is left, and after a pause.
 
+#[cfg(test)]
+mod calm_tests;
 mod comes;
 mod glass;
+pub mod near;
 mod pull;
 #[cfg(test)]
 mod same_tests;
@@ -11,7 +14,7 @@ pub mod strokes;
 mod tests;
 mod view;
 
-pub use comes::{Dismissed, actions, changed, draw as comes, offered, put_off, stands, start_id, way};
+pub use comes::{Dismissed, actions, aside, changed, draw as comes, named, offered, put_off, stands, start_id, way};
 pub use glass::list;
 pub use view::{Page, SHEET, page_id, reads};
 
@@ -22,7 +25,7 @@ use nova_model::{
     StepId, ThingId, called,
     plans::{By, DoPlan, Plan, Set, State, Step},
 };
-use stencil_ui::ScrollBlock;
+use stencil_ui::{Document, NodeId, ScrollBlock};
 
 use crate::nova::Nova;
 use crate::panes;
@@ -69,6 +72,8 @@ struct Sheet {
     new: Place,
     /// Where one writes.
     at: Option<u32>,
+    /// That step stood with what is done when one began.
+    past: bool,
 }
 
 #[derive(Default)]
@@ -79,13 +84,17 @@ pub struct Plans {
     still: Option<(ThingId, u32, f64)>,
     /// The step whose glass shows the others that it could come after.
     others: bool,
-    /// The step whose glass is open.
-    glass: Option<(ThingId, StepId)>,
+    /// The step whose glass is open, and whether it stood with what is done then.
+    glass: Option<(ThingId, StepId, bool)>,
     /// What the keyboard goes back to when a glass closes.
     back: Option<String>,
     held: Option<pull::Held>,
     /// The steps that show all of their words, and what tells that they are done.
     open: HashSet<StepId>,
+    /// The lists that show what is done, step by step.
+    done: HashSet<ThingId>,
+    /// The step of an agent's list that shows all of its words, and these. It has no other name, and its place can be another's.
+    opened: Option<(ThingId, usize, String)>,
     /// The plans that say all of what they are for.
     whole: HashSet<ThingId>,
     /// Where the person writes one of their own, also while the agent keeps a list for itself.
@@ -134,8 +143,33 @@ impl Plans {
     }
 
     /// The node that has the keyboard when nobody writes on the page.
-    pub fn rests(&self, thing: ThingId) -> String {
-        self.back.clone().unwrap_or_else(|| page_id(thing))
+    pub fn rests(&self, doc: &Document, thing: ThingId) -> String {
+        let Some(back) = self.back.clone() else { return page_id(thing) };
+        let all = [back, done_id(thing)];
+        // The step can stand with what is done by now, or be gone.
+        all.into_iter().find(|it| doc.get_element_by_id(it).is_some()).unwrap_or_else(|| page_id(thing))
+    }
+}
+
+/// The line that says how many steps are done.
+fn done_id(thing: ThingId) -> String {
+    format!("done-{thing}")
+}
+
+/// Draws what has steps in it. A step that ends gets another row, or none while what is done is folded. Then the keyboard is at
+/// the new one, or at the line that the step is behind now.
+fn keeps_keys(doc: &mut Document, at: NodeId, thing: ThingId, draws: impl FnOnce(&mut Document)) {
+    let within = |doc: &Document, it: NodeId| doc.inclusive_ancestors(it).any(|it| it == at);
+    let was = doc.focused().filter(|it| within(doc, *it));
+    let name = was.and_then(|it| Some(doc.attr(it, "id")?.text()?.into_owned()));
+    draws(doc);
+    if was.is_none() || doc.focused().is_some() {
+        return;
+    }
+    let all = name.into_iter().chain([done_id(thing), page_id(thing)]);
+    let to = all.filter_map(|it| doc.get_element_by_id(&it)).find(|it| within(doc, *it));
+    if let Some(to) = to {
+        doc.focus(to);
     }
 }
 
@@ -246,31 +280,63 @@ fn unfold(nova: &mut Nova, step: StepId) {
     }
 }
 
-/// Every place of the page from the top to the end, as it is read.
+/// It stands with what is done, in one line that one can open. Not where there is still something to decide. The one that
+/// somebody writes in or has in the hand, and the one whose glass is open, stays where it was: its row would take the keyboard
+/// along, and the glass.
+fn is_past(nova: &Nova, it: &Plan, step: &Step) -> bool {
+    let plans = nova.see::<Plans>();
+    if let Some(held) = plans.held.filter(|held| held.step == step.id) {
+        return held.past;
+    }
+    if let Some((.., past)) = plans.glass.filter(|(_, at, _)| *at == step.id) {
+        return past;
+    }
+    if matches!(plans.at(it.thing), Some(Field::Step(at) | Field::Done(at)) if at == step.id) {
+        return plans.pages.get(&it.thing).is_some_and(|page| page.past);
+    }
+    step.state == State::Done
+        && step.wishes.is_empty()
+        && step.old.is_none()
+        // With the last step those that one sees there stay where they are.
+        && (plans.done.contains(&it.thing) || !it.over())
+}
+
+/// One sees it there, because what is done is open.
+fn stands_past(nova: &Nova, thing: ThingId, step: StepId) -> bool {
+    nova.see::<Plans>().done.contains(&thing)
+        && nova.desk.plan(thing).is_some_and(|it| it.step(step).is_some_and(|step| is_past(nova, it, step)))
+}
+
+/// Every place of the page from the top to the end, as it is read: what is done comes first, when one opened that.
 fn fields(nova: &Nova, thing: ThingId) -> Vec<Field> {
     let plans = nova.see::<Plans>();
     let place = plans.pages.get(&thing).map_or(Place::End, |page| page.new);
     let at = plans.at(thing);
-    let mut all = vec![Field::Title, Field::Why];
+    let (mut all, mut left) = (vec![Field::Title, Field::Why], vec![]);
     if place == Place::Top {
-        all.push(Field::New);
+        left.push(Field::New);
     }
-    for step in nova.desk.plan(thing).into_iter().flat_map(|it| &it.steps) {
-        all.push(Field::Step(step.id));
-        // One only reads what is proposed.
-        if step.proposed() {
-            continue;
-        }
-        if !step.done_when.is_empty() && plans.open.contains(&step.id) || at == Some(Field::Done(step.id)) {
-            all.push(Field::Done(step.id));
+    for (it, step) in nova.desk.plan(thing).into_iter().flat_map(|it| it.steps.iter().map(move |step| (it, step))) {
+        let is_past = is_past(nova, it, step);
+        let to = if is_past { &mut all } else { &mut left };
+        if !is_past || plans.done.contains(&thing) {
+            to.push(Field::Step(step.id));
+            // One only reads what is proposed.
+            if step.proposed() {
+                continue;
+            }
+            if !step.done_when.is_empty() && plans.open.contains(&step.id) || at == Some(Field::Done(step.id)) {
+                to.push(Field::Done(step.id));
+            }
         }
         if place == Place::Behind(step.id) {
-            all.push(Field::New);
+            left.push(Field::New);
         }
     }
-    if !all.contains(&Field::New) {
-        all.push(Field::New);
+    if !left.contains(&Field::New) {
+        left.push(Field::New);
     }
+    all.extend(left);
     all
 }
 
@@ -304,7 +370,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         plans.pages.remove(&thing);
         plans.writes.remove(&thing);
     }
-    if let Some((thing, step)) = nova.see::<Plans>().glass.filter(|_| !nova.is_open(glass::STEP)) {
+    if let Some((thing, step, _)) = nova.see::<Plans>().glass.filter(|_| !nova.is_open(glass::STEP)) {
         // What was typed in it counts.
         hand_on(nova, thing, Field::Folder(step), true);
         let plans = nova.my::<Plans>();
@@ -427,14 +493,16 @@ fn focus_is(nova: &mut Nova, thing: ThingId, key: Option<u32>) {
     let Some(page) = nova.see::<Plans>().pages.get(&thing) else { return };
     let was = page.at.filter(|was| Some(*was) != key);
     if page.at != key {
+        let to = key.and_then(|key| nova.see::<Plans>().field(thing, key));
+        let past = matches!(to, Some(Field::Step(step) | Field::Done(step)) if stands_past(nova, thing, step));
         if let Some(page) = nova.my::<Plans>().pages.get_mut(&thing) {
-            page.at = key;
+            (page.at, page.past) = (key, past);
         }
         if key.is_some() {
             nova.my::<Plans>().back = None;
         }
         // It stays open when one leaves it: what one presses next must not move away under the pointer.
-        if let Some(Field::Step(step) | Field::Done(step)) = key.and_then(|key| nova.see::<Plans>().field(thing, key)) {
+        if let Some(Field::Step(step) | Field::Done(step)) = to {
             nova.my::<Plans>().open.insert(step);
         }
     }
@@ -610,13 +678,22 @@ fn place(it: &Plan, step: StepId, after: Option<StepId>) -> Option<Option<StepId
     (after != Some(step) && after != above).then_some(after)
 }
 
+/// This step among those that one sees beside it, in their order.
+fn among(nova: &Nova, it: &Plan, step: StepId) -> Vec<StepId> {
+    it.steps.iter().filter(|other| other.id == step || !is_past(nova, it, other)).map(|it| it.id).collect()
+}
+
 /// One place up or down.
 fn moved(nova: &mut Nova, thing: ThingId, step: StepId, down: bool) {
-    let ids: Vec<StepId> = nova.desk.plan(thing).map_or(vec![], |it| it.steps.iter().map(|step| step.id).collect());
+    let Some(it) = nova.desk.plan(thing) else { return };
+    let ids = among(nova, it, step);
     let Some(at) = ids.iter().position(|id| *id == step) else { return };
     let after = match (down, at) {
         (true, at) if at + 1 < ids.len() => Some(ids[at + 1]),
-        (false, at) if at > 0 => at.checked_sub(2).map(|at| ids[at]),
+        (false, at) if at > 0 => {
+            let above = it.steps.iter().position(|it| it.id == ids[at - 1]);
+            above.and_then(|at| at.checked_sub(1)).map(|at| it.steps[at].id)
+        }
         // It is at the end already.
         _ => return,
     };

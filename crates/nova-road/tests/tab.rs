@@ -444,7 +444,7 @@ async fn half_a_sentence_from_the_desk_is_finished_on_the_phone_and_nothing_is_l
         (&here["also"]["on"], &there["also"]["on"]),
         (&json!("Also edited on Workshop"), &json!("Also edited on Phone"))
     );
-    assert_eq!(here["also"]["ways"], json!([["take", "Use it"], ["both", "Both"], ["leave", "Discard"]]));
+    assert_eq!(here["also"]["ways"], json!([["take", "Use it"], ["both", "Both"], ["leave", "Not now"]]));
     let take = json!({"action":"draft","thread":thread,"draft":there["also"]["draft"],"rev":there["also"]["rev"],"with":"take"});
     two.desk.press(json!({"action":"new"}));
     let other = two.desk.screen()["current"].clone();
@@ -1713,7 +1713,7 @@ async fn at_its_limit(win: &mut Window) -> (Value, Value) {
     win.press(json!({"action":"send","thread":thread}));
     // The desk of these tests lives on a day long ago, and the limit is an hour and a half from now: late in the day, tomorrow.
     win.desk.time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
-    let opens = |says: &str| says.starts_with("Plan resets ") && says.contains(" at ");
+    let opens = |says: &str| says.starts_with("Limit resets ") && says.contains(" at ");
     let waits = |v: &Value| v["now"][1].as_str().is_some_and(opens);
     (thread, win.until("that it waits", waits).await)
 }
@@ -1766,8 +1766,8 @@ async fn a_step_whose_helper_waits_for_its_plan_is_not_at_work_on_the_phone() {
     win.flush();
     let screen = win.until("the plan", |v| !v["plan"].is_null()).await;
     win.press(offered(&screen["plan"], "Start"));
-    let screen = win.until("it waits", |v| lines_of(v).contains("Plan resets ")).await;
-    assert_eq!(states(&screen), ["waiting for the plan to reset"]);
+    let screen = win.until("it waits", |v| lines_of(v).contains("Limit resets ")).await;
+    assert_eq!(states(&screen), ["waiting for the plan limit to reset"]);
 }
 
 fn lines_of(screen: &Value) -> String {
@@ -2643,6 +2643,62 @@ async fn a_question_on_the_phone_takes_a_yes_for_always_and_several_answers() {
     let row =
         rows.as_array().unwrap().iter().find(|it| it["asked"] == "Question 11").unwrap_or_else(|| panic!("{rows}"));
     assert_eq!(row["answer"], "Blue, Red");
+}
+
+/// Put aside on the phone they wait there as a line, with what was ticked, and no word and no answer goes to anybody.
+#[tokio::test]
+async fn a_question_that_is_put_aside_on_the_phone_waits_and_nobody_hears_of_it() {
+    use nova_model::{Ask, AskId, AskKind, AskState, Body, Choice, Item, ItemId, ThingId};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":id,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":id}));
+    phone.until("its words", |v| shows(v, "Hello") && v["running"] == false).await;
+    let thing: ThingId = serde_json::from_value(id.clone()).unwrap();
+    let ask = |n: u64, many| {
+        let id = ItemId::new();
+        let options = ["Blue", "Green", "Red"].map(|it| Choice { label: it.into(), note: String::new() }).into();
+        let ask = Ask {
+            id: AskId(id.0),
+            kind: AskKind::Choice { options, many, free: false },
+            text: format!("Question {n}"),
+            why: String::new(),
+            window: None,
+            needs: None,
+            would: None,
+            helper: None,
+            wants: nova_model::Wants::Word,
+            state: AskState::Open,
+        };
+        Item { id, thing, n, rev: 900 + n, at: n as i64 * 10_000, run: None, stands: None, body: Body::Ask(ask) }
+    };
+    let comes = |phone: &mut Window, rev, item| {
+        phone.desk.hear("web", Down::Items { thing, rev, items: vec![item], older: None, anew: false });
+    };
+    let asks = |phone: &mut Window| -> Vec<Value> {
+        let rows = phone.screen()["rows"].as_array().unwrap().clone();
+        rows.into_iter().filter(|it| it["choices"].as_array().is_some_and(|all| !all.is_empty())).collect()
+    };
+    comes(&mut phone, 912, ask(11, true));
+    let one = asks(&mut phone)[0]["ask"].clone();
+    let aside =
+        |aside: bool, ticks: Value| json!({"action":"aside","thread":id,"asks":[one],"aside":aside,"ticks":ticks});
+    phone.press(aside(true, json!([0, 2, 7])));
+    let now = asks(&mut phone);
+    assert_eq!((now.len(), &now[0]["aside"], &now[0]["ticks"]), (1, &json!(true), &json!([0, 2])), "{}", now[0]);
+    assert_eq!(phone.desk.questions(thing).len(), 1, "it is still asked");
+    comes(&mut phone, 913, ask(12, false));
+    let now = asks(&mut phone);
+    assert_eq!((&now[0]["aside"], &now[1]["aside"]), (&json!(true), &json!(false)), "nobody has seen that one");
+    phone.press(aside(false, Value::Null));
+    let now = asks(&mut phone);
+    assert_eq!((&now[0]["aside"], &now[0]["ticks"]), (&json!(false), &json!([0, 2])), "and back with all of it");
+    let gone = json!({"action":"aside","thread":id,"asks":[AskId(ItemId::new().0)],"aside":true});
+    assert!(!phone.takes(&gone), "one that is asked no more");
 }
 
 /// The list of old sessions opens only on the computer where they are. The phone says so, and "Not now" is what it can answer.

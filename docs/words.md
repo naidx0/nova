@@ -29,10 +29,12 @@ What only an agent reads follows none of this: the tools, the prompts, the prete
 | To continue what was stopped or paused | Resume, resumes | go on, goes on, let it go on |
 | To begin something | Start, starts | begin, begins, at it |
 | To do again what failed | Retry, or "Try again" in a sentence | once more, anew |
+| To do again what is done | Run again | Redo |
 | To stop and start the same thing | Restart | start it again |
 | To go back on something done | Undo | take back, take that back |
 | To call off what has not happened yet | Cancel, canceled | take back, do not |
 | To take away a right that was given | Remove | take back |
+| To take over a page or window, and to give it back | Take over, then Resume | hand back |
 | To leave something out | Skip, skipped | leave out, left out, carry on without it |
 | To take somebody's result | Apply | take, take over |
 | To refuse a result | Discard | leave, leave it, throw away |
@@ -45,6 +47,8 @@ What only an agent reads follows none of this: the tools, the prompts, the prete
 | A computer or program that is connected and silent | not responding | not answering, does not answer |
 | The limit of a plan | plan limit, "Plan limit reached" | the plan's limit, is used up, rests |
 | When that limit is over | resets | opens again, new again |
+| A photo, drawing or screenshot | image | picture |
+| The numbers that connect two computers | code | digits |
 | How much an agent remembers of its session | memory | context |
 | To make that smaller | Compact memory, Compacting memory, Memory compacted | shorten its memory, compact context |
 | What Nova remembers of a person | Memory | what is known |
@@ -59,7 +63,7 @@ What only an agent reads follows none of this: the tools, the prompts, the prete
 | To get a newer version | Update | change over, get the newest |
 | To get a program | Install where Nova does it, Download where a page opens | get it |
 | To take a program off the computer | Uninstall | take off |
-| The computer's own safe for passwords | keychain on a Mac, credential store elsewhere | key store |
+| The computer's own safe for passwords | Windows Credential Manager on Windows, a file only this Mac can read on a Mac (it is not the keychain), credential store on Linux | key store |
 | How one knows that a task is done | Done when | how to tell it is done |
 | To write to an agent once more | Ask a follow-up | say something |
 | What is not asked about any more | Always allow, then Remove from always allowed | stop always allowing |
@@ -76,3 +80,6 @@ What only an agent reads follows none of this: the tools, the prompts, the prete
 | Something that runs at set times | routine | what happens by itself |
 
 Session, helper, settle, "needs you", Inbox, Library and Memory are the owner's own words and stay.
+
+`crates/nova-desk/tests/never.rs` reads the sources and is red when one of the words on the right comes back into something a person reads.
+What an agent reads, what is stored or sent and what a person types is named there, each with its why.

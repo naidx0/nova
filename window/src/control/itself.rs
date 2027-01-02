@@ -36,7 +36,7 @@ const RUNS: usize = 5;
 const ITSELF: &str = "Routines";
 const SMALLEST: &str = "Smallest capable model";
 /// Under the switch, so that nobody finds out later what a run does there.
-const ONLY_READS: &str = "It can only read there. Posting, sending and buying is left to you.";
+const ONLY_READS: &str = "It can only read there. Posting, sending and buying are left to you.";
 const TABS: [(&str, &str, bool); 2] = [("nova-activity", "Activity", false), ("nova-library", "Library", true)];
 const RULES: &str = "What Nova decides automatically";
 const KNOWS: &str = "Memory";
@@ -44,7 +44,7 @@ const MAY: &str = "Agent permissions";
 const FIELD: &str = "new-rule";
 /// What one could begin with: what, and when.
 const READY: [(&str, &str); 3] = [
-    ("Summarize what came in overnight", "Every day at 8:00"),
+    ("Summarize overnight messages", "Every day at 8:00"),
     ("Summarize this week's work", "Fridays at 16:00"),
     ("Explain why a check failed", "When a check fails"),
 ];

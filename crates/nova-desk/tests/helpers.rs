@@ -348,7 +348,7 @@ fn one_line_says_that_the_computer_of_a_session_is_away() {
     let mini = Some(computer::Kind::Mini);
     // By the short name that it has in the list.
     let gone = Some(Gone::Away);
-    let away = Some(("Mini is offline".into(), "Messages send when it's back online".into(), mini, gone));
+    let away = Some(("Mini is offline".into(), "Messages will be sent when it's back online".into(), mini, gone));
     assert_eq!((line(&app, here), line(&app, there)), (None, away));
     // One that answers and lets nobody in said why, and that counts more.
     goes(&mut app, 1, "It is not open to you.");

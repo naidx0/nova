@@ -134,7 +134,7 @@ impl Desk {
         let (head, says, next) = match to.way {
             Leaving::Waits => (format!("{goes} when it's done"), String::new(), Next::Stays),
             Leaving::Goes => (goes, String::new(), Next::Stays),
-            Leaving::Lost => (goes, format!("{name} is no longer connected. It may still run there"), Next::Here),
+            Leaving::Lost => (goes, format!("{name} was removed from Nova. It may still run there"), Next::Here),
             Leaving::Closed => (goes, "Starts as soon as that computer responds".into(), Next::Back),
             Leaving::Went => (format!("Continued on {name}"), String::new(), Next::Leads(there)),
         };

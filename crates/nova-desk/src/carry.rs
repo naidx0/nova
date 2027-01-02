@@ -13,7 +13,7 @@ use crate::{
     acts::NOWHERE,
     connected::here,
     search::WAYS,
-    settings::{AGENTS_MAY, SEARCH, Setting},
+    settings::{AGENTS_MAY, GLASS, SEARCH, Setting},
     words,
 };
 use nova_model::{
@@ -43,9 +43,10 @@ const AGAIN: Ms = 15_000;
 const VISITS: &str = "visits";
 /// The settings that a window has for itself, beside those of the two lines. What all computers of the person share anyway
 /// is not in here, and not with which agent a session begins: the other computer may not have it.
-const OWN: [&str; 17] = [
+const OWN: [&str; 18] = [
     "size",
     "frame",
+    GLASS,
     "lines",
     "slim",
     "number",
@@ -560,8 +561,11 @@ impl Desk {
             if let Some(own) = &own {
                 it.name = own.whole();
             }
-            let known =
-                own.is_some_and(|own| own.all.iter().any(|it| it.0 == to) || own.key == SEARCH && is_plain(&to));
+            let known = own.is_some_and(|own| {
+                own.all.iter().any(|it| it.0 == to)
+                    || own.key == SEARCH && is_plain(&to)
+                    || own.key == GLASS && crate::settings::tint(&to).is_some()
+            });
             if !known && !matches!(beside, Beside::Stays(_)) {
                 beside = Beside::Stays("This version of Nova doesn't have this setting".into());
             }
@@ -759,7 +763,7 @@ impl Desk {
         let it = &self.carry.there[at];
         let h = self.hosts.iter().position(|host| host.road.as_deref() == Some(&it.road));
         // One that takes this computer no more is not away, and says why.
-        let refuses = h.map_or(Some("That computer is no longer connected to this one".to_owned()), |h| {
+        let refuses = h.map_or(Some("That computer was removed from Nova".to_owned()), |h| {
             self.hosts[h].refused().then(|| nova_model::NO_ENTRY.to_owned())
         });
         if let Some(why) = refuses {

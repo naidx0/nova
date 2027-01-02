@@ -70,8 +70,9 @@ fn part(
         return Ok(words("fences.md", FENCES).trim_end().into());
     }
     puts(w, thing, id, &fence(kind, &one_line(title), columns, rows)?)?;
-    let asks =
-        "The person sees it now. End here, without the same in words: what they press comes as their next message.";
+    // They can put it aside and write something else, and nobody tells the agent so.
+    let asks = "The person sees it now. End here, without the same in words: what they press comes as their next message. \
+                If they write something else first, go on with your guesses as long as nobody answers.";
     stands(w, thing, if matches!(kind, PartKind::Choice | PartKind::Form) { asks } else { SEEN })
 }
 

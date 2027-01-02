@@ -286,7 +286,7 @@ pub fn place(nova: &Nova, thing: ThingId, name: &str) -> Result<PathBuf, String>
     let all = sets::all(&nova.data, project(nova, thing).as_deref());
     let to = folder.join(format!("{name}{}", super::PLUG.is().ends[0]));
     if sets::find(&all, &name).is_some() || to.symlink_metadata().is_ok() {
-        return Err(format!("There is a set {name:?} already. Give yours another name."));
+        return Err(format!("There's already a set called {name:?}. Choose another name."));
     }
     Ok(to)
 }

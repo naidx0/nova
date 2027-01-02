@@ -83,11 +83,11 @@ pub fn turn(nova: &mut Nova) {
                 Ok(it) => format!("{} is in {}.", name(&it), it.parent().map(name).unwrap_or_default()),
                 Err(why) => format!("Couldn't save {} to Downloads: {why}", name(&from)),
             };
-            let why = if shown { "This picture is too large to show here. " } else { "" };
+            let why = if shown { "This image is too large to show here. " } else { "" };
             post.send(move |n: &mut Nova| n.tell(format!("{why}{words}")));
         });
     } else {
-        nova.tell(format!("It lies on the other computer, in {}", short_path(&path)));
+        nova.tell(format!("It's on the other computer, in {}", short_path(&path)));
     }
 }
 

@@ -1,4 +1,4 @@
-//! Nova over every program: a small window with the same one talk, for whoever is at something else. A shortcut, or Nova's
+//! Nova over other apps: a small window with the same one talk, for whoever is at something else. A shortcut, or Nova's
 //! sign in the bar of the system, brings it with the caret and takes no program out of the front. It belongs to the program
 //! of the large window and stays when that one closes, so the shortcut finds it at once.
 //!
@@ -467,7 +467,7 @@ pub fn sign() -> Menus {
         png.and_then(|it| stencil_image::decode(stencil_image::Format::Png, it, stencil_image::Limits::EMBEDDED).ok());
     let one = |id: &str, name: &str| Action::new(id, name);
     let menu = Menu::new()
-        .item(one("over", "Nova over every program"))
+        .item(one("over", "Nova over other apps"))
         .item(one("open", "Open Nova"))
         .item(one("quit", "Quit Nova"));
     menus.set_tray(may("bar").then(|| Tray {

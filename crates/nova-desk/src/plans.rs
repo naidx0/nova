@@ -93,6 +93,35 @@ impl<'a> Doing<'a> {
         })
     }
 
+    pub fn done(&self) -> usize {
+        self.steps.iter().filter(|(far, _)| *far == Far::Done).count()
+    }
+
+    /// The steps that are left, each by its place.
+    pub fn left(&self) -> Vec<usize> {
+        (0..self.steps.len()).filter(|at| self.steps[*at].0 != Far::Done).collect()
+    }
+
+    /// Those of them that have a line where there are so many lines, and how many more there are. All that is done has one
+    /// line, and so has how many more. Two that failed go first, then what runs, then what comes, and they stand as in the plan.
+    pub fn near(&self, lines: usize) -> (Vec<usize>, usize) {
+        let mut left = self.left();
+        let room = lines - usize::from(self.done() > 0);
+        if left.len() <= room {
+            return (left, 0);
+        }
+        let failed: Vec<_> = left.iter().copied().filter(|at| self.steps[*at].0 == Far::Stopped).take(2).collect();
+        left.sort_by_key(|at| match self.steps[*at].0 {
+            _ if *at == self.at || failed.contains(at) => 0,
+            Far::Works | Far::Waits | Far::Limit => 1,
+            Far::ToCome => 2,
+            Far::Stopped | Far::Done => 3,
+        });
+        let more = left.split_off(room - 1).len();
+        left.sort_unstable();
+        (left, more)
+    }
+
     pub fn count(&self) -> String {
         if self.steps.len() == 1 { "one step".into() } else { format!("{} steps", self.steps.len()) }
     }
@@ -131,7 +160,7 @@ impl Far {
             Self::Waits => "needs you",
             Self::Done => "done",
             Self::Stopped => "stopped",
-            Self::Limit => "waiting for the plan to reset",
+            Self::Limit => "waiting for the plan limit to reset",
         }
     }
 }
@@ -163,8 +192,8 @@ fn old_says(step: &Step) -> Option<(String, &'static str)> {
     let old = step.old.as_ref().filter(|_| step.then != Some(Then::Again))?;
     let (how, again) = match step.state {
         State::Todo => return None,
-        State::Works | State::Waits => ("Working", "Redo"),
-        State::Done => ("Done", "Redo"),
+        State::Works | State::Waits => ("Working", "Run again"),
+        State::Done => ("Done", "Run again"),
         State::Stopped(_) => ("Tried", "Retry"),
     };
     Some((format!("{how} with the earlier text: {}", called(old)), again))
@@ -344,7 +373,8 @@ impl Desk {
     }
 
     /// The plan that the agent wrote as the last thing in this talk and that nobody has started yet. Once the person has said
-    /// something else it is only the line over the box. Nobody begins it here when the session went on elsewhere.
+    /// something else it is only the line over the box, unless they put it aside before that. Nobody begins it here when the
+    /// session went on elsewhere.
     pub fn plan_comes(&self, thing: ThingId) -> Option<&Plan> {
         let it = self.plan(thing).filter(|it| it.waits() && !self.is_guest(thing) && !self.is_left(thing))?;
         let last = self.chat(thing)?.newest().find_map(|it| match &it.body {
@@ -352,7 +382,7 @@ impl Desk {
             Body::Did(did) if did.what == nova_model::What::Plan && did.no.is_none() => Some(true),
             _ => None,
         });
-        (last == Some(true)).then_some(it)
+        (last == Some(true) || self.keeps_plan(it) && !self.thing(thing)?.settled).then_some(it)
     }
 
     /// The list that the agent keeps for itself, when there is one in what is open here.

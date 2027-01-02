@@ -18,10 +18,13 @@ function said(line, about, view, press, open) {
 function step(it, n, ...rest) {
     const item = node("li")
     item.dataset.state = it.state
+    const limit = it.state === "waiting for the plan limit to reset"
+    item.classList.toggle("under-way", limit || it.state === "running")
+    item.classList.toggle("out-of-plan", limit)
     // One that is to come has its number, as in the window.
     const state = it.state === "stopped" ? node("span", "stopped") : it.state === "needs you" ? sign("asks") :
         it.state === "done" ? icon("check") : it.state === "proposed" ? icon("plus") : it.state === "running" ? sign("working") :
-        it.state === "waiting for the plan to reset" ? sign("limit") : node("span", "", n)
+        limit ? sign("limit") : node("span", "", n)
     const place = node("span", "sign")
     place.append(state)
     if (it.state) {

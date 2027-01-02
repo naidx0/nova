@@ -403,7 +403,7 @@ fn on_the_way_to_a_no_nothing_ever_says_allow() {
 }
 
 /// Each helper asks the same thing. Only the name and the question id differ.
-fn helpers_asking(count: usize) -> Screen {
+pub(super) fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
     for name in ["Till", "Stock"].into_iter().take(count) {
         words.push_str(&format!("tool start {{\"name\":\"{name}\",\"words\":\"free Red, Green, Blue\"}}\n"));
@@ -595,7 +595,7 @@ fn a_note_in_an_answer_has_its_sign_before_its_words() {
     assert!(around[3] < 30.0, "one line: {around:?}");
 }
 
-/// It comes out of the box: it stands on its straight edge, within its round corners, and the field for own words is always there.
+/// It comes out of the box: it stands on its straight edge, no wider than it, and the field for own words is always there.
 #[test]
 fn a_question_is_one_piece_with_the_box_and_own_words_answer_every_one() {
     for (says, words, heard) in [
@@ -607,7 +607,7 @@ fn a_question_is_one_piece_with_the_box_and_own_words_answer_every_one() {
         s.run(400.0);
         let [question, around, field] = [".question", ".box", ".field"].map(|what| s.rect(s.one(what)));
         assert!(
-            question[0] >= around[0] + 22.0 && question[0] + question[2] <= around[0] + around[2] - 22.0,
+            question[0] >= around[0] && question[0] + question[2] <= around[0] + around[2],
             "{question:?} on {around:?}"
         );
         assert!(
@@ -6930,7 +6930,7 @@ fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     s.run(300.0);
     assert!(
         s.all(".edge-light, .send.stops, .talk-now .shines").is_empty()
-            && s.says(".talk-relay").contains("Messages send when it's back online"),
+            && s.says(".talk-relay").contains("Messages will be sent when it's back online"),
         "{}",
         s.text()
     );
@@ -11505,7 +11505,7 @@ fn an_opened_turn_shows_its_pictures_and_why_a_command_failed() {
     let chapter = s.all(".told-head")[1];
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
-    assert!(s.window.ui.text_content(chapter).ends_with("5 pictures") && tiles(&mut s).is_empty());
+    assert!(s.window.ui.text_content(chapter).ends_with("5 images") && tiles(&mut s).is_empty());
     s.press_with(chapter, PointerButton::Primary);
     s.run(300.0);
     assert_eq!(tiles(&mut s), three);

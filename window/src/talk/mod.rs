@@ -1,6 +1,7 @@
 //! A talk: its rows, of which only those near the eye exist, over their end the box, and in that a question.
 
 mod activity;
+pub mod aside;
 mod ask;
 pub mod by_page;
 mod chart;
@@ -8,6 +9,8 @@ pub mod compose;
 pub mod crew;
 pub use crew::Watched;
 pub use passed::chosen_blocks;
+#[cfg(test)]
+mod aside_tests;
 #[cfg(test)]
 mod at_end_tests;
 #[cfg(test)]
@@ -392,6 +395,9 @@ pub struct Talk {
     question: NodeId,
     /// So high a card of questions stands over the box.
     card: f32,
+    /// And all that waits there. What waits became its line in this picture, or the other way.
+    asks_high: f32,
+    turned: bool,
     /// The field and what stands behind its caret.
     field: NodeId,
     quiet: NodeId,
@@ -643,14 +649,25 @@ thread_local! {
     pub static ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Where what waits for the person stands at this box.
+fn place_id(thing: ThingId) -> String {
+    format!("at-box-{thing}")
+}
+
 impl Talk {
     /// It came from the talk, or it went and what stands over it comes down onto the box.
-    fn over_card(&mut self, doc: &mut Document, high: f32) {
-        let was = std::mem::replace(&mut self.card, high);
+    /// `all`: so high stands all that waits there. What becomes its line, or comes out of it, takes them along as well.
+    fn over_card(&mut self, doc: &mut Document, high: f32, all: f32) {
+        let (was, had) = (std::mem::replace(&mut self.card, high), std::mem::replace(&mut self.asks_high, all));
         crate::shown::card::lands(doc);
-        if high == 0.0 && was > 0.0 && self.at_once != f64::INFINITY && !crate::pace::at_once(doc) {
+        let by = match () {
+            () if std::mem::take(&mut self.turned) => all - had,
+            () if high == 0.0 => -was,
+            () => 0.0,
+        };
+        if by != 0.0 && self.at_once != f64::INFINITY && !crate::pace::at_once(doc) {
             for node in doc.query_all_in(self.dock, ".over-lines, .box-above").unwrap_or_default() {
-                crate::glide::goes(doc, node, Vec2::new(0.0, -was), crate::glide::SLIDES);
+                crate::glide::goes(doc, node, Vec2::new(0.0, by), crate::glide::SLIDES);
             }
         }
     }
@@ -1197,8 +1214,7 @@ impl Area for Talk {
                 })
             });
         let lent = news.own::<crate::windows::Lending>() || news.own::<crate::pages::Web>();
-        let own = news.own::<ask::Mine>()
-            || news.own::<Looks>()
+        let own = news.own::<Looks>()
             || news.own::<sees::Sees>()
             || news.own::<voice::Voice>()
             || crate::fresh::changed(news)
@@ -1463,7 +1479,10 @@ impl Area for Talk {
         }
         #[cfg(test)]
         DRAWS.set(DRAWS.get() + 1);
-        self.asked.turn(nova, thing);
+        if self.asked.turn(nova, thing) {
+            // Where the talk ended over it, its words stay as they are, and what comes next takes the room that it left.
+            (self.turned, self.leaves) = (true, self.leaves.max(nova.clock + SOON));
+        }
         crate::reach::back(doc, self.back, nova, thing);
         trace::back(doc, self.came, nova, thing);
         let it = compose::draw(doc, self.dock, nova, thing, &self.asked);
@@ -1483,7 +1502,7 @@ impl Area for Talk {
             self.sent_item = nova.desk.said_waiting(thing).iter().map(|it| it.item).max_by_key(|it| it.0);
         }
         if self.glass {
-            let lines = ".question, .left-behind, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
+            let lines = ".question, .aside-line, .left-behind, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
             let line = first(doc, lines).is_some();
             doc.toggle_class(self.at, "talk-ends", line);
         }
@@ -1494,15 +1513,17 @@ impl Area for Talk {
     /// counts it once more, and has the last word.
     fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
         self.ahead = None;
+        let near = crate::plans::near::beat(doc, nova, self.thing);
         let (y, since) = (doc.node(self.scroll).scroll.y, (nova.clock - self.clock).min(0.1));
-        let [end, high] = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova))?;
+        let goes = self.way.take().filter(|_| y == self.stood && since > 0.0 && self.only_goes(doc, nova));
+        let Some([end, high]) = goes else { return near };
         let mut speed = self.speed;
         let left = glide((end - y).min(high), &mut speed, since);
         let to = if left > 0.5 { end - left } else { end };
         self.ahead = Some([y, to]);
         self.eye.y.set(to);
         doc.set_scroll(self.scroll, 0.0, to);
-        None
+        near
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
@@ -1621,8 +1642,10 @@ impl Area for Talk {
         // A card that waits there is as the box itself: the talk ends over it, and when it goes nothing of the talk comes down.
         let card = doc.query_all_in(self.question, ".over-card:not(.card-goes)").unwrap_or_default();
         let card = card.first().map_or(0.0, |it| doc.rect(*it).raw().h);
+        // So is the line of what was put aside: it can stand there for long, and nothing that comes is read through it.
+        let card = if self.asked.is_aside() { question } else { card };
+        self.over_card(doc, if self.asked.is_loose() || self.asked.is_aside() { card } else { 0.0 }, question);
         let question = question - card;
-        self.over_card(doc, if self.asked.is_loose() { card } else { 0.0 });
         let [says, line, left] = self.over_box.map(|it| it.filter(|it| doc.is_attached(*it)));
         let alone =
             line.or(left).is_some() && question + card < 1.0 && says.is_none_or(|it| doc.rect(it).raw().h < 1.0);
@@ -1977,7 +2000,9 @@ impl Area for Talk {
         }
     }
 
-    fn leaves(&mut self, _: &mut Document, nova: &Nova) {
+    fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        let thing = self.thing;
+        soon(doc, move |n| crate::plans::near::gone(n, thing));
         let mut all = nova.see::<Places>().0.borrow_mut();
         match self.back_to.or(self.stands) {
             Some(it) => _ = all.insert(self.thing, it),

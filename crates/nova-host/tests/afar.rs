@@ -852,7 +852,7 @@ async fn a_computer_that_is_not_paired_any_more_gets_nothing() {
     until_row(&mut near, there, "at work", |it| it.busy() && !it.line.starts_with("On its way")).await;
     it.wire.paired.store(false, SeqCst);
     let row = until_row(&mut near, there, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
-    assert_eq!((row.mark, &*row.line), (Mark::Stopped, "Desk is not paired any more"));
+    assert_eq!((row.mark, &*row.line), (Mark::Stopped, "Desk was removed from Nova"));
     until(&mut near, "its parent hears that", |s| {
         came(s, it.boss).iter().any(|it| it.contains("may still work there"))
     })
@@ -871,11 +871,14 @@ async fn a_computer_that_is_away_starts_nothing() {
     until(&mut near, "it was there once", |s| came(s, it.boss).len() == 1).await;
     it.wire.cut();
     asks(&mut near, it.boss, &starts("Away", "say Away")).await;
-    until(&mut near, "away", |s| answers(s).contains("is away, so nothing was started")).await;
+    until(&mut near, "away", |s| answers(s).contains("is offline, so nothing was started")).await;
     it.wire.mend();
     it.wire.old.store(true, SeqCst);
     asks(&mut near, it.boss, &starts("Old", "say Old")).await;
-    until(&mut near, "older", |s| answers(s).contains("is older and takes no helpers yet, or the line broke")).await;
+    until(&mut near, "older", |s| {
+        answers(s).contains("is an older version that can't run helpers yet, or the connection was lost")
+    })
+    .await;
     assert_eq!(helpers(&near, it.boss).len(), 1);
 }
 
@@ -928,7 +931,7 @@ async fn an_older_nova_on_the_other_side_takes_no_helper_and_loses_none() {
     let _ = timeout(Duration::from_secs(6), async { while near.hear().await.is_ok() {} }).await;
     assert!(mute(&rows(&near)[&id]) && !away(&rows(&near)[&id]), "it is awake: {:?}", rows(&near)[&id]);
     asks(&mut near, it.boss, &starts("Second", "say Second")).await;
-    until(&mut near, "why not", |s| answers(s).contains("is older and takes no helpers yet")).await;
+    until(&mut near, "why not", |s| answers(s).contains("is an older version that can't run helpers yet")).await;
     assert!(came(&near, it.boss).is_empty());
     it.wire.old.store(false, SeqCst);
     until(&mut near, "what came of it", |s| came(s, it.boss).iter().any(|it| it.contains("Found"))).await;

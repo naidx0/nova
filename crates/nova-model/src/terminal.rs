@@ -128,7 +128,8 @@ pub struct Frame {
     pub n: u64,
     pub run: RunId,
     pub era: u64,
-    /// All that the window had is void, but not what it scrolled to: `Spot::Line` finds that again.
+    /// All that the window had is void, but not what was history in the same era. What it scrolled to in another one,
+    /// `Spot::Line` finds again.
     pub anew: bool,
     pub size: Size,
     /// The oldest row there still is, and the first one on the screen.

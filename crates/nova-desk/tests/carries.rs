@@ -330,7 +330,7 @@ fn what_lets_agents_do_more_comes_only_when_it_is_picked() {
     let now = |two: &Two, key: &str| two.app.desk.setting(key).unwrap().now;
     assert_eq!(now(&two, "visits"), "off");
     two.looks(more().into_iter().chain([missing(setting("size", "125"))]).collect());
-    assert_eq!(two.line(), bring("Interface size in percent"));
+    assert_eq!(two.line(), bring("Interface size (%)"));
     two.brings();
     assert_eq!((now(&two, "size"), now(&two, "visits")), ("125".into(), "off".into()));
     two.looks(more());
@@ -347,6 +347,21 @@ fn a_setting_that_is_different_says_both() {
     two.looks(vec![Coming { it: setting("slim", "on"), beside: Beside::Other(Some(two.app.now - 3_600_000)) }]);
     assert_eq!(two.says("slim"), "Here: Off. Studio: On.");
     assert_eq!(two.line(), (String::new(), None));
+}
+
+/// How clear the glass is comes as it was pulled there, also between the two that have a name.
+#[test]
+fn how_clear_the_glass_is_comes_along() {
+    for (value, now) in [("tinted", "tinted"), ("40% tinted", "40% tinted")] {
+        let mut two = Two::new();
+        two.looks(vec![missing(setting("glass", value))]);
+        assert_eq!(two.line(), bring("Glass"), "{value}");
+        two.brings();
+        assert_eq!(two.app.desk.setting("glass").unwrap().now, now);
+    }
+    let mut two = Two::new();
+    two.looks(vec![missing(setting("glass", "900"))]);
+    assert_eq!(two.says("glass"), "This Nova has no such setting to bring over");
 }
 
 /// Only what this Nova knows, by its own words. What each computer has for itself never comes.

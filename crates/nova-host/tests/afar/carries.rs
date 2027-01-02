@@ -521,9 +521,9 @@ async fn a_guest_and_a_computer_that_is_no_longer_paired_get_nothing() {
     assert!(line(Carry::CarryList).await.is_none(), "it gives nothing any more");
     assert!(line(Carry::CarryFiles(ticks(&all)[0].clone())).await.is_none());
     let no = asks_for(&mut near, AskCarry::From { road: ROAD.into() }).await.unwrap_err();
-    assert_eq!(no.words, "That computer is no longer connected to this one.");
+    assert_eq!(no.words, "That computer was removed from Nova.");
     let no = asks_for(&mut near, AskCarry::Bring { road: ROAD.into(), all: ticks(&all) }).await.unwrap_err();
-    assert_eq!(no.words, "That computer is no longer connected to this one.");
+    assert_eq!(no.words, "That computer was removed from Nova.");
     assert!(!it.folders[0].path().join(".agents").exists());
     drop(far.heard.split_off(0));
 }

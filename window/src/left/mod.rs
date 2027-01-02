@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use nova_desk::{Desk, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
+use nova_desk::{Absent, Desk, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
 use nova_model::{Fares, Kind, Leaving, Ms, STOPPED, ThingId, WorkspaceId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag, sheet, ui,
@@ -897,19 +897,19 @@ fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
     clock::tells(doc, at, then, move |ms| words::by_itself(then, then + ms, ahead))
 }
 
-/// How one who helps stands. `away`: with the computer of the session, so nobody knows whether it still works.
-fn helper(fares: Fares, away: bool) -> Stands {
+/// How one who helps stands. `gone`: the computer of the session, while nothing comes from it.
+fn helper(fares: Fares, gone: Option<&Absent>) -> Stands {
     let over = matches!(fares, Fares::Needs | Fares::Stopped { .. });
-    if away && !over { Stands::Asleep } else { fares.into() }
+    gone.filter(|_| !over).map_or_else(|| fares.into(), Stands::gone)
 }
 
 /// Those who help, one over the other.
-fn crew(doc: &mut Document, at: NodeId, nova: &Nova, all: &[(ThingId, Fares)], away: bool) -> NodeId {
+fn crew(doc: &mut Document, at: NodeId, nova: &Nova, all: &[(ThingId, Fares)], gone: Option<&Absent>) -> NodeId {
     let (many, more) = signs::split(all.len());
     let one = |&(id, fares): &(ThingId, Fares)| signs::One {
         key: id.to_string(),
         agent: nova.desk.provider(id),
-        stands: helper(fares, away),
+        stands: helper(fares, gone),
         name: nova.desk.thing(id).map_or_else(String::new, |it| it.name.clone()),
         thing: None,
     };
@@ -1133,7 +1133,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
                         if let Some(it) = lies.as_ref().filter(|_| lines == Lines::One || whole_asks.is_some()) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
-                        if counts && lines == Lines::One { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone.is_some())} }
+                        if counts && lines == Lines::One { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone)} }
                         if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }
                     }
                 </span>
@@ -1152,7 +1152,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             <span class="grows"></span>
                         }
                         if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
-                        if counts { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone.is_some())} }
+                        if counts { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone)} }
                         if !alone && works_there { {|doc: &mut Document, at| far(doc, at, false)} }
                     </span>
                 }
@@ -1161,7 +1161,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         {|doc: &mut Document, at| far(doc, at, true)}
                         <span class="grows"></span>
                         if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
-                        if counts { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone.is_some())} }
+                        if counts { {|doc: &mut Document, at| crew(doc, at, nova, &helps, gone)} }
                         {|doc: &mut Document, at| end(doc, at)}
                     </span>
                 }

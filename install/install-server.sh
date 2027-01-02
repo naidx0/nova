@@ -18,26 +18,26 @@ fetch() {
 }
 
 [ "$(uname -s)" = Linux ] || fail "This is for Linux. On a Mac: curl -fsSL $FROM/install.sh | sh"
-[ "$(id -u)" != 0 ] || fail "Nova does not run as root, because an agent could change all of this computer then. Make a user for it, sign in as that one and say this again."
+[ "$(id -u)" != 0 ] || fail "Nova can't run as root, because agents could then change anything on this computer. Create a user for it, sign in as that user and run this command again."
 case "$(uname -m)" in
   x86_64 | amd64) FILE=nova-linux-x86_64 ;;
   aarch64 | arm64) FILE=nova-linux-aarch64 ;;
-  *) fail "Nova needs a Linux on x86_64 or aarch64, and this is $(uname -m)." ;;
+  *) fail "Nova needs Linux on x86_64 or aarch64. This computer is $(uname -m)." ;;
 esac
-[ -d "${HOME:-}" ] || fail "This user has no home folder, so there is no place for Nova."
+[ -d "${HOME:-}" ] || fail "This user has no home folder, so Nova can't be installed."
 
 # Not in /tmp: some servers start no program from there.
 room=$(mktemp -d "$HOME/.nova-install.XXXXXX")
 trap 'rm -rf "$room"' EXIT
 trap 'exit 1' INT TERM
-echo "Fetching Nova"
-fetch "$FROM/$FILE" "$room/nova" || fail "The file could not be fetched. Nothing was installed."
-fetch "$FROM/SHA256SUMS" "$room/sums" || fail "Its sum could not be fetched. Nothing was installed."
+echo "Downloading Nova"
+fetch "$FROM/$FILE" "$room/nova" || fail "The download failed. Nothing was installed."
+fetch "$FROM/SHA256SUMS" "$room/sums" || fail "Couldn't download the checksum. Nothing was installed."
 want=$(awk -v name="$FILE" '$2 == name { print $1 }' "$room/sums")
 have=$(sha256sum "$room/nova" | cut -d' ' -f1)
-[ -n "$want" ] && [ "$want" = "$have" ] || fail "The file is not the one that was published. Nothing was installed."
+[ -n "$want" ] && [ "$want" = "$have" ] || fail "The downloaded file doesn't match the published one. Nothing was installed."
 chmod 700 "$room/nova"
-"$room/nova" version >/dev/null || fail "Nova does not run on this computer. Nothing was installed."
+"$room/nova" version >/dev/null || fail "Nova can't run on this computer. Nothing was installed."
 "$room/nova" start </dev/null
 }
 main

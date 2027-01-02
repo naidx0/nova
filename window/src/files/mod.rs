@@ -484,7 +484,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         _ => (name, None),
     };
     let looks = if as_text { "Preview" } else { "Source" };
-    let large = |full| if full { "Exit full size" } else { "Full size" };
+    let large = |full| if full { "Restore pane" } else { "Maximize pane" };
     let pane = nova
         .desk
         .tab()
@@ -506,7 +506,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 <button class="icon file-large" title={large(full)} aria-label={large(full)} on:click={press(move |n| n.act(|d| d.fill(pane)))}><i:{if full { Icon::Smaller } else { Icon::Larger }}/></button>
             }
             if is_read {
-                <button class="icon" title="Copy picture" aria-label="Copy picture" on:click={press(move |n| shots::copies(n, thing))}><i:{Icon::Copy}/></button>
+                <button class="icon" title="Copy image" aria-label="Copy image" on:click={press(move |n| shots::copies(n, thing))}><i:{Icon::Copy}/></button>
                 <button class="icon" title="Open as a tab" aria-label="Open as a tab" on:click={press(move |n| shots::alone(n, thing))}><i:{Icon::Plus}/></button>
             }
             if far.is_none() { <button class="icon" title="Show in folder" aria-label="Show in folder" on:click={press(move |n| shows(n, thing, true))}><i:folder/></button> }

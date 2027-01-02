@@ -1,7 +1,7 @@
 //! The tab shows one agent thread at a time. All decisions and drafts still live in the desk.
 use nova_desk::{
-    Arrived, Desk, Doing, Far, Hand, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape, Show, Sign,
-    Strip, View, With, far, goes, plan_says, words,
+    Arrived, AtBox, Desk, Doing, Far, Hand, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape,
+    Show, Sign, Strip, View, With, far, goes, plan_says, words,
 };
 use nova_model::{
     Answer, AskId, DecisionId, DraftId, Fares, How, ItemId, Kind, Mark, NOT_ENDED, Routine, RoutineId, StepId, ThingId,
@@ -64,6 +64,9 @@ enum Action {
     Choose { thread: ThingId, ask: AskId, index: u32 },
     // Several of the answers at once.
     Picks { thread: ThingId, ask: AskId, picks: Vec<u32> },
+    // These wait as one line, or stand there whole again. `ticks`: what is ticked in the first of them so far. That is no answer,
+    // and their agent hears nothing of it.
+    Aside { thread: ThingId, asks: Vec<AskId>, aside: bool, ticks: Option<Vec<u32>> },
     Stop { thread: ThingId },
     // One of the rows behind `@`, by its place and its name, for the words with which it was seen.
     Put { thread: ThingId, text: String, n: usize, name: String },
@@ -473,6 +476,20 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         Action::OlderLetters { thread } if Some(thread) == current => desk.older_letters(desk.work_of(thread)),
         Action::Choose { thread, ask, index } if Some(thread) == current => return answer(desk, thread, ask, &[index]),
         Action::Picks { thread, ask, picks } if Some(thread) == current => return answer(desk, thread, ask, &picks),
+        Action::Aside { thread, asks, aside, ticks } if Some(thread) == current => {
+            // One that was answered elsewhere meanwhile has gone by itself.
+            let all = desk.questions(thread);
+            let open: Vec<_> = all.iter().map(|q| q.id).filter(|it| asks.contains(it)).map(AtBox::Asks).collect();
+            if open.is_empty() {
+                return false;
+            }
+            let takes = |q: &&Question| q.many && asks.first() == Some(&q.id);
+            let many = all.iter().find(takes).map(|q| (q.id, q.choices.len()));
+            if let Some((ticks, (ask, of))) = ticks.zip(many) {
+                desk.ticks(thread, ask, ticks.into_iter().filter(|it| (*it as usize) < of).collect());
+            }
+            desk.puts_aside(thread, &open, aside);
+        }
         Action::Routine { text } => {
             return routines::read(&text).is_some_and(|(_, what)| what.len() <= 1000) && desk.add_routine(&text);
         }
@@ -752,7 +769,7 @@ fn plan(desk: &Desk, thing: ThingId) -> Option<Plan> {
             state: match far {
                 _ if step.proposed() => "proposed",
                 Far::Works if step.thing.is_some_and(|it| desk.waits_for_plan(it).is_some()) => {
-                    "waiting for the plan to reset"
+                    "waiting for the plan limit to reset"
                 }
                 far => far.words(),
             },
@@ -983,7 +1000,7 @@ fn also(desk: &Desk, id: ThingId) -> Option<Value> {
     let text = desk.paper(id).text;
     let here_too = !text.trim().is_empty();
     let first: String = it.text.split_whitespace().take(40).collect::<Vec<_>>().join(" ");
-    let mut ways = vec![("take", words::TAKE_IT), ("both", words::BOTH), ("leave", words::DISCARD)];
+    let mut ways = vec![("take", words::TAKE_IT), ("both", words::BOTH), ("leave", words::NOT_NOW)];
     ways.retain(|(with, _)| here_too || *with != "both");
     Some(
         json!({"draft":it.id, "rev":draft_revision(it.rev, text), "on":words::typed_on(&it.on, here_too), "text":first, "ways":ways}),

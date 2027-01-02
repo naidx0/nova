@@ -1,12 +1,13 @@
 //! What is glass over a page. The kit's blur sees only the window's own picture, and that has a hole where a page lies. So
 //! on a Mac the system blurs the page below the glass (`mac.rs`). On Windows what the page looks like now is drawn into the
-//! hole under the glass, and the kit blurs that like everything else.
+//! hole under the glass, and the kit blurs that like everything else. Of a small page in an answer there is a picture at hand,
+//! so that one is drawn there on both.
 
 use std::sync::{Arc, Once};
 
 use nova_model::ThingId;
 use nova_pages::Glass;
-use stencil_ui::css::{Property, Value};
+use stencil_ui::css::{FilterFn, Property, Value};
 use stencil_ui::extension::{ElementExtension, ExtensionDesc, Interest, register_extension};
 use stencil_ui::gfx::{BlendMode, Layer, Paint, Radii, Rect, Sampling};
 use stencil_ui::{ComputedStyle, Document, ImageKey, NativeLayer, NativeView, NodeId, PaintCx, Painted};
@@ -57,6 +58,12 @@ fn is_glass(doc: &Document, node: NodeId) -> bool {
     doc.native_slot(node).is_some_and(|slot| slot.view.downcast_ref::<Blur>().is_some())
 }
 
+/// Its blur is `nova-glass`, the only one that we made known.
+fn is_clear(doc: &Document, node: NodeId) -> bool {
+    matches!(doc.node(node).style().computed.get(Property::BackdropFilter), Value::Filters(all)
+        if all.iter().any(|it| matches!(it, FilterFn::Registered { .. })))
+}
+
 /// What is seen of it.
 pub fn shown(layer: &NativeLayer) -> Option<Rect> {
     layer.clip.or(layer.rect).filter(|_| layer.alpha > 0.0)
@@ -68,26 +75,75 @@ pub fn meet(a: Rect, b: Rect) -> bool {
 
 /// The glass that lies over a page, whole, from below to above: `layers` has what is painted later behind.
 pub fn glass_over_pages(doc: &Document, layers: &[NativeLayer]) -> Vec<Glass> {
+    over_pages(doc, layers).into_iter().map(|it| it.0).collect()
+}
+
+/// The same, and of each whether it is clear glass.
+pub fn over_pages(doc: &Document, layers: &[NativeLayer]) -> Vec<(Glass, bool)> {
     let mut pages = Vec::new();
     let mut all = Vec::new();
     for (layer, room) in layers.iter().filter_map(|it| Some((it, shown(it)?))) {
         if !is_glass(doc, layer.node) {
             pages.push(room);
         } else if pages.iter().any(|page| meet(*page, room)) {
-            // The enclosing sheet already blurs the web page. The inner glass
-            // still filters the window content drawn over that sheet.
-            if std::iter::successors(doc.parent(layer.node), |it| doc.parent(*it)).any(|it| is_glass(doc, it)) {
+            if is_inner(doc, layer.node) {
                 continue;
             }
-            let dots = |v: f32| f64::from(v * doc.scale);
-            all.push(Glass {
-                room: [room.x, room.y, room.w, room.h].map(dots),
-                corner: dots(layer.radius.top_left * layer.zoom),
-                there: f64::from(layer.alpha),
-            });
+            all.push((glass(doc, layer, room), is_clear(doc, layer.node)));
         }
     }
     all
+}
+
+/// The enclosing sheet already blurs the page. The inner glass still filters the window content drawn over that sheet.
+fn is_inner(doc: &Document, node: NodeId) -> bool {
+    std::iter::successors(doc.parent(node), |it| doc.parent(*it)).any(|it| is_glass(doc, it))
+}
+
+fn glass(doc: &Document, layer: &NativeLayer, room: Rect) -> Glass {
+    let dots = |v: f32| f64::from(v * doc.scale);
+    Glass {
+        room: [room.x, room.y, room.w, room.h].map(dots),
+        corner: dots(layer.radius.top_left * layer.zoom),
+        there: f64::from(layer.alpha),
+    }
+}
+
+/// Where clear glass is seen. Each talk has a small one in its corner.
+pub fn clear_rooms(doc: &mut Document) -> Vec<Rect> {
+    let all = doc.native_slots().iter().map(|it| it.node).filter(|it| is_clear(doc, *it) && doc.visible(*it));
+    let all: Vec<_> = all.collect();
+    all.into_iter().map(|it| doc.rect(it).raw()).collect()
+}
+
+/// The clear glass over this node, which lies in the window's own picture.
+pub fn clear_over(doc: &mut Document, node: NodeId, layers: &[NativeLayer]) -> Vec<Glass> {
+    let its = doc.rect_now(node).raw();
+    let all = layers.iter().filter(|it| is_glass(doc, it.node) && is_clear(doc, it.node) && !is_inner(doc, it.node));
+    let all = all.filter_map(|it| Some((it, shown(it).filter(|room| meet(its, *room))?)));
+    all.map(|(it, room)| glass(doc, it, room)).collect()
+}
+
+/// This glass lies over a small page that is alive in this node, and so it looks. True: it is the first that does.
+pub fn lies_over_small(
+    doc: &mut Document,
+    hole: NodeId,
+    all: &[(Glass, bool)],
+    still: Option<(ImageKey, f32)>,
+) -> bool {
+    let (page, scale) = (doc.rect_now(hole).raw(), doc.scale);
+    let over = all.iter().filter(|it| meet(page, room_of(&it.0, scale)));
+    let clear: Vec<Glass> = over.clone().filter(|it| it.1).map(|it| it.0).collect();
+    let now: Vec<Glass> = over.map(|it| it.0).collect();
+    let Some((first, other)) = doc.painted::<Hole>(hole).map(|was| {
+        (was.glass.is_empty() && !now.is_empty(), was.glass != now || was.clear != clear || was.still != still)
+    }) else {
+        return false;
+    };
+    if other {
+        doc.update_painted::<Hole, _>(hole, |it| (it.glass, it.clear, it.still) = (now, clear, still));
+    }
+    first
 }
 
 /// In points again.
@@ -96,6 +152,10 @@ fn room_of(glass: &Glass, scale: f32) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// So much of a small page is seen below clear glass. That keeps the contrast of what lies below it, so over a white page it was
+/// black with a light patch in it. What else is glass dims by itself.
+const HINT: f32 = 0.12;
+
 /// Cut out of the window's picture: the page lies below it.
 #[derive(Default)]
 pub struct Hole {
@@ -103,6 +163,10 @@ pub struct Hole {
     /// asked for only when something comes over it, it took 60 ms, and so long its letters stood sharp behind the glass.
     glass: Vec<Glass>,
     looks: Option<ImageKey>,
+    /// The same of a small page, and how high that is for its width.
+    still: Option<(ImageKey, f32)>,
+    /// Which of the glass over a small page is clear.
+    clear: Vec<Glass>,
     /// The engine sends what it looks like.
     watched: bool,
     /// What one saw of it last, and how high that is for its width: it was put away and has not drawn itself yet.
@@ -123,15 +187,30 @@ impl Painted for Hole {
         cx.scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(room) });
         cx.scene.fill(room, corners, &Paint::Solid(stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, 1.0)));
         cx.scene.pop_layer();
-        let Some(looks) = self.looks.and_then(|key| cx.image(key)) else { return };
+        let whole = |high| Rect::new(room.x, room.y, room.w, room.w * high);
+        let looks = match self.still {
+            Some((key, high)) => cx.image(key).map(|it| (it, whole(high))),
+            None => self.looks.and_then(|key| cx.image(key)).map(|it| (it, room)),
+        };
+        let Some((looks, whole)) = looks else { return };
         cx.scene.push_clip(room, corners);
         for it in &self.glass {
             cx.scene.push_clip(room_of(it, cx.scale), Radii::all(it.corner as f32 / cx.scale));
             // It comes and goes with the glass, so that nobody sees a letter jump.
-            cx.scene.image(room, Radii::default(), looks, it.there as f32, Sampling::Linear);
+            cx.scene.image(whole, Radii::default(), looks, it.there as f32, Sampling::Linear);
             cx.scene.pop_clip();
         }
+        covers(cx, &self.clear);
         cx.scene.pop_clip();
+    }
+}
+
+/// Only a hint of a small page is left below this clear glass.
+pub fn covers(cx: &mut PaintCx<'_>, clear: &[Glass]) {
+    let page = cx.style.var_color("--page").unwrap_or(stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, 1.0));
+    for it in clear {
+        let dims = Paint::Solid(page.with_alpha((1.0 - HINT) * it.there as f32));
+        cx.scene.fill(room_of(it, cx.scale), Radii::all(it.corner as f32 / cx.scale), &dims);
     }
 }
 

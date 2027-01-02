@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use nova_desk::AtBox;
 use nova_model::{Rev, ThingId, called, plain, plans::Plan};
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
@@ -11,6 +12,7 @@ use super::{beside, open, start, view};
 use crate::news::News;
 use crate::nova::{Nova, box_id};
 use crate::press::{focus, press};
+use crate::talk;
 
 /// So many names are read at once.
 const MOST: usize = 6;
@@ -87,9 +89,9 @@ pub fn turn(nova: &mut Nova) {
     keep(nova);
 }
 
-/// The talk draws the box, and has to hear that one was put off.
+/// The talk draws the box, and has to hear that one was put off, or that the pointer rests on its line.
 pub fn changed(news: &News) -> bool {
-    news.own::<Dismissed>()
+    news.own::<Dismissed>() || news.own::<super::near::Rests>()
 }
 
 pub fn offered(nova: &Nova, it: &Plan) -> bool {
@@ -104,7 +106,7 @@ pub fn put_off(nova: &Nova, it: &Plan) -> bool {
 /// The way to one that was put away. Its name is for who asks.
 pub fn way(doc: &mut Document, at: NodeId, it: &Plan, id: String) -> NodeId {
     let thing = it.thing;
-    let title = if it.title.is_empty() { "A plan".into() } else { plain(&it.title) };
+    let title = named(it);
     ui!(retain doc, at =>
         <button id={id} class="step-now plan-off" title={title.clone()} aria-label={format!("Open the plan: {title}")} on:click={press(move |n| open(n, thing))}>
             {|doc: &mut Document, at| super::strokes::draw(doc, at, &it.real().map(nova_desk::far).collect::<Vec<_>>())}<span class="fades">"Plan"</span>
@@ -112,20 +114,35 @@ pub fn way(doc: &mut Document, at: NodeId, it: &Plan, id: String) -> NodeId {
     )
 }
 
-/// It stands at the box now.
-pub fn stands(nova: &Nova, thing: ThingId) -> Option<&Plan> {
-    nova.desk.plan_comes(thing).filter(|it| offered(nova, it))
+fn is_aside(nova: &Nova, it: &Plan) -> bool {
+    nova.desk.is_put_aside(it.thing, AtBox::Plan(it.version()))
 }
 
-pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
+/// It stands at the box now.
+pub fn stands(nova: &Nova, thing: ThingId) -> Option<&Plan> {
+    nova.desk.plan_comes(thing).filter(|it| offered(nova, it) && !is_aside(nova, it))
+}
+
+/// It waits there, and was put aside as it is now.
+pub fn aside(nova: &Nova, thing: ThingId) -> Option<&Plan> {
+    nova.desk.plan_comes(thing).filter(|it| offered(nova, it) && is_aside(nova, it))
+}
+
+pub fn named(it: &Plan) -> String {
+    if it.title.is_empty() { "A plan".into() } else { plain(&it.title) }
+}
+
+/// `beside`: so much else was put aside at this box.
+pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, beside: usize) -> NodeId {
     let thing = it.thing;
     let all = it.real().count();
     let more = if all > MOST + 1 { all - MOST } else { 0 };
-    let title = if it.title.is_empty() { "A plan".into() } else { plain(&it.title) };
+    let title = named(it);
     ui!(retain doc, at =>
-        <div class="question plan-comes" role="group" aria-label={format!("Plan: {title}")} exit={ExitTransition::class("question-goes")}><div class="question-in">
+        <div class="question plan-comes" role="group" aria-label={format!("Plan: {title}")} exit={ExitTransition::class("question-goes")} on:keydown={move |doc: &mut Document, ev: &mut Event| talk::aside::keys(doc, ev, thing)}><div class="question-in">
             <div class="question-words scrolls">
-                <p class="asked"><span class="plan-is">{|doc: &mut Document, at| super::strokes::draw(doc, at, &it.real().map(nova_desk::far).collect::<Vec<_>>())}</span><span class="fades" title={title.clone()}>{&title}</span></p>
+                <p class="asked"><span class="plan-is">{|doc: &mut Document, at| super::strokes::draw(doc, at, &it.real().map(nova_desk::far).collect::<Vec<_>>())}</span><span class="fades" title={title.clone()}>{&title}</span>
+                    if beside > 0 { <span class="question-more">{format!("{beside} more")}</span> }</p>
                 if !it.why.is_empty() { <p class="plan-why" title={plain(&it.why)}>{plain(&it.why)}</p> }
                 <ol class="plan-names">
                     for (nth, step) in it.real().take(all - more).enumerate(), key = step.id {
@@ -135,6 +152,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
                     if more > 0 { <li class="plan-more"><span class="pl-sign"></span><span>{format!("{more} more")}</span></li> }
                 </ol>
             </div>
+            {|doc: &mut Document, at| talk::aside::button(doc, at, move |doc, _| talk::aside::puts(doc, thing))}
             <div class="question-answers">{|doc: &mut Document, at| actions(doc, at, it, true)}</div>
         </div></div>
     )

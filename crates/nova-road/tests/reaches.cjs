@@ -68,7 +68,7 @@ test("a net that keeps the phone from the relay is named after some seconds, and
     await page.clock.runFor(1000)
     assert.equal(await notice(), "", "a line that comes at once needs no words")
     await page.clock.runFor(5000)
-    assert.equal(await notice(), CANNOT + " What you write goes out when it is back.")
+    assert.equal(await notice(), CANNOT + " Messages will be sent when it's back online.")
     await shot(page, "cannot-reach")
     await tells({connected:true})
     assert.equal(await notice(), "", "the relay is there again")
@@ -78,7 +78,7 @@ test("a net that keeps the phone from the relay is named after some seconds, and
     await page.clock.runFor(1000)
     assert.equal(await notice(), "", "the next time it begins anew")
     await page.clock.runFor(5000)
-    assert.match(await notice(), /can’t reach the relay/)
+    assert.equal(await notice(), CANNOT + " Messages will be sent when it's back online.")
 })
 
 test("over saved messages it says so as well", async t => {

@@ -1220,6 +1220,25 @@ fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
     assert!(s.window.ui.state::<Lent>(line).is_none() && !s.window.ui.has_class(line, "edge-played"));
 }
 
+/// It asks something now and goes to the top of the list with that, or it goes on with its work. It stands here and not with what
+/// measures a list: that builds with older versions too, in which a session has no such moment yet.
+fn asks(s: &mut Screen, name: &str, asks: bool) {
+    use nova_model::{Down, Mark, Row, Work};
+    let (now, desk) = (crate::nova::now(), &s.window.nova.desk);
+    let mut it = desk.things().find(|it| it.name == name).expect("one of the day").clone();
+    let road = desk.road_of(it.id).expect("its computer").to_owned();
+    it.rev += 1;
+    (it.mark, it.line) = if asks {
+        (Mark::Asks, "May I change the till too?".into())
+    } else {
+        (Mark::Working { work: Work::Help }, String::new())
+    };
+    it.moment = if asks { Some(now) } else { it.moment };
+    it.times.note(&it.mark, now);
+    let changed = Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false };
+    s.window.nova.act(|d| d.hear(&road, changed));
+}
+
 /// A session asks something and goes to the top of the list, and those that stood over it go down by one. In the first picture of
 /// that each of them is still where it stood, and on Windows what the system leaves in place of its name lies over the pictures
 /// behind that one: by then another row is there, and it has the wrong name for a moment.
@@ -1251,7 +1270,7 @@ fn a_title_whose_row_sets_off_leaves_nothing_where_it_stood() {
     let stood = stands(&s);
     assert!(stood[0] < stood[1] && stood[1] < stood[2], "{stood:?}");
 
-    crate::calm_tests::asks(&mut s, asks, true);
+    self::asks(&mut s, asks, true);
     picture(&mut s, &mut lends);
     assert_eq!(stands(&s), stood, "they set off, and this picture has them where they stood");
     assert_eq!(lent(&s), [false; 3], "the picture has all of them again");
@@ -1623,7 +1642,7 @@ fn each_way_to_stand_has_a_small_sign_and_words() {
         let small: Vec<_> = doc.query_all_in(it, ".who-mark > *").unwrap().into_iter().map(icon).collect();
         match stands {
             Stands::Named => assert!(small.is_empty() && stands.says().is_empty()),
-            Stands::Rests => assert!(small.is_empty() && !stands.says().is_empty()),
+            Stands::Rests | Stands::Silent => assert!(small.is_empty() && !stands.says().is_empty()),
             _ => {
                 assert_eq!(small.len(), 1, "{stands:?}");
                 let title = doc.attr(it, "title").and_then(|it| Some(it.text()?.into_owned()));
@@ -1632,11 +1651,11 @@ fn each_way_to_stand_has_a_small_sign_and_words() {
             }
         }
     }
-    assert_eq!(all.len(), EACH.len() - 2, "{all:?}");
+    assert_eq!(all.len(), EACH.len() - 3, "{all:?}");
 }
 
 /// Every way in which one that helps can stand.
-pub const EACH: [Stands; 11] = [
+pub const EACH: [Stands; 12] = [
     Stands::Named,
     Stands::Works,
     Stands::Rests,
@@ -1648,6 +1667,7 @@ pub const EACH: [Stands; 11] = [
     Stands::Failed,
     Stands::Stopped,
     Stands::Asleep,
+    Stands::Silent,
 ];
 
 /// What one sees change is the mark that comes, once, and nobody sees that of one that comes with it.

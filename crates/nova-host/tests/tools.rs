@@ -516,13 +516,13 @@ async fn what_is_remembered_is_there_in_the_same_folder_and_not_elsewhere() {
     assert!(p.does(same, &find).await[0].contains("We never charge twice"));
     let elsewhere = p.does(away, &find).await;
     assert!(!elsewhere[0].contains("We never"), "{elsewhere:?}");
-    // At the start it is simply there: the only difference between the two.
+    // At its start no session is told of it, in the same folder as little as elsewhere.
     let abouts: Vec<usize> = told(p.folder.path())
         .iter()
         .filter_map(|l| l.strip_prefix("start fine resume=None about=")?.parse().ok())
         .collect();
     assert_eq!(abouts.len(), 3);
-    assert!(abouts[1] > abouts[2] + "We never charge twice".len() && abouts[0] == abouts[2], "{abouts:?}");
+    assert!(abouts.iter().all(|it| *it == abouts[0]), "{abouts:?}");
 
     // A better one takes its place and says so.
     let id = p.w.memories.values().next().unwrap().id;
@@ -2970,11 +2970,24 @@ async fn show_without_anything_says_what_else_an_answer_can_hold() {
     for fence in ["numbers", "steps", "colors", "choice", "ask", "compare", "pictures", "page", "mermaid"] {
         assert!(said[0].contains(&format!("```{fence}\n")), "{fence}: {}", said[0]);
     }
-    for when in ["is a sentence", "compare", "decide", "only they know", "find out"] {
+    // Nobody says "Not now" to it any more: the form waits, and its agent does not.
+    for when in ["is a sentence", "compare", "decide", "only they know", "find out", "As long as nobody answers"] {
         assert!(said[0].contains(when), "it is told when: {when}: {}", said[0]);
     }
     let said = p.does(one, &tool("show", json!({"title": "Orders"}))).await;
     assert!(said[0].contains("at least two columns"), "{said:?}");
+}
+
+/// A form can be put aside, and then nobody tells its agent so. It hears with the form what it goes on with until somebody answers.
+#[tokio::test]
+async fn who_shows_a_form_hears_that_its_guesses_hold_until_it_is_answered() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let form = json!({"as": "form", "title": "Before I begin", "rows": [["Until when?", "a day, *2027-03-20", ""]]});
+    let said = p.does(one, &tool("show", form)).await;
+    // First comes the form, as it stands in the answer, then what its agent is told.
+    assert!(said.last().is_some_and(|it| it.contains("as long as nobody answers")), "{said:?}");
 }
 
 /// Two makers' agents showed charts each time and never a choice or a form: the first words named a place for numbers and none
@@ -3326,7 +3339,7 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
         ("settings", "Settings, General, Agents"),
-        ("permissions", "What agents may do"),
+        ("permissions", "Agent permissions"),
         ("window", "`borrow` asks"),
     ] {
         for (name, given) in [("find", json!({"words": words})), ("read", json!({"what": words}))] {
@@ -3856,6 +3869,14 @@ fn the_standing_text_is_short() {
     let words = |text: &str| text.split_whitespace().count();
     assert!(words(include_str!("../src/nova.md")) < 340);
     assert!(words(include_str!("../src/thread.md")) < 160);
+}
+
+/// "Stop collecting so much memory": a session keeps a sentence when the person asks for that, and Nova as it sees fit.
+#[test]
+fn a_session_is_told_to_keep_only_what_it_is_asked_to() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    assert!(first.contains("Only when they ask: remember.") && !first.contains("How they want"));
+    assert!(nova.contains("How they want things, and your role, goes into remember."));
 }
 
 /// A question waits a week for a reply without keeping a program running.

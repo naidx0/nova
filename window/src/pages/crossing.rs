@@ -231,7 +231,9 @@ pub fn bring(nova: &mut Nova, road: &str) {
         return;
     }
     // Before anybody goes to the other computer: what comes is sealed at once, and nobody has to come back for that.
-    signed::seals(nova, |n, opened| {
+    signed::seals(nova, true, |n, opened| {
+        let locks = signed::logins(n).can_seal();
+        let opened = opened.and_then(|()| if locks { Ok(()) } else { Err(nova_pages::ONLY_LOCKED.into()) });
         let its = n.my::<Crossing>();
         its.opens = false;
         let all = its.there.iter_mut().filter_map(|(road, it)| match &mut it.is {
@@ -306,22 +308,24 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
     let came = match got {
         Ok(Got::Passwords(GotPasswords::Sealed(sealed))) => asking.opens(&sealed).and_then(|all| {
             let names: Vec<_> = all.iter().map(|it| (it.origin.clone(), it.name.clone())).collect();
-            signed::logins(nova).keep_all(all).map(|(new, lost)| (names, new, lost))
+            signed::logins(nova).keep_all(all, true).map(|it| (names, it))
         }),
         Ok(_) => Err("Unexpected response. Nothing was saved.".into()),
         Err(no) => Err(no.words),
     };
     let is = match came {
-        Ok((mut names, new, lost)) => {
-            signed::doors(nova, &new);
+        Ok((mut names, nova_pages::Took { new, here, lost, coded, .. })) => {
+            // Of those that were here an import can have left them out of the list, when it was cut.
+            signed::doors(nova, &[new.clone(), here].concat());
             brings::done(nova);
             // What had no room is not here, and is still to come.
             let keys = signed::logins(nova);
+            names.retain(|it| !coded.contains(it));
             names.retain(|(door, name)| lost == 0 || keys.names(door).is_ok_and(|all| all.contains(name)));
             if let Some(me) = nova.see::<Crossing>().me.clone() {
                 settles(nova, names.iter().map(|(door, name)| mark(&me, door, name)));
             }
-            Is::Came(new.len(), lost)
+            Is::Came(new.len(), lost + coded.len())
         }
         Err(why) => Is::Wrong(why),
     };

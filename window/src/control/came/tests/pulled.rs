@@ -63,7 +63,7 @@ fn all_that_were_chosen_are_dimmer_while_they_are_held() {
     let (row, line) = (s.all(".mail-taken .mail-one")[0], s.one(".session .what"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
-    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "2 letters");
+    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "2 emails");
     assert_eq!((s.all(".mail-one.lifted").len(), s.all(".mail-taken .lifted").len()), (2, 2));
     lets_go(&mut s, to);
     assert!(s.all(".lifted").is_empty());

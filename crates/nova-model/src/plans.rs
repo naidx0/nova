@@ -424,7 +424,7 @@ impl Step {
         if let Some(wish) = self.wishes.iter_mut().filter(own).find(|wish| wish.what == *was) {
             wish.what = what;
         } else if self.wishes.len() >= WISHES {
-            return Err("This step has too many suggestions. Accept or dismiss some first.");
+            return Err("This step has too many suggestions. Use or discard some first.");
         } else {
             self.wishes.push(Wish { from: None, what });
         }

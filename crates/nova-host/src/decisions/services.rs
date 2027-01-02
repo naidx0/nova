@@ -1076,7 +1076,7 @@ impl Asks<'_> {
             let (Some(id), Some(url)) = (text(it, &["id"]), link(it, &["url"])) else { continue };
             let title = text(it, &["title", "name"]).unwrap_or_default();
             for it in self.said_unless(&mut away, &id).await?.iter().flat_map(|it| &it.1) {
-                let name = people.get(&bare(&it.who)).map_or("Somebody", |name| name);
+                let name = people.get(&bare(&it.who)).map_or("Someone", |name| name);
                 let mine = bare(&it.who) == bare(&me);
                 // Settled, it asks nothing. Another on the same page may.
                 read.keeps.push(nova_brain::Came {

@@ -1075,7 +1075,7 @@ fn a_routine_reads_pages_as_me_only_where_i_turn_it_on() {
     let line = format!("#itself-{id} .does-as-you");
     assert_eq!(
         s.says(&line),
-        "Use your sign-ins on websitesIt can only read there. Posting, sending and buying is left to you."
+        "Use your sign-ins on websitesIt can only read there. Posting, sending and buying are left to you."
     );
     assert!(!on(&s), "it is off to begin with");
     for now in [true, false] {
@@ -1476,7 +1476,7 @@ fn a_ready_routine_is_there_with_one_press_and_says_what_came_of_it() {
     let id = s.window.nova.desk.routines()[0].id;
     let row = format!("#itself-{id}");
     let says = s.says(&row);
-    assert!(says.starts_with("Summarize what came in overnight") && says.ends_with(" at 8:00"), "{says}");
+    assert!(says.starts_with("Summarize overnight messages") && says.ends_with(" at 8:00"), "{says}");
     s.press(&format!("{row} .entry"));
     s.press(&format!("{row} [data-does=\"now\"]"));
     // Opened, the line of that run says it, and leads there. Closed, there is only its name and when it comes.
@@ -1762,6 +1762,6 @@ fn at_the_limit_of_its_plan_its_tile_says_so_also_with_an_errand_open() {
     s.say("limit 95");
     s.until("it waits", |s| s.window.nova.desk.waits_for_plan(nova(s)).is_some());
     s.run(300.0);
-    assert_eq!(s.says(".nova-says"), "Waiting for the plan to reset");
+    assert_eq!(s.says(".nova-says"), "Waiting for the plan limit to reset");
     assert!(s.says(".nova-time").starts_with("Until "), "the hour, as in the list: {}", s.says(".nova-time"));
 }
