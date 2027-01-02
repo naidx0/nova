@@ -239,6 +239,13 @@ pub enum Act {
         /// Nothing: it stays here after all, as long as it is not there yet.
         on: Option<crate::HostId>,
     },
+    /// Another session begins with all that was said in this one up to its last finished turn, and nothing ties the two
+    /// together from then on. Nothing is sent, and this one hears nothing of it.
+    Fork {
+        /// The window makes the id, as for `Make`.
+        id: ThingId,
+        from: ThingId,
+    },
     /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.
     Batch {
         batch: crate::BatchId,

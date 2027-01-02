@@ -124,9 +124,10 @@ fn act_kind(act: &Act) -> usize {
         Act::KeepJob { .. } => 76,
         Act::GoElsewhere { .. } => 77,
         Act::Bring { .. } => 78,
+        Act::Fork { .. } => 80,
     }
 }
-const ACTS: usize = 80;
+const ACTS: usize = 81;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -254,6 +255,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         70 => Act::GoOn { thing, new: ThingId::new(), on: None },
         77 => Act::GoElsewhere { thing, new: ThingId::new(), on: Some(HostId(id)) },
+        80 => Act::Fork { id: ThingId::new(), from: thing },
         75 => {
             let at = StartAt { new: ThingId::new(), on: HostId(id) };
             Act::StartNow { thing, at: (luck.to(2) == 0).then_some(at) }

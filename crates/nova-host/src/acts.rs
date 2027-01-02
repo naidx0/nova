@@ -767,6 +767,7 @@ pub fn perform(
         | Act::Bring { .. }
         | Act::GoOn { .. }
         | Act::GoElsewhere { .. }
+        | Act::Fork { .. }
         | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)

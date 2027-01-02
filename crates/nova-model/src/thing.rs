@@ -306,6 +306,23 @@ pub struct Thing {
     /// then each window keeps it for itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_off: Option<uuid::Uuid>,
+    /// It began with all that was said in another one. An engine from before 0.0.15 does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked: Option<Box<Forked>>,
+}
+
+/// Where a session has what was said before its first own message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forked {
+    pub from: ThingId,
+    /// The place of the line that says so. All before it was said there.
+    pub n: u64,
+    /// The person has said nothing in it yet, so who answers and where can still be another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh: bool,
+    /// What did not come along, in one sentence. Empty: all of it did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub left: String,
 }
 
 /// Where a session goes on, and as which one.
@@ -659,6 +676,7 @@ impl Thing {
             relay: Relay::default(),
             elsewhere: None,
             plan_off: None,
+            forked: None,
         }
     }
 
