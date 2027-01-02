@@ -131,6 +131,20 @@ fn with_an_agent() -> Screen {
     Screen::with(|data| std::fs::write(data.join("agents.json"), all.to_string()).unwrap())
 }
 
+/// The head of a page in Connections stays at its top, and nobody presses what lies behind that.
+fn out_from_the_head(s: &mut Screen, node: NodeId) {
+    let head = s.one(".shop-open > .shop-of");
+    let (end, y) = (s.rect(head)[1] + s.rect(head)[3], s.rect(node)[1]);
+    if y < end {
+        let ui = &mut s.window.ui;
+        let all: Vec<_> = ui.ancestors(node).collect();
+        let scroll = all.into_iter().find(|it| ui.max_scroll(*it).y > 0.0).expect("the page rolls");
+        let to = ui.node(scroll).scroll.y - (end - y);
+        ui.scroll_to(scroll, 0.0, to, stencil_ui::ScrollBehavior::Instant);
+        s.run(100.0);
+    }
+}
+
 /// "Desk sign out is popping up in the middle of the whole screen."
 #[test]
 fn to_sign_out_is_asked_at_the_row_and_says_of_what_and_where() {
@@ -158,10 +172,12 @@ fn a_service_is_asked_about_at_its_button_also_far_down_the_page() {
         let mut s = Screen::new();
         sized(&mut s, size);
         connected(&mut s);
+        s.every();
         for to in [stencil_ui::ScrollBlock::Start, stencil_ui::ScrollBlock::Center, stencil_ui::ScrollBlock::End] {
             let button = s.one("#connect-linear");
             s.window.ui.scroll_into_view(button, to);
             s.run(400.0);
+            out_from_the_head(&mut s, button);
             let was = presses(&mut s, "#connect-linear");
             s.run(300.0);
             assert_eq!(s.says(".yes-title"), "Connect Linear?");
@@ -186,6 +202,7 @@ fn in_a_half_of_the_window_it_keeps_to_that_half() {
     s.until("an answer", |s| s.says(".answer").contains("Hello"));
     let talk = s.window.nova.here().unwrap();
     connected(&mut s);
+    s.every();
     for side in [Side::Left, Side::Right] {
         let pane = s.window.nova.desk.tab().unwrap().pane_of(View::Connections).expect("Connections");
         s.window.nova.act(|d| d.put_down(Hold::Thing(talk), Onto::Pane(pane, side)));
@@ -213,6 +230,7 @@ fn by_key_it_opens_at_what_has_the_keyboard() {
     nova_desk::services::pretend("Linear", &site.link());
     let mut s = Screen::new();
     connected(&mut s);
+    s.every();
     let button = s.one("#connect-linear");
     s.window.ui.scroll_into_view(button, stencil_ui::ScrollBlock::Center);
     s.run(300.0);
@@ -238,6 +256,7 @@ fn a_double_click_answers_nothing() {
         let mut s = Screen::new();
         sized(&mut s, size);
         connected(&mut s);
+        s.every();
         let button = s.one("#connect-linear");
         s.window.ui.scroll_into_view(button, stencil_ui::ScrollBlock::Center);
         s.run(400.0);
@@ -302,25 +321,27 @@ fn a_question_outlives_what_it_stood_at() {
     }
     let site = Orchard::open();
     nova_desk::services::pretend("Linear", &site.link());
+    // Among the last of them, so that there is room for a smaller window over it.
+    nova_desk::services::pretend("Stripe", &site.link());
     let mut s = Screen::new();
     sized(&mut s, (480.0, 800.0));
     connected(&mut s);
     s.every();
-    let button = s.one("#connect-linear");
+    let button = s.one("#connect-stripe");
     s.window.ui.scroll_into_view(button, stencil_ui::ScrollBlock::End);
     s.run(400.0);
-    s.press("#connect-linear");
+    s.press("#connect-stripe");
     s.run(300.0);
     let low = s.rect(button)[1] - 10.0;
     sized(&mut s, (480.0, low));
     let [_, y, _, h] = s.rect(button);
     assert!(low > 200.0 && y + h / 2.0 > low, "it is out of sight: {y} in {low}");
-    assert_eq!(s.says(".yes-title"), "Connect Linear?");
+    assert_eq!(s.says(".yes-title"), "Connect Stripe?");
     whole(&mut s);
     s.run(500.0);
-    assert_eq!(s.says(".yes-title"), "Connect Linear?", "nor does it go later");
+    assert_eq!(s.says(".yes-title"), "Connect Stripe?", "nor does it go later");
     sized(&mut s, (480.0, 800.0));
-    let now = was(&mut s, "#connect-linear");
+    let now = was(&mut s, "#connect-stripe");
     stands_at(&mut s, &now);
     s.key(Key::Escape, PLAIN);
     s.run(500.0);
@@ -490,10 +511,7 @@ fn whatever_a_press_opens_opens_at_what_was_pressed() {
         let was = of_its_menu(&mut s, "Sign out");
         wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("Sign out: {it}")));
         closes(&mut s);
-        // Narrow it has two halves and no list beside it.
-        let narrow = s.rect(s.one("#overview"))[2] == 0.0;
-        s.press(if narrow { "#half-overview" } else { "#overview" });
-        s.run(300.0);
+        s.every();
         let all = s.all("[id^=\"connect-\"]");
         let all: Vec<_> =
             all.into_iter().filter_map(|it| Some(s.window.ui.attr(it, "id")?.text()?.into_owned())).collect();
