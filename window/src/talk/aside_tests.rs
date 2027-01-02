@@ -352,9 +352,11 @@ fn its_row_in_the_talk_opens_the_same_card() {
     s.say("And the prices?");
     s.goes_on("go");
     s.until("its answer", |s| s.window.nova.desk.running().is_empty());
+    // A card that is not the last word of its turn folds with the steps of that, and then the line alone leads to it.
+    s.until("its turn folded", |s| s.all(ROW).is_empty());
     s.run(600.0);
     is_line(&s);
-    s.press(ROW);
+    s.press(LINE);
     s.run(600.0);
     is_whole(&s);
     s.press(SEND);
@@ -411,9 +413,11 @@ fn nobody_who_reads_is_moved_by_it() {
         format!("say {}\n", (0..60).map(|n| format!("Line {n} of what it found.")).collect::<Vec<_>>().join("\\n\\n"));
     // Where one sees it, with all that it was scrolled.
     let stands = |s: &Screen, it| s.window.ui.rect_now(it).raw().y;
-    for steps in [ONE.to_owned(), FOUR.to_owned(), LEAVE.to_owned(), plan()] {
+    // What its agent says on the way to a plan folds when it is done, and a talk that fits on its page has nothing further up.
+    let all = [ONE, FOUR, LEAVE].map(|it| format!("{before}{it}"));
+    for steps in all.into_iter().chain([format!("{}\n{before}", plan())]) {
         for up in [true, false] {
-            let mut s = waits(&format!("{before}{steps}"));
+            let mut s = waits(&steps);
             // Whoever is done folds what they said on the way, and that is nothing of this.
             s.run(3000.0);
             // What waits is high and lies over the middle of it. A message of one's own stands at the top, so the end is not there yet.
@@ -427,13 +431,8 @@ fn nobody_who_reads_is_moved_by_it() {
             let [_, top, _, high] = s.rect(s.one(".talk-scroll"));
             let rows = s.all(".answer p").into_iter().map(|it| (s.window.ui.text_content(it), stands(&s, it)));
             let rows: Vec<_> = rows.filter(|it| (top + 40.0..top + high / 2.0).contains(&it.1)).collect();
-            assert!(
-                !rows.is_empty(),
-                "{steps} {up}: one reads something there, {top} {high}: {}",
-                s.says(".talk-scroll")
-            );
             let in_sight = |what: &str| rows.iter().any(|it| it.0.starts_with(what));
-            assert!(steps.contains("tool") || !in_sight("Line 1 "), "{up}: one went down");
+            assert!(!rows.is_empty() && !in_sight("Line 1 "), "{steps} {up}: one is in the middle of it or at its end");
             let (row, was) = rows.last().cloned().unwrap();
             // Its row can be drawn anew, so it is found by its words.
             let at = |s: &Screen| {
