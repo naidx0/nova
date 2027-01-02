@@ -202,6 +202,32 @@ fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
     }
 }
 
+/// What one opened while it went on one can shut when the turn is over. A press led to the file then, and it stood open for good (182,
+/// #755, storm 28).
+#[test]
+fn a_step_that_one_opened_can_be_shut_when_the_turn_is_over() {
+    let mut t = Told::new();
+    hears(&mut t, Body::Call(read("src/first.ts")));
+    hears(&mut t, Body::Call(read("src/second.ts")));
+    t.s.run(1_000.0);
+    let last = |t: &Told| *t.s.all(".told-does").last().unwrap();
+    let line = last(&t);
+    t.s.press_with(line, PointerButton::Primary);
+    t.s.run(600.0);
+    hears(&mut t, words("All of it works."));
+    hears(&mut t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+    t.run = Some(RunId::new());
+    hears(&mut t, super::film_tests::said("And now the next thing."));
+    t.s.run(1_000.0);
+    assert!(t.s.says(".told-came").contains("second.ts"), "it stays open: {:?}", t.s.each(".talk-row"));
+    let line = last(&t);
+    let open = t.s.window.ui.attr(line, "aria-expanded").and_then(|it| it.text().map(|it| it.to_string()));
+    assert_eq!(open.as_deref(), Some("true"), "and says so");
+    t.s.press_with(line, PointerButton::Primary);
+    t.s.run(1_000.0);
+    assert!(t.s.all(".told-came").is_empty(), "{:?}", t.s.each(".talk-row"));
+}
+
 /// Who opened a step under a line and shuts that line keeps the line under the pointer (130, #743). The step stays open over it, as a
 /// row of its own, and how high that is now the list knows a picture later: the line came down by that much.
 #[test]
