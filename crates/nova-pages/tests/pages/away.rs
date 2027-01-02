@@ -531,9 +531,17 @@ fn one_that_somebody_left_for_a_while_is_where_it_was() {
         w.wait(Duration::from_secs(1));
         assert_eq!(top().as_deref(), Some(&*was), "it slept: {sleeps}");
     }
+    // An agent has one in the size that it counts on, from the first thing that it does there.
+    let page = w.open_as(Profile::Mine, "/paces");
+    w.pages.place(page, place);
+    w.wait(Duration::from_secs(1));
     w.pages.place(page, None);
-    w.does(page, "");
-    w.until("the size that an agent has", || top().as_deref() != Some(&*was));
+    w.wait(Duration::from_secs(1));
+    let says =
+        r#"press("Say"); const was = read("css=#out"); pause(0.3); press("Say"); return was + "\n" + read("css=#out")"#;
+    let said = w.does(page, says);
+    let (was, is) = said.split_once('\n').expect("before and since");
+    assert!(was.contains(",420,500") && is.ends_with(",1280,800") && !is.contains('|'), "{said}");
 }
 
 /// The way there and back belongs to the tab, and not to the program that drew it.

@@ -797,8 +797,11 @@ impl Inner {
             self.finish(page, End::Cut);
             self.gives_back(page);
         } else {
-            // From here on it stands where the agent leads it.
+            // From here on it stands where the agent leads it, and is as large as the agent has it: a picture of what one saw
+            // last that is still on its way would be of that.
             page.left_at.take();
+            #[cfg(windows)]
+            page.looks.set(page.looks.get() + 1);
         }
         if before != holder {
             self.held(page, holder);
