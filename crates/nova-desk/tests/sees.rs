@@ -10193,13 +10193,140 @@ fn an_open_helper_stands_in_the_list_by_itself_only_once_its_session_is_gone() {
     assert_eq!(stands(&w), [boss, own].into());
     begins_without_lists(&mut w);
     hears_only(&mut w, 1);
-    assert_eq!(stands(&w), [asks, pinned, own].into(), "nobody knows yet what the other computer has");
+    assert_eq!(stands(&w), [pinned, own].into(), "nobody knows yet what the other computer has");
+    assert_eq!(helpers_line(&w).map(|it| (it.1, it.2, it.3)), Some((2, 1, vec![asks])), "one that asks is seen there");
     w.rest();
     assert_eq!(stands(&w), [boss, own].into());
     w.all[0].delete(boss);
     w.rest();
     let now = stands(&w);
     assert!(now.contains(&helper) && !now.contains(&deep), "it has no other place, and its own helper stands under it");
+}
+
+/// The line at the end of the list for helpers whose session cannot be seen: what it says, how many there are, how many of them
+/// need the person, and who stands under it.
+fn helpers_line(w: &World) -> Option<(String, usize, u32, Vec<ThingId>)> {
+    let left = w.app.desk.left();
+    let at = left.iter().rposition(|it| matches!(it, Left::Group(_)))?;
+    let Left::Group(n) = left[at] else { unreachable!() };
+    let it = w.app.desk.group(n).filter(|it| it.name.starts_with("Helpers"))?;
+    let under = left[at + 1..].iter().map(|it| if let Left::In(id) = it { *id } else { panic!("{it:?} after it") });
+    Some((it.name.clone(), it.count, it.asks, under.collect()))
+}
+
+/// So long nothing happens anywhere.
+fn waits(w: &mut World, ms: Ms) {
+    w.app.now += ms;
+    w.all.iter_mut().for_each(|it| it.now += ms);
+    w.act();
+}
+
+fn stands_alone(w: &World, id: ThingId) -> bool {
+    w.app.desk.left().contains(&Left::One(id))
+}
+
+/// A computer that did not answer for days had a list of then on the disk. What it began since was in no list, so each helper
+/// that it sent here stood there as a session of the person.
+#[test]
+fn a_helper_of_a_session_that_cannot_be_seen_now_is_no_session_of_its_own() {
+    let mut w = World::new(2);
+    let known = w.thread(0, "known");
+    let own = w.thread(1, "own");
+    close_all(&mut w);
+    w.away(0);
+    waits(&mut w, 3 * 24 * 3_600_000);
+    // It is at work there, and only the line to it is not there.
+    let [there, space] = [0, 1].map(|at| w.all[at].spaces()[0]);
+    let boss = w.all[0].thread(there, "boss");
+    let [works, asks, deep, done] = ["works", "asks", "deep", "done"].map(|it| w.all[1].thread(space, it));
+    let think = Mark::Working { work: Work::Think };
+    for (id, from, mark) in
+        [(works, boss, think), (asks, boss, Mark::Asks), (deep, works, think), (done, boss, Mark::Fresh)]
+    {
+        w.all[1].change(id, |it| (it.from, it.mark) = (Some(from), mark));
+    }
+    hears_only(&mut w, 1);
+    let name = w.app.desk.nick(0);
+    let line = |under: &[ThingId]| Some((format!("Helpers for sessions on {name}"), 3, 1, under.to_vec()));
+    let is_so = |w: &World, when: &str| {
+        assert_eq!(helpers_line(w), line(&[asks]), "{when}");
+        let alone = [works, asks, deep, done].map(|it| stands_alone(w, it));
+        assert_eq!(alone, [false; 4], "{when}");
+        assert!(stands_alone(w, known) && stands_alone(w, own), "{when}: {:?}", w.app.desk.left());
+    };
+    is_so(&w, "while it is silent");
+    w.app.close_and_open(&mut w.all);
+    w.act();
+    assert!(![works, asks, deep, done].into_iter().any(|it| stands_alone(&w, it)), "before anybody said a word");
+    hears_only(&mut w, 1);
+    is_so(&w, "in a new window");
+    // A press opens it there, and one of them that is looked for is seen.
+    let says = helpers_line(&w).unwrap().0;
+    w.app.desk.fold_group(&says);
+    w.act();
+    assert_eq!(helpers_line(&w).unwrap().3.into_iter().collect::<BTreeSet<_>>(), [works, asks, done].into());
+    w.app.desk.fold_group(&says);
+    w.act();
+    is_so(&w, "folded again");
+    w.app.desk.unfold_to(done);
+    w.act();
+    assert!(helpers_line(&w).unwrap().3.contains(&done));
+    // It answers: in the same moment they stand with their session, and the line is gone.
+    let mut steps = 0;
+    while w.app.step(&mut w.all, 0, &mut w.rng) {
+        w.act();
+        steps += 1;
+        assert!(![works, asks, deep, done].into_iter().any(|it| stands_alone(&w, it)), "after {steps} words of it");
+        assert!(helpers_line(&w).is_none() || !stands_alone(&w, boss), "twice, after {steps} words of it");
+    }
+    w.rest();
+    assert!(stands_alone(&w, boss) && helpers_line(&w).is_none(), "{:?}", w.app.desk.left());
+    assert!(w.app.desk.waits(boss), "and its session waits for the person");
+    w.all[0].delete(boss);
+    w.rest();
+    assert!(stands_alone(&w, works) && helpers_line(&w).is_none(), "its session is really gone");
+}
+
+/// A list that was whole after a helper began would have its session, so nobody waits for a computer that is off for good.
+#[test]
+fn a_helper_whose_session_was_deleted_stays_a_session_while_the_other_one_sleeps() {
+    let mut w = World::new(2);
+    let boss = w.thread(1, "boss");
+    let helper = w.thread(1, "helper");
+    w.all[1].change(helper, |it| it.from = Some(boss));
+    w.all[1].delete(boss);
+    w.rest();
+    close_all(&mut w);
+    assert!(stands_alone(&w, helper));
+    waits(&mut w, 600_000);
+    w.away(0);
+    assert!(stands_alone(&w, helper) && helpers_line(&w).is_none(), "{:?}", w.app.desk.left());
+    w.app.close_and_open(&mut w.all);
+    hears_only(&mut w, 1);
+    assert!(stands_alone(&w, helper) && helpers_line(&w).is_none(), "{:?}", w.app.desk.left());
+}
+
+/// Nova begins anew while another computer does not answer: all that it had stands there, with the sign for it, and since when.
+#[test]
+fn what_was_there_of_a_computer_that_does_not_answer_is_there_after_a_start() {
+    let mut w = World::new(2);
+    let [first, second] = ["first", "second"].map(|it| w.thread(0, it));
+    let put_by = w.thread(0, "put by");
+    w.all[0].change(put_by, |it| it.settled = true);
+    close_all(&mut w);
+    waits(&mut w, 600_000);
+    w.away(0);
+    w.app.close_and_open(&mut w.all);
+    hears_only(&mut w, 1);
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    w.act();
+    for id in [first, second] {
+        assert!(stands_alone(&w, id), "{:?}", w.app.desk.left());
+        assert!(w.app.desk.absent_from(id).is_some_and(|it| it.seen > 0), "it says since when");
+    }
+    assert_eq!(w.app.desk.put_by(), [put_by]);
+    let it = &w.app.desk.computers()[0];
+    assert!(it.reach == Reach::Away && it.seen > 0, "{it:?}");
 }
 
 /// As large as the list of somebody who has many at work: helpers of helpers, at both computers, half of them settled.
