@@ -536,14 +536,31 @@ async fn while_every_third_request_is_refused_all_is_answered_once_and_no_step_i
     }
     let words = |w: &Window| w.things.values().flat_map(|it| w.words(it.id)).map(str::to_owned).collect::<Vec<_>>();
     let done = |w: &Window| words(w).iter().filter(|it| it.starts_with("Done ")).count();
-    // What runs behind for an agent keeps its memory, and the message comes back. The person lets it begin anew.
-    let over = |w: &Window| done(w) >= MANY * threads.len() && threads.iter().all(|it| !w.busy(*it));
+    // What runs behind for an agent keeps its memory, and the message comes back. The person lets it begin anew. Once another
+    // one went through, that card is gone, and the message has its own button.
+    let back = |w: &Window| {
+        let is = |it: &&Item| matches!(&it.body, Body::Said(said) if said.sent == Sent::NotSent);
+        threads.iter().find_map(|it| w.all(*it).find(is).map(|it| it.id))
+    };
+    let rests = |w: &Window| threads.iter().all(|it| !w.busy(*it));
+    let over = |w: &Window| done(w) >= MANY * threads.len();
     loop {
-        w.until("all answers, or it asks", |w| over(w) || !open(w).is_empty()).await;
-        let Some((id, offers)) = open(&w).first().map(|it| (it.id, labels(it).join(", "))) else { break };
-        assert_eq!(offers, "Send it again, Start fresh, Leave it", "seed {seed}");
-        w.ok(w.press(id, 1)).await;
-        w.until("it goes", |w| open(w).iter().all(|it| it.id != id)).await;
+        let asks = |w: &Window| !open(w).is_empty() || back(w).is_some();
+        w.until("all answers, or it asks", |w| rests(w) && (over(w) || asks(w))).await;
+        if open(&w).is_empty() {
+            // Nova looks at what runs before it asks.
+            w.wait(500).await;
+        }
+        if let Some((id, offers)) = open(&w).first().map(|it| (it.id, labels(it).join(", "))) {
+            assert_eq!(offers, "Send it again, Start fresh, Leave it", "seed {seed}");
+            w.ok(w.press(id, 1)).await;
+            w.until("it goes", |w| open(w).iter().all(|it| it.id != id)).await;
+        } else if let Some(item) = back(&w) {
+            w.ok(Act::SendAgain { item }).await;
+            w.until("it goes", |w| w.sent(item) != Some(Sent::NotSent)).await;
+        } else {
+            break;
+        }
     }
     assert!(refused > 9, "seed {seed}: only {refused} were refused");
     for (at, thing) in threads.iter().enumerate() {

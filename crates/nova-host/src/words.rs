@@ -258,18 +258,28 @@ struct Summary {
 pub fn sums_up(w: &mut Write, thing: ThingId, mut text: String) -> Result<()> {
     both_ends(&mut text, MOST / SUMMED);
     let until = w.last(thing)?;
-    let heard = memory::heard_here(w, thing)?;
+    // It is made of the one before, also when that one may not be told any more.
+    let before = w.kept::<Summary>(SUMMARY, thing.0)?.map(|it| it.heard).unwrap_or_default();
+    let heard = memory::heard_here(w, thing)?.into_iter().chain(before).collect();
     w.keep(SUMMARY, thing.0, Some(&Summary { text, until, heard }))
 }
 
-/// This sentence is gone, or says something else now.
+/// This sentence is gone, or says something else now. That it was heard there stays known: its agent can say it again.
 pub fn forgets_summaries_with(w: &mut Write, sentence: Uuid) -> Result<()> {
     for (thing, it) in w.all_kept::<Summary>(SUMMARY)? {
         if it.heard.contains(&sentence) {
-            forgets_summary(w, ThingId(thing))?;
+            w.keep(SUMMARY, thing, Some(&Summary { text: String::new(), ..it }))?;
         }
     }
     Ok(())
+}
+
+/// Its agent begins anew and hears nothing that was taken back, so what it will say of the session is clean again.
+pub fn cleans_summary(w: &mut Write, thing: ThingId) -> Result<()> {
+    match w.kept::<Summary>(SUMMARY, thing.0)? {
+        Some(it) if !memory::all_hold(w, &it.heard)? => forgets_summary(w, thing),
+        _ => Ok(()),
+    }
 }
 
 /// The person took something back that may stand in it.
@@ -296,7 +306,7 @@ pub fn before_with_tools(w: &Write, thing: ThingId, after: u64, room: usize) -> 
     let (n, next) = (first.n, all.first().map_or(0, |it| it.n + 1));
     let mut began = talk(thing, [first], usize::MAX).says;
     // Who came into a room has not heard all that its agent noted.
-    let summary = w.kept::<Summary>(SUMMARY, thing.0)?.filter(|it| after == 0 && it.until > n);
+    let summary = w.kept::<Summary>(SUMMARY, thing.0)?.filter(|it| after == 0 && it.until > n && !it.text.is_empty());
     let summary = match summary {
         Some(it) if rooms::table(w, thing)?.is_none() && memory::all_hold(w, &it.heard)? => Some(it),
         _ => None,

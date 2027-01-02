@@ -1,11 +1,12 @@
 //! A request that its model refused, and what Nova does about it by itself: each thing once for one message, and then it asks.
 //! What it did for that message stays until that one goes well, so neither a press nor another engine does it twice.
 
-use crate::{rooms, turn, words, words::GO_ON};
+use crate::{accounts, rooms, turn, words, words::GO_ON};
 use nova_agents::Event;
-use nova_model::{Body, Fill, Item, ItemId, Reason, Sent, ThingId, Tool, Why};
+use nova_model::{Body, Fill, Item, ItemId, Pick, Reason, RunId, Said, Sent, ThingId, Tool, Who, Why, tools::NAMED};
 use nova_store::{Result, Write};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Goes before a message that its agent had begun with.
 pub const BEGAN: &str = "Your last turn broke off after you had begun with this message. Look what is done already before you do any of it \
@@ -21,33 +22,62 @@ pub enum Mend {
     Again,
 }
 
-/// By thread: what was done for the message that failed there last.
-const MENDS: &str = "mends";
+/// By thread: what was done for each message that failed there and has not gone well since. The newest is the last.
+const MENDS: &str = "mended";
+
+/// What one agent was asked to do about its memory for a message.
+#[derive(Default, Serialize, Deserialize)]
+struct Tried {
+    did: Vec<Mend>,
+    /// The memory is still to be made shorter before it goes.
+    #[serde(default)]
+    due: bool,
+    /// It was made shorter for it. What is too long after that is not the memory.
+    #[serde(default)]
+    shorter: bool,
+    /// So often in a row that broke off, or nobody knows why it did not work.
+    #[serde(default)]
+    broke: u32,
+}
 
 #[derive(Serialize, Deserialize)]
 struct Mended {
     item: ItemId,
-    /// What was done is about the memory of this one.
-    #[serde(default)]
-    agent: String,
-    did: Vec<Mend>,
-    /// Its agent had done something for it already.
+    /// An agent had done something for it already.
     began: bool,
-    /// The memory is still to be made shorter before it goes.
+    /// By agent: each has a memory of its own.
     #[serde(default)]
-    due: bool,
-    /// It could not be made shorter, and nobody knows why.
+    of: BTreeMap<String, Tried>,
+    /// It goes again now, before all others.
     #[serde(default)]
-    failed: bool,
+    first: bool,
     /// Another message had a turn since. What goes on where that one stopped is not about this.
     #[serde(default)]
     passed: bool,
+    /// Something ran behind for its agent then.
+    #[serde(default)]
+    behind: bool,
 }
 
 impl Mended {
-    fn is_for(&self, item: &Item) -> bool {
-        self.item == item.id || !self.passed && matches!(&item.body, Body::Said(said) if said.text == GO_ON)
+    fn new(item: ItemId) -> Self {
+        Self { item, began: false, of: BTreeMap::new(), first: false, passed: false, behind: false }
     }
+}
+
+fn all(w: &Write, thing: ThingId) -> Result<Vec<Mended>> {
+    Ok(w.kept(MENDS, thing.0)?.unwrap_or_default())
+}
+
+fn keep(w: &mut Write, thing: ThingId, all: &[Mended]) -> Result<()> {
+    w.keep(MENDS, thing.0, Some(&all).filter(|it| !it.is_empty()))
+}
+
+/// Which of them is about this message. "Go on" is about the one that stopped last.
+fn about(all: &[Mended], item: &Item) -> Option<usize> {
+    let goes_on = matches!(&item.body, Body::Said(said) if said.text == GO_ON);
+    let own = all.iter().position(|it| it.item == item.id);
+    own.or_else(|| all.len().checked_sub(1).filter(|at| goes_on && !all[*at].passed))
 }
 
 /// What a turn has done so far. Nova's own tools are in there too, which its rows do not show as calls.
@@ -76,37 +106,66 @@ impl Done {
 }
 
 /// What is open to Nova here.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Can {
     /// Its agent can make its memory shorter.
     pub shorten: bool,
     /// What was said here may be told again to whoever is signed in now.
     pub tell: bool,
+    /// Something runs behind for it, and would end with its memory.
+    pub behind: bool,
+}
+
+/// More of them than that nobody sends again.
+const MANY: usize = 50;
+
+/// A message this long can be what is too long by itself.
+const LARGE: usize = 32_000;
+
+/// Whether the message itself can be too much for a model.
+pub fn is_large(said: &Said) -> bool {
+    said.text.len() > LARGE || said.files.iter().any(|it| !it.starts_with(NAMED))
 }
 
 /// The one thing to do now for the message that this turn was for. None: it is the turn of the person.
-pub fn next(w: &mut Write, item: &Item, done: Done, reason: Reason, can: Can) -> Result<Option<Mend>> {
+///
+/// An agent loses its memory only when the reason is known, lies in that memory and not in the message or in what was done
+/// for it, and nothing runs behind.
+pub fn next(w: &mut Write, item: &Item, agent: &str, done: Done, reason: Reason, can: Can) -> Result<Option<Mend>> {
     let Body::Said(said) = &item.body else { return Ok(None) };
-    let before = w.kept::<Mended>(MENDS, item.thing.0)?.filter(|it| it.is_for(item));
-    let agent = said.pick.as_ref().map(|it| it.agent.clone()).unwrap_or_default();
-    let mut did = before.as_ref().filter(|it| it.agent == agent).map(|it| it.did.clone()).unwrap_or_default();
-    let began = done > Done::Nothing || before.is_some_and(|it| it.began);
-    // Behind `/` nothing can tell its agent that it had begun. And another agent that is to go on here has all of it.
-    if began && said.text.starts_with('/') || turn::is_handed_over(w, item.thing)? {
-        return Ok(None);
-    }
+    let mut all = all(w, item.thing)?;
+    let before = about(&all, item);
+    let mut it = before.map_or_else(|| Mended::new(item.id), |at| all.remove(at));
+    (it.item, it.passed, it.first, it.behind) = (item.id, false, false, can.behind);
+    it.began |= done > Done::Nothing;
+    let began = it.began;
+    let tried = it.of.entry(agent.into()).or_default();
+    let anew = can.tell && !can.behind && !began && !is_shared(w, item.thing)?;
     let mend = match reason {
-        Reason::TooLong if can.shorten && !did.contains(&Mend::Shorter) => Some(Mend::Shorter),
-        Reason::TooLong | Reason::History if can.tell && !is_shared(w, item.thing)? => Some(Mend::Anew),
+        // Behind `/` nothing can tell its agent that it had begun. And another agent that is to go on here has all of it.
+        _ if began && said.text.starts_with('/') || turn::is_handed_over(w, item.thing)? => None,
+        Reason::TooLong if can.shorten => (!tried.did.contains(&Mend::Shorter)).then_some(Mend::Shorter),
+        Reason::TooLong => (anew && !is_large(said)).then_some(Mend::Anew),
+        Reason::History => anew.then_some(Mend::Anew),
         Reason::Silent if done < Done::Changed => Some(Mend::Again),
         _ => None,
     };
-    let Some(mend) = mend.filter(|it| !did.contains(it)) else { return Ok(None) };
-    did.push(mend);
-    let due = mend == Mend::Shorter;
-    let it = Mended { item: item.id, agent, did, began, due, failed: false, passed: false };
-    w.keep(MENDS, item.thing.0, Some(&it))?;
-    Ok(Some(mend))
+    let mend = mend.filter(|it| !tried.did.contains(it));
+    if mend.is_none() && before.is_none() && !is_too_much(reason) {
+        return Ok(None);
+    }
+    tried.did.extend(mend);
+    tried.due |= mend == Some(Mend::Shorter);
+    it.first = mend.is_some();
+    all.push(it);
+    all.drain(..all.len().saturating_sub(MANY));
+    keep(w, item.thing, &all)?;
+    Ok(mend)
+}
+
+/// Its model cannot take what it was given.
+fn is_too_much(reason: Reason) -> bool {
+    matches!(reason, Reason::TooLong | Reason::History | Reason::File)
 }
 
 /// In a room others would be told what one of them has heard, so nothing begins anew there by itself.
@@ -114,48 +173,116 @@ fn is_shared(w: &Write, thing: ThingId) -> Result<bool> {
     Ok(rooms::table(w, thing)?.is_some())
 }
 
-/// A picture or a PDF that the message brings would be refused once more, and one from before goes with the history.
-pub fn of_file(w: &Write, item: Option<ItemId>) -> Result<Reason> {
-    let item = item.map_or(Ok(None), |it| w.item(it))?;
-    let is = |it: &String| nova_changes::is_picture(it) || it.to_lowercase().ends_with(".pdf");
-    let brings = matches!(item.map(|it| it.body), Some(Body::Said(said)) if said.files.iter().any(is));
-    Ok(if brings { Reason::File } else { Reason::History })
+fn is_shown(it: &str) -> bool {
+    nova_changes::is_picture(it) || it.to_lowercase().ends_with(".pdf")
 }
 
-/// Whether its memory is to be made shorter before this message goes. Another agent has none yet that could be too long.
-pub fn is_due(w: &mut Write, item: &Item, agent: &str) -> Result<bool> {
-    if !w.kept::<Mended>(MENDS, item.thing.0)?.is_some_and(|it| it.due && it.item == item.id) {
-        return Ok(false);
+/// The picture or PDF that the message brings, or that its agent opened for it: that one would be refused once more. None: it
+/// is one from before, and goes with the history.
+pub fn of_file(w: &Write, item: Option<ItemId>, run: RunId) -> Result<Option<String>> {
+    let item = item.map_or(Ok(None), |it| w.item(it))?;
+    let Some(item) = item else { return Ok(None) };
+    let Body::Said(said) = &item.body else { return Ok(None) };
+    let name = |it: &str| it.rsplit(['/', '\\']).next().unwrap_or(it).to_owned();
+    let brings: Vec<_> = said.files.iter().filter(|it| is_shown(it)).collect();
+    if let Some(first) = brings.first() {
+        return Ok(Some(if brings.len() == 1 { name(first) } else { "one of these files".into() }));
     }
+    let opened = |it: &Item| match &it.body {
+        Body::Call(it) if it.tool == Tool::Read && is_shown(&it.target) => Some(name(&it.target)),
+        _ => None,
+    };
+    Ok(w.newest(item.thing, 0, 200)?.iter().filter(|it| it.run == Some(run)).find_map(opened))
+}
+
+/// What is too much about the message itself, when that can be seen.
+pub fn too_much(item: &Item, reason: Reason, label: &str) -> Option<String> {
+    let Body::Said(said) = &item.body else { return None };
+    (reason == Reason::TooLong && said.text.len() > LARGE).then(|| format!("Your message is too long for {label}."))
+}
+
+/// Its model refused it before anything came of it, so nobody has it. What its agent had begun with stays as it went.
+pub fn goes_back(w: &mut Write, mut item: Item, reason: Reason) -> Result<()> {
+    let began = all(w, item.thing)?.iter().any(|it| it.item == item.id && it.began);
+    let Body::Said(said) = &mut item.body else { return Ok(()) };
+    if began || !is_too_much(reason) || said.by != Who::Me || said.text == GO_ON || said.sent == Sent::TakenBack {
+        return Ok(());
+    }
+    said.sent = Sent::NotSent;
+    w.put_item(item)
+}
+
+/// Whether its memory is to be made shorter before this message goes. An agent without one has none that could be too long.
+pub fn is_due(w: &mut Write, item: &Item, agent: &str) -> Result<bool> {
+    let mut all = all(w, item.thing)?;
+    let at = all.iter().position(|it| it.item == item.id);
+    let Some(tried) = at.and_then(|at| all[at].of.get_mut(agent)).filter(|it| it.due) else { return Ok(false) };
     if w.talk(item.thing, agent)?.0.is_some() {
         return Ok(true);
     }
-    was_due(w, item.thing, Came::Shorter, false)?;
+    tried.due = false;
+    keep(w, item.thing, &all)?;
     Ok(false)
 }
 
-/// The message that waits until its memory is shorter. One that the person took back waits for nothing.
-pub fn waits(w: &Write, thing: ThingId) -> Result<Option<ItemId>> {
-    let Some(it) = w.kept::<Mended>(MENDS, thing.0)?.filter(|it| it.due) else { return Ok(None) };
-    let waits = |it: &Item| matches!(&it.body, Body::Said(said) if said.sent == Sent::Waiting);
-    Ok(w.item(it.item)?.filter(waits).map(|it| it.id))
+/// The message that waits until the memory of this agent is shorter, and for whom it is. None: for another one by now. One that
+/// the person took back waits for nothing.
+pub fn waits(w: &Write, thing: ThingId, agent: &str) -> Result<Option<(ItemId, Option<Pick>)>> {
+    for it in all(w, thing)?.iter().filter(|it| it.of.get(agent).is_some_and(|it| it.due)) {
+        if let Some(Body::Said(said)) = w.item(it.item)?.map(|it| it.body)
+            && said.sent == Sent::Waiting
+        {
+            let whose = said.pick.map(|pick| accounts::resolve(w, thing, &pick)).transpose()?;
+            return Ok(Some((it.item, whose.filter(|it| it.agent == agent))));
+        }
+    }
+    Ok(None)
 }
 
-/// The message that goes again stands before all others.
+/// The message that goes again stands before all others, for as long as it can go.
 pub fn is_first(w: &Write, thing: ThingId) -> Result<Option<ItemId>> {
-    Ok(w.kept::<Mended>(MENDS, thing.0)?.map(|it| it.item))
+    Ok(all(w, thing)?.iter().find(|it| it.first).map(|it| it.item))
+}
+
+/// It cannot go now, so the order of the person counts.
+pub fn steps_back(w: &mut Write, thing: ThingId, item: ItemId) -> Result<()> {
+    let mut all = all(w, thing)?;
+    let Some(it) = all.iter_mut().find(|it| it.item == item && it.first) else { return Ok(()) };
+    it.first = false;
+    keep(w, thing, &all)
+}
+
+/// The words of this message are in the other one now, and so is what was done for it.
+pub fn joins(w: &mut Write, thing: ThingId, item: ItemId, with: ItemId) -> Result<()> {
+    let mut all = all(w, thing)?;
+    let Some(at) = all.iter().position(|it| it.item == item) else { return Ok(()) };
+    let it = all.remove(at);
+    let to = all.iter().position(|it| it.item == with).unwrap_or_else(|| {
+        all.push(Mended::new(with));
+        all.len() - 1
+    });
+    let to = &mut all[to];
+    (to.began, to.first) = (to.began || it.began, to.first || it.first);
+    for (agent, tried) in it.of {
+        let to = to.of.entry(agent).or_default();
+        let new: Vec<_> = tried.did.into_iter().filter(|it| !to.did.contains(it)).collect();
+        to.did.extend(new);
+        (to.due, to.shorter, to.broke) = (to.due || tried.due, to.shorter || tried.shorter, to.broke.max(tried.broke));
+    }
+    keep(w, thing, &all)
 }
 
 /// What came of making it shorter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Came {
+    /// Or it is as short as it gets.
     Shorter,
-    /// Its agent cannot.
+    /// It is too long for that, too, or cannot be read any more.
     Never,
     /// It did not come about, for a reason that is over in a while. It is still to be done.
     NotNow,
-    /// The same, and nobody knows the reason. The second time in a row its agent cannot.
-    Odd,
+    /// The same, and it broke off or nobody knows the reason. That never takes a memory, however often it comes.
+    Broke,
 }
 
 impl Came {
@@ -163,33 +290,41 @@ impl Came {
     pub fn of(why: &Why, reason: Option<Reason>) -> Self {
         let words = match why {
             Why::Done => return Self::Shorter,
+            Why::CutOff => return Self::Broke,
             Why::Failed(words) => words,
             _ => return Self::NotNow,
         };
         match reason.unwrap_or_else(|| Reason::of(None, words)) {
             Reason::TooLong | Reason::History | Reason::File => Self::Never,
-            Reason::Other if nova_model::never_shorter(words) => Self::Never,
-            Reason::Other => Self::Odd,
+            Reason::Other if nova_model::is_short(words) => Self::Shorter,
+            Reason::Other | Reason::Silent => Self::Broke,
             _ => Self::NotNow,
         }
     }
 }
 
-/// Its agent was asked for that. When it cannot, the next thing is to begin anew. `tell`: as in `Can`.
-pub fn was_due(w: &mut Write, thing: ThingId, came: Came, tell: bool) -> Result<Next> {
-    let Some(mut it) = w.kept::<Mended>(MENDS, thing.0)?.filter(|it| it.due) else { return Ok(Next::Goes) };
-    if came == Came::NotNow || came == Came::Odd && !it.failed {
-        it.failed |= came == Came::Odd;
-        w.keep(MENDS, thing.0, Some(&it))?;
-        return Ok(Next::Ends);
+/// This agent was asked for that. What waited for it goes, or ends with that reason.
+pub fn was_due(w: &mut Write, thing: ThingId, agent: &str, came: Came, can: Can) -> Result<Next> {
+    let anew = can.tell && !can.behind && !is_shared(w, thing)?;
+    let (mut all, mut next) = (all(w, thing)?, Next::Goes);
+    for it in &mut all {
+        let Some(tried) = it.of.get_mut(agent).filter(|it| it.due) else { continue };
+        match came {
+            Came::Shorter => (tried.due, tried.shorter, tried.broke) = (false, true, 0),
+            Came::Never if anew && !tried.did.contains(&Mend::Anew) => {
+                tried.did.push(Mend::Anew);
+                tried.due = false;
+                next = Next::Anew;
+            }
+            _ => {
+                tried.broke += u32::from(came == Came::Broke);
+                (it.first, it.behind) = (false, can.behind);
+                next = if next == Next::Anew { next } else { Next::Ends };
+            }
+        }
     }
-    it.due = false;
-    let anew = came != Came::Shorter && tell && !it.did.contains(&Mend::Anew) && !is_shared(w, thing)?;
-    if anew {
-        it.did.push(Mend::Anew);
-    }
-    w.keep(MENDS, thing.0, Some(&it))?;
-    Ok(if anew { Next::Anew } else { Next::Goes })
+    keep(w, thing, &all)?;
+    Ok(next)
 }
 
 /// What happens with the message that waited for it.
@@ -201,9 +336,50 @@ pub enum Next {
     Ends,
 }
 
+/// Whether the person is asked if this agent shall begin without its memory, because of this message, and whether something
+/// would end with it. What is over in a while is no reason for it.
+pub fn offers(w: &Write, item: &Item, agent: &str, reason: Reason) -> Result<Option<bool>> {
+    let all = all(w, item.thing)?;
+    let it = about(&all, item).map(|at| &all[at]);
+    let tried = it.and_then(|it| it.of.get(agent));
+    let helps = match reason {
+        Reason::TooLong | Reason::History => true,
+        // The one that the message brings would be refused anew, too.
+        Reason::File => !matches!(&item.body, Body::Said(said) if said.files.iter().any(|it| is_shown(it))),
+        _ => tried.is_some_and(|it| it.broke > 1),
+    };
+    let did = tried.is_some_and(|it| it.did.contains(&Mend::Anew));
+    let may = helps && !did && w.talk(item.thing, agent)?.0.is_some() && !is_shared(w, item.thing)?;
+    Ok(may.then(|| it.is_some_and(|it| it.behind)))
+}
+
+/// The person wants that.
+pub fn wants_anew(w: &mut Write, thing: ThingId, agent: &str) -> Result<()> {
+    let mut all = all(w, thing)?;
+    for tried in all.iter_mut().filter_map(|it| it.of.get_mut(agent)) {
+        (tried.due, tried.broke) = (false, 0);
+        tried.did.push(Mend::Anew);
+    }
+    keep(w, thing, &all)?;
+    w.keep(WANTS, thing.0, Some(&agent))
+}
+
+/// By thread: the agent that is to begin without its memory there.
+const WANTS: &str = "begins-anew";
+
+/// Whether this agent is to do that now. It is asked once.
+pub fn is_wanted(w: &mut Write, thing: ThingId, agent: &str) -> Result<bool> {
+    let is = w.kept::<String>(WANTS, thing.0)?.is_some_and(|it| it == agent);
+    if is {
+        w.keep::<String>(WANTS, thing.0, None)?;
+    }
+    Ok(is)
+}
+
 /// It begins without its memory of this session.
 pub fn anew(w: &mut Write, thing: ThingId, agent: &str, label: &str, says: bool) -> Result<()> {
     w.set_talk(thing, agent, None, 0)?;
+    words::cleans_summary(w, thing)?;
     // How full the one before was says nothing of this one.
     w.change_thing(thing, |it| it.fill = None)?;
     if says {
@@ -214,21 +390,19 @@ pub fn anew(w: &mut Write, thing: ThingId, agent: &str, label: &str, says: bool)
 
 /// A turn is over. `item`: the message that it was for. `well`: and nothing is left to do for it.
 pub fn over(w: &mut Write, thing: ThingId, item: Option<ItemId>, well: bool) -> Result<()> {
-    let Some(mut it) = w.kept::<Mended>(MENDS, thing.0)? else { return Ok(()) };
-    let Some(item) = item.map_or(Ok(None), |it| w.item(it))? else { return Ok(()) };
-    match it.is_for(&item) {
-        true if well => w.keep::<Mended>(MENDS, thing.0, None),
-        false if !it.passed => {
-            it.passed = true;
-            w.keep(MENDS, thing.0, Some(&it))
-        }
-        _ => Ok(()),
+    let mut all = all(w, thing)?;
+    let Some(item) = item.filter(|_| !all.is_empty()).map_or(Ok(None), |it| w.item(it))? else { return Ok(()) };
+    match about(&all, &item) {
+        Some(at) if well => _ = all.remove(at),
+        Some(_) => return Ok(()),
+        None => all.iter_mut().for_each(|it| it.passed = true),
     }
+    keep(w, thing, &all)
 }
 
 /// What its agent hears of it.
 pub fn told(w: &Write, thing: ThingId, item: ItemId, text: String) -> Result<String> {
-    let began = w.kept::<Mended>(MENDS, thing.0)?.is_some_and(|it| it.began && it.item == item);
+    let began = all(w, thing)?.iter().any(|it| it.began && it.item == item);
     // Behind `/` a program takes all of it for its own words.
     Ok(if began && !text.starts_with('/') { format!("{BEGAN}{text}") } else { text })
 }
@@ -274,8 +448,9 @@ pub fn began(w: &mut Write, thing: ThingId) -> Result<()> {
     }
 }
 
-/// Its memory was made shorter.
+/// Its memory was made shorter, also when nobody asked for it: no message needs that any more.
 pub fn shortened(w: &mut Write, thing: ThingId, agent: &str) -> Result<()> {
+    was_due(w, thing, agent, Came::Shorter, Can::default())?;
     let it = wear(w, thing, agent)?;
     w.keep(WEAR, thing.0, Some(&Wear { times: it.times + 1, looks: true, ..it }))
 }
@@ -294,10 +469,10 @@ pub fn fills(w: &mut Write, thing: ThingId, agent: &str, fill: &Fill) -> Result<
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use nova_model::{Kind, Pick, Said, TAKES_OVER, Thing, Who, WorkspaceId};
+    use nova_model::{Kind, TAKES_OVER, Thing, WorkspaceId};
     use nova_store::{Keep, Store};
 
-    const ALL: Can = Can { shorten: true, tell: true };
+    const ALL: Can = Can { shorten: true, tell: true, behind: false };
 
     fn said(w: &mut Write, thing: ThingId, text: &str, by: Who) -> Item {
         let said = Said {
@@ -331,12 +506,13 @@ mod tests {
         in_a_thread(|w, thing| {
             let item = said(w, thing, "/deploy now", Who::Me);
             for reason in [Reason::TooLong, Reason::History, Reason::Silent] {
-                assert_eq!(next(w, &item, Done::Looked, reason, ALL).unwrap(), None, "{reason:?}");
-                assert_eq!(next(w, &item, Done::Changed, reason, ALL).unwrap(), None, "{reason:?}");
+                assert_eq!(next(w, &item, "pretend", Done::Looked, reason, ALL).unwrap(), None, "{reason:?}");
+                assert_eq!(next(w, &item, "pretend", Done::Changed, reason, ALL).unwrap(), None, "{reason:?}");
             }
-            assert_eq!(next(w, &item, Done::Nothing, Reason::TooLong, ALL).unwrap(), Some(Mend::Shorter));
+            let item = said(w, thing, "/deploy now", Who::Me);
+            assert_eq!(next(w, &item, "pretend", Done::Nothing, Reason::TooLong, ALL).unwrap(), Some(Mend::Shorter));
             // It had begun with nothing the first time, and with something the second.
-            assert_eq!(next(w, &item, Done::Looked, Reason::TooLong, ALL).unwrap(), None);
+            assert_eq!(next(w, &item, "pretend", Done::Looked, Reason::TooLong, ALL).unwrap(), None);
         });
     }
 
@@ -362,7 +538,7 @@ mod tests {
             let item = said(w, thing, "Round the till", Who::Me);
             said(w, thing, TAKES_OVER, Who::Agent(thing));
             for reason in [Reason::TooLong, Reason::History, Reason::Silent] {
-                assert_eq!(next(w, &item, Done::Nothing, reason, ALL).unwrap(), None, "{reason:?}");
+                assert_eq!(next(w, &item, "pretend", Done::Nothing, reason, ALL).unwrap(), None, "{reason:?}");
             }
         });
     }
@@ -372,7 +548,7 @@ mod tests {
     fn what_was_done_for_a_message_is_known_until_that_one_went_well() {
         in_a_thread(|w, thing| {
             let (item, other) = (said(w, thing, "Round the till", Who::Me), said(w, thing, "And this", Who::Me));
-            assert_eq!(next(w, &item, Done::Looked, Reason::TooLong, ALL).unwrap(), Some(Mend::Shorter));
+            assert_eq!(next(w, &item, "pretend", Done::Looked, Reason::TooLong, ALL).unwrap(), Some(Mend::Shorter));
             over(w, thing, Some(other.id), true).unwrap();
             assert!(told(w, thing, item.id, "Round the till".into()).unwrap().starts_with(BEGAN));
             over(w, thing, Some(item.id), true).unwrap();

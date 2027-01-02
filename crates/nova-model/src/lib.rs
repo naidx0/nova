@@ -79,7 +79,7 @@ pub use moments::*;
 pub use name::*;
 pub use newest::*;
 pub use page::*;
-pub use reason::{Reason, never_shorter, plainly};
+pub use reason::{Reason, is_short, plainly};
 pub use rooms::Person;
 pub use routines::Routine;
 pub use runs::only_reads;

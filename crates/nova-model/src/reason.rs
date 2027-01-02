@@ -40,7 +40,7 @@ pub enum Reason {
 /// Each with the words of whoever says it. Claude Code: https://code.claude.com/docs/en/errors. Codex:
 /// https://developers.openai.com/codex/app-server. OpenCode: the types of its SDK. The others say what their provider says,
 /// and for those the source of OMP has a list (`error/flags.ts` of its package pi-ai).
-const TOO_LONG: [&str; 25] = [
+const TOO_LONG: [&str; 27] = [
     "prompt is too long",
     "prompt_too_long",
     "input is too long",
@@ -66,6 +66,8 @@ const TOO_LONG: [&str; 25] = [
     "token limit exceeded",
     "context size has been exceeded",
     "conversation is too long",
+    "conversation too long",
+    "reduced below the context limit",
 ];
 
 const SIGNED_OUT: [&str; 19] = [
@@ -176,7 +178,17 @@ impl Reason {
         let has = |all: &[&str]| all.iter().any(|it| low.contains(it));
         let status = status.or_else(|| answered(&low));
         match status {
-            _ if has(&["usage limit", "usage_limit", "usagelimit", "quota"]) => Self::Limit,
+            _ if has(&[
+                "usage limit",
+                "usage_limit",
+                "usagelimit",
+                "quota",
+                "hit your session limit",
+                "hit your weekly limit",
+            ]) =>
+            {
+                Self::Limit
+            }
             Some(413) => Self::TooLong,
             _ if status != Some(429) && has(&TOO_LONG) => Self::TooLong,
             _ if status == Some(529) || has(&["overload", "at capacity", "high demand"]) => Self::Overloaded,
@@ -203,8 +215,12 @@ impl Reason {
             _ if has(&SILENT) && !has(&["error sending request"]) => Self::Silent,
             Some(500..) => Self::Server,
             _ if has(&["server_error", "server error"]) => Self::Server,
-            _ if has(&["unable to connect to api", "check your internet connection", "error sending request"])
-                || said == OFFLINE =>
+            _ if has(&[
+                "unable to connect to api",
+                "check your internet connection",
+                "error sending request",
+                "due to network issues",
+            ]) || said == OFFLINE =>
             {
                 Self::Offline
             }
@@ -265,12 +281,17 @@ impl Reason {
     }
 }
 
-/// Whether its program will never make the memory of this session shorter, whatever else is in order.
-pub fn never_shorter(said: &str) -> bool {
+/// Whether its program says that the memory of this session is as short as it gets.
+pub fn is_short(said: &str) -> bool {
     let low = said.to_lowercase();
-    ["not enough messages to compact", "nothing to compact", "already compacted", "too little in it"]
-        .iter()
-        .any(|it| low.contains(it))
+    let all = [
+        "not enough messages to compact",
+        "no messages to compact",
+        "nothing to compact",
+        "already compacted",
+        "too little in it",
+    ];
+    all.iter().any(|it| low.contains(it))
 }
 
 /// The plan whose sign-in is over, as OMP says that. Of a key that one gave it in another way these words are right.
@@ -450,10 +471,10 @@ mod tests {
         for said in
             ["Not enough messages to compact.", "Nothing to compact (session too small)", "There is too little in it."]
         {
-            assert!(never_shorter(said), "{said}");
+            assert!(is_short(said), "{said}");
         }
         for said in ["Unable to connect to API", "Overloaded", "Error during compaction: it broke", ""] {
-            assert!(!never_shorter(said), "{said}");
+            assert!(!is_short(said), "{said}");
         }
     }
 
@@ -490,5 +511,24 @@ mod tests {
     #[test]
     fn a_reason_that_nobody_knows_yet_is_read() {
         assert_eq!(serde_json::from_str::<Reason>("\"later\"").unwrap(), Reason::Other);
+    }
+
+    /// What Claude Code says when it could not make its memory shorter.
+    #[test]
+    fn what_keeps_claude_code_from_compacting_has_its_name() {
+        for (said, reason) in [
+            (
+                "Error during compaction: Compaction interrupted \u{b7} This may be due to network issues \u{2014} please try again.",
+                Reason::Offline,
+            ),
+            ("Error during compaction: You've hit your session limit \u{b7} resets 3:45pm", Reason::Limit),
+            ("You've hit your weekly limit \u{b7} resets Monday", Reason::Limit),
+            ("Conversation too long. Press esc twice to go up a few messages and try again.", Reason::TooLong),
+            ("The conversation could not be reduced below the context limit", Reason::TooLong),
+            ("Error during compaction: it broke", Reason::Other),
+        ] {
+            assert_eq!(Reason::of(None, said), reason, "{said}");
+        }
+        assert!(is_short("No messages to compact") && is_short("Already compacted"));
     }
 }

@@ -275,8 +275,8 @@ impl Guest {
                     (t.relay, t.elsewhere) = (nova_model::Relay::default(), None);
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
-                    // How full it is.
-                    t.lacks = None;
+                    // How full it is, and until when a plan of the owner has nothing left. That it waits its messages say.
+                    (t.lacks, t.limit) = (None, None);
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
                     // For which of their words it was started.
@@ -387,6 +387,10 @@ impl Guest {
                     if is_of_the_account(it) {
                         it.why = Why::Failed(NOT_FOR_GUESTS.into());
                     }
+                    // Its name can be that of one of the owner alone.
+                    if it.reason == Some(nova_model::Reason::File) {
+                        it.why = Why::Failed(nova_model::Reason::File.says("The agent", ""));
+                    }
                     it.reason = None;
                     // It names the files of steps from before they came. Each step says for itself what it did.
                     it.plan = None;
@@ -394,6 +398,14 @@ impl Guest {
                 Body::Words { text, done: true } => crate::sources::bare(text),
                 // That is from before the invitation, too.
                 Body::Compacted(it) => it.says.clear(),
+                Body::Note(text) => {
+                    // Why not can be of the account of the owner. That it could not they hear.
+                    for of in ["Couldn't compact memory", " couldn't start."] {
+                        if let Some((before, _)) = text.split_once(of) {
+                            *text = format!("{before}{}.", of.trim_end_matches('.'));
+                        }
+                    }
+                }
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this.".into());
                 }
@@ -583,7 +595,7 @@ mod tests {
         let mut then = Thing { touched: CAME + 9, ..was.clone() };
         then.times.last.push(stretch(CAME + 2, Some(CAME + 9)));
         let (got, _) = row(1, &then);
-        assert_eq!((got.mark, got.limit, got.touched), (then.mark, then.limit, CAME + 9));
+        assert_eq!((got.mark, got.limit, got.touched), (then.mark, None, CAME + 9), "its plan is of the owner");
         assert_eq!(got.times.last, [stretch(CAME + 2, Some(CAME + 9))]);
 
         // Whoever sees all gets all of this.
@@ -592,7 +604,7 @@ mod tests {
         // Who answers, but not with which sign-in of the owner.
         let bare = Pick { agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) };
         assert_eq!((got.kind, got.answers), (Kind::Thread { pick: Some(bare.clone()) }, Some(bare)));
-        assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, was.limit, 1, CAME - 1));
+        assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, None, 1, CAME - 1));
         assert_eq!((got.times, space), (was.times, Some(1)));
         assert_eq!((got.role, got.steps, got.part, got.did, got.again), (was.role, 7, was.part, was.did, was.again));
         assert_eq!(got.on, None, "that is not of before, it is of the owner");

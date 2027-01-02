@@ -104,6 +104,9 @@ struct Behind {
     /// The second choice tells the whole talk again, to whoever is signed in there now.
     #[serde(skip_serializing_if = "Option::is_none")]
     anew: Option<trouble::Anew>,
+    /// Who is to begin without its memory of this session, when the person chose the second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh: Option<(ThingId, String)>,
     /// What each choice does, in their order.
     deeds: Vec<Deed>,
     /// The person took back what a rule decided, so no rule decides it again.
@@ -298,6 +301,9 @@ fn follow(w: &mut Write, id: DecisionId, source: &str, behind: &mut Behind, choi
     }
     if let Some(it) = behind.anew.as_ref().filter(|_| choice == 1) {
         it.tells(w)?;
+    }
+    if let Some((thing, agent)) = behind.fresh.as_ref().filter(|_| choice == 1) {
+        crate::mends::wants_anew(w, *thing, agent)?;
     }
     match behind.deeds.get_mut(choice as usize) {
         None | Some(Deed::Nothing | Deed::Where { .. }) => Ok(()),

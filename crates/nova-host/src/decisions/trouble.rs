@@ -4,7 +4,7 @@
 
 use super::{AGAIN, BEHIND, Behind, Deed, ERRAND, Errand, Retried, behind, done, errand, put_card, resume};
 use crate::{
-    Host, accounts, acts, turn,
+    Host, accounts, acts, mends, turn,
     updates::{self, Came, InTheWay},
 };
 use nova_agents::Agent;
@@ -52,6 +52,7 @@ fn current(w: &Write, agent: &str) -> Result<DecisionId> {
 }
 
 const LEAVE: &str = "Leave it";
+const ENDS: &str = " What still runs for it in the background ends.";
 
 /// A session that a limit cut off in its work goes on by itself when that is over within this time. One of a week asks.
 const DAY: i64 = 24 * 60 * 60_000;
@@ -371,6 +372,13 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         (Why::Failed(words), Some(agent)) if words == nova_model::ANOTHER_ACCOUNT => host.who_is_in(&**agent).await,
         _ => None,
     };
+    // What was said here may be told again to whoever is signed in now.
+    let knows = host.write(Keep::Soon, |w| w.talk(it.thing, &it.agent))?.0.is_some();
+    let tells = match agent.as_ref().filter(|_| knows) {
+        Some(agent) => host.withholds(it.thing, &it.agent, &**agent).await.is_none(),
+        None => false,
+    };
+    let behind = tells && (host.has_jobs(it.thing) || host.goes_on(it.thing).await);
     let help = agent.map(|a| a.help()).unwrap_or_default();
     let used = if matches!(it.why, Why::Limit { .. }) { host.core().plans.clone() } else { vec![] };
     host.write(Keep::Disk, |w| {
@@ -509,6 +517,8 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             _ => "Nova or the agent closed before it finished.".into(),
         };
         let send = nova_model::SEND_IT_AGAIN;
+        // That message has a button of its own for it, and here it is called the same.
+        let unsent = states.contains(&Some(Sent::NotSent));
         let old = nova_model::gone(&it.agent).map(|label| format!("Nova no longer supports {label}"));
         // The line itself is what one has to know. Nothing is left to say below it.
         let said = words.trim_end_matches('.').to_owned();
@@ -521,27 +531,41 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         } else if nova_model::folder_gone(&words).is_some() {
             ("The folder no longer exists", "Choose a folder", Does::Folder)
         } else if matches!(reason, Reason::TooLong | Reason::History | Reason::File) {
-            (&*said, RETRY, Does::Back)
+            (&*said, if unsent { send } else { RETRY }, Does::Back)
         } else if reason == Reason::Silent {
-            (&*said, "Resume", Does::Back)
+            (&*said, if unsent { send } else { "Resume" }, Does::Back)
         } else if reason == Reason::NoModel {
             ("You don't have access to this model", "Choose another model", Does::Model)
         } else if reason == Reason::Offline {
-            ("No connection", if states.contains(&Some(Sent::NotSent)) { send } else { RETRY }, Does::Back)
-        } else if states.contains(&Some(Sent::NotSent)) {
+            ("No connection", if unsent { send } else { RETRY }, Does::Back)
+        } else if unsent {
             ("Your message wasn't sent", send, Does::Back)
         } else if it.why == Why::CutOff {
             ("This was interrupted", "Go on", Does::Back)
         } else {
             ("The agent couldn't continue", RETRY, Does::Back)
         };
-        let words = if title == said { String::new() } else { words };
+        let mut words = if title == said { String::new() } else { words };
+        let about = it.target.as_ref().map(|it| it.id).or(it.items.first().copied());
+        let about = about.filter(|_| tells && !could).map_or(Ok(None), |id| w.item(id))?;
+        let fresh = about.map_or(Ok(None), |item| mends::offers(w, &item, &it.agent, reason))?;
+        if let Some(ends) = fresh {
+            if !words.is_empty() {
+                words = format!("{}. ", words.trim_end_matches('.'));
+            }
+            words += nova_model::FORGETS;
+            words += if ends || behind { ENDS } else { "" };
+        }
         let mut card = Decision::new(of_thread(it.thing), SOURCE, title, words, w.now);
         card.from.clone_from(&thing.name);
         card.about = Some((it.thing, None));
         card.holds = true;
         card.choices = vec![Way::new(main, does), leave.0];
         let mut deeds = vec![Deed::Resume, Deed::Nothing];
+        if fresh.is_some() {
+            card.choices.insert(1, Way::new(nova_model::START_FRESH, Does::Final));
+            deeds.insert(1, Deed::Resume);
+        }
         if could {
             card.choices.insert(0, Way::new("Update", Does::Final));
             deeds.insert(0, Deed::Resume);
@@ -552,6 +576,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             Behind {
                 update: could.then(|| it.clone()),
                 deeds,
+                fresh: fresh.map(|_| (it.thing, it.agent.clone())),
                 waits: vec![(it.thing, it.items.clone())],
                 ..Behind::default()
             },

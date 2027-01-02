@@ -1506,16 +1506,19 @@ impl Speaks {
             _ => errors.join(" "),
         };
         let answer = said.clone();
+        // While it compacts it calls that no error, and gives no number.
+        let limited = line["api_error_status"] == 429
+            || self.shortens == Some(false) && nova_model::Reason::of(None, &said) == nova_model::Reason::Limit;
         let why = if text(&line["terminal_reason"]).starts_with("aborted") {
             Why::Stopped
+        } else if limited && self.limit.is_some() {
+            desk.pays(self.credits || !crate::limits::is_everyday(&said));
+            Why::Limit { until: self.limit.take() }
         } else if self.shortens == Some(false) && line["is_error"] != true {
             // Say because there is too little in it.
             Why::Failed(if said.is_empty() { format!("{LABEL} couldn't do this.") } else { said })
         } else if line["is_error"] != true {
             Why::Done
-        } else if line["api_error_status"] == 429 && self.limit.is_some() {
-            desk.pays(self.credits || !crate::limits::is_everyday(&said));
-            Why::Limit { until: self.limit.take() }
         } else {
             desk.refuses(line["api_error_status"].as_u64(), "", &said)
         };

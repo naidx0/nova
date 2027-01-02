@@ -2094,7 +2094,7 @@ impl Worker {
             let mut all: Vec<_> = waiting::in_order(w, self.thing)?.into_iter().filter_map(waits).collect();
             let first = all.iter().position(|(_, item)| Some(Attempt::of(item)) == self.first);
             let over = all.iter().position(|(said, _)| said.takes_over(self.thing));
-            // What Nova sends again was there before all that wait, and its agent may have begun with it.
+            // What goes again stands first in there already. Only one that takes over comes before it.
             let mended = mends::is_first(w, self.thing)?;
             let mended = all.iter().position(|(_, item)| Some(item.id) == mended);
             let at = if mended.is_some() { over.or(mended) } else { first.or(over) };
@@ -2154,6 +2154,8 @@ impl Worker {
         });
         let (stood, can, refused) = stood.unwrap_or_default();
         if can && self.host.waits_for_plan(self.thing, pick, stood, now, refused) {
+            // Whoever can go meanwhile is not held up by it.
+            let _ = self.host.write(Keep::Soon, |w| mends::steps_back(w, self.thing, item.id));
             // Nor has this one anything left, so it waits on where it did.
             let why = Why::Limit { until: None };
             let back = self.host.write(Keep::Disk, |w| match stood_before(w, self.thing, pick, &why)? {
@@ -2550,7 +2552,11 @@ impl Worker {
         });
         let Ok(Some((pick, folder))) = who else {
             // Nobody can be asked for it, and the message does not wait for that.
-            let _ = host.write(Keep::Soon, |w| mends::was_due(w, self.thing, Came::Shorter, false));
+            if let Some(pick) = &whose {
+                let _ = host.write(Keep::Soon, |w| {
+                    mends::was_due(w, self.thing, &pick.agent, Came::Shorter, mends::Can::default())
+                });
+            }
             return true;
         };
         let pick = whose.unwrap_or_else(|| self.resolved(&pick));
@@ -2574,14 +2580,23 @@ impl Worker {
     async fn shorter(&mut self, pick: &Pick, why: &Why, reason: Option<Reason>, came: Came) {
         let host = self.host.clone();
         let says = self.thing != host.nova;
-        let waits = host.write(Keep::Soon, |w| mends::waits(w, self.thing)).unwrap_or(None);
-        if *why == Why::Done && waits.is_none() {
-            // The person asked for it, and nothing else waits for that any more.
-            let _ = host.write(Keep::Soon, |w| mends::was_due(w, self.thing, came, false));
+        let waits = host.write(Keep::Soon, |w| mends::waits(w, self.thing, &pick.agent)).unwrap_or(None);
+        let goes = |w: &mut Write| Ok(mends::is_first(w, self.thing)?.is_some());
+        if waits.as_ref().is_some_and(|it| it.1.is_none())
+            || waits.is_none() && *why == Why::Done && host.write(Keep::Soon, goes).unwrap_or(false)
+        {
+            // The message is for another one by now, or it got shorter and the message goes. Neither waits for this one.
+            if *why != Why::Stopped {
+                let _ =
+                    host.write(Keep::Soon, |w| mends::was_due(w, self.thing, &pick.agent, came, mends::Can::default()));
+            }
+            return;
         }
         // A stop takes the message back as well. Whoever sends it again wants all of this again.
-        if let Some(item) = waits.filter(|_| *why != Why::Stopped) {
-            let tell = came != Came::Shorter && self.may_tell(pick).await;
+        if let Some((item, Some(pick))) = waits.filter(|_| *why != Why::Stopped) {
+            // With the model that the message is for: that is whose plan it waits for.
+            let pick = &pick;
+            let can = self.can_begin_anew(pick, false).await;
             let name = host.label_of(&pick.agent);
             let plans = host.core().plans.clone();
             let tries = match why {
@@ -2591,7 +2606,7 @@ impl Worker {
                 _ => None,
             };
             let goes = |w: &mut Write| {
-                let goes = mends::was_due(w, self.thing, came, tell)?;
+                let goes = mends::was_due(w, self.thing, &pick.agent, came, can)?;
                 match goes {
                     mends::Next::Goes => {}
                     mends::Next::Anew => mends::anew(w, self.thing, &pick.agent, &name, says)?,
@@ -2644,7 +2659,8 @@ impl Worker {
         crate::loops::point(&self.host, "messages");
         self.tidied = false;
         self.slash = said.text.starts_with('/');
-        if self.is_worn(&pick).await {
+        let wanted = self.host.write(Keep::Disk, |w| mends::is_wanted(w, self.thing, &pick.agent)).unwrap_or(false);
+        if wanted || self.is_worn(&pick).await {
             let (label, says) = (self.host.label_of(&pick.agent), self.thing != self.host.nova);
             if self.host.write(Keep::Disk, |w| mends::anew(w, self.thing, &pick.agent, &label, says)).is_ok() {
                 self.let_go();
@@ -2720,13 +2736,20 @@ impl Worker {
         if !wear.is_out(weighs) {
             return false;
         }
+        !self.runs_behind().await && self.may_tell(pick).await
+    }
+
+    async fn can_begin_anew(&self, pick: &Pick, shorten: bool) -> mends::Can {
+        mends::Can { shorten, tell: self.may_tell(pick).await, behind: self.runs_behind().await }
+    }
+
+    /// A server, a helper or a timer that it started would end with its program.
+    async fn runs_behind(&self) -> bool {
         let holds =
             |live: &Live| live.holds_open().is_some() || live.inside.any() || live.left.is_some_and(|it| it > 0);
-        if self.live.iter().chain(&self.aside).any(holds) || host.has_jobs(self.thing) || host.goes_on(self.thing).await
-        {
-            return false;
-        }
-        self.may_tell(pick).await
+        self.live.iter().chain(&self.aside).any(holds)
+            || self.host.has_jobs(self.thing)
+            || self.host.goes_on(self.thing).await
     }
 
     /// The computer slept since its program worked, so the lines to its maker are dead, and some never notice that. Another one
@@ -3606,8 +3629,12 @@ impl Worker {
                 // Nobody waits for Nova because it makes its own memory shorter.
                 Next::Order(Order::Look | Order::Steer(_))
                     if t.shortens.is_some()
-                        && self.thing == host.nova
-                        && matches!(host.write(Keep::Soon, |w| mends::waits(w, self.thing)), Ok(None)) =>
+                        && match host.write(Keep::Soon, |w| mends::waits(w, self.thing, &t.agent)) {
+                            Ok(None) => self.thing == host.nova,
+                            // That message is for another one now.
+                            Ok(Some((_, whose))) => whose.is_none(),
+                            Err(_) => false,
+                        } =>
                 {
                     if t.stopped.is_none() {
                         t.stopped = Some(now());
@@ -3792,14 +3819,20 @@ impl Worker {
             return true;
         }
         let (mut why, mut reason) = (why, t.reason);
+        let label = host.label_of(&t.agent);
+        let mut file = None;
         if reason == Some(Reason::File) {
-            reason = host.write(Keep::Soon, |w| mends::of_file(w, t.message.map(|it| it.0))).ok();
-            if reason == Some(Reason::History) {
-                why = Why::Failed(Reason::History.says(&host.label_of(&t.agent), ""));
+            file = host.write(Keep::Soon, |w| mends::of_file(w, t.message.map(|it| it.0), t.run)).unwrap_or(None);
+            if file.is_none() {
+                reason = Some(Reason::History);
+                why = Why::Failed(Reason::History.says(&label, ""));
             }
         }
         let mut ended = t.ended(why);
-        (ended.why, ended.reason) = decisions::told(&host.label_of(&t.agent), ended.why, reason);
+        (ended.why, ended.reason) = decisions::told(&label, ended.why, reason);
+        if let Some(name) = file {
+            ended.why = Why::Failed(format!("{label} couldn't read {name}."));
+        }
         if let Some(pieces) = t.pieces.take() {
             pieces.ends();
         }
@@ -3862,12 +3895,12 @@ impl Worker {
         let failed = who.as_ref().zip(handed).filter(|_| !t.speaks && ended.goes_on.is_none());
         let plans = host.core().plans.clone();
         let shorten = host.core().can.get(of_account(&t.agent).0).is_some_and(|can| can.shorten);
-        let anew = matches!(ended.reason, Some(Reason::TooLong | Reason::History));
-        let tell = match &who {
-            Some(pick) if anew => self.may_tell(pick).await,
-            _ => false,
+        let can = match &who {
+            Some(pick) if matches!(ended.reason, Some(Reason::TooLong | Reason::History | Reason::File)) => {
+                self.can_begin_anew(pick, shorten).await
+            }
+            _ => mends::Can { shorten, ..Default::default() },
         };
-        let can = mends::Can { shorten, tell };
         let ends = |w: &mut Write| {
             let mut ended = ended.clone();
             // The one thing that helps, if there is one, and then the same message goes once more.
@@ -3875,7 +3908,7 @@ impl Worker {
                 && let Some((id, run, pick)) = prompt.filter(|it| it.1 == t.run)
                 && !stopping(w, run)?
                 && let Some(item) = w.item(id)?
-                && let Some(mend) = mends::next(w, &item, t.done, reason, can)?
+                && let Some(mend) = mends::next(w, &item, &pick.agent, t.done, reason, can)?
                 && waits_anew(w, id)?
             {
                 let says = self.thing != host.nova;
@@ -3915,6 +3948,17 @@ impl Worker {
                 && said.sent == Sent::Taken
             {
                 ended.goes_on = Some(*item);
+            }
+            // Nothing of its memory helps any more, so it lies with the person again, and says what is too much.
+            if let Some((id, run, _)) = prompt.filter(|it| it.1 == t.run && back.is_none())
+                && let Some(reason) = ended.reason.filter(|_| t.reason.is_some() && t.stopped.is_none())
+                && !stopping(w, run)?
+                && let Some(item) = w.item(id)?
+            {
+                if let Some(words) = mends::too_much(&item, reason, &label) {
+                    ended.why = Why::Failed(words);
+                }
+                mends::goes_back(w, item, reason)?;
             }
             let why = ended.why.clone();
             if t.refused_version
