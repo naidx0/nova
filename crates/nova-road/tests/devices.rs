@@ -608,6 +608,71 @@ async fn a_computer_that_is_taken_away_forgets_the_other_one_too() {
     }
 }
 
+/// What is written down of the lines of a device.
+fn log_of(device: &Device) -> Arc<std::sync::Mutex<Vec<String>>> {
+    let all = Arc::<std::sync::Mutex<Vec<String>>>::default();
+    let to = all.clone();
+    device.logs_to(Arc::new(move |words| to.lock().unwrap().push(words.into())));
+    all
+}
+
+/// Who looks why a computer was away finds on both sides when a line to it came, and why it went.
+#[tokio::test]
+async fn each_line_says_that_it_is_open_and_why_it_is_over_and_names_nobody() {
+    let book = MemoryLookup::new();
+    let (host, window) = (local(&book, Memory::new()).await, local(&book, Memory::new()).await);
+    let logs = [log_of(&host), log_of(&window)];
+    let both = async |there: &str, here: &str| {
+        for (log, words) in logs.iter().zip([there, here]) {
+            let says = async {
+                while !log.lock().unwrap().iter().any(|it| it.contains(words)) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            if timeout(HANGS, says).await.is_err() {
+                panic!("{words:?} is not in {:?}", log.lock().unwrap());
+            }
+            log.lock().unwrap().clear();
+        }
+    };
+    let (mut door, _hears) = (host.door(), window.door());
+    let invite = host.invite().await.unwrap();
+    let road = window.pair(invite.link(), invite.digits()).await.unwrap();
+    let mut line = road.dial().await.unwrap();
+    line.write_u8(1).await.unwrap();
+    let there = timeout(HANGS, door.next()).await.unwrap().unwrap();
+    both("Connection from computer 1 is up, direct.", "Connection to computer 1 is up, direct.").await;
+    // Whoever writes it down does not keep the line.
+    drop((line, there));
+    both(
+        "Connection from computer 1 ended: it was closed there.",
+        "Connection to computer 1 ended: nothing was using it.",
+    )
+    .await;
+    let mut line = road.dial().await.unwrap();
+    line.write_u8(1).await.unwrap();
+    let _there = timeout(HANGS, door.next()).await.unwrap().unwrap();
+    both("Connection from computer 1 is up, direct.", "Connection to computer 1 is up, direct.").await;
+    host.leaves();
+    both(
+        "Connection from computer 1 ended: this computer is going to sleep or Nova is quitting here.",
+        "Connection to computer 1 ended: that computer is going to sleep or Nova is quitting there.",
+    )
+    .await;
+    host.back().await;
+    let mut line = road.dial().await.unwrap();
+    line.write_u8(1).await.unwrap();
+    let _there = timeout(HANGS, door.next()).await.unwrap().unwrap();
+    both("Connection from computer 1 is up, direct.", "Connection to computer 1 is up, direct.").await;
+    host.remove(window.id()).await.unwrap();
+    both(
+        "Connection from computer 1 ended: that computer was removed here.",
+        "Connection to computer 1 ended: that computer no longer gives this one access.",
+    )
+    .await;
+    tokio::join!(host.close(), window.close());
+}
+
 /// Each says no after 20 ms. One after another they take more than a second, in which the way may come back by itself.
 /// Two windows are open. The second one reads what was said before the other computer slept only after that is awake again.
 #[tokio::test]

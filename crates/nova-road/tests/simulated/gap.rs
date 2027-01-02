@@ -315,6 +315,12 @@ async fn a_window_that_opens_finds_who_uses_this_computer_also_when_that_one_had
 #[tokio::test]
 async fn a_computer_on_the_other_side_of_the_world_hears_over_the_relay_what_is_said() {
     let Two { net, relay, host, client, _leg } = two(250).await;
+    let logs = [&client, &host.device].map(|device| {
+        let all = Arc::<std::sync::Mutex<String>>::default();
+        let to = all.clone();
+        device.logs_to(Arc::new(move |words| *to.lock().unwrap() += &format!("{words}\n")));
+        all
+    });
     let mut reader = Window::new(host.pair(&client).await, Saved::new(), 77);
     reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
     let thread = reader.desk.new_tab(Strip::Agent);
@@ -328,6 +334,13 @@ async fn a_computer_on_the_other_side_of_the_world_hears_over_the_relay_what_is_
     let heard = reader.until(|w| w.has(thread, "this has to arrive over the other route"));
     timeout(Duration::from_secs(20), heard).await.expect("nobody noticed that it was lost").expect("reply");
     eprintln!("far away, reply after {:?}, over the relay {:?}", at.elapsed(), relayed());
+    let [here, there] = logs.map(|log| log.lock().unwrap().clone());
+    eprintln!("here:\n{here}there:\n{there}");
+    assert!(here.contains("Connection to computer 1 ended: large packets got lost on the direct way.\n"), "{here}");
+    assert!(there.contains("Connection from computer 1 ended: it was closed there.\n"), "{there}");
+    for (log, name) in [(here, "Connection to computer 1"), (there, "Connection from computer 1")] {
+        assert!(log.ends_with(&format!("{name} is up, over the relay.\n")), "{log}");
+    }
     drop(reader);
     client.close().await;
     host.end().await;

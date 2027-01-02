@@ -8,7 +8,7 @@
 use crate::{
     Core, HELLO, Host, acts,
     given::{self, piece},
-    health,
+    health, log,
     tools::{self, marked, plain, refuse},
     turn::Order,
     words,
@@ -533,14 +533,21 @@ fn listens(folder: &Path) -> io::Result<LocalDoor> {
 }
 
 async fn takes(host: &Arc<Host>, mut door: LocalDoor, lines: &mut JoinSet<()>) {
+    let mut well = true;
     loop {
         tokio::select! {
             Some(_) = lines.join_next() => {}
-            stream = door.next() => match stream {
-                // One more than there is room for hears nothing, and can come again.
-                Ok(stream) if lines.len() < LINES => drop(lines.spawn(serve(host.clone(), stream))),
-                Ok(_) => {}
-                Err(_) => sleep(Duration::from_millis(100)).await,
+            stream = door.next() => {
+                if let Err(why) = &stream && std::mem::take(&mut well) {
+                    log::says(&format!("Other programs can't connect right now: {why}."));
+                }
+                well |= stream.is_ok();
+                match stream {
+                    // One more than there is room for hears nothing, and can come again.
+                    Ok(stream) if lines.len() < LINES => drop(lines.spawn(serve(host.clone(), stream))),
+                    Ok(_) => {}
+                    Err(_) => sleep(Duration::from_millis(100)).await,
+                }
             },
         }
     }

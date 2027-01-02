@@ -31,7 +31,7 @@ Each agent needs its own app and its own sign-in on that computer, as it does wi
 | `nova status` | Shows its status, running sessions and where it stores data. The exit code is 0 if it is running, 3 if not |
 | `nova pair` | Connects another computer |
 | `nova computers`, `nova forget <computer>` | Lists the computers that have access, and removes one |
-| `nova log` | Shows the log |
+| `nova log` | Shows the log. It also says when a connection to another computer came or ended, and why |
 | `nova update`, `nova updates on` or `off` | Checks for updates now, or turns automatic updates on or off |
 | `nova off` | Uninstalls Nova. Your data and keys stay. With `--work` they are deleted too |
 
