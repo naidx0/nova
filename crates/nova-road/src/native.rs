@@ -1027,7 +1027,7 @@ impl Failed {
     }
 
     /// The same call comes over the relay as well, or on another way, a moment later. Who still calls here after that has only this
-    /// way, and one of their calls is let in. `stands` is whether a line goes there already.
+    /// way, and is let in. `relay` is whether the usual line to it is there, and `stands` whether a line goes this way already.
     fn leaves(&self, way: &TransportAddr, relay: bool, stands: impl FnOnce() -> bool) -> bool {
         let is_bad = |it: &Bad| it.way == *way && it.ends.is_none_or(|(end, _)| Instant::now() < end);
         // Who just missed our answer calls again, and that call can come first on another of their addresses.
@@ -1039,7 +1039,8 @@ impl Failed {
         let Some(bad) = ways.iter_mut().find(|it| is_bad(it)) else { return false };
         let first = bad.since.filter(|(_, last)| now - *last < ANOTHER).map_or(now, |(first, _)| first);
         let leaves = now - first < if relay && !bad.guess { BRINGS } else { AGAIN };
-        bad.since = leaves.then_some((first, now));
+        // They can have begun more than one in the same moment. Where an answer got lost one of them is enough.
+        bad.since = (leaves || bad.guess).then_some((first, now));
         leaves
     }
 }
