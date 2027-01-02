@@ -376,6 +376,22 @@ async fn who_has_only_the_direct_way_does_not_wait_longer_because_others_come_ov
     tokio::join!(host.close(), window.close());
 }
 
+/// Without its relay a computer hears of nobody there, so a call on any direct way is taken at once.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn who_has_lost_its_relay_leaves_nobody_to_it() {
+    let (relay, host, window) = two_and_a_relay().await;
+    let (_door, alone) = (host.door(), without_a_relay().await);
+    host.failed.mark(&TransportAddr::Ip(alone.bound_sockets()[0]), alone.id());
+    relay.shutdown().await.expect("stopped");
+    until(|| !dial::seems(&host.endpoint), "it takes its relay for there").await;
+    let (began, to) = (Instant::now(), EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
+    drop(alone.connect(to, ALPN).await.expect("a line"));
+    // It calls again after one second and after three, and only then it was let in before.
+    assert!(began.elapsed() < Duration::from_millis(2500), "{:?}", began.elapsed());
+    tokio::join!(host.close(), window.close());
+}
+
 /// Sixteen others are being greeted, and for more there is no place. What comes on a way that lost an answer is let go of all the
 /// same, before the relay brings that call too. Else both go at once, and nothing of it is left when there is a place.
 #[cfg(feature = "relay-test")]
