@@ -666,6 +666,8 @@ async fn a_person_starts_one_past_the_line_and_only_that_one() {
     let (_host, mut w, _boss, _works, mut all) =
         stand_in_line(folder.path(), &a, &mut programs, &["one", "two", "three", "four"]).await;
     let now = all.remove(2);
+    // Each of them was looked at as it came. From now on nobody is, before five seconds are over.
+    w.wait(300).await;
     let since = Instant::now();
     w.ok(Act::StartNow { thing: now, at: None }).await;
     assert_eq!((w.thing(now).waits, w.thing(now).lacks, &*w.thing(now).line), (false, None, "Starting"));
