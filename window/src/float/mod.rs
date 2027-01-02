@@ -553,6 +553,40 @@ fn at(
     }
 }
 
+/// There, or in the middle of the window.
+fn stands(doc: &mut Document, open: &Open, node: NodeId, at: Option<(AnchorPlacement, AnchorSizing)>) {
+    if matches!(open.under, Under::Pressed(_)) {
+        doc.toggle_class(node, "at-press", at.is_some());
+        doc.toggle_class(node, middle_of(open.name), at.is_none());
+    }
+    let (place, sizing) = at.map_or((None, AnchorSizing::Fit), |(place, sizing)| (Some(place), sizing));
+    doc.set_layer_anchor_sizing(node, place, sizing);
+}
+
+/// How it stands in the middle of the window.
+fn middle_of(name: &str) -> &'static str {
+    match name {
+        yes::NAME => "yes-mid",
+        crate::talk::projects::NAME => "folders-high",
+        _ => "high",
+    }
+}
+
+/// What was pressed is out of sight, and it stays all the same: only who scrolls that away closes it, and a question stays also
+/// when that is gone.
+fn outlives(doc: &mut Document, open: &Open, node: NodeId, its: &mut by::Stands) -> bool {
+    let Under::Pressed(by) = &open.under else { return false };
+    match its.lost(doc, by) {
+        by::Lost::Settled => true,
+        by::Lost::Resized => {
+            stands(doc, open, node, None);
+            true
+        }
+        by::Lost::Gone => open.name == yes::NAME,
+        by::Lost::Scrolled => false,
+    }
+}
+
 impl Float {
     /// The window, a pane or a box got another size. A sheet goes along with what it belongs to and closes with it. A menu
     /// closes, as every menu of a system does.
@@ -560,7 +594,8 @@ impl Float {
         let [low, high] = &mut self.stands;
         if let Some((open, node, _)) = &self.sheet {
             match at(doc, nova, &open.under, *node, low) {
-                Some((place, sizing)) => doc.set_layer_anchor_sizing(*node, Some(place), sizing),
+                Some(it) => stands(doc, open, *node, Some(it)),
+                None if self.hung && outlives(doc, open, *node, low) => {}
                 None if self.hung
                     && !(matches!(open.under, Under::Box(..))
                         && doc.is_attached(*node)
@@ -578,8 +613,8 @@ impl Float {
         }
         if let Some((open, node, _)) = &self.top {
             match at(doc, nova, &open.under, *node, high) {
-                Some((place, sizing)) => doc.set_layer_anchor_sizing(*node, Some(place), sizing),
-                None if open.under == Under::Window => {}
+                Some(it) => stands(doc, open, *node, Some(it)),
+                None if open.under == Under::Window || outlives(doc, open, *node, high) => {}
                 // What was said yes to goes on, and how it ends is read where it was asked.
                 None if open.name == yes::NAME && yes::stays(nova) => {}
                 None => hand(doc, Nova::shut_over),
@@ -725,12 +760,7 @@ impl Float {
             // `goes_along` gives it its place before it is seen.
             doc.add_class(node, "at-press");
         } else if view.is_none() {
-            let class = match open.name {
-                yes::NAME => "yes-mid",
-                crate::talk::projects::NAME => "folders-high",
-                _ => "high",
-            };
-            doc.add_class(node, class);
+            doc.add_class(node, middle_of(open.name));
         }
         doc.set_layer_light_dismiss(node, invoker);
         // Who came by key to what opened it is there again after Escape. A press beside it goes to the box, as ever.

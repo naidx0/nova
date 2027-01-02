@@ -207,9 +207,37 @@ pub(super) struct Stands {
     /// How high it stood last and how long its lists were. Another list, and it is asked again what it wants.
     holds: (f32, f32),
     window: [f32; 2],
+    /// It stands in the middle of a window of this size, because what was pressed is not in sight there.
+    middle: Option<[f32; 2]>,
+}
+
+/// What was pressed is not in sight any more.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Lost {
+    /// Somebody scrolled it away.
+    Scrolled,
+    /// It is not there any more.
+    Gone,
+    /// Nobody did anything to it: the window has another size, or it never stood at it.
+    Resized,
+    /// It stands in the middle since then.
+    Settled,
 }
 
 impl Stands {
+    /// Why `place` had none.
+    pub fn lost(&mut self, doc: &mut Document, by: &By) -> Lost {
+        let window = [doc.viewport.w, doc.viewport.h];
+        if self.middle == Some(window) {
+            return Lost::Settled;
+        }
+        if self.window != window {
+            *self = Self { middle: Some(window), ..Self::default() };
+            return Lost::Resized;
+        }
+        if by.stands(doc).is_some() { Lost::Scrolled } else { Lost::Gone }
+    }
+
     /// Under the line of what was pressed, or above it where there is no room, and lined up with one of the two. None when
     /// that is gone or out of sight.
     pub fn place(
@@ -219,13 +247,17 @@ impl Stands {
         sheet: NodeId,
         by: &By,
     ) -> Option<(AnchorPlacement, AnchorSizing)> {
+        let window = [doc.viewport.w, doc.viewport.h];
+        // It does not jump back while somebody reads it there.
+        if self.middle == Some(window) {
+            return None;
+        }
         let node = by.stands(doc)?;
         if is_away(doc, node) {
             return None;
         }
         let larger = nova.larger();
         let (at, line) = (doc.rect(node).raw(), line(doc, node));
-        let window = [doc.viewport.w, doc.viewport.h];
         if self.window != window {
             *self = Self { window, ..Self::default() };
             doc.style(sheet).var("--room", "100vh");
