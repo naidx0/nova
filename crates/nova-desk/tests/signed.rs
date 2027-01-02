@@ -664,6 +664,8 @@ fn has(it: &mut All, at: usize, all: &[(&str, Option<u16>)]) {
     let named: Vec<_> = all.iter().enumerate().map(|(n, (name, _))| of(n, name)).collect();
     let in_all: Vec<_> = named.iter().map(|(id, name)| (&**id, &**name, Some(true))).collect();
     it.all[at].agents = vec![AgentInfo { accounts: accounts(&in_all), ..agent("claude", "Claude Code", Some(true)) }];
+    // Once it is there it was asked already.
+    it.app.desk.look_again();
     it.rest();
 }
 
