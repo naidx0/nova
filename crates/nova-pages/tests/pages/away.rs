@@ -480,12 +480,38 @@ fn in_a_narrow_pane_it_is_where_it_was() {
     w.pages.place(page, None);
     three(&w);
     goes(&w, page, "a page in a narrow pane");
+    // What the one before still said is on its way.
+    w.wait(Duration::from_secs(1));
     let before = tops().len();
     w.pages.place(page, place);
     w.until("its first words", || w.heard(page, |n| *n == News::Drawn));
     w.wait(Duration::from_secs(1));
     let after = tops().split_off(before);
     assert_eq!(after.last(), Some(&was), "{after:?}");
+}
+
+/// One leaves a tab for half a minute. Out of sight it has another size, so only what is on top counts here.
+#[cfg(target_os = "macos")]
+fn one_that_only_slept_is_where_it_was() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    w.pages.away_after(Duration::from_secs(600));
+    let page = w.open_as(Profile::Mine, "/lines");
+    let (_room, place) = pane(&w, 420, 500);
+    let top = || {
+        let asked = w.site.asked();
+        let said = asked.iter().filter_map(|it| it.split(" /top-").nth(1)?.split('-').next()).next_back();
+        said.map(str::to_owned)
+    };
+    w.pages.place(page, place);
+    w.wait(Duration::from_secs(2));
+    let was = top();
+    assert!(was.as_deref().is_some_and(|it| it != "0"), "in the middle: {was:?}");
+    w.pages.place(page, None);
+    w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
+    assert!(top() != was && !w.pages.is_away(page), "out of sight, and only asleep");
+    w.pages.place(page, place);
+    w.until("the place where it was", || top() == was);
 }
 
 /// The way there and back belongs to the tab, and not to the program that drew it.
@@ -738,6 +764,7 @@ pub const ALL: &[(&str, fn())] = &[
         where_somebody_did_something_it_stays_four_times_as_long,
     ),
     ("in_a_narrow_pane_it_is_where_it_was", in_a_narrow_pane_it_is_where_it_was),
+    ("one_that_only_slept_is_where_it_was", one_that_only_slept_is_where_it_was),
     ("back_and_forth_go_on_as_before", back_and_forth_go_on_as_before),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
