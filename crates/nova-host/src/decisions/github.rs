@@ -237,28 +237,38 @@ impl<G: Gh> Source for GitHub<G> {
             .iter()
             .any(|away| text.contains(away))
         };
-        let is_rejected = |text: &str| {
-            text.lines()
-                .any(|line| line.contains("token") && (line.contains("is invalid") || line.contains("has expired")))
-                || text.contains("http 401")
-                || text.contains("bad credentials")
+        // Any account whose check timed out is unknown regardless of line order.
+        if words.lines().any(|line| line.contains("timeout trying to log in to ")) {
+            return say(
+                Is::Wrong,
+                "Its program gh works, but does not reach GitHub. Whether you are signed in it cannot say.",
+            );
+        }
+        let is_rejected_line = |line: &str| {
+            (line.contains("token") && (line.contains("is invalid") || line.contains("has expired")))
+                || line.contains("http 401")
+                || line.contains("bad credentials")
         };
         // Classify each failed account block separately so one invalid token cannot hide another account's transient error,
-        // and account names or keyring paths never trip network-error keywords.
-        let mut blocks: Vec<String> = Vec::new();
+        // and account names, host names, or token file paths never trip network-error keywords.
+        let mut blocks: Vec<Vec<&str>> = Vec::new();
         for line in words.lines() {
             if line.contains("failed to log in to ") {
-                blocks.push(String::new());
+                blocks.push(Vec::new());
             } else if let Some(current) = blocks.last_mut() {
-                current.push_str(line);
-                current.push('\n');
+                if line.contains("to forget about this account") || line.contains("to re-authenticate") {
+                    continue;
+                }
+                current.push(line);
             }
         }
         if !blocks.is_empty() {
-            if blocks.iter().all(|block| is_rejected(block) && !is_network(block)) {
+            let block_rejected = |lines: &[&str]| lines.iter().any(|line| is_rejected_line(line));
+            let block_network = |lines: &[&str]| lines.iter().any(|line| !is_rejected_line(line) && is_network(line));
+            if blocks.iter().all(|block| block_rejected(block) && !block_network(block)) {
                 return say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.");
             }
-            if blocks.iter().any(|block| is_network(block)) {
+            if blocks.iter().any(|block| block_network(block)) {
                 return say(
                     Is::Wrong,
                     "Its program gh works, but does not reach GitHub. Whether you are signed in it cannot say.",
@@ -272,7 +282,7 @@ impl<G: Gh> Source for GitHub<G> {
                 "Its program gh works, but does not reach GitHub. Whether you are signed in it cannot say.",
             );
         }
-        if is_rejected(&words) {
+        if words.lines().any(is_rejected_line) {
             return say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.");
         }
         say(Is::Wrong, "Its program gh could not check whether you are signed in. Try again.")
@@ -898,6 +908,7 @@ git.shop.example
             "github.com\nX Failed to log in to github.com account someone (keyring)\nread: unexpected EOF",
             "github.com\nX Failed to log in to github.com account someone (keyring)",
             "github.com\nX Failed to log in to github.com account first (keyring)\nThe token in keyring is invalid.\nX Failed to log in to github.com account second (keyring)\nread: unexpected EOF",
+            "github.com\nX Timeout trying to log in to github.com account first (keyring)\nX Failed to log in to github.com account second (keyring)\n- The token in keyring is invalid.",
         ] {
             assert_eq!(at(Failed(error)).stands().map(|it| it.is), Some(Is::Wrong), "{error}");
         }
@@ -908,6 +919,8 @@ git.shop.example
         for error in [
             "X Failed to log in to github.com account someone\nThe token in keyring is invalid.",
             "X Failed to log in to github.com account networkfan (/home/proxy/tls/dns)\nThe token in keyring is invalid.",
+            "X Failed to log in to github.com account ada (keyring)\n- The token in /home/dns/.config/gh/hosts.yml is invalid.",
+            "X Failed to log in to github.com account dnsadmin (keyring)\n- The token in keyring is invalid.\n- To re-authenticate, run: gh auth login -h github.com\n- To forget about this account, run: gh auth logout -h github.com -u dnsadmin",
             "X Failed to log in to github.com account someone\nHTTP 401: Bad credentials",
             "X Failed to log in to github.com account someone\nThe token has expired.",
         ] {

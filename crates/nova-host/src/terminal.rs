@@ -397,14 +397,22 @@ impl Live {
     }
 }
 
+struct Mark(PathBuf);
+
+impl Drop for Mark {
+    fn drop(&mut self) {
+        _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// A command of Nova: `Get::Runs`.
 struct Runs {
     id: Uuid,
     command: String,
     /// Exact line typed into the shell, which may include an exit-status marker for sign-in commands.
     sent: String,
-    /// File created only if a wrapped sign-in command exited 0.
-    mark: Option<PathBuf>,
+    /// File created only if a wrapped sign-in command exited 0. `None` when the shell was not wrapped.
+    mark: Option<Mark>,
     /// Who asked, and hears how it goes.
     to: Window,
     /// Since when it waits, or since when it is typed.
@@ -424,14 +432,6 @@ struct Runs {
     held: Vec<u8>,
 }
 
-impl Drop for Runs {
-    fn drop(&mut self) {
-        if let Some(path) = self.mark.take() {
-            _ = std::fs::remove_file(path);
-        }
-    }
-}
-
 /// Wraps a sign-in command typed into an interactive shell so `mark` is created if and only if the command exits 0.
 fn wrap_sign_in(shell: &Path, command: &str, mark: &Path) -> Option<String> {
     let stem = shell.file_stem()?.to_str()?.to_ascii_lowercase();
@@ -444,6 +444,18 @@ fn wrap_sign_in(shell: &Path, command: &str, mark: &Path) -> Option<String> {
         "fish" => {
             let escaped = path.replace('\'', "'\\''");
             Some(format!("begin; {command}; end; and command touch '{escaped}'"))
+        }
+        "csh" | "tcsh" => {
+            let escaped = path.replace('\'', "'\\''");
+            Some(format!("({command}) && touch '{escaped}'"))
+        }
+        "nu" => {
+            let escaped = path.replace('\'', "''");
+            Some(format!("do {{ {command} }}; if $env.LAST_EXIT_CODE == 0 {{ '' | save -f '{escaped}' }}"))
+        }
+        "elvish" => {
+            let escaped = path.replace('\'', "''");
+            Some(format!("try {{ {command}; echo '' > '{escaped}' }} catch {{ }}"))
         }
         "cmd" => Some(format!("({command}) && type nul>\"{path}\"")),
         "powershell" | "pwsh" => {
@@ -938,7 +950,13 @@ impl Terminal {
         }
         // First into the file: an engine that ends now must not type it once more.
         let sign_in = self.host.upgrade().is_some_and(|host| host.is_sign_in(&it.command));
-        let shell_program = pty::Shell::of(self.program.as_deref(), None).program;
+        let live_shell = self.live.as_ref().and_then(|live| live.hold.shell_name());
+        let shell_program = front
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| live_shell.map(PathBuf::from))
+            .unwrap_or_else(|| pty::Shell::of(self.program.as_deref(), None).program);
         self.ran = Some(it.id);
         self.save();
         let (Some(it), Some(live)) = (&mut self.runs, &self.live) else { return };
@@ -947,7 +965,7 @@ impl Terminal {
             _ = std::fs::remove_file(&mark);
             if let Some(wrapped) = wrap_sign_in(&shell_program, &it.command, &mark) {
                 it.sent = wrapped;
-                it.mark = Some(mark);
+                it.mark = Some(Mark(mark));
             }
         }
         (it.typed, it.since, it.front, it.prompt) = (true, Instant::now(), front, row);
@@ -1027,11 +1045,7 @@ impl Terminal {
                 && it.typed
                 && let Some(host) = self.host.upgrade()
             {
-                let ok = it.mark.take().is_some_and(|path| {
-                    let exists = path.exists();
-                    _ = std::fs::remove_file(path);
-                    exists
-                });
+                let ok = it.mark.take().map_or(true, |mark| mark.0.exists());
                 host.signed_out(&it.command);
                 host.signed_in(&it.command, ok);
             }

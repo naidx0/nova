@@ -96,6 +96,11 @@ impl Hold {
         unsafe { GetProcessId(self.process.as_raw_handle()) }
     }
 
+    /// On Windows the shell name comes from `front` or the configured shell.
+    pub fn shell_name(&self) -> Option<String> {
+        None
+    }
+
     pub fn resize(&self, size: Size) {
         if let Some(console) = &*self.console.0.lock().unwrap_or_else(PoisonError::into_inner) {
             // SAFETY: it is open as long as it is in there, and the lock is held.
