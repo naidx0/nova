@@ -110,7 +110,7 @@ mod tests {
         ("pages/signed.rs", 2, "rolls"),
         ("panes/mod.rs", 1, "a menu"),
         ("plans/view.rs", 3, "the page: glide, .pl-in, and a sheet"),
-        ("plans/glass.rs", 1, "a sheet"),
+        ("plans/glass.rs", 2, "rolls, and a sheet"),
         ("reach/mod.rs", 2, "a sheet"),
         ("setup/mod.rs", 1, "rolls"),
         ("shown/card.rs", 2, "it stays as high as it is, and its lines go to their place: glide::goes"),

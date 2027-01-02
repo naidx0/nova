@@ -5,7 +5,7 @@
 .pl-page:focus-visible { outline: 0; }
 .pl-in { max-width: calc(748px + 56px); margin: 0 auto; padding: 10px 28px 24px; }
 .pl-in.pl-list { padding: 8px 10px 24px; }
-.pl-list #make-plan { margin-top: 6px; padding-left: 35px; font: var(--second); color: var(--link); }
+.pl-list .plan-makes { display: flex; padding: 6px 0 0 25px; }
 .pl-field-place { display: block; width: 100%; }
 .pl-field { display: block; width: 100%; min-height: 24px; field-sizing: content; font: inherit; color: inherit; caret-color: var(--words); overflow-wrap: anywhere; user-select: text; }
 .pl-field::placeholder { color: var(--words3); }
@@ -46,10 +46,17 @@
 .past .pl-words, .wished .pl-words { color: var(--words2); }
 .pl-reads { min-height: 24px; overflow-wrap: anywhere; user-select: text; }
 .pl-step.open .pl-drawn { color: var(--words2); }
-.pl-name { min-height: 24px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; cursor: default; }
+/* One line, until one opens it or writes in it. */
+.pl-name, .pl-step .pl-words:not(.drawn) .pl-field:not(:focus) { min-height: 24px; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
+.pl-name { cursor: default; }
+.pl-line:is(:hover, :focus-within) .pl-name { mask-image: linear-gradient(to right, #000 calc(100% - 38px), transparent calc(100% - 24px)); }
+.pl-step.open > .pl-what { padding-right: 29px; }
 .pl-done { display: grid; padding: 6px 0 4px; font: var(--second); color: var(--words3); }
 .pl-done > div { min-width: 0; font: var(--interface); line-height: 20px; color: var(--words2); }
-.icon.pl-fold { width: 24px; height: 24px; margin-right: -6px; color: var(--words3); }
+/* A press anywhere on the row does the same, so its arrow comes with the pointer and the keys. */
+.icon.pl-fold { position: absolute; right: -6px; top: 5px; width: 24px; height: 24px; color: var(--words3); pointer-events: none; opacity: 0; }
+.pl-fold[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+.pl-line:hover .pl-fold, .pl-line:focus-within .pl-fold { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .pl-fold .arrow { display: grid; transition: transform var(--unrolls) var(--lands); }
 .pl-fold[aria-expanded="true"] .arrow { transform: rotate(90deg); }
 
@@ -104,9 +111,11 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 .plan-glass { width: min(376px, calc(100vw - 16px)); max-height: min(560px, calc(100vh - 16px)); display: flex; flex-direction: column; padding: 6px; }
 .plan-glass.of-rules { width: min(400px, calc(100vw - 16px)); }
 .over-slot .plan-glass { width: auto; max-height: var(--half, 50vh); padding: 10px 8px 6px; }
-.over-slot .plan-of-list { padding: 6px 10px; }
+/* In the head, where it is in sight however long the list is. */
+.plan-head { display: flex; gap: 8px; padding: 2px 10px 8px; font: var(--second); color: var(--words2); }
+.plan-head > .plan-makes { margin: -6px -8px -4px auto; }
 /* On glass the blue of a link is too faint over a white page. */
-.over-slot #make-plan { margin-top: 6px; padding-left: 35px; font: var(--second); color: var(--on-glass); }
+.plan-makes .act { font: var(--second); color: var(--on-glass); }
 .plan-items { min-height: 0; }
 .plan-list-all { --head-out: -10px -8px 0; }
 .plan-list-all { min-height: 0; display: flex; flex-direction: column; }
@@ -121,8 +130,20 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 .plan-list li:first-child .plan-part { padding-top: 4px; }
 .plan-part .fades { flex: 1; }
 .plan-part .digits { font: var(--second); color: var(--words3); }
-.plan-of-list { display: flex; gap: 10px; padding: 5px 10px; font: var(--row-still); line-height: 20px; color: var(--words2); overflow-wrap: anywhere; }
-.plan-of-list > span:last-child { min-width: 0; text-wrap: balance; }
+.plan-of-list { display: flex; gap: 10px; width: 100%; padding: 5px 10px; border-radius: var(--r-row); font: var(--row-still); line-height: 20px; text-align: left; color: var(--words2); }
+.plan-of-list > span:nth-child(2) { min-width: 0; }
+.plan-of-list > .fades { flex: 1; margin-right: 0; }
+.plan-of-list.whole { overflow-wrap: anywhere; }
 .plan-of-list .plan-tick .ico { width: 15px; height: 15px; }
 .plan-of-list.past { color: var(--row-rests); }
 .plan-of-list.now { font-weight: var(--found); color: var(--words); }
+button.plan-of-list:hover { background: var(--under); }
+.plan-done .arrow { align-self: center; display: grid; color: var(--words3); transition: transform var(--unrolls) var(--lands); }
+.plan-done[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+/* Under the pointer, over the line that it belongs to, at the edge where that stands. */
+.plan-near { position: absolute; z-index: 2; left: 12px; bottom: 41px; width: min(376px, 100% - 24px); max-height: 60vh; overflow: hidden; padding: 6px; border-radius: var(--r-sheet); cursor: default; animation: appears var(--comes) var(--lands); transition: opacity var(--goes) var(--lands); }
+.plan-near.bye { opacity: 0; pointer-events: none; }
+.plan-near.at-end { left: auto; right: 12px; }
+/* On the page of a plan it stands on the edges of its steps. */
+.pl-in:not(.pl-list) > .plan-done { gap: 11px; padding: 7px 0; }
+.pl-in:not(.pl-list) > .plan-done .plan-tick { width: 16px; }

@@ -400,7 +400,7 @@ impl Host {
         }
         let mut text = match (worse, aim) {
             (Some(last), _) => {
-                format!("That made it worse: {result} after {last}. All files were restored to {last}.")
+                format!("That made it worse: {result} after {last}. Files are back to how they were at {last}.")
             }
             (_, Some(_)) if broke => format!("The command didn't return a number ({result})."),
             (_, Some(aim)) => format!("Not done yet: {result}. The goal is {aim}."),

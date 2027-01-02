@@ -19,7 +19,7 @@ const LOOK: Duration = Duration::from_millis(100);
 /// nobody calls this computer away for that.
 const CHANGES: &str = "Nova is finishing its update.";
 /// What every window hears. One on another computer puts "there" in place of "on this computer".
-const STOPPED: &str = "Nova was quit on this computer. Reopen it to continue.";
+const STOPPED: &str = "Nova was closed on this computer. Reopen it to continue.";
 
 /// Which program lies there. One that was put in the place of another is another one.
 type Which = (PathBuf, u64, Option<SystemTime>);

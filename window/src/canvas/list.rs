@@ -46,7 +46,7 @@ pub const ALL: [(&str, &[Line]); 3] = [
         &[
             ("Edit text", "Enter", None),
             ("Move", "Arrows", None),
-            ("Move by more", "Shift+Arrows", None),
+            ("Move farther", "Shift+Arrows", None),
             ("Duplicate", "Alt+Drag", None),
             ("Delete", "Delete", None),
             does("Group", "Ctrl+G", Command::Group),

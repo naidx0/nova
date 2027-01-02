@@ -630,7 +630,7 @@ fn a_menu_counts_only_what_one_can_see() {
     studio(&mut s);
     says(&mut s, all);
     assert!(s.window.nova.desk.library_from().is_some());
-    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document67", "Picture67", "Table66"]);
+    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document67", "Image67", "Table66"]);
 }
 
 /// Of the newest part nothing shows, for all of it is code: the older ones are asked for all the same.
@@ -713,7 +713,7 @@ fn it_is_narrowed_by_menus_and_the_order_is_kept() {
     for id in ["#made-project", "#made-agent", "#made-when"] {
         assert!(s.all(id).is_empty(), "{id}: one alone chooses nothing");
     }
-    let whole = ["All", "Document3", "Picture3", "Table3"];
+    let whole = ["All", "Document3", "Image3", "Table3"];
     assert_eq!(menu(&mut s, "#made-kind"), whole);
     takes(&mut s, "#made-by", "Name");
     let sorted = names(&s);
@@ -722,7 +722,7 @@ fn it_is_narrowed_by_menus_and_the_order_is_kept() {
     assert_eq!(names(&s), ["prices 2.csv", "prices 5.csv", "prices 8.csv"]);
     assert!(s.says("#made-kind").contains("Table"), "{}", s.says("#made-kind"));
     assert_eq!(menu(&mut s, "#made-kind"), whole, "so many there would be with each");
-    takes(&mut s, "#made-kind", "Picture");
+    takes(&mut s, "#made-kind", "Image");
     assert_eq!(names(&s).len(), 3);
     takes(&mut s, "#made-kind", "All");
     assert_eq!(names(&s), sorted);
@@ -758,7 +758,7 @@ fn a_menu_offers_only_what_is_there_with_what_is_chosen_in_the_others() {
     takes(&mut s, "#made-kind", "Document");
     takes(&mut s, "#made-when", "All");
     assert_eq!(menu(&mut s, "#made-when"), ["All", "Today1", "Earlier2"]);
-    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document3", "Picture3", "Table3"]);
+    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Document3", "Image3", "Table3"]);
 }
 
 #[test]
@@ -913,7 +913,7 @@ fn what_cannot_be_drawn_says_its_name_and_kind_and_a_long_name_ends_in_its_card(
             if n < 3 {
                 let small = s.part(card, ".made-small");
                 assert!(s.window.ui.children(small).is_empty(), "{n} has a picture of nothing");
-                let (name, kind) = [("broken.svg", "Picture"), ("empty.pdf", "PDF"), ("broken.png", "Picture")][n];
+                let (name, kind) = [("broken.svg", "Image"), ("empty.pdf", "PDF"), ("broken.png", "Image")][n];
                 let says = s.part(card, ".made-picture .made-none");
                 assert_eq!(s.window.ui.text_content(says), format!("{name}{kind}"));
                 let (says, room) = (s.rect(says), s.part(card, ".made-picture"));

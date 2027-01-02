@@ -231,7 +231,7 @@ fn saves(s: &mut Screen) {
     let new =
         all.map(|origin| Login { origin: origin.into(), name: "ada".into(), secret: Secret::new("made-up".into()) });
     let n = &mut s.window.nova;
-    let (new, _) = signed::logins(n).keep_all(new.collect()).unwrap();
+    let new = signed::logins(n).keep_all(new.collect(), false).unwrap().new;
     signed::doors(n, &new);
 }
 

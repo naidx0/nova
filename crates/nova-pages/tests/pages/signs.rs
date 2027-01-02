@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nova_pages::*;
@@ -32,6 +33,23 @@ pub const ALL: &[(&str, fn())] = &[
         "one_press_fills_in_either_of_two_and_nothing_for_another_site",
         one_press_fills_in_either_of_two_and_nothing_for_another_site,
     ),
+    ("nova_signs_in_and_says_what_came_of_it", nova_signs_in_and_says_what_came_of_it),
+    ("only_a_no_of_the_site_takes_the_password_out_again", only_a_no_of_the_site_takes_the_password_out_again),
+    (
+        "nova_presses_only_what_signs_in_and_never_into_an_address",
+        nova_presses_only_what_signs_in_and_never_into_an_address,
+    ),
+    ("a_name_that_the_site_does_not_know_is_said", a_name_that_the_site_does_not_know_is_said),
+    (
+        "nothing_is_written_on_a_page_that_an_agent_took_meanwhile",
+        nothing_is_written_on_a_page_that_an_agent_took_meanwhile,
+    ),
+    ("a_name_and_then_a_password_is_one_step", a_name_and_then_a_password_is_one_step),
+    ("at_a_code_nova_stops", at_a_code_nova_stops),
+    (
+        "nova_writes_no_password_for_another_address_or_another_form",
+        nova_writes_no_password_for_another_address_or_another_form,
+    ),
     ("a_form_in_a_frame_is_not_the_pages_own", a_form_in_a_frame_is_not_the_pages_own),
     ("a_sealed_one_is_filled_in_only_after_hello", a_sealed_one_is_filled_in_only_after_hello),
     ("an_agent_gets_no_password_whatever_it_tries", an_agent_gets_no_password_whatever_it_tries),
@@ -54,31 +72,31 @@ const PASS: &str = "tiger-4711-ada";
 
 /// A key store in memory. The real one is only for the tests below that say so.
 #[derive(Default)]
-struct Pretend(RefCell<BTreeMap<String, Vec<u8>>>);
+struct Pretend(Mutex<BTreeMap<String, Vec<u8>>>);
 
 impl Keys for Pretend {
     fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        Ok(self.0.borrow().get(of).cloned().map(Zeroizing::new))
+        Ok(self.0.lock().unwrap().get(of).cloned().map(Zeroizing::new))
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.borrow_mut().insert(of.into(), bytes.into());
+        self.0.lock().unwrap().insert(of.into(), bytes.into());
         Ok(())
     }
     fn remove(&self, of: &str) -> Result<(), String> {
-        self.0.borrow_mut().remove(of);
+        self.0.lock().unwrap().remove(of);
         Ok(())
     }
 }
 
 struct Here {
     w: World,
-    keys: Rc<Pretend>,
+    keys: Arc<Pretend>,
     logins: Logins,
 }
 
 impl Here {
     fn new(data: &Path) -> Self {
-        let (w, keys) = (World::with_keyboard(data), Rc::new(Pretend::default()));
+        let (w, keys) = (World::with_keyboard(data), Arc::new(Pretend::default()));
         let logins = Logins::new(keys.clone());
         w.pages.logins_in(logins.clone());
         Self { w, keys, logins }
@@ -162,6 +180,22 @@ impl Here {
         said.take().expect("an answer")
     }
 
+    /// A page of the person's with a form in it, where Nova signs in with what it keeps.
+    fn enters(&self, path: &str, name: &str) -> (PageId, Result<SignedIn, Stop>) {
+        let page = self.w.open_as(Profile::Mine, path);
+        self.w.looks(page);
+        self.w.until("the form", || self.form(page).is_some());
+        (page, self.tries(page, name))
+    }
+
+    fn tries(&self, page: PageId, name: &str) -> Result<SignedIn, Stop> {
+        let said: Rc<RefCell<Option<Result<SignedIn, Stop>>>> = Rc::default();
+        let into = said.clone();
+        self.w.pages.sign_in(page, name, move |it| *into.borrow_mut() = Some(it));
+        self.w.until("what came of it", || said.borrow().is_some());
+        said.take().expect("an answer")
+    }
+
     fn who(&self, page: PageId) -> String {
         self.w.pages.give_back(page);
         self.w.does(page, r#"return read("css=#who")"#)
@@ -189,11 +223,11 @@ fn a_sign_in_that_worked_is_offered_and_kept_in_one_entry() {
     h.w.until("the offer", || h.offer(page).is_some());
     assert_eq!(h.offer(page), Some(Offer { origin: h.origin(), name: "ada".into(), other: false }));
     assert_eq!(h.form(page), None, "no form stands there any more");
-    assert!(h.keys.0.borrow().is_empty(), "nothing is kept before the person says so");
+    assert!(h.keys.0.lock().unwrap().is_empty(), "nothing is kept before the person says so");
     h.w.pages.keep(page, true).expect("kept");
     assert_eq!(h.offer(page), None);
     assert_eq!(h.logins.names(&h.origin()).expect("names"), ["ada"]);
-    assert_eq!(h.keys.0.borrow().len(), 1);
+    assert_eq!(h.keys.0.lock().unwrap().len(), 1);
     // The same again is nothing new, and another password is.
     let page = h.door();
     h.signs_in(page, "ada", PASS);
@@ -348,6 +382,143 @@ fn one_press_fills_in_either_of_two_and_nothing_for_another_site() {
     assert!(h.w.site.heard("127.0.0.1", "tiger") && !h.w.site.heard("localhost", "tiger"), "{:?}", h.w.site.asked());
 }
 
+#[cfg_attr(windows, test)]
+fn nova_signs_in_and_says_what_came_of_it() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let (page, came) = h.enters("/door", "ada");
+    assert_eq!(came, Ok(SignedIn::In));
+    assert!(h.at(page, "/home"));
+    assert_eq!(h.offer(page), None, "it is kept already");
+    assert_eq!(h.who(page), "ada");
+    // Once, and then it is the person's again.
+    h.logins.keep(&h.origin(), "ada", Secret::new("an-old-one".into())).expect("kept");
+    let (page, came) = h.enters("/door", "ada");
+    assert_eq!(came, Ok(SignedIn::Refused));
+    h.w.wait(Duration::from_secs(4));
+    assert!(h.at(page, "/door?wrong"));
+    assert_eq!(h.w.site.asked().iter().filter(|it| it.contains("an-old-one")).count(), 1, "it tries once");
+}
+
+/// The form of these stays whatever is sent. Where the site says no nothing stands in it any more, and where it says nothing
+/// what was written stays, and the person can go on from there.
+#[cfg_attr(windows, test)]
+fn only_a_no_of_the_site_takes_the_password_out_again() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let letters = |page: PageId, many: usize| {
+        h.w.until("so many letters", || {
+            h.last(page, |n| if let News::Title(t) = n { Some(t.clone()) } else { None })
+                == Some(format!("letters {many}"))
+        });
+    };
+    for (path, came, many) in [
+        ("/forms?wrong", Ok(SignedIn::Refused), 0),
+        ("/forms?words", Ok(SignedIn::Refused), 0),
+        ("/forms?quiet", Err(Stop::Silent), PASS.len()),
+        ("/forms?robot", Err(Stop::Robot), PASS.len()),
+    ] {
+        let (page, said) = h.enters(path, "ada");
+        assert_eq!(said, came, "{path}");
+        letters(page, many);
+        assert!(h.form(page).is_some_and(|it| it.names == ["ada"]), "{path}: it can be tried again");
+    }
+}
+
+/// A form can have any button, and a site can forget to say how it is sent.
+#[cfg_attr(windows, test)]
+fn nova_presses_only_what_signs_in_and_never_into_an_address() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let sent = || h.w.site.asked().iter().filter(|it| it.contains(PASS)).count();
+    for path in ["/forms?get", "/forms?goes", "/forms?with", "/forms?off", "/forms?wants"] {
+        let (page, said) = h.enters(path, "ada");
+        assert_eq!(said, Err(Stop::Press), "{path}");
+        h.w.wait(Duration::from_millis(500));
+        assert_eq!(sent(), 0, "{path}");
+        assert!(h.at(page, path) && h.form(page).is_some(), "{path}: it is written there, and the rest is theirs");
+    }
+    for (n, path) in ["/forms?script", "/forms?post", "/forms?part"].into_iter().enumerate() {
+        // It went, and nothing says that they are signed in now.
+        assert_eq!(h.enters(path, "ada").1, Ok(SignedIn::Sent), "{path}");
+        assert_eq!(sent(), n + 1, "{path}");
+    }
+    // Who is signed in there is asked for the password for something else, too.
+    h.w.pages.sites(vec![(h.site(), true)]);
+    assert_eq!(h.enters("/forms?post", "ada").1, Err(Stop::Press));
+    assert_eq!(sent(), 3);
+}
+
+#[cfg_attr(windows, test)]
+fn a_name_that_the_site_does_not_know_is_said() {
+    let (_data, h) = here();
+    h.keeps("bob");
+    assert_eq!(h.enters("/names", "bob").1, Ok(SignedIn::Unknown));
+    h.keeps("ada");
+    assert_eq!(h.enters("/names", "ada").1, Ok(SignedIn::In));
+}
+
+/// An agent takes the page over after the name was sent.
+#[cfg_attr(windows, test)]
+fn nothing_is_written_on_a_page_that_an_agent_took_meanwhile() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let page = h.w.open_as(Profile::Mine, "/names");
+    h.w.looks(page);
+    h.w.until("the form", || h.form(page).is_some());
+    let said: Rc<RefCell<Option<Result<SignedIn, Stop>>>> = Rc::default();
+    let into = said.clone();
+    h.w.pages.sign_in(page, "ada", move |it| *into.borrow_mut() = Some(it));
+    let (_, read, _) = h.w.asks(page, r#"try { waitFor("what never comes", 5) } catch (e) {} return look()"#);
+    h.w.until("what came of it", || said.borrow().is_some());
+    assert_eq!(said.take(), Some(Err(Stop::Closed)));
+    assert!(!leaks(&read) && !h.w.site.asked().iter().any(|it| it.contains(PASS)), "{read}");
+}
+
+/// Without another page, as many a site has it.
+#[cfg_attr(windows, test)]
+fn a_name_and_then_a_password_is_one_step() {
+    let (_data, h) = here();
+    h.keeps("bob");
+    for path in ["/steps", "/steps#away"] {
+        // It keeps nothing by which one could say that they are signed in.
+        assert_eq!(h.enters(path, "bob").1, Ok(SignedIn::Sent), "{path}");
+    }
+    h.logins.keep(&h.origin(), "bob", Secret::new("an-old-one".into())).expect("kept");
+    for path in ["/steps", "/steps#away"] {
+        assert_eq!(h.enters(path, "bob").1, Ok(SignedIn::Refused), "{path}");
+    }
+}
+
+#[cfg_attr(windows, test)]
+fn at_a_code_nova_stops() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    for path in ["/coded", "/coded?plain"] {
+        let (page, came) = h.enters(path, "ada");
+        assert_eq!(came, Ok(SignedIn::Code), "{path}");
+        assert!(h.at(page, "/kode"));
+    }
+}
+
+/// Its form goes to another site, the second page is one, or it wants more than a sign-in. Then nobody hears the password.
+#[cfg_attr(windows, test)]
+fn nova_writes_no_password_for_another_address_or_another_form() {
+    let (_data, h) = here();
+    h.keeps("ada");
+    let other = format!("http://localhost:{}", h.w.site.port);
+    for path in ["/tricks", "/forms-elsewhere"] {
+        assert_eq!(h.enters(path, "ada").1, Err(Stop::Goes(other.clone())), "{path}");
+    }
+    let (page, came) = h.enters("/door-of-two", "ada");
+    assert_eq!(came, Err(Stop::Elsewhere(other)));
+    h.w.until("the other address", || h.at(page, "localhost"));
+    assert_eq!(h.enters("/makes-one", "ada").1, Err(Stop::More));
+    h.w.wait(Duration::from_secs(1));
+    assert!(!h.w.site.asked().iter().any(|it| it.contains(PASS)), "{:?}", h.w.site.asked());
+    assert_eq!(h.tries(page, "ada"), Err(Stop::Missing), "nothing is kept at that one");
+}
+
 /// Else what one keeps there would be kept for the page around it, which is another site.
 #[cfg_attr(windows, test)]
 fn a_form_in_a_frame_is_not_the_pages_own() {
@@ -366,8 +537,9 @@ fn a_form_in_a_frame_is_not_the_pages_own() {
 fn a_sealed_one_is_filled_in_only_after_hello() {
     let (_data, mut h) = here();
     h.keeps("ada");
-    h.logins.opens(b"signed by me", &[h.origin()]).expect("sealed");
-    let lies = |h: &Here| h.keys.0.borrow().values().any(|it| String::from_utf8_lossy(it).contains(PASS));
+    h.logins.opens(b"signed by me", &[h.origin()]).expect("open");
+    h.logins.seals(&[h.origin()]);
+    let lies = |h: &Here| h.keys.0.lock().unwrap().values().any(|it| String::from_utf8_lossy(it).contains(PASS));
     assert!(!lies(&h));
     // Nova begins again.
     let begins = |h: &mut Here| {
@@ -377,7 +549,7 @@ fn a_sealed_one_is_filled_in_only_after_hello() {
     begins(&mut h);
     let page = h.door();
     assert_eq!(h.form(page).map(|f| f.names), Some(vec!["ada".into()]), "who it is one sees before");
-    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} sealed"))));
+    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} couldn't unlock this password"))));
     h.signs_in(page, "ada", PASS);
     h.w.wait(Duration::from_secs(5));
     assert_eq!(h.offer(page), None, "it is kept, and nobody can say whether it is another");
@@ -389,9 +561,9 @@ fn a_sealed_one_is_filled_in_only_after_hello() {
 
     // Another Hello opens nothing. What it cannot open can be kept again.
     begins(&mut h);
-    assert_eq!(h.logins.opens(b"signed by another", &[h.origin()]), Ok(Opened::Another));
+    assert_eq!(h.logins.opens(b"signed by another", &[h.origin()]), Ok(Opened::Reset));
     let page = h.door();
-    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("Another {HELLO}"))));
+    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} was reset"))));
     h.signs_in(page, "ada", PASS);
     h.w.until("the offer", || h.offer(page).is_some());
     assert!(h.offer(page).is_some_and(|o| o.other));
@@ -779,8 +951,8 @@ fn the_real_store_has_one_entry_and_none_afterwards() {
     struct Gone(String, String);
     impl Drop for Gone {
         fn drop(&mut self) {
-            for of in [&*self.1, "lock"] {
-                _ = SystemKeys::new(&self.0, "".as_ref()).remove(of);
+            for of in [self.1.clone(), format!("{} 2", self.1), format!("{} 3", self.1), "vault".into()] {
+                _ = SystemKeys::new(&self.0, "".as_ref()).remove(&of);
             }
         }
     }
@@ -788,7 +960,7 @@ fn the_real_store_has_one_entry_and_none_afterwards() {
     let h = Here::new(data.path());
     let store = format!("nova.sites.test-{}", std::process::id());
     let _gone = Gone(store.clone(), h.origin());
-    let logins = Logins::new(Rc::new(SystemKeys::new(&store, "".as_ref())));
+    let logins = Logins::new(Arc::new(SystemKeys::new(&store, "".as_ref())));
     h.w.pages.logins_in(logins.clone());
     let listed = || {
         let all = std::process::Command::new("cmdkey").arg("/list").output().expect("the system's own tool");
@@ -819,11 +991,22 @@ fn the_real_store_has_one_entry_and_none_afterwards() {
         String::from_utf8_lossy(&bytes).into_owned()
     };
     assert!(raw().contains(PASS));
-    logins.opens(b"signed by me", &[h.origin()]).expect("sealed");
+    logins.opens(b"signed by me", &[h.origin()]).expect("open");
+    logins.seals(&[h.origin()]);
     assert!(!raw().contains(PASS) && !raw().contains("bob-word") && raw().contains("sealed"));
     let page = h.door();
     assert_eq!(h.fills(page, "ada"), Ok(()));
-    logins.forget(&h.origin(), "ada").expect("gone");
-    logins.forget(&h.origin(), "bob").expect("gone");
-    assert!(listed().iter().all(|line| line.contains("lock")), "of a site nothing stays");
+    // More than one entry of it takes.
+    let more: Vec<_> = (0..25).map(|n| format!("somebody{n}@honeyjar.example")).collect();
+    more.iter().for_each(|it| logins.keep(&h.origin(), it, Secret::new("made-up-word".into())).expect("kept"));
+    assert_eq!(logins.names(&h.origin()).expect("names").len(), 27);
+    assert!(listed().iter().any(|line| line.contains(&format!("{} 2", h.origin()))));
+    let next = Logins::new(Arc::new(SystemKeys::new(&store, "".as_ref())));
+    next.opens(b"signed by me", &[]).expect("open");
+    let (open, locked) = (0, 27);
+    assert_eq!(next.seals(&[h.origin()]), Counts { open, locked, stuck: 0 });
+    for it in more.iter().map(|it| &**it).chain(["ada", "bob"]) {
+        logins.forget(&h.origin(), it).expect("gone");
+    }
+    assert!(listed().iter().all(|line| !line.contains(&h.origin())), "of a site nothing stays");
 }

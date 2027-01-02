@@ -248,7 +248,7 @@ fn shut(it: &Far) -> Option<String> {
     let name = called(&it.on);
     match () {
         () if it.never => Some(format!("It never began on {name}. Start another one.")),
-        () if it.on.lost => Some(format!("{name} is no longer paired with this computer.")),
+        () if it.on.lost => Some(format!("{name} was removed from Nova.")),
         () if it.unknown => Some(format!("{name} knows nothing of it any more. Start another one.")),
         () => None,
     }
@@ -1658,7 +1658,7 @@ fn lost(w: &mut Write, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
         let Some(row) = w.thing(thing)? else { continue };
         if row.busy() {
             let mut last = it.row.take().unwrap_or(row.clone());
-            last.fails(format!("{name} is not paired any more"));
+            last.fails(format!("{name} was removed from Nova"));
             it.row = Some(last);
         }
         keeps(w, thing, &it)?;
@@ -3212,7 +3212,7 @@ impl Host {
         let twins: Vec<_> = asked.iter().filter(|it| is_twin(it)).map(|_| on.host).collect();
         one_of(&twins, on.host, &name)?;
         let Some(it) = asked.into_iter().find(|it| Some(&it.route) == route.as_ref()) else {
-            return refuse(NoCode::Missing, format!("{name} is no longer paired with this computer."));
+            return refuse(NoCode::Missing, format!("{name} was removed from Nova."));
         };
         let it = self.waits_for(it, on.host, look).await?;
         let there = match it.there {

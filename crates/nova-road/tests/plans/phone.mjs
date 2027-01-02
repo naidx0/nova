@@ -43,7 +43,7 @@ if (q.has("gone")) {
     const helper = (name, n, says) => ({thread:"h" + n, name, agent:["claude", "codex"][n % 2], role:"", part:"", gone:true, state:"waits", says, since:Date.now() - 9 * 60_000, took:null, call:null, turn:null, next:[], stopping:false})
     const row = (id, name, line, ago, state = "idle") => ({id, name, line, state, group:"Open", new:false, stands:state === "idle" ? "Away" : "Needs you", then:Date.now() - ago * 60_000, seen:Date.now() - 320_000, far:"Studio", made:"studio"})
     Object.assign(view, {left:[{default:true, open:true}, {thread:"c"}, {thread:"a"}, {thread:"b"}], others:[], settled:[], reach:"Away", which:{nick:"Studio", made:"studio", seen:Date.now() - 320_000}, computer:"Mac Studio",
-        helping:{says:"2 at work", broke:null, halted:null, failed:false, done:false, asks:false, since:null, all:[helper("Check the addresses", 1, "Studio is away"), helper("Write the letter", 2, "Studio is away")]},
+        helping:{says:"2 at work", broke:null, halted:null, failed:false, done:false, asks:false, since:null, all:[helper("Check the addresses", 1, "Studio is offline"), helper("Write the letter", 2, "Studio is offline")]},
         threads:[{...view.threads[0], ...row("a", "Open the shop on Sundays too", "Shop", 40)}, row("b", "Labels for the honey jars", "Shop", 190), row("c", "Which of the two suppliers sends on Fridays", "Office", 25, "asks")]})
 }
 const show = () => draw(view, q.has("list") ? "list" : "rows", it => went.push(it), (action, extra) => sent.push([action, extra.act || extra]))
@@ -107,23 +107,23 @@ if (q.has("check")) {
     show()
     const gone = document.querySelector("#notice .gone")
     is("a computer that is away is its sign, dimmed, with its short name", gone?.textContent === "Studio" && gone.querySelector(".computer-is.studio") && getComputedStyle(gone.querySelector(".computer-is")).opacity === "0.5" && getComputedStyle(gone.querySelector(".gone-is"), "::after").maskImage.includes("away.svg"))
-    view.helping = {says:"1 at work", all:[{thread:"c", name:"Write the letter", agent:"codex", state:"waits", gone:true, says:"Studio is away", next:[]}]}
+    view.helping = {says:"1 at work", all:[{thread:"c", name:"Write the letter", agent:"codex", state:"waits", gone:true, says:"Studio is offline", next:[]}]}
     show()
     ;[...document.querySelectorAll("button")].find(it => it.textContent.includes("1 at work")).click()
-    is("who helps there has the same sign and no sentence", document.querySelector(".helper .gone")?.textContent === "Studio" && !document.querySelector(".helper").textContent.includes("is away"))
+    is("who helps there has the same sign and no sentence", document.querySelector(".helper .gone")?.textContent === "Studio" && !document.querySelector(".helper").textContent.includes("is offline"))
     lower()
     view.helping = null
-    const row = entry({id:"b", name:"Labels", state:"idle", line:"Away", stands:"Away", seen, then:seen, far:"Studio", made:"studio"}, () => {}, view.which)
-    is("so has a session in the list, whose end says a time again", row.querySelector(".far .gone")?.textContent === "Studio" && !row.textContent.includes("Away"))
-    is("and one hears since when", gone?.ariaLabel === "Studio is away, last seen 5 min ago")
-    is("beside it stands what that means", el("notice").textContent === "StudioWhat you write goes out when it is back.")
+    const row = entry({id:"b", name:"Labels", state:"idle", line:"Offline", stands:"Offline", seen, then:seen, far:"Studio", made:"studio"}, () => {}, view.which)
+    is("so has a session in the list, whose end says a time again", row.querySelector(".far .gone")?.textContent === "Studio" && !row.textContent.includes("Offline"))
+    is("and one hears since when", gone?.ariaLabel === "Studio is offline, last seen 5 min ago")
+    is("beside it stands what that means", el("notice").textContent === "StudioMessages will be sent when it's back online.")
     view.owner = false
     show()
     is("a guest has no such sign of somebody else's computer", !document.querySelector("#notice .gone"))
     view.owner = true
     view.trouble = "This phone is offline."
     show()
-    is("where the phone itself is the reason, that is said", el("notice").textContent === "This phone is offline. What you write goes out when it is back.")
+    is("where the phone itself is the reason, that is said", el("notice").textContent === "This phone is offline. Messages will be sent when it's back online.")
     delete view.trouble
     view.reach = "Here"
     show()
@@ -140,7 +140,7 @@ if (q.has("check")) {
     is("one with a session of its own has both ways", both.every(it => it && it.offsetWidth >= 44 && it.getBoundingClientRect().right <= innerWidth))
     view.away = {back:null, is:"Set aside", says:"", again:"Restart"}
     show()
-    is("one that was set aside starts again, and nothing brings it back", el("away").textContent === "Set asideStart it again")
+    is("one that was set aside starts again, and nothing brings it back", el("away").textContent === "Set asideRestart")
     press("Restart").click()
     is("and a press says so once, from its own page", JSON.stringify(sent.at(-1)) === JSON.stringify(["goes_on", {thread:"b", helper:"b", without:false}]))
     is("it is not done, so it has no check mark", !el("away").querySelector("i"))

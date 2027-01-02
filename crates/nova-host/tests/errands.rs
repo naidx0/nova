@@ -233,7 +233,7 @@ fn about(folder: &Path) -> String {
 }
 
 #[tokio::test]
-async fn a_sentence_that_is_forgotten_is_gone_from_threads_that_are_open_too() {
+async fn a_sentence_that_is_forgotten_is_gone_from_the_open_talk_of_nova_and_no_thread_had_it() {
     // One that hears it anew when it goes on, and one that keeps its first message for good.
     for keeps in [false, true] {
         let folder = tempfile::tempdir().unwrap();
@@ -251,26 +251,26 @@ async fn a_sentence_that_is_forgotten_is_gone_from_threads_that_are_open_too() {
         for it in [thread, nova] {
             tell(&mut w, it, "say One").await;
             w.ended(it, 1).await;
-            assert!(about(at).contains("shut on Mondays"));
+            assert_eq!(about(at).contains("shut on Mondays"), it == nova);
         }
         let starts = |at: &Path| told(at).iter().filter(|line| line.starts_with("start ")).count();
-        tell(&mut w, thread, "say Two").await;
-        w.ended(thread, 2).await;
+        tell(&mut w, nova, "say Two").await;
+        w.ended(nova, 2).await;
         assert_eq!(starts(at), 2, "as long as nothing changed it stays the same program");
 
         w.ok(remember("The shop is shut on Tuesdays")).await;
-        tell(&mut w, thread, "say Three").await;
-        w.ended(thread, 3).await;
+        tell(&mut w, nova, "say Three").await;
+        w.ended(nova, 3).await;
         assert!(about(at).contains("on Tuesdays") && !about(at).contains("on Mondays"), "{}", about(at));
         w.ok(Act::Forget { id, at: None }).await;
-        for (it, turns) in [(thread, 4), (nova, 2)] {
-            tell(&mut w, it, "say Four").await;
-            w.ended(it, turns).await;
-            assert!(!about(at).contains("The shop is shut"), "{}", about(at));
-        }
+        tell(&mut w, nova, "say Four").await;
+        w.ended(nova, 4).await;
+        assert!(!about(at).contains("The shop is shut"), "{}", about(at));
         let last = told(at).into_iter().rfind(|line| line.starts_with("start ")).unwrap();
         assert_eq!(last.contains("resume=None"), keeps, "its old talk still has the sentence: {last}");
-        assert_eq!(starts(at), 5);
+        tell(&mut w, thread, "say Two").await;
+        w.ended(thread, 2).await;
+        assert_eq!(starts(at), 4, "and the program of the thread is the one that it had");
     }
 }
 

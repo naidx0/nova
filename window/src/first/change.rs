@@ -150,7 +150,7 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     let ask = Ask {
         sign,
         title: format!("Sign out of {label}{on}?"),
-        line: format!("This also signs out {reaches}"),
+        line: format!("This also signs you out of {reaches}"),
         yes: "Sign out",
         does: Box::new(does),
         ..Ask::default()
@@ -169,7 +169,7 @@ pub fn asks(nova: &mut Nova, at: usize, agent: &str, then: Option<ThingId>) {
         return;
     }
     let agent = agent.to_owned();
-    let also = known::reaches(&agent).map_or(String::new(), |it| format!(", including {it}"));
+    let also = known::reaches(&agent).map_or(String::new(), |it| format!(", including in {it}"));
     let id = nova.yes_or_no(Ask {
         sign: marks::agent(&agent),
         title: format!("Switch {label} account?"),

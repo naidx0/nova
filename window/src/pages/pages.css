@@ -139,7 +139,7 @@
 
 /* The blur of what lies over the window cannot see a page: that is no part of its picture. */
 /* On Windows, as soon as the kit has something of the page to blur, each kind is what it is everywhere. */
-.over-web:not(.web-blurs) { --opens-fill: var(--over-web); --question-fill: var(--over-web); --pop-fill: var(--over-web); --card-fill: var(--over-web); }
+.over-web:not(.web-blurs) { --opens-fill: var(--over-web); --question-fill: var(--web-least); --pop-fill: var(--over-web); --card-fill: var(--over-web); }
 .over-web:not(.web-blurs) .page-over-place .glass { --clear-fill: var(--over-web); }
 
 /* A small page within an answer. It has no ground and no edge of its own, and only its height changes. */

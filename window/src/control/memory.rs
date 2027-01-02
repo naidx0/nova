@@ -95,7 +95,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         () if none && let Some(long) = &long => long,
         () if none && typed => "No results. Press Enter to remember it.",
         () if none && !gone && nova.desk.came().facts.is_empty() => {
-            "Nothing yet. When you correct an agent or tell it a preference, Nova saves it here."
+            "Nothing yet. When you correct Nova or tell it a preference, it is saved here."
         }
         () => "",
     };

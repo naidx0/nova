@@ -35,7 +35,7 @@ async fn enters(folder: &Path, key: &str) -> Option<Other> {
     loop {
         match Other::enters(folder, key).await {
             Ok(it) => return Some(it),
-            Err(Reply::Bye(no)) if no.words.contains("took that back") => return None,
+            Err(Reply::Bye(no)) if no.words.contains("access was removed") => return None,
             _ => sleep(Duration::from_millis(10)).await,
         }
     }

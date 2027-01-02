@@ -565,18 +565,18 @@ fn takes_file(nova: &mut Nova) {
             Err(why) => mine(n).keys = Keys::Wrong(why),
             Ok(all) if all.is_empty() => mine(n).keys = Keys::Wrong("There are no passwords in this file.".into()),
             Ok(all) => {
-                let many = all.len();
-                signed::seals(n, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
+                signed::opens(n, move |n, opened| match opened {
                     Err(why) => mine(n).keys = Keys::Wrong(why),
-                    Ok((new, lost)) => {
-                        signed::doors(n, &new);
-                        brings::done(n);
-                        came(n, many - lost, from);
-                        stays(n, left);
-                        if lost > 0 {
-                            brings::not_all(n, lost);
+                    Ok(()) => signed::takes_in(n, all, move |n, took| match took {
+                        Err(why) => mine(n).keys = Keys::Wrong(why),
+                        Ok(took) => {
+                            brings::done(n);
+                            came(n, took.new.len(), from);
+                            // What is nowhere else is not thrown away.
+                            let all = !brings::not_all(n, &took);
+                            stays(n, left.filter(|_| all));
                         }
-                    }
+                    }),
                 });
             }
         });
@@ -889,6 +889,7 @@ fn passwords(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let from = all.from().map(|it| it.other.name);
     let end = match &all.keys {
         Keys::Takes => End::Works("Importing"),
+        Keys::Came(0, _) => End::Tick("You already have them".into(), None),
         Keys::Came(many, Some(from)) => End::Tick(format!("{}from {from}", count(*many, "")), None),
         Keys::Came(many, None) => End::Tick(count(*many, "passwords"), None),
         Keys::Wrong(why) => End::More(vec![why.clone()], "Try again"),

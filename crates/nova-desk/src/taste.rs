@@ -170,6 +170,8 @@ pub(crate) struct Taste {
     /// `ground` in the words of an older Nova.
     pub black_frame: bool,
     pub ground: Ground,
+    /// How much tint the glass has, in percent. Nothing is "Clear", whatever that is in a later Nova.
+    pub glass: Option<u16>,
     /// How the person looks at the Inbox.
     pub table: crate::table::Table,
     /// When somebody last had Nova's talk in front of them.
@@ -478,6 +480,56 @@ mod tests {
         assert_eq!(of(json!({})).ground(), Ground::Night);
         let later = of(json!({ "ground": "paper", "silent": true }));
         assert_eq!((later.ground(), later.taste.silent), (Ground::Night, true), "nothing else is lost with it");
+    }
+
+    /// Clear where nobody chose, also for who comes from an older Nova, and each step between is kept as it was set.
+    #[test]
+    fn how_clear_the_glass_is_is_kept_and_an_older_nova_can_be_without_it() {
+        let now = |desk: &Desk| desk.setting("glass").map(|it| it.now).unwrap_or_default();
+        assert_eq!(now(&open([(PIECE.into(), b"{}".to_vec())])), "clear");
+        for (to, is) in [
+            ("tinted", "tinted"),
+            ("Clear", "clear"),
+            ("40%", "40% tinted"),
+            ("0", "0% tinted"),
+            ("100", "100% tinted"),
+            ("35% tinted", "35% tinted"),
+        ] {
+            let mut desk = open([]);
+            assert!(desk.set("glass", to), "{to}");
+            assert_eq!(now(&desk), is, "{to}");
+            let files: Vec<_> = kept(&mut desk).into_iter().map(|it| (it.0, it.1)).collect();
+            assert_eq!(now(&open(files)), is, "the next start");
+        }
+        let mut desk = open([]);
+        for wrong in ["101", "-1", "much", "", "4.5"] {
+            assert!(!desk.set("glass", wrong), "{wrong}");
+        }
+        assert_eq!(now(&desk), "clear");
+        // A number that no Nova writes is the nearest one that there is, and nothing else is lost with it.
+        let desk = open([(PIECE.into(), br#"{"glass":900,"silent":true}"#.to_vec())]);
+        assert_eq!((now(&desk), desk.taste.silent), ("100% tinted".into(), true));
+        // Another window hears each step, and the one back to where nobody chose.
+        let (mut one, mut other) = (open([]), open([]));
+        for to in ["tinted", "30", "clear"] {
+            one.set("glass", to);
+            let bytes = kept(&mut one).into_iter().find(|it| it.0 == PIECE).unwrap().1;
+            let news = one.shares(PIECE, &bytes).unwrap_or_default();
+            other.hear_shared(PIECE, &news);
+            assert_eq!(now(&other), now(&one), "{to}");
+        }
+        // An agent sets it in the words of the person, and that is taken back with one press.
+        let mut desk = open([]);
+        let set = desk.sets(Some("glass"), Some("60%")).unwrap().set.unwrap();
+        assert_eq!((now(&desk), &*set.was), ("60% tinted".into(), "clear"));
+        assert!(desk.set("glass", &set.was) && now(&desk) == "clear");
+        assert!(desk.set("glass", &set.now) && now(&desk) == "60% tinted");
+        // It hears that there is more than the two with a name: where it asks for all, and when it said what there is not.
+        let all = desk.sets(None, None).unwrap().text;
+        let line = all.lines().find(|it| it.starts_with("glass: ")).unwrap();
+        assert_eq!(line, "glass: Glass = 60% tinted (Clear, Tinted, or 0% to 100% tinted)");
+        let wrong = desk.sets(Some("glass"), Some("foggy")).err().unwrap();
+        assert_eq!(wrong, "It can be: Clear, Tinted, or 0% to 100% tinted.");
     }
 
     #[test]
