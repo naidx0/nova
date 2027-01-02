@@ -66,9 +66,9 @@ fn saves_code(s: &mut Screen) -> String {
     s.press("#save-code");
     let code = s.says(".yes-code");
     assert!(s.says(".yes-line").contains("only on this computer"), "another one has other passwords");
-    s.press("#yes-aside");
     s.press("#yes-no");
     s.run(600.0);
+    settles(s);
     code.trim().to_owned()
 }
 
@@ -135,15 +135,17 @@ fn a_recovery_code_opens_them_after_a_reset() {
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
     assert!(s.says(".yes-line.wrong").contains("typo"));
+    let field = s.one("#yes-field");
+    assert_eq!(s.window.ui.input_value(field).as_bytes(), typo, "what they typed is still there");
     // One of somebody else, with no typo in it.
     let other = Logins::new(Arc::new(Memory::default()));
     other.opens(b"what Hello signs for them", &[]).unwrap();
-    s.types(&other.new_code().unwrap().into_words());
+    s.instead(&other.new_code().unwrap().into_words());
     hello(&mut s, [another()]);
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
     assert!(s.says(".yes-line.wrong").contains("not the code"));
-    s.types(&code.to_lowercase().replace('-', " "));
+    s.instead(&code.to_lowercase().replace('-', " "));
     hello(&mut s, [another()]);
     s.key(Key::Enter, PLAIN);
     s.run(1500.0);
@@ -226,6 +228,232 @@ fn over_remote_desktop_nothing_is_said_to_be_gone() {
     let says = lists(&mut s);
     assert_eq!(says, "Windows Hello doesn't work over Remote Desktop. Your passwords open at the computer itself.");
     assert!(s.all("#remove-locked, #sets-up-hello, #enter-code").is_empty());
+    // One more is kept there, and lies open until they are at the computer itself.
+    signed::logins(&mut s.window.nova).keep("https://new.example", "ada", Secret::new("first-word".into())).unwrap();
+    signed::doors(&mut s.window.nova, &[("https://new.example".into(), "ada".into())]);
+    let says = lists(&mut s);
+    assert!(says.contains("at the computer itself. 1 saved password isn't locked until then."), "{says}");
+    drop(s);
+    let mut s = has(Arc::new(Memory::default()), &TWO);
+    web(&mut s.window.nova).locks.far = true;
+    web(&mut s.window.nova).signed.has(Some(false));
+    let says = lists(&mut s);
+    assert!(says.contains("over Remote Desktop. 2 saved passwords aren't locked until"), "{says}");
+    assert!(s.all("#sets-up-hello").is_empty(), "it is set up, at the computer itself");
+}
+
+/// A system that does not answer is no system without Hello.
+#[test]
+fn a_hello_that_does_not_answer_leaves_one_line_for_all_that_lies_open() {
+    let mut s = has(Arc::new(Memory::default()), &TWO);
+    web(&mut s.window.nova).signed.has(None);
+    let says = lists(&mut s);
+    assert!(says.contains("2 saved passwords aren't locked yet.") && says.contains("Lock now"), "{says}");
+}
+
+/// Hello was switched off in the settings. What it locked is there, and it can be set up again.
+#[test]
+fn without_any_hello_the_locked_ones_are_not_said_to_be_lost() {
+    for with_code in [false, true] {
+        let keys = Arc::new(Memory::default());
+        let mut s = has(keys.clone(), &TWO);
+        hello(&mut s, [me()]);
+        fills(&mut s);
+        if with_code {
+            lists(&mut s);
+            saves_code(&mut s);
+        }
+        drop(s);
+        nova_pages::closes();
+        let mut s = after_a_reset(&keys);
+        web(&mut s.window.nova).signed.hello_holds = Some(None);
+        web(&mut s.window.nova).signed.has(Some(false));
+        let says = lists(&mut s);
+        assert!(says.contains("to open your") && !s.all("#sets-up-hello").is_empty(), "{says}");
+        assert_eq!((s.all("#enter-code").len(), s.all("#remove-locked").len()), (usize::from(with_code), 0), "{says}");
+    }
+}
+
+/// Copied is not saved: only the person can say that they have it.
+#[test]
+fn a_code_counts_as_saved_when_the_person_says_so() {
+    let mut s = has(Arc::new(Memory::default()), &TWO);
+    hello(&mut s, [me()]);
+    fills(&mut s);
+    lists(&mut s);
+    s.press("#save-code");
+    s.press("#yes-aside");
+    s.key(Key::Escape, PLAIN);
+    s.run(600.0);
+    assert!(line(&mut s).contains("you need a recovery code"));
+    let first = saves_code(&mut s);
+    assert_eq!(line(&mut s), "");
+    // There is a quiet way to another one, and the first counts until they have that.
+    s.press("#new-code");
+    assert!(s.says(".yes-line").contains("until you save this one"));
+    assert_ne!(s.says(".yes-code").trim(), first);
+    s.press("#yes-no");
+    s.run(600.0);
+    settles(&mut s);
+    assert!(s.all(LINE).is_empty() && !s.all("#new-code").is_empty());
+}
+
+/// A list of all that was copied leaves it out, where the system has a word for that.
+#[test]
+fn a_copied_code_says_that_it_is_secret() {
+    let it = super::locks::marked("7K3QF");
+    let marks = if cfg!(windows) { 3 } else { usize::from(cfg!(target_os = "macos")) };
+    assert_eq!((it.text.as_deref(), it.custom.len()), (Some("7K3QF"), marks));
+}
+
+/// Hello was reset and the code is lost. That is said at the line and in the question, and both lead on.
+#[test]
+fn who_does_not_have_the_code_is_told_what_is_left() {
+    for asked in [false, true] {
+        let keys = Arc::new(Memory::default());
+        let mut s = has(keys.clone(), &TWO);
+        hello(&mut s, [me()]);
+        fills(&mut s);
+        lists(&mut s);
+        saves_code(&mut s);
+        drop(s);
+        nova_pages::closes();
+        let mut s = after_a_reset(&keys);
+        hello(&mut s, [another()]);
+        fills(&mut s);
+        assert!(!lists(&mut s).contains("Remove"));
+        if asked {
+            s.press("#enter-code");
+            s.press("#yes-aside");
+            s.run(600.0);
+        } else {
+            s.press("#no-code");
+        }
+        let says = line(&mut s);
+        assert!(s.all("#yes").is_empty() && says.contains("2 saved passwords can't be opened"), "{says}");
+        assert!(says.contains("Import") && says.contains("Enter recovery code"), "{says}");
+        s.press("#remove-locked");
+        s.press("#yes");
+        s.until("they are gone", |_| keys.read(DOOR).unwrap().is_none());
+    }
+}
+
+/// The computer was locked between the question and the yes. Then nothing says any more which of them open.
+#[test]
+fn nothing_is_removed_when_it_was_locked_in_between() {
+    let keys = Arc::new(Memory::default());
+    let mut s = has(keys.clone(), &TWO);
+    hello(&mut s, [me()]);
+    fills(&mut s);
+    drop(s);
+    nova_pages::closes();
+    let mut s = after_a_reset(&keys);
+    hello(&mut s, [another()]);
+    fills(&mut s);
+    lists(&mut s);
+    s.press("#remove-locked");
+    nova_pages::closes();
+    web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
+    s.press("#yes");
+    s.until("why not", |s| !s.all("#yes-close").is_empty());
+    assert!(s.says(".yes-title").contains("locked again meanwhile"), "{}", s.says(".yes-title"));
+    assert!(TWO.iter().all(|it| keys.read(it.0).unwrap().is_some()));
+}
+
+/// The PIN was reset while all is open and nobody has a code. Later nothing would open them, so the new one is asked at once,
+/// and once.
+#[test]
+fn a_key_that_goes_while_all_is_open_is_replaced_when_the_person_is_back() {
+    let keys = Arc::new(Memory::default());
+    let mut s = has(keys.clone(), &TWO);
+    hello(&mut s, [me()]);
+    fills(&mut s);
+    super::in_front(&mut s.window.nova, true);
+    assert_eq!(seen(&s.window.nova).signed.hello.1, 1, "it is there");
+    web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
+    hello(&mut s, [another()]);
+    super::in_front(&mut s.window.nova, true);
+    settles(&mut s);
+    super::in_front(&mut s.window.nova, true);
+    assert_eq!(seen(&s.window.nova).signed.hello.1, 2);
+    drop(s);
+    nova_pages::closes();
+    let all = Logins::new(keys);
+    let doors = TWO.map(|it| it.0.to_owned());
+    all.opens(b"what another Hello signs", &doors).unwrap();
+    assert_eq!(all.seals(&doors).stuck, 0);
+}
+
+/// The person was in the settings, or in another window of Nova.
+#[test]
+fn the_line_is_looked_at_again_when_the_window_comes_to_the_front() {
+    let mut s = has(Arc::new(Memory::default()), &TWO);
+    web(&mut s.window.nova).signed.has(Some(true));
+    assert!(lists(&mut s).contains("2 saved"));
+    signed::logins(&mut s.window.nova).keep(DOOR, "bob", Secret::new("first-word".into())).unwrap();
+    super::in_front(&mut s.window.nova, true);
+    assert!(line(&mut s).contains("3 saved"), "{}", line(&mut s));
+}
+
+/// Where nobody says when the person goes, each sign-in asks for them.
+#[test]
+fn a_computer_that_does_not_say_when_the_person_goes_is_asked_each_time() {
+    let mut s = has(Arc::new(Memory::default()), &TWO);
+    signed::logins(&mut s.window.nova).hears(false);
+    for asked in 1..3 {
+        hello(&mut s, [me()]);
+        fills(&mut s);
+        assert_eq!((seen(&s.window.nova).signed.hello.1, did(&s, "fill ").len()), (asked, asked as usize));
+        assert!(!signed::logins(&mut s.window.nova).is_open());
+    }
+}
+
+/// Passwords of a browser come back after a reset without a code: each that nothing opens is replaced, the number says what
+/// came, and the file goes.
+#[test]
+fn an_import_after_a_reset_brings_them_back() {
+    let keys = Arc::new(Memory::default());
+    let mut s = has(keys.clone(), &TWO);
+    hello(&mut s, [me()]);
+    fills(&mut s);
+    drop(s);
+    nova_pages::closes();
+    let mut s = after_a_reset(&keys);
+    let file = s.folder().join("passwords.csv");
+    std::fs::write(&file, format!("url,username,password\n{DOOR}/,ada,second-word\n")).unwrap();
+    super::brings(&mut s.window.nova, file.clone());
+    s.until("it asks", |s| !s.all("#yes").is_empty());
+    s.run(300.0);
+    hello(&mut s, [another()]);
+    s.press("#yes");
+    s.until("it came", |_| !file.exists());
+    settles(&mut s);
+    let all = signed::logins(&mut s.window.nova);
+    assert_eq!(all.can_keep(DOOR, "ada", &Secret::new("second-word".into())), None, "it is the one that is kept");
+    let says = lists(&mut s);
+    assert!(says.contains("1 saved password can't be opened"), "{says}");
+}
+
+/// Nothing says whether the one that was here before opens, so the file is the only place where it is for sure.
+#[test]
+fn the_file_stays_while_nobody_knows_whether_one_of_them_opens() {
+    let keys = Arc::new(Memory::default());
+    let mut s = has(keys.clone(), &TWO);
+    hello(&mut s, [me()]);
+    fills(&mut s);
+    drop(s);
+    nova_pages::closes();
+    let mut s = after_a_reset(&keys);
+    let file = s.folder().join("passwords.csv");
+    std::fs::write(&file, format!("url,username,password\n{DOOR}/,ada,word\nhttps://new.example/,ada,word\n")).unwrap();
+    super::brings(&mut s.window.nova, file.clone());
+    s.until("it asks", |s| !s.all("#yes").is_empty());
+    s.run(300.0);
+    hello(&mut s, [Hello::NoAnswer]);
+    s.press("#yes");
+    s.until("it came", |s| s.window.nova.note().is_some());
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("The file is still where it was")));
+    assert!(file.exists() && keys.read("https://new.example").unwrap().is_some());
 }
 
 /// A store that takes its time with everything but the vault itself.
@@ -294,6 +522,34 @@ fn another_password_typed_while_all_was_closed_is_asked_about_when_it_opens() {
     assert!(s.all("#yes").is_empty(), "the other one is the same as before");
     assert_eq!(typed("second-word", DOOR), None, "it is the one that is kept");
     assert_eq!(typed("first-word", DOOR), Some(true));
+}
+
+/// The same, and the person signs in there. Which one is right comes first, and that one is sent, or none.
+#[test]
+fn a_sign_in_waits_for_the_word_which_password_is_right() {
+    for (answer, sent, kept) in [("#yes", 2, "second-word"), ("#yes-no", 2, "first-word"), ("", 1, "first-word")] {
+        let keys = Arc::new(Memory::default());
+        let mut s = has(keys, &TWO);
+        hello(&mut s, [me()]);
+        fills(&mut s);
+        nova_pages::closes();
+        let all = signed::logins(&mut s.window.nova);
+        assert_eq!(all.can_keep(DOOR, "ada", &Secret::new("second-word".into())), None);
+        hello(&mut s, [me()]);
+        fills(&mut s);
+        assert_eq!(did(&s, "fill ").len(), 1, "nothing is sent before that");
+        assert_eq!(s.says(".yes-title"), "Update the password for ada?");
+        if answer.is_empty() {
+            s.key(Key::Escape, PLAIN)
+        } else {
+            s.press(answer)
+        };
+        s.run(1500.0);
+        assert!(s.all("#yes").is_empty(), "it is asked once");
+        assert_eq!(did(&s, "fill ").len(), sent, "{answer}");
+        // No is no question any more, and what Esc left open is asked at the next one.
+        assert_eq!(all.can_keep(DOOR, "ada", &Secret::new(kept.into())), None, "{answer}");
+    }
 }
 
 /// What was chosen in the window of the system, or nothing.
@@ -386,4 +642,35 @@ fn pictures_of_how_the_passwords_lie() {
     fills(&mut s);
     lists(&mut s);
     shots(&mut s, "8-far");
+    drop(s);
+    let mut s = has(Arc::new(Memory::default()), &TWO);
+    web(&mut s.window.nova).locks.far = true;
+    web(&mut s.window.nova).signed.has(Some(false));
+    lists(&mut s);
+    shots(&mut s, "9-far-open");
+    drop(s);
+    nova_pages::closes();
+    let keys = Arc::new(Memory::default());
+    let mut s = has(keys.clone(), &TWO);
+    hello(&mut s, [me()]);
+    fills(&mut s);
+    lists(&mut s);
+    saves_code(&mut s);
+    shots(&mut s, "a-all-well");
+    s.press("#new-code");
+    shots(&mut s, "b-new-code");
+    s.press("#yes-no");
+    s.run(600.0);
+    drop(s);
+    nova_pages::closes();
+    let mut s = after_a_reset(&keys);
+    web(&mut s.window.nova).signed.hello_holds = Some(None);
+    web(&mut s.window.nova).signed.has(Some(false));
+    lists(&mut s);
+    shots(&mut s, "c-no-hello-locked");
+    hello(&mut s, [another()]);
+    fills(&mut s);
+    lists(&mut s);
+    s.press("#no-code");
+    shots(&mut s, "d-without-code");
 }

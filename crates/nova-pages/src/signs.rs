@@ -149,7 +149,9 @@ const LOCKED: &str = concat!("This password is locked, and ", hello!(), " didn't
 /// It was locked between a yes and what it was for.
 const MEANWHILE: &str = "Your passwords were locked again meanwhile, so nothing was removed.";
 const NO_CODE: &str = "This code opens nothing anymore. Make a new one.";
-const ONLY_LOCKED: &str = concat!("Nothing came, because this computer can't lock it. Set up ", hello!(), " first.");
+/// For what comes from another computer.
+pub const ONLY_LOCKED: &str =
+    concat!("Nothing came, because this computer can't lock it. Set up ", hello!(), " first.");
 const OTHER: &str = concat!(
     "This password was locked before ",
     hello!(),

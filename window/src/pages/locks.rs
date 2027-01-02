@@ -284,6 +284,11 @@ fn shows(code: Zeroizing<String>) -> Ask {
     }
 }
 
+#[cfg(test)]
+pub(super) fn marked(code: &str) -> stencil_ui::ClipboardData {
+    stencil_ui::ClipboardData { text: Some(code.into()), ..Default::default() }
+}
+
 fn has_code(nova: &mut Nova, code: &str) {
     match logins(nova).code_is_saved(code) {
         Ok(()) => looks(nova),

@@ -1020,7 +1020,8 @@ fn says_came(nova: &mut Nova, thing: ThingId, site: &str, name: &str, came: Resu
         match came {
             Ok(SignedIn::In) if name.is_empty() => format!("Signed in to {site}."),
             Ok(SignedIn::In) => format!("Signed in to {site} as {name}."),
-            Ok(SignedIn::Refused) => format!("{site} didn't accept this password."),
+            Ok(SignedIn::Refused | SignedIn::Unknown) => format!("{site} didn't accept this password."),
+            Ok(SignedIn::Sent) => return,
             Ok(SignedIn::Code) => format!("{site} asks for a code. Enter it to finish signing in."),
             // They know it, for they did it.
             Err(Stop::Closed) => return,
@@ -1190,6 +1191,13 @@ pub(super) fn went(nova: &mut Nova, doors: Vec<String>) {
     reads_open(nova);
     changed(nova);
     locks::looks(nova);
+}
+
+/// At these nothing lies.
+#[cfg(test)]
+pub(super) fn empty(nova: &mut Nova, doors: Vec<String>) {
+    let all = logins(nova);
+    web(nova).signed.settles(&all, doors);
 }
 
 /// The list came in front.
