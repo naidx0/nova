@@ -606,8 +606,31 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/frames" => page(&format!("<h1>Around</h1><iframe title=Inside width=600 height=300 src='http://127.0.0.1:{query}/home'></iframe>")),
         // Its form stays whatever is written, with a way out beside it.
         "/stays" => page("<form onsubmit='event.preventDefault()'><label>Name <input autofocus onfocus=\"document.title='name'\"></label><label>Password <input type=password></label></form><a href=/one>Forgot it?</a>"),
-        // The same, and its title says how many letters stand in the field for the password.
-        "/stays-told" => page("<form onsubmit='event.preventDefault()'><label>Name <input></label><label>Password <input id=p type=password></label></form><script>setInterval(()=>document.title='letters '+p.value.length,100)</script>"),
+        // Forms that are not like the one at the door, and a title that says how many letters stand in the field for the password.
+        "/way" => {
+            let took = r#"onsubmit="event.preventDefault();fetch('/took',{method:'POST',body:p.value}).then(()=>{document.body.innerHTML='<h1>Welcome</h1>'})""#;
+            let (form, last) = match query {
+                // It would stand in the address of the next page.
+                "get" => ("action=/took", "<button>Sign in</button>"),
+                "script" => (took, "<button>Sign in</button>"),
+                "post" => ("method=post action=/took", "<button>Continue</button>"),
+                "part" => ("method=post action=/took", "<div role=button tabindex=0 onclick=\"this.closest('form').requestSubmit()\">Log in</div>"),
+                "goes" => ("method=post action=/took", "<button>Delete my account</button>"),
+                "with" => ("method=post action=/took", "<button>Sign in with another site</button>"),
+                "off" => ("method=post action=/took", "<button disabled>Sign in</button>"),
+                "wants" => ("method=post action=/took", "<label><input type=checkbox required>I agree</label><button>Sign in</button>"),
+                "robot" => ("onsubmit=\"event.preventDefault();who.hidden=false\"", "<button>Sign in</button><iframe id=who hidden width=300 height=300 src='/hcaptcha.com'></iframe>"),
+                "wrong" => ("onsubmit=\"event.preventDefault();p.setAttribute('aria-invalid','true')\"", "<button>Sign in</button>"),
+                "words" => ("onsubmit=\"event.preventDefault();out.textContent='We do not know you.'\"", "<button>Sign in</button><p id=out></p>"),
+                _ => ("onsubmit='event.preventDefault()'", "<button>Sign in</button>"),
+            };
+            page(&format!("<form {form}><label>Name <input name=user></label><label>Password <input id=p name=pass type=password></label>{last}</form><script>setInterval(()=>{{if(window.p)document.title='letters '+p.value.length}},100)</script>"))
+        }
+        // Its button sends it to another site than the form itself says, and is off until something is written.
+        "/way-elsewhere" => page(&format!("<form method=post action=/took><label>Name <input name=user></label><label>Password <input name=pass type=password oninput='b.disabled=false'></label><button id=b disabled formaction='http://localhost:{port}/took'>Sign in</button></form>")),
+        // The name alone, and for who is not known the same once more.
+        "/names" => page("<form method=post action=/who-is><label>Name <input name=user autocomplete=username></label><button>Next</button></form>"),
+        "/who-is" => (format!("Location: {}\r\n", if field(body, "user") == "ada" { "/door" } else { "/names" }), String::new()),
         // The name first, then the password, and no other page after it. The form is away while the site looks.
         "/steps" => page(
             r#"<form id=f><label>Name <input id=n autocomplete=username autofocus onfocus="document.title='name'"></label><button>Next</button></form><p id=out></p><script>

@@ -34,6 +34,17 @@ impl Secret {
         &self.0
     }
 
+    /// As the last thing that is given to what begins like this. Written down once, in a place that is overwritten.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    pub(crate) fn goes_into(&self, begins: &str) -> Zeroizing<String> {
+        let mut ask = Zeroizing::new(Vec::with_capacity(begins.len() + self.0.len() * 6 + 3));
+        ask.extend_from_slice(begins.as_bytes());
+        // A `Vec` takes all of it, and a text is never anything else in JSON.
+        _ = serde_json::to_writer(&mut *ask, &*self.0);
+        ask.push(b')');
+        Zeroizing::new(String::from_utf8(std::mem::take(&mut *ask)).unwrap_or_default())
+    }
+
     /// For whoever puts it into the key store.
     pub fn into_words(self) -> Zeroizing<String> {
         self.0
@@ -1197,8 +1208,12 @@ pub struct Sent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignedIn {
     In,
-    /// The site said no to the name or the password.
+    /// Its form is gone, and nothing says whether they are signed in now.
+    Sent,
+    /// The site said no to the password.
     Refused,
+    /// It knows nobody by this name, and asks for one again.
+    Unknown,
     /// It asks for a code, which is the person's to enter.
     Code,
 }
@@ -1210,11 +1225,15 @@ pub enum Stop {
     NoForm,
     /// It asks for more than a name and a password. Nothing was written.
     More,
-    /// It asks at another address, or would send it there, and nothing is kept for that one.
+    /// It asks at another address, and nothing is kept for that one.
     Elsewhere(String),
+    /// Its form would send it to another address. Nothing stands there.
+    Goes(String),
+    /// It is written there, and what the button does, or whether it does anything, nobody but the person can say.
+    Press,
     /// It wants to know whether a person is there.
     Robot,
-    /// The site said nothing for a long time.
+    /// The site said nothing so far.
     Silent,
     /// Nothing is kept for that name any more.
     Missing,
@@ -1229,12 +1248,11 @@ impl std::fmt::Display for Stop {
         match self {
             Self::NoForm => f.write_str("There is no sign-in form on this page anymore."),
             Self::More => f.write_str("This form asks for more than a name and a password. Fill in the rest yourself."),
-            Self::Elsewhere(at) if at.is_empty() => {
-                f.write_str("This form goes to another address, so nothing was filled in.")
-            }
+            Self::Goes(_) => f.write_str("This form goes to another address, so nothing was filled in."),
             Self::Elsewhere(at) => write!(f, "The site asks at another address, {at}. Nothing was filled in there."),
+            Self::Press => f.write_str("Filled in. Press Sign in yourself."),
             Self::Robot => f.write_str("The site wants to check that you're not a robot. Finish it yourself."),
-            Self::Silent => f.write_str("The site didn't answer. Try again."),
+            Self::Silent => f.write_str("No answer so far. Look at the page."),
             Self::Missing => f.write_str("This password isn't saved anymore."),
             Self::Locked(why) => f.write_str(why),
             Self::Closed => f.write_str("The page was closed or is in use."),
@@ -1248,8 +1266,12 @@ pub struct Trying {
     pub origin: String,
     pub name: String,
     pub secret: Secret,
+    /// Counts what Nova's corner was told to do, so that no word of an earlier one is taken for that.
+    pub turn: u64,
     /// What was sent last: the password, or only the name. None: nothing yet.
     pub sent: Option<bool>,
+    /// Another document is there since then.
+    pub changed: bool,
     pub began: Instant,
     pub step: Instant,
     pub done: Box<dyn FnOnce(Result<SignedIn, Stop>)>,

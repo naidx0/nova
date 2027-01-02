@@ -5,7 +5,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::Pages;
 use super::both::{Page, Timer};
@@ -17,7 +17,7 @@ const LOOKS: Duration = Duration::from_secs(1);
 const SETTLES: Duration = Duration::from_secs(2);
 /// A form that shows the name alone for so long after the password was sent began again.
 const AGAIN: Duration = Duration::from_secs(3);
-/// A form that still stands then did not take it.
+/// So long a form can stand there until it counts whether anything beside it is other than before.
 const DECIDED: Duration = Duration::from_secs(10);
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -45,7 +45,17 @@ impl Pages {
         // What an agent reads later is without it, whatever the site does with it.
         page.hides(&secret);
         let now = Instant::now();
-        let new = Trying { origin, name: name.into(), secret, sent: None, began: now, step: now, done: Box::new(done) };
+        let new = Trying {
+            origin,
+            name: name.into(),
+            secret,
+            turn: 0,
+            sent: None,
+            changed: false,
+            began: now,
+            step: now,
+            done: Box::new(done),
+        };
         let before = page.signing.borrow_mut().trying.replace(new);
         // A second press while the first one is on its way.
         if let Some(before) = before {
@@ -56,45 +66,62 @@ impl Pages {
 }
 
 impl Page {
-    /// Writes what the form asks for now and sends it.
+    /// Writes what the form asks for now and sends it. What came of that says `enters_says`.
     fn enters(self: &Rc<Self>) {
-        let origin = {
+        // Somebody else can have it since the step before.
+        if self.lent() || self.uses() != Profile::Mine {
+            return self.entered(Err(Stop::Closed));
+        }
+        let (origin, turn) = {
             let mut it = self.signing.borrow_mut();
             let Some(it) = &mut it.trying else { return };
-            it.sent = None;
-            it.origin.clone()
+            (it.sent, it.turn, it.step) = (None, it.turn + 1, Instant::now());
+            (it.origin.clone(), it.turn)
         };
+        self.enters_soon();
+        // Who is signed in there already is asked for the password for something else, too.
+        let address = self.shared.board().address.clone();
+        let sure = self.up.upgrade().is_some_and(|it| it.sites.borrow().at(&address).is_some());
         let page = Rc::downgrade(self);
-        self.corner(&format!("nova.door({})", json!(origin)), move |door| {
+        self.corner(&format!("nova.door({}, {sure})", json!(origin)), move |door| {
             let Some(page) = page.upgrade() else { return };
-            let to = door["to"].as_str().unwrap_or_default().to_owned();
+            if page.lent() || page.uses() != Profile::Mine {
+                return page.entered(Err(Stop::Closed));
+            }
+            let to: Vec<_> = door["to"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             match door["why"].as_str() {
                 Some("more") => return page.entered(Err(Stop::More)),
                 Some("elsewhere") => return page.entered(Err(Stop::Elsewhere(page.origin()))),
-                None if door["words"].is_boolean() && is_same(&origin, &to) => {}
-                None if door["words"].is_boolean() => {
-                    return page.entered(Err(Stop::Elsewhere(origin_of(&to).unwrap_or_default())));
-                }
+                None if door["words"].is_boolean() => {}
                 _ => return page.entered(Err(Stop::NoForm)),
+            }
+            if let Some(to) = to.iter().find(|to| !is_same(&origin, to)) {
+                return page.entered(Err(Stop::Goes(origin_of(to).unwrap_or_default())));
             }
             let ask = {
                 let it = page.signing.borrow();
-                let Some(it) = it.trying.as_ref().filter(|it| it.origin == origin) else { return };
-                let (name, words) = (json!(it.name), json!(it.secret.words()));
-                zeroize::Zeroizing::new(format!("nova.enters({}, {}, {name}, {words})", json!(origin), json!(to)))
+                let Some(it) = it.trying.as_ref().filter(|it| it.turn == turn) else { return };
+                let ask = format!("nova.enters({}, {}, {sure}, {turn}, {}, ", json!(origin), json!(to), json!(it.name));
+                it.secret.goes_into(&ask)
             };
-            let of = Rc::downgrade(&page);
-            page.corner(&ask, move |said| {
-                let Some(page) = of.upgrade() else { return };
-                match said.as_str() {
-                    Some("words") => page.sent_for_them(true),
-                    Some("name") => page.sent_for_them(false),
-                    Some("more") => page.entered(Err(Stop::More)),
-                    Some("none") => page.entered(Err(Stop::NoForm)),
-                    _ => page.entered(Err(Stop::Elsewhere(page.origin()))),
-                }
-            });
+            page.corner(&ask, |_| {});
         });
+    }
+
+    /// What Nova's corner says of the step that it was told to do.
+    pub fn enters_says(self: &Rc<Self>, what: &str, turn: u64) {
+        if self.signing.borrow().trying.as_ref().is_none_or(|it| it.turn != turn) {
+            return;
+        }
+        match what {
+            "words" => self.sent_for_them(true),
+            "name" => self.sent_for_them(false),
+            // It is written there, and the rest is the person's.
+            "press" => self.entered(Err(Stop::Press)),
+            "more" => self.entered(Err(Stop::More)),
+            "none" => self.entered(Err(Stop::NoForm)),
+            _ => self.entered(Err(Stop::Goes(String::new()))),
+        }
     }
 
     fn origin(&self) -> String {
@@ -105,7 +132,7 @@ impl Page {
         {
             let mut it = self.signing.borrow_mut();
             let Some(at) = &mut it.trying else { return };
-            (at.sent, at.step) = (Some(words), Instant::now());
+            (at.sent, at.step, at.changed) = (Some(words), Instant::now(), false);
             let sent = Sent {
                 origin: at.origin.clone(),
                 name: at.name.clone(),
@@ -130,22 +157,29 @@ impl Page {
 
     /// Another form stands there than a moment ago, see `Signing::form`. `new`: none for a password did before.
     pub fn enters_on(self: &Rc<Self>, form: u8, new: bool) {
-        let (same, sent) = match &self.signing.borrow().trying {
-            Some(it) => (it.origin == self.origin(), it.sent),
+        let (same, sent, changed) = match &self.signing.borrow().trying {
+            Some(it) => (it.origin == self.origin(), it.sent, it.changed),
             None => return,
         };
         match (form, sent) {
-            (_, None) => {}
-            (4, _) => self.entered(Ok(SignedIn::Code)),
+            (4, Some(_)) => self.entered(Ok(SignedIn::Code)),
             (1 | 2, _) if !same => self.entered(Err(Stop::Elsewhere(self.origin()))),
+            // The page began anew before anything was written there.
+            (1 | 2, None) if changed => {
+                self.signing.borrow_mut().trying.iter_mut().for_each(|it| it.changed = false);
+                self.enters();
+            }
             (2, Some(false)) => self.enters(),
             (2, Some(true)) if new => self.entered(Ok(SignedIn::Refused)),
+            // It asks for the name once more: nobody is known by this one.
+            (1, Some(false)) if changed => self.entered(Ok(SignedIn::Unknown)),
             _ => {}
         }
     }
 
-    /// The site took it, as far as its form says. It can want a code for all that.
-    pub fn enters_done(self: &Rc<Self>) {
+    /// The site took it, as far as its form says. It can want a code for all that. `marks`: since then it keeps something by
+    /// which it knows the person.
+    pub fn enters_done(self: &Rc<Self>, marks: bool) {
         if self.signing.borrow().trying.as_ref().is_none_or(|it| it.sent != Some(true)) {
             return;
         }
@@ -155,8 +189,9 @@ impl Page {
             page.entered(match asks.as_str() {
                 Some("code") => Ok(SignedIn::Code),
                 Some("robot") => Err(Stop::Robot),
-                Some("words") => Ok(SignedIn::Refused),
-                _ => Ok(SignedIn::In),
+                Some("words" | "no") => Ok(SignedIn::Refused),
+                _ if marks => Ok(SignedIn::In),
+                _ => Ok(SignedIn::Sent),
             });
         });
     }
@@ -171,35 +206,47 @@ impl Page {
         if self.lent() || self.uses() != Profile::Mine {
             return self.entered(Err(Stop::Closed));
         }
-        match (form, sent) {
-            _ if began > LIMIT => return self.entered(Err(Stop::Silent)),
-            (Some(2), Some(true)) if step > DECIDED => return self.entered(Ok(SignedIn::Refused)),
-            (Some(1), Some(true)) if step > AGAIN => return self.entered(Ok(SignedIn::Refused)),
-            _ => {}
+        if began > LIMIT {
+            return self.entered(Err(Stop::Silent));
+        }
+        if form == Some(1) && sent == Some(true) && step > AGAIN {
+            return self.entered(Ok(SignedIn::Refused));
         }
         self.enters_soon();
-        if step < SETTLES || self.shared.board().loading {
-            return;
-        }
+        let Some(words) = sent.filter(|_| step >= SETTLES && !self.shared.board().loading) else { return };
+        let refused = if words { SignedIn::Refused } else { SignedIn::Unknown };
+        let stands = form == Some(if words { 2 } else { 1 });
         let page = Rc::downgrade(self);
-        self.corner("nova.asks()", move |asks| {
+        self.corner("[nova.asks(), nova.answered()]", move |said| {
             let Some(page) = page.upgrade() else { return };
-            match asks.as_str() {
+            match said[0].as_str() {
                 Some("code") => page.entered(Ok(SignedIn::Code)),
                 Some("robot") => page.entered(Err(Stop::Robot)),
+                Some("no") if stands => page.entered(Ok(refused)),
+                // The form is the same as before, and only what stands beside it can say why.
+                _ if stands && step > DECIDED => {
+                    page.entered(if said[1] == true { Ok(refused) } else { Err(Stop::Silent) });
+                }
                 _ => {}
             }
         });
     }
 
-    /// It is over, one way or the other. A password that the site did not take stands nowhere on the page any more.
+    /// It is over, one way or the other. A password that the site did not take stands nowhere on the page any more. Else what
+    /// was written stays, and where the form still stands the person can go on from there.
     fn entered(self: &Rc<Self>, how: Result<SignedIn, Stop>) {
         let Some(it) = self.signing.borrow_mut().trying.take() else { return };
         if let Some(inner) = self.up.upgrade() {
             inner.stop_timer(self.id, Timer::Enters);
         }
-        if it.sent == Some(true) && how != Ok(SignedIn::In) {
-            self.corner("nova.wipe()", |_| {});
+        match how {
+            Ok(SignedIn::Refused) => self.corner("nova.wipe()", |_| {}),
+            // Nothing of it is written from here on.
+            Err(_) if it.sent.is_none() => self.corner("nova.turn = 0", |_| {}),
+            _ => {}
+        }
+        if !matches!(how, Ok(SignedIn::In | SignedIn::Code | SignedIn::Sent) | Err(Stop::Closed)) {
+            self.says_form();
         }
         (it.done)(how);
     }
