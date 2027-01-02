@@ -90,6 +90,17 @@ fn pane(w: &World, wide: i32, high: i32) -> (crate::world::Room, Option<Place>) 
     (room, place)
 }
 
+/// The person's wheel over a page there, so many dots down.
+#[cfg(windows)]
+fn rolls(w: &World, _: &crate::world::Room, page: PageId, down: i32) {
+    w.touch(page, crate::site::Touch::Wheel { at: [200.0, 300.0], by: [0.0, down.into()] });
+}
+
+#[cfg(target_os = "macos")]
+fn rolls(w: &World, room: &crate::world::Room, _: PageId, down: i32) {
+    w.wheel(room, (200.0, 300.0), -down);
+}
+
 /// Wide and high, as a JPEG says it in its frame.
 fn size_of(jpeg: &[u8]) -> (u32, u32) {
     let mut at = 2;
@@ -492,7 +503,7 @@ fn in_a_narrow_pane_it_is_where_it_was() {
 
 /// It is left for a moment, and then for so long that it sleeps, in which the engine of a Mac forgets where a page stands. In the
 /// size that an agent has this one is so much shorter that it could not stand where it does.
-#[cfg(target_os = "macos")]
+#[cfg_attr(windows, test)]
 fn one_that_somebody_left_for_a_while_is_where_it_was() {
     let (_data, w) = crate::world();
     begins(&w);
@@ -502,7 +513,7 @@ fn one_that_somebody_left_for_a_while_is_where_it_was() {
     let page = w.open_as(Profile::Mine, "/lines");
     w.pages.place(page, place);
     w.wait(Duration::from_secs(1));
-    w.wheel(&room, (200.0, 300.0), -14_000);
+    rolls(&w, &room, page, 14_000);
     w.wait(Duration::from_secs(1));
     let was = top().expect("what is on top");
     let (line, side) = was.split_once('-').expect("a line, and how far to the side");
