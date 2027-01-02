@@ -32,6 +32,16 @@ pub enum Touch {
     },
 }
 
+/// Who asks without the name of an engine: the Nova that these tests run in looks at each port that they open.
+pub const NOVA: &str = "no engine";
+
+/// The first thing that is asked on a line to a port of a test's own, or `NOVA`. Nothing when it was shut before that.
+pub fn first_asked(line: &TcpStream) -> Option<String> {
+    let mut head = BufReader::new(line).lines().map_while(Result::ok).take_while(|line| !line.is_empty());
+    let asked = head.next()?.split(' ').nth(1)?.to_owned();
+    Some(if head.any(|line| line.to_lowercase().starts_with("user-agent:")) { asked } else { NOVA.into() })
+}
+
 /// The name it was asked by, the path and what was sent.
 type Asked = Arc<Mutex<Vec<String>>>;
 
@@ -122,7 +132,7 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
         let Some((name, value)) = line.trim().split_once(':') else { break };
         heads.insert(name.to_lowercase(), value.trim().to_owned());
     }
-    // The Nova that these tests run in looks at each port that they open. Every engine says its name.
+    // Else it is `NOVA`.
     heads.get("user-agent")?;
     let long = heads.get("content-length").and_then(|n| n.parse().ok()).unwrap_or(0);
     let mut body = vec![0; long];

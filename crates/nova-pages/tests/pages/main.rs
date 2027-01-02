@@ -62,7 +62,8 @@ fn touch(w: &World, page: PageId, does: Does, at: (i32, i32)) {
 
 #[test]
 fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
-    use std::io::{BufRead, BufReader, Write};
+    use crate::site::{NOVA, first_asked};
+    use std::io::Write;
     use std::sync::{Arc, Mutex};
     // What became of a line on which nothing was asked, when the engine shut it.
     const SHUT: &str = "shut";
@@ -80,27 +81,30 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
         let all = lines.clone();
         std::thread::spawn(move || {
             for mut stream in listens.incoming().flatten() {
-                let (all, mut first) = (all.clone(), String::new());
+                let all = all.clone();
                 let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
                 std::thread::spawn(move || {
-                    let read = BufReader::new(stream.try_clone().ok()?).read_line(&mut first).unwrap_or(0);
-                    let asked = first.split(' ').nth(1).filter(|_| read > 0);
-                    all.lock().ok()?[which] = Some(asked.unwrap_or(SHUT).into());
+                    let asked = first_asked(&stream);
+                    all.lock().ok()?[which] = Some(asked.clone().unwrap_or(SHUT.into()));
                     asked?;
                     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
                 });
             }
         });
         let shut = |it: &Option<String>| it.as_deref() == Some(SHUT);
+        let lines = || {
+            let all = lines.lock().unwrap();
+            all.iter().filter(|it| it.as_deref() != Some(NOVA)).cloned().collect::<Vec<_>>()
+        };
         w.pages.near(&site);
-        w.until("a line", || !lines.lock().unwrap().is_empty());
+        w.until("a line", || !lines().is_empty());
         w.wait(Duration::from_millis(700));
-        let before = lines.lock().unwrap().clone();
+        let before = lines();
         assert!(before.iter().all(|it| it.is_none() || shut(it)), "{host}: nothing is asked: {before:?}");
         let page = w.pages.open(Profile::Mine, &format!("{site}/there"));
         w.until("the page", || w.heard(page, |news| matches!(news, News::Loaded { .. })));
         w.pages.close(page);
-        let lines = lines.lock().unwrap().clone();
+        let lines = lines();
         if lines[..before.len()].iter().all(shut) {
             shut_all += 1;
             assert!(std::time::Instant::now() < ends, "{host}: no line ahead stays, {shut_all} times: {lines:?}");
@@ -246,7 +250,8 @@ fn a_small_page_has_the_keys_only_by_a_press() {
 /// A site can leave a program here that answers for it, and that may ask the site for more.
 #[test]
 fn a_line_wakes_nothing_that_the_site_left_here() {
-    use std::io::{BufRead, BufReader, Write};
+    use crate::site::{NOVA, first_asked};
+    use std::io::Write;
     use std::sync::{Arc, Mutex};
     let (_data, w) = world();
     let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -257,9 +262,7 @@ fn a_line_wakes_nothing_that_the_site_left_here() {
         for mut stream in listens.incoming().flatten() {
             let all = all.clone();
             std::thread::spawn(move || {
-                let mut first = String::new();
-                BufReader::new(stream.try_clone().ok()?).read_line(&mut first).ok()?;
-                let path = first.split(' ').nth(1)?.to_owned();
+                let path = first_asked(&stream).filter(|it| it != NOVA)?;
                 let (kind, words) = match &*path {
                     "/left.js" => ("text/javascript", "onfetch = e => e.respondWith(fetch('/by-it'))"),
                     _ => (

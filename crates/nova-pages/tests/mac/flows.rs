@@ -634,7 +634,8 @@ fn what_the_engine_throws_ends_nothing() {
 }
 
 fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
-    use std::io::{BufRead, BufReader, Write};
+    use crate::site::{NOVA, first_asked};
+    use std::io::Write;
     use std::sync::{Arc, Mutex};
     let (_data, w) = world();
     // The engine ends the program when it wants something of a page that sleeps.
@@ -648,23 +649,27 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
     let all = lines.clone();
     std::thread::spawn(move || {
         for mut stream in listens.incoming().flatten() {
-            let (all, mut first) = (all.clone(), String::new());
+            let all = all.clone();
             let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
             std::thread::spawn(move || {
-                BufReader::new(stream.try_clone().ok()?).read_line(&mut first).ok().filter(|read| *read > 0)?;
-                all.lock().ok()?[which] = Some(first.split(' ').nth(1)?.into());
+                let asked = first_asked(&stream)?;
+                all.lock().ok()?[which] = Some(asked);
                 stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
             });
         }
     });
+    let lines = || {
+        let all = lines.lock().expect("the connection list");
+        all.iter().filter(|it| it.as_deref() != Some(NOVA)).cloned().collect::<Vec<_>>()
+    };
     w.pages.near(&site);
-    w.until("a line", || !lines.lock().expect("the connection list").is_empty());
+    w.until("a line", || !lines().is_empty());
     w.wait(Duration::from_millis(500));
-    assert_eq!(*lines.lock().expect("the connection list"), [None], "one line, and nothing is asked on it");
+    assert_eq!(lines(), [None], "one line, and nothing is asked on it");
     w.clear();
     w.pages.go(page, &format!("{site}/there"));
     w.hears(page, &News::Loaded { ok: true });
-    assert_eq!(lines.lock().expect("the connection list")[0].as_deref(), Some("/there"), "the page came on it");
+    assert_eq!(lines()[0].as_deref(), Some("/there"), "the page came on it");
 }
 
 fn a_page_lies_in_the_room_it_is_given_and_grows_with_it() {
