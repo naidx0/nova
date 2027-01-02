@@ -34,6 +34,7 @@ mod errands;
 mod find;
 pub mod first;
 mod folds;
+mod fork;
 mod given;
 pub mod goals;
 mod groups;

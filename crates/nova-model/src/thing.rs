@@ -563,6 +563,16 @@ fn name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 }
 
 impl Thing {
+    /// Another one that begins with what was said in this. `n` is the place of the line that says so.
+    pub fn fork(&self, id: ThingId, n: u64, at: Ms) -> Self {
+        let name = clip(&format!("Fork of {}", self.name), 160);
+        Self {
+            group: self.group.clone(),
+            forked: Some(Box::new(Forked { from: self.id, n, fresh: true, left: String::new() })),
+            ..Self::new(id, self.workspace, self.kind.clone(), name, at)
+        }
+    }
+
     /// A turn begins like this. Of what was before the first one stays, whatever comes later.
     pub fn runs(&mut self, it: Ran) {
         let how = |it: &Ran| (it.host.id, it.pick.clone(), it.folder.clone(), it.lies, it.rights, it.account.clone());

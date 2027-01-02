@@ -93,6 +93,8 @@ pub struct Engine {
     pub starts: Vec<(ThingId, Option<HostId>)>,
     /// Which one goes on elsewhere, as which one, and where. No computer: it stays after all.
     pub left: Vec<(ThingId, ThingId, Option<HostId>)>,
+    /// Nobody gets a fork here.
+    pub no_fork: bool,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -265,6 +267,7 @@ impl Engine {
             asked_places: 0,
             starts: vec![],
             left: vec![],
+            no_fork: false,
             came: vec![],
             came_did: vec![],
             came_said: vec![],
@@ -1149,6 +1152,19 @@ impl Engine {
                 self.starts.push((thing, at.map(|it| it.on)));
                 Outcome::Ok
             }
+            Act::Fork { id, from } => match thing(&self.file, from) {
+                Some(_) if self.no_fork => {
+                    let words = "This session has no finished answer yet.".into();
+                    Outcome::No(No { code: NoCode::Late, words })
+                }
+                Some(it) => {
+                    self.put(it.fork(id, 1, self.now));
+                    self.add(id, Body::Note(format!("Forked from {}", it.name)));
+                    Outcome::Ok
+                }
+                None => no(NoCode::Missing),
+            },
+            Act::InCopy { thing, on } => self.with(thing, |it| it.copy = on.then(Box::default)),
             Act::GoElsewhere { thing, new, on } => {
                 self.left.push((thing, new, on));
                 Outcome::Ok

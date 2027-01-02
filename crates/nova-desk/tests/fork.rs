@@ -1,0 +1,118 @@
+//! Another session with all that was said in one: where it stands, where the keyboard is, and what the first one has of it.
+
+use crate::world::{App, Engine, Rng};
+use nova_desk::{Fact, Is, View, Wish};
+use nova_model::{Body, Kind, Pick, Row, ThingId};
+
+struct Shop {
+    app: App,
+    hosts: [Engine; 1],
+    rng: Rng,
+    first: ThingId,
+    other: ThingId,
+}
+
+impl Shop {
+    fn new() -> Self {
+        let mut desk = Engine::new("Desk", 7);
+        desk.calm = true;
+        let space = desk.space("Shop");
+        let Some((_, Row::Workspace(mut shop))) = desk.file.rows.get(&space.0).cloned() else { unreachable!() };
+        shop.folder = Some("/shop".into());
+        desk.write(vec![Row::Workspace(shop)], vec![]);
+        let [first, other] = ["Order form", "Mail"].map(|name| {
+            let id = desk.thread(space, name);
+            let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: None, effort: None }) };
+            desk.change(id, |it| (it.kind, it.group) = (kind, Some("Work".into())));
+            desk.add(id, Body::Words { text: "I know it".into(), done: true });
+            id
+        });
+        let mut it = Self { app: App::new(1, 1), hosts: [desk], rng: Rng(1), first, other };
+        it.settle();
+        for id in [first, other] {
+            it.app.desk.go(View::Thing(id));
+            it.settle();
+        }
+        it.app.desk.go(View::Thing(first));
+        it.settle();
+        it
+    }
+
+    fn settle(&mut self) {
+        self.app.settle(&mut self.hosts, &mut self.rng);
+    }
+
+    fn tabs(&self) -> Vec<View> {
+        self.app.desk.tabs().iter().map(|it| it.main).collect()
+    }
+}
+
+/// At once, also before its computer has answered, and the next key is for its box.
+#[test]
+fn a_fork_opens_at_the_right_of_the_first_one_which_does_not_change() {
+    let mut it = Shop::new();
+    let (first, was) = (it.first, it.app.desk.thing(it.first).cloned());
+    it.app.desk.typed(first, "half a thought");
+    let new = it.app.desk.fork(first).unwrap();
+    for _ in 0..2 {
+        assert_eq!(it.tabs(), [View::Thing(first), View::Thing(new), View::Thing(it.other)]);
+        assert_eq!(it.app.desk.front(), View::Thing(new));
+        let row = it.app.desk.thing(new).unwrap();
+        assert_eq!((&*row.name, row.group.as_deref()), ("Fork of Order form", Some("Work")));
+        assert!(row.from.is_none() && it.app.desk.paper(new).text.is_empty());
+        it.settle();
+    }
+    assert_eq!(it.app.desk.thing(first).cloned(), was);
+    assert_eq!(it.app.desk.paper(first).text, "half a thought", "what is typed there stays there");
+    let desk = &it.app.desk;
+    let says = |row: &nova_desk::Row| matches!(&row.is, Is::End(it) if it.starts_with("Forked from"));
+    let line = (0..desk.rows(new)).filter_map(|at| desk.row(new, at)).find(says).unwrap().id.item;
+    assert_eq!(it.app.desk.forked_at(new, line).map(|it| it.from), Some(first));
+    assert!(it.app.desk.forked_at(first, line).is_none());
+}
+
+/// Who pressed it in the list stays in no empty tab, and hears why.
+#[test]
+fn a_fork_that_its_computer_refuses_leaves_no_tab() {
+    let mut it = Shop::new();
+    it.hosts[0].no_fork = true;
+    it.app.desk.fork(it.first);
+    it.settle();
+    assert_eq!(it.tabs(), [View::Thing(it.first), View::Thing(it.other)]);
+    assert_eq!(it.app.desk.front(), View::Thing(it.first));
+    assert!(it.app.notes.iter().any(|it| it.contains("no finished answer yet")));
+}
+
+#[test]
+fn the_box_knows_the_word_for_it_and_what_has_no_talk_cannot_be_forked() {
+    let mut it = Shop::new();
+    assert!(matches!(it.app.desk.act_of(it.first, "/fork"), Some(Wish::Fork)));
+    it.hosts[0].change(it.first, |it| it.inside = true);
+    it.settle();
+    assert!(!it.app.desk.can_fork(it.first) && it.app.desk.act_of(it.first, "/fork").is_none());
+    assert!(it.app.desk.fork(it.first).is_none());
+    let empty = it.app.desk.new_tab(nova_desk::Strip::Agent);
+    assert!(!it.app.desk.can_fork(empty) && it.app.desk.act_of(empty, "/fork").is_none());
+}
+
+/// Until its first message, where it works can still be chosen, and the line under the box says so.
+#[test]
+fn under_the_box_of_a_fork_stands_in_what_it_works() {
+    let mut it = Shop::new();
+    let new = it.app.desk.fork(it.first).unwrap();
+    it.settle();
+    let says = |it: &Shop, id| {
+        let all = it.app.desk.numbers_of(id);
+        all.into_iter().find(|it| it.fact == Fact::Folder).map(|it| it.words)
+    };
+    assert_eq!(says(&it, it.first).as_deref(), Some("Shop"));
+    assert_eq!((it.app.desk.in_copy(new), says(&it, new).as_deref()), (Some(false), Some("Shop, same folder")));
+    it.app.desk.works_in_copy(new, true);
+    assert_eq!((it.app.desk.in_copy(new), says(&it, new).as_deref()), (Some(true), Some("Shop, separate copy")));
+    it.settle();
+    assert_eq!(it.app.desk.in_copy(new), Some(true));
+    it.app.desk.typed(new, "Build it");
+    it.app.desk.send(new, None);
+    assert_eq!(it.app.desk.in_copy(new), None, "it has begun");
+    assert_eq!(it.app.desk.thing(new).unwrap().name, "Build it");
+}

@@ -15,6 +15,7 @@ mod does;
 mod door;
 mod drafts;
 mod folds_tries;
+mod fork;
 mod gives;
 mod habits;
 mod halts;

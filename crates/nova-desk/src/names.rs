@@ -74,6 +74,7 @@ pub enum Wish {
     /// It says nothing without words behind it.
     Words,
     Shorten,
+    Fork,
     /// The plate in Nova's box, with these words behind it.
     Routine(String),
 }
