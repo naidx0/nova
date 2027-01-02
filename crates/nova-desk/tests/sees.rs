@@ -20123,3 +20123,70 @@ fn two_questions_answered_in_one_message_do_not_say_it_twice() {
     w.rest();
     assert_eq!(answers(&w), [Some(String::new()), Some(String::new())], "the message below says both");
 }
+
+#[test]
+fn where_one_sits_giving_a_remote_page_without_workspaces_keeps_its_host() {
+    let mut w = World { app: App::here(2, 1), ..World::new(2) };
+    let spaces = w.all[1].spaces();
+    for space in spaces {
+        w.all[1].file.rows.remove(&space.0);
+    }
+    let (nova, page) = (w.all[1].make_nova(), ThingId(w.all[1].id()));
+    let site = Kind::Page { url: "https://example.org".into(), profile: Profile::Mine };
+    let now = w.all[1].now;
+    w.all[1].put(Thing::new(page, WorkspaceId(nova.0), site, "Example".into(), now));
+    w.app = App::here(2, 1);
+    w.rest();
+    assert!(w.all[1].spaces().is_empty());
+    let d = &mut w.app.desk;
+    assert_eq!(d.project_of(page), None);
+    let place = d.place_to_give(page, None);
+    let new = d.new_tab(Strip::Agent);
+    d.begins_at(new, place);
+    assert_eq!(d.host_for(new), 1);
+    assert!(d.begins_beside(page, None));
+    assert!(d.chip_of(new, page).is_some());
+}
+
+#[test]
+fn where_one_sits_switching_new_page_and_new_agent_keeps_the_chosen_project() {
+    for first in [Strip::Agent, Strip::Browser] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        w.rest();
+        let project = w.all[1].spaces()[0];
+        let d = &mut w.app.desk;
+        let mut new = d.new_tab(first);
+        d.choose_project(new, project);
+        for strip in [if first == Strip::Agent { Strip::Browser } else { Strip::Agent }, first] {
+            let old = d.tab().unwrap().id;
+            new = d.new_tab(strip);
+            d.close_tab(old);
+            assert_eq!(d.project_of(new), Some(project));
+            assert_eq!(d.host_for(new), 1);
+        }
+    }
+}
+
+#[test]
+fn where_one_sits_phone_web_uses_the_active_host_after_an_away_host() {
+    let mut d = Desk::open([], 0, [0; 16]);
+    d.link("old");
+    d.hear("old", Down::Bye { words: "Offline".into() });
+    d.link("web");
+    let mut engine = Engine::new("Phone host", 12);
+    let nova = engine.make_nova();
+    d.hear("web", Down::Welcome { protocol: PROTOCOL, host: engine.me.clone(), start: engine.start, nova });
+    for out in d.take() {
+        if let Out::Say { road, up: Up::Get { id, get: Get::Older { count: 0, .. } } } = out {
+            d.hear(&road, Down::Got { id, got: Err(No { code: NoCode::Failed, words: "No thread".into() }) });
+        }
+    }
+    assert_eq!(d.computer_at("old").unwrap().reach, Reach::Away);
+    assert_eq!(d.computer_at("web").unwrap().reach, Reach::Here);
+    for strip in [Strip::Agent, Strip::Browser] {
+        let new = d.new_tab(strip);
+        assert_eq!(d.host_for(new), 1);
+        d.stays_here(new);
+        assert_eq!(d.road_of(new), Some("web"));
+    }
+}
