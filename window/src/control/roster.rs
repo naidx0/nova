@@ -7,6 +7,7 @@ use nova_desk::connected::{Does, Row, here, looked};
 use nova_desk::known::{self as programs, says_limits, takes_others};
 use nova_desk::roster::{Instead, Late, Left, Plan, There};
 use nova_desk::settings::may;
+use nova_desk::signed::What;
 use nova_desk::{Desk, words, works};
 use nova_model::{AgentInfo, Rights};
 use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
@@ -106,12 +107,15 @@ fn late(d: &Desk, row: Row) -> &'static str {
     }
 }
 
-/// Behind its name: what is wrong or unusual, through which computer it works, or whose account that is.
+/// Behind its name: what is wrong or unusual, where it is still to be signed out, through which computer it works, or whose
+/// account that is.
 pub(super) fn beside(d: &Desk, page: &Page, row: Row, it: &Line) -> String {
     let there = matches!(page.connected.place(d, row).at, works::Where::There);
+    let out = info(d, row).and_then(|it| d.says_later(&What::Agent(it.1.name.clone())));
     match () {
-        () if (it.bad || it.goes || it.idle) && SIGNS_IN.contains(&&*it.about) => String::new(),
+        () if (it.bad || it.goes || it.idle) && SIGNS_IN.contains(&&*it.about) => out.unwrap_or_default(),
         () if it.bad || it.goes => it.about.clone(),
+        () if out.is_some() => out.unwrap_or_default(),
         () if it.idle => it.ends.first().unwrap_or(&it.about).clone(),
         () if !late(d, row).is_empty() => late(d, row).into(),
         () if there => it.ends.first().unwrap_or(&it.about).clone(),

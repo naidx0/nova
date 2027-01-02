@@ -58,12 +58,25 @@ fn rests(s: &mut Screen) {
     }
 }
 
+/// In its part on the page for agents: behind the dots of its account where it can have more than one, else a button.
+fn signs_out(s: &mut Screen, agent: &str) {
+    s.opens("#program-1");
+    s.run(400.0);
+    let dots = format!("#seat-{agent}-");
+    if s.all(&dots).is_empty() {
+        return chooses(s, "Sign out");
+    }
+    s.press(&dots);
+    s.choose("Sign out");
+    s.run(300.0);
+}
+
 /// `says`: the title and the line of the question. `here`: what is typed at this computer. `there`: what the engine of the other
 /// one does.
-fn goes_to_all(agent: &Value, press: &str, says: [&str; 2], here: &str, there: &str) {
+fn goes_to_all(agent: &Value, says: [&str; 2], here: &str, there: &str) {
     for (answer, all) in [("#yes", true), ("#yes-aside", false)] {
         let (mut laptop, desk, _engine) = with(agent);
-        chooses(&mut laptop, press);
+        signs_out(&mut laptop, agent["name"].as_str().unwrap());
         assert_eq!([".yes-title", ".yes-line"].map(|it| laptop.says(it)), says);
         assert_eq!(["#yes", "#yes-aside"].map(|it| laptop.says(it)), ["Sign out", "Only on Laptop"]);
         assert!(first(&laptop).is_empty() && !desk.log().contains("signs out"), "first comes the answer");
@@ -83,7 +96,7 @@ fn goes_to_all(agent: &Value, press: &str, says: [&str; 2], here: &str, there: &
 fn the_only_account_of_an_agent_is_signed_out_on_all_computers() {
     let grok = agent("grok", "Grok Build", json!({"accounts": false}));
     let says = ["Sign out of Grok Build on all computers?", ""];
-    goes_to_all(&grok, "Sign out", says, "echo logout", "signs out grok");
+    goes_to_all(&grok, says, "echo logout", "signs out grok");
 }
 
 /// One question for both things that there are to say.
@@ -91,14 +104,14 @@ fn the_only_account_of_an_agent_is_signed_out_on_all_computers() {
 fn antigravity_is_signed_out_on_all_computers_with_one_question() {
     let agy = agent("antigravity", "Antigravity", json!({"accounts": false}));
     let says = ["Sign out of Antigravity on all computers?", "This also signs you out of the Antigravity app"];
-    goes_to_all(&agy, "Sign out", says, "echo logout", "signs out antigravity");
+    goes_to_all(&agy, says, "echo logout", "signs out antigravity");
 }
 
 #[test]
 fn an_agent_that_can_have_more_accounts_is_signed_out_on_all_computers() {
     let claude = agent("claude", "Claude Code", json!({}));
     let says = ["Sign out of Claude Code on all computers?", ""];
-    goes_to_all(&claude, "Sign out", says, "echo logout", "signs out claude");
+    goes_to_all(&claude, says, "echo logout", "signs out claude");
 }
 
 #[test]
@@ -107,7 +120,7 @@ fn a_plan_of_omp_is_signed_out_on_all_computers() {
     let omp = agent("omp", "OMP", json!({"can": {"signs_out": false}, "no_model": true, "models": models}));
     let says = ["Sign out of ChatGPT on all computers?", "OMP"];
     let here = "echo auth-broker logout openai-codex";
-    goes_to_all(&omp, "Sign out of ChatGPT", says, here, "signs out omp of openai-codex");
+    goes_to_all(&omp, says, here, "signs out omp of openai-codex");
 }
 
 /// One of two accounts, behind its row on the page for agents. The other one stays.
@@ -183,7 +196,7 @@ fn the_only_account_here_signs_out_of_none_of_two_others_there() {
         let d = &s.window.nova.desk;
         d.own_computers().iter().any(|(at, _)| d.accounts(*at, "claude").is_some_and(|it| it.several()))
     });
-    chooses(&mut laptop, "Sign out");
+    signs_out(&mut laptop, "claude");
     if !laptop.all("#yes").is_empty() {
         laptop.press("#yes");
     }
