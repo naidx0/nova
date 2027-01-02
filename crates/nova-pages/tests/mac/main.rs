@@ -30,6 +30,8 @@ mod hangs;
 #[path = "../pages/keys.rs"]
 mod keys;
 #[cfg(target_os = "macos")]
+mod left;
+#[cfg(target_os = "macos")]
 mod speed;
 #[cfg(target_os = "macos")]
 use flows::world;
@@ -76,6 +78,7 @@ fn main() -> std::process::ExitCode {
         shut::ALL,
         loads::ALL,
         hangs::ALL,
+        left::ALL,
     ]
     .concat();
     // What only measures runs when it is asked for.

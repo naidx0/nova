@@ -11,6 +11,7 @@ mod ear;
 mod extends;
 mod far;
 mod hello;
+mod left;
 #[path = "../loading.rs"]
 mod loading;
 mod log;
@@ -18,6 +19,8 @@ mod mouse;
 mod page;
 pub mod programs;
 mod screen;
+#[path = "../enters.rs"]
+mod enters;
 #[path = "../signing.rs"]
 mod signs;
 mod wishes;
@@ -55,7 +58,8 @@ use crate::{
 };
 use both::{Page, Timer};
 pub use extends::extends;
-pub use hello::{hello_goes, hello_signs, hello_there};
+pub use hello::{hello_goes, hello_holds, hello_signs, hello_there};
+pub use left::hears as hears_them_go;
 pub use page::Was;
 
 /// Far from every screen.
@@ -228,11 +232,12 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 14] = [
+const TIMERS: [Timer; 15] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
     Timer::Taken,
+    Timer::Enters,
     Timer::Fetched,
     Timer::Whole,
     Timer::Kept,
