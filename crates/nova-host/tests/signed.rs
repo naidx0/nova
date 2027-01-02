@@ -114,7 +114,7 @@ async fn nothing_that_lets_somebody_in_goes_to_another_computer() {
     let mut laptop = elsewhere(&house).await;
     let to = |name: &str, address: &str| SignedSite { address: address.into(), ..site(name, true, 1) };
     let said = vec![
-        to("shop.example", "https://ada:s3cret@login.shop.example/in?user=ada&token=abc#ada"),
+        to("shop.example", "https://olga:s3cret@login.shop.example/in?user=olga&token=abc#olga"),
         // One of these letters is a door.
         to("wiki.example", "https://wiki.example/login/sk-of-nobody-0123456789"),
         to("desk.example", "https://desk.example/in/aB3dE5fG7hJ9kL1mN2pQ4rS6"),
@@ -122,7 +122,7 @@ async fn nothing_that_lets_somebody_in_goes_to_another_computer() {
         to("bank.example", "https://evil.example/in"),
         // This computer is another one there, and a file is no website.
         to("localhost:3000", "http://localhost:3000/in"),
-        to("notes", "file:///home/ada/notes.html"),
+        to("notes", "file:///home/olga/notes.html"),
     ];
     assert_eq!(says(&mut owner, said).await, Ok(Got::Signed));
     let is = [
@@ -132,7 +132,8 @@ async fn nothing_that_lets_somebody_in_goes_to_another_computer() {
         to("wiki.example", "https://wiki.example"),
     ];
     hears(&mut laptop, &is).await;
-    for word in ["ada", "s3cret", "token", "sk-of-nobody", "aB3dE5", "localhost", "notes.html", "example/in"] {
+    // No number of a computer can have one of these in it.
+    for word in ["olga", "s3cret", "token", "sk-of-nobody", "aB3dE5", "localhost", "notes.html", "example/in"] {
         assert!(!laptop.all().contains(word), "{word} is in {}", laptop.all());
     }
 }
