@@ -20063,11 +20063,17 @@ fn two_questions_answered_in_one_message_do_not_say_it_twice() {
 
 #[test]
 fn a_follower_with_an_ambiguous_computer_name_has_no_guessed_identity() {
-    let mut w = World::new(2);
-    let t = w.thread(0, "Till");
-    w.all[0].change(t, |it| it.follows = Some("Desktop".into()));
+    let mut all: Vec<_> = (0..2).map(|n| Engine::new("Shared", 7 + n)).collect();
+    for host in &mut all {
+        (host.calm, host.part) = (true, 1000);
+        host.space("Shop");
+    }
+    let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
     w.rest();
-    assert_eq!(w.app.desk.nick(0), w.app.desk.nick(1));
+    let t = w.thread(0, "Till");
+    w.all[0].change(t, |it| it.follows = Some("Shared".into()));
+    w.rest();
+    assert_eq!(w.app.desk.own_computers().len(), 2);
     let on = w.app.desk.where_it_ran(t).unwrap();
     assert_eq!(on.host_id, None);
 }
