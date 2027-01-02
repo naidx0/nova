@@ -1884,12 +1884,21 @@ pub fn used(wrote: Option<u64>, read: Option<u64>) -> Option<String> {
 /// How full the context is, for whoever points at its number.
 pub fn context(it: &nova_model::Fill) -> String {
     let itself = it.mark().map_or(String::new(), |at| format!(", compacts by itself at {:.0}%", at * 100.0));
-    format!("{} of {}{itself}", tokens(it.used), tokens(it.all))
+    let fills: Vec<_> =
+        fills(it).into_iter().rev().map(|(name, n)| format!("{} {}", name.to_lowercase(), tokens(n))).collect();
+    let with = if fills.is_empty() { String::new() } else { format!(". {}", capital(&fills.join(", "))) };
+    format!("{} of {}{itself}{with}", tokens(it.used), tokens(it.all))
 }
 
 /// What fills an agent's memory, as far as its program says it.
 pub fn fills(it: &nova_model::Fill) -> Vec<(&'static str, u64)> {
-    let all = it.parts.map(|it| [("Talk", Some(it.talk)), ("Files", it.files), ("Tools and rules", Some(it.tools))]);
+    let all = it.parts.map(|it| {
+        let (tools, rules) = match it.rules {
+            Some(rules) => (Some(it.tools.saturating_sub(rules)), ("Instructions", Some(rules))),
+            None => (None, ("Instructions and tools", Some(it.tools))),
+        };
+        [("Messages", Some(it.talk)), ("Files", it.files), ("Tools", tools), rules]
+    });
     all.into_iter().flatten().filter_map(|(name, count)| Some((name, count.filter(|n| *n > 0)?))).collect()
 }
 

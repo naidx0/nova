@@ -1649,11 +1649,14 @@ fn fill(usage: &Value) -> Option<Fill> {
     let parts = known.then(|| {
         let tokens = |row: &Value| row["tokens"].as_u64().unwrap_or(0);
         let tools = rows().filter(|row| row["id"] != "messages").map(tokens).sum::<u64>().min(used);
+        // "system_tools" and "mcp_tools" are tools. All else is told to it: its maker's words, the person's files, skills.
+        let told = |row: &&Value| row["id"] != "messages" && !text(&row["id"]).contains("tools");
+        let rules = Some(rows().filter(told).map(tokens).sum::<u64>().min(tools));
         let calls = usage["messageBreakdown"]["toolCallsByType"].as_array();
         let read = |call: &&Value| matches!(text(&call["name"]), "Read" | "NotebookRead");
         let files = calls.map(|calls| calls.iter().filter(read).filter_map(|call| call["resultTokens"].as_u64()).sum());
         let files = files.map(|files: u64| files.min(used - tools));
-        Parts { talk: used - tools - files.unwrap_or(0), files, tools, rules: None }
+        Parts { talk: used - tools - files.unwrap_or(0), files, tools, rules }
     });
     let itself = usage["isAutoCompactEnabled"] == true;
     let shortens_at = usage["autoCompactThreshold"].as_u64().filter(|_| itself);
