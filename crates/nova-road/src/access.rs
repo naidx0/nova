@@ -295,17 +295,14 @@ impl Access {
     }
 
     /// As long as a line to it stands, also one that it opened itself, a call goes only where that one goes. When nothing comes
-    /// back there although the relay reaches both, large packets may be lost on that way, and the small ones of the line go on.
-    /// Or that computer is busy. Then the line is good, and somebody waits for something on it, so this is tried only now and then.
+    /// back there, large packets may be lost on that way, and the small ones of the line go on. Without that line the relay can
+    /// bring the call, also where the line itself had lost its way over the relay, which it never gets back. Or that computer is
+    /// busy. Then the line is good, and somebody waits for something on it, so this is tried only now and then.
     pub fn frees(&self, id: EndpointId) {
         let line = locked(&self.book).ok().and_then(|book| {
             let mut all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
-            all.find(|line| {
-                let paths = line.paths();
-                line.remote_id() == id
-                    && paths.iter().any(|it| it.is_selected() && !it.is_relay())
-                    && paths.iter().any(|it| it.is_relay())
-            })
+            let direct = |line: &Connection| line.paths().iter().any(|it| it.is_selected() && !it.is_relay());
+            all.find(|line| line.remote_id() == id && direct(line))
         });
         let Some(line) = line else { return };
         {

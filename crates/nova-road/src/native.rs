@@ -409,7 +409,9 @@ impl Device {
                         result = &mut attempt => return result.inspect(|line| self.learns(line)),
                         () = &mut late, if !freed => {
                             freed = true;
-                            self.access.frees(host);
+                            if dial::seems(&self.endpoint) {
+                                self.access.frees(host);
+                            }
                         }
                         Ok(id) = anew.recv() => if id == host { break },
                         Ok(addr) = network.updated(), if !moved => if places(&addr) != before && !addr.addrs.is_empty() {
