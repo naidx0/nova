@@ -131,7 +131,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** When rows of the list go to other places nothing of them stays behind, not for one picture. What stands over the box is always of the session under it.
 
-**Where it stands:** All three found and mended: a still picture of a name in the list on Windows and the line over the box, both in the base of 0.0.15, and the card beside the list, which goes in with 192
+**Where it stands:** All three found and mended. The still picture of a name in the list on Windows: in the base of 0.0.15. The card beside the list: goes in with 192. The line over the box: with 182
 
 ## 203. How clear the glass is can be chosen
 
