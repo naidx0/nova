@@ -37,6 +37,8 @@ struct Claude {
     /// In its memory. An old one does not say so.
     used: u64,
     old: bool,
+    /// It does not say how small its memory got.
+    silent_size: bool,
     /// It says after each turn what the person could say next.
     offers: bool,
     /// So often it does not stop what runs on behind.
@@ -168,6 +170,7 @@ fn main() {
         dollars,
         used: 0,
         old: start == "old",
+        silent_size: start == "unsized",
         offers: false,
         no: 0,
     });
@@ -225,8 +228,9 @@ impl Claude {
 
     fn bounds(&mut self, trigger: &str) {
         self.used = SHORT;
+        let now = (!self.silent_size).then_some(SHORT);
         send(json!({"type": "system", "subtype": "compact_boundary", "session_id": "s1",
-            "compact_metadata": {"trigger": trigger, "pre_tokens": USED, "post_tokens": SHORT}}));
+            "compact_metadata": {"trigger": trigger, "pre_tokens": USED, "post_tokens": now}}));
     }
 
     fn boundary(&mut self, trigger: &str) {

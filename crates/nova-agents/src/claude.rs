@@ -652,8 +652,8 @@ struct Speaks {
     plan_asked: Arc<Mutex<PlanAsked>>,
     /// Its memory is made shorter now because we asked, and whether it was.
     shortens: Option<bool>,
-    /// Its memory was compacted. The next line of the talk has what it still knows.
-    compacted: Option<Compacted>,
+    /// It did not say how small its memory got: that is in the answer after so many.
+    measures: Option<u8>,
     /// What goes out once it has the model for it.
     held: Option<(String, Vec<PathBuf>)>,
     /// How often it was asked for a model.
@@ -886,7 +886,7 @@ impl Speak for Speaks {
         }
         if !helper
             && ["user", "assistant", "stream_event", "result"].contains(&text(&line["type"]))
-            && let Some(mut it) = self.compacted.take()
+            && let Some(mut it) = desk.compacted.take()
         {
             if line["isSynthetic"] == true {
                 it.says = summary(text(&line["message"]["content"])).into();
@@ -971,7 +971,9 @@ impl Speak for Speaks {
                 self.shortens = self.shortens.map(|_| true);
                 let sizes = &line["compact_metadata"];
                 let [was, now] = ["pre_tokens", "post_tokens"].map(|it| sizes[it].as_u64());
-                self.compacted = Some(Compacted { was, now, says: String::new() });
+                desk.compacted = Some(Compacted { was, now, says: String::new() });
+                // One that it was asked for before may be of before.
+                self.measures = now.is_none().then_some(self.asked.into());
                 self.ask_fill(desk);
             }
             "rate_limit_event" if line["rate_limit_info"]["status"] == "rejected" => {
@@ -1100,7 +1102,15 @@ impl Speaks {
         } else if id == FILL {
             self.asked = false;
             self.mute = response["subtype"] != "success";
+            let measures = self.measures.take();
+            self.measures = measures.and_then(|more| more.checked_sub(1));
             if let Some(fill) = fill(&response["response"]) {
+                if measures == Some(0) {
+                    match &mut desk.compacted {
+                        Some(it) => it.now = Some(fill.used),
+                        None => desk.measured(fill.used),
+                    }
+                }
                 desk.fill(fill);
             }
             if std::mem::take(&mut self.again) || self.mute {

@@ -781,6 +781,7 @@ impl Talk {
                 | Event::Used(..)
                 | Event::Shortens(_)
                 | Event::Shortened(_)
+                | Event::Measured(_)
                 | Event::Note(_)
                 | Event::Named(_)
                 | Event::Offers(_)

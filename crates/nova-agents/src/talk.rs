@@ -167,6 +167,8 @@ pub(crate) struct Desk {
     shortens: bool,
     /// The prompt that was handed over last asked for nothing else.
     told_to: bool,
+    /// Its memory was compacted, and the next line of the talk has what it still knows.
+    pub compacted: Option<Compacted>,
     /// The call that started the helper whose request is read now.
     pub asker: Option<String>,
     /// The next question is about another browser, and this is the address there. Empty: it does not say one.
@@ -563,6 +565,10 @@ impl Desk {
         self.events.push(Event::Shortened(it));
     }
 
+    pub fn measured(&mut self, used: u64) {
+        self.events.push(Event::Measured(used));
+    }
+
     pub fn left(&mut self, count: usize, names: Vec<String>) {
         self.left = (count, names);
         self.tell_left();
@@ -894,6 +900,9 @@ impl Desk {
             return;
         }
         self.gone = true;
+        if let Some(it) = self.compacted.take() {
+            self.shortened(it);
+        }
         self.own_ended(None, Why::CutOff);
         self.ended(None, Why::CutOff);
         // Without a receipt the turn ends with these marked unsure.

@@ -824,7 +824,11 @@ impl Speaks {
                 desk.ended(None, Why::Done);
             }
             SHORTEN => desk.ended(None, error()),
-            FILL => desk.memory(in_mind(data)),
+            FILL => {
+                let known = in_mind(data);
+                known.into_iter().for_each(|(used, _)| desk.measured(used));
+                desk.memory(known);
+            }
             OPEN if good => {
                 desk.memory(in_mind(data));
                 self.window = data["model"]["contextWindow"].as_u64();

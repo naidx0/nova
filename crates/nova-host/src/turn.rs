@@ -153,6 +153,8 @@ pub struct Worker {
     over: bool,
     /// Messages waited for their plan as the turn began that runs now, so its end says nothing of them.
     stood: bool,
+    /// Its memory was compacted there, and how small it got its program did not say yet.
+    compacted: Option<ItemId>,
     /// What was done for the answer to the question that it is at.
     work: sources::Work,
 }
@@ -1450,14 +1452,16 @@ fn showing(it: &mut Thing, now: Ms, mark: Mark, line: Option<String>) {
 fn fills(w: &mut Write, thing: ThingId, fill: Fill) -> Result<()> {
     w.change_thing(thing, |it| {
         it.fill = Some(Fill { shortened: it.fill.map_or(0, |before| before.shortened), ..fill });
-    })?;
-    // Some say how small it got only now, when they are asked.
-    if let Some(mut item) = w.newest(thing, 0, 1)?.pop()
+    })
+}
+
+/// How small its memory got that time, which its program says only after that.
+fn got_small(w: &mut Write, compacted: Option<ItemId>, used: u64) -> Result<()> {
+    if let Some(mut item) = compacted.map_or(Ok(None), |id| w.item(id))?
         && let Body::Compacted(it) = &mut item.body
-        && it.now.is_none()
-        && it.was.is_some_and(|was| fill.used < was)
+        && it.was.is_some_and(|was| used < was)
     {
-        it.now = Some(fill.used);
+        it.now = Some(used);
         w.put_item(item)?;
     }
     Ok(())
@@ -1483,8 +1487,8 @@ fn runs_as(live: Option<&Live>, agent: &str) -> Pick {
     Pick { agent: agent.into(), model, effort }
 }
 
-/// Nova does that by itself all the time, and says nothing of it.
-fn shortened(host: &Arc<Host>, thing: ThingId, mut it: Compacted) -> Result<()> {
+/// Where that stands if its size is still to come. Nova does that by itself all the time, and says nothing of it.
+fn shortened(host: &Arc<Host>, thing: ThingId, mut it: Compacted) -> Result<Option<ItemId>> {
     host.passes.forgets(thing);
     host.write(Keep::Soon, |w| {
         tools::says_again(w, thing)?;
@@ -1498,9 +1502,11 @@ fn shortened(host: &Arc<Host>, thing: ThingId, mut it: Compacted) -> Result<()> 
         memory::forgot(w, thing)?;
         whereabouts::forgot(w, thing)?;
         if thing == host.nova {
-            return own::forgot(w, thing);
+            return own::forgot(w, thing).map(|()| None);
         }
-        w.add(thing, ItemId::new(), None, Body::Compacted(it)).map(drop)
+        let (id, open) = (ItemId::new(), it.now.is_none());
+        w.add(thing, id, None, Body::Compacted(it))?;
+        Ok(open.then_some(id))
     })
 }
 
@@ -1554,6 +1560,7 @@ impl Worker {
                 ahead: false,
                 over: false,
                 stood: false,
+                compacted: None,
                 work: sources::Work::default(),
             },
         )
@@ -2345,7 +2352,10 @@ impl Worker {
                     Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
                     Some(Event::Used(spans, plan)) => live.says_used(&host, self.thing, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
-                    Some(Event::Shortened(it)) => shortened(&host, self.thing, it).unwrap_or_default(),
+                    Some(Event::Shortened(it)) => self.compacted = shortened(&host, self.thing, it).unwrap_or_default(),
+                    Some(Event::Measured(used)) => {
+                        drop(host.write(Keep::Soon, |w| got_small(w, self.compacted.take(), used)))
+                    }
                     Some(Event::Named(name)) => drop(self.called(&name)),
                     Some(Event::Offers(words)) => drop(host.write(Keep::Soon, |w| offers(w, self.thing, &words))),
                     Some(Event::Gone(_)) | None => self.let_go(),
@@ -3831,7 +3841,8 @@ impl Worker {
                 host.write(Keep::Soon, |w| t.mark(w, thing, Work::Think, Some(line.into())))?;
             }
             Event::Shortens(_) => {}
-            Event::Shortened(it) => shortened(&host, thing, it)?,
+            Event::Shortened(it) => self.compacted = shortened(&host, thing, it)?,
+            Event::Measured(used) => host.write(Keep::Soon, |w| got_small(w, self.compacted.take(), used))?,
             Event::Named(name) => self.called(&name)?,
             Event::Note(words) => {
                 host.write(Keep::Soon, |w| {

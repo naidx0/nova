@@ -1497,11 +1497,13 @@ impl Talk {
                     let says =
                         if ["unseen", "late"].contains(&rest) { String::new() } else { rest.replace("\\n", "\n") };
                     self.tell(Event::Shortened(Compacted { says, ..Compacted::default() })).await?;
-                    if rest != "late" {
-                        self.fill().await?;
+                    match rest {
+                        "late" => {}
+                        "unseen" => self.fill().await?,
+                        _ => self.measured().await?,
                     }
                 }
-                "measured" => self.fill().await?,
+                "measured" => self.measured().await?,
                 "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
                 "limit" | "costs" => {
                     // One that is about money has an hour too.
@@ -1525,6 +1527,11 @@ impl Talk {
         self.fill().await?;
         let spent = Spent { input: Some(1200), output: Some(80), memory: Some((self.used, ALL)), ..Spent::default() };
         self.tell(Event::Spent(spent)).await
+    }
+
+    async fn measured(&self) -> Result<(), End> {
+        self.tell(Event::Measured(self.used)).await?;
+        self.fill().await
     }
 
     async fn fill(&self) -> Result<(), End> {

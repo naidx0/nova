@@ -139,6 +139,8 @@ struct Talk {
     ended: usize,
     /// What it said last about its memory. It may come at any time, so it stands in no list.
     fill: Option<Fill>,
+    /// What was left after it compacted its memory, where that is said apart.
+    measured: Option<u64>,
     forbidden: Option<bool>,
     /// The same of its plan.
     used: Option<Vec<Span>>,
@@ -164,6 +166,7 @@ impl Talk {
             began: 0,
             ended: 0,
             fill: None,
+            measured: None,
             forbidden: None,
             used: None,
             plan: String::new(),
@@ -176,6 +179,7 @@ impl Talk {
         let event = loop {
             match timeout(Duration::from_secs(20), self.session.events.recv()).await.expect("nothing came") {
                 Some(Event::Fill(fill)) => self.fill = Some(fill),
+                Some(Event::Measured(used)) => self.measured = Some(used),
                 Some(Event::Forbidden(is)) => self.forbidden = Some(is),
                 Some(Event::Who { .. }) => {}
                 Some(Event::Used(spans, plan)) => (self.used, self.plan) = (Some(spans), plan),
@@ -218,6 +222,7 @@ impl Talk {
         while self.fill.is_none_or(|fill| fill.used != used) {
             match timeout(Duration::from_secs(20), self.session.events.recv()).await {
                 Ok(Some(Event::Fill(fill))) => self.fill = Some(fill),
+                Ok(Some(Event::Measured(used))) => self.measured = Some(used),
                 Ok(Some(Event::Forbidden(is))) => self.forbidden = Some(is),
                 Ok(Some(Event::Who { .. })) => {}
                 Ok(Some(Event::Used(spans, plan))) => (self.used, self.plan) = (Some(spans), plan),
@@ -326,6 +331,7 @@ fn short(event: Event) -> String {
         Event::Shortens(on) => format!("shortens {on}"),
         Event::Shortened(it) if it.now.is_none() && it.says.is_empty() => "shortened, unmeasured".into(),
         Event::Shortened(_) => "shortened".into(),
+        Event::Measured(used) => format!("measured {used}"),
         Event::Thinks => "thinks".into(),
         Event::Again { why, wait, nth } => {
             let nth = nth.map_or_else(String::new, |(nth, of)| format!(", {nth} of {of}"));
@@ -3351,7 +3357,29 @@ async fn it_says_from_how_much_to_how_much_and_what_it_still_knows() {
         // Oh My Pi says the new size only when it is asked how full it is.
         let now = if talk.name == "omp" { "now: None" } else { "now: Some(40)" };
         assert!(all.contains(now), "{}: {all}", talk.name);
+        talk.holds(40).await;
+        assert_eq!(talk.measured, (talk.name == "omp").then_some(40), "{}", talk.name);
     });
+}
+
+/// It says how full it was and no more. What it is asked then stands in the same line, or comes after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_does_not_say_how_small_its_memory_got_is_asked() {
+    let mut talk = of(FAKES[0], Rights::All, "unsized").await;
+    talk.say("hello").await;
+    talk.turn().await;
+    talk.holds(105).await;
+    talk.shorten().await;
+    let mut now = None;
+    while now.is_none() {
+        match talk.next().await.unwrap() {
+            Event::Shortened(it) => now = Some(it.now),
+            Event::Ended(..) => break,
+            _ => {}
+        }
+    }
+    talk.holds(40).await;
+    assert_eq!(now.expect("it was compacted").or(talk.measured), Some(40));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
