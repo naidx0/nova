@@ -1,14 +1,12 @@
 //! Over the line of a plan, as long as the pointer rests there: the next of its steps, as they stand in the opened one.
 
 use nova_desk::Doing;
-use nova_model::{ThingId, plans::By};
+use nova_model::ThingId;
 use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
 
 use super::glass;
-use crate::marks;
 use crate::nova::Nova;
 use crate::press::{press, soon};
-use crate::start::Icon;
 
 /// The pointer lies still for so many seconds before it comes, as at the sessions.
 const AFTER: f64 = 0.3;
@@ -127,18 +125,6 @@ fn line(thing: ThingId) -> String {
     format!("doing-{thing}")
 }
 
-/// Whose sign stands at the end of a step: who works on it, when that is somebody else.
-fn who(nova: &Nova, thing: ThingId, nth: usize) -> Option<String> {
-    let step = nova.desk.plan(thing)?.real().nth(nth)?;
-    match &step.by {
-        By::Here => None,
-        By::Helper(pick) => {
-            let does = step.thing.and_then(|it| nova.desk.agent_and_model(it)).map(|it| it.0);
-            does.or_else(|| Some(pick.as_ref()?.agent.clone())).filter(|it| !it.is_empty())
-        }
-    }
-}
-
 /// `ends`: something stands before the plan in its line, so that is at the end of it.
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Doing, ends: bool) -> NodeId {
     let (steps, more) = it.near(LINES);
@@ -150,7 +136,6 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Do
                 <div class="plan-of-list" class:now={glass::is_now(nova, thing, it, i)}>
                     <span class="plan-tick">{|doc: &mut Document, at| glass::mark(doc, at, nova, thing, it, i)}</span>
                     <span class="fades">{glass::name(nova, thing, it, i)}</span>
-                    if let Some(agent) = Some(i).filter(|_| it.page).and_then(|i| who(nova, thing, i)) { <span class="plan-by"><i:{marks::agent(&agent)}/></span> }
                 </div>
             }
             if more > 0 { <div class="plan-of-list past"><span class="plan-tick"></span><span>{format!("{more} more")}</span></div> }
