@@ -3621,6 +3621,10 @@ impl Desk {
         }
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
             chat.unfold(row);
+            // For who reads further up the line over the box names the step that runs, and not when it is open.
+            if chat.is_above() && row.part == Part::Live {
+                self.show(Show::Thing(thing));
+            }
         }
     }
 

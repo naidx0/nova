@@ -1321,6 +1321,10 @@ impl Chat {
         }
     }
 
+    pub fn is_above(&self) -> bool {
+        self.reads_above
+    }
+
     pub fn unfold(&mut self, id: RowId) {
         // What has not arrived has no place in the talk yet. It keeps its name when it has, and so stays open.
         if self.typed.iter().any(|it| it.item.id == id.item) {
@@ -3708,8 +3712,11 @@ impl Chat {
         });
         let mut runs: Vec<_> = runs.collect();
         runs.reverse();
-        // Its line in the talk says what it does. Only who reads further up does not see that one (#755, number 182).
-        let says = |call: &Call| match crate::deeds::says(call).filter(|_| self.reads_above) {
+        // Its line in the talk says what it does. Only who reads further up does not see that one, unless it is open there (#755, number
+        // 182).
+        let newest = self.turn().find(|i| self.is_step(i));
+        let open = newest.is_some_and(|i| self.is_open(RowId { item: i.id, part: Part::Live }));
+        let says = |call: &Call| match crate::deeds::says(call).filter(|_| self.reads_above && !open) {
             Some(says) => says,
             None => words::WORKING.into(),
         };
