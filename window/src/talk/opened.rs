@@ -8,10 +8,11 @@ use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, NodeId, ui};
 
 use super::rows::{lacks, lines, unfold};
-use super::{there, thinks};
+use super::there::{self, Leads};
+use super::thinks;
 use crate::clock;
 use crate::nova::Nova;
-use crate::press::{made, made_in};
+use crate::press::{self, made, made_in};
 use crate::signs;
 use crate::start::Icon;
 
@@ -29,11 +30,20 @@ pub const PLACE: f64 = 250.0;
 const SIX: f32 = 6.0 * 22.0;
 const CUT: f32 = 4.0;
 
+/// A press goes there instead of opening it. The file that it is about, which another button opens as a tab. And its sign.
+#[derive(Clone)]
+struct Way {
+    leads: Option<Leads>,
+    file: Option<String>,
+    sign: Icon,
+}
+
 /// A step as it stands there: whose it is, and from when on what it says is under it.
 struct Step {
     of: At,
     it: Now,
     under: f64,
+    way: Way,
     /// What is said of its lines that are not here.
     lacks: Option<String>,
 }
@@ -79,17 +89,25 @@ fn under(it: &Now, was: Option<f64>, now: f64, wall: nova_model::Ms) -> f64 {
 }
 
 /// A step stands where it was done, and stays there.
-pub fn live(doc: &mut Document, node: NodeId, of: At, it: &Now, lacks: Option<String>) {
+pub fn live(
+    doc: &mut Document,
+    node: NodeId,
+    nova: &Nova,
+    of: At,
+    it: Now,
+    (leads, file): (Option<Leads>, Option<String>),
+    lacks: Option<String>,
+) {
     let now = doc.now;
     let was = doc.take_state::<Step>(node).filter(|was| was.of == of);
-    let wall = wall(doc);
-    let under = under(it, was.as_ref().map(|it| it.under), now, wall);
-    doc.set_state(node, Step { of, it: it.clone(), under, lacks });
+    let (wall, way) = (wall(doc), Way { leads, file, sign: icon(nova, &it) });
+    let (since, under) = (it.since, under(&it, was.as_ref().map(|it| it.under), now, wall));
+    doc.set_state(node, Step { of, it, under, way, lacks });
     if under.is_finite() && under > now {
         doc.after_for(node, under - now, move |doc| draws(doc, node));
     }
     draws(doc, node);
-    let came = was.is_none() && crate::nova::now() - it.since < LATELY as nova_model::Ms;
+    let came = was.is_none() && crate::nova::now() - since < LATELY as nova_model::Ms;
     comes(doc, node, came);
 }
 
@@ -133,7 +151,7 @@ pub fn takes_turn(doc: &mut Document) {
     doc.set_state(root, Turn(now));
 }
 
-fn icon(it: &Now) -> Icon {
+fn icon(nova: &Nova, it: &Now) -> Icon {
     match it.sign {
         Uses::Service(key) => crate::control::connect::mark_of(key),
         Uses::Read => Icon::FileText,
@@ -141,15 +159,15 @@ fn icon(it: &Now) -> Icon {
         Uses::Run => Icon::Terminal,
         Uses::Search => Icon::Search,
         Uses::Web => Icon::Globe,
-        Uses::Deed => Icon::Monitor,
+        Uses::Deed(did) => super::rows::deed(nova, it, did),
     }
 }
 
 /// With what came of it at its end. A press opens it, also while it runs.
 fn draws(doc: &mut Document, node: NodeId) {
     let now = doc.now;
-    let step = doc.state::<Step>(node).map(|it| (it.of, it.it.clone(), it.under, it.lacks.clone()));
-    let Some((of, it, under, lacks)) = step else { return };
+    let step = doc.state::<Step>(node).map(|it| (it.of, it.it.clone(), it.under, it.way.clone(), it.lacks.clone()));
+    let Some((of, it, under, way, lacks)) = step else { return };
     let it = &it;
     let shows = shows(under, now);
     if doc.query_all_in(node, ".told-place > .rolls.opens").is_ok_and(|it| it.is_empty() == shows) {
@@ -160,7 +178,7 @@ fn draws(doc: &mut Document, node: NodeId) {
     // Each of the two that roll has a node around it: beside each other the kit takes the second one for the first.
     ui!(retain doc, node =>
         <div class="told-now" class:told-open={it.open.is_some()} class:told-runs={it.runs}>
-            {|doc: &mut Document, at| line(doc, at, (of, it))}
+            {|doc: &mut Document, at| line(doc, at, (of, it), way.clone())}
             <div class="told-place">{|doc: &mut Document, at| crate::unroll::rolls(doc, at, shows, |doc, at| room(doc, at, |doc, at| says(doc, at, it)))}</div>
             <div>{|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open.is_some(), |doc, at| room(doc, at, |doc, at| whole(doc, at, it, lacks.as_deref())))}</div>
         </div>
@@ -172,8 +190,8 @@ fn room(doc: &mut Document, at: NodeId, draws: impl Fn(&mut Document, NodeId) ->
     ui!(retain doc, at => <div class="told-room">{|doc: &mut Document, at| draws(doc, at)}</div>)
 }
 
-fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
-    let open = it.open.is_some();
+fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now), way: Way) -> NodeId {
+    let (Way { leads, file, sign }, open) = (way, it.open.is_some());
     let changes = it.changes.filter(|_| !it.runs && it.wrong.is_empty());
     let came = if it.wrong.is_empty() && changes.is_none() { &*it.came } else { "" };
     let mut lit = None;
@@ -182,13 +200,13 @@ fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
         Some(parts) if !it.code.is_empty() => parts,
         _ => (it.words(), ""),
     };
-    let (leads, opens) = (it.leads.clone(), it.leads.is_none());
+    let opens = leads.is_none() && !it.bare;
     let node = ui!(retain doc, at =>
-        <button class="told-does" aria-expanded={opens.then(|| open.to_string())} on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
-            Some(to) => super::rows::leads(doc, of, to),
+        <button class="told-does" title={Some(it.whole.clone()).filter(|it| !it.is_empty())} disabled={leads.is_none() && it.bare} data-tab-file={file} aria-expanded={opens.then(|| open.to_string())} on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
+            Some(to) => press::open(doc, move |n| there::follow(n, of, to)),
             None => unfold(doc, ev, of, id),
         }}>
-            if it.wrong.is_empty() { <i:{icon(it)}/> } else { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
+            if it.wrong.is_empty() { <i:{sign}/> } else { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
             if !it.who.is_empty() { <span class="told-who">{&it.who}</span> }
             // What runs is one step, and so all of its words are the command or none.
             if it.runs { <span ref={&mut lit} class="fades told-what step-lit told-lit" class:told-command={!it.code.is_empty()}>{it.words()}</span> }

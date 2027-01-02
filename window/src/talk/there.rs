@@ -74,6 +74,29 @@ pub fn of(nova: &Nova, thing: ThingId, it: &Line) -> Option<Leads> {
     (it.tool == Some(&Tool::Read) && bare).then(|| Leads::File(it.whole.to_owned()))
 }
 
+/// The same of a step in the words that it had while it went on. While it does, a press on what it read opens that under it.
+pub fn of_step(nova: &Nova, thing: ThingId, it: &nova_desk::Now, reads: &[nova_desk::Shot]) -> Option<Leads> {
+    use nova_desk::WayTo;
+    if let Some(to) = it.leads.clone() {
+        return Some(match to {
+            WayTo::To(to, Some(shapes)) => Leads::Drawn(to, shapes),
+            WayTo::To(to, None) => Leads::To(to, false),
+            WayTo::Signs(to) => Leads::To(to, true),
+            WayTo::Words(words) => Leads::Lead(nova.desk.is_on(thing), words),
+            WayTo::Lent(lent) => Leads::Lent(lent),
+        });
+    }
+    if !nova.desk.is_of_past(thing, it.id) {
+        return None;
+    }
+    let shot = reads.last().filter(|it| !it.path.is_empty() && sees::is_there(nova, thing, it));
+    if let Some(shot) = shot {
+        return Some(Leads::Shot(shot.kept.to_owned()));
+    }
+    let (path, out) = nova.desk.command(thing, it.id)?;
+    (it.sign == nova_desk::Uses::Read && it.wrong.is_empty() && out.is_empty()).then(|| Leads::File(path.to_owned()))
+}
+
 /// The path of a file that was written: what changed stands under it, and a press opens the file.
 pub fn file(doc: &mut Document, at: NodeId, thing: ThingId, path: String) -> NodeId {
     let says = path.clone();
