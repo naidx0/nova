@@ -15,21 +15,25 @@ async fn at(net: &Net, port: u8, relays: RelayMode) -> Device {
 
 // The test relay runs on this machine. Give it a longer trip than the direct route,
 // otherwise the loopback handshake can finish before the first simulated packet arrives.
-async fn slower(address: std::net::SocketAddr, trip: u64) -> (std::net::SocketAddr, tokio::task::JoinSet<()>) {
+async fn slower(address: std::net::SocketAddr, trip: u64) -> (std::net::SocketAddr, Leg) {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
     };
     let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("relay leg");
     let edge = listen.local_addr().expect("port");
-    let mut job = tokio::task::JoinSet::new();
+    let (mut job, without_first) = (tokio::task::JoinSet::new(), tokio::sync::watch::Sender::new(false));
+    let mut cut = without_first.subscribe();
     job.spawn(async move {
-        let mut pipes = tokio::task::JoinSet::new();
+        let (mut pipes, mut first) = (tokio::task::JoinSet::new(), None::<tokio::task::AbortHandle>);
         loop {
             tokio::select! {
                 Some(_)=pipes.join_next(), if !pipes.is_empty()=>{},
-                Ok((mut from,_))=listen.accept(), if pipes.len()<8=>{
-                    pipes.spawn(async move{
+                Ok(())=cut.changed()=>if *cut.borrow_and_update(){
+                    first.iter().for_each(|it|it.abort());
+                },
+                Ok((mut from,_))=listen.accept(), if pipes.len()<8=>if !*cut.borrow(){
+                    let pipe=pipes.spawn(async move{
                         let Ok(mut to)=TcpStream::connect(address).await else{return};
                         let (mut a,mut b)=from.split();
                         let (mut c,mut d)=to.split();
@@ -45,11 +49,19 @@ async fn slower(address: std::net::SocketAddr, trip: u64) -> (std::net::SocketAd
                             _=tokio::io::copy(&mut c,&mut b)=>{}
                         }
                     });
+                    first.get_or_insert(pipe);
                 }
             }
         }
     });
-    (edge, job)
+    (edge, Leg { without_first, _job: job })
+}
+
+/// What lies between both computers and the relay.
+struct Leg {
+    /// Who came first cannot reach it, and nobody new.
+    without_first: tokio::sync::watch::Sender<bool>,
+    _job: tokio::task::JoinSet<()>,
 }
 
 /// Two computers on the direct way, and a relay that reaches both.
@@ -58,7 +70,7 @@ struct Two {
     relay: Server,
     host: Host,
     client: Device,
-    _leg: tokio::task::JoinSet<()>,
+    _leg: Leg,
 }
 
 /// A packet needs so many milliseconds from one to the other.
@@ -71,7 +83,8 @@ async fn two(apart: u64) -> Two {
     let url: iroh::RelayUrl = format!("http://{address}").parse().expect("local URL");
     let mode = RelayMode::Custom(url.into());
     let net = Net::new(55, Day { router: [Router::Open; 2], delay: apart, ..clear() });
-    let (server, client) = tokio::join!(at(&net, 0, mode.clone()), at(&net, 1, mode));
+    let server = at(&net, 0, mode.clone()).await;
+    let client = at(&net, 1, mode).await;
     Two { net, relay, host: Host::serve(server, "shared"), client, _leg: leg }
 }
 
@@ -234,8 +247,8 @@ async fn a_computer_with_two_addresses_is_found_as_soon_as_one_with_a_single_one
 
 /// Each of two computers that use each other has a line to the other, and the kit goes the same way with both. Nothing large is
 /// said on the second one, so nobody misses anything there, and it must not keep the first one from the relay.
-async fn use_each_other(blocked: &[u8], opens_later: bool) {
-    let Two { net, relay, host, client, _leg } = two(1).await;
+async fn use_each_other(blocked: &[u8], opens_later: bool, had_lost_the_relay: bool) {
+    let Two { net, relay, host, client, _leg: leg } = two(1).await;
     let other = Host::serve(client.clone(), "other");
     let mut far = Window::new(other.pair(&host.device).await, Saved::new(), 75);
     far.until(|w| w.agents && w.listed && w.here()).await.expect("list");
@@ -251,6 +264,12 @@ async fn use_each_other(blocked: &[u8], opens_later: bool) {
         }
     };
     timeout(Duration::from_secs(5), direct).await.expect("must start on the direct path");
+    if had_lost_the_relay {
+        leg.without_first.send_replace(true);
+        sleep(Duration::from_secs(40)).await;
+        leg.without_first.send_replace(false);
+        timeout(Duration::from_secs(40), host.device.wait_online()).await.expect("the relay is there again");
+    }
     net.stop_large(blocked);
     let at = Instant::now();
     let mut near = near.unwrap_or_else(opens);
@@ -272,17 +291,23 @@ async fn use_each_other(blocked: &[u8], opens_later: bool) {
 
 #[tokio::test]
 async fn two_that_use_each_other_are_found_when_nothing_large_gets_from_one_to_the_other() {
-    use_each_other(&[0], false).await;
+    use_each_other(&[0], false, false).await;
 }
 
 #[tokio::test]
 async fn a_window_that_opens_finds_who_uses_this_computer_when_nothing_large_gets_to_the_window() {
-    use_each_other(&[0], true).await;
+    use_each_other(&[0], true, false).await;
 }
 
 #[tokio::test]
 async fn a_window_that_opens_finds_who_uses_this_computer_when_nothing_large_gets_through_at_all() {
-    use_each_other(&[0, 1], true).await;
+    use_each_other(&[0, 1], true, false).await;
+}
+
+/// The line of who uses this computer loses its way over the relay then, and keeps the direct one.
+#[tokio::test]
+async fn a_window_that_opens_finds_who_uses_this_computer_also_when_that_one_had_lost_the_relay_for_a_while() {
+    use_each_other(&[0], true, true).await;
 }
 
 /// What is said here does not arrive on the direct way. So far away it is sent again only about once a second, and the loss has to
