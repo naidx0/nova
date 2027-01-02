@@ -127,9 +127,9 @@ struct State {
     fixed: bool,
     #[cfg(test)]
     late: Vec<Duration>,
-    /// From these nothing large arrives.
+    /// From these nothing arrives that is larger than so many bytes.
     #[cfg(test)]
-    stopped: Vec<u8>,
+    stopped: (Vec<u8>, usize),
     #[cfg(test)]
     silent: Option<u8>,
     #[cfg(test)]
@@ -181,7 +181,7 @@ impl Net {
             #[cfg(test)]
             late: Vec::new(),
             #[cfg(test)]
-            stopped: vec![],
+            stopped: Default::default(),
             #[cfg(test)]
             silent: None,
             #[cfg(test)]
@@ -221,7 +221,13 @@ impl Net {
     #[cfg(test)]
     #[cfg(feature = "relay-test")]
     pub fn stop_large(&self, sources: &[u8]) {
-        self.state().stopped = sources.to_vec();
+        self.stop_over(sources, 48);
+    }
+
+    #[cfg(test)]
+    #[cfg(feature = "relay-test")]
+    pub fn stop_over(&self, sources: &[u8], bytes: usize) {
+        self.state().stopped = (sources.to_vec(), bytes);
     }
 
     #[cfg(test)]
@@ -232,7 +238,7 @@ impl Net {
     #[cfg(test)]
     #[cfg(feature = "relay-test")]
     pub fn resume_large(&self) {
-        self.state().stopped.clear();
+        self.state().stopped.0.clear();
     }
 
     #[cfg(test)]
@@ -349,7 +355,7 @@ impl Port {
             return;
         }
         #[cfg(test)]
-        let one_way = state.stopped.contains(&self.at) && state.day.direct();
+        let one_way = (state.stopped.0.contains(&self.at) && state.day.direct()).then_some(state.stopped.1);
         #[cfg(test)]
         let (held, forgets) = (state.held, state.forgets);
         let State { day, dice, nodes, cut, epoch, count, .. } = &mut *state;
@@ -360,8 +366,8 @@ impl Port {
         }
         count.readable |= data.windows(MARK.len()).any(|part| part == MARK);
         #[cfg(test)]
-        if one_way {
-            if data.len() > 48 {
+        if let Some(bytes) = one_way {
+            if data.len() > bytes {
                 count.large += 1;
                 count.dropped += 1;
                 return;

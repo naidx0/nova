@@ -340,15 +340,22 @@ place of the 20 s in the table above.
 * Who writes looks every two seconds whether at least three packets were lost, and
   half of all that was sent, while nothing came back. Far apart too few packets go in
   that time, so such looks count together. Then the line is closed and opened anew.
-* Who lost an answer on a direct way sets that way aside, and so does who answers a
-  call there and is not greeted within half a second. Later calls on it are left to
-  the relay. Where the relay brings nobody for two seconds, one of them is let in.
-* Such a way counts again when a full packet went there and a full one came back. The
-  kit looks at that beside the line over the relay, at least once a minute. It is
-  never tried in the place of the relay, so nobody waits for it.
+  Packets with which the kit only tries a larger size do not count: a VPN that takes
+  1,280 bytes loses those, and every word arrives.
+* Who lost an answer on a direct way sets that way aside. Later calls on it are left
+  to the relay. Where the relay brings nobody for two seconds, one of them is let in.
+* Such a way counts again when a full packet went there and a full one came back, on
+  a line that came in or on one that was opened here. The kit looks at that beside the
+  line over the relay, at least once a minute. It is never tried in the place of the
+  relay, so nobody waits for it.
+* Who answers a call on a direct way and is not greeted within half a second sets that
+  way aside for 20 s, then for 40 s, and so on up to five minutes. Whoever called can
+  have left in that moment, and that says nothing of the way.
 * As long as a line to a computer stands, also one that it opened itself, the kit
   sends each call only where that line goes. So a call that brought nothing for three
-  seconds closes it, once, if it goes the direct way and has the relay beside it.
+  seconds closes it, if it goes the direct way and has the relay beside it. The other
+  computer may also just be busy, so for each of them that happens at most once in
+  five minutes.
 
 Measured on Linux on 2 January 2027, before on 3fda99319. The first five rows are the
 tests in `road/tests/simulated/gap.rs`, the last two used real sockets, and in the

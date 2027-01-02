@@ -140,6 +140,31 @@ async fn an_address_of_its_own_is_no_proof_that_the_net_works() {
     device.close().await;
 }
 
+/// A greeting that is not done in time says less than an answer that got lost: whoever called can have left in that moment. So
+/// its way counts again by itself, a little later each time.
+#[tokio::test(start_paused = true)]
+async fn a_greeting_that_hung_sets_its_way_aside_for_a_while_only() {
+    let way = |port| TransportAddr::Ip(SocketAddr::from(([192, 168, 1, 7], port)));
+    let (slow, bad) = (way(4000), way(4001));
+    let relay = TransportAddr::Relay("https://relay.example".parse().expect("a relay"));
+    let failed = Failed::default();
+    let after = |s| tokio::time::sleep(Duration::from_secs(s));
+    failed.mark(&bad);
+    for round in 0..2 {
+        for lasts in [20, 40, 80, 160, 300, 300] {
+            failed.doubts(&slow);
+            failed.doubts(&bad);
+            after(lasts - 1).await;
+            assert!(failed.leaves_to_relay(&slow), "{round}: not for {lasts} s");
+            after(1).await;
+            assert!(!failed.leaves_to_relay(&slow), "{round}: for longer than {lasts} s");
+            assert!(!failed.leaves_to_relay(&relay));
+            assert!(failed.leaves_to_relay(&bad), "there an answer got lost");
+        }
+        failed.works(&slow);
+    }
+}
+
 /// It has answered on a direct way, and that did not arrive. Until something large came through there, calls on it are left to
 /// the relay. Who has no relay is let in all the same.
 #[tokio::test(start_paused = true)]
@@ -173,11 +198,28 @@ async fn a_call_on_a_way_that_lost_an_answer_is_left_to_the_relay_as_long_as_tha
     assert!(!failed.leaves_to_relay(&bad));
 }
 
-/// With real sockets and a real relay: the line goes over the relay, the kit looks at the direct way beside it and takes it,
-/// and from then on a call may come there again.
+/// The kit tries how large a packet may be, three times each size, and counts what it loses so as lost.
+#[test]
+fn only_what_was_said_counts_as_lost() {
+    let way = |words: u64, lost: u64, tries: &[u64]| {
+        let (said, tried) = (1200 * words, 3 * tries.iter().sum::<u64>());
+        let mut it = PathStats::default();
+        (it.sent_plpmtud_probes, it.lost_plpmtud_probes) = (3 * tries.len() as u64, 3 * tries.len() as u64);
+        (it.sent_bytes, it.lost_bytes) = (said + tried, 1200 * lost + tried);
+        it.lost_packets = lost + it.lost_plpmtud_probes;
+        it
+    };
+    let none = way(0, 0, &[]);
+    for tries in [&[][..], &[1420], &[1326, 1263, 1294]] {
+        for (words, gone, counts) in [(2, 0, 0), (9, 0, 0), (9, 3, 0), (9, 7, 7), (3, 3, 3)] {
+            assert_eq!(lost(&none, &way(words, gone, tries)), counts, "{gone} of {words} words, and {tries:?}");
+        }
+    }
+}
+
+/// Real sockets, and a real relay that reaches both.
 #[cfg(feature = "relay-test")]
-#[tokio::test]
-async fn a_way_that_lost_an_answer_is_taken_again_after_something_large_came_through() {
+async fn two_and_a_relay() -> (iroh_relay::server::Server, Device, Device) {
     use iroh_relay::server::{RelayConfig, Server, ServerConfig};
     let mut settings = ServerConfig::default();
     settings.relay = Some(RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
@@ -192,30 +234,97 @@ async fn a_way_that_lost_an_answer_is_taken_again_after_something_large_came_thr
         device
     };
     let (host, window) = tokio::join!(device(), device());
+    (relay, host, window)
+}
+
+#[cfg(feature = "relay-test")]
+async fn until(it: impl Fn() -> bool, what: &str) {
+    let waits = async {
+        while !it() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(20), waits).await.expect(what);
+}
+
+#[cfg(feature = "relay-test")]
+fn relayed(at: &Device, of: &Device) -> Option<bool> {
+    at.access.path(of.id()).expect("path").map(|it| it.relay)
+}
+
+/// The line goes over the relay, the kit looks at the direct way beside it and takes it, and from then on a call may come there
+/// again.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn a_way_that_lost_an_answer_is_taken_again_after_something_large_came_through() {
+    let (_relay, host, window) = two_and_a_relay().await;
     let mut door = host.door();
     let offer = host.invite().await.expect("offer");
     let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
     let way = TransportAddr::Ip(window.sockets()[0]);
-    let until = async |it: &dyn Fn() -> bool, what: &str| {
-        let waits = async {
-            while !it() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        };
-        timeout(Duration::from_secs(20), waits).await.expect(what);
-    };
-    let relay = |at: &Device, of: &Device| at.access.path(of.id()).expect("path").map(|it| it.relay);
     // By then each knows the address of the other one, and the first packet of a call goes there as well.
-    until(&|| relay(&host, &window) == Some(false), "nobody took the direct way").await;
+    until(|| relayed(&host, &window) == Some(false), "nobody took the direct way").await;
     door.ready.recv().await.expect("the line of the pairing").live.peer.close(0u32.into(), b"");
     drop(road.dial().await.expect("the same"));
-    until(&|| relay(&window, &host).is_none(), "the line stayed").await;
+    until(|| relayed(&window, &host).is_none(), "the line stayed").await;
     host.failed.mark(&way);
     let _here = road.dial().await.expect("a line");
     let there = timeout(Duration::from_secs(20), door.ready.recv()).await.expect("in time").expect("granted");
     let first = there.live.peer.paths().get(iroh::endpoint::PathId::ZERO).map(|it| it.is_relay());
     assert_eq!(first, Some(true), "answered on the way that lost an answer");
-    until(&|| relay(&host, &window) == Some(false), "nobody took the direct way again").await;
-    until(&|| host.failed.ways().is_empty(), "a call may not come there again").await;
+    until(|| relayed(&host, &window) == Some(false), "nobody took the direct way again").await;
+    until(|| host.failed.ways().is_empty(), "a call may not come there again").await;
+    tokio::join!(host.close(), window.close());
+}
+
+/// Words get lost also on a line that this computer opened itself. What it notes then of the way there goes as soon as a line of
+/// its own takes that way again, at once or beside the relay. Else it would keep the other one waiting for good.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn what_was_noted_on_a_line_of_ones_own_goes_when_that_way_works_again() {
+    let (_relay, host, window) = two_and_a_relay().await;
+    let mut door = host.door();
+    let offer = host.invite().await.expect("offer");
+    let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+    let (here, there) = (TransportAddr::Ip(window.sockets()[0]), TransportAddr::Ip(host.sockets()[0]));
+    until(|| relayed(&window, &host) == Some(false), "nobody took the direct way").await;
+    let mut line = door.ready.recv().await.expect("the line of the pairing");
+    drop(road.dial().await.expect("the same"));
+    for over_the_relay in [false, true] {
+        line.live.peer.close(0u32.into(), b"");
+        until(|| relayed(&window, &host).is_none(), "the line stayed").await;
+        window.failed.mark(&there);
+        if over_the_relay {
+            host.failed.mark(&here);
+        }
+        let _here = road.dial().await.expect("a line");
+        line = timeout(Duration::from_secs(20), door.ready.recv()).await.expect("in time").expect("granted");
+        until(|| window.failed.ways().is_empty(), "a call may not come there again").await;
+    }
+    tokio::join!(host.close(), window.close());
+}
+
+/// A call that gets no answer can also have come to a computer that is busy, and then the line to it is good and somebody
+/// waits for something on it.
+#[cfg(feature = "relay-test")]
+#[tokio::test]
+async fn a_line_is_not_closed_again_and_again_for_calls_that_get_no_answer() {
+    let (_relay, host, window) = two_and_a_relay().await;
+    let mut door = host.door();
+    let offer = host.invite().await.expect("offer");
+    let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+    let (mut lines, mut closed) = (vec![], 0);
+    for _ in 0..3 {
+        lines.push(road.dial().await.expect("a line"));
+        let there = timeout(Duration::from_secs(20), door.ready.recv()).await.expect("in time").expect("granted");
+        let both = |line: &Connection| {
+            let ways = line.paths();
+            ways.iter().any(|it| it.is_selected() && !it.is_relay()) && ways.iter().any(|it| it.is_relay())
+        };
+        until(|| both(&there.live.peer), "not on the direct way with the relay beside it").await;
+        host.access.frees(window.id());
+        closed += usize::from(there.live.peer.close_reason().is_some());
+    }
+    assert_eq!(closed, 1, "once helps, if that was it");
     tokio::join!(host.close(), window.close());
 }

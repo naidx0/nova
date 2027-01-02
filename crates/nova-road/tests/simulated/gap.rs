@@ -294,3 +294,36 @@ async fn a_computer_on_the_other_side_of_the_world_hears_over_the_relay_what_is_
     host.end().await;
     relay.shutdown().await.expect("stop test relay");
 }
+
+/// A VPN takes packets of 1,280 bytes and no larger ones. The kit finds that out by trying larger ones, and what it loses so are no
+/// words. Here somebody only listens while the other side says a short word each second, and that line is good.
+#[tokio::test]
+async fn a_direct_way_that_takes_only_smaller_packets_is_kept() {
+    let Two { net, relay, host, client, _leg } = two(250).await;
+    net.stop_over(&[0, 1], 1252);
+    let mut reader = Window::new(host.pair(&client).await, Saved::new(), 79);
+    reader.until(|w| w.agents && w.listed && w.here()).await.expect("list");
+    let thread = reader.desk.new_tab(Strip::Agent);
+    let words: String = (0..40).map(|n| format!("say {n}\nsleep 1000\n")).collect();
+    reader.say(thread, &(words + "say over")).expect("ask");
+    let (mut went, mut by) = (vec![], None);
+    let talks = async {
+        while !reader.has(thread, "over") {
+            let _ = timeout(Duration::from_millis(50), reader.step()).await;
+            let now = client.path(host.device.id()).expect("path").map(|it| it.relay);
+            if now != by {
+                went.push(now);
+                by = now;
+            }
+        }
+    };
+    timeout(Duration::from_secs(90), talks).await.expect("it says all of it");
+    eprintln!("over the relay: {went:?}, {} packets were too large", net.count().large);
+    assert!(net.count().large >= 3, "the kit tried none");
+    let direct = went.iter().skip_while(|it| **it != Some(false)).count();
+    assert_eq!(direct, 1, "it left the direct way, which was good: {went:?}");
+    drop(reader);
+    client.close().await;
+    host.end().await;
+    relay.shutdown().await.expect("stop test relay");
+}
