@@ -1045,7 +1045,15 @@ async fn clear_away(host: Arc<Host>) {
             // Whoever reads there is through with it soon.
             Ok(true) if read => sleep(Duration::from_secs(1)).await,
             Ok(true) => sleep(began.elapsed().max(Duration::from_millis(2))).await,
-            Ok(false) => host.deleted.notified().await,
+            Ok(false) => {
+                let own = host.clone();
+                let clears = move || {
+                    let there = |it| own.write(Keep::Soon, |w| w.thing(it)).map_or(true, |it| it.is_some());
+                    tools::long::clear(&own.folder, there);
+                };
+                let _ = spawn_blocking(clears).await;
+                host.deleted.notified().await;
+            }
             // A full disk, say. It is only about space, so it can wait.
             Err(_) => sleep(Duration::from_secs(60)).await,
         }

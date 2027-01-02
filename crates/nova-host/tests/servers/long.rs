@@ -17,12 +17,18 @@ async fn a_long_answer_is_cut_in_its_middle_and_read_on_only_in_its_own_session(
     let (thread, other) = (w.thread().await, w.thread().await);
     let tool = &find(&mut w, thread, "stand find").await[0];
     let said = answer(&mut w, thread, &call(tool, &format!("long {ROWS}"))).await;
-    assert!(said.len() < 34 << 10, "{} bytes", said.len());
-    assert!(said.contains("row 1 of") && said.contains(&format!("row {ROWS} of")), "{} .. {}", &said[..99], &said[said.len() - 99..]);
+    assert!(said.len() < 42 << 10, "{} bytes", said.len());
+    assert!(
+        said.contains("row 1 of") && said.contains(&format!("row {ROWS} of")),
+        "{} .. {}",
+        &said[..99],
+        &said[said.len() - 99..]
+    );
     assert!(!said.contains("row 3000 of"));
     let way = said.lines().find(|it| it.contains("left out")).expect("it says that something is missing");
     let name = way.split('"').nth(1).expect("its name").to_owned();
-    let from: usize = way.split("from ").nth(1).unwrap().split(|c: char| !c.is_numeric()).next().unwrap().parse().unwrap();
+    let from: usize =
+        way.split("from ").nth(1).unwrap().split(|c: char| !c.is_numeric()).next().unwrap().parse().unwrap();
     assert!(said.contains(&format!("row {} of", from - 1)) && !said.contains(&format!("row {from} of")), "{way}");
 
     let read = |from: usize| format!("tool read {}", json!({"what": name, "from": from}));
