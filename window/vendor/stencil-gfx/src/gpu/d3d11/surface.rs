@@ -750,6 +750,8 @@ pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error>
 	let flags = DXGI_PRESENT(chain.flags.load(Ordering::Relaxed));
 	let damage = drawable.damage.iter().flatten();
 	let mut parts: Vec<RECT> = damage.map(|&part| corners(part)).collect();
+	// A try: Windows is told of no part, and takes all of it.
+	parts.clear();
 	let news = DXGI_PRESENT_PARAMETERS {
 		DirtyRectsCount: parts.len() as u32,
 		pDirtyRects: parts.as_mut_ptr(),
