@@ -58,6 +58,8 @@ fn signed_out_clears_path_cookies_in_a_second_window() {
     let data = Data::new();
     let first = World::new(data.path());
     first.open_as(Profile::Mine, "/app/signed-cookie");
+    let other = first.opens(Profile::Mine, &first.site.at("/app/signed-cookie").replace("127.0.0.1", "localhost"));
+    first.until("the other host has its cookie", || first.heard(other, |n| *n == News::Title("set".into())));
     let second = World::new(data.path());
     let check = second.open_as(Profile::Mine, "/app/signed-check");
     second.until("the path cookie exists", || second.heard(check, |n| *n == News::Title("in".into())));
@@ -69,6 +71,9 @@ fn signed_out_clears_path_cookies_in_a_second_window() {
     second.pages.go(check, &second.site.at("/app/signed-check"));
     second.until("the second window loaded", || second.heard(check, |n| matches!(n, News::Loaded { .. })));
     assert!(second.heard(check, |n| *n == News::Title("out".into())), "a cookie below /app survived origin sign-out");
+    first.clear();
+    first.pages.go(other, &first.site.at("/app/signed-check").replace("127.0.0.1", "localhost"));
+    first.until("the unrelated host loaded", || first.heard(other, |n| *n == News::Title("in".into())));
 }
 
 /// A key store in memory. The real one is only for the tests below that say so.

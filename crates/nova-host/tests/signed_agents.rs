@@ -84,6 +84,14 @@ async fn looks(w: &mut Window) {
     w.until("the agents", |w| w.got[before..].iter().any(|it| matches!(it, Got::Agents(_)))).await;
 }
 
+/// A terminal with an exit code, so returning to a shell prompt is not mistaken for a successful sign-in.
+async fn completes_sign_in(at: &Path, w: &mut Window, command: &str) {
+    let thing = w.make(Kind::Terminal { shell: Some(command.into()) }).await;
+    let mut pane = crate::terminal::pane::Pane::open(at, thing);
+    pane.until("the sign-in command ended", |p| p.copy.now.as_ref().is_some_and(|it| it.ended.is_some())).await;
+    assert!(pane.copy.now.as_ref().unwrap().ended.as_ref().unwrap().contains("The shell has ended."));
+}
+
 /// The engine has seen that OMP works with these. A window hears it as soon as the first agent can answer, and of the others
 /// only later.
 async fn sees(w: &mut Window, models: &[&str]) {
@@ -381,7 +389,9 @@ async fn signed_everything_tracks_a_plan_first_seen_after_the_window_acknowledge
     looked_again(&mut w).await;
     assert!(order(&w, &plan("moonshot")).is_some(), "the window's acknowledgement lost the second plan");
     done(&mut w, &[plan("moonshot")]).await;
-    assert!(left(at).contains(&"omp of moonshot".to_owned()));
+    // The complete catalog had already said that this plan was absent. Its later sign-in stays, and is tracked as done.
+    assert!(!left(at).contains(&"omp of moonshot".to_owned()));
+    assert!(fs::read_to_string(at.join("agents.json")).unwrap().contains(kimi));
 }
 
 #[tokio::test]
@@ -498,8 +508,7 @@ async fn the_same_person_who_signed_in_once_more_since_stays_in() {
     w.wait(300).await;
     let said = nova_store::now();
     w.wait(5).await;
-    let (mut typed, id) = crate::accounts::begins(at, &mut w, "echo Welcome").await;
-    typed.over(id).await;
+    completes_sign_in(at, &mut w, "echo Welcome").await;
     says(&mut w, account("only"), said).await;
     done(&mut w, &[account("only")]).await;
     assert!(left(at).is_empty(), "{:?}", left(at));
@@ -547,8 +556,7 @@ async fn who_signed_in_at_github_once_more_since_stays_in() {
     w.wait(300).await;
     let said = nova_store::now();
     w.wait(5).await;
-    let (mut typed, id) = crate::accounts::begins(at, &mut w, "echo Welcome").await;
-    typed.over(id).await;
+    completes_sign_in(at, &mut w, "echo Welcome").await;
     says(&mut w, OutOf::Github, said).await;
     done(&mut w, &[OutOf::Github]).await;
     assert!(did(at).is_empty(), "{:?}", did(at));
