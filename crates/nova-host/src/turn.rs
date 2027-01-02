@@ -532,6 +532,7 @@ struct Running {
     pays: bool,
     /// Why its request failed, when its driver knows.
     reason: Option<Reason>,
+    done: mends::Done,
     /// It makes its memory shorter now.
     shortening: bool,
     /// How long only the model was at work, up to that moment.
@@ -1298,11 +1299,11 @@ fn speaks(w: &mut Write, thing: ThingId, run: RunId, who: Pick) -> Result<()> {
     }
     w.keep(SPOKE, thing.0, Some(&who))?;
     let other = before.as_ref().is_some_and(|it| of_account(&it.agent).0 != of_account(&who.agent).0);
-    if before.is_some_and(|before| before.agent != who.agent || before.model != who.model) {
-        w.add(thing, ItemId::new(), Some(run), Body::Speaks(who))?;
-    }
     if let Some(label) = got.filter(|_| other) {
         w.add(thing, ItemId::new(), Some(run), Body::Note(words::got_summary(&label)))?;
+    }
+    if before.is_some_and(|before| before.agent != who.agent || before.model != who.model) {
+        w.add(thing, ItemId::new(), Some(run), Body::Speaks(who))?;
     }
     Ok(())
 }
@@ -3369,6 +3370,7 @@ impl Worker {
             spent: None,
             pays: false,
             reason: None,
+            done: mends::Done::default(),
             shortening: shortens.is_some(),
             writes: (Duration::ZERO, Instant::now()),
             pieces,
@@ -3759,7 +3761,7 @@ impl Worker {
                 && let Some((id, run, pick)) = prompt.filter(|it| it.1 == t.run)
                 && !stopping(w, run)?
                 && let Some(item) = w.item(id)?
-                && let Some(mend) = mends::next(w, &item, run, reason, shortens)?
+                && let Some(mend) = mends::next(w, &item, t.done, reason, shortens)?
                 && waits_anew(w, id)?
             {
                 let says = self.thing != host.nova;
@@ -3879,6 +3881,7 @@ impl Worker {
     fn event(&mut self, t: &mut Running, event: Event) -> Result<Option<Why>> {
         let host = self.host.clone();
         let thing = self.thing;
+        t.done = t.done.max(mends::Done::by(&event));
         let replay = std::mem::take(&mut t.first_event).then_some(t.run);
         let says = matches!(
             event,
@@ -5152,6 +5155,7 @@ impl Running {
     fn turns(&mut self, runs: Runs, run: RunId) {
         (self.runs, self.run, self.at, self.beat, self.heard) = (runs, run, now(), now(), Instant::now());
         (self.plan, self.spent, self.pays, self.reason) = (None, None, false, None);
+        self.done = mends::Done::default();
         self.shortening = false;
         self.silent = (runs == Runs::Own).then(|| (Instant::now(), true));
         self.writes = (Duration::ZERO, Instant::now());

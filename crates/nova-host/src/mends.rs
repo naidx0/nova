@@ -2,7 +2,8 @@
 //! What it did for that message stays until a turn goes well, so neither a press nor another engine does it twice.
 
 use crate::{rooms, words, words::GO_ON};
-use nova_model::{Body, Fill, Item, ItemId, Reason, RunId, ThingId, Tool};
+use nova_agents::Event;
+use nova_model::{Body, Fill, Item, ItemId, Reason, ThingId, Tool};
 use nova_store::{Result, Write};
 use serde::{Deserialize, Serialize};
 
@@ -20,8 +21,6 @@ pub enum Mend {
     Again,
 }
 
-const MANY: u32 = 5_000;
-
 /// By thread: what was done for the message that failed there last.
 const MENDS: &str = "mends";
 
@@ -36,29 +35,40 @@ struct Mended {
     due: bool,
 }
 
+/// What a turn has done so far. Nova's own tools are in there too, which its rows do not show as calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Done {
+    #[default]
+    Nothing,
+    /// It only looked.
+    Looked,
+    /// To do it again can be wrong.
+    Changed,
+}
+
+impl Done {
+    pub fn by(event: &Event) -> Self {
+        match event {
+            Event::Call { call, .. } if matches!(call.tool, Tool::Read | Tool::Search | Tool::Web) => Self::Looked,
+            Event::Call { .. } | Event::Helper { .. } | Event::Ask { .. } | Event::Question { .. } => Self::Changed,
+            _ => Self::Nothing,
+        }
+    }
+}
+
 /// The one thing to do now for the message that this turn was for. None: it is the turn of the person. `shortens`: its agent
 /// can do that.
-pub fn next(w: &mut Write, item: &Item, run: RunId, reason: Reason, shortens: bool) -> Result<Option<Mend>> {
+pub fn next(w: &mut Write, item: &Item, done: Done, reason: Reason, shortens: bool) -> Result<Option<Mend>> {
     let Body::Said(said) = &item.body else { return Ok(None) };
     let before = w.kept::<Mended>(MENDS, item.thing.0)?.filter(|it| it.item == item.id || said.text == GO_ON);
     let mut did = before.as_ref().map(|it| it.did.clone()).unwrap_or_default();
-    let mut began = before.is_some_and(|it| it.began);
-    let rows = w.newest(item.thing, 0, MANY)?;
-    // Of a turn that long nobody knows all.
-    let mut changed = rows.len() == MANY as usize && rows.iter().all(|it| it.run == Some(run));
-    began |= changed;
-    for row in rows.iter().filter(|it| it.run == Some(run)) {
-        if let Body::Call(call) = &row.body {
-            began = true;
-            changed |= !matches!(call.tool, Tool::Read | Tool::Search | Tool::Web);
-        }
-    }
+    let began = done > Done::Nothing || before.is_some_and(|it| it.began);
     // In a room others would be told what one of them has heard, so nothing begins anew there by itself.
     let anew = || Ok(Some(Mend::Anew).filter(|_| matches!(rooms::table(w, item.thing), Ok(None))));
     let mend: Result<Option<Mend>> = match reason {
         Reason::TooLong if shortens && !did.contains(&Mend::Shorter) => Ok(Some(Mend::Shorter)),
         Reason::TooLong | Reason::History => anew(),
-        Reason::Silent if !changed => Ok(Some(Mend::Again)),
+        Reason::Silent if done < Done::Changed => Ok(Some(Mend::Again)),
         _ => Ok(None),
     };
     let Some(mend) = mend?.filter(|it| !did.contains(it)) else { return Ok(None) };

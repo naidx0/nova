@@ -477,7 +477,7 @@ async fn a_yes_that_comes_late_counts_also_over_a_kill() {
     // They took it back: the question stands again, and the yes is none any more. Its agent does not hear the name with that.
     let ends = p.w.ends(one).len();
     p.w.ok(Act::Control(nova_model::DoControl::AskAgain { ask })).await;
-    p.w.until("the question again", |w| w.asks(one).len() == 2 && w.ends(one).len() > ends).await;
+    p.w.until("the question again", |w| w.asks(one).len() == 2 && w.ends(one).len() > ends && !w.busy(one)).await;
     let said = |i: &Item| if let Body::Said(it) = &i.body { Some(it.text.clone()) } else { None };
     let back = p.w.all(one).filter_map(said).find(|it| it.starts_with("I take back my answer")).unwrap();
     assert!(!back.contains(NAME), "{back}");
